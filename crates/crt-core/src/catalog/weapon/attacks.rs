@@ -175,6 +175,19 @@ impl MeleeAttack {
     }
 }
 
+/// How a thing without a weapon profile wears when it hits something.
+fn plain_wear(def: &ItemDefinition) -> DurabilityStats {
+    let max_damage = if def.count_by_charges && !def.stackable {
+        0
+    } else {
+        4
+    };
+    DurabilityStats {
+        max_damage,
+        chip_resistance: def.chip_resistance,
+    }
+}
+
 /// The units of a damage object, a list of them or a single one.
 fn damage_rows(damage: &Value) -> Result<&[Value]> {
     let units = damage.get("values").unwrap_or(damage);
@@ -293,16 +306,13 @@ impl Catalog {
             return None;
         }
         let def = self.definition_for_item(item)?;
-        let max_damage = if def.count_by_charges && !def.stackable {
-            0
-        } else {
-            4
-        };
-        let durability = DurabilityStats {
-            max_damage,
-            chip_resistance: def.chip_resistance,
-        };
-        Some((WeaponStats::melee(def, false).ok()?, durability))
+        Some((WeaponStats::melee(def, false).ok()?, plain_wear(def)))
+    }
+
+    /// The same for any solid item, also one that no weapon list can hold.
+    pub(crate) fn any_grip(&self, item: Item) -> Option<(WeaponStats, DurabilityStats)> {
+        let def = self.definition_for_item(item).filter(|def| !def.liquid)?;
+        Some((WeaponStats::held(def), plain_wear(def)))
     }
 
     /// The components that can be the largest of a fragile weapon's inputs.

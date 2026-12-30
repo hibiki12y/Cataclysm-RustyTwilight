@@ -1329,7 +1329,8 @@ impl Outfit {
             .filter(|c| {
                 !world.items.equipped(c.item.id)
                     && (world.weapon_stats(c.item.kind).is_some()
-                        || self.scenario.is_some() && world.held_tool_stats(c.item.kind).is_some())
+                        || self.scenario.is_some() && world.held_tool_stats(c.item.kind).is_some()
+                        || c.prefer && world.grip_stats(c.item.kind).is_some())
                     && !world.needs_container(c.item.kind)
                     && !world.incompatible_gear(c.item)
                     && load.can_lift(world.dimensions(c.item).0, heavy)
@@ -1351,7 +1352,9 @@ impl Outfit {
             }),
         };
         if let Some(c) = weapon {
-            if world.weapon_stats(c.item.kind).is_none() {
+            if world.weapon_stats(c.item.kind).is_none()
+                && world.held_tool_stats(c.item.kind).is_some()
+            {
                 world.items.profession_tool = Some((c.item.id, c.item.kind));
             }
             world.collect(c.item);

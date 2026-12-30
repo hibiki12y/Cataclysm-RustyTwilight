@@ -222,7 +222,9 @@ impl World<'_> {
             | Action::EquipPickup(id, _)
             | Action::Consume(id)
             | Action::ConsumeAnyway(id)
-            | Action::ToggleInstance(id) => id,
+            | Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id) => id,
             Action::Pour { from, .. } => from,
             _ => return None,
         };

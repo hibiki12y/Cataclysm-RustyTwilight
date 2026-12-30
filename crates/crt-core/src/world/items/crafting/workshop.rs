@@ -658,7 +658,7 @@ impl World<'_> {
             .definition_for_item(it.kind)
             .context("unknown work item")?;
         ensure!(
-            !it.equipped
+            (it.position.is_some() || self.in_bag_or_hand(&it))
                 && !def.liquid
                 && self.unloaded_for_work(id)
                 && self.conjured_seconds(id).is_none()

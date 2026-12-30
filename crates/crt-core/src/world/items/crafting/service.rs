@@ -270,7 +270,7 @@ impl World<'_> {
             .definition_for_item(it.kind)
             .context("unknown object")?;
         ensure!(
-            !it.equipped
+            (it.position.is_some() || self.in_bag_or_hand(&it))
                 && !def.liquid
                 && !self.holds_items(id)
                 && !self.items.ammo.loads.contains_key(&id)

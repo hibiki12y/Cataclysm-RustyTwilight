@@ -138,7 +138,7 @@ impl World<'_> {
         let hit = self.face(id, Combatant::Player, attack, size, now).result == HitResult::Hit;
         // A weapon that the survivor cannot wield stays on the floor.
         let held = self.cargo_item(item).context("unknown weapon")?;
-        let wieldable = self.weapon_stats(kind).is_some() && !self.incompatible_gear(held);
+        let wieldable = self.grip_stats(kind).is_some() && !self.incompatible_gear(held);
         let (result, moves) = if !hit {
             (Disarm::Missed, 100 + stumble + swing)
         } else if empty {

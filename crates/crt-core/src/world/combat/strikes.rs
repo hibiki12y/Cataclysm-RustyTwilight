@@ -451,6 +451,12 @@ impl<'a> World<'a> {
         )
     }
 
+    /// The bashing skill that a blow with this thing uses.
+    #[cfg(test)]
+    pub(in crate::world) fn blow_skill(&self, item: Item) -> u8 {
+        self.melee_weapon(Some(item), None).bash_skill
+    }
+
     fn melee_weapon(
         &self,
         weapon: Option<Item>,
@@ -546,7 +552,14 @@ impl<'a> World<'a> {
             .and_then(|id| self.weapon_condition(id));
         let level = condition.map_or(0, |state| state.level);
         let unarmed = def.flags.contains("UNARMED_WEAPON");
-        let skill = |id| if profile.is_some() { self.skill(id) } else { 0 };
+        let all = self.in_wave(crate::world::gates::ITEMS_WIELD_ANY);
+        let skill = |id| {
+            if all || profile.is_some() {
+                self.skill(id)
+            } else {
+                0
+            }
+        };
         let bash_skill = if current && unarmed {
             self.unarmed_level()
         } else {
@@ -555,16 +568,19 @@ impl<'a> World<'a> {
         let cut_skill = skill("cutting");
         let stab_skill = skill("stabbing");
         // attack_statblock::melee_skill uses the last skill-bearing unit.
-        let attack_skill = profile
-            .and_then(|p| {
-                p.damage.iter().rev().find_map(|u| match u.kind {
-                    DamageType::Bash => Some(bash_skill),
-                    DamageType::Cut => Some(cut_skill),
-                    DamageType::Stab => Some(stab_skill),
-                    _ => None,
-                })
-            })
-            .unwrap_or(0);
+        let skill_of = |kind| match kind {
+            DamageType::Bash => Some(bash_skill),
+            DamageType::Cut => Some(cut_skill),
+            DamageType::Stab => Some(stab_skill),
+            _ => None,
+        };
+        let attack_skill = match profile {
+            Some(p) => p.damage.iter().rev().find_map(|u| skill_of(u.kind)),
+            None if !all => None,
+            None if def.cutting > 0 => skill_of(def.edge_type()),
+            None => (def.bashing > 0).then_some(bash_skill),
+        }
+        .unwrap_or(0);
         let cqb = |n| self.bio_cqb_skill("melee", n);
         Weapon {
             profile,
@@ -799,8 +815,7 @@ impl<'a> World<'a> {
     ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
         // The hands can hold a garment or a pile of material, which BN swings
         // too. Only a preview of a thing that is not held has no blow.
-        if weapon
-            .is_some_and(|kind| self.weapon() != Some(kind) && self.weapon_stats(kind).is_none())
+        if weapon.is_some_and(|kind| self.weapon() != Some(kind) && self.grip_stats(kind).is_none())
         {
             return None;
         }

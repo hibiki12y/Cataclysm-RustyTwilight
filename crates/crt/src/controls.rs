@@ -857,6 +857,8 @@ impl<'a> Session<'a> {
             Action::InstallWithKit(id, _)
             | Action::InstallGunMod(id)
             | Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
             | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
@@ -1033,6 +1035,8 @@ impl<'a> Session<'a> {
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
                 | Action::EquipPickup(..)
+                | Action::Wield(_)
+                | Action::Wear(_)
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -1728,7 +1732,7 @@ impl<'a> Session<'a> {
                         .filter(|&id| {
                             world
                                 .instance(id)
-                                .is_some_and(|it| world.weapon_stats(it.kind).is_some())
+                                .is_some_and(|it| world.grip_stats(it.kind).is_some())
                         })
                         .or_else(|| {
                             world

@@ -529,7 +529,7 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
         );
         let kind = w.instance(second).unwrap().kind;
         assert!(w.weapon_stats(kind).is_none());
-        assert!(w.wield_check(first).is_none());
+        assert!(w.wield_check(first).is_some());
         if keys != "W" {
             assert_eq!(w.reach(), 1);
             assert_eq!(w.drop_cost(second, 1), Ok(0));

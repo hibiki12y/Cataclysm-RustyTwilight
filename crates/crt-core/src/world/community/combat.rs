@@ -493,7 +493,7 @@ impl World<'_> {
     }
 
     fn reach_of(&self, held: Held) -> u8 {
-        held.and_then(|(kind, _)| self.weapon_stats(kind))
+        held.and_then(|(kind, _)| self.grip_stats(kind))
             .map_or(1, |w| w.reach.max(1))
     }
 
@@ -522,7 +522,7 @@ impl World<'_> {
     }
 
     fn attack_moves(&self, fighter: &Fighter, held: Held) -> u32 {
-        let stats: Option<WeaponStats> = held.and_then(|(kind, _)| self.weapon_stats(kind));
+        let stats: Option<WeaponStats> = held.and_then(|(kind, _)| self.grip_stats(kind));
         fighter.body.swing_cost(
             stats,
             fighter.body.stamina,

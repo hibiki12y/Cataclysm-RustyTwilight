@@ -1323,6 +1323,10 @@ impl View {
                     "Enter / . 버리기   D 방향 지정   E 수납 불가",
                     "Enter / . drop   D direction   E no room",
                 ),
+                Some(Outcome::Stowed(kind)) if world.goes_on_body(kind) => tr(
+                    "Enter / . 버리기   D 방향 지정   E 넣기",
+                    "Enter / . drop   D direction   E stow",
+                ),
                 Some(
                     Outcome::Worn(_)
                     | Outcome::Removed(_)
@@ -1338,7 +1342,21 @@ impl View {
                 ),
             }
         };
-        lines.push(self.paint(AMBER, line(action)));
+        // A garment has two places: the body and the hands.
+        let place = selected
+            .filter(|_| !nearby && !menu.aiming && !menu.editing && menu.pour_from.is_none())
+            .filter(|it| world.goes_on_body(it.kind))
+            .and_then(|it| {
+                if matches!(world.wear_change(it.id), Outcome::Worn(_)) {
+                    return Some(tr("  & 입기", "  & wear"));
+                }
+                let hold = world.weapon_instance() != Some(it.id)
+                    && matches!(world.wield_change(it.id), Outcome::Wielded(_));
+                hold.then(|| tr("  X 들기", "  X hold"))
+            })
+            .filter(|place| action.width() + place.width() <= width);
+        let action = format!("{action}{}", place.unwrap_or_default());
+        lines.push(self.paint(AMBER, line(&action)));
         let show_gear_hint =
             !nearby && !menu.aiming && !menu.editing && !session.mission.phase.finished();
         let source;

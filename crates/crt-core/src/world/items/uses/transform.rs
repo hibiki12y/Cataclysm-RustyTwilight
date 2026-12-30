@@ -309,7 +309,7 @@ impl<'a> World<'a> {
             next.dress_again().ok_or(UseDenial::Equipped)?;
         }
         if wielded {
-            if next.weapon_stats(to).is_none() {
+            if next.grip_stats(to).is_none() {
                 if allow_unwield {
                     next.items.weapon = None;
                     next.items.attack = None;

@@ -170,6 +170,7 @@ pub const ITEMS_TOOLMODS: u16 = 3; // I17
 pub const ITEMS_UPS: u16 = 3; // I29, X02
 pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_weapon()
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
+pub const ITEMS_WIELD_ANY: u16 = OPEN; // Character::can_wield takes every solid item
 pub const LUA_CHARACTER_HOOKS: u16 = 3; // L01
 pub const LUA_CONSOLE_DESPAWN: u16 = 3; // L03
 pub const LUA_CORE_DEVICES: u16 = 3; // L04

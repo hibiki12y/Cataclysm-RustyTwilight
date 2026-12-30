@@ -132,6 +132,50 @@ impl World<'_> {
         }
     }
 
+    /// What [`crate::Action::Wear`] does with the garment in the hands.
+    pub fn wear_change(&self, id: u64) -> Outcome {
+        let Some(it) = self.instance(id).filter(|_| self.uses_held(id)) else {
+            return Outcome::Blocked;
+        };
+        let fixed = |def: &crate::ItemDefinition| def.flags.contains("NO_UNWIELD");
+        if self.hp == 0 || self.item_definition(it.kind).is_some_and(fixed) {
+            return Outcome::Blocked;
+        }
+        if self.splint_kind(it.kind).is_some() {
+            let mut next = self.clone();
+            next.items.equip_weapon(None);
+            return next.gear_change(id);
+        }
+        if self.wear_denial(id).is_some() || !self.can_put_on(it.kind) {
+            return Outcome::Blocked;
+        }
+        let armor = self.armor_stats(it.kind).expect("checked garment");
+        if self.limited_inventory() && !self.fits_equipment(None, &self.wearing(id, armor), None) {
+            return Outcome::NoStorage;
+        }
+        Outcome::Worn(it.kind)
+    }
+
+    pub(in crate::world) fn wear_from_hand(&mut self, id: u64, cost: &mut u32) -> Outcome {
+        let outcome = self.wear_change(id);
+        if matches!(outcome, Outcome::Worn(_)) {
+            #[cfg(feature = "lua")]
+            if !self.lua_try_wear(id) {
+                return Outcome::Blocked;
+            }
+            let garment = self.instance(id).expect("held garment");
+            *cost = self.pickup_wear_moves(garment);
+            if self.splint_kind(garment.kind).is_some() {
+                self.items.equip_weapon(None);
+                return self.toggle_instance(id);
+            }
+            self.wear_held(id);
+            #[cfg(feature = "lua")]
+            self.lua_on_item_wear(id);
+        }
+        outcome
+    }
+
     /// Put on what is in the hands. Its contents go first, as in BN.
     fn wear_held(&mut self, id: u64) {
         if self.stow_spills(id) {

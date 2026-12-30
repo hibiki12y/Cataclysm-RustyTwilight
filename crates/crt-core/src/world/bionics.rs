@@ -855,7 +855,7 @@ impl<'a> World<'a> {
             .item_definition(it.kind)
             .context("missing CBM definition")?;
         ensure!(
-            self.hp > 0 && it.position.is_none() && !it.equipped && def.kind == "BIONIC_ITEM",
+            self.hp > 0 && self.in_bag_or_hand(&it) && def.kind == "BIONIC_ITEM",
             "need a carried CBM"
         );
         let name = def.id.clone();

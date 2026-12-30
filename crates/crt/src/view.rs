@@ -1882,6 +1882,21 @@ impl View {
                 };
                 &description
             }
+            // What is no weapon has a name instead.
+            Outcome::Wielded(item) | Outcome::Stowed(item)
+                if game.world.weapon_stats(item).is_none() =>
+            {
+                let held = matches!(outcome, Outcome::Wielded(_));
+                let id = game.world.weapon_instance().filter(|_| held);
+                let name = self.name_of(game, id, item);
+                description = match (held, self.language.korean()) {
+                    (true, true) => format!("{name}(을)를 손에 들었습니다."),
+                    (true, false) => format!("Wielding - {name}"),
+                    (false, true) => format!("{name}(을)를 넣었습니다."),
+                    (false, false) => format!("Stowed the {name}."),
+                };
+                &description
+            }
             Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
             Outcome::Wielded(Item::Cudgel) => tr("곤봉을 들었습니다.", "Wielding the cudgel."),
             Outcome::Wielded(Item::Flail) => tr("도리깨를 들었습니다.", "Wielding the flail."),

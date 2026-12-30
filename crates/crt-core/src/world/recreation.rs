@@ -136,13 +136,14 @@ impl World<'_> {
         penalties.max().unwrap_or(0)
     }
 
-    /// BN asks for a wielded or worn instrument. CRT can wield weapons alone,
-    /// so an instrument that is neither weapon nor clothing needs free hands.
+    /// BN asks for a wielded or worn instrument. In older games the hands take
+    /// weapons alone, so an instrument that is neither weapon nor clothing
+    /// needs free hands there.
     fn holds(&self, item: u64) -> bool {
         let kind = self.instance(item).map(|i| i.kind);
         self.items.equipped(item)
             || kind.is_some_and(|kind| {
-                self.weapon_stats(kind).is_none()
+                self.grip_stats(kind).is_none()
                     && self.armor_stats(kind).is_none()
                     && self.weapon().is_none()
             })

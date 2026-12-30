@@ -79,8 +79,7 @@ impl World<'_> {
         let carried = |name: &str| {
             self.instances()
                 .find(|it| {
-                    it.position.is_none()
-                        && !it.equipped
+                    self.in_bag_or_hand(it)
                         && self.item_id(it.kind) == name
                         && self.conjured_seconds(it.id).is_none()
                 })
