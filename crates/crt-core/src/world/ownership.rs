@@ -562,6 +562,7 @@ impl World<'_> {
         );
         ensure!(self.vehicle(id).is_some(), "unknown vehicle");
         let owner = faction.filter(|f| foreign_faction(f)).map(str::to_owned);
+        let id = self.lowest_deck(id).map_or(id, |v| v.id);
         identity(self.vehicle_mut(id)).owner = owner;
         Ok(())
     }
@@ -572,7 +573,7 @@ impl World<'_> {
         if !self.ownership_enabled() {
             return None;
         }
-        let owner = self.vehicle(id)?.identity.as_ref()?.owner.as_deref()?;
+        let owner = self.lowest_deck(id)?.identity.as_ref()?.owner.as_deref()?;
         (!FREE.contains(&owner)).then_some(owner)
     }
 
@@ -581,7 +582,7 @@ impl World<'_> {
     /// way and nobody is looking.
     pub fn vehicle_theft_question(&self, id: u32) -> Option<&str> {
         let owner = self.vehicle_claimant(id)?;
-        let started = self.vehicle(id)?.identity.as_ref()?.old_owner.is_some();
+        let started = self.lowest_deck(id)?.identity.as_ref()?.old_owner.is_some();
         (!started || !self.theft_witnesses(owner).is_empty()).then_some(owner)
     }
 
@@ -593,9 +594,10 @@ impl World<'_> {
         };
         let now = (self.elapsed_moves / u64::from(crate::MOVES_PER_TURN)) as i64;
         let seen = !self.theft_witnesses(&owner).is_empty();
-        let Some(vehicle) = self.vehicle(id) else {
+        let Some(vehicle) = self.lowest_deck(id) else {
             return;
         };
+        let id = vehicle.id;
         let state = vehicle.identity.clone();
         let Some(state) = state else {
             return;

@@ -333,7 +333,9 @@ impl World<'_> {
             }
         }
         next.zone.clone_from(&id);
-        self.ensure_decks_fit(&next, false)?;
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            self.ensure_decks_fit(arriving, false)?;
+        }
         // Sweep the source half too. A narrow trailer must not drag an
         // offset load through a wall just because its nose is at the gate.
         for leaving in std::iter::once(&*v).chain(&towed) {
@@ -374,10 +376,12 @@ impl World<'_> {
             .crew_square(&next, data)
             .context("missing arrival seat")?;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;
+        let mut decks = vec![(None, self.upstairs(v.id))];
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
         self.move_racked_with(v.id, &id, next.origin);
         if let Some(towed) = towed_next {
+            decks.push((Some(towed.clone()), self.upstairs(towed.id)));
             // UNMOUNT_ON_MOVE cables stay behind with the departing map.
             report.produced.extend(self.shed_vehicle_cables(towed.id));
             let towed_id = towed.id;
@@ -399,9 +403,11 @@ impl World<'_> {
         )?;
         self.carry_harnessed_crossing(&old_zone, &mut next)?;
         // The place is known now, and so are its upper floors.
-        self.ensure_decks_fit(&next, false)?;
-        self.raise_ride_floors(&next, maps)?;
-        self.carry_decks(&next);
+        for (towed, upstairs) in decks {
+            let base = towed.as_ref().unwrap_or(&next);
+            self.ensure_decks_fit(base, false)?;
+            self.bring_decks(base, upstairs, maps)?;
+        }
         *self.vehicle_mut(v.id) = next.clone();
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
@@ -490,9 +496,11 @@ impl World<'_> {
                 *cost = square.map_or(*cost, |sq| sq.max(*cost));
             }
         }
-        self.ensure_decks_fit(&next, true)?;
-        self.raise_ride_floors(&next, maps)?;
-        self.carry_decks(&next);
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            self.ensure_decks_fit(arriving, true)?;
+            let upstairs = self.upstairs(arriving.id);
+            self.bring_decks(arriving, upstairs, maps)?;
+        }
         let old_zone = self.active_zone().to_owned();
         let old_origin = v.origin;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;

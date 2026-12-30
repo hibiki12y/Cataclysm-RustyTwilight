@@ -20,6 +20,7 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        state.join_decks();
         // BN can save a switched-on lamp on an empty battery. It goes out at
         // once, as on the next turn of BN.
         let systems = self.systems();
@@ -223,11 +224,11 @@ impl World<'_> {
                     }
                 }
                 ensure!(
-                    frames.contains(&[0, 0])
+                    (v.is_upper_deck() || frames.contains(&[0, 0]))
                         && v.parts
                             .iter()
                             .all(|p| frames.contains(&p.offset) && v.supports(data, p, false))
-                        && v.connected(),
+                        && saved.frames_joined(v),
                     "invalid custom chassis"
                 );
             }

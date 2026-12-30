@@ -614,6 +614,12 @@ impl<'a> World<'a> {
             map.standing_cost(player).is_some(),
             "invalid starting position {player:?}"
         );
+        Self::above_ground(map, player)
+    }
+
+    /// Also a floor where only the deck of a vehicle holds somebody.
+    fn above_ground(map: Map<'a>, player: Point) -> Result<Self> {
+        ensure!(map.at(player).is_some(), "invalid position {player:?}");
         Ok(Self {
             map,
             zones: zones::Zones::default(),

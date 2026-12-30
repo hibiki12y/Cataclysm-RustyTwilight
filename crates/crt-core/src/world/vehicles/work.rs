@@ -10,11 +10,19 @@ use crate::{
     MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VehicleWork {
-    Install { part: String, offset: [i16; 2] },
+    Install {
+        part: String,
+        offset: [i16; 2],
+    },
+    /// The first frame of a new deck on top of the vehicle.
+    Raise {
+        part: String,
+        offset: [i16; 2],
+    },
     Remove(usize),
     Repair(usize),
 }
@@ -44,23 +52,6 @@ impl Vehicle {
                 })
             })
     }
-    pub(super) fn connected(&self) -> bool {
-        let mut cells: BTreeSet<_> = self.parts.iter().map(|p| p.offset).collect();
-        let Some(first) = cells.pop_first() else {
-            return false;
-        };
-        let mut check = vec![first];
-        while let Some([x, y]) = check.pop() {
-            for [dx, dy] in [[-1, 0], [1, 0], [0, -1], [0, 1]] {
-                if let (Some(a), Some(b)) = (x.checked_add(dx), y.checked_add(dy)) {
-                    if cells.remove(&[a, b]) {
-                        check.push([a, b]);
-                    }
-                }
-            }
-        }
-        cells.is_empty()
-    }
 }
 
 impl World<'_> {
@@ -77,19 +68,27 @@ impl World<'_> {
             !self.conjured_vehicle(id),
             "a conjured vehicle cannot be worked on"
         );
-        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let raised = matches!(work, Raise { .. });
+        let mut v = if raised {
+            self.deck_to_raise(id)?
+        } else {
+            self.vehicle(id).context("unknown vehicle")?.clone()
+        };
+        let host = self.vehicle(id).context("unknown vehicle")?;
         ensure!(
             self.hp > 0
-                && self.boarded_vehicle().is_none()
-                && self.nearby(&v)
+                && self.off_the_vehicle(host)
+                && self.deck_in_reach(&v)
                 && !self.vehicle_has_cables(id)
-                && !v.engine_on
+                && !self.under_way(host)
                 && !v.shines(),
             "park and leave vehicle before working"
         );
         let data = &self.fleet.as_ref().expect("enabled").data;
         let (name, offset, key) = match &work {
-            Install { part, offset } => (part.as_str(), *offset, "install"),
+            Install { part, offset } | Raise { part, offset } => {
+                (part.as_str(), *offset, "install")
+            }
             Repair(i) | Remove(i) => {
                 let current = v.parts.get(*i).context("unknown part index")?;
                 (
@@ -125,10 +124,10 @@ impl World<'_> {
                 .context("work time overflow")?,
         };
         if !matches!(work, Repair(_)) {
-            self.ensure_jacked(&v, name)?;
+            self.ensure_jacked(host, name)?;
         }
         let at = v.position(offset).context("part outside map")?;
-        ensure!(self.can_access_items(at), "mount out of reach");
+        ensure!(self.mount_in_reach(&v, at), "mount out of reach");
         let mut requirements = recipes.resolve(rule)?;
         let mut next = self.clone();
         let mut report = VehicleReport::default();
@@ -139,11 +138,26 @@ impl World<'_> {
         let mut released = None;
         let mut removed_part = None;
         let mut drained = Vec::new();
+        let mut ended = false;
         match work {
-            Install { part, .. } => {
+            Install { part, .. } | Raise { part, .. } => {
                 ensure!(
-                    v.parts.len() < MAX_PARTS && (v.occupies(at) || self.has_room(&v, at)),
+                    v.parts.len() < MAX_PARTS
+                        && (v.occupies(at)
+                            || if v.is_upper_deck() {
+                                self.lowest_deck(id).is_some_and(|base| {
+                                    self.deck_square_is_free(base, &v.zone, offset)
+                                })
+                            } else {
+                                self.has_room(&v, at)
+                            }),
                     "invalid mount position"
+                );
+                self.check_deck_mount(&v, def, offset)?;
+                super::fittings::permit!(
+                    !raised || self.racked_vehicles(host.base()).is_empty(),
+                    "거치대에 실은 차량을 먼저 내리세요.",
+                    "Unload the bike rack first."
                 );
                 let frame = def.location == "structure";
                 ensure!(
@@ -185,7 +199,7 @@ impl World<'_> {
                 }
                 super::noise::join(&v, &mut new, data);
                 v.parts.push(new);
-                ensure!(!frame || v.connected(), "detached frame");
+                ensure!(!frame || self.stays_joined(&v), "detached frame");
                 if turrets && def.has_flag("TURRET") {
                     let kind = self.map.catalog().item_kind(&def.item);
                     let gun = self.instances().find(|it| {
@@ -229,17 +243,19 @@ impl World<'_> {
                 let mut old = v.parts.remove(i);
                 removed_part = Some(i);
                 super::labels::keep(&mut v, &old);
+                // The frames of the lowest deck keep an upper one in place.
+                ended = v.parts.is_empty() && v.is_upper_deck();
                 ensure!(
-                    !v.parts.is_empty() && old.charges == 0,
+                    (!v.parts.is_empty() || ended) && old.charges == 0,
                     "empty tank or retain a frame"
                 );
                 if def.location == "structure" {
                     ensure!(
-                        v.prototype != "none" || offset != [0, 0],
+                        v.is_upper_deck() || v.prototype != "none" || offset != [0, 0],
                         "retain the starting frame"
                     );
                     ensure!(
-                        !v.occupies(at) && v.connected(),
+                        !v.occupies(at) && self.stays_joined(&v),
                         "removal would disconnect the frame"
                     );
                 }
@@ -269,7 +285,7 @@ impl World<'_> {
                 if old.hp > 0 {
                     ensure!(self.can_drop_at(self.player), "no room for removed part");
                     match World::turret_gun_of(&old) {
-                        Some(gun) => released = Some((v.zone.clone(), gun)),
+                        Some(gun) => released = Some(gun),
                         None => recover = true,
                     }
                 }
@@ -280,16 +296,31 @@ impl World<'_> {
                 v.parts[i].hp = def.durability;
             }
         }
-        self.ensure_nobody_is_shut_in(self.vehicle(id).expect("checked"), &v)?;
+        if !raised {
+            self.ensure_nobody_is_shut_in(host, &v)?;
+        }
+        let bared = (removed_part.is_some() && v.is_upper_deck()).then(|| v.zone.clone());
         next.consume_requirements(recipes, &requirements, 1)?;
-        *next.vehicle_mut(id) = v;
+        let id = if raised {
+            next.add_deck(v.base(), v)?
+        } else if ended {
+            next.end_deck(id);
+            id
+        } else {
+            *next.vehicle_mut(id) = v;
+            id
+        };
+        if let Some(zone) = bared {
+            next.let_fall(&zone, &[at]);
+        }
         if let Some(removed) = removed_part {
             next.shift_rack_parts(id, removed);
         }
         if let Some((part, gun)) = mounted {
             next.mount_gun(TurretRef { vehicle: id, part }, gun)?;
         }
-        if let Some((zone, gun)) = released {
+        if let Some(gun) = released {
+            let zone = self.active_zone().to_owned();
             next.drop_stored_items(&zone, self.player, std::iter::once(gun));
             report.produced.push(gun);
         }
@@ -329,14 +360,21 @@ impl World<'_> {
                 v.tread(data, offset).is_some() || v.left_behind_a_door(data, offset)
             })
         };
-        let shut = std::iter::once(self.player)
+        let here = (before.zone == self.active_zone()).then_some(self.player);
+        let shut = here
+            .into_iter()
             .chain(
                 self.npcs()
                     .filter(|n| n.alive() && n.zone == before.zone)
                     .map(|n| n.position),
             )
-            .chain(self.zombies.iter().map(|z| z.position))
-            .any(|at| before.occupies(at) && free(before, at) && !free(after, at));
+            .chain(self.monsters_in(&before.zone).iter().map(|z| z.position))
+            .filter(|&at| before.occupies(at))
+            // Whoever stands on an upper deck would fall.
+            .any(|at| {
+                free(before, at) && !free(after, at)
+                    || before.is_upper_deck() && !after.occupies(at)
+            });
         ensure!(!shut, "someone is standing there");
         Ok(())
     }

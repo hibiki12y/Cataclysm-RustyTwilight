@@ -138,8 +138,10 @@ impl<'a> World<'a> {
         let Some(cost) = self.map.at(p).and_then(|cell| cell.move_cost()) else {
             return false;
         };
-        self.vehicle_at(p)
-            .map_or(cost == 2, |v| self.vehicle_aisle(v, p))
+        // A trap would stay in the air when an upper deck leaves.
+        self.vehicle_at(p).map_or(cost == 2, |v| {
+            !v.is_upper_deck() && self.vehicle_aisle(v, p)
+        })
     }
 
     fn supports_wire(&self, p: Point) -> bool {

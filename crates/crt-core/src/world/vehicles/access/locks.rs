@@ -257,7 +257,7 @@ impl World<'_> {
                 fitting_support_reason(v, data, def, *offset).map(str::to_owned)
             }
             VehicleWork::Remove(index) => fitting_remove_reason(v, data, *index).map(str::to_owned),
-            VehicleWork::Repair(_) => None,
+            VehicleWork::Raise { .. } | VehicleWork::Repair(_) => None,
         }
     }
 

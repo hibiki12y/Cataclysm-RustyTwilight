@@ -1,6 +1,6 @@
 //! Followers and vehicle stairs. The floor below the one of the survivor
 //! stands still, so a follower on another deck does not walk step by step:
-//! he arrives through the stairs once a turn, if a way leads to them.
+//! it arrives through the stairs once a turn, if a way leads to them.
 use super::super::{Vehicle, VehicleCatalog, World};
 use crate::{
     community::Duty,
@@ -40,6 +40,19 @@ impl World<'_> {
         !(zone == self.active_zone() && at == self.player)
             && self.npc_in_zone(zone, at).is_none()
             && !self.monsters_in(zone).iter().any(|m| m.position == at)
+    }
+
+    /// A free square of the deck beside this one.
+    pub(super) fn deck_square_beside(&self, v: &Vehicle, at: Point) -> Option<Point> {
+        let map = self.zone_map(&v.zone)?;
+        Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .find(|&p| {
+                v.occupies(p)
+                    && self.vehicle_foothold(map, v, p).is_some()
+                    && self.deck_square_is_empty(&v.zone, p)
+            })
     }
 
     /// Where the stairs lead to from `at` on the deck `v`: the next deck, and

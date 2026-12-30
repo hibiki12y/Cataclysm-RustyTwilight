@@ -6,6 +6,8 @@ use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
     pub(in crate::world) fn engine_heater_on(&self, vehicle: &Vehicle) -> bool {
+        // One engine warms every deck.
+        let vehicle = self.lowest_deck(vehicle.id).unwrap_or(vehicle);
         vehicle.engine_on
             && self.fleet.as_ref().is_some_and(|fleet| {
                 vehicle

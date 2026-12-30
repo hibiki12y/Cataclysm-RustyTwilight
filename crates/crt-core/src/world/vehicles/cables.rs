@@ -567,10 +567,16 @@ impl World<'_> {
     }
 
     pub fn vehicle_has_cables(&self, id: u32) -> bool {
-        self.fleet
-            .as_ref()
-            .and_then(|f| f.state.cables.as_ref())
-            .is_some_and(|c| c.members(id).is_some() || c.grid.iter().any(|g| g.vehicle == id))
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        // What joins the decks of one vehicle is no cable.
+        fleet.state.cables.as_ref().is_some_and(|c| {
+            fleet.state.decks(id).any(|v| {
+                c.links.iter().any(|link| link.a == v.id || link.b == v.id)
+                    || c.grid.iter().any(|g| g.vehicle == v.id)
+            })
+        })
     }
 
     /// The local clip must be reachable. For each other parked chassis,

@@ -6,6 +6,7 @@
 //!
 //! The floor of an upper deck need not have been visited. Nobody is there
 //! then, and the deck only follows the lowest one.
+mod build;
 mod crew;
 mod floors;
 mod ride;
@@ -144,6 +145,11 @@ impl World<'_> {
         self.fleet.iter().flat_map(move |f| f.state.decks(id))
     }
 
+    /// It has the owner, the name and the motion of the whole vehicle.
+    pub fn lowest_deck(&self, id: u32) -> Option<&Vehicle> {
+        self.decks(id).next()
+    }
+
     pub(super) fn deck_ids(&self, id: u32) -> Vec<u32> {
         self.decks(id).map(|v| v.id).collect()
     }
@@ -153,6 +159,14 @@ impl World<'_> {
         let base = self.vehicle(v.base()).filter(|_| v.is_upper_deck());
         let v = base.unwrap_or(v);
         v.speed != 0 || v.engine_on
+    }
+
+    /// The floor whose sky is over this vehicle. An upper deck whose floor
+    /// nobody has visited lies under the sky of the lowest one.
+    pub(super) fn sky_zone<'v>(&'v self, v: &'v Vehicle) -> &'v str {
+        let base = self.vehicle(v.base()).filter(|_| v.is_upper_deck());
+        let aloft = base.filter(|_| self.zone_map(&v.zone).is_none());
+        &aloft.unwrap_or(v).zone
     }
 
     /// The deck right above this one.
@@ -181,6 +195,11 @@ impl World<'_> {
                         .is_some_and(|mount| v.is_floor(&f.data, mount))
             })
         })
+    }
+
+    /// Ground, or the floor of an upper deck on this floor.
+    pub(in crate::world) fn has_floor(&self, cell: crate::Cell<'_>, at: Point) -> bool {
+        self.map.supported(cell) || self.deck_floor_at(self.active_zone(), at)
     }
 
     /// Whether a save can have somebody on this square. The vehicles come

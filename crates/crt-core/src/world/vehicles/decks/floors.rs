@@ -1,7 +1,10 @@
 //! The floors that the upper decks of a vehicle lie on. A place without an
 //! upper floor gets one when somebody goes up there, as stairs that a survivor
 //! builds do: the roofs of the floor below, and open air.
-use super::super::{Vehicle, World};
+use super::{
+    super::{Vehicle, World},
+    ride::Upstairs,
+};
 use crate::{
     overmap::{LevelCoord, RegionCoord, Vertical, SECTOR_SIZE},
     world::gates,
@@ -77,30 +80,18 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Before the decks move over the place of `next`: make the floors for
+    /// Bring the decks over the place of `next`, and make the floors for
     /// whoever stands on them. `maps` draws those of a BN world.
-    pub(in crate::world::vehicles) fn raise_ride_floors(
+    pub(in crate::world::vehicles) fn bring_decks(
         &mut self,
         next: &Vehicle,
+        upstairs: Upstairs,
         maps: Option<&MapLibrary>,
     ) -> Result<()> {
-        let ridden = |w: &Self, deck: &Vehicle| {
-            w.zone_map(&deck.zone).is_some()
-                && (w
-                    .npcs()
-                    .any(|n| n.zone == deck.zone && deck.occupies(n.position))
-                    || w.monsters_in(&deck.zone)
-                        .iter()
-                        .any(|m| deck.occupies(m.position)))
-        };
-        let top = self
-            .upper_decks(next.id)
-            .filter(|deck| ridden(self, deck))
-            .map(Vehicle::level)
-            .max();
-        for level in 1..=top.unwrap_or(0) {
+        for level in 1..=upstairs.top() {
             self.visit_floor_over(&next.zone, level, next.origin, maps)?;
         }
+        self.land_decks(next, upstairs);
         Ok(())
     }
 

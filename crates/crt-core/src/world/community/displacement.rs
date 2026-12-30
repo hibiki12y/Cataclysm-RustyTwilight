@@ -12,7 +12,7 @@ impl World<'_> {
         self.npc(id).is_some_and(|npc| self.is_ally(npc))
     }
 
-    fn can_move_aside(&self, npc: &Npc) -> bool {
+    pub(in crate::world) fn can_move_aside(&self, npc: &Npc) -> bool {
         !self.is_left_body(npc.id)
             && !self.is_hallu_npc(npc.id)
             && !self.is_vehicle_passenger(npc.id)

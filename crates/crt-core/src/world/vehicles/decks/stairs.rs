@@ -20,6 +20,8 @@ pub enum StairBlock {
     Blocked,
     /// Somebody stands on the other end.
     Occupied,
+    /// The survivor drags a vehicle along.
+    Dragging,
 }
 
 const fn flag(dir: Vertical) -> &'static str {
@@ -51,14 +53,18 @@ impl Vehicle {
 }
 
 impl World<'_> {
-    /// The deck that the part under the survivor leads to. `None` if he does
-    /// not stand on such a part, so that other stairs can be asked.
+    /// The deck that the part under the survivor leads to. `None` if the
+    /// survivor does not stand on such a part, so that other stairs can be asked.
     pub fn vehicle_stairs(&self, dir: Vertical) -> Option<Result<u32, StairBlock>> {
         let next = match self.deck_beyond(self.active_zone(), self.player, dir)? {
             Ok(id) => self.vehicle(id).expect("a deck"),
             Err(why) => return Some(Err(why)),
         };
+        if self.vehicle_grab().is_some() {
+            return Some(Err(StairBlock::Dragging));
+        }
         let taken = self.npc_in_zone(&next.zone, self.player).is_some()
+            && self.landing_yields(next).is_none()
             || self
                 .monsters_in(&next.zone)
                 .iter()
@@ -68,6 +74,21 @@ impl World<'_> {
         } else {
             Ok(next.id)
         })
+    }
+
+    /// The ally who makes room for the survivor at the other end of the
+    /// vehicle stairs, and where they go.
+    fn landing_yields(&self, next: &Vehicle) -> Option<(u32, Point)> {
+        let ally = self.npc_in_zone(&next.zone, self.player)?;
+        let willing = self.is_player_ally(ally.id) && self.can_move_aside(ally);
+        let to = willing.then(|| self.deck_square_beside(next, self.player));
+        Some((ally.id, to.flatten()?))
+    }
+
+    /// Who will step aside when the survivor takes the vehicle stairs.
+    pub fn ally_at_landing(&self, dir: Vertical) -> Option<u32> {
+        let id = self.vehicle_stairs(dir)?.ok()?;
+        Some(self.landing_yields(self.vehicle(id)?)?.0)
     }
 
     /// The deck on the other end of the vehicle stairs on this square.
@@ -140,6 +161,7 @@ impl World<'_> {
         let id = match self.vehicle_stairs(dir) {
             Some(Ok(id)) => id,
             Some(Err(StairBlock::Occupied)) => bail!("someone is in the way"),
+            Some(Err(StairBlock::Dragging)) => bail!("nothing can be dragged up stairs"),
             Some(Err(_)) => bail!("the vehicle stairs lead nowhere"),
             None => bail!("no vehicle stairs here"),
         };
@@ -180,6 +202,9 @@ impl World<'_> {
             let state = &mut next.fleet.as_mut().expect("enabled").state;
             state.boarded = Some(id);
             state.passenger_only = true;
+        }
+        if let Some((ally, to)) = next.landing_yields(&deck) {
+            next.npc_mut(ally).position = to;
         }
         let cost = self.elapsed_cost(MOVES_PER_TURN);
         next.transition(

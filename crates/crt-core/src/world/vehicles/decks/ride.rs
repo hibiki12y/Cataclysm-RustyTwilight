@@ -12,12 +12,26 @@ enum Who {
     Monster(usize),
 }
 
-/// Somebody on a deck, and where the deck takes them.
+/// Somebody on a deck.
 struct Rider {
     who: Who,
-    from: String,
-    zone: String,
-    at: Point,
+    /// The deck by its place in [`Upstairs::decks`], and the mount on it.
+    deck: usize,
+    mount: [i16; 2],
+}
+
+/// The upper decks of a vehicle before it moves, with everybody on them.
+pub(in crate::world::vehicles) struct Upstairs {
+    decks: Vec<Vehicle>,
+    riders: Vec<Rider>,
+}
+
+impl Upstairs {
+    /// The highest deck that needs a floor, because someone rides on it.
+    pub(super) fn top(&self) -> u8 {
+        let levels = self.riders.iter().map(|r| self.decks[r.deck].level());
+        levels.max().unwrap_or(0)
+    }
 }
 
 /// What a vehicle ran into.
@@ -325,36 +339,62 @@ impl World<'_> {
     /// on them. What lies on them stays where it is and falls once no floor
     /// of a deck is under it.
     pub(in crate::world::vehicles) fn carry_decks(&mut self, base: &Vehicle) {
-        if !base.has_decks() {
-            return;
+        if base.has_decks() {
+            let upstairs = self.upstairs(base.id);
+            self.land_decks(base, upstairs);
         }
-        let moves: Vec<(Vehicle, Vehicle)> = self
-            .upper_decks(base.id)
+    }
+
+    /// The upper decks where they are now. Ask before the lowest deck leaves
+    /// for another area, because the records of its decks leave with it.
+    pub(in crate::world::vehicles) fn upstairs(&self, id: u32) -> Upstairs {
+        let decks: Vec<_> = self.upper_decks(id).cloned().collect();
+        let riders = decks.iter().enumerate();
+        Upstairs {
+            riders: riders.flat_map(|(i, v)| self.deck_riders(i, v)).collect(),
+            decks,
+        }
+    }
+
+    /// Put the decks over the new place of the lowest one.
+    pub(in crate::world::vehicles) fn land_decks(
+        &mut self,
+        base: &Vehicle,
+        Upstairs { decks, riders }: Upstairs,
+    ) {
+        let landed: Vec<_> = decks
+            .iter()
             .map(|old| {
                 let mut new = old.posed_as(base);
                 if let Some(zone) = self.deck_zone(&base.zone, old.level()) {
                     new.zone = zone;
                 }
-                (old.clone(), new)
+                new
             })
             .collect();
-        let moved = |(old, new): &&(Vehicle, Vehicle)| {
+        let moved = |old: &Vehicle, new: &Vehicle| {
             (old.origin, old.facing, &old.zone) != (new.origin, new.facing, &new.zone)
         };
-        // On a ramp a deck takes the floor that the next one leaves. So find
-        // everybody before anybody moves.
-        let riders: Vec<_> = moves
-            .iter()
-            .filter(moved)
-            .flat_map(|(old, new)| self.deck_riders(old, new))
-            .collect();
-        for rider in riders {
-            self.carry_rider(rider);
+        // On a ramp a deck takes the floor that the next one leaves. That is
+        // why everybody was found before anybody moves.
+        for Rider { who, deck, mount } in riders {
+            let (old, new) = (&decks[deck], &landed[deck]);
+            let stays = matches!(who, Who::Survivor) && old.zone != new.zone;
+            if stays || !moved(old, new) || self.zone_map(&new.zone).is_none() {
+                continue;
+            }
+            if let Some(at) = new.position(mount) {
+                self.carry_rider(who, &old.zone, new.zone.clone(), at);
+            }
         }
-        for (_, new) in &moves {
+        for new in &landed {
             *self.vehicle_mut(new.id) = new.clone();
         }
-        for (old, _) in moves.iter().filter(moved) {
+        for (old, _) in decks
+            .iter()
+            .zip(&landed)
+            .filter(|(old, new)| moved(old, new))
+        {
             let mounts: std::collections::BTreeSet<_> = old
                 .parts
                 .iter()
@@ -366,47 +406,34 @@ impl World<'_> {
         }
     }
 
-    /// Everybody who stands on a deck, with the place that the deck takes them
-    /// to. The square to which the survivor returns on a parked floor is one.
-    fn deck_riders(&self, old: &Vehicle, new: &Vehicle) -> Vec<Rider> {
-        if self.zone_map(&old.zone).is_none() || self.zone_map(&new.zone).is_none() {
+    /// Everybody who stands on a deck. The square to which the survivor
+    /// returns on a parked floor is one.
+    fn deck_riders(&self, deck: usize, v: &Vehicle) -> Vec<Rider> {
+        if self.zone_map(&v.zone).is_none() {
             return Vec::new();
         }
         let rider = |who, at: Point| {
-            let mount = old.mount_at(at).filter(|_| old.occupies(at))?;
-            Some(Rider {
-                who,
-                from: old.zone.clone(),
-                zone: new.zone.clone(),
-                at: new.position(mount)?,
-            })
+            let mount = v.mount_at(at).filter(|_| v.occupies(at))?;
+            Some(Rider { who, deck, mount })
         };
         let npcs = self
             .npcs()
-            .filter(|n| n.zone == old.zone)
+            .filter(|n| n.zone == v.zone)
             .filter_map(|n| rider(Who::Npc(n.id), n.position));
         let monsters = self
-            .monsters_in(&old.zone)
+            .monsters_in(&v.zone)
             .iter()
             .filter_map(|m| rider(Who::Monster(m.spawn_index), m.position));
-        let survivor = if old.zone == self.active_zone() {
+        let survivor = if v.zone == self.active_zone() {
             self.player
         } else {
-            self.zones.parked[&old.zone].player
+            self.zones.parked[&v.zone].player
         };
-        let survivor = rider(Who::Survivor, survivor).filter(|_| old.zone == new.zone);
+        let survivor = rider(Who::Survivor, survivor);
         npcs.chain(monsters).chain(survivor).collect()
     }
 
-    fn carry_rider(
-        &mut self,
-        Rider {
-            who,
-            from,
-            zone,
-            at,
-        }: Rider,
-    ) {
+    fn carry_rider(&mut self, who: Who, from: &str, zone: String, at: Point) {
         let here = zone == self.active_zone();
         match who {
             Who::Npc(id) => {
@@ -432,7 +459,7 @@ impl World<'_> {
                 }
             }
             Who::Monster(slot) => {
-                self.rehouse_monster(&from, slot, (&zone, at));
+                self.rehouse_monster(from, slot, (&zone, at));
             }
         }
     }
@@ -467,7 +494,7 @@ impl World<'_> {
     }
 
     /// Run a drive on the floor of the lowest deck while the survivor is on
-    /// another one. Unlike [`World::with_parked_area`], his floor stays among
+    /// another one. Unlike [`World::with_parked_area`], that floor stays among
     /// the visited ones, because the upper decks move on it.
     pub(in crate::world::vehicles) fn swap_floor<T>(
         &mut self,

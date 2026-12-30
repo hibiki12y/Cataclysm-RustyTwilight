@@ -7,6 +7,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
+mod build;
 mod roads;
 
 fn data() -> &'static Catalog {
@@ -26,6 +27,8 @@ fn data() -> &'static Catalog {
                 tile("t_wall", 0, &["WALL"]),
                 item("frame", 10),
                 item("light", 1),
+                item("lead", 1000),
+                {"type":"GENERIC","id":"tire","name":"tire","symbol":"*","weight":13800,"volume":4},
                 {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,"autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]},
                 {"type":"weather_type","id":"clear","precip":"none"}
             ])
@@ -35,29 +38,62 @@ fn data() -> &'static Catalog {
     })
 }
 
+/// A minute with bare hands.
+fn quick() -> Value {
+    json!({"install":{"time":"1 m"},"removal":{"time":"1 m"}})
+}
+
 fn part(id: &str, location: &str, flags: &[&str]) -> Value {
     json!({"type":"vehicle_part","id":id,"name":id,"item":"light","location":location,
-        "symbol":"x","durability":100,"flags":flags})
+        "symbol":"x","durability":100,"flags":flags,"requirements":quick()})
 }
 
 fn cars() -> VehicleCatalog {
     let at = |x: i32, z: i32, parts: &[&str]| json!({"x":x,"y":0,"z":z,"parts":parts});
-    let rows = json!([
+    let mut rows = json!([
         {"type":"vehicle_part","id":"frame","name":"frame","item":"frame","location":"structure",
-         "symbol":"+","durability":100,"flags":["INITIAL_PART"]},
+         "symbol":"+","durability":100,"flags":["INITIAL_PART", "FOLDABLE"],"requirements":quick()},
         part("aisle", "center", &["AISLE", "BOARDABLE"]),
         part("seat", "center", &["SEAT", "BOARDABLE"]),
         part("wheel", "under", &["WHEEL", "STEERABLE"]),
+        {"type":"vehicle_part","id":"tower_wheel","name":"tower wheel","item":"tire","location":"under",
+         "symbol":"x","durability":100,"flags":["WHEEL"],"requirements":quick()},
+        part("hull", "under", &["FLOATS"]),
+        {"type":"vehicle_part","id":"ballast","name":"ballast","item":"lead","location":"center",
+         "symbol":"x","durability":100,"requirements":quick()},
         part("roof", "roof", &["ROOF"]),
         part("stairs", "center", &["AISLE", "BOARDABLE", "VEHICLE_STAIRS_UP"]),
         part("landing", "center", &["AISLE", "BOARDABLE", "VEHICLE_STAIRS_DOWN"]),
         {"type":"vehicle_part","id":"trunk","name":"trunk","item":"light","location":"on_floor",
-         "symbol":"x","durability":100,"flags":["CARGO"],"size":"100 L"},
+         "symbol":"x","durability":100,"flags":["CARGO"],"size":"100 L","requirements":quick()},
         {"type":"vehicle","id":"flat","name":"Flat","parts":[at(0,0,&["frame","seat","wheel"])]},
+        {"type":"vehicle","id":"ferry","name":"Ferry","parts":[
+            at(0,0,&["frame","hull"]), at(0,1,&["frame"])]},
+        {"type":"vehicle","id":"laden_ferry","name":"Ferry","parts":[
+            at(0,0,&["frame","hull"]), at(0,1,&["frame","ballast"])]},
+        {"type":"vehicle","id":"tent","name":"Tent","parts":[at(0,0,&["frame"]), at(0,1,&["frame"])]},
         {"type":"vehicle","id":"bus","name":"Bus","parts":[
             at(0,0,&["frame","seat","wheel"]), at(1,0,&["frame","stairs","wheel"]),
             at(0,1,&["frame","aisle","trunk","roof"]), at(1,1,&["frame","landing","roof"])]}
     ]);
+    let squares = |z: i32| (0..9).map(move |i| (i % 3, i / 3, z));
+    for top in 0..7 {
+        let parts: Vec<_> = (0..=top)
+            .flat_map(squares)
+            .map(|(x, y, z)| {
+                let wheel = z == 0 && x != 1 && y != 1;
+                let parts: &[_] = if wheel {
+                    &["frame", "tower_wheel"]
+                } else {
+                    &["frame"]
+                };
+                json!({"x":x,"y":y,"z":z,"parts":parts})
+            })
+            .collect();
+        let tower =
+            json!({"type":"vehicle","id":format!("tower_{top}"),"name":"Tower","parts":parts});
+        rows.as_array_mut().unwrap().push(tower);
+    }
     VehicleCatalog::from_json(&rows.to_string()).unwrap()
 }
 
@@ -74,6 +110,7 @@ fn yard(wave: Wave) -> World<'static> {
     w.enable_settlement(Calendar::default()).unwrap();
     w.enable_vehicles(&cars(), Calendar::default()).unwrap();
     w.enable_vehicle_cables().unwrap();
+    w.enable_vehicle_assembly().unwrap();
     w
 }
 
@@ -257,4 +294,77 @@ fn broken_or_covered_stairs_name_the_reason() {
     );
     w.player = HOME;
     assert_eq!(w.vehicle_stairs(Vertical::Up), None);
+}
+
+/// What: each deck on top makes a vehicle less stable. Why: BN compares the
+/// width of the wheel base with the height of the mass. How: towers of three by
+/// three frames on four wheels, against the values that BN 10803 gives for
+/// the same masses.
+#[test]
+fn a_tower_loses_its_stability() {
+    for (top, percent) in [100, 65, 30, 19, 14, 11, 9].into_iter().enumerate() {
+        let mut w = yard(Wave::CURRENT);
+        let model = format!("tower_{top}");
+        let id = w.spawn_vehicle(&model, HOME, Direction::East, 0).unwrap();
+        assert_eq!(w.decks(id).count(), top + 1);
+        assert_eq!(w.vehicle_stability(id), Some(percent), "{model}");
+    }
+}
+
+/// What: a load upstairs sinks a boat, though only the lowest deck carries it.
+/// Why: BN takes the buoyancy from the lowest deck and the mass from all. How:
+/// compare two ferries with one hull, one of them with lead upstairs.
+#[test]
+fn a_load_upstairs_sinks_the_ferry() {
+    let ferry = |model| {
+        let mut w = yard(Wave::CURRENT);
+        let id = w.spawn_vehicle(model, HOME, Direction::East, 0).unwrap();
+        let lift = w.vehicle_water_metrics(id).unwrap().max_buoyancy_n;
+        (w.vehicle_can_float(id), lift)
+    };
+    let (empty, laden) = (ferry("ferry"), ferry("laden_ferry"));
+    assert_eq!((empty.0, laden.0), (Some(true), Some(false)));
+    assert!(empty.1 > 0. && empty.1 == laden.1);
+}
+
+/// What: a wall on the upper floor leaves no room for a bus. Why: BN places a
+/// vehicle only where all decks fit. How: put a wall over an empty square, try
+/// to place the bus there, and try again without the wall.
+#[test]
+fn a_wall_above_leaves_no_room() {
+    let (mut w, _) = parked(Wave::CURRENT);
+    walk_to_stairs(&mut w);
+    for dir in [Vertical::Up, Vertical::Down] {
+        w.climb_vehicle(dir, None, None).unwrap();
+    }
+    let at = Point { y: 9, ..HOME };
+    for (terrain, fits) in [("t_wall", false), ("t_open_air", true)] {
+        let cell = crate::Cell {
+            terrain: data().terrain(terrain).unwrap(),
+            furniture: None,
+        };
+        w.edit_floor(&upstairs(), at, cell).unwrap();
+        let count = w.vehicles().count();
+        let placed = w.spawn_vehicle("bus", at, Direction::East, 0);
+        assert_eq!(placed.is_ok(), fits);
+        assert_eq!(w.vehicles().count(), count + if fits { 2 } else { 0 });
+    }
+}
+
+/// What: the survivor cannot drag a vehicle up the stairs. Why: BN refuses
+/// it. How: take hold of a cart beside the stairs, try, and let go.
+#[test]
+fn nothing_is_dragged_up_the_stairs() {
+    let (mut w, _) = parked(Wave::CURRENT);
+    walk_to_stairs(&mut w);
+    let beside = Point { x: 7, y: 5 };
+    let cart = w.spawn_vehicle("flat", beside, Direction::East, 0).unwrap();
+    w.grab_vehicle(cart, 0).unwrap();
+    assert_eq!(
+        w.vehicle_stairs(Vertical::Up),
+        Some(Err(StairBlock::Dragging))
+    );
+    assert!(w.climb_vehicle(Vertical::Up, None, None).is_err());
+    w.release_vehicle_grab();
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
 }

@@ -56,7 +56,14 @@ impl<'a> World<'a> {
     fn floors_below(&self) -> Vec<String> {
         let mut floors = vec![self.active_zone().to_owned()];
         while floors.len() <= MAX_DEPTH {
-            let Some(next) = self.floor_beside(&floors[floors.len() - 1], Vertical::Down) else {
+            let zone = &floors[floors.len() - 1];
+            // The street under a deck can be one with buildings.
+            let next = if self.in_wave(gates::VEH_DECKS) {
+                self.floor_past_ledge(zone, Vertical::Down)
+            } else {
+                self.floor_beside(zone, Vertical::Down)
+            };
+            let Some(next) = next else {
                 break;
             };
             floors.push(next);
@@ -168,7 +175,9 @@ impl<'a> World<'a> {
         for level in 0..k {
             let p = point(2 * level + 1, 2 * k);
             let level = level as usize;
-            if !open(maps[level], maps.get(level + 1).copied(), p) {
+            if !open(maps[level], maps.get(level + 1).copied(), p)
+                || self.deck_floor_at(&floors[level], p)
+            {
                 return false;
             }
         }

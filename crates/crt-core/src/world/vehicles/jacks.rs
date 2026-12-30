@@ -40,7 +40,7 @@ impl World<'_> {
     pub fn vehicle_jacking(&self, id: u32, work: &VehicleWork) -> Option<Jacking> {
         let v = self.vehicle(id)?;
         let part = match work {
-            VehicleWork::Install { part, .. } => part,
+            VehicleWork::Install { part, .. } | VehicleWork::Raise { part, .. } => part,
             VehicleWork::Remove(index) => &v.parts.get(*index)?.part,
             VehicleWork::Repair(_) => return None,
         };

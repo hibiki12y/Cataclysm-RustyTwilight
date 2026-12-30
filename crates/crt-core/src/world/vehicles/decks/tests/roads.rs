@@ -2,6 +2,8 @@
 use super::{super::super::VehicleAction, *};
 use crate::{catalog::checkout::checkout, community::Duty, Action, Cell, Map};
 
+mod trip;
+
 const SIDE: u16 = 64;
 const START: Point = Point { x: 30, y: 30 };
 
@@ -32,6 +34,10 @@ fn region(rows: &[(Point, &str)]) -> World<'static> {
 
 /// The wide valley has no upper floors, so the bus stands in the next region.
 fn valley() -> World<'static> {
+    fresh(false)
+}
+
+fn fresh(weather: bool) -> World<'static> {
     let data = &checkout().0;
     let mut w = field(&[]);
     w.set_survivor(Survivor::new(data)).unwrap();
@@ -44,11 +50,19 @@ fn valley() -> World<'static> {
     w.enable_ranged().unwrap();
     w.enable_settlement(Calendar::default()).unwrap();
     w.enable_lifecycle(42).unwrap();
+    if weather {
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_food_temperature().unwrap();
+    }
     w.enable_senses(Calendar::default()).unwrap();
     w.enable_community(data.community_catalog().unwrap())
         .unwrap();
     w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
         .unwrap();
+    if weather {
+        w.enable_vehicle_refrigeration().unwrap();
+    }
     w.enable_vehicle_cables().unwrap();
     w.enable_traps(42).unwrap();
     w.enable_vehicle_hazards(42).unwrap();
@@ -181,11 +195,6 @@ fn who_is_upstairs_rides_along() {
         assert_eq!(mounts(&w), before);
     }
     assert_ne!(w.vehicle(1).unwrap().origin, from);
-    let mut fresh = bus(&[]);
-    fresh
-        .spawn_vehicle("bicycle", Point { x: 1, y: 60 }, Direction::East, 0)
-        .ok();
-    drop(fresh);
 }
 
 /// What: the survivor goes upstairs in a rolling bus, which rolls on without
@@ -314,7 +323,7 @@ fn a_friend_uses_the_stairs() {
     assert!(w.deck_holds(&upstairs(), at));
     let mut w = reload(&w);
     w.climb_vehicle(Vertical::Down, None, None).unwrap();
-    // Put him back up, as if he had been too far away.
+    // Back upstairs, as if the friend had been too far away.
     w.npc_mut(id).zone = upstairs();
     w.npc_mut(id).position = at;
     w.player = Point { x: 30, y: 40 };

@@ -312,6 +312,15 @@ impl World<'_> {
             carrier.zone == self.active_zone(),
             "carrier vehicle is not on the active floor"
         );
+        let decks = |v: &Vehicle| {
+            permit!(
+                !v.has_decks(),
+                "여러 층으로 된 차량은 아직 자전거 거치대에 싣거나 실을 수 없습니다.",
+                "Multideck vehicles cannot load or be loaded on bike racks yet."
+            );
+            Ok(())
+        };
+        decks(carrier)?;
         let line = rack_line(&fleet.state.vehicles, carrier, data, rack_part);
         permit!(
             !line.is_empty(),
@@ -325,6 +334,7 @@ impl World<'_> {
                 continue;
             }
             if let Some(parts) = match_rack_candidate(carrier, &line, cand) {
+                decks(cand)?;
                 chosen = Some((cand.id, parts));
                 break;
             }

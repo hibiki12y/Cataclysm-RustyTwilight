@@ -42,6 +42,10 @@ impl Session<'_> {
             self.stair_push = Some((direction, plan));
             return Ok(());
         }
+        let world = &self.mission.world;
+        let aside = world
+            .ally_at_landing(direction)
+            .and_then(|id| Some(world.npc(id)?.name.clone()));
         if let Err(error) = self.mission.travel_vertical(direction) {
             if self.mission.fuse_holds_stairs(direction) {
                 self.notice = Some(Notice::FuseHolds);
@@ -67,6 +71,13 @@ impl Session<'_> {
             return Err(error);
         }
         self.record_crossing(key, false);
+        if let Some(name) = aside {
+            self.tell(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                &format!("{name}이(가) 비켜섭니다."),
+                &format!("{name} moves out of the way for you."),
+            ));
+        }
         Ok(())
     }
 
@@ -117,6 +128,10 @@ fn blocked_deck(why: crt_core::StairBlock) -> crate::messages::Message {
         Occupied => (
             "누군가 계단 반대쪽을 막고 있다.",
             "Someone is in the way at the other end of the stairs.",
+        ),
+        Dragging => (
+            "계단에서는 물건을 끌고 다닐 수 없다.",
+            "You can't drag things up and down stairs.",
         ),
     };
     crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en)

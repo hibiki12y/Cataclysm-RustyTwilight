@@ -615,7 +615,9 @@ impl<'a> World<'a> {
             if trap.visibility > 0 {
                 self.practice("traps", trap.visibility as u32, 10);
             }
-            if !trap.benign && trap.action != "none" {
+            // BN tells nothing about the air around a deck or a roof.
+            let air = trap.action == "ledge" && self.in_wave(super::gates::VEH_DECKS);
+            if !trap.benign && trap.action != "none" && !air {
                 self.trap_note(p, trap, TrapOutcome::Spotted, None, 0, None);
             }
         }
