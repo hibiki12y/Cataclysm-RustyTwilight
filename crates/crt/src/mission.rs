@@ -8,7 +8,7 @@ pub use clock::ClockStart;
 mod diary;
 #[cfg(test)]
 pub(crate) use diary::DiaryChange;
-pub(crate) use diary::{format_change, format_time, Diary};
+pub(crate) use diary::{format_change, format_date, format_time, Diary};
 mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;

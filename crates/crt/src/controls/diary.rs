@@ -71,7 +71,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             };
             game.mission
                 .diary
-                .export_to_dir(dir, game.export_language())
+                .export_to_dir(dir, game.mission.calendar(), game.export_language())
                 .context("diary export failed")?;
             Err(Said(Message::new(
                 Tone::Good,
@@ -303,6 +303,50 @@ mod tests {
         let written = std::fs::read_to_string(dir.join("diary.txt")).unwrap();
         assert!(written.contains("내보내기 시험"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What: a page carries the date and the time of the calendar, on the
+    /// screen and in the exported file. Why: BN `diary::new_page` keeps
+    /// `calendar::turn`, but every first page said day 1, 00:00. How: write one
+    /// page at the start of spring 16 at 8:00 and one after a second.
+    #[test]
+    fn a_page_has_the_date_of_the_calendar() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        s.cancel();
+        s.key('.').unwrap();
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        for (language, dates) in [
+            (
+                Language::En,
+                [
+                    "Year 1, Spring, day 16 08:00:00",
+                    "Year 1, Spring, day 16 08:00:01",
+                ],
+            ),
+            (
+                Language::Ko,
+                ["1년째, 봄, 16일 08:00:00", "1년째, 봄, 16일 08:00:01"],
+            ),
+        ] {
+            let list = panels::current(&s, language).expect("diary panel");
+            for (row, date) in list.rows.iter().zip(dates) {
+                assert!(
+                    row.cells.iter().any(|c| c.contains(date)),
+                    "{:?}",
+                    row.cells
+                );
+            }
+            let dir = temp_dir("dates");
+            s.set_export_dir(Some(&dir));
+            s.set_export_language(language);
+            assert!(s.choose(ID, 0, Deed::Act(EXPORT)).unwrap_err().is::<Said>());
+            let text = std::fs::read_to_string(dir.join("diary.txt")).unwrap();
+            assert!(dates.iter().all(|date| text.contains(date)), "{text}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Verify the diary panel renders cleanly in KO and EN at both 56x21 and

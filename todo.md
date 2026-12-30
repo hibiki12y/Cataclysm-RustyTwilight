@@ -2485,6 +2485,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] **X03** [기타 활동](src/activity_handlers.cpp)을 이식한다 (`misc-activities`, `items-power-armor`, `items-relic-active`). BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
   - CRT: 정해진 시간, 일출·일몰과 자정까지 기다리기, 숨 고르기와 날씨가 바뀔 때까지 기다리기는 된다.
 - [x] **X04** [일지](src/diary.cpp)와 [튜토리얼](src/gamemode_tutorial.cpp)을 이식한다 (`misc-diary`, `misc-tutorial`).
+  - 일지의 쪽과 내보낸 파일은 BN처럼 해, 계절, 날과 시각을 표시한다. 달력이 없는 게임은 시작한 뒤의 날을 센다.
 
 ### 의도적으로 다르게 두는 규칙
 
