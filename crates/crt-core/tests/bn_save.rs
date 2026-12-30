@@ -1,5 +1,5 @@
 //! BN character import through the live inventory and native snapshot paths.
-use crt_core::{BnSave, BodyPart, Catalog, Item, MapSpec, Point, World};
+use crt_core::{BnSave, BodyPart, Catalog, Item, MapSpec, Point, Wave, World};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
@@ -450,7 +450,8 @@ fn an_implant_without_its_prerequisite_comes_along() {
 
 /// BN counts the slots of a body part at the operation only, and only with the
 /// option `CBM_SLOTS_ENABLED`. Import legs with more implants than the slots of
-/// CRT allow, save and load. A body with room keeps the limit of older games.
+/// CRT allow, save and load. A body with room has no limit now either, and
+/// keeps it in games of release 0.211.0 and older.
 #[test]
 fn a_crowded_body_comes_along() {
     let legs = [
@@ -459,24 +460,33 @@ fn a_crowded_body_comes_along() {
         "bio_dex_enhancer",
         "bio_speed",
     ];
-    let begin = |ids: &[&str]| {
+    let begin = |ids: &[&str], wave: Wave| {
         let mut raw = native_powers();
         raw["player"]["my_bionics"] = ids.iter().map(|id| json!({"id":id})).collect();
         raw["player"]["max_power_level"] = json!("0 kJ");
         raw["player"]["power_level"] = json!("0 kJ");
         let save = BnSave::parse(&encoded(raw), data()).unwrap();
+        let mut save = serde_json::to_value(save).unwrap();
+        save["wave"] = json!(wave);
+        let save: BnSave = serde_json::from_value(save).unwrap();
         let mut w = fresh();
+        w.enable_wave(wave).unwrap();
         w.import_bn_save(&save).unwrap();
         w
     };
-    let w = begin(&legs);
-    assert!(w.bionic_slots_used("leg_l") > data().bionic_slots("leg_l"));
-    assert!(!w.bionic_slots_limited());
-    let mut copy = begin(&legs);
-    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
-        .unwrap();
-    assert_eq!(bytes(&copy), bytes(&w));
-    assert!(begin(&legs[..1]).bionic_slots_limited());
+    for (wave, limited) in [
+        (Wave::CURRENT, false),
+        (Wave::of_release("0.211.0").unwrap(), true),
+    ] {
+        let w = begin(&legs, wave);
+        assert!(w.bionic_slots_used("leg_l") > data().bionic_slots("leg_l"));
+        assert!(!w.bionic_slots_limited());
+        let mut copy = begin(&legs, wave);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&copy), bytes(&w));
+        assert_eq!(begin(&legs[..1], wave).bionic_slots_limited(), limited);
+    }
 }
 
 fn fresh_with_implants(ids: &[&str]) -> anyhow::Result<()> {
@@ -1516,7 +1526,7 @@ fn imported_gloves_before_boots_preserve_and_validate_worn_ids() {
 /// makes the left hand busier, so the shield must go on the right.
 #[test]
 fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
-    use crt_core::{Side, Wave};
+    use crt_core::Side;
     let raw = glove_owner(&[
         "gauntlet_fencing_l",
         "gloves_leather",

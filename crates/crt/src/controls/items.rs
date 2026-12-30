@@ -345,6 +345,8 @@ impl ItemMenu {
                 Action::EquipPickup(it.id, pickup::recorded_gear(world, key)?)
             }
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
+            (Mode::Carried, false, 'x') => Action::Wield(it.id),
+            (Mode::Carried, false, '&') => Action::Wear(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
                 self.drop_action(world, it, key)?
             }
@@ -1072,9 +1074,33 @@ impl Session<'_> {
                 let side = if key == '[' { Side::Left } else { Side::Right };
                 self.act(key, Action::SetShieldSide(id, side));
             }
-            ('e', None) if carried && self.mission.survival => {
+            // BN `w` and `W` for a garment, which `e` puts on or takes off.
+            ('x', None) if carried && self.mission.survival => {
+                let id = selected()?.id;
+                ensure!(
+                    world.wield_change(id) != Outcome::Blocked,
+                    "item cannot be wielded"
+                );
+                if matches!(origin, super::KeyOrigin::Player) && self.ask_before_wield(id) {
+                    return Ok(());
+                }
+                self.request_item(key, Action::Wield(id))?;
+            }
+            ('&', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
                 if self.tell_wear_denial(id) {
+                    return Ok(());
+                }
+                ensure!(
+                    self.mission.world.wear_change(id) != Outcome::Blocked,
+                    "item cannot be worn"
+                );
+                self.request_item(key, Action::Wear(id))?;
+            }
+            ('e', None) if carried && self.mission.survival => {
+                let id = selected()?.id;
+                let held = world.weapon_instance() == Some(id);
+                if !held && self.tell_wear_denial(id) {
                     return Ok(());
                 }
                 if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {

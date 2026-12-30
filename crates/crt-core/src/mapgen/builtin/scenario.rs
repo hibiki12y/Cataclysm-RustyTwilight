@@ -576,7 +576,9 @@ mod tests {
             .with("south_west", "lake_lab_surface")
             .with("north_west", "cargo_ship_surface");
         for (id, turns) in [("bridge_north", 0), ("bridge_east", 1)] {
-            let placed = maps.scenario_tile(data, id, &around, 42, 0).unwrap();
+            let placed = maps
+                .scenario_tile(data, id, &around, (42, 0), true)
+                .unwrap();
             for span in [placed, draw(id, &around)] {
                 for y in 0..=LAST {
                     for x in [0, 1, LAST - 1, LAST] {

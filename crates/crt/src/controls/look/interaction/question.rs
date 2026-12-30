@@ -247,6 +247,10 @@ pub(super) fn of(
             "이건 꽤 중요해보입니다. 신경 다발을 찢어 엽니까?".into(),
             "This looks important.  Tear open nerve cluster?".into(),
         ),
+        "slip_bars" => (
+            format!("{name}을(를) 빠져나갑니까?"),
+            format!("Slip through the {name}?"),
+        ),
         "temple_fswitch" => (
             format!("{name}을(를) 누릅니까?"),
             format!("Flip the {name}?"),

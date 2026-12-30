@@ -34,6 +34,8 @@ pub enum ResidentAil {
     Pollen,
     Migo,
     Zapped,
+    /// Shaken up: slower, clumsy and unobservant.
+    Dazed,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -90,6 +92,11 @@ impl Npc {
         self.ail(ResidentAil::Zapped, now).is_some()
     }
 
+    /// BN `dazed`: two points of dexterity and five of perception.
+    pub(super) fn dazed(&self, now: u64) -> bool {
+        self.ail(ResidentAil::Dazed, now).is_some()
+    }
+
     /// The moves a second that paralysis, sap, shocks and fumes take.
     pub(super) fn ail_speed_penalty(&self, now: u64) -> u32 {
         let paralysis = self
@@ -100,7 +107,8 @@ impl Npc {
             .into_iter()
             .filter(|&kind| self.ail(kind, now).is_some())
             .count() as u32;
-        paralysis + sap + 10 * fumes + if self.zapped(now) { 1000 } else { 0 }
+        let daze = self.ail(ResidentAil::Dazed, now).map_or(0, |_| 3);
+        paralysis + sap + daze + 10 * fumes + if self.zapped(now) { 1000 } else { 0 }
     }
 }
 

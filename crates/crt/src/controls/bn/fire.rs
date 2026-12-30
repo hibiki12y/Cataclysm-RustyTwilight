@@ -23,6 +23,8 @@ impl Session<'_> {
             self.begin_aim(None)
         } else if world.weapon_instance().is_none() && !world.quick_draws().is_empty() {
             self.open_panel(FIRE.id)
+        } else if world.reaches_squares() {
+            self.begin_reach()
         } else if world.reach() > 1 && !self.mission.phase.finished() {
             self.mode = Mode::Reach;
             Ok(())
@@ -144,6 +146,7 @@ mod tests {
         let held = run.mission.world.apply(Action::ToggleInstance(spear));
         assert!(matches!(held, Outcome::Wielded(_)), "{held:?}");
         desk.press(Input::Char('*'), &mut run);
-        assert_eq!(run.mode, Mode::Reach);
+        assert_eq!(run.mode, Mode::Aim);
+        assert!(run.aim.unwrap().reach);
     }
 }

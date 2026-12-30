@@ -204,6 +204,8 @@ impl Progress {
                 data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
             })
         };
+        let limited =
+            !wave.reaches(crate::world::gates::SM_CBM_SLOTS) || data.counts_bionic_slots();
         let mut slots = body::Slots::default();
         for module in input.my_bionics.iter().filter(|m| earlier(&m.id)) {
             slots.add(data, &module.id);
@@ -224,7 +226,7 @@ impl Progress {
                 });
                 continue;
             };
-            if !earlier(&module.id) && !slots.take(data, &module.id) {
+            if limited && !earlier(&module.id) && !slots.take(data, &module.id) {
                 warnings.insert(body::crowded(&module.id));
                 continue;
             }

@@ -397,8 +397,7 @@ impl World<'_> {
         let spools = self
             .instances()
             .filter(|it| {
-                it.position.is_none()
-                    && !it.equipped
+                self.in_bag_or_hand(it)
                     && it.count == 1
                     && self.conjured_seconds(it.id).is_none()
                     && self.tow_spool(self.item_id(it.kind)).is_some()

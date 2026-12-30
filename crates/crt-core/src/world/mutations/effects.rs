@@ -14,7 +14,7 @@ impl Mutations {
             .map(|id| data.mutation(id).expect("known").modifiers);
         self.modifiers = Self::combined_modifiers(traits);
     }
-    pub(super) fn combined_modifiers(
+    pub(in crate::world) fn combined_modifiers(
         traits: impl Iterator<Item = MutationModifiers> + Clone,
     ) -> MutationModifiers {
         let stat = |get: fn(MutationModifiers) -> StatModifier| {

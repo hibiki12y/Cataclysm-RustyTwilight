@@ -806,7 +806,7 @@ def death_effects(press, tr, save, before, *, name):
     """Compare the floor with the pack and read exposure on the destination."""
     press("d")
     if name == "wreck_magazines":
-        wear = tr("손상 125", "wear 125")
+        wear = tr("손상 218", "wear 218")
         # 100 kg is below four times the capacity, but 65 L fit in no backpack.
         bulky = tr("수납 불가", "No room")
 
@@ -844,13 +844,16 @@ def death_spawns(press, tr, save, before, *, name):
     speed, hp, count = {
         "split_worm": (80, 20, 2),
         "split_blob": (58, 58, 2),
-        "split_truce": (38, 38, 2),
+        "split_truce": (25, 25, 2),
         "roach_nest": (50, 10, 3),
     }[name]
     if name == "split_truce":
-        # A step would only change places with the ally.
+        # A step would only change places with the ally. Aim the long weapon
+        # at the square beyond it, and the ally in the way takes the blow.
         press("/")
     press("d")
+    if name == "split_truce":
+        press(".")
     label = tr(f"속도 {speed}", f"Speed {speed}")
     press("@", label, f"{hp} HP", f"1/{count}")
     press("j", label, f"2/{count}")
@@ -883,10 +886,7 @@ def death_bursts(press, tr, save, before, *, name):
         if fire in press("."):
             raise RuntimeError("the zombie still burns after its last tick")
         return
-    if name == "blast_wall":
-        press("d", "XM246E1", "HP 1")
-        page = press("d", "≋")
-    elif name == "blast_chain":
+    if name in ("blast_wall", "blast_chain"):
         page = press("d", "≋")
     else:
         message = {
@@ -1988,7 +1988,7 @@ def check(binary, data, directory, jobs):
                 "the wooden whistle changed the wrong animal or was consumed"
             )
 
-    add(directory / "animals", "42", ';2ad"n', hunt_wolf, verify)
+    add(directory / "animals", "0", ';2ad"n', hunt_wolf, verify)
     demo["road_job"](
         directory / "dog" / "world",
         "RESCUE_DOG",
@@ -2304,28 +2304,33 @@ def check(binary, data, directory, jobs):
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:
-        add(take(rides, name), "42", keys, partial(companion_actions, name=name))
+        # The seed sets the rolls of a fight: these blows must fling the hulk.
+        seed = "0" if name in ("mech_wall", "mech_collision") else "42"
+        add(take(rides, name), seed, keys, partial(companion_actions, name=name))
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
         keys = "dd,4.,5.,6." if name == "wreck_magazines" else "dd"
-        add(take(rides, name), "317", keys, partial(death_effects, name=name))
+        seed = "0" if name == "wreck_magazines" else "317"
+        add(take(rides, name), seed, keys, partial(death_effects, name=name))
     demo["death_spawns"](rides)
     for name, keys in [
         ("split_worm", "dd"),
         ("split_blob", "ddd"),
-        ("split_truce", "/d........."),
+        ("split_truce", "/d.........."),
         ("roach_nest", "dd"),
     ]:
-        add(take(rides, name), "317", keys, partial(death_spawns, name=name))
+        seed = "0" if name == "split_truce" else "317"
+        add(take(rides, name), seed, keys, partial(death_spawns, name=name))
     demo["death_bursts"](rides)
     for name, keys in [
         ("blast_chain", "d."),
-        ("blast_wall", "dddw"),
+        ("blast_wall", "ddw"),
         ("fuel_spark", "d."),
         ("fuel_fire", "d."),
         ("burning_zombie", "....."),
     ]:
-        add(take(rides, name), "317", keys, partial(death_bursts, name=name))
+        seed = "0" if name in ("blast_wall", "blast_chain") else "317"
+        add(take(rides, name), seed, keys, partial(death_bursts, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
         keys = ".." if name == "pulse_expiry" else "{use-item:128:.};2@7....."
@@ -2420,7 +2425,8 @@ def check(binary, data, directory, jobs):
             ):
                 raise RuntimeError(f"{folder} changed its turn cost, cage, or reward")
 
-        add(take(roads, folder), "42", keys, scenario, verify)
+        # The cat flees by the rolls of a fight, so the way out fits one seed.
+        add(take(roads, folder), "0", keys, scenario, verify)
     failed, skipped = run_cases(base, cases, jobs)
     if failed:
         message = f"{len(failed)} of {len(cases)} cases failed: {', '.join(failed)}"

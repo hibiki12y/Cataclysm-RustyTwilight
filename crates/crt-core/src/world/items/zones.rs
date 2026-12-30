@@ -189,10 +189,11 @@ impl Items {
             .collect();
         // Generated ammunition, magazines and factory parts belong to the
         // incoming ground ids and must be shifted exactly once with them.
-        self.ammo.import_ground(incoming.ammo, offset);
+        self.ammo.import_ground(incoming.ammo.into_inner(), offset);
         self.portions.extend(
             incoming
                 .portions
+                .into_inner()
                 .into_iter()
                 .map(|(id, n)| (id + offset, n)),
         );
@@ -210,7 +211,8 @@ impl Items {
                 .into_iter()
                 .map(|(id, state)| (id + offset, state)),
         );
-        self.native.import_ground(incoming.native, offset);
+        self.native
+            .import_ground(incoming.native.into_inner(), offset);
         self.nested.extend(incoming.nested.shifted(offset));
         self.native_tags.extend(
             incoming
@@ -227,7 +229,7 @@ impl Items {
                 p
             }));
         debug_assert!(
-            incoming.carried_batches.is_empty(),
+            incoming.carried.is_empty(),
             "a new zone must not have carried batches"
         );
         let stacks = incoming
@@ -260,19 +262,54 @@ impl Items {
         let next_parked_id = self.next_ground_id();
         let mut batches = std::mem::replace(&mut self.batches, next.batches);
         self.batches.stamp(next_active_id);
-        batches.retain(|&id, batch| {
-            if batch.position.is_none() {
-                self.batches.insert(id, *batch);
-                false
-            } else {
-                true
-            }
-        });
+        for id in self.carried.ids() {
+            let batch = batches.remove(&id).expect("carried batch");
+            self.batches.insert(id, batch);
+        }
         batches.stamp(next_parked_id);
         Ground {
             batches,
             stacks: std::mem::replace(&mut self.ground, next.stacks),
         }
+    }
+}
+
+/// What was known about both floors before a short look at the other one.
+pub(in crate::world) struct Visit {
+    home: (u64, u64),
+    sums: super::Sums,
+    parked: (u64, u64),
+    during: (u64, u64),
+}
+
+impl Items {
+    /// [`Items::change_ground`] for an operation that comes back at once.
+    pub(in crate::world) fn visit_ground(&mut self, next: Ground) -> (Ground, Visit) {
+        let home = self.batches.revision();
+        let parked = next.batches.revision();
+        let sums = std::mem::take(&mut self.sums);
+        let ground = self.change_ground(next);
+        let during = self.batches.revision();
+        let visit = Visit {
+            home,
+            sums,
+            parked,
+            during,
+        };
+        (ground, visit)
+    }
+
+    /// Come back. After a visit that changed no item both floors keep their
+    /// revisions, so nothing about them is counted again.
+    pub(in crate::world) fn leave_ground(&mut self, home: Ground, visit: Visit) -> Ground {
+        let same = self.batches.revision() == visit.during;
+        let mut parked = self.change_ground(home);
+        if same {
+            self.batches.restore_revision(visit.home);
+            self.sums = visit.sums;
+            parked.batches.restore_revision(visit.parked);
+        }
+        parked
     }
 }
 
@@ -873,7 +910,47 @@ mod tests {
         }
     }
 
-    /// Check that `carried_batches` and `GroundTile::batches` partition
+    /// What: a look at another floor keeps the revisions of both floors, and a
+    /// change there gives new ones.
+    /// Why: sums and food are counted again for each new revision. An old
+    /// revision after a change would leave them wrong.
+    /// How: read the other floor, then put a rock down there, then change the
+    /// bag from there, and compare the revisions and the load each time.
+    #[test]
+    fn a_look_at_another_floor_counts_nothing_again() {
+        let data = crate::catalog::checkout::data();
+        let mut w = game();
+        w.enter_zone("below", Some(floor(data, "t_floor"))).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        put(&mut w, EAST, "rock");
+        let rag = w
+            .give_starting_item(data.item_kind("rag").unwrap())
+            .unwrap();
+        let known = |w: &World| {
+            let parked = &w.zones.parked["below"].ground.batches;
+            (w.items.batches.revision(), parked.revision())
+        };
+        let load = w.load().weight_mg;
+        let before = known(&w);
+        let far = w.with_parked_area("below", |w| (w.square_sum(EAST).units, w.load().weight_mg));
+        assert_eq!(far, Some((0, load)));
+        assert_eq!(known(&w), before);
+        assert_eq!((w.square_sum(EAST).units, w.load().weight_mg), (1, load));
+
+        w.with_parked_area("below", |w| put(w, EAST, "rock"))
+            .unwrap();
+        let changed = known(&w);
+        assert!(changed.0 != before.0 && changed.1 != before.1);
+        let far = w.with_parked_area("below", |w| w.square_sum(EAST).units);
+        assert_eq!(far, Some(1));
+
+        w.with_parked_area("below", |w| w.put_unit(rag, Some(EAST)));
+        assert!(w.load().weight_mg < load);
+        assert!(known(&w).0 != changed.0 && known(&w).1 != changed.1);
+        w.items.assert_partition();
+    }
+
+    /// Check that `carried` and `GroundTile::batches` partition
     /// `items.batches`, that parked floors satisfy the same invariant, and that
     /// `ground_instances_at(p)` yields the exact ascending-id sequence of
     /// `instances().filter(|i| i.position == Some(p))` across batch splits,

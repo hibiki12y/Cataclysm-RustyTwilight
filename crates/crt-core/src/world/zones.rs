@@ -70,6 +70,11 @@ impl<'a> World<'a> {
         zone.ground = self
             .items
             .change_ground(replace(&mut zone.ground, Ground::empty()));
+        self.swap_area_creatures(zone);
+    }
+
+    /// The map with its creatures, without the items.
+    fn swap_area_creatures(&mut self, zone: &mut Zone<'a>) {
         std::mem::swap(&mut self.map, &mut zone.map);
         std::mem::swap(&mut self.zombies, &mut zone.monsters);
     }
@@ -84,7 +89,9 @@ impl<'a> World<'a> {
     ) -> Option<T> {
         let mut floor = self.zones.parked.remove(id)?;
         let zone = Arc::make_mut(&mut floor);
-        self.swap_area_contents(zone);
+        let next = replace(&mut zone.ground, Ground::empty());
+        let (home, visit) = self.items.visit_ground(next);
+        self.swap_area_creatures(zone);
         let player = replace(&mut self.player, zone.player);
         let active = self.zones.active.replace(id.to_owned());
         // A ridden slot belongs to the source even if a slot here has the same number.
@@ -95,7 +102,8 @@ impl<'a> World<'a> {
         self.mounts = mounts;
         self.zones.active = active;
         self.player = player;
-        self.swap_area_contents(zone);
+        self.swap_area_creatures(zone);
+        zone.ground = self.items.leave_ground(home, visit);
         self.zones.parked.insert(id.to_owned(), floor);
         Some(result)
     }
@@ -393,6 +401,7 @@ impl<'a> World<'a> {
         self.haul_report = None;
         self.haul_rest = None;
         self.haul_across(&old, departure, driver.is_some());
+        self.settle_furniture_grip();
         self.observe();
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);

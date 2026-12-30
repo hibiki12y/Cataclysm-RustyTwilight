@@ -30,7 +30,7 @@ use crate::{
 const LETTERS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ItemName {
+pub(crate) struct ItemName {
     name: String,
     /// The time left and the sign of a note. They stay when the name is cut.
     tail: String,
@@ -53,6 +53,16 @@ impl ItemName {
     /// The name of a vessel stands in brackets behind that of its drink.
     pub fn fill(&mut self, drink: &str) {
         self.name = format!("{drink} ({})", self.name);
+    }
+
+    /// The number of things inside a container.
+    pub fn hold(&mut self, language: Language, items: usize) {
+        self.name = language
+            .text(
+                &format!("{} {items} 개", self.name),
+                &format!("{} with {items} items", self.name),
+            )
+            .to_owned();
     }
 
     /// BN writes the number of equal items before their name.
@@ -949,7 +959,7 @@ impl View {
 
     /// As in BN, a label replaces `plain`, the time that a conjured item has
     /// left follows, and stars around both tell of a note.
-    pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
+    pub(crate) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
         let unfinished = || {
             let craft = state?.craft.as_deref()?;
@@ -975,6 +985,10 @@ impl View {
             name,
             tail: mods_tail(world, id),
         };
+        if world.heats_food(id) {
+            item.tail
+                .push_str(self.language.text(" (가열 사용)", " (heats)"));
+        }
         if let Some(moves) = world.fish_trap_left(id) {
             // Hours and minutes until a set trap has caught, rounded up.
             let minutes = moves.div_ceil(100).div_ceil(60);

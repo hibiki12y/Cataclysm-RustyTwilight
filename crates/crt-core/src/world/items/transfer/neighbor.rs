@@ -71,7 +71,7 @@ impl<'a> World<'a> {
                                 w.transfer_hold_square(vehicle, part) == Some(at)
                             }
                         };
-                        points_here && w.place_items(place).contains(&id)
+                        points_here && w.lies_at(id, place)
                     })
                     .context("item not on the adjacent square")?;
                 let ids = w
@@ -101,7 +101,7 @@ impl<'a> World<'a> {
             let item = self
                 .with_parked_area(&area, |w| {
                     w.player = at;
-                    if !w.transfer_places().contains(&from) || !w.place_items(from).contains(&id) {
+                    if !w.lies_at(id, from) {
                         report.reason = Some(TransferStays::NoRoom);
                         return Ok(None);
                     }

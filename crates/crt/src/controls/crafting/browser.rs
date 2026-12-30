@@ -1,6 +1,8 @@
 //! The BN picker is presentation state. Only a successful craft records a
 //! command, using the ordinal in the original, unfiltered list of recipes.
 
+use std::collections::BTreeSet;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::crafting::{Recipe, RecipeCatalog, RecipeCategory};
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,13 @@ pub(super) struct Browser {
     result: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_filter: Option<String>,
+    /// Recipes that nobody has read yet stand above the others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unread_first: bool,
+    /// What the cursor has read in this list. BN sorts a list only when it
+    /// opens, so these stay where they were until then.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    passed: BTreeSet<String>,
 }
 
 impl Browser {
@@ -29,6 +38,8 @@ impl Browser {
             show_all: false,
             result: false,
             previous_filter: None,
+            unread_first: false,
+            passed: BTreeSet::new(),
         }
     }
 
@@ -138,6 +149,10 @@ impl CraftMenu {
         self.browser.as_ref().is_some_and(|b| b.show_all)
     }
 
+    pub(crate) fn sorts_unread(&self) -> bool {
+        self.browser.as_ref().is_some_and(|b| b.unread_first)
+    }
+
     pub(crate) fn selected_tab(&self) -> Option<(&str, &str)> {
         self.browser
             .as_ref()
@@ -207,6 +222,12 @@ impl CraftMenu {
                 rows[..=i].rotate_right(1);
             }
         }
+        if browser.unread_first && (sub != "CSC_*_RECENT" || !query.is_empty()) {
+            rows.sort_by_cached_key(|r| {
+                let read = prefs.read_recipes.contains(&r.id) && !browser.passed.contains(&r.id);
+                read || !mission.can_follow(&r.id)
+            });
+        }
         rows
     }
 
@@ -230,6 +251,9 @@ impl CraftMenu {
                 .is_some_and(|text| !legal_query(text))
             || self.editing
                 && (browser.quantity || browser.result || self.index != 0 || self.detail != 0)
+            || !browser
+                .passed
+                .is_subset(&session.scenario_controls.read_recipes)
             || !mission
                 .recipes()
                 .and_then(|c| browser.tab(c))
@@ -256,6 +280,7 @@ impl CraftMenu {
         if let Some(browser) = &mut self.browser {
             browser.quantity = false;
             browser.result = false;
+            browser.passed.clear();
         }
     }
 
@@ -347,13 +372,68 @@ impl Session<'_> {
                 .context("recipe is not in this list")?;
             self.crafting.index = index;
             self.crafting.detail = 0;
-            if self.mission.can_follow(id) {
-                self.scenario_controls.read_recipes.insert(id.to_owned());
-            }
+            self.read_recipe(id);
         } else {
             bail!("unknown recipe choice");
         }
         Ok(())
+    }
+
+    fn read_recipe(&mut self, id: &str) {
+        if self.mission.can_follow(id) && self.scenario_controls.read_recipes.insert(id.to_owned())
+        {
+            if let Some(browser) = &mut self.crafting.browser {
+                browser.passed.insert(id.to_owned());
+            }
+        }
+    }
+
+    /// Keep the cursor on a recipe that took another place in the list.
+    fn follow_recipe(&mut self, id: &str) {
+        let rows = self.crafting.display_rows(self);
+        if let Some(index) = rows.iter().position(|r| r.id == id) {
+            self.crafting.index = index;
+        }
+    }
+
+    /// Whether `V` can ask before it marks recipes as read.
+    pub(crate) fn can_mark_recipes(&self) -> bool {
+        self.mode == Mode::Crafting
+            && self.crafting.browsing()
+            && !self.crafting.recipe_prompt()
+            && !self.crafting.choosing_batch()
+    }
+
+    /// The recipes that `V` marks: the new ones of this list, or every known
+    /// recipe once the list has none.
+    fn unread_here(&self) -> Vec<&str> {
+        self.crafting
+            .display_rows(self)
+            .into_iter()
+            .map(|recipe| recipe.id.as_str())
+            .filter(|id| {
+                !self.scenario_controls.read_recipes.contains(*id) && self.mission.can_follow(id)
+            })
+            .collect()
+    }
+
+    pub(crate) fn marks_all_recipes(&self) -> bool {
+        self.unread_here().is_empty()
+    }
+
+    /// MARK_ALL_RECIPES_READ, after the player said yes.
+    pub(crate) fn mark_recipes_read(&mut self) {
+        if !self.can_mark_recipes() {
+            return;
+        }
+        let mut ids: Vec<String> = self.unread_here().into_iter().map(Into::into).collect();
+        if ids.is_empty() {
+            let known = CraftMenu::default().rows(&self.mission);
+            ids = known.into_iter().map(|r| r.id.clone()).collect();
+        }
+        for id in &ids {
+            self.read_recipe(id);
+        }
     }
 
     /// Preserve the classic menu for old saves, replays and an interrupted job.
@@ -454,11 +534,9 @@ impl Session<'_> {
                 } else {
                     menu.index = cycle(menu.index, rows.len(), down);
                     let id = &rows[menu.index].id;
-                    if self.mission.can_follow(id) {
-                        self.scenario_controls.read_recipes.insert(id.clone());
-                    }
+                    self.read_recipe(id);
                 }
-                menu.detail = 0;
+                self.crafting.detail = 0;
             }
             'a' | 'd' | '{' | '}' => {
                 let step = if matches!(key, 'a' | 'd') { 3 } else { 1 };
@@ -475,11 +553,17 @@ impl Session<'_> {
             }
             'e' => browser.result = true,
             'v' => {
-                let id = recipe.id.clone();
-                let read = &mut self.scenario_controls.read_recipes;
-                if !read.remove(&id) {
-                    read.insert(id);
+                let id = recipe.id.as_str();
+                if self.scenario_controls.read_recipes.remove(id) {
+                    browser.passed.remove(id);
+                    self.follow_recipe(id);
+                } else {
+                    self.read_recipe(id);
                 }
+            }
+            'U' => {
+                browser.unread_first = !browser.unread_first;
+                self.follow_recipe(&recipe.id);
             }
             '*' | '!' => {
                 let id = recipe.id.clone();

@@ -203,7 +203,7 @@ fn portable_game_refuses_illiterate_and_low_battery() {
 fn a_held_instrument_plays_and_gives_morale() {
     let data = data();
     let mut w = world(Wave::CURRENT, room());
-    // Hands that hold a weapon have no room for an instrument.
+    // An instrument in the bag makes no music.
     let kind = data.item_kind("ukulele").unwrap();
     let id = w.give_starting_item(kind).unwrap();
     let bat = w
@@ -212,7 +212,7 @@ fn a_held_instrument_plays_and_gives_morale() {
     w.wield_starting_item(bat).unwrap();
     let why = w.toggle_instrument(id).unwrap_err().to_string();
     assert!(why.contains("hold or wear"), "{why}");
-    w.apply(Action::ToggleInstance(bat));
+    w.apply(Action::Wield(id));
     let rule = data.item_definition("ukulele").unwrap().uses.values();
     let rule = rule
         .filter_map(|u| match &u.rule {

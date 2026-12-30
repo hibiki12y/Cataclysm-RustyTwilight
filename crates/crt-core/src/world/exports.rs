@@ -242,7 +242,8 @@ pub use super::mutations::{Newcomer, PurificationPreview};
 pub use super::needs::NeedDeath;
 pub use super::needs::Needs;
 pub use super::news::{
-    FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+    FieldLine, FieldNews, FriendMove, FriendNews, FurnitureMove, FurnitureNews, HalluNews,
+    ShotEffect, WorldNews,
 };
 pub use super::ownership::{TheftReport, ThiefMode};
 pub use super::parasites::Infestation;
@@ -267,7 +268,8 @@ pub use super::senses::EdgeSquare;
 pub use super::senses::EdgeSubject;
 pub use super::senses::Opening;
 pub use super::senses::OpeningResident;
-pub use super::senses::{HearingProtection, OvermapNote, Visibility};
+pub use super::senses::{HearingProtection, OvermapNote, SoundLevel, Visibility};
+pub use super::settlement::drag::FurnitureHandle;
 pub use super::settlement::processing::smoker::FoodStation;
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildSite;
@@ -346,3 +348,4 @@ pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;
 pub use super::worksite::alien::Nerves;
 pub use super::worksite::locks::DoorNudge;
+pub use super::worksite::portal::Victory;

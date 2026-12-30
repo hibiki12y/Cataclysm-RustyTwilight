@@ -1,0 +1,185 @@
+//! The portal at the bottom of the Central Lab and the end of the invasion
+//! (BN `iexamine::dimensional_portal`, `game::win`).
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::world::{
+    features::subsystem::Subsystem,
+    gates,
+    work::{Choice, Finish, Job, Plan, Target, Words, Worker},
+    World, MOVES_PER_TURN,
+};
+use crate::Point;
+
+const ACTION: &str = "dimensional_portal";
+const PORTAL: &str = "t_dimensional_portal";
+const CLOSED: &str = "t_thconc_floor";
+/// How far from the examined square the portal closes.
+const REACH: u32 = 5;
+
+/// How the survivor ended the invasion.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Victory {
+    /// The clock of the world when the portal closed.
+    at: u64,
+    /// The survivor went into the portal instead of a bomb.
+    pub sacrificed: bool,
+}
+
+impl Subsystem for Victory {
+    fn wave() -> u16 {
+        gates::W_PORTAL
+    }
+
+    /// A mod can bring a dead survivor back, so a sacrifice does not prove
+    /// that the survivor is dead now.
+    fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+        ensure!(self.at <= world.elapsed_moves, "victory in the future");
+        Ok(())
+    }
+}
+
+fn site(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
+        return None;
+    };
+    let here = world.player;
+    let near = here.x.abs_diff(at.x) <= 1 && here.y.abs_diff(at.y) <= 1;
+    (near && world.examine_action(at) == Some(ACTION)).then_some(at)
+}
+
+fn gone() -> Words {
+    Words::new("이제 할 수 없는 일입니다.", "This cannot be done now.")
+}
+
+/// Every kind of bomb that the survivor has can be chosen. Without one the
+/// line stays and says what is missing.
+pub(super) const CLOSE: Job = Job {
+    id: "portal_close",
+    wave: gates::W_PORTAL,
+    name: ("이곳에서 닫는다", "Close from here"),
+    choices: |world, worker, target| {
+        if site(world, worker, target).is_none() {
+            return Vec::new();
+        }
+        let mut choices: Vec<Choice> = Vec::new();
+        for (_, id, name) in world.portal_bombs() {
+            if choices.iter().all(|c| c.pick != id) {
+                choices.push(Choice {
+                    pick: id.to_owned(),
+                    label: Some(Words::new(name, name)),
+                    ..Choice::default()
+                });
+            }
+        }
+        if choices.is_empty() {
+            choices.push(Choice::default());
+        }
+        choices
+    },
+    plan: |world, order| {
+        site(world, order.worker, &order.target).ok_or_else(gone)?;
+        match world.portal_bombs().iter().any(|bomb| bomb.1 == order.pick) {
+            true => Ok(Plan::default()),
+            false => Err(Words::new(
+                "소형핵을 필요로 합니다",
+                "Requires a nuclear explosive",
+            )),
+        }
+    },
+    finish: |world, work| {
+        let at = site(world, work.order.worker, &work.order.target).context("no portal")?;
+        let (id, _, name) = world
+            .portal_bombs()
+            .into_iter()
+            .find(|(_, id, _)| *id == work.order.pick)
+            .context("no bomb for the portal")?;
+        let said = Words::new(
+            format!("활성화된 {name}(을)를 포탈에 던져넣습니다!"),
+            format!("You throw the armed {name} into the portal!"),
+        );
+        world.dismiss_item(id);
+        world.close_portal(at, false)?;
+        Ok(Finish {
+            said: vec![said],
+            ..Finish::default()
+        })
+    },
+    ..Job::PLAIN
+};
+
+pub(super) const SACRIFICE: Job = Job {
+    id: "portal_sacrifice",
+    wave: gates::W_PORTAL,
+    name: ("스스로를 희생한다", "Sacrifice yourself"),
+    choices: |world, worker, target| {
+        site(world, worker, target)
+            .map(|_| Choice::default())
+            .into_iter()
+            .collect()
+    },
+    plan: |world, order| {
+        site(world, order.worker, &order.target).ok_or_else(gone)?;
+        Ok(Plan {
+            moves: 0,
+            note: Some(Words::new(
+                "이 선택은 당신을 죽게 하지만, 포탈을 닫을 것입니다.",
+                "This will kill you, but close the portal",
+            )),
+        })
+    },
+    finish: |world, work| {
+        let at = site(world, work.order.worker, &work.order.target).context("no portal")?;
+        world.give_up_life();
+        world.close_portal(at, true)?;
+        Ok(Finish::default())
+    },
+    ..Job::PLAIN
+};
+
+impl World<'_> {
+    /// How the survivor closed the portal, once it is closed.
+    pub fn victory(&self) -> Option<Victory> {
+        self.features.victory.as_deref().copied()
+    }
+
+    /// The seconds from the start of the game to the victory, those that were
+    /// played in BN included.
+    pub fn seconds_to_victory(&self) -> Option<u64> {
+        let since = (self.elapsed_moves - self.victory()?.at) / u64::from(MOVES_PER_TURN);
+        Some(self.seconds_played().saturating_sub(since))
+    }
+
+    /// The carried items with the flag `CLOSES_PORTAL`, also those inside of
+    /// others: id, kind and English name.
+    fn portal_bombs(&self) -> Vec<(u64, &str, &str)> {
+        let mut open: Vec<u64> = self
+            .items
+            .carried_batch_entries()
+            .map(|(id, _)| id)
+            .collect();
+        let mut found = Vec::new();
+        while let Some(id) = open.pop() {
+            open.extend(self.items.nested_children(id));
+            let def = self
+                .kind_anywhere(id)
+                .and_then(|kind| self.item_definition(kind));
+            if let Some(def) = def.filter(|def| def.flags.contains("CLOSES_PORTAL")) {
+                found.push((id, def.id.as_str(), def.name.as_str()));
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
+    fn close_portal(&mut self, at: Point, sacrificed: bool) -> Result<()> {
+        self.turn_around(at, PORTAL, CLOSED, REACH)?;
+        self.features.victory = Some(Box::new(Victory {
+            at: self.elapsed_moves,
+            sacrificed,
+        }));
+        Ok(())
+    }
+}

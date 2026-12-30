@@ -2,6 +2,7 @@
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
 mod advanced;
+mod bile_spray;
 pub(super) mod bosses;
 mod chickenbot;
 pub(in crate::world) mod control;

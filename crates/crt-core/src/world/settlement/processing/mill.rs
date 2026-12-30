@@ -261,8 +261,7 @@ pub(super) fn name(world: &World<'_>, kind: Item) -> String {
 /// BN's `is_non_rotten_crafting_component`, not rotten.
 pub(super) fn carried(world: &World<'_>) -> Vec<(u64, Item, u32)> {
     let items = world.instances().filter(|it| {
-        it.position.is_none()
-            && !it.equipped
+        world.in_bag_or_hand(it)
             && !world.item_favorite(it.id)
             && !world.food_for_npc(it.id).is_some_and(|f| {
                 f.stats.spoils_seconds > 0 && f.age_seconds > f.stats.spoils_seconds

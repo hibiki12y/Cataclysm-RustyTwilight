@@ -208,6 +208,9 @@ impl Language {
         // A seated survivor has the driving actions in place of the main list.
         // Only that list of an open screen offers the vehicle (`$`), and the
         // lists, which include the devices of the vehicle, stay in reach.
+        // These two answer the warning of the safe mode first.
+        let warned = game.safe_mode_warns();
+        let free = |key| !(warned && matches!(key, '!' | '\''));
         let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
             let pick = if game.menu.detail_cursor().is_some() && matches!(key, 'r' | 'R') {
@@ -228,12 +231,13 @@ impl Language {
                 ']' if !current && game.mission.scenario_world() => '<',
                 _ => key,
             };
-            item(Some(key), label, pick)
+            item(Some(key).filter(|&key| current || free(key)), label, pick)
         });
         let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
             let key = if def.id == "chat" { Some('C') } else { def.key };
+            let key = key.filter(|&key| free(key));
             item(key, self.text(ko, en), Command::Panel { id })
         });
         // The key means this in every screen. The button is on the main list.
@@ -355,6 +359,9 @@ impl Language {
         if mapped && !scenario {
             items.push(('g', tr("경로", "Route")));
         }
+        if !scenario && mission.pickup_window() && !mission.phase.finished() {
+            items.push(('g', tr("줍기", "Pick up")));
+        }
         if mapped && !scenario && game.guide_exit.is_some() && !mission.phase.finished() {
             items.push(('>', tr("출구로 이동", "Walk to exit")));
         }
@@ -431,7 +438,7 @@ impl Language {
             items.extend([
                 ('o', tr("문 열기", "Open door")),
                 ('c', tr("문 닫기", "Close door")),
-                ('.', tr("한 턴 대기", "Wait")),
+                ('.', tr("한 턴 대기", "Pause")),
             ]);
             if mission.survival {
                 items.extend([
@@ -488,7 +495,9 @@ impl Language {
                 if mission.scenario_world() {
                     actions.push(('0', tr("자신에게 조준점 이동", "Center on character")));
                 }
-                if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
+                if game.aim.is_some_and(|aim| aim.reach) {
+                    actions.push(('.', tr("공격", "Attack")));
+                } else if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
                     actions.push(('.', tr("던지기", "Throw")));
                 } else {
                     if world.can_cycle_fire_mode() {
@@ -702,6 +711,15 @@ impl Language {
                 ('*', tr("즐겨찾기 전환", "Toggle favorite")),
                 ('!', tr("숨김 전환", "Hide/show recipe")),
                 ('v', tr("읽음/읽지 않음", "Read/unread")),
+                ('V', tr("전부 읽은 것으로 표시", "Mark all as read")),
+                (
+                    'U',
+                    if game.crafting.sorts_unread() {
+                        tr("원래 순서로 표시", "Show in the usual order")
+                    } else {
+                        tr("읽지 않은 제작법 우선 표시", "Show unread recipes first")
+                    },
+                ),
                 (
                     'u',
                     if game.crafting.shows_unavailable() {

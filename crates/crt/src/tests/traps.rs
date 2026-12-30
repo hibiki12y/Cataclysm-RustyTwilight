@@ -99,6 +99,23 @@ fn resumed(game: &Session) -> Session<'static> {
     next
 }
 
+/// What: another seed gives an imported world other dice for combat and wounds.
+/// Why: the import never seeded them, so every world rolled the same. How:
+/// import one save with two seeds, compare the streams and reopen the game.
+#[test]
+fn an_imported_world_rolls_combat_from_its_seed() {
+    let streams = |seed| {
+        let game = imported_hazards(None, 0, seed);
+        let state = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
+        assert!(resumed(&game).mission.imported_world());
+        ["combat", "drops", "hits"].map(|name| state["streams"][name].clone())
+    };
+    let (first, second) = (streams(1), streams(2));
+    for (a, b) in first.iter().zip(&second) {
+        assert!(!a.is_null() && a != b, "{a}");
+    }
+}
+
 /// A half-selected disarm must remain free in both languages and survive a restart.
 /// Resume with the native source removed and verify that the trap yields salvage only once.
 #[test]

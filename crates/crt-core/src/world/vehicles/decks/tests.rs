@@ -25,6 +25,7 @@ fn data() -> &'static Catalog {
                 tile("t_open_air", 2, &["NO_FLOOR", "TRANSPARENT"]),
                 tile("t_rock", 0, &[]),
                 tile("t_wall", 0, &["WALL"]),
+                {"type":"furniture","id":"f_chair","name":"chair","symbol":"#","move_cost_mod":1,"required_str":4,"flags":["TRANSPARENT"]},
                 item("frame", 10),
                 item("light", 1),
                 item("lead", 1000),
@@ -351,8 +352,9 @@ fn a_wall_above_leaves_no_room() {
     }
 }
 
-/// What: the survivor cannot drag a vehicle up the stairs. Why: BN refuses
-/// it. How: take hold of a cart beside the stairs, try, and let go.
+/// What: the survivor cannot drag a vehicle or furniture up the stairs. Why:
+/// BN refuses it. How: take hold of a cart beside the stairs, try, and let go.
+/// Then do the same with a chair.
 #[test]
 fn nothing_is_dragged_up_the_stairs() {
     let (mut w, _) = parked(Wave::CURRENT);
@@ -366,5 +368,21 @@ fn nothing_is_dragged_up_the_stairs() {
     );
     assert!(w.climb_vehicle(Vertical::Up, None, None).is_err());
     w.release_vehicle_grab();
+    let mut around = Direction::ALL
+        .into_iter()
+        .filter_map(|d| w.player().neighbor(d));
+    let chair = around.find(|&p| w.vehicle_at(p).is_none()).unwrap();
+    let cell = crate::Cell {
+        furniture: Some(data().furniture("f_chair").unwrap()),
+        ..w.map().at(chair).unwrap()
+    };
+    w.edit_floor(&w.active_zone().to_owned(), chair, cell)
+        .unwrap();
+    w.grab_furniture(chair).unwrap();
+    assert_eq!(
+        w.vehicle_stairs(Vertical::Up),
+        Some(Err(StairBlock::Dragging))
+    );
+    w.release_furniture().unwrap();
     w.climb_vehicle(Vertical::Up, None, None).unwrap();
 }

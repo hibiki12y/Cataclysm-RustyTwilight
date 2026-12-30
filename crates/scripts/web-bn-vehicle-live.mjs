@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
-import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { received, waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 /// Open the page and collect what the server and the page say.
 async function connect(context, origin) {
@@ -19,7 +19,7 @@ async function connect(context, origin) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
-      const frame = JSON.parse(payload);
+      const frame = received(page, payload);
       if (!frame.snapshot) return;
       restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
       frame.snapshot.scene = scenes.apply(frame.snapshot.scene);

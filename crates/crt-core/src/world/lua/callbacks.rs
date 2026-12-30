@@ -169,6 +169,8 @@ impl World<'_> {
         };
         let item_id = match action {
             Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
             | Action::Pickup(id)
             | Action::EquipPickup(id, _)
             | Action::Drop { id, .. } => Some(id),
@@ -177,6 +179,8 @@ impl World<'_> {
         };
         let event = match action {
             Action::ToggleInstance(id) => self.gear_change(id),
+            Action::Wield(id) => self.wield_change(id),
+            Action::Wear(id) => self.wear_change(id),
             Action::ToggleGear(kind) => self.gear_shortcut(kind),
             Action::Pickup(id) => self.pickup_preview(id),
             Action::EquipPickup(id, gear) => self.pickup_equip_preview(id, gear),
@@ -320,6 +324,8 @@ impl World<'_> {
         if !matches!(
             action,
             Action::ToggleInstance(_)
+                | Action::Wield(_)
+                | Action::Wear(_)
                 | Action::ToggleGear(_)
                 | Action::Drop { .. }
                 | Action::Pickup(_)
@@ -368,6 +374,8 @@ impl World<'_> {
         }
         let item_id = match action {
             Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
             | Action::Pickup(id)
             | Action::EquipPickup(id, _)
             | Action::Drop { id, .. } => Some(id),

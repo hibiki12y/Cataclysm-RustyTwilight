@@ -146,10 +146,10 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
         "--melee",
         "10",
     ];
-    // Residents fight at the shelter doorway, delaying the bicycle and garden
-    // walks and moving away from the player at the end of the errand.
-    let bike = "aeddvawssssssssssssssss1aaa$x3.$i1/horn_bi";
-    let garden = "aeddvawssssssssssssssss|6t.|6s*2.|6";
+    // Residents can fight at the shelter doorway and delay the bicycle and
+    // garden walks. They move away from the player at the end of the errand.
+    let bike = "aeddvawssssssssssssss1aaa$x3.$i1/horn_bi";
+    let garden = "aeddvawssssssssssssss|6t.|6s*2.|6";
     // The burden of the bag lowers dodge, so four blows break the grab at the door.
     let bank = "\"a....22222ssss3666988888888777887788";
     let errand = "2233333333333333333333333333333332233322222222144478888\"";
@@ -188,7 +188,7 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
                 "--shelter-item",
                 "pur_tablets",
             ],
-            "aeddvawsssssssssssss..s;58!.|4f",
+            "aeddvawssssssssssssss..s;58!.|4f",
             ".;58",
         ),
         (&["--campaign"], "ws\"s1", ".\"b4."),

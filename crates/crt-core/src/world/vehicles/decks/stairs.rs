@@ -60,7 +60,7 @@ impl World<'_> {
             Ok(id) => self.vehicle(id).expect("a deck"),
             Err(why) => return Some(Err(why)),
         };
-        if self.vehicle_grab().is_some() {
+        if self.vehicle_grab().is_some() || self.furniture_grab().is_some() {
             return Some(Err(StairBlock::Dragging));
         }
         let taken = self.npc_in_zone(&next.zone, self.player).is_some()

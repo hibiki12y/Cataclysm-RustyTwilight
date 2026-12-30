@@ -293,10 +293,7 @@ impl<'a> World<'a> {
         let root = self.items.nested.root(into);
         let carried = self.instance(root).is_some_and(|it| it.position.is_none());
         let limited = self.limited_inventory() && carried;
-        if limited
-            && child.position.is_some()
-            && !self.load().can_lift(weight, self.dangerous_pickups)
-        {
+        if limited && child.position.is_some() && !self.takes_up(weight) {
             return Err(NestDenial::TooHeavy);
         }
         let mut next = self.clone();

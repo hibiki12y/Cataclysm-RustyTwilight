@@ -2282,6 +2282,7 @@ pub fn restore_authorized<'a>(
     } else {
         replay_actions(&mut session, &saved, revision)?;
     }
+    session.note_watch = crate::map_notes::auto::NoteWatch::new(&session.mission);
     ensure!(
         !matches!(saved.mode, Mode::Treat | Mode::Rest) || !session.mission.phase.finished(),
         "cannot treat after the mission has ended"

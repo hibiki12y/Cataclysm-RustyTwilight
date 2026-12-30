@@ -25,6 +25,8 @@ mod fluid_fixtures;
 mod fluid_network;
 #[path = "../forage.rs"]
 mod forage;
+#[path = "../furniture_grab.rs"]
+mod furniture_grab;
 #[path = "../interior.rs"]
 mod interior;
 #[path = "../locks.rs"]

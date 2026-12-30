@@ -2002,7 +2002,7 @@ impl World<'_> {
     }
 
     /// `Character::mod_pain` of a resident.
-    pub(super) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
+    pub(in crate::world) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
         if !self.in_wave(gates::NPC_SURVIVAL) || amount == 0 {
             return;
         }

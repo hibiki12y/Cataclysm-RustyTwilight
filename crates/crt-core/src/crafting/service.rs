@@ -50,6 +50,10 @@ pub struct Chapter {
     pub max_level: u8,
     pub intelligence: u8,
     pub moves: u32,
+    /// How much joy it gives. Not a part of the fingerprint of the rules, so
+    /// that older saves still open.
+    #[serde(skip)]
+    pub fun: i32,
 }
 
 impl Chapter {
@@ -78,6 +82,7 @@ impl Chapter {
             max_level: u8::try_from(row["max_level"].as_u64().unwrap_or(0))?,
             intelligence: u8::try_from(row["intelligence"].as_u64().unwrap_or(0))?,
             moves,
+            fun: i32::try_from(row["fun"].as_i64().unwrap_or(0))?,
         }))
     }
 }

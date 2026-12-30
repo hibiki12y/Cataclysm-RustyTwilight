@@ -48,7 +48,7 @@ fn only_the_tagged_master_unlocks_the_report_after_restarting() {
         "--import-bn-world",
         "forest/test.sav",
         "--seed",
-        "317",
+        "0",
         "--replay",
     ];
     let state = crt.replay(&[&import[..], &["d\"m", "--save", SAVE]].concat());

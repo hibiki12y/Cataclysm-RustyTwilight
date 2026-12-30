@@ -461,14 +461,14 @@ fn refusals_name_their_reason_and_change_nothing() {
     assert_eq!(w.remaining_charges(other, water), 0);
 }
 
-/// Weight and pocket room: a floor item must be liftable and a flexible bag
-/// must still fit. A survivor may tidy up a full pocket. Taking out puts the
+/// Weight and pocket room: a floor item must be liftable in games of release
+/// 0.211.0 and older, and a flexible bag must still fit. A survivor may tidy up a full pocket. Taking out puts the
 /// item down when the pockets are full, and fails on a square that takes no
 /// item, with no change.
 #[test]
 fn pockets_and_floor_limit_both_directions() {
     let data = catalog();
-    let mut w = world(&data);
+    let mut w = world_of(&data, Wave::of_release("0.211.0").unwrap());
     let coat = wear(&mut w);
     let sack = carry(&mut w, "bag_canvas");
     for _ in 0..13 {

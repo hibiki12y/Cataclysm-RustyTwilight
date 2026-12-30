@@ -182,6 +182,7 @@ fn an_instrument_is_played_from_the_use_menu() {
     assert_eq!(encode(&busy), before);
 
     let (mut game, ids) = game(&["ukulele"]);
+    game.mission.world.wield_starting_item(ids[0]).unwrap();
     let mut table = Table::new(&game);
     send(
         &mut table,

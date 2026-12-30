@@ -123,9 +123,8 @@ impl ImportedBody {
     }
 }
 
-/// The body slots that modules take. BN has no limit unless an option is on,
-/// and CRT always has one. A module that only these rules keep must not make
-/// an import fail that worked before.
+/// The body slots that modules take where they have a limit. A module that only
+/// these rules keep must not make an import fail that worked before.
 #[derive(Default)]
 pub(super) struct Slots(BTreeMap<String, u32>);
 

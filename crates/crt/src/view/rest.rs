@@ -274,7 +274,7 @@ impl View {
             ));
         }
         rows.push(if game.world.senses_enabled() {
-            self.paint(WATER, line(&self.senses_summary(&game.world)))
+            self.paint(WATER, line(&self.senses_summary(session)))
         } else {
             rule
         });

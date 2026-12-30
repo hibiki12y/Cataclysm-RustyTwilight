@@ -26,7 +26,7 @@ pub(super) struct Damage {
 }
 
 impl Damage {
-    fn read(row: &Value, blood: Option<u8>) -> Option<Self> {
+    pub(super) fn read(row: &Value, blood: Option<u8>) -> Option<Self> {
         Some(Self {
             x: serde_json::from_value(row["x"].clone()).ok()?,
             y: serde_json::from_value(row["y"].clone()).ok()?,
@@ -36,6 +36,10 @@ impl Damage {
             .ok()?,
             blood,
         })
+    }
+
+    pub(super) fn fits(&self, size: (u16, u16)) -> bool {
+        self.x.check_axis("x", size.0).is_ok() && self.y.check_axis("y", size.1).is_ok()
     }
 
     pub(super) fn apply(
@@ -124,9 +128,8 @@ pub(super) fn read(mut body: Value) -> Option<Template> {
         }
     }
     let mut template = Template::read(body, None, true)?;
-    for stroke in &damage {
-        stroke.x.check_axis("x", template.size.0).ok()?;
-        stroke.y.check_axis("y", template.size.1).ok()?;
+    if !damage.iter().all(|stroke| stroke.fits(template.size)) {
+        return None;
     }
     // 1x6_bash_v has a nominal 6×6 footprint, but only one affected tile.
     template.clip = true;

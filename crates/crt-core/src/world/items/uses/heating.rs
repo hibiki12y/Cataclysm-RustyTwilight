@@ -30,6 +30,11 @@ pub(in crate::world) enum Heater {
 }
 
 impl<'a> World<'a> {
+    /// Whether this tool may heat the food of its owner.
+    pub fn heats_food(&self, id: u64) -> bool {
+        self.item_state(id).is_some_and(|state| state.heats_food)
+    }
+
     /// Toggle `NativeItemState::heats_food` on a `HOTPLATE` or `HEATPACK` tool.
     /// Zero move cost, matching BN `iuse::toggle_heats_food`.
     pub(super) fn toggle_heats_food(&self, id: u64) -> Option<Result<Used<'a>, UseDenial>> {

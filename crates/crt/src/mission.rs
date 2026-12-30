@@ -1606,6 +1606,9 @@ impl<'a> Mission<'a> {
                 tutorial::stock(&mut world)?;
                 (None, None)
             } else if nearby.is_some() {
+                if world.in_wave(crt_core::gates::B_IMPORT_SEED) {
+                    world.seed_combat(seed);
+                }
                 (None, None)
             } else if scenario {
                 // The selected BN map and profession supply their own gear
@@ -1977,6 +1980,11 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref().is_some_and(|c| c.is_imported())
     }
 
+    /// Whether the player picks things up in the window of BN.
+    pub(crate) fn pickup_window(&self) -> bool {
+        self.scenario_world() || self.imported_world() && self.world.manual_pickup()
+    }
+
     /// Whether a pickup asks the question of BN `handle_problematic_pickup`.
     /// The scenarios of CRT itself wear or refuse the item at once.
     pub(crate) fn asks_at_pickup(&self) -> bool {
@@ -2026,7 +2034,10 @@ impl<'a> Mission<'a> {
             return;
         }
         let before = self.world.elapsed_moves();
-        let outcome = self.world.apply(action);
+        let outcome = match action {
+            Action::Step(dir) if self.furniture_would_block(dir) => self.world.bump_furniture(dir),
+            _ => self.world.apply(action),
+        };
         let now = self.world.elapsed_moves();
         self.last = Some((outcome, now - before));
         if self.encounter.is_some() || self.campaign.is_some() {

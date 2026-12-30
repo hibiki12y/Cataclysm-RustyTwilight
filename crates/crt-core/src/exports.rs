@@ -139,9 +139,9 @@ pub use crate::catalog::ZombieKind;
 pub use crate::catalog::ZombieStats;
 pub use crate::catalog::{Cauterize, Chance, DressingRules, Heal, Leavings, Splint, Strength};
 pub use crate::catalog::{Deconstruct, ExcludedBuild, Special, Takedown};
+pub use crate::catalog::{ExtraLabel, OvermapSprite, OvermapTurn, TileLook};
 pub use crate::catalog::{Flash, GasCloud, Payload, PayloadTool};
 pub use crate::catalog::{FoodDetails, Instrument, SkillPractice};
-pub use crate::catalog::{OvermapSprite, OvermapTurn, TileLook};
 pub use crate::catalog::{Part, Yield};
 pub use crate::geometry::Direction;
 pub use crate::geometry::Point;
@@ -274,6 +274,7 @@ pub use crate::world::FoodTemperature;
 pub use crate::world::Freshness;
 pub use crate::world::FungalInfection;
 pub use crate::world::FungicideTaste;
+pub use crate::world::FurnitureHandle;
 pub use crate::world::Gait;
 pub use crate::world::GasMask;
 pub use crate::world::Gaze;
@@ -471,6 +472,7 @@ pub use crate::world::UseDenial;
 pub use crate::world::UseReport;
 pub use crate::world::VehicleLook;
 pub use crate::world::Verdict;
+pub use crate::world::Victory;
 pub use crate::world::Visibility;
 pub use crate::world::VitaminNote;
 pub use crate::world::WashPlace;
@@ -518,7 +520,8 @@ pub use crate::world::{CookerChoice, CookerNote, CookerState};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{Disarm, Pocketed, Steal, TheftReport, ThiefMode};
 pub use crate::world::{
-    FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
+    FieldLine, FieldNews, FriendMove, FriendNews, FurnitureMove, FurnitureNews, HalluNews,
+    ShotEffect, WorldNews,
 };
 pub use crate::world::{FurnaceState, ProcessingKind, VesselView};
 pub use crate::world::{GenomeScan, UseNote};
@@ -531,6 +534,7 @@ pub use crate::world::{Newcomer, PurificationPreview};
 pub use crate::world::{PetFeedingOutcome, ResidentFeedingOutcome};
 pub use crate::world::{PickupGear, PickupProblem};
 pub use crate::world::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
+pub use crate::world::{SoundLevel, WorldSetting};
 pub use crate::world::{StepDanger, StepWarning};
 pub use crate::world::{TurretReport, TurretShot};
 pub use crate::world::{OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};
