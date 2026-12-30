@@ -376,8 +376,8 @@ fn nothing_is_dragged_up_the_stairs() {
         furniture: Some(data().furniture("f_chair").unwrap()),
         ..w.map().at(chair).unwrap()
     };
-    w.edit_floor(&w.active_zone().to_owned(), chair, cell)
-        .unwrap();
+    let zone = w.active_zone().to_owned();
+    w.edit_floor(&zone, chair, cell).unwrap();
     w.grab_furniture(chair).unwrap();
     assert_eq!(
         w.vehicle_stairs(Vertical::Up),

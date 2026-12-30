@@ -191,7 +191,7 @@ impl World<'_> {
             .expect("active hook")
             .emit(event)?;
         // Other vehicles have numbers after its decks, so it stays.
-        edits.retain(|&id, _| !next.vehicle(id).is_some_and(Vehicle::has_decks));
+        edits.retain(|&id, _| !next.vehicle(id).is_some_and(|v| v.has_decks()));
         next.replace_generated_vehicles(&edits, discard_cargo)?;
         *self = next;
         Ok(edits.keys().copied().collect())
