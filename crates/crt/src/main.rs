@@ -31,7 +31,6 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::mods::ModPlan;
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use compat::Notice;
@@ -502,13 +501,9 @@ fn replay_file(path: &Path) -> Result<String> {
 }
 
 /// The language with its files, for the terminal. Broken files are reported.
-fn open_language(
-    data_dir: &Path,
-    plan: Option<&ModPlan>,
-    locale: Option<&'static Locale>,
-) -> Language {
+fn open_language(languages: &mut Languages, locale: Option<&'static Locale>) -> Language {
     let locale = locale.unwrap_or_else(|| Language::default().locale());
-    let (language, notices) = Languages::new(data_dir, plan).open(locale);
+    let (language, notices) = languages.open(locale);
     for notice in notices {
         eprintln!("{}", notice.text(language));
     }
@@ -2373,19 +2368,18 @@ fn run() -> Result<()> {
                     // The web loop owns the active slot and reports any final write error.
                     // The generic exit handler below would always write the primary path.
                     return server.serve(&mut session, &mut storage);
-                } else if graphics {
+                }
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(
-                        &mut session,
-                        Languages::new(&data_dir, plan.as_ref()),
-                        locale,
-                        &mut storage,
-                    )?;
+                    graphics::play(&mut session, languages, locale, &mut storage)?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
-                    let language = open_language(&data_dir, plan.as_ref(), locale);
+                    let language = open_language(&mut languages, locale);
                     session.set_export_language(language);
-                    ended = terminal::play(&mut session, View { language, color }, &mut storage);
+                    let view = View { language, color };
+                    ended = terminal::play(&mut session, view, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
@@ -2583,14 +2577,13 @@ fn run() -> Result<()> {
                 }
                 println!("{state}");
             } else if !interactive {
-                println!(
-                    "{}",
-                    View {
-                        language: open_language(&data_dir, plan.as_ref(), locale),
-                        color: false
-                    }
-                    .frame(&session, 80, 24)
-                );
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                let view = View {
+                    language: open_language(&mut languages, locale),
+                    color: false,
+                };
+                println!("{}", view.frame(&session, 80, 24));
             }
         }
     }
