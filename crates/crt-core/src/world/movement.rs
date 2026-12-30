@@ -391,7 +391,8 @@ impl World<'_> {
             .collect();
         let map_cells = usize::from(self.map.width()) * usize::from(self.map.height());
         let budget = Some(map_cells.saturating_mul(2).min(MAX_EXPANSIONS));
-        let leave_obstacle = self.on_exhumed_grave(self.active_zone(), &self.map, self.player);
+        let leave_obstacle = self.on_exhumed_grave(self.active_zone(), &self.map, self.player)
+            || self.between_bars(&self.map, self.player);
         let find = |water: &[Point]| {
             self.map.route_with_budget(
                 self.player,

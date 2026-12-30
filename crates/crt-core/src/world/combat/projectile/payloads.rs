@@ -6,7 +6,7 @@ use super::{Payload, Shot};
 use crate::catalog::{Firearm, GunPayload, Round};
 use crate::world::gates;
 use crate::world::ranged::BlastQueue;
-use crate::{Point, World};
+use crate::{BodyPart, Point, ShotStats, World};
 
 impl World<'_> {
     /// Fires one cartridge of `round` with its payload rules. Multi-pellet shot
@@ -102,6 +102,37 @@ impl World<'_> {
             }
             GunPayload::Bullet | GunPayload::Shot { .. } | GunPayload::Beam => {}
         }
+    }
+
+    /// What a round that struck the monster of `slot` does beside its damage:
+    /// the health it took, whether it was critical, and the part.
+    pub(super) fn disable_by_round(
+        &mut self,
+        slot: usize,
+        round: &ShotStats,
+        drop: Option<String>,
+        (dealt, critical, part): (u32, bool, BodyPart),
+    ) {
+        if !round.flight.disabling.any()
+            || !self.in_wave(gates::COMBAT_DISABLING_AMMO)
+            || !self.in_wave(gates::COMBAT_CONDITIONS)
+            || self.monster_index(slot).is_none()
+        {
+            return;
+        }
+        let mut effects = round.flight.disabling.ids();
+        if drop.is_none() {
+            effects.remove("TANGLE");
+        }
+        let hit = crate::DisablingAmmoHit {
+            effects: &effects,
+            damage_dealt: dealt,
+            critical,
+            head_shot: part == BodyPart::Head,
+            drop_item: drop.as_deref(),
+        };
+        let applied = self.apply_disabling_ammo_effects(slot, hit);
+        debug_assert!(applied.is_ok(), "{applied:?}");
     }
 
     pub(super) fn round_drop(&self, round: &Round) -> Option<String> {

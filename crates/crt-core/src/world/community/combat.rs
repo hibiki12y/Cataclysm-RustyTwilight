@@ -438,14 +438,21 @@ impl World<'_> {
             .flat_map(|g| &g.worn)
             .filter_map(|&item| self.armor_stats(self.cargo_item(item)?.kind))
             .collect();
+        let (clumsy, dull) = if npc.dazed(self.elapsed_moves) {
+            (2, 5)
+        } else {
+            (0, 0)
+        };
         Fighter {
             body: Survivor {
                 strength: strength.min(255) as u8,
-                dexterity: self.resident_dexterity(id).clamp(0, 255) as u8,
+                dexterity: (self.resident_dexterity(id) - clumsy).clamp(0, 255) as u8,
                 melee: level("melee"),
                 stamina: self.map.catalog().stamina_rules().maximum,
             },
-            perception: class.map_or(8, |k| k.instructor.stats(seed, id).1),
+            perception: class
+                .map_or(8, |k| k.instructor.stats(seed, id).1)
+                .saturating_sub(dull),
             bravery: self.bravery_of(id),
             skills: [
                 level("unarmed"),

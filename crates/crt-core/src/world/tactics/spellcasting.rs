@@ -5,7 +5,6 @@
 use super::{
     distance,
     named::{declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
-    swarm::ZONE_MONSTER_CAP,
     World,
 };
 use crate::{
@@ -134,7 +133,7 @@ pub(super) fn call_brood(
     };
     let mut sites = call_sites(world, center, spell.radius(level), def);
     let mut left = roll_count(world, spell, level);
-    while left > 0 && !sites.is_empty() && world.living_monsters() < ZONE_MONSTER_CAP {
+    while left > 0 && !sites.is_empty() && world.under_zone_cap() {
         let pick = world.combat_state().rolls.below(sites.len() as u64) as usize;
         let young = Newborn {
             kind: &def.id,
@@ -191,7 +190,7 @@ fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         } else {
             world.target_square(foe)?
         };
-        return (world.living_monsters() < ZONE_MONSTER_CAP).then_some(Plan {
+        return world.under_zone_cap().then_some(Plan {
             cost: 0,
             target: Some(foe),
             square: Some(square),

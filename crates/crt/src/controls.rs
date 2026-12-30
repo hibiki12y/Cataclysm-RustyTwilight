@@ -808,6 +808,7 @@ impl<'a> Session<'a> {
                 AimCursor {
                     target,
                     thrown: None,
+                    reach: false,
                 }
                 .write_selection(&self.mission.world, &mut self.commands);
                 // A blocked shot may be the last command in an older save.
@@ -819,6 +820,13 @@ impl<'a> Session<'a> {
             Action::Throw { id, target } => AimCursor {
                 target,
                 thrown: Some(id),
+                reach: false,
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
+            Action::ReachAt { target, .. } => AimCursor {
+                target,
+                thrown: None,
+                reach: true,
             }
             .write_selection(&self.mission.world, &mut self.commands),
             Action::Pickup(id) | Action::EquipPickup(id, _) => {
@@ -1034,6 +1042,7 @@ impl<'a> Session<'a> {
                 | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
+                | Action::ReachAt { .. }
                 | Action::EquipPickup(..)
                 | Action::Wield(_)
                 | Action::Wear(_)
@@ -1870,7 +1879,9 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             '/' if self.mission.survival => {
-                if !self.mission.phase.finished() {
+                if self.mission.world.reaches_squares() {
+                    self.begin_reach()?;
+                } else if !self.mission.phase.finished() {
                     self.mode = Mode::Reach;
                 }
                 return Ok(());

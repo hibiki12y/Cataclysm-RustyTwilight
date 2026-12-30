@@ -382,7 +382,7 @@ impl Monster<'_> {
         self.disabled_until() > now || self.bound().is_some()
     }
 
-    fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
+    pub(super) fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
         self.condition_state()
             .and_then(|c| c.rows.get(&kind))
             .is_some_and(|r| r.active(kind, now))

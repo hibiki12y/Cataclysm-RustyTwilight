@@ -1836,6 +1836,11 @@ impl View {
                 &description
             }
             Outcome::Missed => tr("빗나갔습니다.", "Missed."),
+            Outcome::SwungAtAir => tr("허공을 향해 휘둘렀다.", "You swing at the air."),
+            Outcome::StruckBarrier => tr(
+                "무기가 중간에 가로막혔습니다.",
+                "Something in the way stops your weapon.",
+            ),
             Outcome::Hit | Outcome::Killed if mapgen_area(game) => {
                 let kind = game.world.last_target().expect("hit target");
                 let (_, _, name) = self.enemy(game, kind);

@@ -52,10 +52,24 @@ impl Npc {
 
 impl World<'_> {
     pub(in crate::world) fn soil_resident(&mut self, id: u32, kind: CombatCondition) {
+        self.soil_resident_for(id, kind, kind.burst_seconds().into());
+    }
+
+    /// The same for some seconds, at most as many as a burst gives.
+    pub(in crate::world) fn soil_resident_for(
+        &mut self,
+        id: u32,
+        kind: CombatCondition,
+        seconds: u64,
+    ) {
         if self.is_hallu_npc_id(id) {
             return;
         }
-        let until = self.elapsed_moves + moves(kind.burst_seconds());
+        let seconds = seconds.min(kind.burst_seconds().into()) as u16;
+        if seconds == 0 {
+            return;
+        }
+        let until = self.elapsed_moves + moves(seconds);
         let Bile(effects) = self
             .npc_mut(id)
             .features

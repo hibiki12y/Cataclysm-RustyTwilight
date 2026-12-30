@@ -491,7 +491,9 @@ impl Language {
                 if mission.scenario_world() {
                     actions.push(('0', tr("자신에게 조준점 이동", "Center on character")));
                 }
-                if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
+                if game.aim.is_some_and(|aim| aim.reach) {
+                    actions.push(('.', tr("공격", "Attack")));
+                } else if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
                     actions.push(('.', tr("던지기", "Throw")));
                 } else {
                     if world.can_cycle_fire_mode() {
