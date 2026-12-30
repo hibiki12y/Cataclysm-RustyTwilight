@@ -9,7 +9,7 @@ ARG CRT_FEATURES=lua,bn-sqlite,asm-kernels
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY data/names/en.json ./data/names/en.json
+COPY data/names/en.json data/names/ko.json ./data/names/
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
