@@ -1167,6 +1167,9 @@ impl Session<'_> {
     }
 
     pub(in crate::controls) fn examine_choice(&mut self, row: u64, action: char) -> Result<()> {
+        if self.panel.dispose.is_some() {
+            return self.dispose_choice(row, action);
+        }
         if self.panel.examined_npc().is_some() {
             return self.npc_choice(row, action);
         }

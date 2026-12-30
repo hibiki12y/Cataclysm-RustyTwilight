@@ -117,7 +117,7 @@ pub struct ItemMenu {
 }
 
 /// Whether `!` must ask first: the meal can be eaten and has warnings.
-fn asks_before_eating(world: &World, id: u64) -> bool {
+pub(crate) fn asks_before_eating(world: &World, id: u64) -> bool {
     world.consume_cost(id).is_some()
         && world
             .meal_preview(id)
@@ -518,7 +518,7 @@ impl Session<'_> {
         self.notice = None;
     }
 
-    fn request_item(&mut self, key: char, action: Action) -> Result<()> {
+    pub(super) fn request_item(&mut self, key: char, action: Action) -> Result<()> {
         #[cfg(feature = "lua")]
         if self.mission.world.lua_item_question(action)?.is_some() {
             self.menu.callback_key = Some(key);
@@ -1081,6 +1081,9 @@ impl Session<'_> {
                     self.mission.world.gear_change(id) != Outcome::Blocked,
                     "item cannot be equipped"
                 );
+                if matches!(origin, super::KeyOrigin::Player) && self.ask_before_gear(id) {
+                    return Ok(());
+                }
                 self.request_item(key, Action::ToggleInstance(id))?;
             }
             ('.', None) if !carried => self.request_item(key, Action::Pickup(selected()?.id))?,

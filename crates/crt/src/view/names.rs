@@ -896,7 +896,7 @@ impl View {
 
     /// The name below a list and in the lists of a vehicle. Uses the localized
     /// item name rather than the raw internal id.
-    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+    pub(crate) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
         self.instance_name(game, it).to_string()
     }
 

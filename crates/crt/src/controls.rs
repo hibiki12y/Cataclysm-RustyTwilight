@@ -1706,7 +1706,11 @@ impl<'a> Session<'a> {
             } else {
                 gear_for_key(key)
             };
+            let player = matches!(origin, KeyOrigin::Player);
             if let Some(item) = gear {
+                if player && self.ask_before_shortcut(item) {
+                    return Ok(());
+                }
                 self.act(key, Action::ToggleGear(item));
                 return Ok(());
             }
@@ -1733,6 +1737,9 @@ impl<'a> Session<'a> {
                         })
                 };
                 if let Some(id) = target {
+                    if player && self.ask_before_gear(id) {
+                        return Ok(());
+                    }
                     #[cfg(feature = "lua")]
                     if self
                         .mission

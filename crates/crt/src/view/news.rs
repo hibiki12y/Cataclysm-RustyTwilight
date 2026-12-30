@@ -79,6 +79,16 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             }
         }
         WorldNews::Friend(news) => friend(catalog, news),
+        WorldNews::PutAway { who, item } => {
+            let def = catalog.definition_for_item(*item)?;
+            let [ko, en] = [Language::Ko, Language::En].map(|language| {
+                let item = language.item_name(def);
+                let words =
+                    language.text("%s(이)가 %s(을)를 다시 넣었습니다.", "%s puts away the %s.");
+                crate::translate::format_printf(words, &[who, item])
+            });
+            Message::new(Tone::Plain, &ko, &en)
+        }
         WorldNews::FishingGrade(grade) => {
             let words = crt_core::fishing_grade_words(*grade);
             Message::new(Tone::Plain, &words.ko, &words.en)

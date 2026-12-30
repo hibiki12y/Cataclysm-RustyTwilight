@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker};
 use crate::world::items::Marks;
 use crate::world::{features::subsystem::Subsystem, gates, World};
-use crate::{Item, MealRefusal, MealWarning, Outcome, Point, MOVES_PER_TURN};
+use crate::{Direction, Item, MealRefusal, MealWarning, Outcome, Point, PouredOut, MOVES_PER_TURN};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 const MINUTE: u32 = 60;
@@ -377,17 +377,25 @@ impl World<'_> {
             .into_iter()
             .find(|p| p.0 == id)
             .context("nothing to pour")?;
+        let kind = self.liquid_kind(id).context("no liquid")?;
+        let sources = self.carried_liquids();
+        let sources = sources.iter().filter(|c| c.1 == kind).map(|c| c.0);
+        self.pour_from(at, id, sources.collect(), amount)
+    }
+
+    /// Pour up to `amount` charges of the liquid `id` out of these vessels.
+    fn pour_from(&mut self, at: Point, id: &str, from: Vec<u64>, amount: u32) -> Result<u32> {
         let vessel = vessel(self, at).context("no vessel")?;
         let kind = self.liquid_kind(id).context("no liquid")?;
         let mut hold = self.take_in(at);
         let mut left = amount;
-        for (from, _, charges) in self.carried_liquids().into_iter().filter(|c| c.1 == kind) {
-            let n = u16::try_from(left.min(charges.into()))?;
+        for from in from {
+            let stack = self.contents(from).context("no vessel")?;
+            let n = u16::try_from(left.min(stack.charges.into()))?;
             if n == 0 {
                 break;
             }
             let born_at = self.made_at(from);
-            let stack = self.contents(from).context("no vessel")?;
             self.remove_liquid_portions(from, n);
             let entry = hold.get_or_insert_with(|| Hold {
                 zone: self.active_zone().to_owned(),
@@ -410,6 +418,42 @@ impl World<'_> {
             self.start_fermenting(at)?;
         }
         Ok(amount - left)
+    }
+
+    /// The kegs in reach, which BN offers for the drink in the hands.
+    pub fn pour_out_kegs(&self) -> Vec<Point> {
+        let here = self.player();
+        Direction::ALL
+            .into_iter()
+            .filter_map(|dir| here.neighbor(dir))
+            .chain([here])
+            .filter(|&at| {
+                self.in_wave(gates::ITEMS_FERMENTERS_VATS)
+                    && matches!(vessel(self, at), Some(Vessel::Keg { .. }))
+                    && !self.vehicle_wall(here, at)
+            })
+            .collect()
+    }
+
+    /// Pour the drink in the hands into the keg at `at`. BN `pour_into_keg`
+    /// takes no second liquid.
+    pub fn pour_out_into_keg(&mut self, at: Point) -> Result<PouredOut> {
+        let (from, stack) = self.held_open_drink().context("no open drink in hand")?;
+        ensure!(self.pour_out_kegs().contains(&at), "no keg in reach");
+        let vessel = vessel(self, at).context("no keg")?;
+        let id = self.item_id(stack.kind).to_owned();
+        let kind = self.liquid_kind(&id).context("no liquid")?;
+        let hold = self.vessel_content(at).0;
+        ensure!(
+            hold.as_ref().map_or(true, |h| h.liquid == id),
+            "the keg holds another liquid"
+        );
+        let used = hold.map_or(0, |h| h.charges);
+        let room = self.vessel_room(vessel, kind).saturating_sub(used);
+        ensure!(room > 0, "the keg is full");
+        let mut next = self.clone();
+        let poured = next.pour_from(at, &id, vec![from], room.min(stack.charges.into()))?;
+        self.finish_pour_out(next, stack, u16::try_from(poured)?)
     }
 
     fn start_fermenting(&mut self, at: Point) -> Result<()> {
@@ -1245,6 +1289,41 @@ mod tests {
         let drawn = u32::from(w.contents(to).unwrap().charges);
         assert!(drawn > 0);
         assert_eq!(held(&w), Some(("water_clean", size - 1 - drawn)));
+    }
+
+    /// What: a full mug in the hand is poured into a keg, and only the mug.
+    /// Why: BN offers the kegs in reach before an open vessel is put away.
+    /// How: hold a mug beside a bottle of the same water, pour, load the game,
+    /// and then try milk, which a keg with water refuses.
+    #[test]
+    fn a_keg_takes_the_drink_in_the_hand_and_no_second_liquid() {
+        let mut w = world("f_wood_keg", Wave::CURRENT);
+        w.items.native_inventory = true;
+        let fresh = w.clone();
+        let bottle = carry(&mut w, "bottle_glass", Some(("water_clean", 1)));
+        let mug = carry(&mut w, "ceramic_mug", None);
+        w.apply(crate::Action::ToggleInstance(mug));
+        assert_eq!(w.weapon_instance(), Some(mug));
+        // The ladle of a cook asks for a lid, so put the drink in directly.
+        let fill = |w: &mut World<'_>, id| {
+            let mut drink = w.contents(bottle).unwrap();
+            w.items.last_id += 1;
+            (drink.id, drink.kind) = (w.items.last_id, kind(w, id));
+            w.items.isolate(mug).contents = Some(drink);
+        };
+        fill(&mut w, "water_clean");
+        assert_eq!(w.pour_out_kegs(), [AT]);
+        let before = w.elapsed_moves();
+        let out = w.pour_out_into_keg(AT).unwrap();
+        assert_eq!((out.poured, out.left), (1, 0));
+        assert_eq!(w.elapsed_moves() - before, 100);
+        assert_eq!(held(&w), Some(("water_clean", 1)));
+        assert_eq!((w.contents(mug), w.weapon_instance()), (None, Some(mug)));
+        assert_eq!(w.contents(bottle).unwrap().charges, 1);
+        let mut w = reload(&fresh, &w);
+        fill(&mut w, "milk");
+        assert!(w.pour_out_into_keg(AT).is_err());
+        assert_eq!(w.contents(mug).unwrap().charges, 1);
     }
 
     /// What: liquid lying on the vessel square (a BN save) belongs to the

@@ -5,6 +5,40 @@ use crate::view::needs;
 use crt_core::MealWarning;
 
 impl View {
+    /// The question before this meal, and every reason for it.
+    pub(crate) fn meal_words(&self, game: &Session, id: u64) -> Option<(String, Vec<String>)> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.mission.world;
+        let kind = world.food(id)?.kind;
+        let name = self.name_of(&game.mission, Some(id), kind);
+        let meal = world.meal_preview(id)?;
+        let reasons = meal.warnings.into_iter().map(|warning| {
+            let (ko, en) = needs::warning_words(warning);
+            match warning {
+                // The terminal page has room only for a shorter line.
+                MealWarning::Full => tr(
+                    ko,
+                    "You're full already and the excess food will be wasted.",
+                ),
+                _ => tr(ko, en),
+            }
+        });
+        let reasons = reasons.map(str::to_owned).collect();
+        let details = world.map().catalog().food_details(kind);
+        let eaten = world
+            .item_definition(kind)
+            .is_some_and(|def| def.flags.contains("USE_EAT_VERB"));
+        let category = details.as_ref().map(|food| food.category.as_str());
+        let (ko, en) = match category.filter(|_| !eaten) {
+            Some("DRINK") => ("마실까요", "Drink"),
+            Some("MED") => ("복용할까요", "Consume"),
+            _ => ("먹을까요", "Eat"),
+        };
+        let ko = format!("그래도 {name}을(를) {ko}?");
+        let en = format!("{en} your {name} anyway?");
+        Some((self.language.text(&ko, &en).to_owned(), reasons))
+    }
+
     /// The question that the open item list waits for.
     pub(crate) fn meal_question(&self, game: &Session) -> Option<Prompt> {
         if !game.menu.confirm_meal
@@ -28,32 +62,8 @@ impl View {
             let why = tr("소지품에 넣을 공간이 없습니다.", "");
             (self.language.text(&ko, &en).to_owned(), why.to_owned())
         } else {
-            let meal = world.meal_preview(it.id)?;
-            let reasons = meal.warnings.into_iter().map(|warning| {
-                let (ko, en) = needs::warning_words(warning);
-                match warning {
-                    // The terminal page has room only for a shorter line.
-                    MealWarning::Full => tr(
-                        ko,
-                        "You're full already and the excess food will be wasted.",
-                    ),
-                    _ => tr(ko, en),
-                }
-            });
-            let reasons = reasons.collect::<Vec<_>>().join("\n");
-            let details = world.map().catalog().food_details(kind);
-            let eaten = world
-                .item_definition(kind)
-                .is_some_and(|def| def.flags.contains("USE_EAT_VERB"));
-            let category = details.as_ref().map(|food| food.category.as_str());
-            let (ko, en) = match category.filter(|_| !eaten) {
-                Some("DRINK") => ("마실까요", "Drink"),
-                Some("MED") => ("복용할까요", "Consume"),
-                _ => ("먹을까요", "Eat"),
-            };
-            let ko = format!("그래도 {name}을(를) {ko}?");
-            let en = format!("{en} your {name} anyway?");
-            (self.language.text(&ko, &en).to_owned(), reasons)
+            let (title, reasons) = self.meal_words(game, it.id)?;
+            (title, reasons.join("\n"))
         };
         let answer = |key, label: &str, yes| ActionItem {
             key: Some(key),

@@ -17,7 +17,10 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
-use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
+use crate::view::{
+    actions::{has_twin, ActionItem},
+    Language, View, MIN_COLS, MIN_ROWS,
+};
 
 /// What selecting a row in a local overlay does.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,13 +38,13 @@ struct Entry {
 }
 
 impl Entry {
-    fn action(item: ActionItem, pickup: bool) -> Self {
+    fn action(item: ActionItem, pickup: bool, twin: bool) -> Self {
         // A list without a key of its own opens from here.
         let key = match item.key {
             Some('\u{8}') => '←',
             // W wears and w wields. The pickup list also assigns upper-
             // and lowercase letters to different rows.
-            Some(key) if pickup => key,
+            Some(key) if pickup || twin => key,
             Some(key) => key.to_ascii_uppercase(),
             None => ' ',
         };
@@ -96,8 +99,11 @@ impl Actions {
         Self {
             title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
             entries: entries
-                .into_iter()
-                .map(|item| Entry::action(item, session.menu.pickup.is_some()))
+                .iter()
+                .map(|item| {
+                    let twin = item.key.is_some_and(|key| has_twin(key, &entries));
+                    Entry::action(item.clone(), session.menu.pickup.is_some(), twin)
+                })
                 .collect(),
             index: 0,
         }

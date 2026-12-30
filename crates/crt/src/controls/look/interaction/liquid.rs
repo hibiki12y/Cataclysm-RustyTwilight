@@ -57,7 +57,7 @@ fn vessel(world: &World, offer: &Offer, kind: Item) -> Option<u64> {
         .then_some(id)
 }
 
-fn numbered(list: &mut ListPanel, row: u64, text: &str) {
+pub(super) fn numbered(list: &mut ListPanel, row: u64, text: &str) {
     if let Some(key) = "abcdefghilmnotuvxyz".chars().nth(list.rows.len()) {
         option(list, row, key, text);
     } else {

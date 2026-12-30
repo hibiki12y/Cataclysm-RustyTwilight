@@ -198,6 +198,7 @@ impl World<'_> {
             return;
         };
         let at = (npc.zone == self.active_zone()).then_some(npc.position);
+        let who = npc.name.clone();
         let Some(gear) = &npc.gear else {
             return;
         };
@@ -206,7 +207,14 @@ impl World<'_> {
             .collect();
         for item in full {
             match at {
-                Some(at) => self.spill_drink(item, at),
+                Some(at) => {
+                    if self.can_see(at) {
+                        let item = self.items.cargo[&item].kind;
+                        let who = who.clone();
+                        self.tell_news(crate::world::WorldNews::PutAway { who, item });
+                    }
+                    self.spill_drink(item, at);
+                }
                 None => {
                     let batch = self.items.cargo.get_mut(&item).expect("held vessel");
                     (batch.contents, batch.born_at, batch.rot_delta) = (None, 0, 0);

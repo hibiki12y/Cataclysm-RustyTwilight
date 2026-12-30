@@ -22,6 +22,7 @@ use crate::client::{
 };
 use crate::translate::LOCALES;
 use crate::view::{
+    actions::key_name,
     graphical::heading,
     marks::Tone,
     question::Prompt,
@@ -375,7 +376,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 .map(|key| if own { key } else { client.prefs.shortcut(key) });
             let label = match shortcut {
                 Some('\u{8}') => format!("←  {}", item.label),
-                Some(key) => format!("{}  {}", key.to_ascii_uppercase(), item.label),
+                Some(key) => format!("{}  {}", key_name(key, items), item.label),
                 None => item.label.clone(),
             };
             self.button(
