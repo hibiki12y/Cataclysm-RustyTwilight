@@ -108,7 +108,7 @@ const HELP: &str =
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
-                   In a BN world, use > to push a friendly creature one tile away.
+                   Use > to push a friendly creature one tile away.
                    The attempt costs 30 moves even if the destination is blocked.
                    Select livestock with _ and a direction. Use , to milk or X to shear,
                    [ ] to select a container, X for 10 seconds or . to finish.

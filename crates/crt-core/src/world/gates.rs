@@ -247,6 +247,7 @@ pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
 pub const ROBOT_LAW: u16 = 3; // A01
 pub const ROBOT_MENU_HOOKS: u16 = 3; // A03
+pub const ROBOT_NEW_GAMES: u16 = OPEN; // mechs and pets of a start without BN import
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SM_ABLAZE: u16 = 3; // S21
