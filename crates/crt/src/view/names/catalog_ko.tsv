@@ -5765,9 +5765,11 @@ item	vehicle cooler	냉방기
 item	vehicle forge rig	용광로
 item	vehicle heater	난방기
 item	vehicle kiln	가마
+item	vehicle ladder	차량용 사다리
 item	vehicle laser designator	차량 레이저 지시기
 item	vehicle scoop	쓰레기 흡입기
 item	vehicle shower	차량용 샤워기
+item	vehicle stair assembly	차량용 계단 조립품
 item	vehicle tracking device	차량 추적 장치
 item	vehicle welding rig	용접장비
 item	vermouth	베르무트
@@ -5886,6 +5888,7 @@ item	wooden spear	나무 창
 item	wooden table	나무 탁자
 item	wooden targe	나무 소방패
 item	wooden tonfa	나무 톤파
+item	wooden vehicle ladder	차량용 나무 사다리
 item	wool beret	양털 베레모
 item	wool chestwrap	양모 가슴싸개
 item	wool loincloth	양모 가리개
@@ -6474,6 +6477,7 @@ item_description	A compact military-style pan and tray, designed for heating foo
 item_description	A compact pistol-style launcher designed to fire bola or net cartridges for non-lethal control.	볼라나 그물 카트리지를 발사해 비치명적인 방법으로 상대를 제압하는데 쓰이는 간편한 권총형 발사기입니다.
 item_description	A compact scissor jack used for lifting vehicles.	차량을 들어올리는 데 쓰는 간단한 가위형 잭.
 item_description	A compact shower head and drain that can be attached to a water tank.	차량 물탱크에 연결할 수 있는 호스 및 샤워기입니다.
+item_description	A compact steel assembly that can be installed as vehicle stairs or their upper landing.  Install one assembly on each of two adjacent decks to connect them.	차량용 계단이나 그 위층의 계단참으로 설치할 수 있는 작은 강철 조립품입니다. 맞닿은 두 층에 하나씩 설치하면 두 층이 이어집니다.
 item_description	A compact steel cylinder designed for holding pressurized welding gases.  It is marked with several faded and now unreadable symbols.	압축 용접용 가스가 담긴 소형 금속 탱크. 거의 지워져서 읽을 수 없는 표시가 몇개 그려져 있습니다.
 item_description	A compact suppressor designed for pistols and best used with smaller calibers, as it reduces noise slightly less than standard silencers.  It works better with subsonic ammunition.	권총용으로 설계된 소형 소음기로, 일반 소음기에 비해 감소시키는 소음의 양이 약간 적으므로 소구경 총기와 함께 사용하는 것이 권장됩니다. 아음속탄과 함께 사용하면 효과가 증폭됩니다.
 item_description	A compact tool kit intended for welding and cutting metal, this portable oxyacetylene torch includes a torch handle and cutting attachment in an easy-to-carry tote.  It requires connecting to pressurized cylinders of an appropriate welding gas before use.  In addition to its metalworking uses, you can activate it in order to destroy metal barriers.	금속 용접 및 절단을 위한 간소한 도구모음. 이 휴대용 산소 아세틸렌 토치에는 토치 손잡이와 절단 장치가 포함되어 있습니다.  사용 전에 적절한 용접 가스의 가압 실린더에 연결해야 합니다.  금속 가공 용도 외에도 금속 장벽을 파괴하기 위해 사용 할 수 있습니다.
@@ -8725,6 +8729,7 @@ item_description	A steel breastplate, and a vital part of plate armor.  Even as 
 item_description	A steel can containing filter paper designed for automotive use.	금속 캔에 필터 종이가 들어 있습니다. 자동추진 용도로 제작되었습니다.
 item_description	A steel frying pan.  Makes a decent melee weapon, and is used for cooking.	강철 프라이팬입니다. 근접 무기로 쓰기에 좋고, 요리에도 유용합니다.
 item_description	A steel jerrycan, meant to carry fuel, but can carry other liquids in a pinch.	제리캔, 말통이라고도 불리는 강철로된 기름통. 연료를 넣는데 쓰이지만, 급하면 다른 액체도 넣을 수 있습니다.
+item_description	A steel ladder for installation in a vehicle.  Stack framed ladders in the same column on adjacent decks to climb upward or downward through the vehicle.	차량에 설치하는 강철 사다리입니다. 맞닿은 두 층의 같은 자리에 프레임을 놓고 사다리를 하나씩 설치하면 차량 안에서 위아래로 오르내릴 수 있습니다.
 item_description	A steel pipe, makes a good melee weapon.  Useful in a few crafting recipes.	좋은 근접무기인 철제 파이프. 몇몇 물건들의 제작에 유용하게 사용됩니다.
 item_description	A steel propeller and spinner from an airplane.  When attached to a vehicle, engine power will provide lift to any installed wings, allowing it to take off.	비행기에서 떼어낸 강철 프로펠러 및 스피너입니다. 차량에 설치하면 엔진 동력을 통해 날개에 양력을 만들어 이륙할 수 있습니다.
 item_description	A stemmed drinking glass that makes you feel very fancy when you drink from it.	뭔가 담아 마시면 굉장히 멋져보이는, 손잡이가 긴 와인 잔입니다.
@@ -9132,6 +9137,7 @@ item_description	A wooden cart wheel, hand made.	수제 나무 수레 바퀴.
 item_description	A wooden club with bands of iron or loops of wire and spikes carefully hammered onto it.  While it's not as effective or fancy as a proper mace or morningstar, its history throughout medieval and even early modern battlefields is noteworthy.  It was also known as a trench club during world war 1.	강철 띠 내지는 철사 고리를 달고 가시를 꼼꼼하게 박아넣은 나무 몽둥이입니다. 제대로 된 메이스나 모닝스타처럼 효과적이거나 멋지지는 않지만, 중세 및 초기 근대의 전장에서 널리 쓰여온 이 무기의 역사는 충분히 주목할만합니다. 제1차 세계대전 중에는 참호 몽둥이라고도 불렸습니다.
 item_description	A wooden container meant to hold pets for transport.  Use it on a suitable animal to capture, use it on an empty tile to release.	애완동물들을 운반하는데 쓰이는 나무 상자입니다. 적당한 동물에게 사용하면 담고, 빈 타일에 사용하면 풀어줍니다.
 item_description	A wooden keg held together by copper bands, with a capacity of 20 liters.  Good for storing liquor, or more volatile substances, in a size easily transported by hand.	구리줄로 나무판을 고정해 만든, 액체를 20L까지 보관할 수 있는 나무통입니다. 술이나 다른 휘발성 물질을 보관하기 좋으면서도, 도수운반이 가능할만한 크기입니다.
+item_description	A wooden ladder for installation in a vehicle.  Stack framed ladders in the same column on adjacent decks to climb upward or downward through the vehicle.	차량에 설치하는 나무 사다리입니다. 맞닿은 두 층의 같은 자리에 프레임을 놓고 사다리를 하나씩 설치하면 차량 안에서 위아래로 오르내릴 수 있습니다.
 item_description	A wooden mast with sails fit for a yacht or sloop, and about as much rigging as a single sailor can handle.	요트나 슬루프 등 대부분의 범선에 적합한 나무 돛대입니다. 선원 혼자서도 다룰 수 있습니다.
 item_description	A wooden pole with three spikes tied to it and decent grip.  It's specialized for catching weapons.	스파이크 셋을 묶고 허술한 손잡이를 단 나무 장대입니다. 뭔가를 붙잡는데 유용합니다.
 item_description	A wooden propeller and spinner from an airplane.  When attached to a vehicle, engine power will provide lift to any installed wings, allowing it to take off.	비행기에서 떼어낸 나무 프로펠러 및 스피너입니다. 차량에 설치하면 엔진 동력을 통해 날개에 양력을 만들어 이륙할 수 있습니다.
@@ -14094,6 +14100,7 @@ vehicle	Cross Split	크로스 스플릿 시험
 vehicle	Diesel Flatbed Truck	경유 평상형 트럭
 vehicle	Diesel Pickup Truck	경유 픽업 트럭
 vehicle	Diesel Tanker	경유 유조차
+vehicle	Double-Decker Bus	이층 버스
 vehicle	Electric Bicycle	전기자전거
 vehicle	Electric Car	전기 자동차
 vehicle	Electric Hippie Van	전기 히피 밴
@@ -14512,7 +14519,10 @@ vehicle_part	trunk door	트렁크 문
 vehicle_part	unicycle wheel	외발자전거 바퀴
 vehicle_part	vehicle 3D printer	차량용 3D 프린터
 vehicle_part	vehicle advanced 3D printer	차량용 첨단 3D 프린터
+vehicle_part	vehicle ladder	차량용 사다리
 vehicle_part	vehicle shower	차량용 샤워기
+vehicle_part	vehicle stair landing	차량용 계단참
+vehicle_part	vehicle stairs	차량용 계단
 vehicle_part	vehicle tank (10L)	차량 탱크 (10L)
 vehicle_part	vehicle tank (20L)	차량 탱크 (20L)
 vehicle_part	vehicle tank (2L)	차량 탱크 (2L)
@@ -14547,6 +14557,7 @@ vehicle_part	wooden roof	나무 지붕
 vehicle_part	wooden seat	나무 좌석
 vehicle_part	wooden shutter	나무 셔터
 vehicle_part	wooden spike	나무 스파이크
+vehicle_part	wooden vehicle ladder	차량용 나무 사다리
 vehicle_part	wooden wing	나무 날개
 vehicle_part	wooden wing with lights	조명 달린 나무 날개
 weapon_category	Autoloading	자동재장전
