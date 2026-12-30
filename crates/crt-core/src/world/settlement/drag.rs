@@ -405,7 +405,7 @@ impl<'a> World<'a> {
         self.spend_stamina(small(stamina.div_ceil(required.max(1).max(strength))));
         if heavy {
             let penalty = small(required * required + 100);
-            // BN asks for enough strength only up to this penalty. A piece
+            // As in BN, enough strength counts only up to this penalty. A piece
             // that needs 31 or more yields to anybody, for its long time.
             if penalty <= 1000 {
                 if strength + 3 < required {
