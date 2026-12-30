@@ -143,8 +143,17 @@ fn only_a_shapeless_body_is_asked_to_slip_through_bars() {
         assert_eq!(title(&game, Language::Ko), "쇠창살을(를) 빠져나갑니까?");
         game.key('y').unwrap();
         assert_eq!(game.mission.world.player(), at);
+<<<<<<< HEAD
         assert!(message(&game, Language::Ko).contains("미끄러지듯이"));
         assert!(message(&game, Language::En).contains("slide right between"));
+=======
+        let said = |language, words: &str| {
+            let mut log = game.visible_messages();
+            log.any(|(_, m)| m.message.text(language).contains(words))
+        };
+        assert!(said(Language::Ko, "미끄러지듯이"));
+        assert!(said(Language::En, "slide right between"));
+>>>>>>> agent/combat
     }
 }
 
