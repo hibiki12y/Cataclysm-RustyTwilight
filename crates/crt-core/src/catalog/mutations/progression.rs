@@ -177,6 +177,12 @@ impl Mutation {
             .to_owned();
         self.description_context = desc["ctxt"].as_str().map(str::to_owned);
         self.player_display = row["player_display"].as_bool().unwrap_or(true);
+        self.reading_speed = row["reading_speed_multiplier"].as_f64().map(|n| n as f32);
+        ensure!(
+            self.reading_speed
+                .map_or(true, |n| n.is_finite() && n >= 0.),
+            "invalid reading speed"
+        );
         self.natural = super::NaturalAttack::deserialize(row)?;
         if let Some(range) = self.natural.rand_cut_bonus {
             ensure!(range.min <= range.max, "invalid natural cut damage");

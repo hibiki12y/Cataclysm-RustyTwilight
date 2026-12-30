@@ -456,8 +456,8 @@ impl View {
                 }
                 _ => format!("{name} 보관 공간이 부족합니다."),
             },
-            (true, false) => format!("What do you want to do with your {name}?"),
-            (true, true) => format!("손에 든 {name}, 어떻게 할까요?"),
+            (true, false) => format!("Stop wielding {name}?"),
+            (true, true) => format!("{name}(을)를 내려놓습니까?"),
         })
     }
 

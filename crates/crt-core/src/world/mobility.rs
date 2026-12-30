@@ -383,7 +383,9 @@ impl World<'_> {
                         .filter(|&id| self.filled_bucket(id)),
                 );
             }
-            if self.survivor.is_some() && self.pickup_limit_capacity() {
+            // Without the option of the player only the limit of BN holds.
+            let limited = self.pickup_limit_capacity();
+            if self.survivor.is_some() && (limited || self.in_wave(crate::gates::CARRY_OVERLOAD)) {
                 let mut load = self.load();
                 let candidates: Vec<_> = self
                     .items
@@ -395,7 +397,11 @@ impl World<'_> {
                     .collect();
                 for (id, kind, count, contents) in candidates {
                     let (weight, volume) = self.physical_dimensions(id, kind, count, contents);
-                    if load.can_store(weight, volume, false) {
+                    let fits = match limited {
+                        true => load.can_store(weight, volume, false),
+                        false => load.can_lift(weight, true),
+                    };
+                    if fits {
                         load.weight_mg = load.weight_mg.saturating_add(weight);
                         load.volume_ml = load.volume_ml.saturating_add(volume);
                     } else {

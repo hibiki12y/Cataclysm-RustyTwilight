@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use super::{nudge::Misfit, State, World};
 use crate::{
     random::Random,
-    world::{gates, movement},
-    Action, Direction, Outcome, Point,
+    world::{gates, movement, Monster},
+    Action, Definition, Direction, Outcome, Point,
 };
 
 /// The vehicle and part index currently held by the survivor.
@@ -107,7 +107,54 @@ struct Drag {
     other: Option<Pose>,
 }
 
-impl World<'_> {
+/// A refused try. `struck` if the vehicle ran into something, at the square
+/// `at` if one was the cause.
+struct Refused {
+    why: ShoveRefusal,
+    struck: bool,
+    at: Option<Point>,
+}
+
+impl Refused {
+    fn struck(at: Option<Point>) -> Self {
+        Self {
+            why: ShoveRefusal::Blocked,
+            struck: true,
+            at,
+        }
+    }
+}
+
+impl From<ShoveRefusal> for Refused {
+    fn from(why: ShoveRefusal) -> Self {
+        Self {
+            why,
+            struck: false,
+            at: None,
+        }
+    }
+}
+
+/// What a held vehicle ran into, as it was before the try took time.
+#[derive(Clone, Debug)]
+pub enum Obstacle<'a> {
+    Vehicle(u32),
+    Resident(u32),
+    Monster(Box<Monster<'a>>),
+    Tile(&'a Definition),
+}
+
+/// Why a step did not move the held vehicle.
+#[derive(Clone, Debug)]
+pub struct FailedDrag<'a> {
+    pub why: ShoveRefusal,
+    /// The square that it ran into.
+    pub at: Option<Point>,
+    /// What stood there, if the survivor saw it.
+    pub seen: Option<Obstacle<'a>>,
+}
+
+impl<'a> World<'a> {
     pub fn vehicle_shove_enabled(&self) -> bool {
         self.fleet.is_some() && self.in_wave(gates::VEH_SHOVE)
     }
@@ -339,33 +386,51 @@ impl World<'_> {
         Ok(grab)
     }
 
-    /// Why the step in `dir` would not drag the held vehicle along. `None`
-    /// also for a step that does not move it.
-    pub fn drag_refusal(&self, dir: Direction) -> Option<ShoveRefusal> {
-        self.drag_plan(dir)?;
-        self.clone().shove_grabbed_vehicle(dir).err()
+    /// Why the step that was the last action left the held vehicle where it is.
+    /// `None` also for a step that does not move it.
+    pub fn failed_drag(&self) -> Option<&FailedDrag<'a>> {
+        self.failed_drag.as_ref()
     }
 
-    /// The square that the held vehicle runs into on the step in `dir`, as the
-    /// `blocker_name` of BN. `None` if something else stops the step.
-    pub fn drag_obstacle(&self, dir: Direction) -> Option<Point> {
-        let (drag, grab) = (self.drag_plan(dir)?, self.vehicle_grab()?);
-        let dest = self.player.neighbor(dir)?;
-        self.clone().follow_hand(grab, drag, dest).err()?
+    /// `veh_collision::target_name`: a vehicle, then a creature, then the
+    /// ground. `None` for anything that is out of sight.
+    fn seen_obstacle(&self, at: Point) -> Option<Obstacle<'a>> {
+        if !self.can_see(at) {
+            return None;
+        }
+        if let Some(v) = self.vehicle_at(at) {
+            return Some(Obstacle::Vehicle(v.id));
+        }
+        if let Some(npc) = self.npc_at(at) {
+            return Some(Obstacle::Resident(npc.id));
+        }
+        if let Some(monster) = self.zombies.iter().find(|m| m.position == at) {
+            let seen = self.can_see_monster(monster);
+            return seen.then(|| Obstacle::Monster(Box::new(monster.clone())));
+        }
+        let cell = self.map.at(at)?;
+        Some(Obstacle::Tile(cell.furniture.unwrap_or(cell.terrain)))
     }
 
     /// The step of a survivor who holds a vehicle.
     pub(in crate::world) fn grabbed_step(&mut self, dir: Direction) -> Outcome {
-        if self.drag_plan(dir).is_none() {
+        let Some(drag) = self.drag_plan(dir) else {
             return match self.vehicle_grab() {
                 Some(grab) => self.walk_in_hand(grab, dir),
                 None => self.apply_action(Action::Step(dir), true),
             };
-        }
-        match self.shove_grabbed_vehicle(dir) {
+        };
+        match self.drag_held(dir, drag) {
             Ok(()) => Outcome::Moved,
-            Err(why) => {
-                self.spend_failed_drag(dir, why);
+            Err(refused) => {
+                // It can walk off while the try takes time.
+                let seen = refused.at.and_then(|at| self.seen_obstacle(at));
+                self.spend_failed_drag(drag, &refused);
+                self.failed_drag = Some(FailedDrag {
+                    why: refused.why,
+                    at: refused.at,
+                    seen,
+                });
                 Outcome::Blocked
             }
         }
@@ -459,22 +524,15 @@ impl World<'_> {
     /// BN `grabbed_veh_move` keeps the hand on the vehicle when a step fails,
     /// but the try still costs: a second's 100 moves when the vehicle is too
     /// heavy, and the whole effort when it runs into something.
-    fn spend_failed_drag(&mut self, dir: Direction, why: ShoveRefusal) {
-        let Some(drag) = self.drag_plan(dir) else {
-            return;
-        };
+    fn spend_failed_drag(&mut self, drag: Drag, refused: &Refused) {
         let Some(grab) = self.vehicle_grab() else {
             return;
         };
         let strength = self.drag_strength();
-        let effort = match why {
+        let effort = match refused.why {
             ShoveRefusal::TooHeavy { .. } => None,
             // Only the vehicle running into something was an effort.
-            ShoveRefusal::Blocked => {
-                let dest = self.player.neighbor(dir).expect("planned");
-                if self.clone().follow_hand(grab, drag, dest).is_ok() {
-                    return;
-                }
+            ShoveRefusal::Blocked if refused.struck => {
                 let Some((required, _)) = self.drag_effort(grab.vehicle) else {
                     return;
                 };
@@ -524,24 +582,30 @@ impl World<'_> {
     /// or walk around it. On failure nothing changes.
     pub fn shove_grabbed_vehicle(&mut self, dir: Direction) -> Result<(), ShoveRefusal> {
         let grab = self.check_grabbed()?;
-        let Some(drag) = self.drag_plan(dir) else {
-            return match self.walk_in_hand(grab, dir) {
-                Outcome::Blocked => Err(ShoveRefusal::Blocked),
-                _ => {
-                    self.settle_vehicle_grab();
-                    Ok(())
-                }
-            };
-        };
+        if let Some(drag) = self.drag_plan(dir) {
+            return self.drag_held(dir, drag).map_err(|refused| refused.why);
+        }
+        match self.walk_in_hand(grab, dir) {
+            Outcome::Blocked => Err(ShoveRefusal::Blocked),
+            _ => {
+                self.settle_vehicle_grab();
+                Ok(())
+            }
+        }
+    }
+
+    /// A planned step with the held vehicle. On failure nothing changes.
+    fn drag_held(&mut self, dir: Direction, drag: Drag) -> Result<(), Refused> {
+        let grab = self.check_grabbed()?;
         let (required_str, wheeled) = self
             .drag_effort(grab.vehicle)
             .ok_or(ShoveRefusal::NotGrabbing)?;
         let strength = self.drag_strength();
         if required_str > strength {
-            return Err(ShoveRefusal::TooHeavy {
+            return Err(Refused::from(ShoveRefusal::TooHeavy {
                 required_str,
                 strength,
-            });
+            }));
         }
         let dest = self.player.neighbor(dir).ok_or(ShoveRefusal::Blocked)?;
         let mut next = self.clone();
@@ -549,18 +613,16 @@ impl World<'_> {
         let load = next.load();
         let speed = next.speed_with_load(load);
         let from = next.player;
-        let step = next
-            .step_without(grab.vehicle, dest)
-            .ok_or(ShoveRefusal::Blocked)?;
-        if next.follow_hand(grab, drag, dest).is_err() {
-            return Err(ShoveRefusal::Blocked);
-        }
+        let step = next.step_without(grab.vehicle, dest);
+        next.follow_hand(grab, drag, dest)
+            .map_err(Refused::struck)?;
+        let step = step.ok_or(ShoveRefusal::Blocked)?;
         if next.grabbed() || next.nyctophobia_blocks_move(dest, next.running) {
-            return Err(ShoveRefusal::Blocked);
+            return Err(ShoveRefusal::Blocked.into());
         }
         #[cfg(feature = "lua")]
         if !next.lua_try_move_player(from, dest, false) {
-            return Err(ShoveRefusal::Blocked);
+            return Err(ShoveRefusal::Blocked.into());
         }
         let diagonal = from.x != dest.x && from.y != dest.y;
         let mut cost = next.step_moves(dest, step, diagonal);
@@ -765,16 +827,21 @@ mod tests {
         ground(&mut w, at(3, 6), "t_wall");
         let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         assert_eq!(
-            w.drag_refusal(Direction::South),
-            Some(ShoveRefusal::Blocked)
-        );
-        assert_eq!(
             w.shove_grabbed_vehicle(Direction::South),
             Err(ShoveRefusal::Blocked)
         );
         assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
         assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Blocked);
         assert_eq!(w.elapsed_moves, 50);
+        let failed = w.failed_drag().unwrap();
+        assert_eq!(
+            (failed.why, failed.at),
+            (ShoveRefusal::Blocked, Some(at(3, 6)))
+        );
+        assert!(matches!(failed.seen, Some(Obstacle::Tile(def)) if def.id == "t_wall"));
+        let mut later = w.clone();
+        later.apply(Action::Wait);
+        assert!(later.failed_drag().is_none());
         assert_eq!(w.player, yard.player);
         assert_eq!(w.vehicle_grab(), held);
         assert_eq!(bike(&w, id), bike(&yard, id));
@@ -1089,13 +1156,13 @@ mod tests {
         assert_eq!(left.vehicle_grab(), held);
 
         ground(&mut w, at(6, 4), "t_wall");
-        // BN names what the second try ran into.
-        assert_eq!(w.drag_obstacle(Direction::NorthEast), Some(at(6, 4)));
         let (before, moves) = (bike(&w, id), w.elapsed_moves);
         assert_eq!(
             w.apply(Action::Step(Direction::NorthEast)),
             Outcome::Blocked
         );
+        // BN names what the second try ran into.
+        assert_eq!(w.failed_drag().unwrap().at, Some(at(6, 4)));
         assert_eq!(bike(&w, id), before);
         assert_eq!(w.vehicle(id).unwrap().facing, Direction::East);
         assert_eq!((w.player, w.vehicle_grab()), (at(4, 2), held));

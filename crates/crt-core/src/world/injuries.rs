@@ -545,14 +545,16 @@ enum Until<'f, W> {
 impl World<'_> {
     /// Only opt in at creation. Re-enabling must never restore a damaged part.
     pub fn enable_injuries(&mut self) -> Result<()> {
-        let survivor = self.survivor.context("injuries require a survivor")?;
+        let strength = self.body_strength();
+        let strength = strength.context("injuries require a survivor")?;
         ensure!(
             self.elapsed_moves == 0 && self.injuries.is_none(),
             "injuries must be enabled once before play begins"
         );
         let rules = self.map.catalog().injury_rules();
+        let traits = self.mutation_modifiers();
         let parts = BodyPart::MAIN.map(|part| {
-            let hp = rules.max_hp(part, survivor.strength);
+            let hp = traits.part_limit(rules, part, strength);
             PartHealth {
                 hp,
                 max_hp: hp,
@@ -927,6 +929,24 @@ impl World<'_> {
         }
         self.sync_injuries();
         Ok(())
+    }
+
+    /// `Character::recalc_hp` after a change of traits.
+    pub(super) fn recalc_health(&mut self) {
+        if self.injuries.is_some() && self.in_wave(gates::SM_TRAIT_MODIFIERS) {
+            self.resize_mutation_health();
+        }
+    }
+
+    /// The pools of an import once its traits are known. Another scaling of
+    /// the pools without traits would round twice.
+    pub(super) fn recalc_imported_health(&mut self, health: [(u16, u16); 6]) {
+        if self.in_wave(gates::SM_TRAIT_MODIFIERS) {
+            if let Some(injuries) = &mut self.injuries {
+                injuries.import_health(health, injuries.pain);
+                self.sync_injuries();
+            }
+        }
     }
 
     pub(super) fn resize_mutation_health(&mut self) {

@@ -540,14 +540,21 @@ test('capacity and weapon disposal choices use physical ids and have no default 
     }));
     const state = { ...pickup, actions, inventory: {
       ...pickup.inventory, rows: [], total: 0, selected: null, details: null,
-      pickup: { ...pickup.inventory.pickup, overflow, marked: 0, quantity: 0 },
+      pickup: { ...pickup.inventory.pickup, overflow, marked: 0, quantity: 0, answers: [
+        ...actions.map(({ key, label }) => ({ key, label, moves: '1.00s (100)', enabled: true })),
+        { key: '3', label: 'Wear item', enabled: false },
+      ] },
     } };
     show(state, 'en');
     assert(modal.textContent.includes(overflow));
     assert.equal(modal.all('inventory-row').length, 0);
     assert.equal(modal.all('inventory-primary').length, 0);
     const choices = modal.all('inventory-action');
-    assert.equal(choices.length, 2);
+    // The impossible answer is there, in grey, and does nothing.
+    assert.equal(choices.length, 3);
+    assert.deepEqual(choices.map(choice => choice.disabled), [false, false, true]);
+    assert(choices[0].textContent.includes('1.00s (100)'));
+    assert.deepEqual(input(null, '3', state), { kind: 'local', action: 'noop' });
     for (const [index, choice] of actions.entries()) {
       choices[index].handlers.click();
       assert.deepEqual(sent.at(-1), choice.pick);

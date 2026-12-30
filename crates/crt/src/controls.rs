@@ -71,7 +71,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
-pub(crate) use items::{asks_before_undressing, PICKUP_PAGE};
+pub(crate) use items::{asks_before_undressing, GearChoice, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -880,8 +880,6 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
-        // What stands in the way can walk off while the try takes time.
-        let drag = vehicles::grab::warning(&self.mission.world, action);
         if let Action::Sleep(moves) = action {
             self.start_sleep(moves);
         } else {
@@ -935,7 +933,7 @@ impl<'a> Session<'a> {
                 warning = door_warning(&self.mission.world, action)
                     .or_else(|| friend_warning(&self.mission.world, action))
                     .or_else(|| seat_warning(&self.mission.world, action))
-                    .or(drag);
+                    .or_else(|| vehicles::grab::warning(&self.mission.world));
             }
             // A commit clears the old report, so a try that took time tells
             // its reason after it.

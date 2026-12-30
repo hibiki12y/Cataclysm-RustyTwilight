@@ -3727,6 +3727,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 /* The quantity preview and all commands stay outside the scrolling item list. */
 @media (max-width: 1080px) { .is-multi :is(.inventory-tools, .inventory-nav) { flex-wrap: wrap; } }
 .pickup-sources { margin: auto; padding: 16px; display: grid; gap: 8px; }
+.pickup-sources .inventory-action:disabled, .pickup-sources .inventory-action:disabled .inventory-key { color: var(--bn-dgray); }
+.pickup-moves { margin-left: auto; padding-left: 1ch; flex: none; }
 :is(.pickup-head, .pickup-keys) { display: none; }
 .pickup-quantity { color: var(--bn-yellow); margin-left: auto; white-space: nowrap; }
 .is-pickup .inventory-tools .pickup-quantity {

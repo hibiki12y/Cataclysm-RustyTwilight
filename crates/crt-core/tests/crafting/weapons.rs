@@ -829,3 +829,37 @@ fn forged_reports_and_jobs_on_other_items_are_refused() {
         .restore_snapshot(&forged, |_| unreachable!())
         .is_err());
 }
+
+/// BN takes the wielded item as a material too, after everything else, and
+/// leaves the hands empty. CRT refused the craft. Make a nailboard from the
+/// stick in hand, then with another stick on the floor, and reload.
+#[test]
+fn a_wielded_stick_becomes_a_nailboard() {
+    let (_, recipes) = data();
+    let start = |wave: Wave, spare: bool| {
+        let mut w = smith(wave, 1, 3);
+        w.place_single_by_id(pos(1), "hammer").unwrap();
+        w.place_item_by_id(pos(1), "nail", 6).unwrap();
+        let held = w.place_single_by_id(pos(1), "stick").unwrap();
+        let other = spare.then(|| w.place_single_by_id(pos(1), "stick").unwrap());
+        (w, held, other)
+    };
+    for spare in [false, true] {
+        let (mut w, held, other) = start(Wave::CURRENT, spare);
+        arm(&mut w, held);
+        let made = w.craft(recipes, "nailboard", 1).unwrap();
+        assert!(made.completed, "spare {spare}");
+        assert_eq!(w.instance(held).is_some(), spare);
+        assert_eq!(w.weapon_instance(), spare.then_some(held));
+        assert!(other.map_or(true, |id| w.instance(id).is_none()));
+        let (mut again, ..) = start(Wave::CURRENT, spare);
+        again
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&again), bytes(&w));
+    }
+    let (mut old, held, _) = start(Wave::of_release("0.210.0").unwrap(), false);
+    arm(&mut old, held);
+    assert!(old.craft(recipes, "nailboard", 1).is_err());
+    assert_eq!(old.weapon_instance(), Some(held));
+}
