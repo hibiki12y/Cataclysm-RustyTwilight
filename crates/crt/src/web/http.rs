@@ -165,9 +165,9 @@ impl StaticRoots {
             let sheets = record["tiles-new"].as_array().into_iter().flatten();
             sheets.into_iter().all(|sheet| {
                 let file = sheet["file"].as_str().unwrap_or_default();
-                let path = file.split_once('/').and_then(|(folder, rest)| {
-                    Some(sheet_folder(data, folder)?.join(rest)).filter(|_| !rest.is_empty())
-                });
+                let path = file
+                    .split_once('/')
+                    .and_then(|(folder, rest)| Some(sheet_folder(data, folder)?.join(rest)));
                 path.is_some_and(|path| path.is_file())
             })
         });
