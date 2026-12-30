@@ -6,9 +6,9 @@ use crate::{world::gates, BodySite};
 /// `LIGHT_AMBIENT_LOW`: every square under a roof has at least this light.
 const AMBIENT_LOW: f32 = 3.5;
 /// `LIGHT_AMBIENT_MINIMAL`: the darkest sky.
-const AMBIENT_MINIMAL: f32 = 3.7;
+pub(super) const AMBIENT_MINIMAL: f32 = 3.7;
 /// `LIGHT_AMBIENT_LIT`: colors show above this light.
-const AMBIENT_LIT: f32 = 10.;
+pub(super) const AMBIENT_LIT: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::world) enum Reach {
@@ -52,6 +52,19 @@ impl Reach {
         }
     }
 
+    /// `visibility_scale_factor`: how much air counts for these eyes.
+    pub(super) fn bend(self) -> f32 {
+        match self {
+            Self::Steps(_) => 1.,
+            Self::Eyes { haze, .. } => haze,
+        }
+    }
+
+    /// Whether the eyes make out a square that looks this bright.
+    pub(super) fn makes_out(self, apparent: f32) -> bool {
+        matches!(self, Self::Eyes { threshold, .. } if apparent >= threshold)
+    }
+
     /// Whether a square with this light shows. Bad weather makes the gap longer.
     pub(super) fn covers(self, light: u8, gap: f32) -> bool {
         match self {
@@ -82,7 +95,7 @@ impl Reach {
 
 /// `visibility_scale_factor`: air dims the view over 84 squares rather than 60,
 /// a little less for dull eyes. The options have their defaults here.
-fn haze(perception: u8) -> f32 {
+pub(super) fn haze(perception: u8) -> f32 {
     60. / (84. + (f32::from(perception) - 10.).min(0.) / 6.)
 }
 
@@ -107,7 +120,10 @@ impl World<'_> {
         }
         let sky =
             (self.elevation() >= 0).then(|| (pass.sky, self.sky_light().max(AMBIENT_MINIMAL)));
-        let around = Reach::brightness(sky, self.light_at_with(pass, pass.player));
+        let around = match &pass.light {
+            Some(map) => map.at([pass.player.x, pass.player.y].map(i32::from)),
+            None => Reach::brightness(sky, self.light_at_with(pass, pass.player)),
+        };
         let bird = if self.has_mutation("BIRD_EYE") {
             1.
         } else {

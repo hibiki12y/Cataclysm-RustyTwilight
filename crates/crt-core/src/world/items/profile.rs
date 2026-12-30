@@ -192,7 +192,11 @@ impl World<'_> {
             let first = outfit.candidates.len();
             let mut beside = Vec::new();
             let item = if outfit.packed() {
-                Cow::Owned(packed::lay_out(self.map.catalog(), item, 1, &mut beside))
+                let mut own = packed::lay_out(self.map.catalog(), item, 1, &mut beside);
+                if next.gun_slings_enabled() {
+                    packed::fit_slings(self.map.catalog(), &mut own);
+                }
+                Cow::Owned(own)
             } else {
                 Cow::Borrowed(item)
             };
@@ -1266,7 +1270,13 @@ impl Outfit {
             .candidates
             .iter()
             .filter(|c| c.wear)
-            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
+            .filter_map(|c| {
+                Some((
+                    c.item,
+                    world.armor_instance_stats(c.item.id)?,
+                    c.shield_side,
+                ))
+            })
             .collect();
         // CRT wears one garment per layer and part. Split items take only
         // the places that are still free, so every garment that was worn
@@ -1306,9 +1316,10 @@ impl Outfit {
         }
         for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
-            if world.free_armor_slot(it.kind, stats)
+            let clash = world.incompatible_gear(it) && !world.has_sling(it.id);
+            if world.free_armor_slot_for(it.id, it.kind, stats)
                 && !world.needs_container(it.kind)
-                && !world.incompatible_gear(it)
+                && !clash
                 && load.can_lift(weight, heavy)
             {
                 world.collect(it);

@@ -178,7 +178,8 @@ impl Overflow {
             return disposals;
         }
         let mut choices = Vec::new();
-        if self.materials.is_none() && world.armor_stats(item.kind).is_some() {
+        let wearable = world.armor_stats(item.kind).is_some() || world.has_sling(id);
+        if self.materials.is_none() && wearable {
             choices.push(choice('W', Wear));
         }
         choices.push(match self.held {
@@ -1865,7 +1866,7 @@ impl Session<'_> {
         let world = &self.mission.world;
         let change = match key {
             'w' => world.wield_change(id),
-            _ => world.gear_change(id),
+            _ => world.dress_change(id),
         };
         if !self.mission.phase.finished()
             && self.mode == Mode::Move
@@ -1876,7 +1877,8 @@ impl Session<'_> {
         {
             let (key, action) = match change == world.gear_change(id) {
                 true => ('e', Action::ToggleInstance(id)),
-                false => ('x', Action::Wield(id)),
+                false if key == 'w' => ('x', Action::Wield(id)),
+                false => ('&', Action::Wear(id)),
             };
             self.mode = Mode::Carried;
             self.menu.id = Some(id);

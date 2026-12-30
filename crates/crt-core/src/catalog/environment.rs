@@ -40,6 +40,12 @@ pub(crate) struct FieldRules {
     pub protection: u16,
     pub opaque: Vec<bool>,
     pub light: Vec<u8>,
+    /// How much denser it makes the air (`translucency`). Nothing passes 0.
+    #[serde(skip)]
+    pub veil: Vec<f32>,
+    /// `light_override`: the light of its square, whatever shines there.
+    #[serde(skip)]
+    pub shade: Vec<Option<f32>>,
     pub radiation: Vec<u16>,
     pub burns: Vec<(u16, u16)>,
     #[serde(skip)]
@@ -104,6 +110,8 @@ impl FieldRules {
             spread,
             protection,
             opaque: opaque.to_vec(),
+            veil: opaque.map(|o| if o { 0. } else { 1. }).to_vec(),
+            shade: vec![None; 3],
             light: match kind {
                 Fire => vec![20, 60, 160],
                 Electricity => vec![0, 4, 20],
@@ -202,6 +210,7 @@ impl FieldRules {
             }
             let mut opaque = false;
             let mut light = 0;
+            let (mut translucency, mut shade) = (0., None);
             for (i, level) in levels.iter().enumerate() {
                 if let Some(dangerous) = level.get("dangerous") {
                     self.dangerous[i] = serde_json::from_value(dangerous.clone())?;
@@ -222,6 +231,16 @@ impl FieldRules {
                     ensure!((0.0..=255.0).contains(&value), "invalid field light");
                     light = value.round() as u8;
                 }
+                if let Some(n) = level.get("translucency") {
+                    translucency = n.as_f64().context("invalid field translucency")? as f32;
+                    ensure!(translucency >= 0., "invalid field translucency");
+                }
+                if let Some(n) = level.get("light_override") {
+                    let light = n.as_f64().context("invalid field shade")? as f32;
+                    shade = (light >= 0.).then_some(light);
+                }
+                self.veil[i] = if opaque { translucency } else { 1. };
+                self.shade[i] = shade;
                 self.opaque[i] = opaque;
                 self.light[i] = light;
                 if i > 0 && !kind.classic() {

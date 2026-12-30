@@ -10,8 +10,8 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
-use super::{EdgeSquare, Trace, World, VIEW};
-use crate::MapLibrary;
+use super::{kinds::kinds_fit, EdgeSquare, Kinds, Trace, World, VIEW};
+use crate::{Cell, MapLibrary};
 
 type Origin = [i32; 3];
 
@@ -20,6 +20,8 @@ type Origin = [i32; 3];
 pub(super) struct SeenArea {
     pub origin: Origin,
     pub memory: BTreeMap<u32, char>,
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    pub kinds: Kinds,
 }
 
 impl World<'_> {
@@ -53,7 +55,7 @@ impl World<'_> {
         let width = i32::from(self.map.width());
         let height = i32::from(self.map.height());
         let pass = self.sight_pass_at(self.peeked.unwrap_or(self.player));
-        let mut updates = BTreeMap::<Origin, Vec<(u32, char)>>::new();
+        let mut updates = BTreeMap::<Origin, Vec<(u32, char, Cell<'_>)>>::new();
         let mut candidates = BTreeSet::new();
         for square in self.visible_scenario_edges_at(&pass, maps) {
             let EdgeSquare::Shown {
@@ -80,7 +82,7 @@ impl World<'_> {
             updates
                 .entry(origin)
                 .or_default()
-                .push(((row * width + column) as u32, glyph));
+                .push(((row * width + column) as u32, glyph, cell));
         }
 
         let mut changed = false;
@@ -96,7 +98,15 @@ impl World<'_> {
         let Some(senses) = &mut self.senses else {
             return;
         };
+        let mut near = 0;
         for (origin, cells) in updates {
+            let cells: Vec<_> = cells
+                .into_iter()
+                .map(|(i, glyph, cell)| {
+                    near = senses.kind(cell, near);
+                    (i, glyph, near)
+                })
+                .collect();
             let parked = self
                 .zones
                 .parked
@@ -107,9 +117,9 @@ impl World<'_> {
             } else {
                 senses.scouted.entry(origin).or_default()
             };
-            for (i, glyph) in cells {
-                if trace.memory.get(&i) != Some(&glyph) {
-                    Arc::make_mut(trace).memory.insert(i, glyph);
+            for (i, glyph, kind) in cells {
+                if trace.memory.get(&i) != Some(&glyph) || trace.kinds.at(i) != kind {
+                    Arc::make_mut(trace).learn(i, glyph, kind);
                 }
             }
         }
@@ -132,6 +142,7 @@ impl World<'_> {
     pub(super) fn restore_scouted(
         &self,
         areas: &[SeenArea],
+        kinds: usize,
     ) -> Result<BTreeMap<Origin, Arc<Trace>>> {
         let mut result = BTreeMap::new();
         if areas.is_empty() {
@@ -181,13 +192,13 @@ impl World<'_> {
                 }),
                 "invalid scouted terrain"
             );
-            result.insert(
-                area.origin,
-                Arc::new(Trace {
-                    memory: area.memory.clone(),
-                    ..Trace::default()
-                }),
-            );
+            let trace = Trace {
+                memory: area.memory.clone(),
+                kinds: area.kinds.clone(),
+                ..Trace::default()
+            };
+            ensure!(kinds_fit(&trace, kinds), "invalid scouted kinds");
+            result.insert(area.origin, Arc::new(trace));
         }
         Ok(result)
     }
@@ -224,8 +235,8 @@ mod tests {
         Ok((world, maps))
     }
 
-    /// Look east before visiting, return to the shelter and reload. Only
-    /// the seen symbol remains until the actual area inherits its memory.
+    /// Look east before visiting, return to the shelter and reload. Only the
+    /// seen symbol and its kind remain until the actual area inherits them.
     #[test]
     fn seen_ground_survives_retreat_reload_and_first_visit() -> Result<()> {
         let (initial, maps) = shelter()?;
@@ -240,11 +251,12 @@ mod tests {
         world.player = edge;
         world.observe();
         let seen = world.gaze().scenario_edges(maps);
-        let glyph = seen
+        let (glyph, ground) = seen
             .iter()
             .find_map(|square| match square {
                 EdgeSquare::Shown { at: pos, cell, .. } if pos == &at => {
-                    Some(cell.furniture.map_or(cell.terrain.symbol, |f| f.symbol))
+                    let glyph = cell.furniture.map_or(cell.terrain.symbol, |f| f.symbol);
+                    Some((glyph, &cell.terrain.id))
                 }
                 _ => None,
             })
@@ -263,9 +275,17 @@ mod tests {
         restored.restore_snapshot(&saved, |_| unreachable!())?;
         for game in [&world, &restored] {
             let before = serde_json::to_vec(&game.snapshot()?)?;
-            assert!(game.gaze().scenario_edges(maps).iter().any(|s| {
-                matches!(s, EdgeSquare::Memory { at: pos, glyph: g } if *pos == at && *g == glyph)
-            }));
+            let edges = game.gaze().scenario_edges(maps);
+            let kind = edges.iter().find_map(|s| match s {
+                EdgeSquare::Memory {
+                    at: pos,
+                    glyph: g,
+                    kind,
+                } if (pos, g) == (&at, &glyph) => Some(usize::from(*kind)),
+                _ => None,
+            });
+            let kind = kind.context("remembered landing")?;
+            assert_eq!(&game.remembered_kinds()[kind - 1].0.id, ground);
             assert_eq!(game.visited_zones().count(), 1);
             assert!(game.remembered_overmap_tile(omt));
             assert_eq!(before, serde_json::to_vec(&game.snapshot()?)?);
@@ -293,21 +313,24 @@ mod tests {
     }
 
     /// An observation can refer only to nearby cells on the current
-    /// floor. Check bad coordinates, impossible glyphs and duplicate rows.
+    /// floor. Check bad coordinates, impossible glyphs, duplicate rows and a
+    /// kind that is not on the list.
     #[test]
     fn invalid_scouted_areas_are_rejected() -> Result<()> {
         let (world, _) = shelter()?;
         let [x, y, z] = world.map.native.as_ref().unwrap().origin;
         let east = [x + 120, y, z];
         let area = |origin, i, glyph| SeenArea {
+            kinds: Kinds::default(),
             origin,
             memory: BTreeMap::from([(i, glyph)]),
         };
         let valid = area(east, 59, '.');
-        world.restore_scouted(std::slice::from_ref(&valid))?;
-        assert!(world.restore_scouted(&[valid.clone(), valid]).is_err());
+        world.restore_scouted(std::slice::from_ref(&valid), 0)?;
+        assert!(world.restore_scouted(&[valid.clone(), valid], 0).is_err());
         for bad in [
             SeenArea {
+                kinds: Kinds::default(),
                 origin: east,
                 memory: BTreeMap::new(),
             },
@@ -320,8 +343,12 @@ mod tests {
             area(east, 0, '\n'),
             area(east, 0, '한'),
         ] {
-            assert!(world.restore_scouted(&[bad]).is_err());
+            assert!(world.restore_scouted(&[bad], 0).is_err());
         }
+        let mut unknown = area(east, 59, '.');
+        unknown.kinds.set(59, 2);
+        world.restore_scouted(std::slice::from_ref(&unknown), 2)?;
+        assert!(world.restore_scouted(&[unknown], 1).is_err());
         Ok(())
     }
 }

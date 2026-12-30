@@ -388,6 +388,9 @@ impl World<'_> {
                         hash.record(&(bare, old))?;
                     }
                 }
+                if self.gun_slings_enabled() {
+                    hash.record(&data.gun_mod_stats(kind).map(|m| m.armor))?;
+                }
             }
             if self.gun_reliability_enabled() {
                 hash.record(&(
@@ -1064,7 +1067,7 @@ impl World<'_> {
         // A turret holds guns that no hand can fire, as stowed items.
         let turret = self.items.mounted.is_some_and(|m| m.0 == id);
         let configured = if turret {
-            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+            self.assembled_on_mount(batch.kind, &self.mod_kinds(id))
         } else {
             self.assembled(batch.kind, &self.mod_kinds(id))
         };
@@ -1340,8 +1343,13 @@ impl World<'_> {
                 );
                 self.items.equip_weapon(Some(id));
             } else {
-                let stats = self.armor_stats(kind).context("invalid worn armor")?;
-                ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
+                let stats = self
+                    .armor_instance_stats(id)
+                    .context("invalid worn armor")?;
+                ensure!(
+                    self.free_armor_slot_for(id, kind, stats),
+                    "overlapping armor"
+                );
                 self.items.worn = self.wearing(id, stats);
             }
         }

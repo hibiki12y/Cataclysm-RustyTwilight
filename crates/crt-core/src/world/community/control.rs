@@ -1269,4 +1269,62 @@ mod tests {
         assert_eq!(w.weapon_instance(), Some(cuffs));
         assert_eq!(w.control_check(id), Err(ControlRefusal::NotFree));
     }
+
+    /// Checks that a rifle on a strap stays on the body that wears it while
+    /// the player controls a companion. The strap makes the rifle a garment,
+    /// and the type alone does not say so. It wears the rifle, changes the
+    /// body twice, and saves and opens the world each time.
+    #[test]
+    fn a_slung_rifle_stays_on_while_another_body_is_controlled() {
+        use crate::{Action::*, Calendar};
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(7);
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w.prepare_gun_mods().unwrap();
+        let [gun, strap] = ["m4a1", "shoulder_strap"]
+            .map(|id| w.give_starting_item(data.item_kind(id).unwrap()).unwrap());
+        let id = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        let origin = w.clone();
+        let reopen = |w: &World<'_>| {
+            let snap = w.snapshot().unwrap();
+            let mut fresh = origin.clone();
+            fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+            assert_eq!(
+                serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+                serde_json::to_value(snap).unwrap()
+            );
+            fresh
+        };
+        reopen(&w);
+        w.interact_npc(id, super::super::NpcAction::Follow).unwrap();
+        for action in [ToggleInstance(gun), InstallGunMod(strap), Wear(gun)] {
+            let outcome = w.apply(action);
+            assert_ne!(outcome, crate::Outcome::Blocked, "{action:?}");
+        }
+        assert!(w.worn_armor_ids().any(|worn| worn == gun));
+
+        w.control_npc(id).unwrap();
+        assert!(w.instance(gun).is_none());
+        let mut w = reopen(&w);
+        w.control_npc(id).unwrap();
+        assert!(w.worn_armor_ids().any(|worn| worn == gun));
+        w.items.assert_partition();
+        reopen(&w);
+    }
 }

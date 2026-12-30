@@ -580,10 +580,14 @@ fn a_grid_cable_powers_the_lights_of_an_empty_car() {
     assert_eq!(w.vehicle_network_charge_j(1), Some(100_000));
     // The grid has no entry, so it sees its banks alone.
     assert_eq!(w.grid().unwrap().available_kj(), 100);
-    let lamp = w.vehicle(1).unwrap().position([0, 0]).unwrap();
-    assert!(!w.vehicle_illuminates(lamp));
+    let car = w.vehicle(1).unwrap().position([0, 0]).unwrap();
+    let ahead = Point {
+        x: car.x + 2,
+        ..car
+    };
+    assert!(!w.vehicle_illuminates(ahead));
     w.vehicle_action(1, VehicleAction::ToggleLights).unwrap();
-    assert!(w.vehicle_illuminates(lamp));
+    assert!(w.vehicle_illuminates(ahead));
     let watts = {
         let before = w.vehicle_network_charge_j(1).unwrap();
         w.advance_time(100).unwrap();
@@ -608,7 +612,7 @@ fn a_grid_cable_powers_the_lights_of_an_empty_car() {
     );
     assert_eq!(stored(&short), stored(&long));
     assert_eq!(charge(&short), charge(&long));
-    assert!(reload(&save, &long).vehicle_illuminates(lamp));
+    assert!(reload(&save, &long).vehicle_illuminates(ahead));
 }
 
 /// What: a car with an empty battery and a cooler that the grid feeds starts

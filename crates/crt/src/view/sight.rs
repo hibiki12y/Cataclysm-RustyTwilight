@@ -17,8 +17,8 @@ use super::{
     flames::on_fire,
     marks::{Mark, Shape, Tone},
     scene::{
-        Avatar, Body, Cell, Contents, Creature, Field, Ids, Resident, Sprite, TileStyle, Trap,
-        VehicleTile,
+        Avatar, Body, Cell, Contents, Creature, Field, Ids, Past, Resident, Sprite, TileStyle,
+        Trap, VehicleTile,
     },
     weather::field_look,
     Language, View,
@@ -40,6 +40,7 @@ pub(super) enum RawCell<'a> {
     Memory {
         at: Point,
         glyph: char,
+        kind: u16,
     },
     Shown {
         at: Point,
@@ -139,9 +140,9 @@ struct RawField<'a> {
 
 impl RawCell<'_> {
     /// Intern ids in the exact declaration order of `Scene`/`Contents`.
-    pub(super) fn intern(self, ids: &mut Ids) -> Cell {
+    pub(super) fn intern(self, ids: &mut Ids, past: &mut Past) -> Cell {
         match self {
-            Self::Memory { at, glyph } => Cell::Memory { at, glyph },
+            Self::Memory { at, glyph, kind } => past.cell(at, glyph, kind, ids),
             Self::Shown {
                 at,
                 terrain,
@@ -282,6 +283,11 @@ impl<'s, 'a> Seen<'s, 'a> {
         &self.gaze
     }
 
+    /// The kinds of what is remembered, none of them drawn yet.
+    pub(super) fn past(&self) -> Past<'a> {
+        Past::new(self.world())
+    }
+
     pub(super) fn world(&self) -> &'s World<'a> {
         &self.game.mission.world
     }
@@ -383,7 +389,8 @@ impl<'s, 'a> Seen<'s, 'a> {
         let cell = map.at(at)?;
         if !self.known(at) {
             let glyph = self.world().remembered(at)?;
-            return Some(RawCell::Memory { at, glyph });
+            let kind = self.world().remembered_kind(at);
+            return Some(RawCell::Memory { at, glyph, kind });
         }
         let terrain = RawSprite {
             id: &cell.terrain.id,
