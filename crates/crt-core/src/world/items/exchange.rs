@@ -95,8 +95,10 @@ impl World<'_> {
         }
         for &id in &outfit.worn {
             let kind = self.instance(id).context("missing garment")?.kind;
-            if let Some(stats) = self.armor_stats(kind) {
-                if self.free_armor_slot(kind, stats) && self.wear_denial_of(kind).is_none() {
+            if let Some(stats) = self.armor_instance_stats(id) {
+                if self.free_armor_slot_for(id, kind, stats)
+                    && self.wear_denial_for(id, kind).is_none()
+                {
                     self.items.worn = self.wearing(id, stats);
                 }
             }

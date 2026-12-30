@@ -1970,6 +1970,8 @@ cargo run --quiet --locked -- --ranged --item-info filter_suppressor
 
 소모되는 소음기 네 종류는 실제 발사된 탄마다 마모될 수 있습니다. 부품이 손상 한도를 넘으면 다음 탄부터 해당 부품의 효과가 사라집니다. 분리·재장착과 BN 저장 변환에서는 물건 번호와 누적 손상을 유지합니다. 깊은 바닷물에서 수영할 때는 소지품 속 철제 물건이 부식될 수 있습니다. 손에 든 물건과 착용품, 방수 장비는 제외합니다.
 
+어깨끈, 권총 고정끈, 벨트 클립을 단 총은 옷처럼 몸에 걸칠 수 있습니다. 착용 목록에서 고르거나 소지품 목록에서 `&`를 누르면 걸치거나 벗고, `e`를 누르면 걸친 총을 바로 손에 듭니다. 걸친 총은 몸통에 부피 750ml마다 방해도 1을 더하고 막아 주는 피해는 없습니다. 총에 어깨끈이 달린 직업은 새 게임을 총을 걸친 채 시작합니다. [어깨끈 검사](crt-core/tests/gun_slings.rs)는 0.215.0까지의 세계가 예전 장비 그대로 열리는지도 확인합니다.
+
 지도에 처음 놓이는 총기와 탄창은 BN 아이템 그룹과 `place_loot`에 지정된 잔탄, 탄종, 손상, 오염과 윤활 상태를 반영합니다. [부착물과 전리품 검사](crt-core/tests/gun_mods/wear.rs)는 지역을 다시 방문하거나 저장을 재개해도 상태를 다시 뽑지 않는지 확인합니다. 시드별 난수열은 두 엔진에서 다를 수 있습니다.
 
 ## 수집가와 대화하기 전에 저장하기
@@ -2873,14 +2875,14 @@ BN에서는 공격 드론이 한 턴에 우호 시간을 여러 번 소모하기
 v0.204.0부터 새 캠페인과 새로 가져온 BN 월드에서는 파괴한 로봇의 잔해와 남은 탄약을 회수할 수 있습니다. **,** 로 주변 물건을 열어 잔해의 손상도와 탄창별 잔탄을 확인하세요. 잔해는 다시 배치할 수 없습니다. 로봇을 재사용하려면 우호 로봇을 끄거나 EMP로 정지시켜야 합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 0 --replay 'd' --save wreck-v204.json
+cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 0 --replay '@t1.d' --save wreck-v204.json
 cargo run --quiet --locked -- --load wreck-v204.json --replay 'd,4.,5.,6.'
 cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
 cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
 cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay '{use-item:128:.};2@7.....'
 ```
 
-첫 명령으로 동쪽의 보안 로봇을 쓰러뜨리면 손상도 125인 잔해와 탄창 세 개가 남습니다. 두 번째 명령의 `d`로 그 칸에 들어간 뒤 `,4.,5.,6.`으로 탄창만 줍습니다. `item_instances`에서 세 탄창의 `rounds`가 각각 30, 30, 1이고 `position`이 `null`인지 확인하세요. 이 생존자의 운반 한도는 45 kg이라 100 kg짜리 잔해를 따로 선택해도 들 수 없습니다.
+첫 명령은 무기 기술이 피해를 바꾸지 않도록 `@t1.`로 기본 공격을 고릅니다. 동쪽의 보안 로봇을 쓰러뜨리면 손상도 218인 잔해와 탄창 세 개가 남습니다. 두 번째 명령의 `d`로 그 칸에 들어간 뒤 `,4.,5.,6.`으로 탄창만 줍습니다. `item_instances`에서 세 탄창의 `rounds`가 각각 30, 30, 1이고 `position`이 `null`인지 확인하세요. 이 생존자의 운반 한도는 45 kg이라 100 kg짜리 잔해를 따로 선택해도 들 수 없습니다.
 
 세 번째 예제에서는 산성 좀비를 처치한 뒤 시체가 있는 칸으로 들어가 양발이 산에 노출됩니다. 네 번째 예제의 연기 좀비는 시체를 남기지 않습니다. 공격한 자리까지 연기가 번집니다. 두 예제 모두 **#** 으로 현재 칸의 위험을 확인합니다. 마지막 예제의 EMP는 터렛을 파괴해 손상도 3,166의 잔해와 17발을 남깁니다. 같은 장면에서 시드 2를 쓰면 터렛이 꺼져 재사용할 수 있습니다.
 
@@ -2909,7 +2911,7 @@ v0.205.0부터 새 캠페인과 새로 가져온 BN 월드에서 지렁이와 �
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/split_worm/test.sav --seed 317 --replay 'd@j'
-cargo run --quiet --locked -- --import-bn-world demo/split_blob/test.sav --seed 317 --replay 'dd' --save split-v205.json
+cargo run --quiet --locked -- --import-bn-world demo/split_blob/test.sav --seed 317 --replay '@t1.dd' --save split-v205.json
 cargo run --quiet --locked -- --load split-v205.json --replay 'd@'
 cargo run --quiet --locked -- --import-bn-world demo/split_truce/test.sav --seed 317 --replay '/d.........' --save truce-v205.json
 cargo run --quiet --locked -- --load truce-v205.json --replay '.'

@@ -1370,10 +1370,13 @@ impl View {
         // A garment has two places: the body and the hands.
         let place = selected
             .filter(|_| !nearby && !menu.aiming && !menu.editing && menu.pour_from.is_none())
-            .filter(|it| world.goes_on_body(it.kind))
+            .filter(|it| world.goes_on_body(it.kind) || world.has_sling(it.id))
             .and_then(|it| {
-                if matches!(world.wear_change(it.id), Outcome::Worn(_)) {
-                    return Some(tr("  & 입기", "  & wear"));
+                match world.wear_change(it.id) {
+                    Outcome::Worn(_) => return Some(tr("  & 입기", "  & wear")),
+                    Outcome::Removed(_) => return Some(tr("  & 벗기", "  & take off")),
+                    _ if world.has_sling(it.id) => return None,
+                    _ => {}
                 }
                 let hold = world.weapon_instance() != Some(it.id)
                     && matches!(world.wield_change(it.id), Outcome::Wielded(_));

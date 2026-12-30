@@ -800,8 +800,16 @@ def companion_actions(press, tr, save, before, *, name):
     press(".", tr("배터리를 발밑에 놓았습니다.", "Battery placed at your feet."))
 
 
+def basic_attacks(press):
+    """Turn off the techniques of the weapon, which change an exact blow."""
+    for key in "@t1.":
+        press(key)
+
+
 def death_effects(press, tr, save, before, *, name):
     """Compare the floor with the pack and read exposure on the destination."""
+    if name == "wreck_magazines":
+        basic_attacks(press)
     press("d")
     if name == "wreck_magazines":
         wear = tr("손상 218", "wear 218")
@@ -845,6 +853,8 @@ def death_spawns(press, tr, save, before, *, name):
         "split_truce": (25, 25, 2),
         "roach_nest": (50, 10, 3),
     }[name]
+    if name == "split_blob":
+        basic_attacks(press)
     if name == "split_truce":
         # A step would only change places with the ally. Aim the long weapon
         # at the square beyond it, and the ally in the way takes the blow.
@@ -2319,13 +2329,13 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), seed, keys, partial(companion_actions, name=name))
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
-        keys = "dd,4.,5.,6." if name == "wreck_magazines" else "dd"
+        keys = "@t1.dd,4.,5.,6." if name == "wreck_magazines" else "dd"
         seed = "0" if name == "wreck_magazines" else "317"
         add(take(rides, name), seed, keys, partial(death_effects, name=name))
     demo["death_spawns"](rides)
     for name, keys in [
         ("split_worm", "dd"),
-        ("split_blob", "ddd"),
+        ("split_blob", "@t1.ddd"),
         ("split_truce", "/d.........."),
         ("roach_nest", "dd"),
     ]:

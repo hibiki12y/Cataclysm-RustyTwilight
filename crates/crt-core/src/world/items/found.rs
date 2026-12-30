@@ -676,7 +676,14 @@ impl<'a> World<'a> {
             crate::catalog::GunModRules::Wear
         };
         let mut gun = data
-            .assembled_gun(kind, &self.mod_kinds(id), rules)
+            .gun_with_parts_aux(
+                kind,
+                &self.mod_kinds(id),
+                rules,
+                &[],
+                self.auxiliary_guns_enabled(),
+                self.gun_slings_enabled(),
+            )
             .map_err(|err| {
                 anyhow::anyhow!("invalid equipment for {}: {err:?}", data.item_id(kind))
             })?;
