@@ -6,6 +6,7 @@
 //!
 //! The floor of an upper deck need not have been visited. Nobody is there
 //! then, and the deck only follows the lowest one.
+mod arrivals;
 mod build;
 mod crew;
 pub(super) mod engines;
@@ -13,6 +14,7 @@ mod floors;
 pub(super) mod helm;
 mod ride;
 mod stairs;
+pub(in crate::world) use arrivals::{Drive, Rider, Waiting};
 pub use stairs::StairBlock;
 
 use super::{

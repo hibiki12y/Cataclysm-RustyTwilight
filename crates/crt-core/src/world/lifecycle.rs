@@ -899,6 +899,16 @@ impl World<'_> {
         }
     }
 
+    /// Make sure that a drawn floor on which nobody has been keeps a list of
+    /// its creatures, for one that arrives before the survivor.
+    pub(super) fn count_population(&mut self, zone: &str) {
+        let new = |s: &Lifecycle| !s.zones.contains_key(zone);
+        if zone != self.active_zone() && self.lifecycle.as_ref().is_some_and(new) {
+            let now = self.elapsed_moves;
+            self.with_parked_area(zone, |world| world.advance_lifecycle(now, false));
+        }
+    }
+
     pub(super) fn advance_lifecycle(&mut self, start: u64, reenter: bool) {
         let Some(mut s) = self.lifecycle.take() else {
             return;

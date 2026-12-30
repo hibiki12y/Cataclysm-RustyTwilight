@@ -1,7 +1,7 @@
 //! BN 10803 saves the deck of each part as `mount_dz`. The parts of all decks
 //! are in one vehicle on the floor of its pivot.
 use super::*;
-use crt_core::{overmap::Vertical, Direction, MapLibrary};
+use crt_core::{overmap::Vertical, vehicles::VehicleAction, Direction, MapLibrary};
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
@@ -60,7 +60,7 @@ fn street(survivor: [i32; 3], friend: [i32; 3]) -> Files {
         .collect();
     files.write("o.-1.-1", json!({"layers":layers,"npcs":[{
         "name":"River","id":2,"abs_pos":friend,"my_fac":"no_faction","myclass":"NC_SCAVENGER",
-        "in_vehicle":friend[2]==1,"attitude":3,"str_max":9,
+        "in_vehicle":friend[0] < -4,"attitude":3,"str_max":9,
         "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],"body":{"torso":{"hp_cur":50,"hp_max":88}}}]}));
     files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
         "terrain":[["t_pavement",144]],"vehicles":[bus()]}]));
@@ -78,6 +78,9 @@ fn drawn(save: &BnSave) -> World<'static> {
     let (data, maps) = checkout();
     let mut w = save.build_nearby_with_seed(data, 7).unwrap();
     w.import_bn_save(save).unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(7).unwrap();
     w.enable_vehicles(data.vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
     if save.has_vehicle_cables() {
@@ -137,22 +140,185 @@ fn a_double_decker_bus_arrives_with_both_decks() {
     assert_eq!(other.elevation(), 0);
 }
 
-/// What: people who were upstairs start on the lowest deck, on squares of
-/// their own. Why: BN does not save open air, so the floor of the upper deck
-/// is not in the save. How: put the survivor and a follower on the upper deck
-/// and a second follower's square below them.
+/// A game that is made as the client makes it: the world, then the way up.
+fn started(files: &Files) -> (World<'static>, BnSave) {
+    let (data, maps) = checkout();
+    let mut save = BnSave::load_world(&files.0.join("test.sav"), data).unwrap();
+    let mut w = drawn(&save);
+    save.send_upstairs(&mut w, Some(maps));
+    (w, save)
+}
+
+impl Files {
+    fn body(&self) -> Value {
+        let text = fs::read_to_string(self.0.join("test.sav")).unwrap();
+        serde_json::from_str(text.split_once('\n').unwrap().1).unwrap()
+    }
+}
+
+fn told(save: &BnSave) -> bool {
+    save.warnings().iter().any(|w| w.contains("upper"))
+}
+
+/// The checkpoint of the start holds the import, and the snapshot the rest.
+fn reload(save: &BnSave, w: &World<'_>) -> World<'static> {
+    let (_, maps) = checkout();
+    let save: BnSave = serde_json::from_slice(&serde_json::to_vec(save).unwrap()).unwrap();
+    let snapshot = w.snapshot().unwrap();
+    let mut other = drawn(&save);
+    other.redraw_native_areas(&snapshot, maps).unwrap();
+    other
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(other.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(&snapshot).unwrap()
+    );
+    other
+}
+
+/// What: the survivor, a follower and a zombie start on the very squares of
+/// the upper deck where BN saved them, without a warning, and a checkpoint of
+/// that start opens. Why: BN does not save open air, so the import once left
+/// all of them downstairs. How: save all three upstairs, start and reload.
 #[test]
-fn people_from_the_upper_deck_start_on_the_lowest_one() {
-    let save = import(&street([-6, -6, 1], [-7, -6, 1]));
-    assert!(save.warnings().iter().any(|w| w.contains("upper deck")));
-    let w = drawn(&save);
+fn people_on_the_upper_deck_start_there() {
+    let files = street([-6, -6, 1], [-7, -6, 1]);
+    let mut body = files.body();
+    body["active_monsters"] = json!([{"typeid":"mon_zombie","pos_abs":[-5,-6,1],"hp":80}]);
+    files.write("test.sav", body);
+    let (w, save) = started(&files);
+    assert!(!told(&save), "{:?}", save.warnings());
+    for w in [&w, &reload(&save, &w)] {
+        assert_eq!(w.elevation(), 1);
+        assert_eq!(
+            save.world_position(w.player()).map(|p| [p[0], p[1]]),
+            Some([-6, -6])
+        );
+        let friend = w.npc(1).unwrap();
+        assert_eq!(friend.zone, w.active_zone());
+        assert_eq!(friend.position.x + 1, w.player().x);
+        assert_eq!(friend.duty, crt_core::community::Duty::Follow);
+        assert_eq!(w.monsters().len(), 1);
+        assert_eq!(w.monsters()[0].position.x, w.player().x + 1);
+        assert_eq!(w.vehicle_at(w.player()).unwrap().level(), 1);
+    }
+}
+
+/// What: a zombie on the upper deck starts there while the survivor starts in
+/// the aisle below it. Why: nobody has visited that floor, so it has no list of
+/// creatures yet. How: save only the zombie upstairs, start, reload and climb.
+#[test]
+fn a_creature_upstairs_waits_for_the_survivor() {
+    let (_, maps) = checkout();
+    let files = street([-6, -6, 0], [-1, -1, 0]);
+    let mut body = files.body();
+    body["active_monsters"] = json!([{"typeid":"mon_zombie","pos_abs":[-5,-7,1],"hp":80}]);
+    files.write("test.sav", body);
+    let (w, save) = started(&files);
+    assert!(!told(&save), "{:?}", save.warnings());
+    assert_eq!((w.elevation(), w.monsters().len()), (0, 0));
+    let mut w = reload(&save, &w);
+    w.climb_vehicle(Vertical::Up, Some(maps), None).unwrap();
+    assert_eq!(w.monsters().len(), 1);
+}
+
+/// What: who stood below the survivor keeps the square, although it was lent
+/// to the survivor on the way. Why: the lowest deck is only a stop. How: save
+/// the follower right below the survivor.
+#[test]
+fn who_is_below_the_survivor_stays_there() {
+    let (w, save) = started(&street([-6, -6, 1], [-6, -6, 0]));
+    assert!(!told(&save), "{:?}", save.warnings());
+    let friend = w.npc(1).unwrap();
+    assert_eq!(w.elevation(), 1);
+    assert_ne!(friend.zone, w.active_zone());
+    assert_eq!(friend.position, w.player());
+    reload(&save, &w);
+}
+
+/// What: a driver at the controls of the upper deck goes on driving there at
+/// the saved speed, and the follower keeps the seat downstairs. Why: the
+/// vehicle rests while its driver waits below, and must not stay so. How: add
+/// wheels below and an engine, a battery and controls above, let the bus roll
+/// at 358 cm/s, start, reload and drive one turn.
+#[test]
+fn a_driver_upstairs_goes_on_driving() {
+    let files = street([-7, -7, 1], [-8, -7, 0]);
+    let mut body = files.body();
+    body["player"]["controlling_vehicle"] = json!(true);
+    files.write("test.sav", body);
+    let mut car = bus();
+    let parts = car["parts"].as_array_mut().unwrap();
+    let part = |id: &str, item: &str, [x, y, z]: [i16; 3]| {
+        json!({"id": id, "base": {"typeid": item},
+            "mount_dx": x, "mount_dy": y, "mount_dz": z})
+    };
+    for at in [[0, 0, 0], [0, 1, 0], [3, 0, 0], [3, 1, 0]] {
+        parts.push(part("wheel_mount_medium", "wheel_mount_medium", at));
+        parts.push(part("wheel", "wheel", at));
+    }
+    let same = |p: &&mut Value, at: [i16; 3], id: &str| {
+        p["id"] == id && json!([p["mount_dx"], p["mount_dy"], p["mount_dz"]]) == json!(at)
+    };
+    let below = parts
+        .iter_mut()
+        .find(|p| same(p, [0, 0, 0], "seat"))
+        .unwrap();
+    below["passenger_id"] = json!(2);
+    below["flags"] = json!(1);
+    parts.retain_mut(|p| !same(&p, [1, 0, 1], "aisle_horizontal"));
+    let mut seat = part("seat", "seat", [1, 0, 1]);
+    seat["passenger_id"] = json!(1);
+    seat["flags"] = json!(1);
+    parts.push(seat);
+    parts.push(part("controls", "vehicle_controls", [1, 0, 1]));
+    parts.push(part("engine_electric", "motor", [3, 0, 1]));
+    let mut cell = part("storage_battery", "storage_battery", [3, 1, 1]);
+    cell["base"]["charges"] = json!(1000);
+    parts.push(cell);
+    car["engine_on"] = json!(true);
+    car["velocity"] = json!(358);
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":[car]}]));
+    let (w, save) = started(&files);
+    let bad = |t: &&String| t.contains("ontrols") || t.contains("engine") || t.contains("upper");
+    assert_eq!(save.warnings().iter().find(bad), None);
+    let mut w = reload(&save, &w);
+    assert_eq!(w.elevation(), 1);
+    assert!(!w.passenger_only());
+    assert_eq!(w.boarded_vehicle().unwrap().level(), 1);
+    let low = w.vehicle(1).unwrap();
+    assert_eq!((low.engine_on, low.speed), (true, 2));
+    assert!(w.is_vehicle_passenger(1));
+    let x = w.player().x;
+    w.drive_native_vehicle(VehicleAction::Drive {
+        steer: 0,
+        throttle: 0,
+    })
+    .unwrap();
+    assert_eq!((w.elevation(), w.player().x), (1, x + 2));
+    assert_eq!(w.npc(1).unwrap().position.x, x + 1);
+}
+
+/// What: without the maps that draw the floor above, everybody starts on the
+/// lowest deck and a warning tells so. Why: nobody may be moved in silence.
+/// How: ask for the way up without maps.
+#[test]
+fn a_floor_that_cannot_be_made_is_told() {
+    let (data, _) = checkout();
+    let files = street([-6, -6, 1], [-7, -6, 1]);
+    let mut save = BnSave::load_world(&files.0.join("test.sav"), data).unwrap();
+    let mut w = drawn(&save);
+    save.send_upstairs(&mut w, None);
+    assert!(told(&save));
     assert_eq!(w.elevation(), 0);
     let friend = w.npc(1).unwrap();
-    assert_eq!(friend.zone, w.active_zone());
     assert_ne!(friend.position, w.player());
     for at in [w.player(), friend.position] {
         assert_eq!(w.vehicle_at(at).map(|v| v.id), Some(1));
     }
+    reload(&save, &w);
 }
 
 /// What: a parked bus moves whole when a wall on the floor above cuts its

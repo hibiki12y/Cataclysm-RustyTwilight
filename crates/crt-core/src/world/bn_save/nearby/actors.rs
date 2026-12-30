@@ -195,7 +195,7 @@ impl Nearby {
         mut fluids: Option<&mut super::fluids::Grids>,
         mut atlas: Option<&mut super::Atlas>,
         distant: bool,
-        mut people: super::vehicles::Downstairs,
+        people: &mut super::vehicles::Downstairs,
     ) -> Result<crate::world::settlement::Wiring> {
         let fleet = inventory.data.vehicle_catalog()?;
         let start = self.origin;
@@ -294,7 +294,6 @@ impl Nearby {
                     field(&n, "abs_pos")?,
                     Some(id),
                     fleet,
-                    inventory.warnings,
                 );
                 let Some((area, position)) = areas
                     .iter_mut()
@@ -444,7 +443,6 @@ impl Nearby {
                     m.pos_abs,
                     None,
                     fleet,
-                    inventory.warnings,
                 );
             }
             let Some((area, pos)) = areas

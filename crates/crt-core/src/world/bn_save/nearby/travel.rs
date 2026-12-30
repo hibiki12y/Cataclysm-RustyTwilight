@@ -205,7 +205,7 @@ pub(super) fn leave_upper_deck(
             let mut people = super::vehicles::Downstairs::default();
             let data = inv.data.vehicle_catalog()?;
             let area = std::iter::once(&mut below.area);
-            let at = people.place(area, player, id, data, inv.warnings);
+            let at = people.place(area, player, id, data);
             return Ok((at != player).then_some((at, people)));
         }
     }

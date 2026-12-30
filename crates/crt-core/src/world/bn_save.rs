@@ -116,6 +116,9 @@ pub struct BnSave {
     memory: nearby::Memory,
     #[serde(default, skip_serializing_if = "super::vitamins::Vitamins::is_empty")]
     vitamins: super::vitamins::Vitamins,
+    /// Who goes back to an upper deck of a vehicle in the new game.
+    #[serde(skip)]
+    pub(super) waiting: Vec<super::vehicles::Waiting>,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -790,6 +793,7 @@ impl BnSave {
             body_task: None,
             multi_task: None,
             native_inventory: true,
+            waiting: Vec::new(),
             native_records: false,
             native_provision: false,
             base_height: Some(player.base_height.unwrap_or(175)),

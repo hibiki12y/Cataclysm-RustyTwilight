@@ -1,14 +1,15 @@
 //! The decks of a BN vehicle. BN keeps one list of parts, each with its
 //! `mount_dz`. CRT keeps the parts of a higher deck beside the lowest one, so
 //! that the rest of the import sees only what stands on its floor.
-use super::super::{Abs, Nearby, Point};
+use super::super::{Abs, BnSave, Nearby, Point};
 use super::{Parked, Part, Vehicle, World};
-use crate::{vehicles::VehicleCatalog, world::vehicles::VehicleLinks};
+use crate::{
+    vehicles::VehicleCatalog,
+    world::vehicles::{Drive, Rider, VehicleLinks, Waiting},
+    MapLibrary,
+};
 use anyhow::{ensure, Context, Result};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-
-const DOWNSTAIRS: &str =
-    "Everybody on an upper deck of a vehicle starts on its lowest deck, if there is room.";
+use std::collections::{BTreeMap, HashSet};
 
 /// The parts of the decks, from the lowest up, and the height of the lowest.
 pub(super) fn split(parts: Vec<Part>) -> Result<(i16, Vec<Vec<Part>>)> {
@@ -84,6 +85,16 @@ impl Parked {
     }
 }
 
+impl BnSave {
+    /// Send everybody who was on an upper deck back there, once the game is
+    /// set up. Only a new game does so: a checkpoint knows where they are.
+    /// Who cannot go up stays below, and a warning tells it.
+    pub fn send_upstairs(&mut self, world: &mut World<'_>, maps: Option<&MapLibrary>) {
+        let told = world.send_waiting_up(std::mem::take(&mut self.waiting), maps);
+        self.warnings.extend(told.into_iter().map(str::to_owned));
+    }
+}
+
 impl Nearby {
     /// How many floors over this one the vehicles here have a deck on.
     pub(in crate::world::bn_save::nearby) fn deck_floors(&self) -> usize {
@@ -134,13 +145,17 @@ pub(in crate::world::bn_save::nearby) fn sort_by_floor(areas: &mut [&mut Nearby]
 }
 
 /// BN does not save open air, so the floor of an upper deck is often not in
-/// the save. Whoever is there takes a free place on the lowest deck.
+/// the save. Whoever is there takes a free place on the lowest deck, until the
+/// world is made and [`BnSave::send_upstairs`] can draw
+/// that floor.
 #[derive(Default)]
 pub(in crate::world::bn_save::nearby) struct Downstairs {
     taken: HashSet<Abs>,
     moved: HashSet<Abs>,
     /// The seats given so far: the car, its claim and the area.
     seats: Vec<(Abs, Point, Claim)>,
+    /// Who goes back, in the order of the places.
+    pub waiting: Vec<Waiting>,
 }
 
 type Claim = (usize, Option<i32>, i32);
@@ -153,6 +168,37 @@ impl Downstairs {
             if let Some(car) = car.filter(|car| car.has_decks()) {
                 car.motion.claims.push(*claim);
             }
+        }
+    }
+
+    /// The survivor is the first to be moved. If they steer, the vehicle keeps
+    /// still until they are upstairs again.
+    pub(in crate::world::bn_save::nearby) fn hold_wheel(
+        &mut self,
+        area: &mut Nearby,
+        steers: bool,
+    ) {
+        let Some(survivor) = self.waiting.first_mut() else {
+            return;
+        };
+        let saved = survivor.saved;
+        let car = (0..area.fleet.len()).find(|&i| steers && area.fleet[i].deck_at(area, saved));
+        survivor.who = Rider::Survivor(car.map(|i| {
+            let motion = &mut area.fleet[i].motion;
+            let rolls = !motion.skidding
+                && !motion.falling
+                && !motion.flying
+                && !motion.floating
+                && motion.vertical_velocity == 0;
+            motion.steered_above = true;
+            Drive {
+                engine_on: std::mem::take(&mut motion.engine_on),
+                velocity: if rolls { motion.velocity } else { 0 },
+                locked: motion.is_locked,
+            }
+        }));
+        if let Some(i) = car {
+            area.fleet[i].motion.velocity = 0;
         }
     }
 
@@ -169,7 +215,6 @@ impl Downstairs {
         at: Abs,
         rider: Option<i32>,
         data: &VehicleCatalog,
-        warnings: &mut BTreeSet<String>,
     ) -> Abs {
         let [x, y, z] = at;
         for area in areas {
@@ -220,7 +265,11 @@ impl Downstairs {
             }
             self.taken.insert(to);
             self.moved.insert(to);
-            warnings.insert(DOWNSTAIRS.into());
+            self.waiting.push(Waiting {
+                who: rider.map_or(Rider::Creature, Rider::Resident),
+                now: to,
+                saved: at,
+            });
             return to;
         }
         at

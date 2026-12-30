@@ -53,12 +53,17 @@ impl Vehicle {
         catalog: &Catalog,
         velocity: i32,
     ) -> i8 {
-        const PER_TILE: i64 = 178_816;
-        let limit = i64::from(self.rolling_limit(data, catalog));
-        let scaled = i64::from(velocity) * 1000;
-        let squares = (scaled + scaled.signum() * (PER_TILE / 2)) / PER_TILE;
-        squares.clamp(-limit.min(2), limit) as i8
+        squares_per_second(velocity, self.rolling_limit(data, catalog))
     }
+}
+
+/// The speed of BN in squares, within what the wheels bear.
+pub(super) fn squares_per_second(velocity: i32, limit: i8) -> i8 {
+    const PER_TILE: i64 = 178_816;
+    let limit = i64::from(limit);
+    let scaled = i64::from(velocity) * 1000;
+    let squares = (scaled + scaled.signum() * (PER_TILE / 2)) / PER_TILE;
+    squares.clamp(-limit.min(2), limit) as i8
 }
 
 impl World<'_> {

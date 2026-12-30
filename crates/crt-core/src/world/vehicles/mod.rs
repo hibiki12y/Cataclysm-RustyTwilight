@@ -24,6 +24,7 @@ pub(in crate::world) use damage::PartShot;
 mod data;
 mod decks;
 pub use decks::{Deck, StairBlock};
+pub(in crate::world) use decks::{Drive, Rider, Waiting};
 mod dismiss;
 mod drive;
 mod farming;

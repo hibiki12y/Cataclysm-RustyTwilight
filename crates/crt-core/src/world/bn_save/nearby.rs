@@ -829,7 +829,7 @@ impl BnSave {
         } else {
             None
         };
-        let (player, people) = left.unwrap_or((player, Default::default()));
+        let (player, mut people) = left.unwrap_or((player, Default::default()));
         let mut area = Nearby::read_with_options(
             &mut source,
             player,
@@ -840,6 +840,7 @@ impl BnSave {
         )?
         .context("missing BN starting floor")?;
         people.seat_again(&mut area);
+        people.hold_wheel(&mut area, raw["controlling_vehicle"] == true);
         // What BN never saved is drawn later from the overmap, which the import keeps.
         let mut atlas = save
             .wave
@@ -891,9 +892,10 @@ impl BnSave {
                 atlas.as_mut(),
                 save.wave
                     .is_some_and(|w| w.reaches(crate::world::gates::NPC_DISTANT_FOLLOWERS)),
-                people,
+                &mut people,
             )?,
         );
+        save.waiting = people.waiting;
         save.atlas = atlas.filter(|a| !a.is_empty()).map(Box::new);
         if save.atlas.is_some() {
             inventory.warnings.remove(UNSAVED_ROCK);

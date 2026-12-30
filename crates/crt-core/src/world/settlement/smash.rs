@@ -1451,7 +1451,7 @@ impl<'a> World<'a> {
         Some(())
     }
 
-    fn actors_mut(&mut self, zone: &str) -> Option<&mut Vec<Monster<'a>>> {
+    pub(in crate::world) fn actors_mut(&mut self, zone: &str) -> Option<&mut Vec<Monster<'a>>> {
         if zone == self.active_zone() {
             return Some(&mut self.zombies);
         }
@@ -1469,6 +1469,7 @@ impl<'a> World<'a> {
     ) -> Option<usize> {
         self.lifecycle.as_ref()?;
         self.zone_map(to)?;
+        self.count_population(to);
         let source = self.actors_mut(from)?;
         let i = source.iter().position(|m| m.spawn_index == prior)?;
         let mut actor = source.remove(i);

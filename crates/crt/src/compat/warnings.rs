@@ -89,7 +89,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
     ("Unknown gun faults were omitted.", "알 수 없는 총기 결함은 제외했습니다."),
-    ("Everybody on an upper deck of a vehicle starts on its lowest deck, if there is room.", "차량의 위층에 있던 사람과 동물은 자리가 있으면 맨 아래층에서 시작합니다."),
+    ("The floor of an upper vehicle deck cannot be made here. Whoever was there starts on the lowest deck.", "차량 위층이 있던 높이의 공간을 이곳에 만들 수 없습니다. 그곳에 있던 사람과 동물은 맨 아래층에서 시작합니다."),
     ("A vehicle on a floor that was not imported was omitted.", "가져오지 않은 층에 있는 차량은 제외했습니다."),
     ("A power cable on an upper deck was left disconnected.", "차량 위층에 물린 전력 케이블은 연결하지 않았습니다."),
     // The map

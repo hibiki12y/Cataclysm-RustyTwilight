@@ -102,6 +102,15 @@ impl World<'_> {
             saved
         };
         let rides = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS);
+        // Who came from BN on an upper deck went back up before time passed.
+        let went_up = |lowest: u32| {
+            saved.vehicles.iter().any(|v| {
+                v.is_upper_deck()
+                    && v.base() == lowest
+                    && v.zone == self.active_zone()
+                    && v.occupies(self.player)
+            })
+        };
         ensure!(
             (if saved.passenger_only {
                 // With walking on board anybody can have let go of the wheel.
@@ -112,11 +121,12 @@ impl World<'_> {
                         saved.boarded == Some(p.vehicle)
                             && p.position == self.player
                             && self.active_zone() == self.initial_zone_id()
-                            || rides && self.elapsed_moves() > 0
+                            || rides && (self.elapsed_moves() > 0 || went_up(p.vehicle))
                     })
             } else {
                 fleet.native_passenger.as_ref().map_or(true, |p| {
-                    self.elapsed_moves() > 0 && (!p.locked || saved.boarded != Some(p.vehicle))
+                    (self.elapsed_moves() > 0 || went_up(p.vehicle))
+                        && (!p.locked || saved.boarded != Some(p.vehicle))
                 })
             }) && saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
