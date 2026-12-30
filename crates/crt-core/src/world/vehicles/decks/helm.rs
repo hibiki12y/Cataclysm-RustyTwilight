@@ -132,7 +132,10 @@ impl World<'_> {
         maps: Option<&MapLibrary>,
         act: impl FnOnce(&mut Self, u32) -> Result<T>,
     ) -> Result<T> {
-        if !self.is_aboard(id) {
+        let upstairs = self
+            .boarded_vehicle()
+            .is_some_and(|v| v.is_upper_deck() && !self.passenger_only());
+        if !upstairs || !self.is_aboard(id) {
             return act(self, id);
         }
         let mut next = self.clone();
