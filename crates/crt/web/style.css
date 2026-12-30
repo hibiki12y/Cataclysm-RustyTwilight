@@ -4255,13 +4255,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     white-space: pre-wrap;
   }
   .char-sheet.is-scenario .modal-footer { width: max-content; max-width: 100%; margin: 0; padding: 0 1ch; border: 0; background: var(--bn-black); }
-  .char-sheet-grid > [data-box="stats"] { grid-area: stats; }
-  .char-sheet-grid > [data-box="encumbrance"] { grid-area: encumbrance; }
-  .char-sheet-grid > [data-box="speed"] { grid-area: speed; }
-  .char-sheet-grid > [data-box="skills"] { grid-area: skills; }
-  .char-sheet-grid > [data-box="traits"] { grid-area: traits; }
-  .char-sheet-grid > [data-box="bionics"] { grid-area: bionics; }
-  .char-sheet-grid > [data-box="effects"] { grid-area: effects; }
+  .is-scenario > .char-sheet-grid > [data-box="stats"] { grid-area: stats; }
+  .is-scenario > .char-sheet-grid > [data-box="encumbrance"] { grid-area: encumbrance; }
+  .is-scenario > .char-sheet-grid > [data-box="speed"] { grid-area: speed; }
+  .is-scenario > .char-sheet-grid > [data-box="skills"] { grid-area: skills; }
+  .is-scenario > .char-sheet-grid > [data-box="traits"] { grid-area: traits; }
+  .is-scenario > .char-sheet-grid > [data-box="bionics"] { grid-area: bionics; }
+  .is-scenario > .char-sheet-grid > [data-box="effects"] { grid-area: effects; }
   .cs-burden { display: inline-flex; gap: 2ch; white-space: pre; }
   .inventory-sheet .inventory-row { min-height: 20px; padding: 2px 9px; line-height: 16px; }
   .inventory-section { padding: 8px 9px 2px; }
