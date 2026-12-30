@@ -507,13 +507,15 @@ fn an_autoclave_is_used_from_the_floor() {
 }
 
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
-/// long, and why it cannot be read, and the parts of a dismantled item. How:
-/// a book above the skill of the reader and one that anyone reads.
+/// long, whether it is fun and why it cannot be read, and the parts of a
+/// dismantled item. How: a book above the skill of the reader, one that anyone
+/// reads and a novel.
 #[test]
 fn books_and_parts_have_the_columns_of_bn() {
     let mut run = shelter();
     let hard = give(&mut run, "textbook_chemistry");
     let easy = give(&mut run, "manual_pistol");
+    let novel = give(&mut run, "novel_scifi");
     let phone = give(&mut run, "smart_phone");
     let mut desk = Table::new(&run);
     open(&mut desk, &mut run, "read");
@@ -523,7 +525,8 @@ fn books_and_parts_have_the_columns_of_bn() {
         row["figures"][0].as_str().unwrap().contains(" to "),
         "{row}"
     );
-    assert!(!row["figures"][2].as_str().unwrap().is_empty(), "{row}");
+    assert!(!row["figures"][3].as_str().unwrap().is_empty(), "{row}");
+    assert_eq!(sheet_row(&run, novel)["figures"][2], "+2");
     let row = sheet_row(&run, hard);
     assert!(row["denial"]
         .as_str()

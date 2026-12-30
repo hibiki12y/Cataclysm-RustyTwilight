@@ -117,7 +117,7 @@ impl World<'_> {
             .collect()
     }
 
-    fn knows_trait(&self, id: &str) -> bool {
+    pub(in crate::world) fn knows_trait(&self, id: &str) -> bool {
         self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
     }
 

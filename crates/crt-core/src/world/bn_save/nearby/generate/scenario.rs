@@ -182,6 +182,12 @@ impl<'a> World<'a> {
         Some(self.scenario_map()?.fingerprint)
     }
 
+    /// The map extra that the scenario put on the first tile, and that tile.
+    pub fn scenario_extra(&self) -> Option<(&str, Abs)> {
+        let map = self.scenario_map()?;
+        Some((map.extra.as_ref()?.0.as_str(), map.start))
+    }
+
     pub fn scenario_seed(&self) -> Option<u64> {
         Some(self.scenario_map()?.seed)
     }
@@ -189,6 +195,14 @@ impl<'a> World<'a> {
     /// Look up a generated tile without generating anything for a view.
     pub fn scenario_terrain(&self, at: Abs) -> Option<&str> {
         self.scenario_map()?.label(at)
+    }
+
+    /// The middle and the name of every city on the overmaps that exist. BN
+    /// takes the name from the list of the language, so there are two of them:
+    /// the English and the Korean one.
+    pub fn scenario_cities(&self) -> impl Iterator<Item = ([i32; 2], [&'static str; 2])> + '_ {
+        let cities = self.scenario_map().into_iter().flat_map(|map| map.cities());
+        cities.map(|(at, roll)| (at, crate::mapgen::annotations::town_names(roll)))
     }
 
     /// The buildings at the surface of the overmaps close to a tile.

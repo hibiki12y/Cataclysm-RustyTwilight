@@ -74,6 +74,8 @@ mod recreation;
 mod rules;
 mod save_fault;
 mod senses;
+mod settings;
+pub use settings::WorldSetting;
 mod settlement;
 pub(crate) mod sleep;
 mod spectacle;

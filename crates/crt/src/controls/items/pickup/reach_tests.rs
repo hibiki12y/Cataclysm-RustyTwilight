@@ -71,7 +71,8 @@ fn the_wield_list_takes_from_floor_and_cart() {
         for language in [Language::Ko, Language::En] {
             let sheet = sheet(&game, &desk, language);
             let rows = sheet["rows"].as_array().unwrap();
-            let row = rows.iter().find(|row| row["id"] == id.to_string());
+            let named = id.to_string();
+            let row = rows.iter().find(|row| row["id"] == named.as_str());
             let row = row.expect("the knife is listed");
             assert_eq!(row["source"], if in_cart { "cargo" } else { "ground" });
             assert!(row["denial"].is_null(), "{row}");

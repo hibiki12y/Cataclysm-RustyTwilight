@@ -32,6 +32,19 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The player chooses another SKILL_RUST in the options window.
+    pub fn change_skill_rust(&mut self, mode: SkillRust) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::UI_WORLD_OPTIONS),
+            "this game keeps its skill rust"
+        );
+        self.set_skill_rust(mode)?;
+        if let Some(training) = &mut self.training {
+            training.rust_changed = true;
+        }
+        Ok(())
+    }
+
     /// The typed `train_skill` rule of an item or pseudo-tool definition.
     fn train_skill_rule(def: &ItemDefinition) -> Option<&SkillPractice> {
         def.uses.values().find_map(|action| match &action.rule {

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     client::{
         tests::{checkout, Table},
-        Command, Refused,
+        Command, Input, Refused,
     },
     controls::panels::tests::{frames, replayed},
     mission::Start,
@@ -126,6 +126,22 @@ fn a_turret_is_aimed_from_the_driver_seat_and_replays() {
         y: cursor.y,
     };
     game.move_cursor(at).unwrap();
+    // One turret shows its line of fire until `t` hides it, for free.
+    let lines = |game: &Session| {
+        let paths = game.turret_aim().unwrap().paths(&game.mission.world);
+        let screens = frames(game);
+        assert!(!paths.is_empty() || !screens.iter().any(|s| s.contains('•')));
+        let hints = ["Hide lines of fire", "사격 경로 숨기기"];
+        let hides = |s: &String| hints.iter().any(|hint| s.contains(hint));
+        assert!(screens.iter().all(|s| hides(s) != paths.is_empty()));
+        paths.len()
+    };
+    assert!(lines(&game) > 2);
+    table.press(Input::Char('t'), &mut game);
+    assert_eq!(lines(&game), 0);
+    table.press(Input::Char('t'), &mut game);
+    assert!(lines(&game) > 2);
+    assert_eq!(game.commands().len(), free);
     game.key('.').unwrap();
     assert!(game.commands().len() > free);
     assert!(game.mission.world.elapsed_moves() > start);

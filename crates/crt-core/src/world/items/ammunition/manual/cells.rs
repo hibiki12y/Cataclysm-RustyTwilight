@@ -95,6 +95,13 @@ impl World<'_> {
         Ok(moves)
     }
 
+    /// Charge and capacity of the battery inside a tool, also of one that runs.
+    pub fn installed_charge(&self, tool: u64) -> Option<(u32, u32)> {
+        let (cell, _) = self.inner_cells(tool).next()?;
+        let battery = self.battery(cell)?;
+        Some((battery.charges, battery.capacity))
+    }
+
     /// The removable cell, its type and ejection cost on an inactive tool.
     pub fn removable_tool_cell(&self, tool: u64) -> Option<(u64, Item, u32)> {
         let host = self
