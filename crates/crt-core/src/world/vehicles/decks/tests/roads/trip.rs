@@ -1,7 +1,8 @@
 //! Who is where in the double-decker bus: at a border, at the stairs, and
 //! under the eyes of the survivor.
 use super::*;
-use crate::overmap::Frontier;
+use crate::{overmap::Frontier, vehicles::VehicleWork};
+use std::collections::BTreeMap;
 
 const NEXT: RegionCoord = RegionCoord::new(2, 0);
 
@@ -156,4 +157,146 @@ fn a_deck_floor_hides_what_is_below() {
     }
     w.refresh_vehicle_sight();
     assert!(w.openings().iter().any(|o| o.at == beside));
+}
+
+/// What: every state of a trip opens again as it was: up and down, a seat
+/// taken out and built in, a thing on the deck, the drive, broken parts and a
+/// border. Why: each check of a save must hold for all that the game can do.
+/// How: play the trip with a friend and reload after every action.
+#[test]
+fn a_whole_trip_opens_again_after_every_action() {
+    let mut w = bus(&[]);
+    w.player = Point { x: 30, y: 50 };
+    w.enter_zone(&NEXT.zone_id(), Some(region(&[]))).unwrap();
+    w.enter_zone(&REGION.zone_id(), None).unwrap();
+    let id = w
+        .spawn_npc("refugee_UyenTran", Point { x: 30, y: 45 })
+        .unwrap();
+    w.npc_mut(id).duty = Duty::Follow;
+    w.player = stairs(&w);
+    w.refresh_vehicle_sight();
+    let mut w = Trip(reload(&w));
+    w.act(|w| w.climb_vehicle(Vertical::Up, None, None));
+
+    // Work upstairs: stand on the aisle beside the seat so the toolbox stays
+    // on the deck floor when the seat is removed, then reinstall it.
+    let data = &checkout().0;
+    let recipes = data.recipe_catalog().unwrap();
+    let skills = BTreeMap::from([("mechanics".to_owned(), 10)]);
+    let deck = w.0.vehicle(2).unwrap();
+    let (index, offset, left) = deck
+        .parts
+        .iter()
+        .enumerate()
+        .find_map(|(i, p)| {
+            (p.part == "seat").then(|| {
+                let at = deck.position(p.offset).unwrap();
+                let beside = Direction::ALL.into_iter().find_map(|d| {
+                    let q = at.neighbor(d)?;
+                    let m = deck.mount_at(q)?;
+                    deck.parts
+                        .iter()
+                        .any(|r| r.offset == m && r.part.starts_with("aisle"))
+                        .then_some(q)
+                })?;
+                Some((i, p.offset, beside))
+            })?
+        })
+        .unwrap();
+    w.step_to(left);
+    let [toolbox, rock] = ["toolbox", "rock"].map(|id| data.item_kind(id).unwrap());
+    w.act(|w| w.insert_items(toolbox, 1, Some(left)));
+    w.act(|w| w.vehicle_work(2, VehicleWork::Remove(index), recipes, &skills));
+    let part = "seat".to_owned();
+    w.act(|w| w.vehicle_work(2, VehicleWork::Install { part, offset }, recipes, &skills));
+    w.act(|w| w.insert_items(rock, 1, Some(left)));
+    let foot = stairs(&w.0);
+    w.step_to(foot);
+    w.act(|w| w.climb_vehicle(Vertical::Down, None, None));
+
+    // The drive, with a look upstairs under way.
+    let wheel = |w: &World<'_>| w.vehicle(1).unwrap().seat(w.parts_data()).unwrap();
+    let seat_at = wheel(&w.0);
+    w.step_to(seat_at);
+    for action in [VehicleAction::Board, VehicleAction::Start] {
+        w.act(|w| w.vehicle_action(1, action));
+    }
+    let ahead = VehicleAction::Drive {
+        steer: 0,
+        throttle: 1,
+    };
+    for _ in 0..3 {
+        w.act(|w| w.vehicle_action(1, ahead));
+    }
+    w.act(|w| w.vehicle_action(1, VehicleAction::Release));
+    let foot = stairs(&w.0);
+    w.step_to(foot);
+    w.act(|w| w.climb_vehicle(Vertical::Up, None, None));
+    w.wait();
+    w.act(|w| w.climb_vehicle(Vertical::Down, None, None));
+    while w.0.vehicle(1).unwrap().speed != 0 {
+        w.wait();
+    }
+
+    // A part breaks on each deck, a seat with it.
+    for (deck, part) in [(1, "seat"), (2, "seat"), (2, "frame_horizontal")] {
+        let parts = &w.0.vehicle(deck).unwrap().parts;
+        let i = parts.iter().rposition(|p| p.part == part).unwrap();
+        w.act(|w| w.damage_vehicle_part(deck, i, crate::DamageType::Bash, 9999));
+    }
+    if w.0.boarded_vehicle().is_some() && !w.0.passenger_only() {
+        if w.0.vehicle(1).unwrap().engine_on {
+            w.act(|w| w.vehicle_action(1, VehicleAction::Stop));
+        }
+        w.act(|w| w.vehicle_action(1, VehicleAction::Exit));
+    }
+    let seat_at = wheel(&w.0);
+    w.step_to(seat_at);
+    w.act(|w| w.vehicle_action(1, VehicleAction::Board));
+    if !w.0.vehicle(1).unwrap().engine_on {
+        w.act(|w| w.vehicle_action(1, VehicleAction::Start));
+    }
+
+    // Over the border, and back upstairs.
+    let side = |x| Some(Point { x, y: START.y });
+    let mut crossed = false;
+    for _ in 0..40 {
+        let gates = |_: &_| Some([None, side(SIDE - 1), None, side(0)]);
+        let report =
+            w.act(|w| Frontier::new(42).drive_with_gates(w, &checkout().1, ahead, |z| gates(&z)));
+        crossed |= report.edge.is_some();
+        if crossed {
+            break;
+        }
+    }
+    assert!(crossed);
+    assert_eq!(w.0.active_zone(), NEXT.zone_id());
+    assert_joined(&w.0);
+    let ground = REGION.zone_id();
+    let mut lies = |zone: &str| w.0.swap_floor(zone, |w| w.items_at(left).len());
+    assert_eq!((lies(&upstairs()), lies(&ground)), (Some(0), Some(2)));
+}
+
+/// A game that is saved and opened after every action.
+struct Trip(World<'static>);
+
+impl Trip {
+    fn step_to(&mut self, at: Point) {
+        self.0.player = at;
+        self.0.refresh_vehicle_sight();
+        self.0.observe();
+    }
+
+    fn act<T>(&mut self, act: impl FnOnce(&mut World<'static>) -> anyhow::Result<T>) -> T {
+        let result = act(&mut self.0).unwrap();
+        self.0 = reload(&self.0);
+        result
+    }
+
+    fn wait(&mut self) {
+        self.act(|w| {
+            w.apply(Action::Wait);
+            Ok(())
+        });
+    }
 }

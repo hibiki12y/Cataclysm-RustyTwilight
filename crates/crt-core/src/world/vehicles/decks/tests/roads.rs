@@ -137,11 +137,25 @@ fn reload(w: &World<'static>) -> World<'static> {
     let snap = w.snapshot().unwrap();
     let mut next = valley();
     next.restore_snapshot(&snap, |_| Ok(region(&[]))).unwrap();
-    assert_eq!(
-        serde_json::to_value(next.snapshot().unwrap()).unwrap(),
-        serde_json::to_value(&snap).unwrap()
-    );
+    let [new, old] = [&next.snapshot().unwrap(), &snap].map(|s| serde_json::to_value(s).unwrap());
+    assert_eq!(changed("", &new, &old), None);
     next
+}
+
+/// The first path at which two saves differ, which reads better than both.
+fn changed(path: &str, new: &Value, old: &Value) -> Option<String> {
+    if new == old {
+        return None;
+    }
+    match (new, old) {
+        (Value::Object(a), Value::Object(b)) => (a.keys().chain(b.keys())).find_map(|k| {
+            let [a, b] = [a, b].map(|m| m.get(k).unwrap_or(&Value::Null));
+            changed(&format!("{path}/{k}"), a, b)
+        }),
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => (a.iter().zip(b).enumerate())
+            .find_map(|(i, (a, b))| changed(&format!("{path}/{i}"), a, b)),
+        _ => Some(format!("{path}: {new} instead of {old}")),
+    }
 }
 
 /// Two seats upstairs.
