@@ -2376,6 +2376,15 @@ function handleReadingKey(ev, key) {
   } else if (key === '/' && helpOpen && helpKeybindings) {
     ev.preventDefault();
     els.helpModal.querySelector('#help-filter')?.focus();
+  } else if (logOpen && ['/', 'r', 'R'].includes(key)) {
+    ev.preventDefault();
+    const filter = els.logModal.querySelector('#log-filter');
+    if (key === '/') {
+      filter?.focus();
+    } else if (filter?.value) {
+      filter.value = '';
+      filter.dispatchEvent(new Event('input'));
+    }
   } else if (key === 'F1' || (prefs.keymap === 'bn' && (key === '?' || key === '0'))) {
     ev.preventDefault();
     toggleHelp(key === '?' && snapshot?.overmap_mini?.kind === 'scenario');
@@ -2480,6 +2489,14 @@ window.addEventListener('keydown', (ev) => {
         (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
       // The value of the chosen row has the focus, but the window owns these keys.
       handleMenuKey(ev);
+    }
+    return;
+  }
+  if (inInput && logOpen && els.logModal.contains(target)) {
+    // The filter works while typing. These keys give the list the keyboard.
+    if (['Enter', 'Escape'].includes(ev.key) && !ev.isComposing) {
+      ev.preventDefault();
+      target.blur();
     }
     return;
   }

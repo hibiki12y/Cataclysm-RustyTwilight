@@ -998,6 +998,32 @@ test('a repeated safe-mode warning follows reassigned keys on the map and in the
   assert.equal(snapshot.messages[0].text, raw);
 });
 
+/// What: `/` in the message window finds messages by their text, or by BN's
+/// name of a type and a colon. Why: a long log hides an old event. How: type
+/// into the field of a window with three messages, in both languages.
+test('the message window filters by text and by type', t => {
+  const log = documentFor(t)();
+  const entries = [
+    { text: 'You bleed', tone: 'danger', count: 2 },
+    { text: 'You feel well', tone: 'good' },
+    { text: 'You wait: done', tone: 'plain' },
+  ];
+  const search = (value, lang = 'en') => {
+    renderLogModal(log, true, entries, lang, false, {});
+    const filter = find(log, 'help-filter');
+    filter.value = value;
+    filter.handlers.input();
+    return find(log, 'log-modal-list').children.map(row => row.textContent);
+  };
+  assert.equal(search('').length, 3);
+  assert.deepEqual(search('FEEL'), ['You feel well']);
+  assert.deepEqual(search('bad:'), ['You bleed x 2']);
+  assert.deepEqual(search('부정적:x 2', 'ko'), ['You bleed x 2']);
+  assert.deepEqual(search('good:bleed'), ['No matching messages.']);
+  // Without a type before it, BN looks only for what follows the colon.
+  assert.deepEqual(search('wait: done'), ['You wait: done']);
+});
+
 /// An imported game starts without any message. The page then wrote its own
 /// log from the status line, which gained a copy with each change of language
 /// and told of a window when only its curtains moved. Give the sidebar such a

@@ -6563,6 +6563,25 @@ export function messageAge(seconds, lang) {
   return isKorean(lang) ? `${n}${ko}` : `${n} ${(n === 1 ? en : en + 's').padStart(7)}`;
 }
 
+// BN `msg_type_and_names`, for the tones that a message has here.
+const MESSAGE_TYPES = {
+  good: ['good', '긍정적'],
+  danger: ['bad', '부정적'],
+  warn: ['warning', '경고'],
+  info: ['info', '정보'],
+  plain: ['neutral', '일반'],
+};
+
+/** `Messages::dialog::do_filter`: a text, or a type and a colon before it. */
+export function messageMatches(entry, query) {
+  const colon = query.indexOf(':');
+  const name = query.slice(0, Math.max(colon, 0)).trim().toLowerCase();
+  const type = Object.keys(MESSAGE_TYPES).find(tone => MESSAGE_TYPES[tone].includes(name));
+  if (type && (entry.tone ?? 'plain') !== type) return false;
+  const text = String(entry.text ?? '') + (entry.count > 1 ? ` x ${entry.count}` : '');
+  return text.toLowerCase().includes(query.slice(colon + 1).trim().toLowerCase());
+}
+
 export function renderLogModal(logModal, open, entries, lang, approxActive, handlers) {
   if (!logModal) return;
   if (!open) {
@@ -6570,6 +6589,10 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
     logModal.textContent = '';
     return;
   }
+  // A new message draws the window again, also while the player types.
+  const typed = logModal.querySelector('#log-filter');
+  const editing = typed && document.activeElement === typed && [typed.selectionStart, typed.selectionEnd];
+  const query = typed?.value ?? '';
   logModal.hidden = false;
   logModal.textContent = '';
 
@@ -6581,12 +6604,16 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
 
   const ul = el('ul', 'log-modal-list');
   const list = Array.isArray(entries) ? entries : [];
-  const slice = list.length > MAX_MODAL_DOM_ROWS ? list.slice(list.length - MAX_MODAL_DOM_ROWS) : list;
-  if (slice.length === 0) {
-    ul.appendChild(el('li', 'muted', tr(lang, '기록이 없습니다.', 'No messages yet.')));
-  } else {
+  const show = text => {
+    ul.textContent = '';
+    const found = list.filter(entry => messageMatches(entry, text)).slice(-MAX_MODAL_DOM_ROWS);
+    if (found.length === 0) {
+      ul.appendChild(el('li', 'muted', list.length
+        ? tr(lang, '일치하는 메시지가 없습니다.', 'No matching messages.')
+        : tr(lang, '기록이 없습니다.', 'No messages yet.')));
+    }
     let before = '';
-    for (const entry of slice) {
+    for (const entry of found) {
       const li = document.createElement('li');
       if (typeof handlers?.now === 'number' && typeof entry.at === 'number') {
         // `Messages::dialog::show` writes an age once for each moment.
@@ -6603,8 +6630,20 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
       }
       ul.appendChild(li);
     }
-  }
+    ul.scrollTop = ul.scrollHeight;
+  };
   card.appendChild(ul);
+
+  const filter = el('input', 'help-filter');
+  filter.type = 'search';
+  filter.id = 'log-filter';
+  filter.autocomplete = 'off';
+  filter.maxLength = 80;
+  filter.value = query;
+  filter.placeholder = tr(lang, '/ 검색 (예: 부정적:출혈)', '/ to filter (bad:bleed)');
+  filter.setAttribute('aria-label', tr(lang, '메시지 검색', 'Filter messages'));
+  filter.addEventListener('input', () => show(filter.value));
+  card.appendChild(filter);
 
   const closeKey = handlers?.keymap === 'crt' ? 'Esc' : 'Esc / P';
   const closeBtn = el('button', 'control-btn dialog-btn btn-accent', closeKey + tr(lang, ' 닫기', ' Close'));
@@ -6612,7 +6651,11 @@ export function renderLogModal(logModal, open, entries, lang, approxActive, hand
   closeBtn.addEventListener('click', () => handlers?.onClose?.());
   card.appendChild(closeBtn);
   logModal.appendChild(card);
-  ul.scrollTop = ul.scrollHeight;
+  show(query);
+  if (editing) {
+    filter.focus();
+    filter.setSelectionRange(...editing);
+  }
 }
 
 // src/action.cpp::handle_action_menu gives each group its order. The labels

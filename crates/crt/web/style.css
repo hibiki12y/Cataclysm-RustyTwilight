@@ -4444,6 +4444,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .log-card { width: 80ch; height: 384px; padding: 8px 1ch; gap: 0; border-color: var(--bn-gray); }
   .log-card .dialog-title { display: none; }
   .log-card .log-modal-list { flex: 1 1 0; max-height: none; font-size: inherit; line-height: 16px; }
+  .log-card .help-filter { padding: 0; border: 0; }
   .log-card .dialog-btn { align-self: flex-end; min-height: 16px; margin-bottom: -16px; padding: 0 1ch; border: 0; background: var(--bn-black); color: var(--bn-gray); }
   .overlay-log:has(> .log-card) { background: transparent; }
   .viewport-modal[data-frame="powers"] { width: calc(40ch + 50vw); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 8px 4px; }
