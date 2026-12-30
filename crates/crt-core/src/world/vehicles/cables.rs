@@ -773,6 +773,21 @@ impl World<'_> {
     /// UNMOUNT_ON_MOVE drops one spool at the departing mount, including
     /// on a zone crossing. Remove the remote end before drawing power again.
     pub(in crate::world) fn shed_vehicle_cables(&mut self, id: u32) -> Vec<u64> {
+        let Some(v) = self.vehicle(id) else {
+            return vec![];
+        };
+        if !v.has_decks() {
+            return self.shed_deck_cables(id);
+        }
+        let ids = self.deck_ids(id);
+        let mut shed = Vec::new();
+        for deck_id in ids {
+            shed.extend(self.shed_deck_cables(deck_id));
+        }
+        shed
+    }
+
+    fn shed_deck_cables(&mut self, id: u32) -> Vec<u64> {
         let Some(v) = self.vehicle(id).filter(|_| self.vehicle_has_cables(id)) else {
             return vec![];
         };

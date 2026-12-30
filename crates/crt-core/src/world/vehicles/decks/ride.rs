@@ -138,17 +138,21 @@ impl World<'_> {
             part,
             at,
         });
-        lowest.or_else(|| {
-            let ramp = self.on_ramp(from) || self.on_ramp(to);
-            self.upper_decks(from.id).find_map(|deck| {
-                let (old, new) = (deck.posed_as(from), deck.posed_as(to));
-                self.deck_bump(&old, &new, ramp)
-            })
+        if lowest.is_some() || !from.has_decks() {
+            return lowest;
+        }
+        let ramp = self.on_ramp(from) || self.on_ramp(to);
+        self.upper_decks(from.id).find_map(|deck| {
+            let (old, new) = (deck.posed_as(from), deck.posed_as(to));
+            self.deck_bump(&old, &new, ramp)
         })
     }
 
     /// A square on which an upper deck has no room in the pose of `v`.
     pub(in crate::world::vehicles) fn high_obstacle(&self, v: &Vehicle) -> Option<Option<Point>> {
+        if !v.has_decks() {
+            return None;
+        }
         self.upper_decks(v.id).find_map(|deck| {
             self.zone_map(&deck.zone)?;
             let deck = deck.posed_as(v);
@@ -308,7 +312,8 @@ impl World<'_> {
     /// Whether the survivor is on any deck of this vehicle.
     pub fn is_aboard(&self, id: u32) -> bool {
         self.boarded_vehicle().is_some_and(|own| {
-            own.id == id || self.vehicle(id).is_some_and(|v| v.base() == own.base())
+            own.id == id
+                || own.has_decks() && self.vehicle(id).is_some_and(|v| v.base() == own.base())
         })
     }
 

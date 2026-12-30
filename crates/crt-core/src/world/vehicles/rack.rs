@@ -61,6 +61,7 @@ fn check_racked(case: &Case<'_, '_>) -> Result<()> {
         carrier.id == mount.carrier
             && carrier.folded_item.is_none()
             && carrier.systems.racked.is_none()
+            && !carrier.has_decks()
             && carrier.zone == v.zone,
         "invalid rack carrier"
     );

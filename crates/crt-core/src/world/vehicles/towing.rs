@@ -247,8 +247,10 @@ impl World<'_> {
     /// `calc_mass_center` adds them.
     pub(super) fn vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
         let mut mass = self.own_vehicle_mass_mg(v, data);
-        for deck in self.decks(v.id).filter(|deck| deck.id != v.id) {
-            mass = mass.saturating_add(self.own_vehicle_mass_mg(deck, data));
+        if v.has_decks() {
+            for deck in self.decks(v.id).filter(|deck| deck.id != v.id) {
+                mass = mass.saturating_add(self.own_vehicle_mass_mg(deck, data));
+            }
         }
         if self.in_wave(crate::world::gates::VEH_RACK) {
             if let Some(fleet) = &self.fleet {

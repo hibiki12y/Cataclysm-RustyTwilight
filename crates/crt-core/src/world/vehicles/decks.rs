@@ -141,12 +141,29 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         v.folded_item.is_none() && v.systems.racked.is_none(),
         "a folded or racked vehicle deck"
     );
+    ensure!(
+        deck.level > 0 || case.saved.frames_joined(v),
+        "disconnected vehicle decks"
+    );
     if deck.level > 0 {
         ensure!(
             case.world.deck_zone(&base.zone, deck.level).as_deref() == Some(&v.zone),
             "a vehicle deck on a wrong floor"
         );
         ensure!(!v.engine_on, "an engine switch on an upper deck");
+        ensure!(v.systems.autopilot.is_none(), "autopilot on an upper deck");
+        ensure!(v.systems.autodrive.is_none(), "autodrive on an upper deck");
+        ensure!(
+            v.systems.ignition.is_none(),
+            "ignition state on an upper deck"
+        );
+        ensure!(
+            !v.parts.iter().any(|p| {
+                let d = case.data.part_def(p);
+                d.has_flag("WHEEL") || d.has_flag("FLOATS")
+            }),
+            "wheels or floats on an upper deck"
+        );
         ensure!(
             !case.saved.tows().iter().any(|t| t.involves(v.id)),
             "a tow line on an upper deck"
@@ -294,6 +311,9 @@ impl World<'_> {
     pub(super) fn sync_decks(&mut self) {
         let Some(fleet) = &self.fleet else { return };
         let state = &fleet.state;
+        if !state.vehicles.iter().any(Vehicle::is_upper_deck) {
+            return;
+        }
         let decks: Vec<_> = state
             .vehicles
             .iter()
