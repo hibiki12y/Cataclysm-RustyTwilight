@@ -362,3 +362,43 @@ fn a_holster_on_the_ground_gives_its_weapon() {
         }
     }
 }
+
+/// What: a recipe takes the loose rags first and then those that it still
+/// needs from the pile in the hands. The rest stays held.
+/// Why: BN `Character::crafting_inventory` adds `primary_weapon`, and
+/// `use_charges` takes a part of a pile.
+/// How: hold five rags, lay two beside, use four and then the last three.
+#[test]
+fn a_recipe_takes_a_part_of_the_pile_in_the_hands() {
+    use crate::crafting::{Component, Requirements};
+    let mut w = start(Wave::CURRENT);
+    let needs = |count| Requirements {
+        components: vec![vec![Component {
+            id: "rag".into(),
+            count,
+            recoverable: true,
+        }]],
+        ..Default::default()
+    };
+    let recipes = data().recipe_catalog().unwrap();
+    w.place_item_by_id(SOUTH, "rag", 5).unwrap();
+    let held = w.ground_instances_at(SOUTH).next().unwrap().id;
+    assert!(matches!(
+        w.apply(Action::EquipPickup(held, PickupGear::Hold)),
+        Outcome::Wielded(_)
+    ));
+    assert_eq!(w.item_units(held), 5);
+    let weight = w.load().weight_mg;
+    w.place_item_by_id(SOUTH, "rag", 2).unwrap();
+    assert!(w.consume_requirements(recipes, &needs(8), 1).is_err());
+    w.consume_requirements(recipes, &needs(4), 1).unwrap();
+    assert_eq!(w.weapon_instance(), Some(held));
+    assert_eq!(w.item_units(held), 3);
+    assert_eq!(w.load().weight_mg, weight * 3 / 5);
+    assert_eq!(w.ground_instances_at(SOUTH).count(), 0);
+    reload(&w);
+    w.consume_requirements(recipes, &needs(3), 1).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(w.load().weight_mg, 0);
+    reload(&w);
+}
