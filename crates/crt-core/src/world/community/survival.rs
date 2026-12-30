@@ -709,7 +709,7 @@ impl<'a> World<'a> {
                 MOVES_PER_TURN,
                 None,
                 self.in_wave(gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .is_some()

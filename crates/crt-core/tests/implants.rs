@@ -309,6 +309,47 @@ fn a_sterilized_cbm_can_be_installed_again() {
     assert!(old.implant_item(id).is_none());
 }
 
+/// Checks that a survivor with the trait `INFRESIST` installs a CBM that is
+/// not sterile, as its description promises, and that the operation survives
+/// a save. Without the trait, or with the rules of 0.218.0, it is refused.
+#[test]
+fn an_infection_immune_survivor_installs_a_dirty_cbm() {
+    let clinic = |wave, traits: &[&str]| {
+        let mut w = clinic_in(Some(wave));
+        w.enable_mutations(traits).unwrap();
+        w
+    };
+    let dirty = |w: &mut World<'static>| {
+        for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(p(1), id).unwrap();
+        }
+        let id = w.place_single_by_id(p(1), "bio_power_storage").unwrap();
+        w.apply(Action::Pickup(id));
+        w.update_item_state(id, |s| {
+            s.faults.insert("fault_bionic_nonsterile".into());
+        })
+        .unwrap();
+        id
+    };
+    let before = Wave::of_release("0.218.0").unwrap();
+    for (wave, traits) in [(Wave::CURRENT, &[][..]), (before, &["INFRESIST"])] {
+        let mut w = clinic(wave, traits);
+        let id = dirty(&mut w);
+        assert!(w.implant_item(id).is_none() && w.install_bionic(id).is_err());
+    }
+    let immune = || clinic(Wave::CURRENT, &["INFRESIST"]);
+    let mut w = immune();
+    let id = dirty(&mut w);
+    assert!(w.nonsterile_cbm(id), "it can still be sterilized");
+    assert!(w.install_bionic(id).unwrap());
+    let report = w.last_surgery().unwrap();
+    assert!(!report.removal);
+    if report.success {
+        assert!(w.instance(id).is_none());
+    }
+    resume(immune(), &w);
+}
+
 /// A portable autoclave must spend a real 5000-charge battery, exactly
 /// eight water portions and one pouch without consuming the water jug.
 #[test]

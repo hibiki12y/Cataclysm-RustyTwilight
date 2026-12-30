@@ -275,7 +275,7 @@ mod tests {
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": rows,
             "fill_ter": "t_floor",
-            "terrain": { "~": "t_water_dp" },
+            "terrain": { "~": "t_water_dp", ",": "t_dirt" },
         }))
         .unwrap();
         let mut w = World::new(spec.build(data).unwrap(), at(2, 2)).unwrap();
@@ -462,6 +462,69 @@ mod tests {
             assert_eq!(old_swim - swim, saved, "{traits:?} {worn:?}");
             assert_eq!(walk - old_walk, slower, "{traits:?} {worn:?}");
         }
+    }
+
+    /// Checks how skates, roller shoes and the suit that saves moisture change
+    /// a step. Wheels are fast only on a flat road, and the floor of a house
+    /// is one. The same steps with the rules of 0.218.0 give the cost without
+    /// the rule, encumbrance included. 141 is a flat diagonal step, and 200 a
+    /// step that is not flat even on a road.
+    #[test]
+    fn wheels_are_fast_on_a_road_and_slow_elsewhere() {
+        let before = Wave::of_release("0.218.0").unwrap();
+        for (id, road, rough) in [
+            ("roller_blades", -50, 50),
+            ("rollerskates", -30, 30),
+            ("roller_shoes_on", -15, 10),
+            ("stillsuit", 10, 10),
+            ("sneakers", 0, 0),
+        ] {
+            for (row, flat) in [(".....", road), (",,,,,", rough)] {
+                let worn = |wave| {
+                    let mut w = setup_on(real(), wave, vec![row; 5]);
+                    put_on(&mut w, id);
+                    w
+                };
+                let (new, old) = (worn(Wave::CURRENT), worn(before));
+                let added = |base, diagonal| {
+                    i64::from(new.movement_cost(base, diagonal, false))
+                        - i64::from(old.movement_cost(base, diagonal, false))
+                };
+                assert_eq!(added(100, false), flat, "{id} on {row}");
+                assert_eq!(added(200, false), 2 * rough, "{id} on {row}");
+                let diagonal = flat as f64 * std::f64::consts::SQRT_2;
+                assert!((added(141, true) as f64 - diagonal).abs() <= 1.);
+            }
+        }
+    }
+
+    /// Checks that a walk on skates is planned along the road beside it, and
+    /// that the plan names the time which the steps then take. The square
+    /// that a step leaves counts, so the plan must price each square itself.
+    #[test]
+    fn a_walk_on_skates_follows_the_road() {
+        let rows = vec![
+            ",,,,,,,,,",
+            ",,,,,,,,,",
+            ",,,,,,,,,",
+            ".........",
+            ",,,,,,,,,",
+        ];
+        let mut w = setup_on(real(), Wave::CURRENT, rows);
+        let goal = at(8, 2);
+        let on_road = |w: &World<'_>| {
+            let route = w.walking_route(goal).unwrap();
+            route.squares.iter().filter(|p| p.y == 3).count()
+        };
+        assert_eq!(on_road(&w), 0, "on foot the straight way is the shortest");
+        put_on(&mut w, "roller_blades");
+        assert_eq!(on_road(&w), 6, "straight onto the road, diagonally off it");
+        let route = w.walking_route(goal).unwrap();
+        let start = w.elapsed_moves();
+        for step in route.steps {
+            w.apply(Action::Step(step));
+        }
+        assert_eq!((w.player(), w.elapsed_moves() - start), (goal, route.moves));
     }
 
     /// Checks `OXYGEN_BOTTLE` priority order (smoke > asthma > stim+painkiller)
