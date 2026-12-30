@@ -116,18 +116,22 @@ fn spread(drawn: &mut GeneratedMap<'_>, effect: Effect, rng: &mut Random) -> Res
     Ok(())
 }
 
-/// BN `make_rubble` without rubble: a door that is shut breaks, and the fluid
+/// BN `make_rubble` without rubble: what closes the square breaks, and `floor`
 /// only comes where the wreck still closes the way.
-fn broken<'a>(data: &'a Catalog, old: Cell<'a>, fluid: &'a crate::Definition) -> Cell<'a> {
+pub(super) fn broken<'a>(
+    data: &'a Catalog,
+    old: Cell<'a>,
+    floor: &'a crate::Definition,
+) -> Cell<'a> {
     let open = |terrain| Cell {
         terrain,
         furniture: None,
     };
-    if open(old.terrain).move_cost().is_some() {
-        return open(old.terrain);
-    }
-    let bash = old.terrain.site.bash.as_ref();
-    let wreck = bash.and_then(|b| data.terrain(b.terrain.as_deref()?));
-    let wreck = wreck.filter(|&t| open(t).move_cost().is_some());
-    open(wreck.unwrap_or(fluid))
+    let wreck = std::iter::successors(Some(old.terrain), |t| {
+        data.terrain(t.site.bash.as_ref()?.terrain.as_deref()?)
+    });
+    // BN `destroy` strikes 26 times.
+    let mut wreck = wreck.take(27).map(open);
+    let wreck = wreck.find(|cell| cell.move_cost().is_some());
+    wreck.unwrap_or(open(floor))
 }
