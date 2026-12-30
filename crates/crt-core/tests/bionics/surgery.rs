@@ -157,6 +157,47 @@ fn attack_interrupts_operation_without_spending_supplies() {
     );
 }
 
+/// Checks that a zombie in sight does not break off an operation: the patient
+/// sleeps and the anesthetic is spent before the first cut, as in BN. The
+/// zombie stands behind glass that it cannot break. In a game of release
+/// 0.211.0 the sight of it still ends the work and spends nothing.
+#[test]
+fn an_operation_goes_on_while_a_zombie_looks_in() {
+    let theatre = |wave| {
+        let map: MapSpec = serde_json::from_value(json!({"rows":["...G.........G."],
+            "fill_ter":"t_grass","terrain":{"G":"t_reinforced_glass"}}))
+        .unwrap();
+        let mut w = World::new(map.build(data()).unwrap(), p(0)).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.seed_combat(4);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        w.enable_surgery(&[], 0, 20).unwrap();
+        for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(p(1), id).unwrap();
+        }
+        let id = carry(&mut w, "bio_flashlight");
+        w.spawn_enemy(p(4), crt_core::ZombieKind::Basic).unwrap();
+        (w, id)
+    };
+    let left = |w: &World| {
+        let kit = |it: &crt_core::ItemInstance| w.item_id(it.kind) == "anesthetic_kit";
+        w.tool_charges(w.instances().find(kit).unwrap().id)
+    };
+    let (mut w, id) = theatre(Wave::CURRENT);
+    let start = w.elapsed_moves();
+    assert!(w.install_bionic(id).unwrap() && w.has_bionic("bio_flashlight"));
+    assert_eq!(w.elapsed_moves() - start, 240_000);
+    assert_eq!((left(&w), w.monsters().len()), (Some(3000 - 84), 1));
+
+    let (mut old, id) = theatre(Wave::of_release("0.211.0").unwrap());
+    assert!(!old.install_bionic(id).unwrap());
+    assert_eq!(left(&old), Some(3000));
+}
+
 /// The two installed converters draw whole liquid charges at their own
 /// efficiencies. Inherited fuel data, empty bottles and fractional room survive.
 #[test]

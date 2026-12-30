@@ -121,9 +121,16 @@ impl World<'_> {
             self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
         // An exo-suit fills its own charges from a UPS (`recharge_from_ups`).
         let exosuit = self.in_wave(gates::ITEMS_POWER_ARMOR) && is_exosuit(def);
-        cannot_run(def, self.cells_of(def))
-            .filter(|&why| !music && !(exosuit && why == ToolEffect::Ups))
+        let mask = self.in_wave(gates::SM_REBREATHER) && is_rebreather(def);
+        cannot_run(def, self.cells_of(def)).filter(|&why| {
+            !music && !(exosuit && why == ToolEffect::Ups) && !(mask && why == ToolEffect::Diving)
+        })
     }
+}
+
+/// Whether a running tool of this type recycles the breath of a diver.
+pub(in crate::world) fn is_rebreather(def: &ItemDefinition) -> bool {
+    def.flags.contains("REBREATHER")
 }
 
 fn is_exosuit(def: &ItemDefinition) -> bool {
@@ -201,7 +208,8 @@ fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    (cannot_run(def, cells).is_none() || crate::world::recreation::plays_music(def))
+    let special = crate::world::recreation::plays_music(def) || is_rebreather(def);
+    (cannot_run(def, cells).is_none() || special)
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
