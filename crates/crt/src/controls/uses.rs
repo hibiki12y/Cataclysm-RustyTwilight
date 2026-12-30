@@ -1013,6 +1013,40 @@ mod tests {
         });
     }
 
+    /// What: the use of a ration box takes it apart, and the list says so.
+    /// Why: BN `iuse::disassemble` starts the work at once, but the list only
+    /// offered it for a box whose work was already begun.
+    /// How: use a box from the list, then load and replay the game.
+    #[test]
+    fn a_ration_box_is_opened_from_the_menu() {
+        let start = || game(CampaignRules::default(), &["mre_beefstew_box"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let line = row_of(&game, ids[0], "DISASSEMBLE");
+        let uses = game.mission.world.item_uses();
+        let denial = |it: &ItemUse| it.denial.clone();
+        assert_eq!(
+            uses.iter().find(|it| it.item == ids[0]).map(denial),
+            Some(None)
+        );
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": line, "action": "."}),
+            &mut game,
+        );
+        assert!(game.mission.world.instance(ids[0]).is_none());
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &reload(&game), "after the box");
+        let (mut replayed, _) = start();
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "box replayed");
+    }
+
     /// Crafting leaves no outcome of an action behind. A tool that goes out
     /// during it must still be on the status line after a save and a load, so
     /// the save has to keep when the action began.
