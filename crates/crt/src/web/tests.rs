@@ -570,6 +570,38 @@ fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
     }
 }
 
+/// The private image holds the records of the game data without their pictures.
+/// The browser refuses a pack when one sheet cannot be loaded, so the server
+/// must leave out a record with a missing sheet and keep the others. Two
+/// records, one of them without its picture, show it.
+#[test]
+fn a_record_of_extra_tiles_without_its_picture_is_left_out() {
+    let dir = TempDir::new("extra-tiles");
+    let root = dir.path();
+    let extra = root.join("data/json/external_tileset");
+    let pack = root.join("gfx").join(DEFAULT_TILESET);
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("tileset.txt"), "NAME: Pack\n").unwrap();
+    for name in ["kept", "lost"] {
+        let row = serde_json::json!([{ "type": "mod_tileset", "compatibility": ["Pack"],
+            "tiles-new": [{ "file": format!("external_tileset/{name}.png"), "tiles": [] }] }]);
+        std::fs::write(extra.join(format!("{name}.json")), row.to_string()).unwrap();
+    }
+    std::fs::write(extra.join("kept.png"), b"png").unwrap();
+    let roots = StaticRoots::from_data_dir(&root.join("data/json"));
+    let url = format!("/gfx/{DEFAULT_TILESET}/mod_tilesets.json");
+    let Asset::Made(body) = http::resolve(&roots, &url) else {
+        panic!("expected a list of records");
+    };
+    let records: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["tiles-new"][0]["file"],
+        "external_tileset/kept.png"
+    );
+}
+
 /// Exercises the live loopback server end-to-end: HTTP tileset & traversal
 /// responses, single-player ownership (409), watcher broadcast & refusal,
 /// per-viewer language, visibility-checked `inspect`, `Restart`/`Answer` modal,
