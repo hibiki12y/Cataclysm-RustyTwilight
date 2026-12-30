@@ -232,12 +232,12 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
             for id in tankers(world, vessel) {
                 let name = world
                     .vehicle(id)
-                    .map_or("", |v| lang.vehicle_name(world, v));
+                    .map_or_else(Default::default, |v| lang.vehicle_name(world, v));
                 let words = tr("주변 차량 %s 채우기", "Fill nearby vehicle %s");
                 auto(
                     &mut list,
                     VEHICLE + u64::from(id),
-                    &format_printf(words, &[name]),
+                    &format_printf(words, &[&*name]),
                 );
             }
             for at in world.pour_out_kegs() {
@@ -404,7 +404,7 @@ fn pour(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             );
             let message = menu_words(words, |lang| {
                 vec![
-                    lang.vehicle_name(world, v).to_owned(),
+                    lang.vehicle_name(world, v).into_owned(),
                     lang.vehicle_part_name(world, part).to_owned(),
                     kind_name(lang, world, stack.kind).to_owned(),
                 ]

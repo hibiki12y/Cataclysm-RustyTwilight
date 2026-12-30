@@ -1011,7 +1011,7 @@ impl View {
                             );
                             details.push(target.and_then(|id| w.vehicle(id)).map_or_else(
                                 || tr("연결 가능한 차량 없음", "No vehicle in range").to_owned(),
-                                |v| self.language.vehicle_name(w, v).to_owned(),
+                                |v| self.language.vehicle_name(w, v).into_owned(),
                             ));
                         } else {
                             details.push(format!(

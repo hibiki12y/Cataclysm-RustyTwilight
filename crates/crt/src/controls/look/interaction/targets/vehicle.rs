@@ -111,7 +111,7 @@ impl PanelMenu {
             return list;
         };
         let world = &game.mission.world;
-        let title = lang.scenario_vehicle_name(world, target.vehicle);
+        let title = lang.vehicle_name(world, target.vehicle);
         list.title = format!("{} · {title}", list.title);
         let mut option = |key: char, label: &str| {
             list.rows.push(PanelRow {

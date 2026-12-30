@@ -36,6 +36,7 @@ mod senses;
 mod special_builds;
 mod tactics;
 mod tangle;
+mod vehicle_names;
 mod vehicles;
 mod wait;
 mod weather;

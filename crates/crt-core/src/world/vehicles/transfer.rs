@@ -100,8 +100,9 @@ impl World<'_> {
                 if p.room(data, def, liquid) > 0 {
                     let vehicle = v
                         .custom_name()
-                        .or_else(|| v.identity.as_ref().and_then(|i| i.name.as_deref()));
-                    let vehicle = vehicle.unwrap_or(&v.prototype);
+                        .map(str::to_owned)
+                        .or_else(|| v.saved_name())
+                        .unwrap_or_else(|| v.prototype.clone());
                     let tank = data
                         .item_kind(&def.item)
                         .and_then(|kind| self.item_definition(kind))

@@ -140,7 +140,7 @@ impl Session<'_> {
         let Some(v) = self.vehicle_examine_target(id, at) else {
             return list;
         };
-        let title = language.scenario_vehicle_name(world, v);
+        let title = language.vehicle_name(world, v);
         list.title = format!("{} · {title}", list.title);
         let details = self.examined_mount_parts(v, at, language);
         let working = |flag: &str| working_at(world, v, at, flag);

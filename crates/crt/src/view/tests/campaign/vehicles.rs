@@ -45,7 +45,7 @@ fn map_driving_requires_power_and_a_stationary_exit() {
     assert!(game.commands().is_empty());
     screens(&game, |lang, screen| {
         for label in [
-            "Bicycle",
+            lang.text("자전거", "Bicycle"),
             "0/20000 ml",
             lang.text("B 승하차", "B board / exit"),
             lang.text("M 수리", "M repair"),
@@ -184,8 +184,9 @@ fn workbench_part_selection_and_id_entry_survive_replay() {
         .unwrap();
     let mut game = Session::new(initial.clone());
     game.replay("$x3").unwrap();
-    screens(&game, |_, screen| {
-        assert!(screen.contains("bicycle horn"), "{screen}")
+    screens(&game, |lang, screen| {
+        let horn = lang.text("자전거 경적", "bicycle horn");
+        assert!(screen.contains(horn), "{screen}")
     });
     game.replay(".$i").unwrap();
     let index = game
@@ -234,7 +235,7 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
     game.replay("$n1s").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "foldable light frame",
+            lang.text("접이식 경량 프레임", "foldable light frame"),
             "foldable-light frame",
             lang.text("놓을 방향", "place"),
         ] {
@@ -246,7 +247,7 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
         for label in [
             lang.text("조립 차량", "Custom vehicle"),
             lang.text("차체 기준", "local"),
-            "foldable light frame",
+            lang.text("접이식 경량 프레임", "foldable light frame"),
         ] {
             assert!(screen.contains(label), "{screen}");
         }

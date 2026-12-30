@@ -168,7 +168,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let Ok(data) = world.map().catalog().vehicle_catalog() else {
         return list;
     };
-    let name = lang.scenario_vehicle_name(world, v);
+    let name = lang.vehicle_name(world, v);
     list.title = format!("{} · {name}", list.title);
     let mut mounts = BTreeMap::new();
     for (i, p) in v.parts.iter().enumerate() {

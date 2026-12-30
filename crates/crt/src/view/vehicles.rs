@@ -44,18 +44,6 @@ impl Language {
         }
     }
 
-    pub(crate) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
-        if let Some(name) = v.custom_name() {
-            name
-        } else if v.is_wreck() {
-            self.text("잔해", "Wreckage")
-        } else if v.prototype == "none" {
-            self.text("조립 차량", "Custom vehicle")
-        } else {
-            self.vehicle_prototype_name(world, &v.prototype)
-        }
-    }
-
     fn tank_status(self, world: &World, v: &Vehicle, index: usize) -> String {
         let part = &v.parts[index];
         let kind = if part.hp == 0 {
@@ -506,8 +494,7 @@ impl View {
                 .as_deref()
                 .map(|id| lang.faction_name(world, id));
             let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
-            let name = lang.scenario_vehicle_name(world, v);
-            lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
+            lines.push(line(&format!("{} {owner}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
             let sources = lang.power_sources(world, v.id);
@@ -792,7 +779,7 @@ impl View {
                             None => tr("전력망 없음", "No grid").into(),
                         }));
                     } else if let Some(other) = world.vehicle(choice.other) {
-                        let name = lang.scenario_vehicle_name(world, other);
+                        let name = lang.vehicle_name(world, other);
                         lines.push(line(&format!(
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),

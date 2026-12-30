@@ -116,7 +116,7 @@ fn text(why: ShoveRefusal) -> (&'static str, &'static str) {
 pub(crate) fn warning(world: &World<'_>) -> Option<Message> {
     let failed = world.failed_drag()?;
     let held = world.vehicle(world.vehicle_grab()?.vehicle)?;
-    let [ko, en] = LANGUAGES.map(|l| l.scenario_vehicle_name(world, held));
+    let [ko, en] = LANGUAGES.map(|l| l.vehicle_name(world, held));
     if let ShoveRefusal::TooHeavy { .. } = failed.why {
         return Some(Message::new(
             Tone::Danger,
@@ -144,7 +144,8 @@ fn name(world: &World<'_>, obstacle: &Obstacle<'_>) -> Option<[String; 2]> {
     match obstacle {
         Obstacle::Vehicle(id) => {
             let v = world.vehicle(*id)?;
-            the(LANGUAGES.map(|l| l.scenario_vehicle_name(world, v)))
+            let names = LANGUAGES.map(|l| l.vehicle_name(world, v));
+            the([&*names[0], &*names[1]])
         }
         Obstacle::Resident(id) => {
             let (data, npc) = (world.map().catalog(), world.npc(*id)?);

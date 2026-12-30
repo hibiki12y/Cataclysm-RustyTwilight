@@ -55,7 +55,7 @@ impl View {
         }
         let who = Combatant::Monster(death.monster.clone());
         let room = usize::from(cols).saturating_sub(2 + tail.width());
-        let name = fit_name(self.actor(game, &who), room);
+        let name = fit_name(&self.actor(game, &who), room);
         Some(self.paint(color, format!("  {name}{tail}")))
     }
 

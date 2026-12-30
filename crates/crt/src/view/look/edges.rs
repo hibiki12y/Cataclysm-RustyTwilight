@@ -131,7 +131,7 @@ impl<'w> Look<'w, '_> {
                 Key::EdgeVehicle(at).id(),
                 [
                     self.tr("차량", "Vehicle").to_owned(),
-                    lang.scenario_vehicle_name(world, vehicle).to_owned(),
+                    lang.vehicle_name(world, vehicle).into_owned(),
                     String::new(),
                     self.whereabouts(distance, crt_core::look_bearing(eyes, pos)),
                 ],

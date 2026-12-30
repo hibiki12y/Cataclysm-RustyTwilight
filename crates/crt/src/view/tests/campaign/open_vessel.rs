@@ -16,7 +16,7 @@ fn holding(vessel: &str, liquid: &str, charges: u32) -> Session<'static> {
 }
 
 /// The same with a pistol in a worn holster and with these vehicles.
-fn holding_beside(
+pub(super) fn holding_beside(
     vessel: &str,
     liquid: &str,
     charges: u32,
@@ -74,7 +74,7 @@ fn spilled(game: &Session, name: &str, dir: Option<crt_core::Direction>) -> u32 
 }
 
 /// Press these keys as a client does. Its Esc is no key of the game.
-fn press(game: &mut Session<'static>, keys: &str) {
+pub(super) fn press(game: &mut Session<'static>, keys: &str) {
     let mut table = crate::client::tests::Table::new(game);
     for key in keys.chars() {
         let input = match key {
@@ -100,7 +100,7 @@ fn shows(game: &Session, labels: &[(&str, &str)]) {
 }
 
 /// Load the save of the open question and compare what the player sees.
-fn reloaded(game: &Session) -> Session<'static> {
+pub(super) fn reloaded(game: &Session) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let bytes = crate::checkpoint::encode(data, game).unwrap();
     let next = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -112,7 +112,7 @@ fn reloaded(game: &Session) -> Session<'static> {
 }
 
 /// The recorded commands alone must lead to the same world.
-fn replays(game: &Session, fresh: Session<'static>) {
+pub(super) fn replays(game: &Session, fresh: Session<'static>) {
     let mut again = fresh;
     again.replay(game.commands()).unwrap();
     let state = |s: &Session| serde_json::to_value(s.mission.world.snapshot().unwrap()).unwrap();
