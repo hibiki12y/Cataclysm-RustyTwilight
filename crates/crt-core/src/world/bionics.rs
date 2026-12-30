@@ -30,9 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use surgery::Operations;
 pub use surgery::{SurgeryPreview, SurgeryReport};
 
-/// A new character follows BN's slot option. Existing games and imports
-/// keep the per-part limit they used when validating their implants, except
-/// an import with more implants than that, which BN loads as well.
+/// Every character follows BN's slot option. Before `SM_CBM_SLOTS` only a new
+/// character and an import with more implants than slots had no limit.
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct ModuleRules {
     surgical: bool,
@@ -45,8 +44,7 @@ impl ModuleRules {
         Self {
             surgical: data.implant_rules(),
             scenario_start: data.implant_rules(),
-            unlimited_slots: data.implant_rules()
-                && data.options().bool("CBM_SLOTS_ENABLED") != Some(true),
+            unlimited_slots: data.implant_rules() && !data.counts_bionic_slots(),
         }
     }
 
@@ -162,6 +160,11 @@ impl Catalog {
 }
 
 impl Catalog {
+    /// BN `CBM_SLOTS_ENABLED`, which is off by default.
+    pub(super) fn counts_bionic_slots(&self) -> bool {
+        self.options().bool("CBM_SLOTS_ENABLED") == Some(true)
+    }
+
     /// Whether a body part holds more implants than it has slots.
     fn bionics_crowded(&self, installed: &BTreeMap<String, u16>) -> bool {
         let mut used = BTreeMap::<&str, u32>::new();
@@ -584,6 +587,11 @@ impl<'a> World<'a> {
                 ops.unlimited_slots = crowded;
             }
         }
+        if self.in_wave(gates::SM_CBM_SLOTS) && !self.map.catalog().counts_bionic_slots() {
+            if let Some(ops) = state.surgery.as_mut() {
+                ops.unlimited_slots = true;
+            }
+        }
         if state.devices.is_some() && self.in_wave(gates::SM_BIONIC_SURVIVAL) {
             state.support = Some(self.map.catalog().support_hash()?);
         }
@@ -855,7 +863,7 @@ impl<'a> World<'a> {
             .item_definition(it.kind)
             .context("missing CBM definition")?;
         ensure!(
-            self.hp > 0 && it.position.is_none() && !it.equipped && def.kind == "BIONIC_ITEM",
+            self.hp > 0 && self.in_bag_or_hand(&it) && def.kind == "BIONIC_ITEM",
             "need a carried CBM"
         );
         let name = def.id.clone();

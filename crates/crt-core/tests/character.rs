@@ -1396,7 +1396,17 @@ fn all_scenario_outfits_match_bn_and_reload() {
             w.enable_environment(profile.calendar(), 42).unwrap();
             w.enable_thermoregulation().unwrap();
             w.enable_senses(profile.calendar()).unwrap();
-            let kit = w.equip_scenario_profile(&profile).unwrap();
+            // As in a new game, the gun rules come before the outfit.
+            w.enable_repair_outcomes(42).unwrap();
+            w.enable_tailoring_adjustments().unwrap();
+            w.enable_garment_sizing().unwrap();
+            w.prepare_gun_mods().unwrap();
+            w.prepare_advanced_gun_mods().unwrap();
+            w.prepare_burst_fire().unwrap();
+            w.prepare_gun_reliability().unwrap();
+            w.prepare_gun_maintenance().unwrap();
+            w.prepare_gun_wear().unwrap();
+            let kit = w.equip_scenario_outfit(&profile, packed()).unwrap();
             let expected = profile
                 .items
                 .iter()

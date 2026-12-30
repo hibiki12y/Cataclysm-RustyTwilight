@@ -64,6 +64,6 @@ fn rain_smoke_and_shadows_change_the_light_of_a_game() {
     };
     let (bright, dark, beside) = shadowed(Wave::CURRENT);
     assert!(dark < 10 && dark < beside && beside < bright);
-    let (bright, dark, _) = shadowed(Wave::of_release("0.211.0").unwrap());
+    let (bright, dark, _) = shadowed(Wave::of_release("0.212.0").unwrap());
     assert_eq!(dark, bright);
 }

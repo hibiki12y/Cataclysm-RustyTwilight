@@ -8,7 +8,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreRepeats, SceneReconstructor } from '../crt/web/protocol.js';
-import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { received, waitFor, withBrowsers, withServer } from './web-browser.mjs';
 import { checkBnHelp, checkBnInput, checkBnTarget } from './web-bn-input.mjs';
 import { checkShelterExamine } from './web-bn-shelter.mjs';
 import { checkBnWait, checkImportedWait } from './web-bn-wait.mjs';
@@ -29,7 +29,7 @@ async function visit(context, url) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
     if (typeof payload !== 'string') return;
-    const message = JSON.parse(payload);
+    const message = received(page, payload);
     if (!message.snapshot) return;
     restoreRepeats(message.snapshot, messages.at(-1)?.snapshot);
     messages.push(message);

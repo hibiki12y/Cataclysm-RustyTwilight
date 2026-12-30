@@ -931,13 +931,15 @@ fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
 /// inventory cannot turn the old command into take-off or unwield.
 #[test]
 fn scenario_inventory_shortcuts_only_equip_the_selected_copy() {
-    for (name, key, wrong) in [("bholster", 'W', 'w'), ("baton", 'w', 'W')] {
+    for (name, key) in [("bholster", 'W'), ("baton", 'w')] {
         let mut run = shelter();
         let id = give(&mut run, name);
         let mut desk = Table::new(&run);
         select(&mut desk, &mut run, "inventory", id);
         let equip = shortcut(&run, key).unwrap();
-        assert!(shortcut(&run, wrong).is_none());
+        // The hands also take a garment, but nobody wears a baton.
+        assert!(shortcut(&run, 'w').is_some());
+        assert_eq!(shortcut(&run, 'W').is_some(), key == 'W');
         desk.done(equip.clone(), &mut run);
         assert_eq!(run.mode, Mode::Move);
         assert!(run.mission.world.instance(id).unwrap().equipped);
@@ -1032,11 +1034,11 @@ fn item_actions_keep_the_order_and_the_ratings_of_bright_nights() {
     assert_eq!(
         told,
         [
-            "a? R- E? W- t+ c? T- d+ u- r- D- f+ =+ ++",
-            "a? R- E- W+ t+ c? T? d+ u- r- D- f+ =+ ++",
-            "a? R+ E- W- t+ c? T- d+ u- r- D+ f+ =+ ++",
+            "a? R- E? W- w+ t+ c? T- d+ u- r- D- f+ =+ ++",
+            "a? R- E- W+ w+ t+ c? T? d+ u- r- D- f+ =+ ++",
+            "a? R+ E- W- w+ t+ c? T- d+ u- r- D+ f+ =+ ++",
             "a- R- E- W- w+ t+ c? T- d+ u- r? D- f+ =+ ++",
-            "a- R- E- W- t+ c? T- d+ u- r- D- f+ =+ ++",
+            "a- R- E- W- w+ t+ c? T- d+ u- r- D- f+ =+ ++",
         ]
     );
 }

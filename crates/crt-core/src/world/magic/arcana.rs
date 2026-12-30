@@ -111,13 +111,17 @@ impl World<'_> {
         .unwrap_or(0)
     }
 
+    /// An empty vessel for a conjured liquid. BN `consume_liquid( granted, 1 )`
+    /// also offers those within one step. Carried ones come first.
     fn vessel(&self, kind: Item, n: u16) -> Option<u64> {
+        let around = self.in_wave(crate::gates::ITEMS_FILL_BUCKETS);
         self.instances()
-            .find(|it| {
-                it.position.is_none()
+            .filter(|it| {
+                (it.position.is_none() || around && self.usable_here(it.id, it.position))
                     && self.contents(it.id).is_none()
                     && self.remaining_charges(it.id, kind) >= n
             })
+            .min_by_key(|it| it.position.is_some())
             .map(|it| it.id)
     }
     fn product(&self, spell: &Spell) -> Option<Item> {

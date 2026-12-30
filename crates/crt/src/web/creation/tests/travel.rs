@@ -474,6 +474,53 @@ fn shelter_boundary_is_one_step_in_both_directions() {
     assert_eq!(reload(&returned).mission.world.scenario_origin(), home);
 }
 
+/// At the border of an area a step to the side of held furniture moves the
+/// piece, so it must not leave the area. Over the border the piece has no
+/// room. A step away from the piece does leave, and opens the hand, since
+/// furniture stays in its area. Hold a dresser at the east edge and try both.
+#[test]
+fn furniture_in_hand_stays_behind_at_the_border() {
+    let mut game = shelter(42);
+    let (edge, landing) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, edge);
+    let north = edge.neighbor(Direction::North).unwrap();
+    let west = edge.neighbor(Direction::West).unwrap();
+    let world = &mut game.mission.world;
+    for at in [north, west] {
+        world.place_test_terrain("bn/start", at, "t_floor").unwrap();
+    }
+    world.place_test_furniture(north, "f_dresser").unwrap();
+    for key in ['G', '.', '6'] {
+        game.key(key).unwrap();
+    }
+    let last = |game: &Session<'_>| {
+        let (_, line) = game.visible_messages().next().unwrap();
+        line.message.text(Language::En).to_owned()
+    };
+    assert_eq!(last(&game), "The dresser collides with something.");
+    assert_eq!(game.mission.world.player(), edge);
+
+    game.key('7').unwrap();
+    let held = |game: &Session<'_>| game.mission.world.furniture_grab().map(|(at, _)| at);
+    assert_eq!(held(&game), None, "the corner is out of reach");
+    game.mission
+        .world
+        .place_test_furniture(west, "f_dresser")
+        .unwrap();
+    for key in ['G', '.'] {
+        game.key(key).unwrap();
+    }
+    assert_eq!(held(&game), Some(west));
+    let mut game = reload(&game);
+    game.key('6').unwrap();
+    assert_eq!(position(&game), landing);
+    let mut log = game.visible_messages();
+    let line = "You let go of the grabbed object.";
+    assert!(log.any(|(_, entry)| entry.message.text(Language::En) == line));
+    drop(log);
+    assert!(reload(&game).mission.world.furniture_grab().is_none());
+}
+
 /// Walk across the shelter border with the ocular implant closed. Neither
 /// entering a fresh area nor restoring it may reveal the neighboring floor.
 #[test]

@@ -82,7 +82,7 @@ impl Session<'_> {
                     .is_some_and(|npc| can_talk(self, npc)),
             "no follower within reach"
         );
-        self.start_talk(id)
+        self.talk_with(id)
     }
 }
 
@@ -104,8 +104,7 @@ fn factions(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             )
         }
         2 => {
-            // Only snippets actually learned by the avatar belong here.
-            // A list of templates would reveal unread story text.
+            lore(&mut list, game, lang);
             lang.text(
                 "세계에 대해 아직 알고 있는 것이 없습니다.",
                 "You haven't learned anything about the world.",
@@ -123,12 +122,31 @@ fn factions(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     list
 }
 
+/// The texts that the survivor has read, in the order of their ids. BN shows
+/// the id as the name of a text, which tells nothing. Its first words do.
+fn lore(list: &mut ListPanel, game: &Session, lang: Language) {
+    let data = game.mission.world.map().catalog();
+    let texts = &game.scenario_controls.lore;
+    for (id, text) in (1..).zip(texts.iter().filter_map(|id| data.snippet(id))) {
+        let text = lang.written(text);
+        let title: String = text
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut row = PanelRow::new(id, [title]);
+        row.detail = text;
+        list.rows.push(row);
+    }
+}
+
 fn can_talk(game: &Session, npc: &Npc) -> bool {
     let world = &game.mission.world;
     world.obeys_player(npc.id)
         && world.left_body() != Some(npc.id)
-        && npc.zone == world.active_zone()
-        && CommunityMenu::default().can_converse(&game.mission, npc)
+        && (world.can_chat_at_distance(npc.id)
+            || npc.zone == world.active_zone()
+                && CommunityMenu::default().can_converse(&game.mission, npc))
 }
 
 fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Language) {

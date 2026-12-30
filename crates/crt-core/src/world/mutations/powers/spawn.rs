@@ -1,5 +1,5 @@
 //! Spawn and ranged mutation powers (`gates::SM_MUTATION_SPAWN_POWERS`):
-//! - `BARBS`: fires a quill at a target within range 4 for 6 pierce damage.
+//! - `BARBS`: fires quills at a square within range 4.
 //! - `SLIMESPAWNER`: splits off a friendly `mon_player_blob` with a birth
 //!   record (`SLIMESPRING`) on activation, on heavy hits (`>= 10` damage),
 //!   and on overeating.
@@ -16,7 +16,7 @@ use super::super::super::{
     World,
 };
 use crate::{random::Random, DamageType, DamageUnit, FieldKind, Point};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 
 /// BN `mut_quills` (`data/json/items/gun/bio.json`).
 const BARB_RANGE: u16 = 4;
@@ -78,17 +78,32 @@ impl World<'_> {
         })
     }
 
+    /// The quills fly by the rules of every other shot.
+    fn barbs_are_a_gun(&self) -> bool {
+        self.in_wave(gates::COMBAT_BARB_SHOTS) && self.ranged_enabled() && self.combat_enabled()
+    }
+
+    fn quills(&self) -> Result<crate::Item> {
+        let kind = self.map.catalog().item_kind("mut_quills");
+        kind.context("no quills to fire")
+    }
+
     /// Where `BARBS` can hit: a square in range that the survivor sees.
     pub fn barbs_reach(&self, target: Point) -> bool {
+        if self.barbs_are_a_gun() {
+            return self
+                .quills()
+                .is_ok_and(|item| self.body_gun_reaches(item, target));
+        }
         target != self.player
             && self.map.at(target).is_some()
             && distance(self.player, target) <= BARB_RANGE
             && self.sees(self.player, target)
     }
 
-    /// BN `BARBS` (`mut_quills`): shotgun skill, range 4, bullet 6, dispersion
-    /// 600, loudness 5. Spends 60 kcal, rolls dispersion against target size,
-    /// mitigates bullet damage with monster armor, and advances 100 moves.
+    /// BN `BARBS` (`mut_quills`): a gun of the body with the skill in shotguns,
+    /// for 60 kcal. Older games, and those without the ranged rules, roll the
+    /// dispersion against the size of a monster and take 100 moves.
     /// Refuses out-of-range targets without spending kcal.
     pub fn fire_barbs(&mut self, target: Point) -> Result<bool> {
         ensure!(
@@ -97,6 +112,20 @@ impl World<'_> {
         );
         ensure!(self.barbs_reach(target), "BARBS cannot aim there");
         ensure!(self.body_power_ready("BARBS"), "too hungry for BARBS");
+        if self.barbs_are_a_gun() {
+            let (hits, moves) = self.fire_body_gun(self.quills()?, target)?;
+            self.tell_news(WorldNews::Barbs);
+            if let Some(n) = &mut self.needs {
+                n.charge_needs(BARB_KCAL, 0, 0);
+                if n.death.is_some() {
+                    self.die_from_needs();
+                }
+            }
+            if self.hp > 0 {
+                self.advance_activity(moves)?;
+            }
+            return Ok(hits > 0);
+        }
         if let Some(n) = &mut self.needs {
             n.charge_needs(BARB_KCAL, 0, 0);
             if n.death.is_some() {

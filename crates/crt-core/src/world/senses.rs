@@ -51,13 +51,16 @@ use super::{
     Monster, Outcome, World, MOVES_PER_TURN,
 };
 use crate::{Calendar, Direction, Distance, Map, Point};
-pub use hearing::HearingProtection;
+pub use hearing::{HearingProtection, SoundLevel};
 pub(super) use kinds::{Kind, Kinds};
 pub(super) use notes::Imported;
 pub use notes::OvermapNote;
 pub(super) use save::SenseSave;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
+/// AMBIENT_VOLUME_ABOVEGROUND and AMBIENT_VOLUME_UNDERGROUND in dB.
+const AMBIENT_ABOVE: i32 = 35;
+const AMBIENT_BELOW: i32 = 25;
 const ACOUSTIC_WINDOW: u64 = SECOND * 3;
 const MAX_NOISES: usize = 8;
 const SCENT: u8 = 160;
@@ -1045,10 +1048,8 @@ impl World<'_> {
             .map_or(0, |(v, _)| {
                 if p != self.player {
                     v
-                } else if self.keen_senses() {
-                    self.heard_volume(v)
                 } else {
-                    (f32::from(v) * self.mutation_modifiers().hearing_modifier) as u8
+                    self.own_ears(v)
                 }
             });
         // A footfall already went through the survivor's ears.
@@ -1105,6 +1106,47 @@ impl World<'_> {
         self.senses
             .as_ref()
             .is_some_and(|s| !s.here.sounds.is_empty())
+    }
+
+    /// The volume of the last action as BN shows it: the loudest noise since
+    /// `since` at the ears of the survivor, or what always surrounds them.
+    pub fn sound_level(&self, since: u64) -> hearing::SoundLevel {
+        let weather = self.environment.as_ref().and_then(|e| e.current.as_ref());
+        let muffled = weather.map_or(0, |w| i32::from(w.sound_attenuation));
+        let above = AMBIENT_ABOVE
+            + if self.map.outdoors(self.player) {
+                muffled + weather.map_or(0, |w| hearing::wind_noise(w.wind_kmh))
+            } else {
+                2 * muffled
+            };
+        let around = if self.map.elevation() < 0 {
+            AMBIENT_BELOW
+        } else {
+            above
+        };
+        let now = self.elapsed_moves;
+        // Weather was taken off a noise at its source. BN compares the whole
+        // noise with the weather instead.
+        let heard = self
+            .heard_between(self.player, since, now)
+            .iter()
+            .map(|h| self.own_ears(h.volume))
+            .chain((since < now).then(|| self.loudest_footfall()))
+            .filter(|&volume| volume > 0)
+            .map(|volume| i32::from(volume) + muffled)
+            .max();
+        hearing::SoundLevel {
+            decibels: heard.map_or(around, |volume| volume.max(around)),
+            ambient: above,
+        }
+    }
+
+    fn own_ears(&self, volume: u8) -> u8 {
+        if self.keen_senses() {
+            self.heard_volume(volume)
+        } else {
+            (f32::from(volume) * self.mutation_modifiers().hearing_modifier) as u8
+        }
     }
 
     pub(super) fn heard_between(&self, p: Point, from: u64, to: u64) -> Vec<Heard> {
@@ -1453,6 +1495,28 @@ impl World<'_> {
             .and_then(|id| self.firing_gun(id))
             .map_or(130, |gun| gun.volume(ammo));
         (volume, fired.max(1))
+    }
+
+    /// `avatar::clear_memorized_overlay`: what stood here went away in the
+    /// hands of the survivor, who knows that.
+    pub(in crate::world) fn forget_tile(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        if let Some(s) = &mut self.senses {
+            s.here.memory.remove(&i);
+            if let Some(recorded) = s.recorded.get_mut(i as usize) {
+                *recorded = false;
+            }
+        }
+    }
+
+    /// Take a changed tile into account before the survivor looks around from
+    /// another square.
+    pub(in crate::world) fn rebuild_senses(&mut self) {
+        self.invalidate_visibility();
+        if let Some(s) = &mut self.senses {
+            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
+        }
     }
 
     pub(super) fn refresh_senses(&mut self) {

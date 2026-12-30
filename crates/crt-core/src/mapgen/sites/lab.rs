@@ -1,6 +1,7 @@
 //! Laboratories projected from data/json/lua/mapgen/lab.lua. Legacy starts
 //! keep the one-sided room next to the finale. New campaigns have a separate
 //! central floor and finale below the entry, with a locked exit at ground level.
+mod effects;
 mod floors;
 mod scenario;
 use super::{nested, paint, SiteStairs};

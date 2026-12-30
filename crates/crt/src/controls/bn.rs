@@ -3,9 +3,10 @@
 //! existing controls still record each actual change in the replay history.
 pub(super) mod ammo;
 mod attack;
-mod chat;
+pub(super) mod chat;
 mod doors;
 mod fire;
+mod lore;
 mod preferences;
 mod social;
 #[cfg(test)]
@@ -15,7 +16,7 @@ pub(super) use ammo::{AMMO, RELOAD, UNLOAD};
 pub(super) use attack::ATTACK;
 pub(super) use chat::{CHAT, SPEECH_LENGTH};
 pub(super) use fire::FIRE;
-pub(crate) use preferences::ScenarioControls;
+pub(crate) use preferences::{MapView, ScenarioControls};
 pub(super) use social::{FACTIONS, PERKS};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -71,9 +72,12 @@ impl Session<'_> {
 
     /// Imports and older campaigns use the original map controls. Only E
     /// and a need named item selectors to keep Enter from dropping an item.
+    /// A world from Bright Nights also has its pickup window.
     pub(super) fn supports_bn_action(&self, id: &str) -> bool {
         self.mission.scenario_world()
             || self.mission.campaign.is_some() && matches!(id, "eat" | "apply")
+            || self.mission.pickup_window()
+                && matches!(id, "pickup" | "pickup_manual" | "pickup_all")
     }
 
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
@@ -198,6 +202,12 @@ impl Session<'_> {
             world.combat_enabled() && world.boarded_vehicle().is_none(),
             "cannot attack"
         );
+        // A newer game looks at every square in reach below.
+        let straight = if world.reaches_squares() {
+            1
+        } else {
+            world.reach().max(1)
+        };
         let mut reach_target = None;
         let mut edge_creatures = None;
         for dir in Direction::ALL {
@@ -224,7 +234,7 @@ impl Session<'_> {
                 continue;
             }
             let mut at = world.player();
-            for range in 1..=world.reach().max(1) {
+            for range in 1..=straight {
                 let Some(next) = at.neighbor(dir) else { break };
                 at = next;
                 let Some(cell) = world.map().at(at) else {
@@ -256,6 +266,16 @@ impl Session<'_> {
         if let Some(dir) = reach_target {
             self.key('/')?;
             return self.key(step_key(dir));
+        }
+        if self.mission.world.reaches_squares() {
+            self.begin_reach()?;
+            if self
+                .aim
+                .is_some_and(|cursor| cursor.at_enemy(&self.mission.world))
+            {
+                return self.key('.');
+            }
+            self.cancel();
         }
         if self.safe_mode_stops_step() {
             return Ok(());

@@ -5,6 +5,7 @@ mod examine;
 mod ledge;
 mod liquid;
 mod nanofab;
+mod portal;
 mod question;
 mod smash;
 mod stations;
@@ -41,19 +42,16 @@ use crate::{
     },
 };
 
+fn at_rest(game: &Session) -> bool {
+    let mut riding = game.mission.world.boarded_vehicle().into_iter();
+    !game.mission.phase.finished() && !riding.any(|v| v.speed != 0)
+}
+
 const ADJACENT: PanelDef = PanelDef {
     id: "examine",
     key: None,
     label: ("조사", "Examine"),
-    available: |game| {
-        game.mission.scenario_world()
-            && !game.mission.phase.finished()
-            && !game
-                .mission
-                .world
-                .boarded_vehicle()
-                .is_some_and(|v| v.speed != 0)
-    },
+    available: |game| game.mission.scenario_world() && at_rest(game),
     open: |game| Step::Square {
         from: game.mission.world.player(),
     },
@@ -104,6 +102,7 @@ pub(crate) const DROP: PanelDef = PanelDef {
 pub(crate) const PICKUP: PanelDef = PanelDef {
     id: "pickup",
     label: ("지정한 칸에서 줍기", "Pick up from a square"),
+    available: |game| game.mission.pickup_window() && at_rest(game),
     ..ADJACENT
 };
 
@@ -208,7 +207,8 @@ impl PanelMenu {
                         || question::valid_again(game, self, at)
                         || stations::valid_managing(game, self, at)
                         || stations::valid_loading(game, self, at)
-                        || nanofab::valid_recipes(game, self, at))
+                        || nanofab::valid_recipes(game, self, at)
+                        || portal::valid_bombs(game, self, at))
                     || self.id == JUMP.id
                         && leap(game, at)
                             .is_some_and(|offer| offer.plan.is_ok_and(|p| p.note.is_some())))

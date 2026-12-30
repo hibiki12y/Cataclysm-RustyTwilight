@@ -6,6 +6,7 @@ mod device_list;
 mod doors;
 mod examine;
 mod fittings;
+pub(super) mod furniture;
 mod generators;
 pub(super) mod grab;
 pub(super) mod handling;

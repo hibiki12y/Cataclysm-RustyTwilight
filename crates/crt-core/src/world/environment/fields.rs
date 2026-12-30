@@ -725,8 +725,9 @@ impl World<'_> {
     }
 
     /// `map::move_furn` of a pushed piece: a fire of intensity one goes with
-    /// it and keeps its age. A stronger one stays.
-    pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point) {
+    /// it and keeps its age. A stronger one stays, unless the piece is pulled
+    /// (`game::walk_move`).
+    pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point, pulled: bool) {
         if !self.in_wave(crate::gates::ITEMS_FIRESTARTING) {
             return;
         }
@@ -734,7 +735,11 @@ impl World<'_> {
         let Some(e) = &mut self.environment else {
             return;
         };
-        let Some(fire) = e.here.cloud(old, Fire).filter(|c| c.intensity == 1) else {
+        let Some(fire) = e
+            .here
+            .cloud(old, Fire)
+            .filter(|c| pulled || c.intensity == 1)
+        else {
             return;
         };
         e.here.erase(old, Fire);

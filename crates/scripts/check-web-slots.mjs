@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { received, waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 // A successful character launch promises a recoverable game, even before
 // the first WebSocket connects. A failed write must leave the editor usable.
@@ -64,7 +64,7 @@ async function visit(browser, dir, resume, exercise) {
     let frames = 0;
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (typeof payload === 'string') {
-        const snapshot = JSON.parse(payload).snapshot;
+        const snapshot = received(page, payload).snapshot;
         if (snapshot) {
           action = snapshot.action;
           active = snapshot.status?.slots?.active;
@@ -107,7 +107,7 @@ async function visit(browser, dir, resume, exercise) {
           const reconnect = await context.newPage();
           let welcomed = false;
           reconnect.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-            if (typeof payload === 'string' && JSON.parse(payload).type === 'welcome') welcomed = true;
+            if (typeof payload === 'string' && received(reconnect, payload).type === 'welcome') welcomed = true;
           }));
           await reconnect.goto(origin, { waitUntil: 'domcontentloaded' });
           await waitFor(() => welcomed, 'player reconnect after disconnect flush');

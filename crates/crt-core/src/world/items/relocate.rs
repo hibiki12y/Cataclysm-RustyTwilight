@@ -136,16 +136,23 @@ impl World<'_> {
     /// Move one ground item preserving its exact id, count and contents
     /// without merging or dropping (used by `bio_magnet`).
     pub(in crate::world) fn shift_ground_item(&mut self, id: u64, to: Point) {
-        self.items.isolate(id);
-        let from = self.items.move_batch_to(id, Some(to));
-        debug_assert!(matches!(from, Some(Some(_))), "item on the ground");
+        self.put_unit(id, Some(to));
+        self.invalidate_visibility();
+    }
+
+    /// Exchange everything that lies on two squares of the ground.
+    pub(in crate::world) fn swap_ground_items(&mut self, a: Point, b: Point) {
+        let [first, second] = [a, b].map(|p| self.ground_batches_at(p).collect::<Vec<_>>());
+        for (ids, to) in [(first, b), (second, a)] {
+            for id in ids {
+                self.items.move_batch_to(id, Some(to));
+            }
+        }
         self.invalidate_visibility();
     }
 
     fn move_on_ground(&mut self, id: u64, to: Point) -> Option<u64> {
-        self.items.isolate(id);
-        let from = self.items.move_batch_to(id, Some(to));
-        debug_assert!(matches!(from, Some(Some(_))), "item on the ground");
+        self.put_unit(id, Some(to));
         self.invalidate_visibility();
         self.settle_at(id, to)
     }

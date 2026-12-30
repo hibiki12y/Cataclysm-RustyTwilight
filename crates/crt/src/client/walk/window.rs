@@ -206,6 +206,9 @@ impl Walk {
                 return None;
             }
         } else {
+            if world.shifts_furniture(direction) {
+                return None;
+            }
             trial.cross_boundary(direction).ok()?;
         }
         let landed = &trial.world;

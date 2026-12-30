@@ -113,7 +113,7 @@ impl<'a> World<'a> {
         if worn && next.dress_again().is_none() {
             return Some(Err(UseDenial::Equipped));
         }
-        if wielded && next.weapon_stats(to).is_none() {
+        if wielded && next.grip_stats(to).is_none() {
             return Some(Err(UseDenial::Equipped));
         }
         if next.check_item(id).is_err() {

@@ -105,7 +105,16 @@ impl<'a> World<'a> {
         }
         let outcome = match it.position {
             Some(_) => self.pickup_preview(it.id),
-            None => self.gear_change(it.id),
+            None => self.wield_change(it.id),
+        };
+        let outcome = match (it.position, outcome) {
+            // With no room in the bag it goes straight into empty hands.
+            (Some(_), Outcome::PickedUp(_) | Outcome::Wielded(_)) | (None, _) => outcome,
+            _ if self.any_grip(it.kind).is_none() => outcome,
+            (Some(_), _) => match self.pickup_equip_preview(it.id, crate::PickupGear::Wield) {
+                direct @ Outcome::Wielded(_) => direct,
+                _ => outcome,
+            },
         };
         match outcome {
             Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Stowed(_) => None,

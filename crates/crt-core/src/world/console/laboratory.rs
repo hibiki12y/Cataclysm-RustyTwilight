@@ -364,10 +364,16 @@ impl<'a> World<'a> {
                 if !is_counter {
                     continue;
                 }
+                // BN takes no open vessel here.
+                let seals = |id| {
+                    self.instance(id)
+                        .and_then(|it| self.item_definition(it.kind)?.container)
+                        .is_some_and(|slot| slot.seals)
+                };
                 let vessel = self
                     .ground_ids(counter)
                     .into_iter()
-                    .find(|&id| self.remaining_charges(id, sewage) > 0);
+                    .find(|&id| seals(id) && self.remaining_charges(id, sewage) > 0);
                 match vessel {
                     Some(id) if self.contents(id).is_some() => self.top_up_vessel(id, 1),
                     Some(id) => {
@@ -652,7 +658,14 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn turn_around(&mut self, center: Point, from: &str, to: &str, radius: u32) -> Result<()> {
+    /// BN `map::translate_radius` within the overmap square of `center`.
+    pub(in crate::world) fn turn_around(
+        &mut self,
+        center: Point,
+        from: &str,
+        to: &str,
+        radius: u32,
+    ) -> Result<()> {
         let squares: Vec<_> = self
             .ground_squares(from, center, radius as u16)
             .into_iter()
@@ -866,5 +879,30 @@ mod tests {
             assert_eq!(lines[0].0, format!("피난민 센터를 찾았습니다!  위치: {ko}"));
             assert_eq!(lines[0].1, format!("REFUGEE CENTER FOUND!  LOCATION: {en}"));
         }
+    }
+
+    /// What: the sewage console fills a jar on the counter and no bucket.
+    /// Why: BN `computer_session::action_get_sewage` asks for a vessel with a
+    /// lid, unlike almost every other place that hands out a liquid.
+    /// How: put a bucket and then a jar on a counter beside the pump.
+    #[test]
+    fn a_sewage_sample_goes_into_a_jar_and_not_into_a_bucket() {
+        let data = data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", ".PC", "..."],
+            "fill_ter": "t_floor",
+            "terrain": {"P": "t_sewage_pump"},
+            "furniture": {"C": "f_counter"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        let counter = Point { x: 2, y: 1 };
+        let bucket = w.place_single_by_id(counter, "bucket").unwrap();
+        let jar = w.place_single_by_id(counter, "jar_glass").unwrap();
+        w.take_sewage_samples().unwrap();
+        assert!(w.contents(bucket).is_none());
+        assert_eq!(w.contents(jar).unwrap().charges, 1);
     }
 }

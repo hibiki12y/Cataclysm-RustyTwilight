@@ -11,6 +11,69 @@ function menu(keys) {
   return { ...map, mode: 'panel', map: false, scrollable: true, list: { id: 'wait', rows } };
 }
 
+// An imported world keeps its numbered waits. Only the sleep key opens
+// the bedtime list, even when the keyboard reports the physical key.
+test('an imported BN world separates sleep from the numbered wait', () => {
+  const imported = { ...map, overmap_mini: { kind: 'bn' } };
+  const sleep = cmd({ cmd: 'panel', id: 'sleep' });
+  assert.deepEqual(input(imported, '$'), sleep);
+  assert.deepEqual(input(imported, 'Process', { code: 'Digit4', shiftKey: true, isComposing: true }), sleep);
+  assert.equal(input(imported, '$', { repeat: true }), null);
+  assert.equal(input({ ...imported, hud: { finished: true } }, '$'), null);
+  for (const guard of [{ editing: true }, { status: { slots: { selected: 0 } } }, { mode: 'rest' }]) {
+    assert.notDeepEqual(input({ ...imported, ...guard }, '$'), sleep);
+  }
+  assert.deepEqual(input(imported, '|'), press({ char: '~' }));
+  assert.deepEqual(input(imported, '^'), press({ char: '$' }));
+  assert.deepEqual(input({ ...imported, map: false, mode: 'rest' }, 'Z'), press({ char: 'Z' }));
+  assert.deepEqual(translateDomKey({ key: '$' }, imported, { keymap: 'crt' }), press({ char: '$' }));
+  for (const kind of ['campaign', 'valley']) {
+    assert.deepEqual(input({ ...map, overmap_mini: { kind } }, '$'), press({ char: '~' }));
+  }
+});
+
+// What: g and the comma open the pickup window of BN in an imported world.
+// Why: both opened the short list of the things nearby, which takes one
+// thing at a time. How: press them on the map, with a stop in between, at
+// the question for a square and in a valley, which keeps its list.
+test('an imported BN world picks up in the window of a new game', () => {
+  const imported = { ...map, overmap_mini: { kind: 'bn' } };
+  assert.deepEqual(input(imported, 'g'), cmd({ cmd: 'action', id: 'pickup' }));
+  assert.deepEqual(input(imported, ','), cmd({ cmd: 'action', id: 'pickup_all' }));
+  for (const key of ['g', ',']) {
+    assert.equal(input(imported, key, { repeat: true }), null);
+    assert.equal(input({ ...imported, hud: { finished: true } }, key), null);
+    assert.deepEqual(input({ ...map, overmap_mini: { kind: 'valley' } }, key), press({ char: ',' }));
+  }
+  const square = { ...imported, mode: 'panel', list: { id: 'pickup', rows: [] } };
+  const asked = { ...square, overmap_mini: map.overmap_mini };
+  for (const key of ['ArrowLeft', '7', 'l', '.', 'Escape']) {
+    assert.deepEqual(input(square, key), input(asked, key), key);
+  }
+  const open = { ...imported, mode: 'nearby', map: false, inventory: { pickup: {}, rows: [] } };
+  assert.deepEqual(input(open, 'a'), cmd({ cmd: 'action', id: 'pickup/key/a' }));
+  assert.deepEqual(input(open, 'Enter'), cmd({ cmd: 'action', id: 'pickup/key/.' }));
+});
+
+// A number can set an alarm only on its own page. Neither 2 nor Z should
+// start a five-minute wait while answering the sleep question.
+test('an imported sleep question accepts only the displayed bedtime choices', () => {
+  for (const keys of ['YSN', 'N3456789']) {
+    const state = menu(keys);
+    state.overmap_mini = { kind: 'bn' };
+    state.list.id = 'sleep';
+    for (const row of state.list.rows) {
+      for (const key of [row.cells[0], row.cells[0].toLowerCase()]) {
+        assert.deepEqual(input(state, key), cmd({ cmd: 'choose', panel: 'sleep', row: row.id, action: '.' }));
+        assert.equal(input(state, key, { repeat: true }), null);
+      }
+    }
+    for (const key of 'zZ012') assert.equal(input(state, key), null);
+    assert.deepEqual(input(state, 'Escape'), press('esc'));
+    assert.deepEqual(input({ ...state, editing: true }, 'n'), press({ char: 'n' }));
+  }
+});
+
 // Only the live question can bind a wait key. The next page reuses w for
 // stamina and the alarm page reuses the digits with different durations.
 test('scenario wait shortcuts use the displayed case-sensitive BN rows, never raw history keys', () => {

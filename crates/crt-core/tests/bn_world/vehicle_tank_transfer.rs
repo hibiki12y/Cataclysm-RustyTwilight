@@ -518,3 +518,38 @@ fn native_tank_transfers_require_water_rules_for_either_contaminated_end() {
         }
     }
 }
+
+/// What: the hose fills a bucket on the ground, and the bucket in the bag is
+/// not offered.
+/// Why: BN `veh_interact::do_siphon` passes the vessels within one step, and
+/// an open one takes liquid only in the hand or off the body.
+/// How: carry one bucket, set another one down and list the vessels. Siphon
+/// two portions and load the save.
+#[test]
+fn a_tank_is_siphoned_into_a_bucket_on_the_ground() {
+    let save = source(
+        json!({"typeid":"milk","charges":100,"rot":0,"last_rot_check":START,"active":true}),
+        json!([{"typeid":"hose"},{"typeid":"bucket"}]),
+    );
+    let fresh = || {
+        let mut w = game(&save, true);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w
+    };
+    let mut w = fresh();
+    let stowed = carried(&w, "bucket");
+    let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
+    let options = w.vehicle_tank_options(1);
+    assert!(options.iter().all(|o| o.item != stowed));
+    let draw = select(&w, bucket, true);
+    assert_eq!(w.vehicle_tank_action(1, draw, 2).unwrap().transferred, 2);
+    let stack = w.contents(bucket).unwrap();
+    assert_eq!((w.item_id(stack.kind), stack.charges), ("milk", 2));
+    let mut next = fresh();
+    let bytes = snapshot(&w);
+    next.restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot(&next), bytes);
+    assert_eq!(next.contents(bucket), Some(stack));
+}

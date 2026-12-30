@@ -109,6 +109,7 @@ fn parse_notes(value: &Value) -> Result<CommunionNotes> {
 /// adjacent tree. Roots for a mutation-dependent startup period, then reveals
 /// connected wooded/field tiles once per minute.
 pub(in crate::world) const TREE_COMMUNION: Job = Job {
+    vehicle: |_| None,
     id: "tree_communion",
     wave: gates::MISC_ACTIVITIES,
     name: ("나무와 교감", "Tree communion"),

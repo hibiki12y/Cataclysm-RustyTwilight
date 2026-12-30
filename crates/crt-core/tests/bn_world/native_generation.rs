@@ -1,6 +1,7 @@
 //! Ground that BN never saved is drawn from the overmap and the seed of the game.
 use super::*;
 use crt_core::{overmap::Vertical, Action, Direction, MapLibrary, Outcome, WorldNews};
+use std::collections::BTreeSet;
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
@@ -302,6 +303,7 @@ fn an_older_import_keeps_its_open_ground_inside_a_sewer() {
         atlas.remove("sewers").unwrap(),
         json!({"sewer_ns": [true,false,true,false]})
     );
+    assert_eq!(atlas.remove("scenario_tiles"), Some(json!(true)));
     let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
     assert_eq!(serde_json::to_value(&old).unwrap(), raw);
     let mut w = drawn(&old, 42);
@@ -457,6 +459,7 @@ fn older_subway_imports_keep_their_ground_and_sewer_layout() {
     let mut raw = serde_json::to_value(import(&files)).unwrap();
     let atlas = raw["atlas"].as_object_mut().unwrap();
     assert_eq!(atlas.remove("subways"), Some(json!(true)));
+    assert_eq!(atlas.remove("scenario_tiles"), Some(json!(true)));
     for (with_sewer, expected) in [(true, "t_sewage"), (false, "t_dirt")] {
         if !with_sewer {
             raw["atlas"]
@@ -517,6 +520,115 @@ fn subway_generation_rejects_inconsistent_atlas_records() {
             "{id}"
         );
     }
+}
+
+/// A saved patch of dirt ends one step west of the south-facing house.
+/// The distant track also occurs in imports from before backyard generation.
+fn beside_coop() -> Files {
+    let files = outpost(
+        json!([
+            ["subway_ew", 1],
+            ["field", 32398],
+            ["house_coop01_1_south", 1]
+        ]),
+        |map| {
+            map[0]["coordinates"] = json!([-3, -1, 0]);
+            map[0]["terrain"] = json!([["t_dirt", 144]]);
+        },
+    );
+    fs::rename(files.0.join(MAP), files.0.join("maps/-1.-1.0/-2.-1.0.map")).unwrap();
+    files.write(
+        "test.sav",
+        json!({"turn":1324800,"player":{"id":1,"name":"Walker",
+        "abs_pos":[-25,-12,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
+        "active_monsters":[]}),
+    );
+    files
+}
+
+/// BN skips out-of-bounds kayak placements, not the entire house. Walk up
+/// to the rotated wall, then check the basement stairs and coop after reload.
+#[test]
+fn an_unsaved_coop_house_stops_the_third_step() {
+    let save = import(&beside_coop());
+    let mut w = drawn(&save, 42);
+    let start = w.player();
+    for _ in 0..2 {
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    }
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Blocked);
+    assert_eq!(save.world_position(w.player()), Some([-23, -12, 0]));
+    assert_eq!(w.elapsed_moves(), 200);
+    assert!(w.take_news().is_empty());
+    let back = resumed(&save, 42, &w);
+    let tile = |x, y| {
+        back.map()
+            .at(Point {
+                x: start.x + 1 + x,
+                y: start.y - 12 + y,
+            })
+            .unwrap()
+            .terrain
+            .id
+            .as_str()
+    };
+    assert_eq!(tile(2, 12), "t_wall_r");
+    assert_eq!(tile(20, 13), "t_wood_stairs_down");
+    assert_eq!(tile(9, 5), "t_chickenwire_fence");
+    assert_eq!(picture(&back), picture(&w));
+}
+
+/// The saved southeast quadrant must win over the north-facing house. The showroom
+/// beside it needs another repair of the new map rules and is drawn as well.
+#[test]
+fn an_unsaved_backyard_keeps_saved_tiles_beside_a_showroom() {
+    let files = outpost(
+        json!([
+            ["field", 32398],
+            ["cs_car_showroom", 1],
+            ["house_coop01_1_north", 1]
+        ]),
+        |_| {},
+    );
+    let save = import(&files);
+    let mut w = drawn(&save, 42);
+    let tile = |x, y| w.map().at(Point { x, y }).unwrap().terrain.id.as_str();
+    assert_eq!(tile(69, 59), "t_wall_r");
+    assert_eq!(tile(51, 58), "t_wood_stairs_down");
+    assert_eq!(tile(69, 60), "t_floor");
+    let lot = (24..48).flat_map(|x| (48..72).map(move |y| (x, y)));
+    let ground: BTreeSet<_> = lot.map(|(x, y)| tile(x, y)).collect();
+    assert!(ground.len() > 3, "{ground:?}");
+    assert!(w.take_news().is_empty());
+}
+
+/// A survivor from a previous import could stand inside today's wall.
+/// Remove just the new rule and resume on that square without a second warning.
+#[test]
+fn an_older_import_keeps_its_open_ground_inside_a_coop_house() {
+    let mut raw = serde_json::to_value(import(&beside_coop())).unwrap();
+    assert_eq!(raw["atlas"]["subways"], true);
+    assert_eq!(
+        raw["atlas"]
+            .as_object_mut()
+            .unwrap()
+            .remove("scenario_tiles"),
+        Some(json!(true))
+    );
+    let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&old).unwrap(), raw);
+    let mut w = drawn(&old, 42);
+    assert_eq!(
+        w.take_news(),
+        [WorldNews::OpenGround("house_coop01_1".into())]
+    );
+    for _ in 0..3 {
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    }
+    let mut back = resumed(&old, 42, &w);
+    assert_eq!(old.world_position(back.player()), Some([-22, -12, 0]));
+    assert_eq!(back.map().at(back.player()).unwrap().terrain.id, "t_dirt");
+    assert!(back.take_news().is_empty());
 }
 
 /// What: a terrain that CRT cannot draw is open ground and named once. Why: the game must

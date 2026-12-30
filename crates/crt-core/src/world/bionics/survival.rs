@@ -248,13 +248,19 @@ impl World<'_> {
         })
     }
 
-    /// Carried vessels with room for clean water, in inventory order.
+    /// Vessels with room for clean water, in inventory order: the carried ones
+    /// and, as for BN `liquid_handler::consume_liquid`, those at the feet.
     pub fn water_vessels(&self) -> Vec<u64> {
         let Some(water) = self.map.catalog().item_kind("water_clean") else {
             return Vec::new();
         };
+        let feet = self.in_wave(crate::gates::ITEMS_FILL_BUCKETS);
+        let near = |it: &crate::ItemInstance| match it.position {
+            None => true,
+            Some(p) => feet && p == self.player && self.usable_here(it.id, it.position),
+        };
         self.instances()
-            .filter(|it| it.position.is_none() && self.remaining_charges(it.id, water) > 0)
+            .filter(|it| near(it) && self.remaining_charges(it.id, water) > 0)
             .map(|it| it.id)
             .collect()
     }

@@ -854,6 +854,17 @@ fn manage(mode: &mut SafeMode, row: u64, deed: &Deed) -> Result<Step> {
     Ok(Step::Changed)
 }
 
+pub(crate) fn toggle(game: &mut Session) -> Step {
+    game.safe_mode.enabled = !game.safe_mode.enabled;
+    let (ko, en) = if game.safe_mode.enabled {
+        ("안전모드 활성화!", "Safe mode ON!")
+    } else {
+        ("안전모드 비활성화!", "Safe mode OFF!")
+    };
+    game.tell(Message::new(Tone::Info, ko, en));
+    Step::Changed
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     ensure!(
         game.mission.world.in_wave(gates::UI_SAFE_MODE),
@@ -897,16 +908,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             game.tell(Message::new(Tone::Info, ko, en));
             Ok(Step::Changed)
         }
-        Deed::Act(TOGGLE) => {
-            game.safe_mode.enabled = !game.safe_mode.enabled;
-            let (ko, en) = if game.safe_mode.enabled {
-                ("안전모드 활성화!", "Safe mode ON!")
-            } else {
-                ("안전모드 비활성화!", "Safe mode OFF!")
-            };
-            game.tell(Message::new(Tone::Info, ko, en));
-            Ok(Step::Changed)
-        }
+        Deed::Act(TOGGLE) => Ok(toggle(game)),
         Deed::Act(ADD) => Ok(Step::Text {
             field: RULE_FIELD,
             label: ("규칙 (이름|태도|거리)", "Rule (name|attitude|dist)"),

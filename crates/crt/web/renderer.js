@@ -2396,7 +2396,7 @@ export class MapRenderer {
    * @param {{ cell: number, dpr: number, clip: { x: number, y: number, w: number, h: number } }} view
    * @param {any} chart snapshot.chart_tiles
    * @param {any} snapshot
-   * @param {{ notes?: Array<any>, marked?: Array<number[]>, path?: Array<number[]> }} overlay
+   * @param {{ bare?: boolean, notes?: Array<any>, marked?: Array<number[]>, path?: Array<number[]> }} overlay
    */
   drawOvermap(canvas, { cell, dpr, clip }, chart, snapshot, overlay = {}) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -2467,29 +2467,31 @@ export class MapRenderer {
       }
     }
     const here = snapshot.map_notes?.player;
-    for (const note of overlay.notes ?? []) {
+    const { notes = [], marked = [], path = [] } = overlay.bare ? {} : overlay;
+    for (const note of notes) {
       if (note.at[2] !== z || !shown(note.at) || note.label) continue;
       if (note.sprite && sprite(note.sprite, note.at)) continue;
       if (sprite(`note_${note.symbol}_${note.color}`, note.at)) continue;
       this.drawCenteredText(square(note.at[0], note.at[1]), note.symbol,
         xtermColor(note.ink) ?? PALETTE.yellow, 0.75);
     }
-    for (const at of overlay.marked ?? []) if (at[2] === z && shown(at)) sprite('overmap_path', at);
+    for (const at of marked) if (at[2] === z && shown(at)) sprite('overmap_path', at);
     if (here?.[2] === z && shown(here) && snapshot.scene?.player) {
       this.drawAvatar(snapshot.scene, snapshot.scene.player, square(here[0], here[1]));
     }
     if (!sprite('cursor', chart.center)) this.drawBrackets(square(cx, cy), PALETTE.white);
-    for (const at of overlay.path ?? []) {
+    for (const at of path) {
       if (!shown(at)) continue;
       sprite(at[2] === z ? 'overmap_path' : at[2] > z ? 'overmap_path_above' : 'overmap_path_below', at);
     }
     const target = snapshot.map_notes?.waypoint ?? chart.mission;
-    if (target) this.drawMissionArrow(target, chart.center, square, {
+    if (target && !overlay.bare) this.drawMissionArrow(target, chart.center, square, {
       left: west + Math.ceil(clip.x / cell), top: north + Math.ceil(clip.y / cell),
       right: west + Math.floor((clip.x + clip.w) / cell) - 1,
       bottom: north + Math.floor((clip.y + clip.h) / cell) - 1,
     });
-    for (const note of overlay.notes ?? []) {
+    for (const [at, name] of chart.cities ?? []) if (shown(at)) this.drawChartLabel(square(at[0], at[1]), name);
+    for (const note of notes) {
       if (note.label && note.at[2] === z && shown(note.at)) this.drawChartLabel(square(note.at[0], note.at[1]), note.label);
     }
     this.ctx = old;

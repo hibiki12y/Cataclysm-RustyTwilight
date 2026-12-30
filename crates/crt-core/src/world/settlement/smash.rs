@@ -206,17 +206,39 @@ fn fall_scale(size_penalty: Option<i16>) -> u32 {
 }
 
 impl<'a> World<'a> {
+    /// The force of the survivor's blow against a tile.
+    pub(in crate::world) fn smash_force(&self) -> u16 {
+        self.strength().saturating_add(
+            self.weapon_instance()
+                .and_then(|id| self.weapon_condition(id))
+                .map_or(0, |w| w.bashing),
+        )
+    }
+
     /// One strike spends time even when the strength roll fails. Debris
     /// placement and the permanent tile update commit together.
     pub fn bash_at(&mut self, p: Point) -> Result<bool> {
         self.work_square(p)?;
         // What falls on the survivor must stay in the news of this action.
         self.clear_action_feedback();
-        let force = self.strength().saturating_add(
-            self.weapon_instance()
-                .and_then(|id| self.weapon_condition(id))
-                .map_or(0, |w| w.bashing),
-        );
+        let success = self.smash_blow(p)?;
+        // BN prices the blow before the lesson that it gives.
+        let cost = self.attack_cost();
+        self.practice_smash();
+        self.shatter_on_terrain();
+        if self.hp == 0 {
+            // No time passes for the dead, so nothing else settles the others.
+            self.settle_residents();
+            return Ok(success);
+        }
+        self.noise(p, 95, self.elapsed_moves);
+        self.work_on(self.elapsed_cost(cost))?;
+        Ok(success)
+    }
+
+    /// The blow itself, without its time and its lesson.
+    pub(in crate::world) fn smash_blow(&mut self, p: Point) -> Result<bool> {
+        let force = self.smash_force();
         let heard = self.in_wave(super::gates::SMASH_SOUNDS);
         let toward = Direction::ALL
             .into_iter()
@@ -267,16 +289,6 @@ impl<'a> World<'a> {
                 nerves,
             });
         }
-        // BN prices the blow before the lesson that it gives.
-        let cost = self.attack_cost();
-        self.practice_smash();
-        if self.hp == 0 {
-            // No time passes for the dead, so nothing else settles the others.
-            self.settle_residents();
-            return Ok(success);
-        }
-        self.noise(p, 95, self.elapsed_moves);
-        self.work_on(self.elapsed_cost(cost))?;
         Ok(success)
     }
 
@@ -425,7 +437,12 @@ impl<'a> World<'a> {
 
     /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn
     /// from all of them, against its armor and resistance.
-    fn batter_vehicle(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+    pub(in crate::world) fn batter_vehicle(
+        &mut self,
+        p: Point,
+        force: u16,
+        rolls: &mut Random,
+    ) -> bool {
         let Some(vehicle) = self.vehicle_at(p) else {
             return false;
         };
@@ -524,8 +541,9 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
+        let zone = self.active_zone().to_owned();
+        self.held_furniture_smashed(&zone, p, cell.furniture);
         if !stands {
-            let zone = self.active_zone().to_owned();
             self.clear_sign(&zone, p);
             // BN `map::bash_furn_success`, whoever broke it.
             let nervous = before
@@ -1183,6 +1201,7 @@ impl<'a> World<'a> {
             .is_some_and(|old| same_furniture(old, cell));
         self.edit_floor(&spot.zone, spot.at, cell)
             .expect("visited floor");
+        self.held_furniture_smashed(&spot.zone, spot.at, cell.furniture);
         let i = index(&self.map, spot.at);
         {
             let sites = &mut self.settlement.as_mut().expect("settlement").zones;

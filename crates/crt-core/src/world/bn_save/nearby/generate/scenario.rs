@@ -1,9 +1,13 @@
 //! A new character and an imported world share absolute OMT coordinates,
 //! map drawing, stair matching, horizontal travel and parked-floor recovery.
+#[cfg(test)]
+mod central_lab;
+
 use super::{Abs, Atlas, Nearby, Unsaved};
 use crate::{
     mapgen::{open_ground, MapExtra, Neighbors, Surroundings},
     overmap::{geography::ScenarioMap, ScenarioStart, SiteSection, SECTOR_SIZE},
+    world::gates,
     Catalog, GeneratedMap, MapLibrary, Point, StartSite, World,
 };
 use anyhow::{ensure, Context, Result};
@@ -18,7 +22,7 @@ pub(super) fn section<'a>(
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
     let id = plan.label(at).context("outside the generated overmap")?;
     let seed = plan.section_seed(at);
-    let drawn = maps.scenario_tile(data, id, around, seed, at[2]);
+    let drawn = maps.scenario_tile(data, id, around, (seed, at[2]), plan.full_labs);
     let mut tile = match drawn {
         Ok(tile) => tile,
         Err(why) if at == plan.start => {
@@ -71,6 +75,7 @@ impl<'a> World<'a> {
         let seed = start.seed;
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
+        plan.full_labs = start.wave.reaches(gates::W_CENTRAL_LAB);
         let [x, y, z] = plan.start;
         let area = Nearby::blank([(x - 2) * 24, (y - 2) * 24, z]);
         let mut map = area.map(data, true)?;
@@ -182,6 +187,12 @@ impl<'a> World<'a> {
         Some(self.scenario_map()?.fingerprint)
     }
 
+    /// The map extra that the scenario put on the first tile, and that tile.
+    pub fn scenario_extra(&self) -> Option<(&str, Abs)> {
+        let map = self.scenario_map()?;
+        Some((map.extra.as_ref()?.0.as_str(), map.start))
+    }
+
     pub fn scenario_seed(&self) -> Option<u64> {
         Some(self.scenario_map()?.seed)
     }
@@ -189,6 +200,14 @@ impl<'a> World<'a> {
     /// Look up a generated tile without generating anything for a view.
     pub fn scenario_terrain(&self, at: Abs) -> Option<&str> {
         self.scenario_map()?.label(at)
+    }
+
+    /// The middle and the name of every city on the overmaps that exist. BN
+    /// takes the name from the list of the language, so there are two of them:
+    /// the English and the Korean one.
+    pub fn scenario_cities(&self) -> impl Iterator<Item = ([i32; 2], [&'static str; 2])> + '_ {
+        let cities = self.scenario_map().into_iter().flat_map(|map| map.cities());
+        cities.map(|(at, roll)| (at, crate::mapgen::annotations::town_names(roll)))
     }
 
     /// The buildings at the surface of the overmaps close to a tile.

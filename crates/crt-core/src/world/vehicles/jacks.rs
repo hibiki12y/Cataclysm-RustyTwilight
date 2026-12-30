@@ -117,7 +117,7 @@ impl World<'_> {
     }
 
     /// The strength of the mech that the survivor pilots, if it has one.
-    fn ridden_mech_strength(&self) -> Option<u16> {
+    pub(in crate::world) fn ridden_mech_strength(&self) -> Option<u16> {
         self.piloting_mech().then_some(())?;
         let bonus = self.ridden_animal()?.definition?.mech_str_bonus;
         (bonus != 0).then_some(bonus)

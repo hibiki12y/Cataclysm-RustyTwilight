@@ -116,6 +116,7 @@ pub(super) const CHOP_LOGS: Job = Job {
 };
 
 pub(super) const CHOP_PLANKS: Job = Job {
+    vehicle: |_| None,
     id: "chop_planks",
     wave: gates::W_WORKSITE_LOGGING,
     name: ("판자 켜기", "Saw planks"),

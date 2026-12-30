@@ -15,7 +15,7 @@ use crt_core::mods::ModPlan;
 
 pub(crate) use catalog::{Library, Text};
 
-use crate::{compat::Notice, view::Language};
+use crate::{compat::Notice, mission::Mission, view::Language};
 
 /// Larger files are no translation.
 const MAX_FILE: u64 = 128 << 20;
@@ -229,6 +229,15 @@ impl Languages {
                     *cached = None;
                 }
             }
+        }
+    }
+
+    /// Worlds that began on the map of Bright Nights, or came from it, have
+    /// survivors with names of their own.
+    pub fn enable_names_of(&mut self, mission: &Mission) {
+        let created = mission.character_options();
+        if created.is_some_and(|options| options.map_start) || mission.imported_world() {
+            self.enable_survivor_names();
         }
     }
 

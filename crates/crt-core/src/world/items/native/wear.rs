@@ -61,7 +61,7 @@ impl World<'_> {
     pub(in crate::world) fn wear_consistent(&self, id: u64) -> bool {
         self.items.batch(id).map_or(true, |(_, batch)| {
             let wear = self.item_state(id).map_or(0, |s| s.wear);
-            wear_fits(batch.damage, wear, self.damage_limit(batch.kind))
+            wear_fits(batch.damage, wear, self.marked_limit(batch.kind))
         })
     }
 
@@ -79,7 +79,7 @@ impl World<'_> {
         }
         let exact =
             i64::from(before) * STEP + offset + (i64::from(units) - i64::from(before)) * STEP;
-        let max = self.damage_limit(kind);
+        let max = self.marked_limit(kind);
         let exact = if units == 0 {
             0
         } else {

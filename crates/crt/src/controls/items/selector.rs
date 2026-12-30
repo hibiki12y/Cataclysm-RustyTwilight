@@ -337,11 +337,13 @@ impl Selector {
             // BN also shows what cannot go on, with the reason.
             Self::Wear => {
                 matches!(world.gear_change(it.id), Outcome::Worn(_))
-                    || !it.equipped && world.wear_denial(it.id).is_some()
+                    || matches!(world.wear_change(it.id), Outcome::Worn(_))
+                    || (!it.equipped || held_garment(world, it))
+                        && world.wear_denial(it.id).is_some()
             }
             Self::TakeOff => {
                 matches!(world.gear_change(it.id), Outcome::Removed(_))
-                    || it.equipped && world.wear_denial(it.id).is_some()
+                    || it.equipped && !held_garment(world, it) && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
             // The wielded weapon is in the list too. It is put away.
@@ -369,6 +371,30 @@ impl Selector {
             Self::Throw => world.ranged_enabled() && world.can_throw(it.id),
             Self::Organize => world.item_letters_enabled(),
         }
+    }
+}
+
+/// Whether the hands hold this garment, and it can go on from there.
+fn held_garment(world: &World, it: ItemInstance) -> bool {
+    world.in_wave(crt_core::gates::ITEMS_WIELD_ANY)
+        && world.weapon_instance() == Some(it.id)
+        && world.goes_on_body(it.kind)
+}
+
+/// The recorded key that takes a carried or worn thing in hand or puts it
+/// away. `e` wears a garment instead.
+fn wield_key(world: &World, id: u64) -> char {
+    match world.wield_change(id) == world.gear_change(id) {
+        true => 'e',
+        false => 'x',
+    }
+}
+
+/// The recorded key that puts a garment on.
+fn wear_key(world: &World, it: ItemInstance) -> char {
+    match held_garment(world, it) {
+        true => '&',
+        false => 'e',
     }
 }
 
@@ -549,10 +575,12 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let mut choices = Vec::new();
-        match world.gear_change(it.id) {
-            Outcome::Worn(_) => choices.push(('W', "wear")),
-            Outcome::Wielded(_) => choices.push(('w', "wield")),
-            _ => {}
+        let puts_on = [world.gear_change(it.id), world.wear_change(it.id)];
+        if puts_on.iter().any(|it| matches!(it, Outcome::Worn(_))) {
+            choices.push(('W', "wear"));
+        }
+        if matches!(world.wield_change(it.id), Outcome::Wielded(_)) {
+            choices.push(('w', "wield"));
         }
         if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
             choices.push((
@@ -581,7 +609,12 @@ impl Session<'_> {
         if key == '*' {
             self.favor_line(it.id)?;
         } else {
-            self.item_list_key('e')?;
+            let world = &self.mission.world;
+            let key = match key {
+                'W' => wear_key(world, it),
+                _ => wield_key(world, it.id),
+            };
+            self.item_list_key(key)?;
         }
         self.settle()?;
         Ok(())
@@ -913,7 +946,9 @@ impl Session<'_> {
                     'a' => return self.activate_item(it.id),
                     'R' => 'b',
                     'E' => '!',
-                    'w' | 'W' | 'T' => 'e',
+                    'w' => wield_key(world, it.id),
+                    'W' => wear_key(world, it),
+                    'T' => 'e',
                     't' => '@',
                     'd' => '.',
                     'D' => 'z',
@@ -936,7 +971,9 @@ impl Session<'_> {
                 }
             }
             Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
-            Selector::Wear | Selector::TakeOff | Selector::Wield => 'e',
+            Selector::Wield => wield_key(world, it.id),
+            Selector::Wear => wear_key(world, it),
+            Selector::TakeOff => 'e',
             Selector::Read => 'b',
             Selector::Eat => '!',
             Selector::Drop => '.',
@@ -971,3 +1008,5 @@ mod ratings;
 mod target_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wield_tests;

@@ -111,8 +111,7 @@ impl<'a> World<'a> {
     pub fn is_smart_shot(&self, id: u64) -> bool {
         self.smart_purification_enabled()
             && self.instance(id).is_some_and(|it| {
-                !it.equipped
-                    && it.position.is_none()
+                self.in_bag_or_hand(&it)
                     && self
                         .item_definition(it.kind)
                         .is_some_and(|def| def.smart_shot.is_some() && !def.liquid)

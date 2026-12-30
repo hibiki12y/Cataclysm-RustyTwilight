@@ -710,7 +710,7 @@ impl<'a> World<'a> {
         } else {
             let id = self
                 .instances()
-                .filter(|it| it.position.is_none() && it.kind == kind && !it.equipped)
+                .filter(|it| it.kind == kind && self.in_bag_or_hand(it))
                 .map(|it| it.id)
                 .last()
                 .ok_or(Outcome::NoBandage)?;
@@ -795,7 +795,7 @@ impl<'a> World<'a> {
         }
         let level = self.skill("firstaid");
         self.instances()
-            .filter(|it| it.position.is_none() && !it.equipped && it.kind != Item::Bandage)
+            .filter(|it| self.in_bag_or_hand(it) && it.kind != Item::Bandage)
             .filter_map(|it| {
                 let action = self.bandage_use(it.kind)?;
                 let UseRule::Heal(heal) = &action.rule else {

@@ -33,19 +33,73 @@ fn select(desk: &mut Table, run: &mut Session<'static>, id: u64) {
     assert!(run.line_of(id).unwrap().has(run.menu.id.unwrap()));
 }
 
-/// E must not drop worn clothing in a BN world. Take a full bottle, open
-/// the web selector, cancel its warning and confirm it once after a reload.
-#[test]
-fn imported_world_eat_keeps_clothes_and_drinks_one_charge() {
+/// An imported survivor with two servings of water in a bottle in the pack.
+fn imported_with_water() -> (Session<'static>, u64) {
     let mut run = crate::tests::traps::with_tools("", 42, "t_floor", &["rock"]);
     let world = &mut run.mission.world;
-    let pack = world.instances().find(|it| it.equipped).unwrap();
     let at = world.player().neighbor(crt_core::Direction::East).unwrap();
     let bottle = world.place_single_by_id(at, "bottle_plastic").unwrap();
     let water = world.map().catalog().item_kind("water_clean").unwrap();
     world.place_liquid(bottle, water, 2).unwrap();
     world.apply(Action::Pickup(bottle));
     assert!(world.instance(bottle).unwrap().position.is_none());
+    (run, bottle)
+}
+
+/// The question about a drink in the plain pack list starts on No, and only Yes
+/// drinks. The keys of BN's LEFT and RIGHT once closed the question, after which
+/// Enter dropped the bottle, and a period drank although No was chosen. Press each
+/// key, look at the chosen answer, save, and answer with Enter.
+#[test]
+fn imported_pack_drinks_only_after_yes() {
+    let chosen = |run: &Session| {
+        let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::En);
+        shown.question.and_then(|it| it.chosen)
+    };
+    let (mut run, bottle) = imported_with_water();
+    let before = run.mission.world.elapsed_moves();
+    let mut desk = Table::new(&run);
+    desk.type_keys(&format!(";{bottle}"), &mut run);
+    // Escape also closes the plain list behind the question.
+    for key in [Input::Enter, Input::Char('.'), Input::Char('n'), Input::Esc] {
+        let mut copy = reload(&run);
+        desk.press(Input::Char('!'), &mut copy);
+        assert_eq!(chosen(&copy), Some(1));
+        desk.press(key, &mut copy);
+        assert!(!copy.menu.confirm_meal, "{key:?}");
+        assert_eq!(copy.menu.id.is_none(), key == Input::Esc, "{key:?}");
+        assert_eq!(copy.mission.world.contents(bottle).unwrap().charges, 2);
+        assert!(copy.commands().is_empty());
+    }
+    assert_eq!(run.mission.world.elapsed_moves(), before);
+    assert!(run.commands().is_empty());
+    desk.press(Input::Char('!'), &mut run);
+    for key in [
+        Input::Left,
+        Input::Right,
+        Input::Char('h'),
+        Input::Char('l'),
+        Input::Char('4'),
+        Input::Char('6'),
+    ] {
+        let mut copy = reload(&run);
+        desk.press(key, &mut copy);
+        assert_eq!(chosen(&copy), Some(0), "{key:?}");
+        desk.press(Input::Enter, &mut copy);
+        let world = &copy.mission.world;
+        assert_eq!(world.contents(bottle).unwrap().charges, 1);
+        assert!(world.instance(bottle).unwrap().position.is_none());
+        assert_eq!(copy.commands(), format!(";{bottle}!."));
+    }
+}
+
+/// E must not drop worn clothing in a BN world. Take a full bottle, open
+/// the web selector, cancel its warning and confirm it once after a reload.
+#[test]
+fn imported_world_eat_keeps_clothes_and_drinks_one_charge() {
+    let (mut run, bottle) = imported_with_water();
+    let world = &run.mission.world;
+    let pack = world.instances().find(|it| it.equipped).unwrap();
     let before = world.elapsed_moves();
     let mut desk = Table::new(&run);
     open(&mut desk, &mut run, "eat");
@@ -453,13 +507,15 @@ fn an_autoclave_is_used_from_the_floor() {
 }
 
 /// What: the columns of R and (. Why: BN tells what a book trains, for how
-/// long, and why it cannot be read, and the parts of a dismantled item. How:
-/// a book above the skill of the reader and one that anyone reads.
+/// long, whether it is fun and why it cannot be read, and the parts of a
+/// dismantled item. How: a book above the skill of the reader, one that anyone
+/// reads and a novel.
 #[test]
 fn books_and_parts_have_the_columns_of_bn() {
     let mut run = shelter();
     let hard = give(&mut run, "textbook_chemistry");
     let easy = give(&mut run, "manual_pistol");
+    let novel = give(&mut run, "novel_scifi");
     let phone = give(&mut run, "smart_phone");
     let mut desk = Table::new(&run);
     open(&mut desk, &mut run, "read");
@@ -469,7 +525,8 @@ fn books_and_parts_have_the_columns_of_bn() {
         row["figures"][0].as_str().unwrap().contains(" to "),
         "{row}"
     );
-    assert!(!row["figures"][2].as_str().unwrap().is_empty(), "{row}");
+    assert!(!row["figures"][3].as_str().unwrap().is_empty(), "{row}");
+    assert_eq!(sheet_row(&run, novel)["figures"][2], "+2");
     let row = sheet_row(&run, hard);
     assert!(row["denial"]
         .as_str()

@@ -8,6 +8,7 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
+  OPTION_TABS,
   buildActionMenuItems,
   buildPauseMenuItems,
   captureBindingKey,
@@ -94,6 +95,7 @@ import {
   nextZoom,
   zoomPixels,
   zoomScale,
+  showColors,
 } from './protocol.js';
 import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js';
 import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js';
@@ -181,6 +183,7 @@ let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = htmlLangTag(activeLang);
+if (prefs.colors) showColors(prefs.colors, document.documentElement.style);
 if (els.appShell) {
   els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
 }
@@ -668,6 +671,13 @@ function updateUI() {
     bindings: prefs.bindings,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
+    lang: snapshotLang,
+    onClientOptions: () => {
+      sendCommand({ cmd: 'back' });
+      menuOpen = true;
+      menuView = 'options';
+      updateUI();
+    },
     onCommand: sendCommand,
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
@@ -774,12 +784,29 @@ function updateUI() {
       menuView = 'options';
       updateUI();
     },
+    onColors: () => {
+      menuView = 'options';
+      optionsTab = 'colors';
+      updateUI();
+    },
+    onColor: (id, color) => {
+      prefs.colors = { ...prefs.colors, [id]: color || undefined };
+      storePreferences();
+      showColors(prefs.colors, document.documentElement.style);
+      updateUI();
+    },
+    onGameOptions: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'panel', id: 'options' });
+      updateUI();
+    },
     onBackToPause: () => {
       menuView = 'pause';
       updateUI();
     },
     onOptionsTab: (tab) => {
-      if (tab === 'ui' || tab === 'gfx' || tab === 'audio') {
+      if (OPTION_TABS.includes(tab)) {
         optionsTab = tab;
         updateUI();
       }
@@ -1347,6 +1374,7 @@ function handleServerMessage(msg) {
       if (role !== effective) {
         role = effective;
         prefs = loadPreferences(getSafeStorage(window), role);
+        showColors(prefs.colors, document.documentElement.style);
       }
       welcomed = true;
       gateway = msg.gateway === true;
@@ -2080,12 +2108,11 @@ function handleMenuKey(ev, key = ev.key) {
     return;
   }
   if (menuView === 'options') {
-    const order = ['ui', 'gfx', 'audio'];
     if (moveOption(els.menuModal, key)) ev.preventDefault();
     else if (key === 'Tab') {
       ev.preventDefault();
       const step = ev.shiftKey ? -1 : 1;
-      optionsTab = order[(order.indexOf(optionsTab) + step + order.length) % order.length];
+      optionsTab = OPTION_TABS[(OPTION_TABS.indexOf(optionsTab) + step + OPTION_TABS.length) % OPTION_TABS.length];
       updateUI();
     }
     return;
@@ -2376,6 +2403,15 @@ function handleReadingKey(ev, key) {
   } else if (key === '/' && helpOpen && helpKeybindings) {
     ev.preventDefault();
     els.helpModal.querySelector('#help-filter')?.focus();
+  } else if (logOpen && ['/', 'r', 'R'].includes(key)) {
+    ev.preventDefault();
+    const filter = els.logModal.querySelector('#log-filter');
+    if (key === '/') {
+      filter?.focus();
+    } else if (filter?.value) {
+      filter.value = '';
+      filter.dispatchEvent(new Event('input'));
+    }
   } else if (key === 'F1' || (prefs.keymap === 'bn' && (key === '?' || key === '0'))) {
     ev.preventDefault();
     toggleHelp(key === '?' && snapshot?.overmap_mini?.kind === 'scenario');
@@ -2465,6 +2501,12 @@ window.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     return;
   }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
+    return;
+  }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||
@@ -2480,6 +2522,14 @@ window.addEventListener('keydown', (ev) => {
         (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
       // The value of the chosen row has the focus, but the window owns these keys.
       handleMenuKey(ev);
+    }
+    return;
+  }
+  if (inInput && logOpen && els.logModal.contains(target)) {
+    // The filter works while typing. These keys give the list the keyboard.
+    if (['Enter', 'Escape'].includes(ev.key) && !ev.isComposing) {
+      ev.preventDefault();
+      target.blur();
     }
     return;
   }

@@ -640,6 +640,15 @@ impl<'s, 'a> Seen<'s, 'a> {
                 glyph: None,
             })
             .chain(walls);
+        let turrets = self.game.turret_aim().map(|aim| aim.paths(world));
+        let mut fire: Vec<_> = turrets.into_iter().flatten().collect();
+        fire.sort_unstable_by_key(|at| (at.y, at.x));
+        let fire = fire.into_iter().map(|at| Mark {
+            at,
+            shape: Shape::Dot { size: 4 },
+            tone: Tone::Danger,
+            glyph: None,
+        });
         let mut contacts = world.warmth();
         let electric = world.electrosense();
         if !electric.is_empty() {
@@ -652,6 +661,7 @@ impl<'s, 'a> Seen<'s, 'a> {
             .chain(goals)
             .chain(charges)
             .chain(path)
+            .chain(fire)
             .filter(|mark| self.known(mark.at))
             // Warmth shows through darkness and electric signals through walls.
             .chain(

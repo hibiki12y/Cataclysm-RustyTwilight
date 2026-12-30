@@ -46,6 +46,7 @@ pub(super) static CATCH: BirthCause = BirthCause {
 };
 
 pub(super) const FISH: Job = Job {
+    vehicle: |_| None,
     id: "fish",
     wave: gates::ANIMAL_FISHING,
     name: ("낚시하기", "Fish"),

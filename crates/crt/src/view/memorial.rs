@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crt_core::{gates, BodyPart, ScoreLine};
 
-use super::{panels::ListPanel, panels::PanelRow, statistics::ROWS, Language, View};
+use super::{panels::ListPanel, panels::PanelRow, statistics::ROWS, victory, Language, View};
 use crate::{
     controls::{
         panels::{Deed, PanelDef, Step},
@@ -60,6 +60,11 @@ fn scores(game: &Session, language: Language) -> anyhow::Result<Vec<String>> {
 
 fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let mut list = ListPanel::new("scores", language.text("점수", "Scores"));
+    list.rows = score_rows(game, language);
+    list
+}
+
+pub(super) fn score_rows(game: &Session, language: Language) -> Vec<PanelRow> {
     let lines = scores(game, language).unwrap_or_else(|_| {
         vec![language
             .text(
@@ -76,12 +81,14 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             )
             .to_owned()
     });
-    for (id, line) in (1..).zip(lines.into_iter().chain(empty)) {
-        let mut row = PanelRow::new(id, [line.clone()]);
-        row.detail = line;
-        list.rows.push(row);
-    }
-    list
+    (1..)
+        .zip(lines.into_iter().chain(empty))
+        .map(|(id, line)| {
+            let mut row = PanelRow::new(id, [line.clone()]);
+            row.detail = line;
+            row
+        })
+        .collect()
 }
 
 /// The memorial of the survivor as it is now, one section after the other.
@@ -142,7 +149,10 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
 
     // Cause
     let mut cause = Vec::new();
-    if let Some(death) = world.needs().and_then(|needs| needs.death) {
+    let victory = victory::memorial_lines(game, language);
+    if world.victory().is_some_and(|won| won.sacrificed) {
+        cause.extend(victory.first().cloned());
+    } else if let Some(death) = world.needs().and_then(|needs| needs.death) {
         cause.push(
             language
                 .cause(death)
@@ -164,6 +174,9 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         });
     }
     section(&mut out, tr("사망 원인", "Cause of death"), cause);
+    if !victory.is_empty() {
+        section(&mut out, tr("승리", "Victory"), victory);
+    }
 
     let hp = match world.injuries() {
         Some(injuries) => injuries

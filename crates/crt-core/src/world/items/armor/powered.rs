@@ -214,7 +214,7 @@ impl World<'_> {
     /// off.
     pub fn wear_denial(&self, id: u64) -> Option<WearDenial> {
         let it = self.instance(id)?;
-        if !it.equipped {
+        if !it.equipped || self.uses_held(id) {
             return self.wear_denial_of(it.kind);
         }
         let others = self.worn_armor_ids().filter(|&other| other != id);

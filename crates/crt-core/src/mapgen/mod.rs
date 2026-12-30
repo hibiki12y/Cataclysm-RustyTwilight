@@ -28,6 +28,7 @@ mod predecessor;
 mod radiation;
 mod region;
 mod scenario;
+pub(crate) use scenario::late_section;
 #[cfg(feature = "lua")]
 mod scripted;
 mod sites;

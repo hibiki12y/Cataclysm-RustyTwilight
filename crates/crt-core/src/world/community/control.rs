@@ -412,6 +412,7 @@ impl World<'_> {
         if self.is_riding()
             || self.boarded_vehicle().is_some()
             || self.vehicle_grab().is_some()
+            || self.furniture_grab().is_some()
             || self.rc_controller().is_some()
             || self.swimming()
             || self.webbed() > 0
@@ -903,6 +904,9 @@ impl World<'_> {
         let given = self.capture_body()?;
 
         let mut placed = original.clone();
+        if self.in_wave(gates::NPC_TRAIT_HEALTH) {
+            placed.features.build = Some(own.injuries.part(BodyPart::Torso).max_hp);
+        }
         self.project(&mut placed, &own);
         if no_npc_food {
             sated_npc_needs(&mut placed);

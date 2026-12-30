@@ -132,6 +132,12 @@ impl World<'_> {
             )
     }
 
+    /// The same with the marks of blows on a thing that is no weapon.
+    pub(in crate::world) fn marked_limit(&self, kind: Item) -> u32 {
+        let grip = self.any_grip(kind).map_or(0, |grip| grip.1.max_damage);
+        self.damage_limit(kind).max(grip)
+    }
+
     /// Return the accumulated damage and the last serviceable value.
     pub fn gun_mod_damage(&self, id: u64) -> Option<(u32, u32)> {
         if !self.gun_wear_enabled() {

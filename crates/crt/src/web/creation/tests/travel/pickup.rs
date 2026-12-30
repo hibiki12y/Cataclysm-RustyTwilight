@@ -531,7 +531,7 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
         );
         let kind = w.instance(second).unwrap().kind;
         assert!(w.weapon_stats(kind).is_none());
-        assert!(w.wield_check(first).is_none());
+        assert!(w.wield_check(first).is_some());
         if keys != "W" {
             assert_eq!(w.reach(), 1);
             assert_eq!(w.drop_cost(second, 1), Ok(0));
@@ -603,7 +603,7 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
     let mut desk = Table::new(&game);
     mark_sheets(&mut game, &mut desk);
     let (question, rows): Shown = labels(&game, Language::En);
-    assert_eq!(question, "Can't stash bucket while it's not empty");
+    assert_eq!(question, "Can't stash rag (bucket) while it's not empty");
     let keys: Vec<_> = rows.iter().map(|row| row.0).collect();
     let room = game.mission.world.load();
     let fits = room.storage_ml - room.volume_ml >= 5000;
@@ -638,11 +638,11 @@ fn pickup_spills_a_bucket_first() {
         vec![
             lang.text(
                 "비어 있지 않으면 보관할 수 없습니다.",
-                "Can't stash bucket while it's not empty",
+                "Can't stash rag (bucket) while it's not empty",
             )
             .into(),
             "[w]".into(),
-            lang.text("(을)를 줍는다.", "[s] Spill rag, then pick up bucket")
+            lang.text("(을)를 줍는다.", "[s] Spill rag, then pick up rag (bucket)")
                 .into(),
         ]
     });

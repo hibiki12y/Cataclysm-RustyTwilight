@@ -108,14 +108,17 @@ impl<'a> World<'a> {
         if !artifacts && !recharges {
             return false;
         }
-        self.items.batches().any(|(_, batch)| {
-            (artifacts && batch.position.is_none() && data.artifact(batch.kind).is_some())
-                || (recharges
-                    && !data.recharges(batch.kind).is_empty()
-                    && !data
-                        .definition_for_item(batch.kind)
-                        .is_some_and(|d| d.self_charge.is_some() && d.battery.is_some()))
-        })
+        // Each second asks this, so look at types instead of items.
+        let recharging = |kind| {
+            recharges
+                && !data.recharges(kind).is_empty()
+                && !data
+                    .definition_for_item(kind)
+                    .is_some_and(|d| d.self_charge.is_some() && d.battery.is_some())
+        };
+        self.items
+            .carries_kind(|kind| artifacts && data.artifact(kind).is_some() || recharging(kind))
+            || self.items.ground_kinds().any(recharging)
     }
 
     fn artifacts_act(&self) -> bool {
@@ -130,7 +133,8 @@ impl<'a> World<'a> {
             return found;
         }
         let data = self.map.catalog();
-        for (first, batch) in self.items.carried_batch_entries() {
+        let artifacts = |kind| data.artifact(kind).is_some();
+        for (first, batch) in self.items.carried_of(artifacts) {
             let Some(art) = data.artifact(batch.kind) else {
                 continue;
             };
@@ -157,7 +161,8 @@ impl<'a> World<'a> {
         }
         let data = self.map.catalog();
         let weapon = self.weapon_instance();
-        self.items.carried_batch_entries().any(|(first, batch)| {
+        let artifacts = |kind| data.artifact(kind).is_some();
+        self.items.carried_of(artifacts).any(|(first, batch)| {
             let Some(art) = data.artifact(batch.kind) else {
                 return false;
             };
@@ -907,12 +912,8 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let tools: Vec<_> = self
             .items
-            .batches()
-            .filter(|(_, b)| b.position.is_none())
-            .filter_map(|(id, b)| {
-                let art = data.artifact(b.kind).filter(|a| !a.armor)?;
-                Some((id, art))
-            })
+            .carried_of(|kind| data.artifact(kind).is_some_and(|a| !a.armor))
+            .filter_map(|(id, b)| Some((id, data.artifact(b.kind)?)))
             .collect();
         for (id, art) in tools {
             let room = self

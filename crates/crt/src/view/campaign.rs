@@ -15,7 +15,7 @@ use super::{
     valley::{arrow, offset},
     Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
-use crate::controls::{NativeMissionHint, Session};
+use crate::controls::{MapView, NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
 
 /// Plot a walk through the same terrain the survivor can inspect on the atlas.
@@ -68,6 +68,7 @@ pub(super) struct ScenarioAtlas<'g, 'a> {
     radius: u32,
     circular: bool,
     show_missions: bool,
+    view: MapView,
 }
 
 impl<'g, 'a> ScenarioAtlas<'g, 'a> {
@@ -82,7 +83,50 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
             radius: options.initial_visibility(),
             circular: options.bool("CIRCLEDIST").unwrap_or(true),
             show_missions: true,
+            view: MapView::default(),
         }
+    }
+
+    /// The large map with the switches of the player.
+    pub(super) fn charted(session: &'g Session<'a>) -> Self {
+        let view = session.scenario_controls.map_view;
+        Self {
+            show_missions: !view.bare,
+            view,
+            ..Self::new(&session.mission)
+        }
+    }
+
+    /// A forest trail looks like the forest around it when the player hides
+    /// the trails.
+    pub(super) fn drawn<'i>(&self, id: &'i str) -> &'i str {
+        if self.view.no_trails && id.starts_with("forest_trail_") {
+            "forest"
+        } else {
+            id
+        }
+    }
+
+    /// The letter and the colour of a terrain by its full id.
+    pub(super) fn sign(&self, id: &str) -> Option<(char, &'g str)> {
+        let data = self.game.world.map().catalog();
+        let use_code = || data.overmap_land_use(id).filter(|_| self.view.land_use);
+        use_code().or_else(|| {
+            data.overmap_display(id)
+                .map(|(_, sign, color)| (sign, color))
+        })
+    }
+
+    /// The names of the cities whose middle the survivor knows.
+    pub(super) fn cities(&self, lang: Language, z: i32) -> Vec<([i32; 2], &'static str)> {
+        if z != 0 || self.view.no_cities {
+            return Vec::new();
+        }
+        let cities = self.game.world.scenario_cities();
+        cities
+            .filter(|([x, y], _)| self.known_id([*x, *y, 0]).is_some())
+            .map(|(at, [en, ko])| (at, lang.text(ko, en)))
+            .collect()
     }
 
     /// A custom waypoint takes priority in the sidebar. It does not change
@@ -159,8 +203,9 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         let at = [cx.checked_add(dx)?, cy.checked_add(dy)?, z];
         let (id, objective) = self.known_terrain(at, |_| true)?;
         let data = self.game.world.map().catalog();
-        let mut tile = match data.overmap_display(id) {
-            Some((key, glyph, color)) => {
+        let id = self.drawn(id);
+        let mut tile = match data.overmap_display(id).zip(self.sign(id)) {
+            Some(((key, ..), (glyph, color))) => {
                 let name = lang.named(data, crt_core::Named::OvermapTerrain, key);
                 let (fg, bg) = map_colors(color);
                 let glyph = if glyph.width() == Some(1) && !super::screen::unprintable(glyph) {
@@ -215,6 +260,33 @@ impl<'a> AtlasTile<'a> {
             bg: self.bg,
         }
     }
+}
+
+/// The letters of city names over the squares around `center`, as
+/// `draw_city_labels` puts them. A wide letter also covers the square after
+/// it, which then holds nothing. A name that does not fit is left out, and so
+/// is one right under the cursor.
+fn city_letters(
+    cities: &[([i32; 2], &str)],
+    center: [i32; 2],
+    [wide, high]: [i32; 2],
+) -> HashMap<[i32; 2], Option<char>> {
+    let mut letters = HashMap::new();
+    for ([x, y], name) in cities {
+        let width = name.width() as i32;
+        let (dx, dy) = (x - center[0] - width / 2, y - center[1]);
+        let fits = dx >= -wide && dx + width <= wide + 1 && dy.abs() <= high;
+        if !fits || dy.abs() <= 1 && (dx - 1..=dx + width).contains(&0) {
+            continue;
+        }
+        let mut at = dx;
+        for letter in name.chars() {
+            let end = at + letter.width().unwrap_or(0) as i32;
+            letters.extend((at..end).map(|n| ([n, dy], (n == at).then_some(letter))));
+            at = end;
+        }
+    }
+    letters
 }
 
 /// BN's normal, inverted and highlighted color names use the first 16
@@ -484,6 +556,10 @@ impl View {
             Some(TravelError::Blocked) => lang
                 .text("지금은 이동할 수 없습니다.", "You cannot travel right now.")
                 .into(),
+            None if travel.path.is_empty() => {
+                let note = game.map_notes.at(center);
+                note.map_or_else(String::new, |note| note.shown(lang).text)
+            }
             None => lang.travel_destination(&travel.path),
         };
         if !status.is_empty() || lines[2].is_empty() {
@@ -492,25 +568,29 @@ impl View {
                 fit_name(&format!(" {action}  {status}"), usize::from(cols)),
             );
         }
-        lines.extend(self.scenario_chart(game, cols, rows, center, &travel.path));
+        lines.extend(self.scenario_chart(game, cols, rows, center, Some(&travel.path)));
     }
 
     /// Fit an odd number of columns and rows around the inspection cursor.
     /// Panning never changes the survivor's position or the revealed area.
+    /// Only the local terminal gives a `path`. It also writes the names of the
+    /// cities, which a browser draws itself.
     pub(super) fn scenario_chart(
         &self,
         session: &Session,
         cols: u16,
         rows: u16,
         center: [i32; 3],
-        path: &[[i32; 3]],
+        path: Option<&[[i32; 3]]>,
     ) -> Vec<String> {
         let game = &session.mission;
         let lang = self.language;
-        let atlas = ScenarioAtlas::new(game);
+        let atlas = ScenarioAtlas::charted(session);
         let [x, y, z] = center;
         let unseen = AtlasTile::marker(lang.text("미탐색", "Unexplored"), '#', 8);
-        let focus = atlas.tile_at(lang, center, 0, 0).unwrap_or(unseen);
+        let focus = ScenarioAtlas::new(game)
+            .tile_at(lang, center, 0, 0)
+            .unwrap_or(unseen);
         let step = if session.overmap_fast {
             format!("  ×{}", session.overmap_step())
         } else {
@@ -530,11 +610,36 @@ impl View {
             AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
             unseen,
         ];
+        let view = session.scenario_controls.map_view;
+        let cities = path.map_or_else(Vec::new, |_| atlas.cities(lang, z));
+        let labels = city_letters(&cities, [x, y], [radius_x, radius_y]);
+        // The marks of the player are as private as the route.
+        let marks = path.map(|_| &session.map_notes);
+        let notes: HashMap<_, _> = marks
+            .filter(|_| !view.bare)
+            .into_iter()
+            .flat_map(|marks| marks.iter())
+            .filter(|note| note.z == z)
+            .map(|note| (note.position(), note.shown(lang)))
+            .collect();
+        let path = path.filter(|_| !view.bare).unwrap_or_default();
         let route: HashSet<_> = path.iter().copied().collect();
         let mut grid = Vec::new();
         for dy in -radius_y..=radius_y {
             let mut row = Line::new();
             for dx in -radius_x..=radius_x {
+                match labels.get(&[dx, dy]) {
+                    Some(Some(letter)) => {
+                        row.push(Span {
+                            text: letter.to_string(),
+                            fg: Some(0),
+                            bg: Some(11),
+                        });
+                        continue;
+                    }
+                    Some(None) => continue,
+                    None => {}
+                }
                 let known = atlas.tile_at(lang, center, dx, dy);
                 let mut tile = known.unwrap_or(unseen);
                 if tile.target {
@@ -550,12 +655,25 @@ impl View {
                 } else if tile.glyph != '@' && !legend.iter().any(|entry| entry.name == tile.name) {
                     legend.push(tile);
                 }
-                if !route.is_empty() && known.is_some() && !tile.target && tile.glyph != '@' {
-                    // tile_at already checked both offsets for overflow.
-                    let at = [x + dx, y + dy, z];
-                    if route.contains(&at) {
-                        tile.glyph = if path.last() == Some(&at) { 'X' } else { '+' };
-                        tile.fg = MINT;
+                let at = [x.saturating_add(dx), y.saturating_add(dy), z];
+                if let Some(marks) = marks.filter(|_| !tile.target && tile.glyph != '@') {
+                    if known.is_some() {
+                        if marks.is_explored(at) {
+                            tile.fg = 8;
+                        }
+                        if !view.bare && marks.is_path(at) {
+                            tile.glyph = '!';
+                            tile.fg = 12;
+                        }
+                        if route.contains(&at) {
+                            tile.glyph = if path.last() == Some(&at) { 'X' } else { '+' };
+                            tile.fg = MINT;
+                        }
+                    }
+                    // Only a note can cover a square that nobody has seen.
+                    if let Some(note) = notes.get(&at) {
+                        tile.glyph = note.glyph;
+                        tile.fg = map_colors(note.color).0;
                     }
                 }
                 if dx == 0 && dy == 0 {
@@ -583,14 +701,44 @@ impl View {
             row.push_str(&format!("   {marker} {}", fit_name(tile.name, space)));
         }
         lines.extend(grid);
-        let mut keys = lang
-            .text(
+        let journal = game.world.community_enabled() && !game.phase.finished();
+        let mut keys = String::new();
+        if let Some(marks) = marks {
+            // The most useful ones first. F1 lists them all.
+            for (offered, ko, en) in [
+                (true, "m / Esc 닫기", "m / Esc close"),
+                (true, "F1 더 보기", "F1 more"),
+                (true, "N 메모", "N note"),
+                (true, "/ 찾기", "/ search"),
+                (true, "0 중심", "0 center"),
+                (true, "< > 층", "< > floor"),
+                (true, "f 고속", "f fast"),
+                (marks.at(center).is_some(), "D 메모 삭제", "D delete note"),
+                (marks.iter().next().is_some(), "L 메모 리스트", "L notes"),
+                (journal, "M 임무", "M missions"),
+                (true, "E 탐사 완료", "E explored"),
+                (true, "P 여행 경로", "P path"),
+                (true, "c 웨이포인트", "c waypoint"),
+                (true, "O 표시 덮기", "O overlays"),
+                (true, "A 지형 코드", "A land use"),
+                (true, "C 도시", "C cities"),
+                (true, "T 오솔길", "T trails"),
+            ] {
+                let hint = lang.text(ko, en);
+                let gap = if keys.is_empty() { "" } else { "  " };
+                if offered && keys.width() + gap.len() + hint.width() <= usize::from(cols) {
+                    keys.push_str(gap);
+                    keys.push_str(hint);
+                }
+            }
+        } else {
+            keys.push_str(lang.text(
                 "m / Esc 닫기  방향키 이동  0 중심  f 고속  < > 층",
                 "m / Esc close  Arrows pan  0 center  f fast  < > floor",
-            )
-            .to_owned();
-        if game.world.community_enabled() && !game.phase.finished() && cols >= 68 {
-            keys.push_str(lang.text("  M 임무", "  M missions"));
+            ));
+            if journal && cols >= 68 {
+                keys.push_str(lang.text("  M 임무", "  M missions"));
+            }
         }
         lines.push(fit_name(&keys, usize::from(cols)));
         lines
@@ -670,7 +818,7 @@ impl View {
             return lines;
         }
         if game.world.senses_enabled() {
-            lines.extend(self.senses_hud(&game.world));
+            lines.extend(self.senses_hud(session));
         }
         if game.world.passenger_only() {
             lines.push(tr("동승 중", "Passenger aboard").into());
@@ -940,7 +1088,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.scenario_world() {
-            return self.scenario_chart(session, cols, rows, session.overmap_center(), &[]);
+            return self.scenario_chart(session, cols, rows, session.overmap_center(), None);
         }
         let here = game.region_coord();
         let player = game.world.player();

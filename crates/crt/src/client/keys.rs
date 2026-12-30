@@ -177,6 +177,17 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
                 },
             });
         }
+        // The keys that the warning of the safe mode names.
+        Input::Char(key @ ('!' | '\''))
+            if game.mode == crate::controls::Mode::Move && game.safe_mode_warns() =>
+        {
+            let id = if key == '!' {
+                "safemode"
+            } else {
+                "ignore_enemy"
+            };
+            return Some(Command::Action { id: id.into() });
+        }
         Input::Char('q' | 'Q') => return Some(Command::Quit {}),
         Input::Char('p' | 'P') => return Some(Command::Save {}),
         Input::Char('r' | 'R') => return Some(Command::Restart {}),
@@ -450,6 +461,7 @@ mod tests {
             g.aim = Some(AimCursor {
                 target: g.mission.world.player(),
                 thrown: None,
+                reach: false,
             });
         }),
         ("crafting", "wasd.<", |g| g.mode = Mode::Crafting),

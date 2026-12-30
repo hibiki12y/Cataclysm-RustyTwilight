@@ -308,7 +308,8 @@ fn the_wine_goes_into_the_chosen_tank_of_a_vehicle() {
         let want: &[u32] = if tanks == 2 { &[0, 0, 0, 10] } else { &[0, 10] };
         assert_eq!(filled, want);
         assert_eq!((charges(&game, glass), w.weapon_instance()), (0, None));
-        assert_eq!(w.elapsed_moves() - before, 1100);
+        // One second to pour, 1,000 moves for the wine and 112 for the glass.
+        assert_eq!(w.elapsed_moves() - before, 1112);
         replays(&game, start());
     }
 }
@@ -365,5 +366,31 @@ fn a_resident_who_puts_a_mug_away_is_named() {
     };
     let line = crate::view::news::line(data, &news).unwrap();
     assert!(line.text(Language::En).starts_with("Lin puts away the "));
-    assert!(line.text(Language::Ko).starts_with("Lin(이)가 "));
+    let ko = crate::translate::Tongue::bundled_korean();
+    let mug = ko.item_name_by_id(data, "ceramic_mug");
+    assert_eq!(
+        line.text(Language::Ko),
+        format!("Lin(이)가 {mug}(을)를 다시 넣었습니다.")
+    );
+    assert!(!mug.is_ascii(), "{mug}");
+}
+
+/// The lines of BN `drop_or_embed_projectile` for a vessel that breaks name
+/// it, in both languages.
+#[test]
+fn a_thrown_vessel_that_breaks_is_named() {
+    let (data, _) = populated_catalog();
+    for (id, burst, en, ko) in [
+        ("glass", false, "shatters!", "산산조각 났습니다!"),
+        ("balloon", true, "bursts!", "터졌습니다!"),
+    ] {
+        let item = data.item_kind(id).unwrap();
+        let news = crt_core::WorldNews::Broke { item, burst };
+        let line = crate::view::news::line(data, &news).unwrap();
+        assert!(line.text(Language::En).ends_with(en));
+        let korean = crate::translate::Tongue::bundled_korean();
+        let name = korean.item_name_by_id(data, id);
+        assert!(!name.is_ascii(), "{name}");
+        assert_eq!(line.text(Language::Ko), format!("{name}(이)가 {ko}"));
+    }
 }

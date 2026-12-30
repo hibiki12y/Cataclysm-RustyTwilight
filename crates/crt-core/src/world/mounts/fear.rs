@@ -365,6 +365,7 @@ impl World<'_> {
         if landings.is_empty() {
             return;
         }
+        self.drop_furniture_grip();
         let dodge = self.fall_dodge(now);
         let rolls = &mut self.mount_fear_mut().expect("fear rules").rolls;
         let to = landings[rolls.below(landings.len() as u64) as usize];
