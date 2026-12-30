@@ -96,6 +96,20 @@ fn radiation_stat_mods_match_bn_and_are_gated() {
     assert_eq!(mods.dexterity, -4);
     assert_eq!(mods.intelligence, -5);
     assert_eq!(mods.perception, -4);
+
+    // Effective attributes and survivor reflect radiation on all four stats even without surgery.
+    let eff = current
+        .effective_attributes()
+        .expect("effective attributes with survivor");
+    assert_eq!(eff.strength, 2);
+    assert_eq!(eff.dexterity, 4);
+    assert_eq!(eff.intelligence, 3);
+    assert_eq!(eff.perception, 4);
+    let eff_surv = current
+        .effective_survivor()
+        .expect("effective survivor with survivor");
+    assert_eq!(eff_surv.strength, 2);
+    assert_eq!(eff_surv.dexterity, 4);
 }
 
 /// What: `rad_badge_color` matches BN's exact thresholds (`src/item.cpp`).

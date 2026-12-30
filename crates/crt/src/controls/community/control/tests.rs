@@ -50,18 +50,43 @@ fn control_is_taken_and_returned_from_the_orders_list() {
         );
     }
     // Character sheet reflects the controlled companion rather than the original player.
-    let companion_name = game
+    let companion = game
         .mission
         .world
         .controlled_companion()
-        .expect("controlling companion")
-        .name;
+        .expect("controlling companion");
+    let companion_name = companion.name;
+    let companion_stats = companion.stats;
     game.key('%').unwrap();
+    let snap = crate::view::snapshot::Snapshot::new(
+        &game,
+        crate::client::status::Status::default(),
+        Language::En,
+    );
+    let expected_companion_block = crate::view::snapshot::StatBlock {
+        strength: companion_stats.strength,
+        dexterity: companion_stats.dexterity,
+        intelligence: companion_stats.intelligence,
+        perception: companion_stats.perception,
+        strength_base: None,
+        dexterity_base: None,
+        intelligence_base: None,
+        perception_base: None,
+    };
+    assert_eq!(snap.hud.stats, Some(expected_companion_block));
+    assert_eq!(
+        snap.character_sheet.as_ref().unwrap().stats,
+        expected_companion_block
+    );
     for frame in frames(&game) {
         assert!(frame.contains(&companion_name), "{frame}");
         assert!(
             frame.contains("동료 몸 조종 중") || frame.contains("Controlling companion"),
             "{frame}"
+        );
+        assert!(
+            !frame.contains(&format!("({})", companion_stats.strength)),
+            "companion stats must not show player base diff:\n{frame}"
         );
     }
     game.cancel();

@@ -20,6 +20,7 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 0).min(limit);
         let bonus = self.native_bonus(|e| e.strength)
+            + self.radiation_stat_mods().strength
             + self.relic_stat("STRENGTH", base)
             + self.addiction_stat_penalties()[0]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Strength))
@@ -31,7 +32,7 @@ impl World<'_> {
                 (i32::from(base) + bonus).clamp(1, limit.into()) as u8
             };
         }
-        let mut extra = self.implant_stat("STR") + bonus + self.radiation_stat_mods().strength;
+        let mut extra = self.implant_stat("STR") + bonus;
         for (b, _) in self
             .installed_bionics()
             .filter(|(b, _)| b.active_strength != 0 && self.bionic_active(&b.id))

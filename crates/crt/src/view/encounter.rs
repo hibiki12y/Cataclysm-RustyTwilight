@@ -347,16 +347,7 @@ impl View {
         let mut lines = vec![
             self.paint(RUST, line(&header)),
             format!("  {}    {}", self.health(game), self.combat_stats(game)),
-            format!(
-                "  {}   {} {}   {} {}   {} {}",
-                self.stamina(game, profile),
-                tr("힘", "STR"),
-                profile.strength,
-                tr("민첩", "DEX"),
-                profile.dexterity,
-                tr("근접전투", "Melee"),
-                profile.melee
-            ),
+            self.inventory_stat_line(game, profile, cols, "   "),
             self.paint(
                 WATER,
                 line(&if load.storage_ml == 0 {
