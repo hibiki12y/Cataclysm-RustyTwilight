@@ -509,6 +509,32 @@ fn a_pursuer_can_die_on_a_stair_landing_and_stay_dead_on_restore() {
     assert_eq!(saved(&fresh), saved(&w));
 }
 
+/// What: a hallucination that hunts the survivor stays behind on the stairs.
+/// Why: it is no creature of its floor, so the save could not say where it came
+/// from. How: imagine a zombie beside the stairs, go down and save.
+#[test]
+fn a_hallucination_does_not_follow_over_the_stairs() {
+    let mut fresh = initial("t_stairs_down", "");
+    fresh.enable_wave(crate::Wave::CURRENT).unwrap();
+    fresh.enable_monster_tactics().unwrap();
+    fresh.enable_advanced_tactics().unwrap();
+    fresh.enable_lifecycle(42).unwrap();
+    let mut w = fresh.clone();
+    w.spawn_hallucination("mon_zombie", Point { x: 4, y: 1 })
+        .unwrap();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    let lower = || level("t_stairs_up", "");
+    w.enter_zone_at("level/0/0/-1", Some(lower()), EAST)
+        .unwrap();
+    assert_eq!(w.approaching_monsters(), 0);
+    w.advance_time(800).unwrap();
+    assert!(w.monsters().is_empty());
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(lower()))
+        .unwrap();
+    assert_eq!(saved(&fresh), saved(&w));
+}
+
 /// A failed placement in an already full ground stack must not partially salvage
 /// the shotgun, consume moves, remove the trap or change the next random roll.
 #[test]

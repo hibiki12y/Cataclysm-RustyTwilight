@@ -50,6 +50,12 @@ impl Monster<'_> {
     pub fn is_hallucination(&self) -> bool {
         self.hallucination.is_some()
     }
+
+    /// A summon or a hallucination. It is no part of the population of its
+    /// area, so no record may name it after it is gone.
+    pub(in crate::world) fn is_passing(&self) -> bool {
+        self.summon.is_some() || self.is_hallucination()
+    }
 }
 
 /// Dedicated non-overlapping slot range above `Summons` (`128` slots) and below `Bodies`.
