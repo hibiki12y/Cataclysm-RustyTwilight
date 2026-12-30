@@ -904,5 +904,6 @@ pub(super) const GAS_PUMP: Job = Job {
         let at = pump(w, work.order.worker, &work.order.target).context("the pump is gone")?;
         done(w.dispense_gas(at, &work.order.pick, &mut work.rolls)?)
     },
+    vehicle: |order| tank_pick(&order.pick).map(|(vehicle, _)| vehicle),
     ..Job::PLAIN
 };

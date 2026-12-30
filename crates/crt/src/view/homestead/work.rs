@@ -85,7 +85,11 @@ impl Language {
             if let (true, Target::Square(p)) = (near, &line.order.target) {
                 mark(*p, Shape::Frame, Tone::Warn);
             }
-            let cells = [self.work_title(line), place, format!("{}%", percent(work))];
+            let cells = [
+                self.work_title(world, line),
+                place,
+                format!("{}%", percent(work)),
+            ];
             let mut row = PanelRow::new(paused.row, cells);
             let left = world.work_time(work).unwrap_or(work.remaining());
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
@@ -120,7 +124,7 @@ impl Language {
                 Err(_) => tr("불가", "No").into(),
             };
             let cells = [
-                self.work_title(offer),
+                self.work_title(world, offer),
                 self.work_place(game, &offer.order.target),
                 state.clone(),
             ];
@@ -207,12 +211,16 @@ impl Language {
         }
     }
 
-    fn work_title(self, offer: &Offer) -> String {
-        let name = self.text(offer.job.name.0, offer.job.name.1);
-        match &offer.label {
-            Some(label) => format!("{name}: {}", self.said(label)),
-            None => name.into(),
+    fn work_title(self, world: &World, offer: &Offer) -> String {
+        let mut title = self.text(offer.job.name.0, offer.job.name.1).to_owned();
+        let vehicle = (offer.job.vehicle)(&offer.order).and_then(|id| world.vehicle(id));
+        if let Some(vehicle) = vehicle {
+            title.push_str(&format!(": {}", self.vehicle_name(world, vehicle)));
         }
+        if let Some(label) = &offer.label {
+            title.push_str(&format!(": {}", self.said(label)));
+        }
+        title
     }
 
     fn work_item(self, game: &Session, id: u64) -> Option<(String, bool)> {
