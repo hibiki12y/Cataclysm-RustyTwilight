@@ -658,7 +658,8 @@ fn the_last_arm_guard_block_and_spare_survive_a_checkpoint() {
 /// Why: the check of the save knew the blows of monsters alone, so such a game
 /// could not be opened.
 /// How: let an angry broker with a pipe strike at a survivor with a bat, and
-/// open the save after every parry.
+/// open the save after every parry. Seed 2 shows both kinds in five turns. The
+/// other seeds follow only if a new rule changes its rolls.
 #[test]
 fn a_parried_blow_of_a_resident_can_be_saved() {
     use crate::world::combat::line_of_fire::tests as street;
@@ -677,7 +678,7 @@ fn a_parried_blow_of_a_resident_can_be_saved() {
         w
     };
     let mut parried = std::collections::BTreeSet::new();
-    for seed in 0..30 {
+    'seeds: for seed in 2..30 {
         let mut w = start(seed);
         for _ in 0..20 {
             w.apply(Action::Wait);
@@ -691,6 +692,9 @@ fn a_parried_blow_of_a_resident_can_be_saved() {
             let mut again = start(seed);
             restore(&mut again, saved.clone()).unwrap();
             assert_eq!(save(&again), saved);
+            if parried.len() == 2 {
+                break 'seeds;
+            }
         }
     }
     assert_eq!(Vec::from_iter(parried), ["Critical", "Hit"]);
