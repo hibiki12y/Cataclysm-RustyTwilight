@@ -38,7 +38,11 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        let mut world = World::new(map, at)?;
+        let mut world = if self.origin[2] > 0 && self.boarding.is_some() {
+            World::new_aboard(map, at)?
+        } else {
+            World::new(map, at)?
+        };
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
         // installed gun parts and wear as the survivor. Select the rules

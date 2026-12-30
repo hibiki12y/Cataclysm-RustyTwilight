@@ -536,3 +536,77 @@ fn a_native_resident_keeps_their_saved_dexterity() {
         w.restore_snapshot(&state, |_| unreachable!()).unwrap();
     }
 }
+
+/// A small electric helicopter two floors above a field. Only the pilot's
+/// submap is written, once for each floor.
+fn helicopter(control: bool) -> Files {
+    let part =
+        |id: &str, item: &str, x| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":0});
+    let mut parts = vec![
+        part("frame_cross", "frame", 0),
+        part("seat", "seat", 0),
+        part("controls", "vehicle_controls", 0),
+        part("frame_cross", "frame", -1),
+        part("engine_electric_large", "motor_large", -1),
+        part("small_civilian_rotors", "small_helicopter_rotor", -1),
+        part("storage_battery", "storage_battery", -1),
+    ];
+    parts[1]["passenger_id"] = json!(1);
+    parts[1]["flags"] = json!(1);
+    parts[6]["base"]["charges"] = json!(50_000);
+    let craft = json!({"type":"SmallFlier1","name":"Wasp","posx":5,"posy":5,
+        "faceDir":0,"velocity":1788,"engine_on":true,"flying":true,"parts":parts});
+    let f = source(vehicle(), control, false);
+    let mut sky = Vec::new();
+    for z in 0..=2 {
+        fs::create_dir_all(f.0.join(format!("maps/-1.-1.{z}"))).unwrap();
+        let ground = if z == 0 { "t_grass" } else { "t_open_air" };
+        let mut cells = json!([{"version":30,"coordinates":[-1,-1,z],"terrain":[[ground,144]]}]);
+        if z == 2 {
+            cells[0]["vehicles"] = json!([craft]);
+        }
+        sky.push(cells);
+    }
+    for (z, cells) in sky.iter().enumerate() {
+        fs::write(
+            f.0.join(format!("maps/-1.-1.{z}/-1.-1.{z}.map")),
+            cells.to_string(),
+        )
+        .unwrap();
+    }
+    f.write(
+        "test.sav",
+        json!({"turn":43200,"player":{"id":1,"name":"Pilot","abs_pos":[-7,-7,2],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_missions":[7],
+            "in_vehicle":true,"controlling_vehicle":control}}),
+    );
+    f
+}
+
+/// What: a BN save made in the air opens in the air, with the speed and the
+/// running engine of the helicopter, and it flies on after a reload. Why: a
+/// vehicle that arrives without them falls in its first turn. How: load a
+/// pilot at 1788 cm/s, ten squares in a turn, two floors up, then brake and
+/// save. A passenger whose autopilot steers keeps the engine too.
+#[test]
+fn a_save_from_the_air_opens_in_the_air() {
+    for control in [true, false] {
+        let save = helicopter(control).load().unwrap();
+        let mut w = start(&save);
+        assert_eq!(w.map().elevation(), 2);
+        let car = w.boarded_vehicle().unwrap();
+        assert_eq!((car.id, car.engine_on, car.speed), (1, true, 10));
+        let report = w.flight_report(1).unwrap();
+        assert!(report.flying && report.lift > report.weight, "{report:?}");
+        assert_eq!(w.passenger_only(), !control);
+        if control {
+            w.drive_native_vehicle(Brake).unwrap();
+            assert_eq!(w.map().elevation(), 2);
+        }
+        let mut restored = start(&save);
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(snapshot(&restored), snapshot(&w));
+    }
+}

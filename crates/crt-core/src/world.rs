@@ -614,7 +614,22 @@ impl<'a> World<'a> {
             map.standing_cost(player).is_some(),
             "invalid starting position {player:?}"
         );
-        Ok(Self {
+        Ok(Self::placed(map, player))
+    }
+
+    /// The same for somebody whom a vehicle may hold up in the air. The
+    /// fleet checks the seat.
+    pub(in crate::world) fn new_aboard(map: Map<'a>, player: Point) -> Result<Self> {
+        let open = |cell: Cell<'_>| cell.move_cost().is_some();
+        ensure!(
+            map.elevation() > 0 && map.resident(player).is_some_and(open),
+            "invalid starting position {player:?}"
+        );
+        Ok(Self::placed(map, player))
+    }
+
+    fn placed(map: Map<'a>, player: Point) -> Self {
+        Self {
             map,
             zones: zones::Zones::default(),
             wave: None,
@@ -746,7 +761,7 @@ impl<'a> World<'a> {
             sound_epoch: 0,
             sight_epoch: 0,
             parallel_opts: None,
-        })
+        }
     }
 
     pub fn map(&self) -> &Map<'a> {

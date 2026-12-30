@@ -232,6 +232,8 @@ pub(crate) enum Question {
     Step(#[serde(skip)] char),
     /// Ask before attacking a non-hostile resident, never during replay.
     Attack(#[serde(skip)] Attack),
+    /// Ask before a plane in the air loses its pilot.
+    LetGo(#[serde(skip)] char),
     /// The item list asks before a harmful meal and before it drops clothes
     /// that fit nowhere. The list keeps this question itself.
     Meal,
@@ -875,6 +877,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                     game.question = Some(Question::Step(key));
                 } else if let Some(attack) = game.attack_warning(key) {
                     game.question = Some(Question::Attack(attack));
+                } else if game.lets_go(key) {
+                    game.question = Some(Question::LetGo(key));
                 } else {
                     if matches!(key, '\n' | '.') {
                         save_before_sleep(None, slots, game, storage)?;
@@ -974,7 +978,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::Answer { yes } => match question {
             Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
-            Some(Question::Step(key)) if yes => saved = press_key(key, game, storage)?,
+            Some(Question::Step(key) | Question::LetGo(key)) if yes => {
+                saved = press_key(key, game, storage)?
+            }
             Some(Question::Attack(attack)) => {
                 if yes && game.attack_warning(attack.key) == Some(attack) {
                     if attack.key == '.' {
@@ -986,7 +992,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                     }
                 }
             }
-            Some(Question::Restart | Question::Step(_) | Question::Meal) => {}
+            Some(Question::Restart | Question::Step(_) | Question::LetGo(_) | Question::Meal) => {}
             None => return Err(Refused::NotNow.because("no question is open")),
         },
         Command::Slot { index } => {

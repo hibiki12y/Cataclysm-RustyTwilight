@@ -27,6 +27,9 @@ mod drive;
 mod farming;
 mod faults;
 mod fittings;
+mod flight;
+pub(in crate::world) use flight::AIR_SPEEDS;
+pub use flight::{Blocker, ClimbRefusal, FlightReport, Plunge};
 mod foldables;
 pub(crate) use foldables::UnfoldVehicle;
 mod generators;
@@ -251,6 +254,8 @@ pub(super) struct Fleet {
     /// See `World::crew_square`. Only set while a drive is under way.
     crew: Option<[i16; 2]>,
     rolled: Option<seats::Rolled>,
+    /// The fall of the last action. Not saved.
+    plunge: Option<flight::Plunge>,
 }
 
 #[derive(Clone, Debug)]
@@ -448,6 +453,7 @@ impl World<'_> {
     pub(super) fn clear_rolled(&mut self) {
         if let Some(fleet) = &mut self.fleet {
             fleet.rolled = None;
+            fleet.plunge = None;
         }
     }
 
@@ -497,6 +503,7 @@ impl World<'_> {
             starting: None,
             crew: None,
             rolled: None,
+            plunge: None,
             data: data.clone(),
             calendar,
             sight: Default::default(),

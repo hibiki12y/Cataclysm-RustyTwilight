@@ -119,7 +119,9 @@ impl Language {
         } else {
             tr("조명 끔", "Dark")
         };
-        let wheels = if world.vehicle_hazards_enabled() {
+        let craft = world.flight_report(v.id);
+        // Skids, floats and a machine in the air need no wheels.
+        let wheels = if world.vehicle_hazards_enabled() && craft.is_none() {
             match world.vehicle_speed_limit(v.id) {
                 Some(0) => tr("바퀴 지지 불가   ", "No wheel support   "),
                 Some(1) => tr("속도 제한 1   ", "Speed limit 1   "),
@@ -140,6 +142,15 @@ impl Language {
             v.charge(),
             world.vehicle_capacity(v.id).unwrap_or_default()
         );
+        if let Some(craft) = craft {
+            let share = u64::from(craft.lift) * 100 / u64::from(craft.weight.max(1));
+            line.push_str(&format!(
+                "{gap}{} {}{gap}{} {share}%",
+                tr("고도", "Altitude"),
+                craft.altitude,
+                tr("양력", "Lift"),
+            ));
+        }
         if world.cruise_enabled() {
             use crt_core::vehicles::AutopilotMode;
             if let Some(target) = world.vehicle_cruise(v.id) {
@@ -552,11 +563,14 @@ impl View {
                             "W/S accelerate/reverse   A/D turn   . coast",
                         )
                     }),
-                    line(tr(
-                        "5 제동   정차 후에만 차량 작업 가능",
-                        "5 brake   Stop before working on the vehicle.",
-                    )),
                 ]);
+                if world.flight_report(v.id).is_some() {
+                    lines.push(line(tr("< 상승   > 하강", "< ascend   > descend")));
+                }
+                lines.extend([line(tr(
+                    "5 제동   정차 후에만 차량 작업 가능",
+                    "5 brake   Stop before working on the vehicle.",
+                ))]);
             }
             lines.extend([
                 rule.clone(),

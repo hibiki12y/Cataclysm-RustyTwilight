@@ -428,8 +428,17 @@ impl World<'_> {
         let hazards = self.vehicle_hazards_enabled();
         let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
             && self.is_watercraft_ready(&v, &data);
+        let flight = self.aloft(&v, &data);
         ensure!(
-            !hazards || watercraft || v.rolling_limit(&data, self.map.catalog()) > 0,
+            // Every stop of the autopilot is a full stop.
+            !flight.is_some_and(|f| !f.flies_at(0)) && (flight.is_none() || zone == v.zone),
+            "no valid autodrive path"
+        );
+        ensure!(
+            !hazards
+                || watercraft
+                || flight.is_some()
+                || v.rolling_limit(&data, self.map.catalog()) > 0,
             "vehicle has insufficient wheel support"
         );
         self.tow_limited_speed(v.id, v.speed, 1)?;
@@ -514,11 +523,17 @@ impl World<'_> {
         let hazards = self.vehicle_hazards_enabled();
         let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
             && self.is_watercraft_ready(&v, &data);
-        if hazards && !watercraft && v.rolling_limit(&data, self.map.catalog()) == 0 {
+        let flight = self.aloft(&v, &data);
+        if hazards
+            && !watercraft
+            && flight.is_none()
+            && v.rolling_limit(&data, self.map.catalog()) == 0
+        {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
         }
         if !matches!(action, AutodriveAction::Forward)
             && !watercraft
+            && flight.is_none()
             && !v.working(&data).any(|(_, d)| d.flags.contains("STEERABLE"))
         {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
@@ -588,7 +603,9 @@ impl World<'_> {
         if source.is_none() && !exploded {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
         }
-        if let Some(source) = source {
+        if let Some(craft) = flight {
+            next.burn_aloft(&mut v, &data, craft.cruise_load(false))?;
+        } else if let Some(source) = source {
             if !(exploded && !v.engine_on) {
                 v.run_engine(&mut next, &data, source)?;
             }

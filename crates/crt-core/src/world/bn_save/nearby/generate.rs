@@ -798,6 +798,39 @@ impl<'a> World<'a> {
         Ok(Some(id))
     }
 
+    /// The ground beside the column of the active area, drawn if nobody has
+    /// been there. `None` where nothing tells what is there.
+    pub(in crate::world) fn ground_beside(
+        &mut self,
+        maps: Option<&MapLibrary>,
+        dir: Direction,
+    ) -> Result<Option<String>> {
+        let origin = self
+            .map
+            .native
+            .as_ref()
+            .context("not an area of a BN world")?
+            .origin;
+        let start = self
+            .zone_map(self.initial_zone_id())
+            .and_then(|m| m.native.as_ref())
+            .context("missing native start")?
+            .origin;
+        let Some(side) = border(dir) else {
+            return Ok(None);
+        };
+        let [x, y, _] = adjacent(origin, side);
+        let ground = [x, y, 0];
+        let id = self.native_zone_name(ground, start);
+        if self.zone_map(&id).is_none() {
+            let (Some(maps), Some((id, ground))) = (maps, self.undrawn_area(ground)) else {
+                return Ok(None);
+            };
+            self.draw_beside(maps, id, ground, None)?;
+        }
+        Ok(Some(id))
+    }
+
     /// The areas that a save says were drawn during play.
     pub(in crate::world) fn drawn_areas(state: Option<&UnsavedState>) -> Vec<Abs> {
         state.map_or_else(Vec::new, |s| s.areas.iter().copied().collect())

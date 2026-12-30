@@ -171,7 +171,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 
 브라우저 검사는 `bash crates/scripts/check-web.sh`로 실행합니다. 브라우저가 설치된 Playwright 패키지 경로를 `CRT_PLAYWRIGHT_DIR`에 지정한 뒤 `node crates/scripts/check-web-creation.mjs "$PWD/target/release/crt" chromium`으로 단독 게임과 로비의 생성, 저장, 재시작을 검사할 수 있습니다.
 
-차량 조사도 같은 브라우저에서 확인할 수 있습니다. `node crates/scripts/web-bn-vehicle-live.mjs "$PWD/target/release/crt" chromium`은 새 캐릭터로 오토바이를 조사합니다. `node crates/scripts/web-bn-vehicle-layout.mjs crates/crt/web chromium`은 가로·세로 화면에서 도면과 버튼 배치를 검사합니다.
+차량 조사도 같은 브라우저에서 확인할 수 있습니다. `node crates/scripts/web-bn-vehicle-live.mjs "$PWD/target/release/crt" chromium`은 새 캐릭터로 오토바이를 조사하고 헬리콥터로 이착륙합니다. `node crates/scripts/web-bn-vehicle-layout.mjs crates/crt/web chromium`은 가로·세로 화면에서 도면과 버튼 배치를 검사합니다.
 
 - **클라이언트 경계**: `client::apply`, `client::status::status`, `Snapshot::new`, `View::inspect`만 사용합니다. 플레이어(`/ws?role=player`)와 읽기 전용 관전자(`/ws?role=watch`, 명령 차단·`hud.seed` 및 화면 시드 가림)를 구분하며, 기본 웹 타일셋은 `MSX++UnDeadPeopleEdition`(9종 전체 지원)입니다.
 - **로컬 플레이**의 기본 주소는 `127.0.0.1:8080`입니다. 루프백 외 주소는 `--web-allow-remote`를 명시해야 열리며 표준 오류에 경고가 표시됩니다. 이 옵션은 인증이나 TLS를 제공하지 않습니다. 관전 링크로 접속 권한을 관리할 수 없으므로 서버를 외부에 직접 공개하지 마세요.
@@ -579,6 +579,20 @@ cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 [동승 경로](crt/data/road-trip.keys)는 시드 4에서 동료 1번, 자동차 2번과 화물 7번을 서쪽 옷가게 구역으로 옮깁니다.
 돌아오면 붕대 3회분과 원래 물품 번호를 확인할 수 있습니다. 같은 자리에 다른 탑승자나 차체를 놓을 수 없습니다.
 타일 단위 회전, 가속, 충돌 피해와 연료 소모는 CRT의 [주행 규칙](crt-core/src/world/vehicles/drive.rs)을 따릅니다.
+
+### 헬리콥터, 비행기와 비행선
+
+0.211.0부터 시작한 게임에서는 회전날개, 날개, 기구가 달린 차량으로 [날 수 있습니다](crt-core/src/world/vehicles/flight.rs). 새 웹 캐릭터의 **마지막 비행** 시나리오에는 헬리콥터, 비행기, 비행선으로 시작하는 직업이 있습니다.
+
+- 조종석에서 시동을 켜고 BN처럼 **<**(PgUp)로 올라가고 **>**(PgDn)로 내려갑니다. 터미널에서는 **]**와 **[**입니다. 화면을 눌러 조작할 때는 **행동**에서 **상승**과 **하강**을 고릅니다. 한 번에 한 층씩, 10층까지 올라갑니다.
+- 차량 패널은 고도와 양력을 보여 줍니다. 양력은 무게에 대한 비율이라 100%를 넘어야 뜹니다. 웹에서 이 줄을 가리키면 안전 속도, 최고 속도와 이륙 속도가 나옵니다.
+- 헬리콥터는 제자리에서 뜨고 공중에 머물지만 떠 있는 동안에도 연료를 씁니다. 비행기는 활주해서 이륙 속도를 넘겨야 뜨고, 느려지면 떨어집니다. 비행선은 시동을 꺼도 떠 있습니다.
+- 뜨지 못하는 이유는 BN의 문구로 알려 줍니다. 위가 막혔거나, 아래에 장애물이 있거나, 경사로 위이거나, 양력이 모자란 경우입니다. 거절된 조작은 시간을 쓰지 않습니다.
+- 지붕에도 내릴 수 있습니다. 구역의 경계를 넘으면 처음 가는 땅도 만들어집니다. 위에서는 [아래층](crt-core/src/world/senses/openings.rs)이 내려다보이고, 웹에서는 경계 너머의 땅도 보입니다.
+- 회전날개가 벽이나 생물에 닿으면 그 날개가 부서집니다. 연료가 떨어지거나 날개가 부서져 양력을 잃으면 [추락합니다](crt-core/src/world/vehicles/flight/fall.rs). 떨어진 높이와 무게로 부품, 아래에 있던 것과 탑승자의 피해를 계산하며, 안전띠가 없으면 좌석에서 튕겨 나갑니다.
+- 제자리에 머물 수 있는 기체에만 공중 자동주행을 쓸 수 있습니다.
+
+[비행 시험](crt-core/src/world/vehicles/flight/flying.rs)은 이륙, 체공, 옥상 착륙, 경계 통과와 추락의 모든 단계에서 저장하고 다시 불러옵니다. [양력 시험](crt-core/src/world/vehicles/flight/tests.rs)은 BN 항공기 38종의 수치를 BN 실행 결과와 비교합니다.
 
 ## 붙잡기에서 벗어나고 무술 익히기
 

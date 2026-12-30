@@ -7,7 +7,7 @@ use crate::{catalog::checkout::checkout, overmap::ScenarioStart, Calendar, Survi
 const NONE: FloorSource<'static> = FloorSource::Bare;
 
 /// The usual start of a new game: a shelter in its overmap.
-fn shelter(wave: Wave) -> Result<(World<'static>, &'static MapLibrary)> {
+pub(in crate::world) fn shelter(wave: Wave) -> Result<(World<'static>, &'static MapLibrary)> {
     let (data, maps) = checkout();
     let (mut world, _) = World::new_scenario(
         data,
@@ -44,7 +44,7 @@ fn json(world: &World<'_>) -> Result<String> {
     Ok(serde_json::to_string(&world.snapshot()?)?)
 }
 
-fn reload(
+pub(in crate::world) fn reload(
     initial: &World<'static>,
     world: &World<'static>,
     maps: &MapLibrary,

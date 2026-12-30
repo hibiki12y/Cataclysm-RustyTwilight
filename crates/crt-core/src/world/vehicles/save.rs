@@ -136,6 +136,9 @@ impl World<'_> {
         } else {
             BTreeSet::new()
         };
+        // The wreck of an aircraft can have lost what made it fast.
+        let flight = self.in_wave(crate::world::gates::V_FLIGHT);
+        let speeds = if flight { -8..=30 } else { -2..=4 };
         for (i, v) in saved.vehicles.iter().enumerate() {
             let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
             let custom = v.prototype == "none" && saved.assembly.is_some();
@@ -166,7 +169,7 @@ impl World<'_> {
                     && (custom || template.is_some_and(|model| !model.parts.is_empty()))
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()
-                    && (-2..=4).contains(&v.speed)
+                    && speeds.contains(&v.speed)
                     && (v.speed == 0 || v.engine_on),
                 "invalid vehicle identity or motion"
             );
@@ -359,7 +362,11 @@ impl World<'_> {
             }
             if self.vehicle_hazards_enabled() && v.speed != 0 {
                 ensure!(
-                    v.speed.abs() <= v.rolling_limit(data, map.catalog())
+                    (flight
+                        && v.parts
+                            .iter()
+                            .any(|p| super::flight::lifts(data.part_def(p)))
+                        || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
                         && v.source(data, 2).is_some(),
                     "invalid wheel support or drive power"
                 );

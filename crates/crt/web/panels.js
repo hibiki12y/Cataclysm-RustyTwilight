@@ -1066,6 +1066,17 @@ export function renderSidebar(els, state, handlers = {}) {
         tank.appendChild(el('span', 'bn-fg-gray', 'E...F'.slice(needle + 1)));
       }
       els.bnVehicle.appendChild(tank);
+      const air = veh.flight;
+      if (air) {
+        const row = el('div', 'bn-wield-line');
+        row.appendChild(el('span', 'bn-fg-gray', tr(lang, '고도: ', 'altitude: ')));
+        row.appendChild(el('span', air.flying ? 'bn-fg-lcyan' : 'bn-fg-gray', `${air.altitude}`));
+        row.appendChild(el('span', 'bn-fg-gray', tr(lang, '  양력: ', '  lift: ')));
+        row.appendChild(el('span', air.lift > 100 ? 'bn-fg-lgreen' : 'bn-fg-lred', `${air.lift}%`));
+        row.title = [`${tr(lang, '공중 안전/최고 속도', 'Air Safe/Top Speed')}: ${air.safe}/${air.top} km/h`,
+          air.takeoff > 0 && `${tr(lang, '이륙 속도', 'Liftoff Speed')}: ${air.takeoff} km/h`].filter(Boolean).join(' · ');
+        els.bnVehicle.appendChild(row);
+      }
       // BN has no room for these. The tooltip keeps them.
       els.bnVehicle.title = [veh.name, veh.engine_on ? tr(lang, '시동', 'Engine on') : tr(lang, '정지', 'Engine off'),
         veh.lights_on && tr(lang, '전조등', 'Lights'), veh.locked && tr(lang, '잠김', 'Locked'),

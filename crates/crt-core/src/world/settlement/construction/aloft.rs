@@ -314,4 +314,4 @@ impl Tile {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::world) mod tests;

@@ -45,6 +45,7 @@ const SYSTEMS: &[System] = &[
     super::links::SUMMONED,
     super::links::ZONES,
     super::links::CREW,
+    super::flight::ROW,
     super::propulsion::ROW,
     super::farming::ROW,
     #[cfg(test)]
