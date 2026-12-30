@@ -2062,7 +2062,7 @@ cargo run --quiet --locked -- --import-bn-world demo/mount_guard/test.sav --seed
 cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 42 --replay '.?'
 ```
 
-The zombie drops from 80 HP to 73 and then to 61. Willow stays in place with 90 HP. The last two commands let the same enemy attack you on horseback and on foot. Its attack roll is 35. You roll 20 on horseback and take 11 damage. On foot you roll 40 and dodge. Press **_** to see how riding affects your dodge and when the change takes effect.
+The zombie drops from 80 HP to 67 and then to 45. Willow stays in place with 90 HP. The last two commands let the same enemy attack you on horseback and on foot. Its attack roll is 35. You roll 20 on horseback and take 11 damage. On foot you roll 40 and dodge. Press **_** to see how riding affects your dodge and when the change takes effect.
 
 ## Push a companion one tile away
 
@@ -2249,7 +2249,7 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 ```
 
 - One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
-- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
+- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 6 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
 - The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
 - The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
 
@@ -2259,7 +2259,7 @@ In a new campaign or a BN world first imported with v0.206.0 or later, some mons
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
-cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'dd' --save breach-v206.json
+cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'd' --save breach-v206.json
 cargo run --quiet --locked -- --load breach-v206.json --replay 'dw'
 cargo run --quiet --locked -- --import-bn-world demo/fuel_fire/test.sav --seed 317 --replay 'd#'
 cargo run --quiet --locked -- --import-bn-world demo/fuel_spark/test.sav --seed 317 --replay 'd'
@@ -2268,7 +2268,7 @@ cargo run --quiet --locked -- --load burning-v206.json --replay '...'
 ```
 
 - Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
-- The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
+- One strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
 - The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
 - The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
 - The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.

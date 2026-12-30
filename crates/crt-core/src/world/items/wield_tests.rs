@@ -47,7 +47,7 @@ fn carry(w: &mut World<'_>, id: &str) -> u64 {
 fn timed(w: &mut World<'_>, action: Action) -> (Outcome, u64) {
     let before = w.elapsed_moves;
     let outcome = w.apply(action);
-    (outcome, u64::from(w.elapsed_moves - before))
+    (outcome, w.elapsed_moves - before)
 }
 
 /// Save, load and save again: both saves must be the same.

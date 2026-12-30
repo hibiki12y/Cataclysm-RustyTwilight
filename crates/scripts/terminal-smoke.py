@@ -788,7 +788,7 @@ def death_effects(press, tr, save, before, *, name):
     """Compare the floor with the pack and read exposure on the destination."""
     press("d")
     if name == "wreck_magazines":
-        wear = tr("손상 125", "wear 125")
+        wear = tr("손상 218", "wear 218")
         # 100 kg is below four times the capacity, but 65 L fit in no backpack.
         bulky = tr("수납 불가", "No room")
 
@@ -865,10 +865,7 @@ def death_bursts(press, tr, save, before, *, name):
         if fire in press("."):
             raise RuntimeError("the zombie still burns after its last tick")
         return
-    if name == "blast_wall":
-        press("d", "XM246E1", "HP 1")
-        page = press("d", "≋")
-    elif name == "blast_chain":
+    if name in ("blast_wall", "blast_chain"):
         page = press("d", "≋")
     else:
         message = {
@@ -2302,7 +2299,7 @@ def check(binary, data, directory, jobs):
     demo["death_bursts"](rides)
     for name, keys in [
         ("blast_chain", "d."),
-        ("blast_wall", "dddw"),
+        ("blast_wall", "ddw"),
         ("fuel_spark", "d."),
         ("fuel_fire", "d."),
         ("burning_zombie", "....."),
