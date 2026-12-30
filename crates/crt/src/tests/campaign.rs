@@ -598,3 +598,41 @@ fn bridgehead_ground_restores_across_all_orientations() {
         .unwrap();
     assert_eq!(restored.world.active_zone(), zone_id);
 }
+
+/// What: a campaign of the terminal starts in a lab with gear that finds no
+/// room on the survivor. Why: the gear lay on the stairs of the valley, and the
+/// start stopped with "changed surface landing". How: start the professions
+/// that carry too much, look for it beside them and load the game.
+#[test]
+fn a_campaign_starts_in_a_lab_with_too_much_gear() {
+    let (data, maps) = checkout();
+    for (scenario, profession) in [
+        ("lab_chal", "labtech"),
+        ("lab_chal", "bionic_labtech"),
+        ("lab_staff", "bionic_installer"),
+    ] {
+        let options = crt_core::character::CharacterOptions {
+            scenario: scenario.into(),
+            profession: profession.into(),
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            seed: Some(1),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            ..Default::default()
+        };
+        let game = Session::new(start.build(data, Some(maps)).unwrap());
+        let world = &game.mission.world;
+        assert!(world.elevation() < 0, "{profession}");
+        let here = world.player();
+        let near = std::iter::once(here).chain(Direction::ALL.map(|d| here.neighbor(d).unwrap()));
+        let on_floor = near.flat_map(|p| world.ground_instances_at(p)).count();
+        assert!(on_floor > 0, "{profession}");
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let loaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert!(crate::checkpoint::encode(data, &loaded).unwrap() == bytes);
+    }
+}

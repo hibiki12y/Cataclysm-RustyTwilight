@@ -85,11 +85,18 @@ impl World<'_> {
             !outfit.reject_overfilled_guns,
         )?;
         if outfit.transfer_overflow {
-            for &id in &issued.ground {
-                self.collect(self.instance(id).context("missing starting equipment")?);
-            }
+            self.hold_starting_gear(&issued.ground)?;
         }
         Ok(issued)
+    }
+
+    /// Take the overflow along to the floor where the survivor starts.
+    /// [`Self::unpack_starting_gear`] puts it down there.
+    pub fn hold_starting_gear(&mut self, ids: &[u64]) -> Result<()> {
+        for &id in ids {
+            self.collect(self.instance(id).context("missing starting equipment")?);
+        }
+        Ok(())
     }
 
     /// Put only the overflow from character creation at the survivor's feet.
