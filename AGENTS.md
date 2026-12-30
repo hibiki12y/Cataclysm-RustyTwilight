@@ -62,5 +62,13 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
 Use loopback and disposable credentials, volumes and saves for testing. Keep gateway keys,
 lobby account files, local environment files and handoff notes out of Git, CI output and
 container contexts. Check ignore rules when generated inputs change, then test every remaining
-consumer from a fresh checkout. CI validates local builds only. Publishing or deploying needs
-an explicit decision by the project owner.
+consumer from a fresh checkout. CI validates local builds only.
+
+## Deployment
+
+The owner decided on 2026-12-30, while the game is an alpha: deploy and push each finished fix
+at once. Do not ask again, wait for a quiet hour or collect fixes. Guest worlds may start anew.
+First its tests pass and the image plays in a trial container on loopback. Keep the image that
+ran before as `rollback-*`, look at the public site after the swap, then push. Ask the owner first
+about secrets, access, paid services, saved data that is not a guest world and pull requests of
+strangers.
