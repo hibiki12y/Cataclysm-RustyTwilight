@@ -390,7 +390,11 @@ impl MissionState {
                 .context("no cat campaign")?
                 .cat_report = Some(report);
         }
-        if let Some(report) = &self.community_report {
+        // Before 0.216.0 a hallucination that vanished left an empty report.
+        let vanished = |r: &&crate::controls::CommunityReport| {
+            r.moves == 0 && game.world.npc(r.id).is_some_and(|n| !n.alive())
+        };
+        if let Some(report) = self.community_report.as_ref().filter(|r| !vanished(r)) {
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
             let training = report.input == CommunityInput::Train;

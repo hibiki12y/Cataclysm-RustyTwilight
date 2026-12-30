@@ -833,10 +833,16 @@ impl Mission<'_> {
         let npc = menu.selected(&self.world).context("no adjacent survivor")?;
         let action = menu.action(self, npc)?;
         ensure!(self.campaign.is_some(), "not a campaign");
+        let imagined = self.world.is_hallu_npc(npc.id);
         let report = self
             .world
             .interact_npc_quest(npc.id, menu.quest_index, action)?;
         self.clear_work_reports();
+        if imagined {
+            // Nobody is there any more, and nobody has said anything.
+            self.last = None;
+            return Ok(());
+        }
         let campaign = self.campaign.as_mut().expect("campaign");
         campaign.community_report = Some(CommunityReport {
             id: report.id,
