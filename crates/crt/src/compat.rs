@@ -159,6 +159,11 @@ impl Options {
         })
     }
 
+    /// Every mod that a new world can have.
+    pub fn installed(&self, data_dir: &Path, language: Language) -> Result<ModIndex> {
+        self.index(&self.directory(data_dir)?, language)
+    }
+
     fn searched<'a>(&self, directory: &'a Path, origin: Origin) -> Searched<'a> {
         Searched {
             directory,

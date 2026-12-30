@@ -48,7 +48,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--world-name NAME] [--world-option NAME=VALUE]
+    [--new-world] [--world-name NAME] [--world-option NAME=VALUE]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit | --implant-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
@@ -70,6 +70,8 @@ const HELP: &str =
                    Close BN first. SQLite worlds require --features bn-sqlite.
                    Imported worlds start with manual pickup.
                    Choose manual and automatic slots outside the source directory.
+  --new-world      Choose the mods, the options and the name of a new world on
+                   the pages of BN, then start its campaign.
   --world-option NAME=VALUE  Set an option of a new --campaign world, such as
                    CITY_SIZE=12. Repeat it for more options. --world-name NAME
                    names the world. The save keeps both.
@@ -577,6 +579,7 @@ fn run() -> Result<()> {
     let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
     let mut new_world = worldgen::Flags::default();
+    let mut ask_world = false;
     let mut injuries = false;
     let mut combat = false;
     let mut ranged = false;
@@ -918,6 +921,11 @@ fn run() -> Result<()> {
                     text.parse::<Wound>()
                         .context("--wound requires PART:TYPE:DAMAGE")?,
                 );
+                continue;
+            }
+            Some("--new-world") => {
+                ensure!(!ask_world, "--new-world can only be used once");
+                ask_world = true;
                 continue;
             }
             Some("--world-name") => {
@@ -1362,6 +1370,19 @@ fn run() -> Result<()> {
         "--start-day, --start-hour and --season-days require --campaign"
     );
     clock.check()?;
+    if ask_world {
+        let elsewhere = graphics || web_addr.is_some() || lobby_bind.is_some();
+        let resumed = load_path.is_some() || compatibility.import.is_some();
+        if elsewhere || resumed || !matches!(command, Command::Play) {
+            return Err(Notice::new(
+                "--new-world는 터미널에서 새 게임을 시작할 때만 쓸 수 있습니다",
+                "--new-world only starts a new game in the terminal",
+            )
+            .into());
+        }
+        // The pages always lead to a campaign.
+        campaign = true;
+    }
     if !new_world.is_empty() && (!campaign || compatibility.import.is_some()) {
         return Err(Notice::new(
             "--world-name과 --world-option은 새 --campaign에만 쓸 수 있습니다",
@@ -1369,7 +1390,7 @@ fn run() -> Result<()> {
         )
         .into());
     }
-    let new_world = new_world.setup.checked()?;
+    let mut new_world = new_world.setup.checked()?;
     ensure!(
         powers.is_empty()
             || campaign
@@ -1606,6 +1627,22 @@ fn run() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
+    if ask_world {
+        let mut languages = Languages::new(&data_dir, None);
+        let language = open_language(&mut languages, locale);
+        let made = worldgen::ask(
+            &mut compatibility,
+            new_world,
+            &data_dir,
+            language,
+            languages,
+        )?;
+        let Some((setup, language)) = made else {
+            return Ok(());
+        };
+        new_world = setup;
+        locale = Some(language.locale());
+    }
     let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
     if matches!(
         command,
