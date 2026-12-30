@@ -971,6 +971,13 @@ impl Session<'_> {
                         'm' => ItemWork::Repair,
                         _ => ItemWork::Dismantle,
                     };
+                    // An imported survivor may read already. BN lets them go on.
+                    let world = &self.mission.world;
+                    let open = world.elapsed_moves() == 0
+                        && world.work_remaining(id, task.clone()).is_some();
+                    if task == ItemWork::Study && !open {
+                        super::uses::ensure_reading_light(world)?;
+                    }
                     let look = Look::new(&self.mission.world);
                     self.mission.item_work(id, task)?;
                     self.ask_about(&look, Task::Item);

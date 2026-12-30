@@ -289,6 +289,7 @@ pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
+pub const SM_READING_LIGHT: u16 = OPEN; // avatar::get_book_reader and time_to_read ask for light
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06

@@ -182,9 +182,10 @@ impl<'a> World<'a> {
             !self.studying_style(&style.id),
             "already studying this style with a teacher"
         );
+        ensure!(!self.too_dark_to_read(), "too dark to read");
         let timed = self.reads_at_own_pace() || self.memory_coprocessor().is_some();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
-            .checked_mul(self.reading_minute(0))
+            .checked_mul(self.lit_reading_minute(0))
             .context("study time overflow")?;
         let start = self.elapsed_moves;
         self.reset_aim();
