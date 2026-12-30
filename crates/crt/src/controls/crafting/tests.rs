@@ -418,12 +418,13 @@ fn a_recipe_shows_how_much_of_each_material_is_at_hand() {
         green("heavy stick (1 of 1)")
     );
     // The test catalog has no Korean item names. Things without charges have the number in front.
+    // The socks on the feet count as well.
     search(&mut desk, &mut game, "rock_sock");
-    assert_eq!(part(&game, En, "of socks"), red("1 pair of socks"));
-    give(&mut game, "socks");
     assert_eq!(part(&game, En, "of socks"), green("1 pair of socks of 1"));
+    give(&mut game, "socks");
+    assert_eq!(part(&game, En, "of socks"), green("1 pair of socks of 2"));
     assert_eq!(
         part(&game, Ko, "pair of socks"),
-        green("pair of socks 1/보유 1")
+        green("pair of socks 1/보유 2")
     );
 }
