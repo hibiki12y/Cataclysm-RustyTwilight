@@ -652,3 +652,46 @@ fn the_last_arm_guard_block_and_spare_survive_a_checkpoint() {
     other.apply(Action::Wait);
     assert_eq!(save(&w), save(&other));
 }
+
+/// What: a game opens again after the survivor parried the blow of a hostile
+/// resident, also a critical one.
+/// Why: the check of the save knew the blows of monsters alone, so such a game
+/// could not be opened.
+/// How: let an angry broker with a pipe strike at a survivor with a bat, and
+/// open the save after every parry.
+#[test]
+fn a_parried_blow_of_a_resident_can_be_saved() {
+    use crate::world::combat::line_of_fire::tests as street;
+    let here = street::at(13, 10);
+    let start = |seed| {
+        let mut w = street::field(Some(crate::Wave::CURRENT), here, seed);
+        w.enable_martial_arts(0, &[]).unwrap();
+        w.enable_martial_techniques().unwrap();
+        w.enable_martial_selection().unwrap();
+        w.enable_equipment_blocks().unwrap();
+        let broker = w
+            .spawn_npc("NPC_homeless_broker", street::at(14, 10))
+            .unwrap();
+        w.anger(broker);
+        equip(&mut w, "bat");
+        w
+    };
+    let mut parried = std::collections::BTreeSet::new();
+    for seed in 0..30 {
+        let mut w = start(seed);
+        for _ in 0..20 {
+            w.apply(Action::Wait);
+            let blows = w.combat_report().map_or(&[][..], |log| &log.attacks);
+            let blocks: Vec<_> = blows.iter().filter(|a| a.block.is_some()).collect();
+            if blocks.is_empty() {
+                continue;
+            }
+            parried.extend(blocks.iter().map(|a| format!("{:?}", a.result)));
+            let saved = save(&w);
+            let mut again = start(seed);
+            restore(&mut again, saved.clone()).unwrap();
+            assert_eq!(save(&again), saved);
+        }
+    }
+    assert_eq!(Vec::from_iter(parried), ["Critical", "Hit"]);
+}

@@ -496,10 +496,13 @@ impl World<'_> {
             self.equipment_blocks_enabled()
                 && (1..=last_id).contains(&block.id)
                 && self.instance(block.id).map_or(true, |it| it.kind == item)
-                && (matches!(attack.attacker, Combatant::Monster(_)) || attack.spell.is_some())
+                && (matches!(
+                    attack.attacker,
+                    Combatant::Monster(_) | Combatant::Resident(_)
+                ) || attack.spell.is_some())
                 && attack.defender == Combatant::Player
                 && !attack.retaliation
-                && attack.result == HitResult::Hit
+                && matches!(attack.result, HitResult::Hit | HitResult::Critical)
                 && attack.part.is_some()
                 && attack.damage.iter().any(|d| d.raw > 0)
                 && block.prevented <= total

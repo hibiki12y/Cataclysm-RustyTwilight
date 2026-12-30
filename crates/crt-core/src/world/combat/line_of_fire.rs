@@ -199,7 +199,7 @@ mod geometry {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::world) mod tests {
     use super::*;
     use crate::random::Random;
     use crate::{
@@ -221,11 +221,11 @@ mod tests {
     const BROKER: &str = "NPC_homeless_broker";
     const HOME: Point = Point { x: 13, y: 10 };
 
-    fn at(x: u16, y: u16) -> Point {
+    pub(in crate::world) fn at(x: u16, y: u16) -> Point {
         Point { x, y }
     }
 
-    fn data() -> &'static (Catalog, CommunityCatalog, VehicleCatalog) {
+    pub(in crate::world) fn data() -> &'static (Catalog, CommunityCatalog, VehicleCatalog) {
         static DATA: OnceLock<(Catalog, CommunityCatalog, VehicleCatalog)> = OnceLock::new();
         DATA.get_or_init(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
@@ -242,7 +242,7 @@ mod tests {
     }
 
     /// An open square by day with the survivor at `home`.
-    fn field(wave: Option<Wave>, home: Point, seed: u64) -> World<'static> {
+    pub(in crate::world) fn field(wave: Option<Wave>, home: Point, seed: u64) -> World<'static> {
         let (items, people, cars) = data();
         let spec: MapSpec = serde_json::from_value(json!({
             "rows":vec![".".repeat(24); 24],"fill_ter":"t_pavement"
@@ -332,11 +332,14 @@ mod tests {
             .collect()
     }
 
-    fn save(w: &World<'_>) -> Value {
+    pub(in crate::world) fn save(w: &World<'_>) -> Value {
         serde_json::to_value(w.snapshot().unwrap()).unwrap()
     }
 
-    fn load(mut start: World<'static>, save: &Value) -> anyhow::Result<World<'static>> {
+    pub(in crate::world) fn load(
+        mut start: World<'static>,
+        save: &Value,
+    ) -> anyhow::Result<World<'static>> {
         let save = serde_json::from_value(save.clone())?;
         start.restore_snapshot(&save, |_| unreachable!())?;
         Ok(start)
@@ -1014,7 +1017,11 @@ mod tests {
         panic!("no stray shot killed the giver");
     }
 
-    fn car_field(wave: Option<Wave>, facing: Direction, home: Point) -> World<'static> {
+    pub(in crate::world) fn car_field(
+        wave: Option<Wave>,
+        facing: Direction,
+        home: Point,
+    ) -> World<'static> {
         let mut w = field(wave, home, 9);
         w.spawn_vehicle("car", at(10, 17), facing, 0).unwrap();
         w
