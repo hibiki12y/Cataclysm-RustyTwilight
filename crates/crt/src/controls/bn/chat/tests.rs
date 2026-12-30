@@ -277,3 +277,41 @@ fn an_uppercase_c_opens_the_chat() {
     old.replay("C").ok();
     assert!(old.panel().is_none());
 }
+
+/// What: the list of followers offers a talk as far as the chat does. Why:
+/// it asked for the next square (#175). How: post a guard, take steps away
+/// from them, and start the talk from the list.
+#[test]
+fn a_visible_follower_can_be_called_from_the_list_of_factions() {
+    let mut start = shelter();
+    let world = &mut start.mission.world;
+    let here = world.player();
+    let id = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| here.neighbor(dir))
+        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .unwrap();
+    world.interact_npc(id, NpcAction::Follow).unwrap();
+    world.interact_npc(id, NpcAction::Guard).unwrap();
+    let mut game = Direction::ALL
+        .into_iter()
+        .find_map(|dir| {
+            let mut game = Session::new(start.mission.clone());
+            game.key(crate::controls::step_key(dir)).ok()?;
+            game.mission.world.can_chat_at_distance(id).then_some(game)
+        })
+        .expect("a second visible square");
+    assert!(game.mission.world.obeys_player(id));
+    let mut table = Table::new(&game);
+    game.open_panel("factions").unwrap();
+    let list = panels::current(&game, Language::En).unwrap();
+    let row = list.rows.iter().find(|r| r.id == u64::from(id)).unwrap();
+    assert!(row.detail.contains("Within interaction range"));
+    let talk = Command::Choose {
+        panel: "factions".into(),
+        row: row.id,
+        action: '.',
+    };
+    table.done(talk, &mut game);
+    assert_eq!(game.mission.world.talking_to(), Some(id));
+}
