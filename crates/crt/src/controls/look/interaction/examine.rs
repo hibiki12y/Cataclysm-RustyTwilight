@@ -1,17 +1,14 @@
 //! Resolve a chosen examine square. Menus are free and reconstructed from
 //! the live square. A choice goes through the same command as its usual UI.
-use std::borrow::Cow;
-
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{work::Offer, Cell, Direction, FieldKind, Point, TransferPlace, World};
 
 use super::{
-    adjacent, ledge, liquid, question, stations, work, Deed, Key, Language, ListPanel, Page,
-    PanelRow, Session, EXAMINE, JUMP,
+    adjacent, ledge, liquid, portal, question, stations, work, Deed, Key, Language, ListPanel,
+    Page, PanelRow, Session, EXAMINE, JUMP,
 };
 use crate::{
     controls::{step_key, translocator, HomesteadInput},
-    translate::strip_markup,
     view::{look, names::said_name, panels::Passage},
 };
 
@@ -322,21 +319,8 @@ pub(super) fn valid_fire_fold(game: &Session, menu: &super::PanelMenu, at: Point
             .any(|o| o.job.id == "fold_furniture" && o.plan.is_ok() && o.row() == page.row)
 }
 
-/// Each line is a paragraph, because the screens drop line breaks. An empty
-/// line stays, as in the text of a `uilist`.
-/// The text may hold the marks of BN for colours, which only the browser draws.
 pub(super) fn passage(list: &mut ListPanel, language: Language, text: String) {
-    let plain = strip_markup(&text);
-    let marked = matches!(plain, Cow::Owned(_));
-    list.passage = Some(Passage {
-        paragraphs: plain.lines().map(str::to_owned).collect(),
-        marked: text.lines().filter(|_| marked).map(str::to_owned).collect(),
-        words: [
-            language.text("줄", "line").to_owned(),
-            language.text("쪽", "page").to_owned(),
-        ],
-        ..Passage::default()
-    });
+    list.passage = Some(Passage::marked(language, &text));
 }
 
 pub(super) fn option(list: &mut ListPanel, row: u64, key: char, label: &str) {
@@ -416,6 +400,9 @@ pub(super) fn list(game: &Session, at: Point, language: Language) -> ListPanel {
         return menu;
     }
     if let Some(menu) = safe_menu(game, at, &jobs, language) {
+        return menu;
+    }
+    if let Some(menu) = portal::list(game, at, &jobs, language) {
         return menu;
     }
     if let Some(menu) = ledge::list(game, at, &jobs, language) {
@@ -1255,6 +1242,9 @@ impl Session<'_> {
         }
         if let Some(menu) = stations::list(self, at, &jobs, Language::En) {
             return self.station_choice(at, &jobs, &menu, row, action);
+        }
+        if let Some(menu) = portal::list(self, at, &jobs, Language::En) {
+            return self.portal_choice(at, &jobs, &menu, row, action);
         }
         if let Some(menu) = safe_menu(self, at, &jobs, Language::En) {
             let row = menu

@@ -159,7 +159,57 @@ impl StaticRoots {
                 records.push(record);
             }
         }
+        // One missing sheet would make the browser refuse the whole pack, and
+        // an image of the server may leave out the pictures of the game data.
+        records.retain(|record| {
+            let sheets = record["tiles-new"].as_array().into_iter().flatten();
+            sheets.into_iter().all(|sheet| {
+                let file = sheet["file"].as_str().unwrap_or_default();
+                let path = file
+                    .split_once('/')
+                    .and_then(|(folder, rest)| Some(sheet_folder(data, folder)?.join(rest)));
+                path.is_some_and(|path| path.is_file())
+            })
+        });
         records
+    }
+}
+
+/// The width and height of every sheet of a pack by its name in the browser,
+/// which places the sprites with them before the pictures arrive.
+fn sheet_sizes(roots: &StaticRoots, tileset: &str, tileset_root: &Path) -> Value {
+    let config = fs::read(tileset_root.join("tile_config.json")).ok();
+    let config = config.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let records = config.into_iter().chain(roots.mod_tilesets(tileset_root));
+    let mut sizes = serde_json::Map::new();
+    for record in records {
+        for sheet in record["tiles-new"].as_array().into_iter().flatten() {
+            let file = sheet["file"].as_str().unwrap_or_default();
+            if let Asset::File { path, .. } = resolve(roots, &format!("/gfx/{tileset}/{file}")) {
+                if let Some(size) = png_size(&path) {
+                    sizes.insert(file.to_owned(), size.to_vec().into());
+                }
+            }
+        }
+    }
+    sizes.into()
+}
+
+/// The width and height in the first chunk of a PNG file.
+fn png_size(path: &Path) -> Option<[u32; 2]> {
+    let mut head = [0; 24];
+    File::open(path).ok()?.read_exact(&mut head).ok()?;
+    let number = |at: usize| Some(u32::from_be_bytes(head[at..at + 4].try_into().ok()?));
+    (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR")
+        .then(|| Some([number(16)?, number(20)?]))?
+}
+
+/// The folder on disk for a `folder` of extra sheets in the browser.
+fn sheet_folder(data: &Path, folder: &str) -> Option<PathBuf> {
+    match folder {
+        EXTRA_TILES => Some(data.join("json").join(EXTRA_TILES)),
+        MOD_TILES => Some(data.join(MOD_TILES)),
+        _ => None,
     }
 }
 
@@ -811,13 +861,15 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
                     let records = Value::from(roots.mod_tilesets(&tileset_root));
                     return Asset::Made(records.to_string().into_bytes());
                 }
+                (["sheet_sizes.json"], _) => {
+                    let sizes = sheet_sizes(roots, tileset, &tileset_root);
+                    return Asset::Made(sizes.to_string().into_bytes());
+                }
                 ([folder @ (EXTRA_TILES | MOD_TILES), sheet @ ..], Some(data)) => {
-                    if !sheet.last().is_some_and(|name| name.ends_with(".png")) {
+                    let folder = sheet_folder(data, folder)
+                        .filter(|_| sheet.last().is_some_and(|name| name.ends_with(".png")));
+                    let Some(folder) = folder else {
                         return Asset::Error(403, "Forbidden");
-                    }
-                    let folder = match *folder {
-                        EXTRA_TILES => data.join("json").join(EXTRA_TILES),
-                        folder => data.join(folder),
                     };
                     return canonical_contained_file(&folder, sheet, "public, max-age=300");
                 }

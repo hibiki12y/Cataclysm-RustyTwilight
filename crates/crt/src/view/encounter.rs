@@ -219,13 +219,14 @@ impl View {
             self.stamina(game, world.survivor().expect("encounter survivor")),
             self.paint(WATER, self.combat_stats(game)),
             self.held_gun(game).unwrap_or_else(|| {
-                format!(
-                    "{} -{}  / {} {}",
-                    tr("공격당", "Per hit"),
-                    world.stamina_cost(),
-                    tr("거리", "Reach"),
-                    world.reach()
-                )
+                let (cost, reach) = (world.stamina_cost(), world.reach());
+                let range = tr("거리", "Reach");
+                let strike = format!("{} -{cost}  / {range} {reach}", tr("공격당", "Per hit"));
+                // Something as heavy as an engine can be in the hands.
+                match strike.width() > usize::from(SIDEBAR_COLS) {
+                    true => format!("-{cost}/{} / {range} {reach}", tr("타", "hit")),
+                    false => strike,
+                }
             }),
             if crate::controls::CommunityMenu::neighbors(world)
                 .next()
@@ -346,16 +347,7 @@ impl View {
         let mut lines = vec![
             self.paint(RUST, line(&header)),
             format!("  {}    {}", self.health(game), self.combat_stats(game)),
-            format!(
-                "  {}   {} {}   {} {}   {} {}",
-                self.stamina(game, profile),
-                tr("힘", "STR"),
-                profile.strength,
-                tr("민첩", "DEX"),
-                profile.dexterity,
-                tr("근접전투", "Melee"),
-                profile.melee
-            ),
+            self.inventory_stat_line(game, profile, cols, "   "),
             self.paint(
                 WATER,
                 line(&if load.storage_ml == 0 {

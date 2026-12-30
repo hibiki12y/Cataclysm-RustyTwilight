@@ -386,9 +386,14 @@ impl World<'_> {
     /// and without a place in the save. Nothing is made up for somebody who
     /// has a past in BN.
     pub fn resident_traits(&self, npc: &Npc) -> BTreeSet<String> {
-        let community = self.community.as_ref();
-        let community = community.filter(|_| npc.native_contact.is_none());
-        let traits = community.and_then(|c| {
+        match npc.native_contact {
+            None => self.class_traits(npc),
+            Some(_) => BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn class_traits(&self, npc: &Npc) -> BTreeSet<String> {
+        let traits = self.community.as_ref().and_then(|c| {
             let class = &c.data.templates().get(&npc.template)?.class;
             let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_7472_6169);
             Some(c.data.0.topics.people.traits(class, &mut rolls))
@@ -1403,6 +1408,21 @@ impl<'d> World<'d> {
         self.npc(id)
             .and_then(|n| n.features.talk.as_ref())
             .is_some_and(|talk| talk.met)
+    }
+
+    /// Whether a talk that starts at `first` can lead to a trade. Without a
+    /// topic of their own, strangers use those of their mood, which all do.
+    pub(super) fn topic_trades(&self, first: &str) -> bool {
+        let topics = self.community.as_ref().map(|c| &c.data.0.topics);
+        first != DONE && topics.is_some_and(|t| !known(t, first) || t.trades(first))
+    }
+
+    /// Whether the talk of this resident can lead to a trade.
+    pub(super) fn talk_trades(&self, npc: &Npc) -> bool {
+        let talk = npc.features.talk.as_ref();
+        let first = talk.and_then(|talk| talk.first.as_deref());
+        let first = first.or_else(|| self.speaker_topic(npc.id).ok());
+        first.is_some_and(|first| self.topic_trades(first))
     }
 
     /// What the resident says now, or would say first.

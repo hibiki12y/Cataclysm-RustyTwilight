@@ -1,7 +1,7 @@
 //! Compare the extended rules with the actual Magical Nights book, spell and
 //! monster catalogs, including live items and actors after a checkpoint.
 use crt_core::{
-    Action, BodyPart, Calendar, Catalog, MapSpec, MonsterAttitude, Point, Survivor, World,
+    Action, BodyPart, Calendar, Catalog, MapSpec, MonsterAttitude, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -27,8 +27,10 @@ fn blank() -> World<'static> {
     World::new(spec.build(data()).unwrap(), p(1)).unwrap()
 }
 fn game(spells: &[(&str, u8)]) -> World<'static> {
+    ready(blank(), spells)
+}
+fn ready(mut w: World<'static>, spells: &[(&str, u8)]) -> World<'static> {
     let d = data();
-    let mut w = blank();
     w.seed_combat(42);
     w.set_survivor(Survivor::new(d)).unwrap();
     w.enable_injuries().unwrap();
@@ -217,6 +219,31 @@ fn real_condensed_water_requires_a_vessel() {
     assert_eq!(w.item_id(stack.kind), "water");
     assert_eq!(stack.charges, 1);
     resumed(start(), &w);
+}
+
+/// What: the condensed water goes into a bucket on the next square.
+/// Why: BN `consume_liquid( granted, 1 )` offers the vessels within one step.
+/// CRT asked for a carried vessel with a lid, as a game of 0.210.0 still does.
+/// How: cast it with a bucket on the ground, in a new and in an old game.
+#[test]
+fn condensed_water_runs_into_a_bucket_beside_the_caster() {
+    let old = Wave::of_release("0.210.0").unwrap();
+    for wave in [Wave::CURRENT, old] {
+        let start = || {
+            let mut w = blank();
+            w.enable_wave(wave).unwrap();
+            ready(w, &[("storm_condense_water", 0)])
+        };
+        let mut w = start();
+        let bucket = w.place_single_by_id(p(2), "bucket").unwrap();
+        let done = (0..12).any(|_| {
+            w.cast_spell("storm_condense_water", p(1))
+                .is_ok_and(|cast| cast.success)
+        });
+        assert_eq!(done, wave == Wave::CURRENT);
+        assert_eq!(w.contents(bucket).map(|s| s.charges), done.then_some(1));
+        resumed(start(), &w);
+    }
 }
 
 /// A conjured lamp must improve actual night vision and remain usable

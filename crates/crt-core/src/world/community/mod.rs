@@ -11,6 +11,8 @@ pub use steal::{Pocketed, Steal};
 mod back_bay;
 mod bile;
 mod body;
+mod bottles;
+mod build;
 pub use body::{
     Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
     ResidentEffect, ResidentImplant, ResidentPart, ResidentTrait, Rules,
@@ -108,6 +110,7 @@ pub use refuge::{Refuge, REFUGEE_MISSION};
 pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod trade;
+pub use bottles::Bottle;
 pub use trade::{Deal, Quote, Refusal};
 mod turns;
 mod webs;
@@ -139,6 +142,7 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    build::BUILD,
     body::PROFILE,
     restock::RESTOCK,
     talk::TALK,
@@ -266,6 +270,9 @@ struct Features {
     defense: Option<defense::Defense>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
+    /// The health limit of every part, if the traits of the class change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restock: Option<restock::Restock>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -416,6 +423,10 @@ impl Npc {
         self.hp > 0
     }
     pub fn max_hp(&self) -> u16 {
+        self.features.build.unwrap_or_else(|| self.plain_hp())
+    }
+    /// The health limit without the traits of the class.
+    fn plain_hp(&self) -> u16 {
         60 + 3 * self.strength
     }
 }
@@ -758,7 +769,8 @@ impl World<'_> {
             // BN gives a shop the goods of its group and nothing else.
             let restocks = self.in_wave(super::gates::NPC_TRADE_RESTOCK);
             let shop = restocks && group.is_some_and(|g| g != "EMPTY_GROUP");
-            let mut contents = if shop {
+            let idle = self.trades_by_talk() && !self.topic_trades(&rule.chat);
+            let mut contents = if shop || idle {
                 Vec::new()
             } else {
                 vec![
@@ -830,6 +842,7 @@ impl World<'_> {
             .state
             .npcs
             .push(npc);
+        self.settle_build(id);
         self.enter_resident_web(id);
         if let Some(seed) = shop_seed {
             self.open_shop(id, seed);

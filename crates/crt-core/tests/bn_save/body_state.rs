@@ -173,9 +173,10 @@ fn an_unsupported_module_is_named() {
     assert!(open(&save).has_bionic("bio_night_vision"));
 }
 
-/// What: BN can hold more modules than the slots of CRT. A module that only
-/// these rules keep is then left out and named, and the import still works.
-/// How: import far more sense implants than one body part can hold.
+/// What: with the mod Bionic Slots a body part takes only as many modules as it
+/// has slots. A module that only these rules keep is then left out and named, and
+/// the import still works. Without the mod all of them come along, as in BN.
+/// How: import far more modules than the body has room for, with and without it.
 #[test]
 fn a_crowded_body_leaves_out_the_new_modules_by_name() {
     let ids = [
@@ -196,18 +197,30 @@ fn a_crowded_body_leaves_out_the_new_modules_by_name() {
         "bio_probability_travel",
         "bio_magnet",
     ];
-    let save = parse(&wired(&ids.map(|id| module(id, false, 0))));
+    let raw = encoded(wired(&ids.map(|id| module(id, false, 0))));
+    let text =
+        |id| format!("The bionic module {id} does not fit into the body slots and was omitted.");
+    let save = BnSave::parse(&raw, data()).unwrap();
     let w = open(&save);
+    for id in ids {
+        assert!(w.has_bionic(id), "{id}");
+        assert!(!save.warnings().contains(&text(id)), "{id}");
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mods = crt_core::mods::ModIndex::discover(&root.join("mods")).unwrap();
+    let order = mods.resolve_existing(&["cbm_slots"]).unwrap();
+    let mut data = order.load_with_maps().unwrap().0;
+    data.enable_implant_rules();
+    let save = BnSave::parse(&raw, &data).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+    w.import_bn_save(&save).unwrap();
     let out: Vec<_> = ids.iter().filter(|id| !w.has_bionic(id)).collect();
     assert!(!out.is_empty());
     for id in out {
-        let text =
-            format!("The bionic module {id} does not fit into the body slots and was omitted.");
-        assert!(
-            save.warnings().contains(&text),
-            "{text}: {:?}",
-            save.warnings()
-        );
+        assert!(save.warnings().contains(&text(id)), "{:?}", save.warnings());
     }
 }
 

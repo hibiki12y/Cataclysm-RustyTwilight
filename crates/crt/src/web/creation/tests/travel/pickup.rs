@@ -36,6 +36,18 @@ fn add_visible_attacker(game: &mut Session<'_>) {
     w.spawn_tutorial_zombie(at).unwrap();
 }
 
+/// BN asks whether to stop. Yes leaves the rest where it is.
+fn stop_picking_up(table: &mut Table, game: &mut Session<'static>) {
+    let list = crate::view::panels::current(game, Language::En).expect("a question");
+    assert!(list.title.ends_with(" Stop picking up?"), "{}", list.title);
+    // The answer is not recorded, so a replay lacks its message.
+    let history = game.history.clone();
+    table.press(Input::Char('y'), game);
+    let last = game.history.rows().next().unwrap().1.message.clone();
+    assert!(last.text(Language::En).starts_with("Left "), "{last:?}");
+    game.history = history;
+}
+
 /// Hover the nails on the previous map. Only the visible stack name
 /// crosses the seam, and a remembered cell loses its contents completely.
 #[test]
@@ -230,6 +242,7 @@ fn a_neighbor_stack_stops_after_the_first_interrupted_pickup() {
     assert_eq!(game.mode, Mode::Nearby);
     table.done(action(&format!("pickup/toggle/{}", ids[0])), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(ids[0]).unwrap().position, None);
@@ -239,6 +252,52 @@ fn a_neighbor_stack_stops_after_the_first_interrupted_pickup() {
     replay.replay(&game.commands()[start..]).unwrap();
     assert_same(&game, &replay, "interrupted stack after reload");
     reload(&game);
+}
+
+/// What: `w` for a knife across a map border first brings it into the bag. If
+/// a zombie disturbs that, BN's question comes, No takes the knife in hand and
+/// Yes leaves it in the bag.
+/// Why: the knife stayed in the bag with only a reason in the log.
+/// How: load the open question, give each answer, and play the record back.
+#[test]
+fn a_disturbed_wield_across_the_border_asks() {
+    let mut game = shelter(42);
+    let w = &mut game.mission.world;
+    let (edge, _) = w.native_exit(Direction::East).unwrap();
+    let knife = w.place_single_by_id(edge, "knife_hunting").unwrap();
+    walk_to(&mut game, edge);
+    game.key('6').unwrap();
+    add_visible_attacker(&mut game);
+    let mut replay = reload(&game);
+    let start = game.commands().len();
+    let mut table = Table::new(&game);
+    table.done(action("pickup_manual"), &mut game);
+    table.done(Command::Key { key: '4' }, &mut game);
+    table.done(action("pickup/key/w"), &mut game);
+    let title = |game: &Session, language| {
+        let list = crate::view::panels::current(game, language);
+        list.expect("a question").title
+    };
+    assert!(title(&game, Language::En).ends_with(" Stop picking up?"));
+    assert!(title(&game, Language::Ko).ends_with(" 줍기(을)를 멈춥니까?"));
+    let w = &game.mission.world;
+    assert_eq!(w.instance(knife).unwrap().position, None);
+    assert_eq!(w.weapon_instance(), None);
+
+    let mut yes = reload(&game);
+    let told = yes.history.rows().count();
+    Table::new(&yes).press(Input::Char('y'), &mut yes);
+    assert_eq!(
+        (yes.mode, yes.mission.world.weapon_instance()),
+        (Mode::Move, None)
+    );
+    assert_eq!(yes.history.rows().count(), told, "nothing is left behind");
+
+    let mut no = reload(&game);
+    Table::new(&no).press(Input::Char('n'), &mut no);
+    assert_eq!(no.mission.world.weapon_instance(), Some(knife));
+    replay.replay(&no.commands()[start..]).unwrap();
+    assert_same(&no, &replay, "the knife after the question");
 }
 
 /// Picking up a local stack must stop after the first item in danger, just
@@ -259,6 +318,7 @@ fn a_local_stack_stops_after_the_first_interrupted_pickup() {
     table.done(Command::Key { key: '5' }, &mut game);
     table.done(action(&format!("pickup/toggle/{first}")), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(first).unwrap().position, None);
@@ -296,6 +356,7 @@ fn an_interrupted_split_leaves_the_next_pickup_across_the_edge() {
     table.done(action(&format!("pickup/toggle/{local}")), &mut game);
     table.done(action(&format!("pickup/toggle/{far}")), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(local).unwrap().position, Some(w.player()));
@@ -514,7 +575,7 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
         );
         let kind = w.instance(second).unwrap().kind;
         assert!(w.weapon_stats(kind).is_none());
-        assert!(w.wield_check(first).is_none());
+        assert!(w.wield_check(first).is_some());
         if keys != "W" {
             assert_eq!(w.reach(), 1);
             assert_eq!(w.drop_cost(second, 1), Ok(0));
@@ -528,6 +589,65 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
     old.replay(&format!(",{first}.,{second}.")).unwrap();
     assert!(old.mission.world.worn_armor_ids().any(|id| id == second));
     reload(&old);
+}
+
+/// What: when the bag has no room for the old weapon, `w` of the pickup list
+/// asks where it goes, and the answer brings the new thing into the hands.
+/// Why: BN `Character::dispose_item` asks. The plain command would be refused.
+/// How: hold a log, take a knife from the floor and from a cart, load the open
+/// question, read it in both languages, drop the log and replay the record.
+#[test]
+fn a_full_bag_asks_about_the_old_weapon() {
+    for in_cart in [false, true] {
+        let (mut game, here, own, _) = sheets(false, 0);
+        let world = &mut game.mission.world;
+        let log = world.place_single_by_id(here, "log").unwrap();
+        let knife = if in_cart {
+            world
+                .spawn_vehicle("shopping_cart", here, Direction::East, 0)
+                .unwrap();
+            game.replay(&format!(
+                "{{transfer:{}:v}}",
+                transfer::item_row(own).unwrap()
+            ))
+            .unwrap();
+            own
+        } else {
+            world.place_single_by_id(here, "knife_hunting").unwrap()
+        };
+        let world = &mut game.mission.world;
+        let held = world.apply(crt_core::Action::EquipPickup(
+            log,
+            crt_core::PickupGear::Hold,
+        ));
+        assert!(matches!(held, crt_core::Outcome::Wielded(_)), "{held:?}");
+        assert_eq!(world.cargo_item(knife).is_some(), in_cart);
+        let mut replay = reload(&game);
+        let begun = game.commands().len();
+        let mut desk = Table::new(&game);
+        desk.done(action("pickup_all"), &mut game);
+        game.menu.id = Some(knife);
+        desk.done(action("pickup/key/w"), &mut game);
+        assert_eq!(game.mission.world.weapon_instance(), Some(log));
+        assert_eq!(game.commands().len(), begun);
+        let mut game = reload(&game);
+        for (language, title) in [
+            (Language::Ko, "내려놓습니까?"),
+            (Language::En, "Stop wielding"),
+        ] {
+            let snap = Snapshot::for_web(&game, Default::default(), language);
+            let inv = serde_json::to_value(snap.inventory.unwrap()).unwrap();
+            let asked = inv["pickup"]["overflow"].as_str().unwrap();
+            assert!(asked.contains(title), "{asked}");
+        }
+        Table::new(&game).press(Input::Char('2'), &mut game);
+        let world = &game.mission.world;
+        assert_eq!(world.weapon_instance(), Some(knife));
+        assert_eq!(world.instance(log).unwrap().position, Some(world.player()));
+        assert_eq!(&game.commands()[begun..], format!(",{knife}-"));
+        replay.replay(&game.commands()[begun..]).unwrap();
+        assert_same(&game, &replay, "the knife instead of the log");
+    }
 }
 
 /// BN asks about an engine that is too heavy and about a bucket with a rag in
@@ -586,7 +706,7 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
     let mut desk = Table::new(&game);
     mark_sheets(&mut game, &mut desk);
     let (question, rows): Shown = labels(&game, Language::En);
-    assert_eq!(question, "Can't stash bucket while it's not empty");
+    assert_eq!(question, "Can't stash rag (bucket) while it's not empty");
     let keys: Vec<_> = rows.iter().map(|row| row.0).collect();
     let room = game.mission.world.load();
     let fits = room.storage_ml - room.volume_ml >= 5000;
@@ -621,11 +741,11 @@ fn pickup_spills_a_bucket_first() {
         vec![
             lang.text(
                 "비어 있지 않으면 보관할 수 없습니다.",
-                "Can't stash bucket while it's not empty",
+                "Can't stash rag (bucket) while it's not empty",
             )
             .into(),
             "[w]".into(),
-            lang.text("(을)를 줍는다.", "[s] Spill rag, then pick up bucket")
+            lang.text("(을)를 줍는다.", "[s] Spill rag, then pick up rag (bucket)")
                 .into(),
         ]
     });

@@ -3,7 +3,7 @@ use crt_core::{
     Action::{Step, ToggleInstance, Wait},
     Catalog,
     Direction::{East, West},
-    HitResult, MapSpec, Outcome, Point, Survivor, World,
+    HitResult, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};

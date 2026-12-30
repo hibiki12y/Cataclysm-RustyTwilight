@@ -28,6 +28,29 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     choose,
 };
 
+/// The row id of the visible help topic bound to `key`, matching BN's
+/// `help::display_help` (case-insensitive for letters).
+pub(crate) fn shortcut(game: &Session, key: char) -> Option<u64> {
+    let menu = game.panel()?;
+    if menu.id != PANEL.id
+        || menu.edit.is_some()
+        || menu.cursor.is_some()
+        || !menu.pages.is_empty()
+        || !key.is_ascii_alphanumeric()
+    {
+        return None;
+    }
+    let wanted = key.to_ascii_lowercase();
+    let row = topics()
+        .iter()
+        .position(|topic| topic.key == wanted)
+        .map(|index| (index + 1) as u64)?;
+    if !menu.filter.trim().is_empty() && !super::panels::visible(game).contains(&row) {
+        return None;
+    }
+    Some(row)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Topic {
@@ -234,6 +257,8 @@ mod tests {
             let name = source["name"].as_str().unwrap();
             assert!(name.starts_with(&format!("<{}", topic.key)), "{name}");
             assert!(name.ends_with(&format!(">: {}", topic.en)), "{name}");
+            // The menu writes the key itself.
+            assert!(!topic.ko.contains(['<', '>']), "{}", topic.ko);
             let texts: Vec<_> = topic.text.iter().map(|[en, _]| en.as_str()).collect();
             let messages = source["messages"].as_array().unwrap();
             assert_eq!(
@@ -254,6 +279,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// What: the F1 menu of a new survivor names each action once. Why: two
+    /// different ones were called Wait (#185). How: compare the labels.
+    #[test]
+    fn the_menu_has_no_two_waits() {
+        let game = crate::client::tests::shelter();
+        for (language, name) in [(Language::En, "Wait"), (Language::Ko, "기다리기")] {
+            let choices = language.choices(&game);
+            let waits = choices.iter().filter(|item| item.label == name);
+            assert_eq!(waits.count(), 1);
         }
     }
 }

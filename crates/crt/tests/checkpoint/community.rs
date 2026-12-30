@@ -73,7 +73,7 @@ fn trade_preserves_credit_and_row_identity() {
     assert!(items.iter().all(|it| it["instance"] != 12));
     assert_eq!(instance(&done, 13)["id"], "bat_metal_bolted");
     assert!(items.iter().any(|it| it["id"] == "light_disposable_cell"
-        && it["position"] == done["player"]
+        && it["position"].is_null()
         && it["battery"]["charges"].as_u64().unwrap() > 0));
     assert_eq!(
         done,

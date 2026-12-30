@@ -122,6 +122,7 @@ impl Candidate {
             active_tools_enabled: inv.active_tools_enabled,
             emitters_enabled: inv.emitters_enabled,
             suits_enabled: inv.suits_enabled,
+            rebreathers_run: inv.rebreathers_run,
             tailoring_enabled: inv.tailoring_enabled,
             import_state: inv.import_state,
             ownership: inv.ownership,

@@ -19,7 +19,7 @@ fn square(v: &Vehicle, part: usize) -> Option<Point> {
     v.position(v.parts.get(part)?.offset)
 }
 
-fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
+pub(super) fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
     let here = game.world.player();
     let found = Direction::ALL
         .into_iter()
@@ -183,7 +183,7 @@ impl Session<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
@@ -213,6 +213,19 @@ mod tests {
 
     /// The same yard with its 144 squares, row by row.
     fn ground(monster: Option<Value>, terrain: Value) -> Mission<'static> {
+        imported(json!({ "terrain": terrain }), |save| {
+            if let Some(monster) = monster {
+                save["active_monsters"] = json!([monster]);
+            }
+        })
+    }
+
+    /// A BN save with `map` as its one submap, after the changes of `edit`.
+    /// The survivor stands on square 65 of 144.
+    pub(in crate::controls::vehicles) fn imported(
+        mut map: Value,
+        edit: impl FnOnce(&mut Value),
+    ) -> Mission<'static> {
         static N: AtomicUsize = AtomicUsize::new(0);
         let (data, maps) = checkout();
         let root = std::env::temp_dir().join(format!(
@@ -225,11 +238,10 @@ mod tests {
             "abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
             "stamina":8000,"worn":[{"typeid":"backpack"}],
             "inv":[{"typeid":"huge_atomic_battery_cell","charges":500}]}});
-        if let Some(monster) = monster {
-            save["active_monsters"] = json!([monster]);
-        }
-        let map = json!([{"version":30,"coordinates":[-1,-1,0],
-            "terrain":terrain}]);
+        edit(&mut save);
+        map["version"] = json!(30);
+        map["coordinates"] = json!([-1, -1, 0]);
+        let map = json!([map]);
         let path = root.join("test.sav");
         fs::write(&path, format!("# version 30\n{save}")).unwrap();
         fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -250,7 +262,7 @@ mod tests {
         game
     }
 
-    fn resumed(game: &Session) -> Session<'static> {
+    pub(in crate::controls::vehicles) fn resumed(game: &Session) -> Session<'static> {
         let (data, maps) = checkout();
         let bytes = checkpoint::encode(data, game).unwrap();
         let next = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -291,7 +303,6 @@ mod tests {
         }
         game.key('.').unwrap();
         assert!(game.mission.world.vehicle_grab().is_some());
-        game.key('\u{1b}').unwrap();
         let mut game = resumed(&game);
         assert!(game.mission.world.vehicle_grab().is_some());
 
@@ -333,7 +344,6 @@ mod tests {
         let mut game = Session::new(mission);
         game.open_panel("vehicle-handling").unwrap();
         game.key('.').unwrap();
-        game.key('\u{1b}').unwrap();
         assert!(game.mission.world.vehicle_grab().is_some());
 
         let (cart, moves) = (at(&game, id), game.mission.world.elapsed_moves());

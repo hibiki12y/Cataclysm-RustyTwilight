@@ -5,7 +5,7 @@ use crt_core::{
     Calendar, Catalog, FieldKind, MapSpec, MonsterAttitude, Point, Survivor, Wave, World,
 };
 use serde_json::json;
-use std::{path::Path, sync::OnceLock};
+use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
 fn catalog() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -20,6 +20,17 @@ fn older() -> Wave {
 }
 
 fn arena(rows: &[&str], player: Point, traits: &[&str], wave: Wave) -> World<'static> {
+    arena_with(rows, player, traits, wave, |_| ())
+}
+
+/// The arena with more rules, which `extra` adds before the mutations.
+fn arena_with(
+    rows: &[&str],
+    player: Point,
+    traits: &[&str],
+    wave: Wave,
+    extra: fn(&mut World<'static>),
+) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": rows,
         "fill_ter": "t_dirt",
@@ -37,6 +48,7 @@ fn arena(rows: &[&str], player: Point, traits: &[&str], wave: Wave) -> World<'st
     w.enable_combat().unwrap();
     w.enable_monster_tactics().unwrap();
     w.enable_lifecycle(3).unwrap();
+    extra(&mut w);
     w.enable_mutations(traits).unwrap();
     w.seed_combat(42);
     w
@@ -61,6 +73,36 @@ fn barbs_fires_within_range_four_for_six_damage() {
     assert!(w.fire_barbs(Point { x: 12, y: 7 }).unwrap());
     assert_eq!(w.monsters()[0].hp, hp_before - 6);
     assert!(w.needs().unwrap().hunger > hunger_before);
+}
+
+/// What: quills roll to hit and wound by how well they hit. Why: BN fires them
+/// from the gun `mut_quills`, and a fixed wound of 6 needs neither skill nor
+/// luck. How: 40 seeds at a target four squares away with the ranged rules
+/// give misses and different wounds, and each shot costs food, makes a noise
+/// and leaves the same world as its replay. An older game keeps the 6.
+#[test]
+fn quills_fly_like_every_other_shot() {
+    let rows = vec!["........................."; 15];
+    let target = Point { x: 12, y: 7 };
+    let shoot = |wave, seed| {
+        let mut w = arena_with(&rows, Point { x: 8, y: 7 }, &["BARBS"], wave, |w| {
+            w.enable_ranged().unwrap();
+        });
+        w.seed_combat(seed);
+        w.spawn_monster(target, "mon_player_blob").unwrap();
+        let (hp, hunger) = (w.monsters()[0].hp, w.needs().unwrap().hunger);
+        let hit = w.fire_barbs(target).unwrap();
+        assert!(w.needs().unwrap().hunger > hunger);
+        let lost = hp - w.monsters()[0].hp;
+        assert!(hit || lost == 0);
+        (lost, serde_json::to_string(&w.snapshot().unwrap()).unwrap())
+    };
+    let wounds: BTreeSet<_> = (0..40).map(|seed| shoot(Wave::CURRENT, seed).0).collect();
+    assert!(wounds.contains(&0) && wounds.len() > 2, "{wounds:?}");
+    assert_eq!(shoot(Wave::CURRENT, 3).1, shoot(Wave::CURRENT, 3).1);
+    let old = Wave::of_release("0.211.0").unwrap();
+    let wounds: BTreeSet<_> = (0..10).map(|seed| shoot(old, seed).0).collect();
+    assert!(wounds.iter().all(|w| [0, 6].contains(w)), "{wounds:?}");
 }
 
 /// `BARBS` refuses a target behind a solid wall without spending kcal.

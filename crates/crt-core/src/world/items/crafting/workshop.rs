@@ -658,7 +658,7 @@ impl World<'_> {
             .definition_for_item(it.kind)
             .context("unknown work item")?;
         ensure!(
-            !it.equipped
+            (it.position.is_some() || self.in_bag_or_hand(&it))
                 && !def.liquid
                 && self.unloaded_for_work(id)
                 && self.conjured_seconds(id).is_none()
@@ -757,6 +757,12 @@ impl World<'_> {
         })
     }
 
+    /// Whether the item can be taken apart here and now.
+    pub(in crate::world::items) fn can_dismantle(&self, id: u64) -> bool {
+        let recipes = self.map().catalog().recipe_catalog();
+        self.repair_outcomes() && recipes.is_ok_and(|r| self.recovery_plan(r, id).is_ok())
+    }
+
     fn study_plan(&self, recipes: &RecipeCatalog, id: u64) -> Result<Plan> {
         let it = self.instance(id).context("missing work item")?;
         let kind = self.item_id(it.kind);
@@ -852,6 +858,9 @@ impl World<'_> {
         if job.worked == 0 && self.gun_upkeep() && matches!(action, ItemWork::Maintain(_)) {
             self.copy_part_faults(id)?;
         }
+        if job.worked == 0 && matches!(action, ItemWork::Study) {
+            self.enjoy_book(recipes, &job.kind, Some(job.total))?;
+        }
         self.advance_tending_activity(budget.min(job.total - job.worked))?;
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
@@ -879,6 +888,7 @@ impl World<'_> {
         report.skill = confirmed.skill;
         match confirmed.task {
             Task::Study(book) => {
+                self.enjoy_book(recipes, &job.kind, None)?;
                 self.learn(&book, recipes, report, known);
                 report.completed = true;
                 return Ok(());

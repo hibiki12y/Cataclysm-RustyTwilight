@@ -3,7 +3,7 @@
 //! them after each recorded action, so none of them is part of a save.
 
 use super::World;
-use crate::{BodyPart, FieldKind, Item};
+use crate::{BodyPart, Definition, FieldKind, Item};
 
 /// Lines that nobody takes, as in a test of the rules, stop here.
 const MOST: usize = 128;
@@ -39,14 +39,67 @@ pub enum WorldNews {
     FishingGrade(u8),
     /// BN `npc::stow_weapon`: somebody in sight put this open vessel away.
     PutAway { who: String, item: Item },
+    /// A thrown vessel broke where it landed, in sight: glass shatters and a
+    /// full balloon bursts.
+    Broke { item: Item, burst: bool },
     /// More than the survivor can carry well, since this pickup.
     Overburdened,
+    /// BN `drop_invalid_inventory`: the pack did not close over new goods.
+    Tumbled,
     /// A step with too much weight, without breath or with a bad back.
     Strained,
     /// The survivor was knocked to the floor.
     Downed,
     /// A friend stood where the survivor wanted to go.
     Friend(FriendNews),
+    /// What happened to the furniture in the hands of the survivor.
+    Furniture(FurnitureNews),
+    /// The survivor let go because they mounted, or left the floor.
+    HandsOff,
+    /// The held furniture is not there any more, or out of reach.
+    HeldGone,
+}
+
+/// One line of BN `grab`, `game::grabbed_furn_move` or `map::move_furn`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FurnitureNews {
+    /// The id of the piece.
+    pub furniture: String,
+    pub how: FurnitureMove,
+}
+
+impl FurnitureNews {
+    pub(in crate::world) fn new(def: &Definition, how: FurnitureMove) -> Self {
+        Self {
+            furniture: def.id.clone(),
+            how,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FurnitureMove {
+    Grabbed,
+    /// The survivor is weaker than the piece asks for.
+    GrabbedHeavy,
+    Released,
+    Shifted,
+    Collided,
+    Strained,
+    StuffInTheWay,
+    Heavy,
+    Failed,
+    TooHeavy,
+    Slow,
+    RatherSlow,
+    /// The contents of an open piece stay on the old square.
+    Spilled,
+    /// It was moved out of reach.
+    LetGo,
+    /// It left a square where the survivor cannot follow, and stands on the
+    /// terrain with this id.
+    SlidPast(String),
+    Destroyed,
 }
 
 /// How BN `game::place_player` moves a friend.
@@ -163,6 +216,19 @@ impl World<'_> {
     /// Whether this line already waits for the client.
     pub(in crate::world) fn has_news(&self, news: &WorldNews) -> bool {
         self.news.contains(news)
+    }
+
+    /// Hand over only what happened to the held furniture, oldest first.
+    pub fn take_furniture_news(&mut self) -> Vec<FurnitureNews> {
+        let mut furniture = Vec::new();
+        self.news.retain(|news| match news {
+            WorldNews::Furniture(news) => {
+                furniture.push(news.clone());
+                false
+            }
+            _ => true,
+        });
+        furniture
     }
 
     /// Hand over what happened since the last call, oldest first.

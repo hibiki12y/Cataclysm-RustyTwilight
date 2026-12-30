@@ -2,7 +2,14 @@
 //! installation still attaches the module, while a failed removal leaves it
 //! in place. The history lets a fresh campaign verify changes to initial CBMs.
 use super::{Bionic, Bionics, Catalog, ModuleRules, World, MOVES_PER_TURN};
-use crate::{random::Random, BodyPart, Direction, InjuryKind, UseDenial};
+use crate::{
+    random::Random,
+    world::{
+        gates,
+        lifecycle::dissection::{FAULT_NONSTERILE, FAULT_SALVAGED},
+    },
+    BodyPart, Direction, InjuryKind, UseDenial,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -458,6 +465,9 @@ impl<'a> World<'a> {
         self.operations()?.history.last()
     }
     pub fn nonsterile_cbm(&self, id: u64) -> bool {
+        if self.in_wave(gates::ITEMS_CBM_FAULTS) {
+            return self.faults_of(id).contains(FAULT_NONSTERILE);
+        }
         self.operations().is_some_and(|s| {
             !s.sterilized.contains_key(&id)
                 && s.history.iter().any(|r| {
@@ -488,7 +498,9 @@ impl<'a> World<'a> {
             || it.equipped
             || def.kind != "BIONIC_ITEM"
             || self.nonsterile_cbm(id)
-            || self.in_wave(crate::world::gates::ITEMS_DISSECTION) && self.has_bionic_fault(id)
+            || !self.in_wave(gates::ITEMS_CBM_FAULTS)
+                && self.in_wave(gates::ITEMS_DISSECTION)
+                && self.has_bionic_fault(id)
         {
             return None;
         }
@@ -683,30 +695,32 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.running = false;
         next.reset_aim();
-        next.set_narcosis(p.anesthesia > 0);
-        next.advance_activity(p.moves)?;
+        // BN puts every patient to sleep before the first cut.
+        let asleep = self.in_wave(gates::SM_OPERATIONS);
+        next.set_narcosis(asleep || p.anesthesia > 0);
+        if asleep {
+            next.spend_anesthetic(p.anesthesia)?;
+            next.advance_operation(p.moves, |w| !p.station || w.at_autodoc())?;
+        } else {
+            next.advance_activity(p.moves)?;
+        }
         next.set_narcosis(false);
+        let disturbed = !asleep
+            && (next.damage_taken > 0
+                || next.blocked_damage > 0
+                || p.assistant.is_some() && p.assistant != next.surgery_assistant());
         if next.hp == 0
             || next.elapsed_moves - start != u64::from(p.moves)
-            || next.damage_taken > 0
-            || next.blocked_damage > 0
+            || disturbed
             || p.station && !next.at_autodoc()
-            || p.assistant.is_some() && p.assistant != next.surgery_assistant()
             || item.is_some_and(|id| next.implant_item(id).is_none())
         {
             *self = next;
             return Ok(None);
         }
-        let mut remaining = p.anesthesia;
-        for (kit, n) in next.anesthetic_kits().collect::<Vec<_>>() {
-            if remaining == 0 {
-                break;
-            }
-            let used = n.min(remaining);
-            next.spend_tool_charges(kit, used);
-            remaining -= used;
+        if !asleep {
+            next.spend_anesthetic(p.anesthesia)?;
         }
-        ensure!(remaining == 0, "missing anesthesia");
         let mut r = SurgeryReport {
             id: b.id.clone(),
             source: (source != b.id).then(|| source.to_owned()),
@@ -737,8 +751,9 @@ impl<'a> World<'a> {
         }
         let state = next.bionics.as_mut().expect("enabled");
         if let Some((lo, hi)) = state.resolve_operation(next.map.catalog(), &mut r, p.difficulty)? {
+            let before = next.damage_taken;
             next.surgical_damage(b, lo, hi);
-            r.damage = next.damage_taken;
+            r.damage = next.damage_taken - before;
         }
         if self.implant_weapon() != next.implant_weapon() {
             next.clear_weapon_attack();
@@ -766,11 +781,14 @@ impl<'a> World<'a> {
                 .item_kind(kind)
                 .context("missing recovery item")?;
             let recovered = next.insert_items(item, 1, Some(next.player))?;
-            if next.in_wave(crate::world::gates::ITEMS_DISSECTION)
-                && !b.flags.contains("BIONIC_FAULTY")
-            {
+            if next.in_wave(gates::ITEMS_DISSECTION) && !b.flags.contains("BIONIC_FAULTY") {
+                let fault = if next.in_wave(gates::ITEMS_CBM_FAULTS) {
+                    FAULT_NONSTERILE
+                } else {
+                    FAULT_SALVAGED
+                };
                 next.update_item_state(recovered, |s| {
-                    s.faults.insert("fault_bionic_salvaged".into());
+                    s.faults.insert(fault.into());
                 })?;
             }
             r.recovered = Some(recovered);
@@ -798,6 +816,20 @@ impl<'a> World<'a> {
         next.observe();
         *self = next;
         Ok(Some(r))
+    }
+
+    fn spend_anesthetic(&mut self, charges: u32) -> Result<()> {
+        let mut remaining = charges;
+        for (kit, n) in self.anesthetic_kits().collect::<Vec<_>>() {
+            if remaining == 0 {
+                break;
+            }
+            let used = n.min(remaining);
+            self.spend_tool_charges(kit, used);
+            remaining -= used;
+        }
+        ensure!(remaining == 0, "missing anesthesia");
+        Ok(())
     }
 
     fn surgical_damage(&mut self, b: &Bionic, lo: u16, hi: u16) {
@@ -837,10 +869,12 @@ mod tests {
     };
     use serde_json::json;
 
+    /// A new character, or one of the valley in a game of release 0.211.0.
     fn clinic(ids: &[&str], starter: bool) -> Result<World<'static>> {
         let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
         let mut w = World::new(map.build(data())?, Point { x: 0, y: 0 })?;
-        w.enable_wave(Wave::CURRENT)?;
+        let old = Wave::of_release("0.211.0").unwrap();
+        w.enable_wave(if starter { Wave::CURRENT } else { old })?;
         w.set_survivor(Survivor::new(data()))?;
         w.enable_injuries()?;
         w.enable_combat()?;

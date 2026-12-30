@@ -59,7 +59,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             let mut row = PanelRow::new(slot as u64 + 1, cells);
             row.detail = tr(
                 "빈 용기에 담습니다. 남는 물은 시체에 기록됩니다.",
-                "Fills carried containers. The rest stays in the body.",
+                "Fills containers. The rest stays in the body.",
             )
             .into();
             row

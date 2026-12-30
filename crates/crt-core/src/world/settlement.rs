@@ -16,6 +16,7 @@ pub(super) mod examine;
 pub(in crate::world) mod fluid;
 pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
+pub(in crate::world) mod drag;
 mod fungal_terrain;
 mod grid;
 mod joins;
@@ -931,7 +932,7 @@ impl<'a> World<'a> {
         let f = a.furniture.context("no furniture")?;
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
-        self.carry_fire(from, to);
+        self.carry_fire(from, to, false);
         self.carry_cooker(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);

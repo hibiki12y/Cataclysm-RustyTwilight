@@ -29,7 +29,7 @@
   --bn-lcyan: #00f0ff;
   --bn-white: #ffffff;
   --bn-hilite: #222222;
-  --bn-select: var(--bn-blue);
+  --bn-select: #0a0adc;
   --bg: var(--bn-black);
   --surface: #0a0a0a;
   --surface-hi: #181818;
@@ -1190,28 +1190,32 @@ body {
   font-size: var(--t, 12px);
 }
 
-/* The wait and sleep prompts have one answer per line, with no separate inspector. */
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) {
+/* The prompts of waits, sleep and interruptions have one answer per line, with no separate inspector. */
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) {
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   width: min(100%, 32rem);
   max-height: 100%;
   height: fit-content;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-split-body {
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-split-body {
   display: flex;
   flex: 1 1 auto;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-scroll-wrap { width: 100%; border: 0; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-detail-pane,
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .modal-header-right { display: none; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-scroll-wrap { width: 100%; border: 0; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-detail-pane,
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .modal-header-right { display: none; }
 @media (pointer: coarse), (max-width: 680px) {
-  .viewport-modal[data-panel="sleep-question"] .list-row { min-height: 44px; align-items: center; }
+  .viewport-modal:is([data-panel="sleep-question"], [data-panel="interrupted"]) .list-row { min-height: 44px; align-items: center; }
 }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row { padding-block: 5px; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-first { flex: 0 0 2ch; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-first { flex: 0 0 2ch; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+/* A narrow list wraps the date of a page and cuts the text that follows. */
+.viewport-modal[data-panel="diary"] .list-cell-first { flex: 0 0 auto; }
+.viewport-modal[data-panel="diary"] .list-cell-rest { flex: 1 1 auto; min-width: 0; white-space: normal; }
+.viewport-modal[data-panel="diary"] .list-cell-rest:last-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .examine-dialog .edit-form,
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="examine"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,
@@ -2470,6 +2474,19 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     padding: 4px;
   }
   .bn-hint-links, .bn-hint-meta { gap: 3px; }
+  /* The pane shows a part of the sidebar. The latest results stand below the
+     action button, in both cases before the first swipe. */
+  .app-shell .sidebar .bn-log-section {
+    order: 0;
+    flex: none;
+    height: 56px;
+    min-height: 0;
+    position: relative;
+    border-top: 0;
+    border-bottom: 1px solid var(--bn-dgray);
+  }
+  .app-shell .sidebar .message-log { line-height: 17px; padding-right: 58px; }
+  .bn-log-head { position: absolute; top: 0; right: 0; min-height: 0; padding: 0 2px 4px 8px; background: var(--bn-black); }
   /* Reserve the toolbar's space in the scrollable HUD. Opening it must
      not move the camera or cover the tiles north of the survivor. */
   .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip {
@@ -2779,35 +2796,35 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 /* Static xterm-256 classes for CSP style-src 'self' (zero element.style.*) */
 .xt-fg-0 { color: #000000; }
 .xt-bg-0 { background-color: #000000; }
-.xt-fg-1 { color: #ff0000; }
+.xt-fg-1 { color: var(--bn-red); }
 .xt-bg-1 { background-color: #ff0000; }
-.xt-fg-2 { color: #006e00; }
+.xt-fg-2 { color: var(--bn-green); }
 .xt-bg-2 { background-color: #006e00; }
-.xt-fg-3 { color: #61381c; }
+.xt-fg-3 { color: var(--bn-brown); }
 .xt-bg-3 { background-color: #61381c; }
-.xt-fg-4 { color: #0a0adc; }
+.xt-fg-4 { color: var(--bn-blue); }
 .xt-bg-4 { background-color: #0a0adc; }
-.xt-fg-5 { color: #8b3a62; }
+.xt-fg-5 { color: var(--bn-magenta); }
 .xt-bg-5 { background-color: #8b3a62; }
-.xt-fg-6 { color: #0096b4; }
+.xt-fg-6 { color: var(--bn-cyan); }
 .xt-bg-6 { background-color: #0096b4; }
-.xt-fg-7 { color: #969696; }
+.xt-fg-7 { color: var(--bn-gray); }
 .xt-bg-7 { background-color: #969696; }
-.xt-fg-8 { color: #636363; }
+.xt-fg-8 { color: var(--bn-dgray); }
 .xt-bg-8 { background-color: #636363; }
-.xt-fg-9 { color: #ff9696; }
+.xt-fg-9 { color: var(--bn-lred); }
 .xt-bg-9 { background-color: #ff9696; }
-.xt-fg-10 { color: #00ff00; }
+.xt-fg-10 { color: var(--bn-lgreen); }
 .xt-bg-10 { background-color: #00ff00; }
-.xt-fg-11 { color: #ffff00; }
+.xt-fg-11 { color: var(--bn-yellow); }
 .xt-bg-11 { background-color: #ffff00; }
-.xt-fg-12 { color: #6464ff; }
+.xt-fg-12 { color: var(--bn-lblue); }
 .xt-bg-12 { background-color: #6464ff; }
-.xt-fg-13 { color: #fe00fe; }
+.xt-fg-13 { color: var(--bn-lmagenta); }
 .xt-bg-13 { background-color: #fe00fe; }
-.xt-fg-14 { color: #00f0ff; }
+.xt-fg-14 { color: var(--bn-lcyan); }
 .xt-bg-14 { background-color: #00f0ff; }
-.xt-fg-15 { color: #ffffff; }
+.xt-fg-15 { color: var(--bn-white); }
 .xt-bg-15 { background-color: #ffffff; }
 .xt-fg-16 { color: #000000; }
 .xt-bg-16 { background-color: #000000; }
@@ -3648,7 +3665,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .inventory-measures { white-space: pre-wrap; }
 .inventory-description { line-height: 1.6; color: var(--text); margin: 16px 0; white-space: pre-line; }
 .inventory-stat { padding: 6px 0; border-top: 1px solid #333; white-space: pre-wrap; }
-.inventory-stat .help-text, .examine-dialog .help-text { margin: 0; }
+.inventory-stat .help-text, .passage-box .help-text { margin: 0; }
 .inventory-sheet .inventory-primary {
   display: flex;
   justify-content: center;
@@ -4112,7 +4129,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .bn-limbs, .bn-char, .bn-stats { grid-template-columns: 15ch 15ch minmax(0, 1fr); gap: 0; }
   .bn-carry, .bn-needs, .bn-mana { grid-template-columns: 22ch minmax(0, 1fr); gap: 0; }
   .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
-    :is(.bn-limbs, .bn-char, .bn-stats, .bn-carry, .bn-needs, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+    :is(.bn-limbs, .bn-char, .bn-stats, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+  /* `draw_weightvolume_compact`: 32 columns hold one of these values in a row. */
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
+    :is(.bn-carry, .bn-needs) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-row { flex-wrap: wrap; }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-links { flex-basis: 100%; }
   .app-shell[data-sidebar-style] .bn-loc-block { gap: 0; }
   .bn-overmap { border: 0; padding: 0; line-height: 16px; }
   .bn-overmap.om-cols-5 { grid-template-columns: repeat(5, 1ch); }
@@ -4394,6 +4416,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
+  /* The speed and the counter stand beside the tabs, which scroll in the rest of the row. */
+  .viewport-modal:has(> .recipe-categories) { --header: 44ch; }
+  .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
+  .viewport-modal > .recipe-categories { gap: 1ch; }
+  .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: var(--header); }
+  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
+    right: 4px; width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
+  }
   .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
   .recipe-categories .recipe-tab, .construction-tab {
     position: relative; overflow: visible; min-height: 24px; padding: 0 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
@@ -4431,6 +4461,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .log-card { width: 80ch; height: 384px; padding: 8px 1ch; gap: 0; border-color: var(--bn-gray); }
   .log-card .dialog-title { display: none; }
   .log-card .log-modal-list { flex: 1 1 0; max-height: none; font-size: inherit; line-height: 16px; }
+  .log-card .help-filter { padding: 0; border: 0; }
   .log-card .dialog-btn { align-self: flex-end; min-height: 16px; margin-bottom: -16px; padding: 0 1ch; border: 0; background: var(--bn-black); color: var(--bn-gray); }
   .overlay-log:has(> .log-card) { background: transparent; }
   .viewport-modal[data-frame="powers"] { width: calc(40ch + 50vw); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 8px 4px; }

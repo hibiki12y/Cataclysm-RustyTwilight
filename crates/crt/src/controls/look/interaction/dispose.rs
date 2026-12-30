@@ -80,9 +80,11 @@ pub(crate) const POUR_OUT: PanelDef = PanelDef {
 pub(crate) enum Next {
     /// Put the vessel itself away, or take this carried item in its place.
     Gear(u64),
+    /// Take this garment, or a thing in reach, in hand in its place.
+    Hold(u64),
     /// Draw from a holster: the row of the use menu.
     Draw(String, u64),
-    /// Hold this item of the ground, which does not fit into the bag.
+    /// Hold this item of the pickup list.
     Pickup(u64),
 }
 
@@ -167,9 +169,18 @@ impl Disposal {
     pub(super) fn valid(&self, game: &Session, menu: &PanelMenu) -> bool {
         let world = &game.mission.world;
         let next = match &self.next {
-            Next::Gear(id) => world.instance(*id).is_some_and(|it| it.position.is_none()),
+            Next::Hold(id) if world.reach_square(*id).is_some() => {
+                world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+            }
+            Next::Gear(id) | Next::Hold(id) => {
+                world.instance(*id).is_some_and(|it| it.position.is_none())
+            }
             Next::Draw(_, row) => draws(*row),
-            Next::Pickup(id) => world.pickup_problem(*id).is_some(),
+            Next::Pickup(id) => {
+                world.pickup_problem(*id).is_some()
+                    || world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+                        && world.reach_square(*id).is_some()
+            }
         };
         let held = world.held_open_drink();
         next && held.is_some_and(|(id, stack)| {
@@ -340,7 +351,11 @@ fn store_cost(world: &World, vessel: u64, next: &Next) -> Option<u32> {
         return None;
     }
     match next {
+        Next::Gear(_) | Next::Hold(_) if world.in_wave(crt_core::gates::ITEMS_WIELD_ANY) => {
+            world.handling_cost(vessel)
+        }
         // The change of one item for another has one price.
+        Next::Hold(_) => Some(0),
         Next::Gear(id) if *id != vessel => Some(0),
         Next::Gear(_) => Some(crt_core::MOVES_PER_TURN),
         Next::Draw(..) | Next::Pickup(_) => world.handling_cost(vessel),
@@ -489,19 +504,31 @@ impl Session<'_> {
     /// Taking `id` in hand, or away, puts the vessel in the hands away.
     pub(in crate::controls) fn ask_before_gear(&mut self, id: u64) -> bool {
         let world = &self.mission.world;
-        let changes = match world.gear_change(id) {
+        self.changes_hands(id, world.gear_change(id)) && self.ask_to_dispose(Next::Gear(id))
+    }
+
+    /// The same for a garment that the hands take.
+    pub(in crate::controls) fn ask_before_wield(&mut self, id: u64) -> bool {
+        let world = &self.mission.world;
+        self.changes_hands(id, world.wield_change(id)) && self.ask_to_dispose(Next::Hold(id))
+    }
+
+    fn changes_hands(&self, id: u64, change: Outcome) -> bool {
+        let world = &self.mission.world;
+        match change {
             Outcome::Wielded(_) | Outcome::Stowed(_) => true,
             // BN offers to drop the old one when the bag is full.
             Outcome::NoStorage => {
-                let weapon = |it: crt_core::ItemInstance| world.weapon_stats(it.kind).is_some();
+                let held = |it: crt_core::ItemInstance| {
+                    world.grip_stats(it.kind).is_some() && !world.goes_on_body(it.kind)
+                };
                 world.weapon_instance() == Some(id)
                     || world
                         .instance(id)
-                        .is_some_and(|it| !it.equipped && weapon(it))
+                        .is_some_and(|it| !it.equipped && held(it))
             }
             _ => false,
-        };
-        changes && self.ask_to_dispose(Next::Gear(id))
+        }
     }
 
     /// The same for a key of the map that stands for a kind of gear.
@@ -794,6 +821,19 @@ impl Session<'_> {
                 self.mode = Mode::Carried;
                 self.menu.id = Some(id);
                 self.request_item('e', Action::ToggleInstance(id))?;
+                self.settle()?;
+                Ok(())
+            }
+            Next::Hold(id) if self.mission.world.reach_square(id).is_some() => {
+                self.wield_from_ground(id)
+            }
+            Next::Hold(id) => {
+                if self.mission.world.wield_change(id) == Outcome::Blocked {
+                    return Ok(());
+                }
+                self.mode = Mode::Carried;
+                self.menu.id = Some(id);
+                self.request_item('x', Action::Wield(id))?;
                 self.settle()?;
                 Ok(())
             }

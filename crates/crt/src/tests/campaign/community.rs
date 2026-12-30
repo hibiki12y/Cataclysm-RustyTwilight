@@ -4,6 +4,7 @@ mod back_bay;
 mod book_practice;
 mod camp_upgrades;
 mod farm;
+mod follow_recruitment;
 mod giver_routes;
 mod land;
 mod lumbermill;
@@ -1202,18 +1203,23 @@ fn a_mind_splicer_copies_onto_the_chosen_card() {
     );
     assert!(status.remaining > 0 && status.remaining < status.moves);
 
-    // The card of the work is the first one now.
-    game.mission.world.stand_on_test_casualty().unwrap();
-    let mut frame = String::new();
-    for _ in 0..40 {
-        if game.mission.world.convoy_status().unwrap().ready {
-            break;
+    // A zombie can come during the work, so clear the place before each try.
+    // The chosen card stays the first one once the work has begun.
+    let finish = |game: &mut Session<'static>, first: usize| {
+        let mut place = first;
+        for _ in 0..40 {
+            game.mission.world.stand_on_test_casualty().unwrap();
+            let frame = work(game, place);
+            if game.mission.world.convoy_status().unwrap().ready {
+                assert!(frame.contains("memory banks"), "{frame}");
+                return;
+            }
+            place = 0;
         }
-        frame = work(&mut game, 0);
-    }
-    assert!(frame.contains("memory banks"), "{frame}");
-    let frame = work(&mut calm, 1);
-    assert!(frame.contains("memory banks"), "{frame}");
+        panic!("the work never ends");
+    };
+    finish(&mut game, 0);
+    finish(&mut calm, 1);
     let loaded = resume(&calm);
     let copy = loaded.mission.world.convoy_status().unwrap().download;
     assert_eq!(copy.unwrap().drive, spare);

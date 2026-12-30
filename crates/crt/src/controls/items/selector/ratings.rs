@@ -54,10 +54,11 @@ pub(super) fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static st
         ('W', "착용", "Wear"),
     ];
     if world.wield_check(it.id).is_some()
-        && !matches!(
-            world.gear_change(it.id),
-            Outcome::Worn(_) | Outcome::Removed(_)
-        )
+        && (world.in_wave(crt_core::gates::ITEMS_WIELD_ANY)
+            || !matches!(
+                world.gear_change(it.id),
+                Outcome::Worn(_) | Outcome::Removed(_)
+            ))
     {
         choices.push(if world.weapon_instance() == Some(it.id) {
             ('w', "착용 해제", "Unwield")
@@ -147,7 +148,11 @@ impl Session<'_> {
             'E' if !Selector::Eat.accepts(world, it) => Cant,
             'E' => either(!asks_before_eating(world, it.id), Iffy),
             'W' | 'T' if !garment(world, it) => Cant,
-            'W' => either(matches!(world.gear_change(it.id), Outcome::Worn(_)), Iffy),
+            'W' => either(
+                matches!(world.gear_change(it.id), Outcome::Worn(_))
+                    || matches!(world.wear_change(it.id), Outcome::Worn(_)),
+                Iffy,
+            ),
             'T' => either(
                 matches!(world.gear_change(it.id), Outcome::Removed(_))
                     || asks_before_undressing(world, it.id),

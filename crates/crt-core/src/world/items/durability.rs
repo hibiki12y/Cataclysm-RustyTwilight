@@ -18,7 +18,13 @@ impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
         let mut stats = self
             .base_weapon_durability(kind)
-            .or_else(|| self.held_part(kind).map(|part| part.1))?;
+            .or_else(|| self.held_part(kind).map(|part| part.1))
+            // What is no weapon wears like one only in the hands.
+            .or_else(|| {
+                self.any_grip(kind)
+                    .filter(|_| self.weapon() == Some(kind))
+                    .map(|grip| grip.1)
+            })?;
         if let Some(limit) = self.wreck_limit(kind) {
             stats.max_damage = limit;
         }
@@ -75,8 +81,21 @@ impl World<'_> {
     /// survive at maximum damage until the next increment destroys it.
     pub fn weapon_condition(&self, id: u64) -> Option<WeaponCondition> {
         let (_, batch) = self.items.batch(id)?;
-        let max_damage = self.weapon_durability(batch.kind)?.max_damage;
         let damage = batch.damage;
+        let durability = self.weapon_durability(batch.kind);
+        let Some(durability) = durability else {
+            // A blow has marked a thing that is no weapon.
+            let limit = self.any_grip(batch.kind)?.1.max_damage;
+            let def = self.item_definition(batch.kind)?;
+            let level = crate::catalog::damage_level(damage, limit);
+            return (damage > 0 && self.damage_limit(batch.kind) == 0).then(|| WeaponCondition {
+                damage,
+                max_damage: limit,
+                level,
+                bashing: def.bashing_at_level(level),
+            });
+        };
+        let max_damage = durability.max_damage;
         let level = crate::catalog::damage_level(damage, max_damage);
         let mut bashing = if let Some(a) = self.instance_weapon_attack(id) {
             a.bash(self.item_definition(batch.kind)?, level)

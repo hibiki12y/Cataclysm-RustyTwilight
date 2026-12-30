@@ -774,3 +774,36 @@ fn stocked_cargo_shows_its_liquids() {
         );
     });
 }
+
+/// What: a tank at the pump stands under the name of its vehicle in the
+/// language of the player. Why: the core knows the English name only, so a
+/// Korean screen showed that. How: put a car beside the survivor and read
+/// the row of an offer to fill one of its tanks in both languages.
+#[test]
+fn a_tank_is_listed_with_the_translated_name_of_its_vehicle() {
+    use crt_core::work::{Answer, Ask, Job, Offer, Order, Plan, Target, Words, Worker};
+    let mut game = empty_garage();
+    let at = Point { x: 10, y: 18 };
+    let car = game.world.spawn_vehicle("car", at, Direction::East, 0);
+    let offer = Offer {
+        job: Job::named("gas_pump").unwrap(),
+        order: Order {
+            worker: Worker::Survivor,
+            target: Target::Here,
+            pick: format!("veh/{}/0", car.unwrap()),
+            tool: None,
+            answer: Answer::None,
+        },
+        label: Some(Words::new("steel frame", "steel frame")),
+        ask: Ask::Nothing,
+        plan: Ok(Plan::default()),
+    };
+    let game = Session::new(game);
+    for (language, title) in [
+        (Language::Ko, "주유기에서 담기: 자동차: 강철 프레임"),
+        (Language::En, "Take from the pump: Car: steel frame"),
+    ] {
+        let list = language.work_rows(&game, vec![offer.clone()], None);
+        assert_eq!(list.rows[0].cells[0], title);
+    }
+}

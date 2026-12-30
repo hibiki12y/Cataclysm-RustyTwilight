@@ -625,6 +625,9 @@ impl<'a> World<'a> {
 
     /// Uses in a new pack of a kind from `stock`.
     fn uses_in_pack(&self, kind: Item) -> u16 {
+        if let Some(bottle) = self.bottle(self.item_id(kind)) {
+            return bottle.charges;
+        }
         let portions = self.map.catalog().food_stats(kind).map(|s| s.portions);
         let charges = self.item_definition(kind).map_or(1, |d| {
             if d.count_by_charges {
@@ -839,8 +842,11 @@ impl<'a> World<'a> {
             .map(|(name, &n)| (name, n))
             .chain(opened.into_iter().flat_map(|o| o.keys().map(|k| (k, 1))));
         for (name, count) in stock {
-            if let Some(def) = data.item_definition(name) {
-                let count = u64::from(count);
+            let count = u64::from(count);
+            if let Some((ml, mg)) = self.bottle(name).map(|b| b.size()) {
+                weight = weight.saturating_add((mg as u64).saturating_mul(count));
+                volume = volume.saturating_add((ml as u64).saturating_mul(count));
+            } else if let Some(def) = data.item_definition(name) {
                 weight = weight.saturating_add(def.weight_mg.max(0) as u64 * count);
                 volume = volume.saturating_add(def.volume_ml.max(0) as u64 * count);
             }
@@ -2002,7 +2008,7 @@ impl World<'_> {
     }
 
     /// `Character::mod_pain` of a resident.
-    pub(super) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
+    pub(in crate::world) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
         if !self.in_wave(gates::NPC_SURVIVAL) || amount == 0 {
             return;
         }

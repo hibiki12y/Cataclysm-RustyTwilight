@@ -409,7 +409,7 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
     let save = save.unwrap();
     let start = Start {
         campaign: true,
-        seed: Some(42),
+        seed: Some(0),
         bn_import: Some(&save),
         weapon_wear: WeaponWear::Always,
         ..Default::default()

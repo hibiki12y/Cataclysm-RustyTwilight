@@ -305,7 +305,7 @@ impl World<'_> {
             let mut containers: Vec<_> = self
                 .instances()
                 .filter(|it| {
-                    !it.equipped
+                    (it.position.is_some() || self.in_bag_or_hand(it))
                         && it
                             .position
                             .map_or(true, |p| !carried && self.can_access_items(p))

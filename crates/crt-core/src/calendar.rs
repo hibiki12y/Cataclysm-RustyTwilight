@@ -108,6 +108,13 @@ impl Calendar {
         self.season_days
     }
 
+    /// The day of the year from zero, if the season never changes. BN names no
+    /// season then.
+    pub fn eternal_day(self, moves: u64) -> Option<u64> {
+        self.eternal?;
+        Some(self.at(moves).days % (4 * u64::from(self.season_days)))
+    }
+
     pub(crate) fn seconds(self, moves: u64) -> u64 {
         self.start_seconds + moves / SECOND
     }

@@ -308,6 +308,18 @@ mod tests {
         assert_same(&again, &game, &game.commands);
     }
 
+    /// A character imported without a world still uses numbered sleep.
+    /// Reject the new panel and its recorded choices on both older maps.
+    #[test]
+    fn imported_sleep_needs_a_world_not_just_a_character() {
+        for mut old in [game(true), imported(0)] {
+            assert!(old.open_panel("sleep").is_err());
+            assert!(old.replay("{sleep:1:.}").is_err());
+            assert!(old.commands().is_empty());
+            assert_eq!(old.mission.world.elapsed_moves(), 0);
+        }
+    }
+
     /// A BN import still uses the numbered rest menu. An alarm during
     /// its one-hour wait must offer the same choice as a scenario.
     #[test]

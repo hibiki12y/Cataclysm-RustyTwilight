@@ -4,7 +4,8 @@
 use crt_core::{Point, World};
 use unicode_width::UnicodeWidthChar;
 
-use super::{View, AMBER, DANGER, DIM, WATER};
+use super::{snapshot::sound_shown, View, AMBER, DANGER, DIM, WATER};
+use crate::controls::Session;
 
 impl View {
     pub(super) fn memory_tile(&self, world: &World, pos: Point) -> String {
@@ -19,8 +20,10 @@ impl View {
         self.paint(DIM, glyph)
     }
 
-    pub(super) fn senses_hud(&self, world: &World) -> [String; 2] {
+    pub(super) fn senses_hud(&self, session: &Session) -> [String; 2] {
+        let world = &session.mission.world;
         let tr = |ko, en| self.language.text(ko, en);
+        let on = world.carries_light();
         let left = world.lamp_seconds();
         let (color, lamp) = if left == 0 {
             (DANGER, tr("소형 전지 필요", "Need light cell"))
@@ -29,7 +32,7 @@ impl View {
         } else {
             (DIM, tr("손전등 끔", "Lamp off"))
         };
-        let volume = world.sound_at(world.player());
+        let volume = sound_shown(session);
         let (color_of_noise, noise) = if world.is_deaf() {
             (DANGER, tr("귀먹음", "Deaf").to_owned())
         } else {
@@ -38,8 +41,15 @@ impl View {
                 format!("{} {volume}", tr("소음", "Noise")),
             )
         };
+        let lamp = if world.has_lamp() {
+            self.paint(color, format!("[^] {lamp} {left}s"))
+        } else if on {
+            self.paint(AMBER, tr("[^] 조명 켬", "[^] Light on"))
+        } else {
+            self.paint(DIM, tr("[^] 조명 끔", "[^] Light off"))
+        };
         [
-            self.paint(color, format!("[^] {lamp} {left}s")),
+            lamp,
             self.paint(
                 color_of_noise,
                 format!("[&] {}  {noise}", tr("외침", "Shout")),
@@ -47,7 +57,8 @@ impl View {
         ]
     }
 
-    pub(super) fn senses_summary(&self, world: &World) -> String {
+    pub(super) fn senses_summary(&self, session: &Session) -> String {
+        let world = &session.mission.world;
         let tr = |ko, en| self.language.text(ko, en);
         let here = world.player();
         format!(
@@ -55,7 +66,7 @@ impl View {
             tr("현 위치 광량", "Local light"),
             world.light_at(here),
             tr("소음", "Noise"),
-            world.sound_at(here),
+            sound_shown(session),
             tr("냄새", "Scent"),
             world.scent_at(here),
         )

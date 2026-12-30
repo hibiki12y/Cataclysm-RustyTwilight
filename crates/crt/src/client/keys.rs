@@ -102,6 +102,23 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
+        // BN's Help menu opens topics directly by letter or digit (`a`-`r`,
+        // `A`-`R`, `1`-`5`), including `p`, `q`, `r`, `j`, and `k`. Never let
+        // `q`, `p`, or `r` quit, save, or restart from Help, even when a
+        // filter hides a topic or while reading a topic page.
+        Input::Char(key)
+            if key.is_ascii_alphanumeric()
+                && game
+                    .panel()
+                    .is_some_and(|menu| menu.id == crate::view::help::PANEL.id) =>
+        {
+            let row = crate::view::help::shortcut(game, key)?;
+            return Some(Command::Choose {
+                panel: crate::view::help::PANEL.id.into(),
+                row,
+                action: '.',
+            });
+        }
         // V gives f to the item filter or the selected creature's aim.
         // Only lowercase a/r edit a creature rule. R resets the item
         // filter and must never restart, including on a detail page.
@@ -176,6 +193,17 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
                     _ => NoteAction::ToggleWaypoint {},
                 },
             });
+        }
+        // The keys that the warning of the safe mode names.
+        Input::Char(key @ ('!' | '\''))
+            if game.mode == crate::controls::Mode::Move && game.safe_mode_warns() =>
+        {
+            let id = if key == '!' {
+                "safemode"
+            } else {
+                "ignore_enemy"
+            };
+            return Some(Command::Action { id: id.into() });
         }
         Input::Char('q' | 'Q') => return Some(Command::Quit {}),
         Input::Char('p' | 'P') => return Some(Command::Save {}),
@@ -399,7 +427,7 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{campaign, checkout, encode, Table};
+    use super::super::tests::{campaign, checkout, encode, shelter, Table};
     #[cfg(feature = "lua")]
     use super::super::Refused;
     use super::super::Reply;
@@ -450,6 +478,7 @@ mod tests {
             g.aim = Some(AimCursor {
                 target: g.mission.world.player(),
                 thrown: None,
+                reach: false,
             });
         }),
         ("crafting", "wasd.<", |g| g.mode = Mode::Crafting),
@@ -795,5 +824,238 @@ mod tests {
         game.character_page = 1;
         assert!(game.lua_skill_selection().is_some());
         check("mod skills", "wasd.-", &game);
+    }
+
+    /// What: every displayed Help topic hotkey (`a`-`r`, `A`-`R`, `1`-`5`)
+    /// opens that topic instead of quitting, saving, restarting, moving the
+    /// cursor, or refusing the key, and `Esc` returns to the topic list and
+    /// then exits Help cleanly.
+    /// Why: `keys::translate` previously mapped `q`/`p`/`r` unconditionally to
+    /// Quit/Save/Restart and never dispatched Help shortcuts, so pressing `q`
+    /// for Survival tips immediately exited the terminal client (#172).
+    /// How: open the Help panel on a real scenario session, drive all 23
+    /// displayed topics (including uppercase letters) through `translate` and
+    /// `Table::send`, verify both EN and KO titles plus zero elapsed moves,
+    /// then press `Esc` twice to exit Help.
+    #[test]
+    fn help_topic_hotkeys_open_topics_without_quitting_saving_or_restarting() {
+        use crate::view::Language;
+
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        table.done(
+            Command::Panel {
+                id: crate::view::help::PANEL.id.into(),
+            },
+            &mut game,
+        );
+        let topics_en = panels::current(&game, Language::En).unwrap();
+        let topics_ko = panels::current(&game, Language::Ko).unwrap();
+        assert_eq!(topics_en.rows.len(), 23);
+
+        for (row_en, row_ko) in topics_en.rows.iter().zip(&topics_ko.rows) {
+            let key = row_en.cells[0].chars().next().unwrap();
+            let mut variants = vec![key];
+            if key.is_ascii_alphabetic() {
+                variants.push(key.to_ascii_uppercase());
+            }
+            for ch in variants {
+                assert_eq!(
+                    translate(Input::Char(ch), &game),
+                    Some(Command::Choose {
+                        panel: crate::view::help::PANEL.id.into(),
+                        row: row_en.id,
+                        action: '.',
+                    }),
+                    "help hotkey {ch:?} ({})",
+                    row_en.cells[1]
+                );
+                let reply = table.send(
+                    Command::Press {
+                        key: Input::Char(ch),
+                    },
+                    &mut game,
+                );
+                assert!(
+                    matches!(reply, Reply::Done),
+                    "help hotkey {ch:?} returned {reply:?}"
+                );
+                assert!(game.notice.is_none(), "unexpected notice for {ch:?}");
+                assert!(game.question.is_none(), "unexpected question for {ch:?}");
+                let page_en = panels::current(&game, Language::En).unwrap();
+                let page_ko = panels::current(&game, Language::Ko).unwrap();
+                assert_eq!(page_en.title, row_en.cells[1], "EN topic for {ch:?}");
+                assert_eq!(page_ko.title, row_ko.cells[1], "KO topic for {ch:?}");
+                assert!(page_en.passage.is_some(), "passage missing for {ch:?}");
+
+                // Esc closes the topic and returns to the Help topic list.
+                table.press(Input::Esc, &mut game);
+                let back = panels::current(&game, Language::En).unwrap();
+                assert_eq!(back.id, crate::view::help::PANEL.id);
+                assert!(back.passage.is_none());
+                assert_eq!(back.rows.len(), 23);
+            }
+        }
+
+        // Second Esc closes Help and leaves the game untouched.
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.commands(), "");
+        assert!(encode(&game) == before);
+    }
+
+    /// What: Help protects topic pages, active filters, filter editing, arrow
+    /// navigation, and terminal footer hints against `q`/`p`/`r` leaks and
+    /// `j`/`k` collisions.
+    /// Why: opening a topic, filtering topics, or pressing arrows/unbound keys
+    /// in Help must never quit, save, restart, or jump to the wrong topic.
+    /// How: test `q`/`p`/`r` inside an open topic page, type `qpr` in the `/`
+    /// filter editor, test visible vs. hidden hotkeys under a filter, move the
+    /// cursor with `Up`/`Down` arrows + `Enter`, and check `View::frame` in
+    /// both languages at 56x21 and 80x24.
+    #[test]
+    fn help_panel_protects_topic_pages_filters_and_arrows() {
+        use crate::view::{Language, View, MIN_COLS, MIN_ROWS};
+        use unicode_width::UnicodeWidthStr;
+
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(
+            Command::Panel {
+                id: crate::view::help::PANEL.id.into(),
+            },
+            &mut game,
+        );
+
+        // Unbound letters and digits on Help are ignored instead of quitting or refusing.
+        for key in ['s', 'S', 'z', 'Z', '0', '6', '9'] {
+            assert_eq!(translate(Input::Char(key), &game), None, "unbound {key:?}");
+            assert!(matches!(
+                table.send(
+                    Command::Press {
+                        key: Input::Char(key)
+                    },
+                    &mut game
+                ),
+                Reply::Ignored
+            ));
+        }
+
+        // Up/Down arrows navigate the list rather than opening `k` (Bionics) or `j`.
+        table.press(Input::Down, &mut game);
+        assert_eq!(panels::selected(&game), Some(2));
+        assert!(game.panel().unwrap().pages.is_empty());
+        table.press(Input::Up, &mut game);
+        assert_eq!(panels::selected(&game), Some(1));
+        assert!(game.panel().unwrap().pages.is_empty());
+        // Enter opens the currently highlighted topic (`Introduction`).
+        table.press(Input::Enter, &mut game);
+        assert_eq!(
+            panels::current(&game, Language::En).unwrap().title,
+            "Introduction"
+        );
+
+        // Inside an open topic page, q/p/r/a/1 must never quit, save, or restart.
+        for key in ['q', 'Q', 'p', 'P', 'r', 'R', 'a', '1'] {
+            assert_eq!(
+                translate(Input::Char(key), &game),
+                None,
+                "inside topic {key:?}"
+            );
+            assert!(matches!(
+                table.send(
+                    Command::Press {
+                        key: Input::Char(key)
+                    },
+                    &mut game
+                ),
+                Reply::Ignored
+            ));
+            assert!(game.notice.is_none());
+            assert!(game.question.is_none());
+        }
+
+        // Footer on both topic page and topic list fits 56x21 and 80x24 without `P save`.
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            for language in [Language::En, Language::Ko] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let page_frame = view.frame(&game, cols, rows);
+                assert!(!page_frame.contains("P save") && !page_frame.contains("P 저장"));
+                for line in page_frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line}");
+                }
+            }
+        }
+        table.press(Input::Esc, &mut game);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            for language in [Language::En, Language::Ko] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let list_frame = view.frame(&game, cols, rows);
+                assert!(!list_frame.contains("P save") && !list_frame.contains("P 저장"));
+                for line in list_frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line}");
+                }
+            }
+        }
+
+        // Typing into the filter editor accepts `q`, `p`, `r`, and digits as text.
+        table.press(Input::Char('/'), &mut game);
+        for ch in "survival".chars() {
+            table.press(Input::Char(ch), &mut game);
+        }
+        assert_eq!(game.text_field().unwrap().text, "survival");
+        table.press(Input::Enter, &mut game);
+        assert_eq!(panels::visible(&game), vec![17]);
+        // Hidden `a`, `p`, and `r` are ignored; visible `q` opens `Survival tips`.
+        for hidden in ['a', 'p', 'P', 'r', 'R'] {
+            assert_eq!(translate(Input::Char(hidden), &game), None);
+        }
+        table.press(Input::Char('q'), &mut game);
+        assert_eq!(
+            panels::current(&game, Language::En).unwrap().title,
+            "Survival tips"
+        );
+        table.press(Input::Esc, &mut game);
+
+        // When a filter hides `q` (Survival tips), pressing `q` must still never quit.
+        table.press(Input::Char('/'), &mut game);
+        for ch in "introduction".chars() {
+            table.press(Input::Char(ch), &mut game);
+        }
+        table.press(Input::Enter, &mut game);
+        assert_eq!(panels::visible(&game), vec![1]);
+        for key in ['q', 'Q', 'p', 'P', 'r', 'R'] {
+            assert_eq!(translate(Input::Char(key), &game), None);
+        }
+    }
+
+    /// What: non-Help panels keep `q`/`Q` -> Quit, `p`/`P` -> Save, and
+    /// `r`/`R` -> Restart.
+    /// Why: Help hotkey handling must not change global keys on other panels.
+    /// How: open `messages` and `diary` panels on a real scenario session and
+    /// verify `translate` still returns Quit, Save, and Restart.
+    #[test]
+    fn non_help_panels_keep_quit_save_and_restart_keys() {
+        let mut game = shelter();
+        for panel_id in ["messages", "diary"] {
+            game.open_panel(panel_id).unwrap();
+            for ch in ['q', 'Q'] {
+                assert_eq!(translate(Input::Char(ch), &game), Some(Command::Quit {}));
+            }
+            for ch in ['p', 'P'] {
+                assert_eq!(translate(Input::Char(ch), &game), Some(Command::Save {}));
+            }
+            for ch in ['r', 'R'] {
+                assert_eq!(translate(Input::Char(ch), &game), Some(Command::Restart {}));
+            }
+            game.cancel();
+        }
     }
 }

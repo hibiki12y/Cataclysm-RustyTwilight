@@ -9,7 +9,7 @@ ARG CRT_FEATURES=lua,bn-sqlite,asm-kernels
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY data/names/en.json ./data/names/en.json
+COPY data/names/en.json data/names/ko.json ./data/names/
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
@@ -39,7 +39,7 @@ LABEL org.opencontainers.image.title="Cataclysm: Rusty Twilight" \
       org.opencontainers.image.description="Headless web server for Cataclysm: Rusty Twilight (pure-Rust HTTP/WebSocket client)" \
       org.opencontainers.image.source="https://github.com/hibiki12y/Cataclysm-RustyTwilight" \
       org.opencontainers.image.licenses="CC-BY-SA-3.0" \
-      org.opencontainers.image.version="0.211.0"
+      org.opencontainers.image.version="0.216.0"
 
 RUN set -eu; \
     groupadd --gid 10001 crt; \

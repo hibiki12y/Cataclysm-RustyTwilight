@@ -1526,13 +1526,13 @@ fn wreck_and_magazines_keep_separate_labels_on_the_floor_and_in_the_pack() {
             y: s.mission.world.player().y
         })
     );
-    assert_eq!(s.mission.world.wreck_damage(wreck.id), Some(125));
+    assert_eq!(s.mission.world.wreck_damage(wreck.id), Some(218));
     let check = |s: &Session| {
         shows(
             s,
             &[
                 ("보안 로봇 잔해", "broken M16A4 TALON"),
-                ("손상 125", "wear 125"),
+                ("손상 218", "wear 218"),
                 ("5.56x45mm… ×1", "5.56x45mm… ×1"),
             ],
         );
@@ -1549,7 +1549,7 @@ fn wreck_and_magazines_keep_separate_labels_on_the_floor_and_in_the_pack() {
     s.replay(",d;").unwrap();
     let carried = s.mission.world.instance(wreck.id).unwrap();
     assert_eq!(carried.position, None);
-    assert_eq!(s.mission.world.wreck_damage(carried.id), Some(125));
+    assert_eq!(s.mission.world.wreck_damage(carried.id), Some(218));
     let mut s = reload(&s);
     check(&s);
     // The saved menu reopens, while the action log contains only the two steps.

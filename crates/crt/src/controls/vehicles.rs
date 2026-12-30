@@ -7,6 +7,7 @@ mod doors;
 mod examine;
 mod fittings;
 mod flight;
+pub(super) mod furniture;
 mod generators;
 pub(super) mod grab;
 pub(super) mod handling;

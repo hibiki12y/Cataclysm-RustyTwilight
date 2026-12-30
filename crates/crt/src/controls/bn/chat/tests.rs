@@ -243,9 +243,11 @@ fn choosing_a_speaker_and_orders_reuses_their_canonical_actions() {
     let id = Direction::ALL
         .into_iter()
         .filter_map(|dir| here.neighbor(dir))
-        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .find_map(|at| world.spawn_npc("mi-go_prisoner", at).ok())
         .unwrap();
-    world.interact_npc(id, NpcAction::Follow).unwrap();
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    assert!(world.is_player_ally(id));
     for (key, duty) in [('g', Duty::Guard), ('f', Duty::Follow)] {
         game.open_panel(CHAT.id).unwrap();
         let before = game.mission.world.elapsed_moves();
@@ -258,4 +260,61 @@ fn choosing_a_speaker_and_orders_reuses_their_canonical_actions() {
             .commands()
             .ends_with(&format!("{{orders:{row}:{key}}}")));
     }
+}
+
+/// What: C opens the chat, as the menus say, and c still closes a door. Why:
+/// both letters asked for a door (#169). How: press them in a new shelter,
+/// then type C as an older record did.
+#[test]
+fn an_uppercase_c_opens_the_chat() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.press(Input::Char('C'), &mut game);
+    assert_eq!(game.panel().unwrap().id, CHAT.id);
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('c'), &mut game);
+    assert_ne!(game.mode, Mode::Panel);
+    assert!(game.commands().is_empty());
+    let mut old = shelter();
+    old.replay("C").ok();
+    assert!(old.panel().is_none());
+}
+
+/// What: the list of followers offers a talk as far as the chat does. Why:
+/// it asked for the next square (#175). How: free a prisoner, who joins, post
+/// them as a guard, take steps away and start the talk from the list.
+#[test]
+fn a_visible_follower_can_be_called_from_the_list_of_factions() {
+    let mut start = shelter();
+    let world = &mut start.mission.world;
+    let here = world.player();
+    let id = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| here.neighbor(dir))
+        .find_map(|at| world.spawn_npc("mi-go_prisoner", at).ok())
+        .unwrap();
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    world.interact_npc(id, NpcAction::Guard).unwrap();
+    let mut game = Direction::ALL
+        .into_iter()
+        .find_map(|dir| {
+            let mut game = Session::new(start.mission.clone());
+            game.key(crate::controls::step_key(dir)).ok()?;
+            game.mission.world.can_chat_at_distance(id).then_some(game)
+        })
+        .expect("a second visible square");
+    assert!(game.mission.world.obeys_player(id));
+    let mut table = Table::new(&game);
+    game.open_panel("factions").unwrap();
+    let list = panels::current(&game, Language::En).unwrap();
+    let row = list.rows.iter().find(|r| r.id == u64::from(id)).unwrap();
+    assert!(row.detail.contains("Within interaction range"));
+    let talk = Command::Choose {
+        panel: "factions".into(),
+        row: row.id,
+        action: '.',
+    };
+    table.done(talk, &mut game);
+    assert_eq!(game.mission.world.talking_to(), Some(id));
 }

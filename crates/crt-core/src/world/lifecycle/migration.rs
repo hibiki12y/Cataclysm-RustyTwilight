@@ -231,7 +231,7 @@ impl<'a> World<'a> {
     /// Whether a save may say that this creature of `from` is on another map,
     /// see [`Self::route_original_monsters`].
     pub(in crate::world) fn may_change_map(&self, from: &str, m: &Monster<'_>) -> bool {
-        if !self.advanced_tactics_enabled() || m.summon.is_some() {
+        if !self.advanced_tactics_enabled() || m.is_passing() {
             return false;
         }
         let Some(life) = &self.lifecycle else {

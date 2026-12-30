@@ -316,6 +316,10 @@ impl BnSave {
                     crate::world::SaveFault::VehicleGrab
                 );
             }
+            ensure!(
+                area.held.is_none() || i == 0 && self.in_wave(gates::FURNITURE_GRAB),
+                "unexpected BN furniture grab"
+            );
             for car in &area.fleet {
                 car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
@@ -486,6 +490,9 @@ impl BnSave {
         w.import_bn_fleet(fleet, boarding.as_ref())?;
         if let Some(grab) = start.grab {
             w.grab_vehicle(grab.vehicle, grab.part)?;
+        }
+        if let Some(at) = start.held {
+            w.import_furniture_grab(at);
         }
         w.import_bn_autopilots(&autopilots)?;
         w.import_grid_entries();

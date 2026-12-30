@@ -235,7 +235,7 @@ pub(crate) struct Hud {
     pub safe_mode: Option<SafeModeHud>,
     /// Current tile sound level (`None` when deaf).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sound: Option<u8>,
+    pub sound: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deaf: Option<bool>,
     /// How well the survivor sees fine work: 1 (bright) to 5 (very dark).
@@ -735,7 +735,8 @@ pub(crate) struct AimInfo {
     pub ammo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fire_mode: Option<String>,
-    pub recoil: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recoil: Option<u32>,
     pub distance: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_name: Option<String>,
@@ -920,7 +921,7 @@ impl Hud {
         let (sound, deaf, light, scent) = if world.senses_enabled() {
             let is_deaf = world.is_deaf();
             (
-                (!is_deaf).then(|| world.sound_at(here)),
+                (!is_deaf).then(|| sound_shown(game)),
                 is_deaf.then_some(true),
                 Some(world.light_step()),
                 Some(world.scent_at(here)),
@@ -1135,7 +1136,14 @@ fn build_limbs(world: &crt_core::World<'_>, language: Language) -> Vec<LimbDetai
 fn build_stats(game: &Session) -> Option<StatBlock> {
     let profile = game.mission.character()?;
     let controlled = game.mission.world.controlled_companion();
-    let stats = controlled.as_ref().map_or(profile.stats, |b| b.stats);
+    let stats = match &controlled {
+        Some(body) => body.stats,
+        None => game
+            .mission
+            .world
+            .effective_attributes()
+            .unwrap_or(profile.stats),
+    };
     let base = controlled.is_none().then_some(profile.stats);
     Some(StatBlock {
         strength: stats.strength,
@@ -1567,6 +1575,17 @@ fn mini_waypoint([x, y, z]: [i32; 3], [tx, ty, tz]: [i32; 3], center: u8) -> (u8
         std::cmp::Ordering::Less => 'v',
     };
     (project(dx), project(dy), glyph)
+}
+
+/// The number behind "Sound" in the sidebar, as the options window chooses it.
+pub(super) fn sound_shown(game: &Session) -> i32 {
+    let world = &game.mission.world;
+    if game.mission.asks_at_pickup() && world.in_wave(crt_core::gates::UI_WORLD_OPTIONS) {
+        let level = world.sound_level(game.action_start());
+        game.scenario_controls.sound_display.value(level)
+    } else {
+        world.sound_at(world.player()).into()
+    }
 }
 
 fn build_overmap_mini(
@@ -2103,6 +2122,12 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
             None,
             Some(view.language.text("던지기", "Throw").to_owned()),
         )
+    } else if cursor.reach {
+        let name = world.weapon().map(|kind| {
+            view.name_of(&game.mission, world.weapon_instance(), kind)
+                .to_string()
+        });
+        (name, None, None)
     } else if let Some(gun) = world.wielded_ranged() {
         let wname = view
             .name_of(&game.mission, world.weapon_instance(), gun.weapon)
@@ -2113,7 +2138,12 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         (None, None, None)
     };
-    let preview = cursor.thrown.is_none().then(|| world.shot_preview(target));
+    let preview = if cursor.reach {
+        let line = world.reach_line(target);
+        Some(super::ranged::reach_preview(world, target, &line))
+    } else {
+        cursor.thrown.is_none().then(|| world.shot_preview(target))
+    };
     let blocked = preview.as_ref().is_some_and(|p| p.is_err());
     let (target_name, target_hp) = if let Some(monster) = world
         .monsters()
@@ -2140,7 +2170,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         (None, None)
     };
-    let recoil = world.target_recoil(target);
+    let recoil = (!cursor.reach).then(|| world.target_recoil(target));
     let hint = match &preview {
         Some(Err(outcome)) => view.shot_error(world, *outcome).to_owned(),
         _ => view
@@ -2725,7 +2755,7 @@ impl Snapshot {
                                 size.0,
                                 size.1,
                                 game.spectator_overmap_center(),
-                                &[],
+                                None,
                             )
                         } else {
                             view.campaign_map_with_notes(game, size.0, size.1, &notes)
@@ -2791,6 +2821,7 @@ impl Snapshot {
                         game.overmap_player(),
                         grid,
                         game.overmap_waypoint,
+                        language,
                     )
                     .with_travel(&game.map_travel)
                     .with_mark_cells(grid, |at| {

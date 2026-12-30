@@ -1084,6 +1084,12 @@ export class MapRenderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     /** @type {import('./atlas.js').TileAtlas | null} */
     this.atlas = null;
+    /** A pack that takes over once it has every picture of the frame. @type {import('./atlas.js').TileAtlas | null} */
+    this.coming = null;
+    /** Whether the canvas still shows an older frame, for want of a picture. */
+    this.held = false;
+    /** @type {HTMLCanvasElement | null} */
+    this.lastFrame = null;
     /** @type {Viewport | null} */
     this.viewport = null;
     this.mapSize = { width: 0, height: 0 };
@@ -2394,7 +2400,7 @@ export class MapRenderer {
    * @param {{ cell: number, dpr: number, clip: { x: number, y: number, w: number, h: number } }} view
    * @param {any} chart snapshot.chart_tiles
    * @param {any} snapshot
-   * @param {{ notes?: Array<any>, marked?: Array<number[]>, path?: Array<number[]> }} overlay
+   * @param {{ bare?: boolean, notes?: Array<any>, marked?: Array<number[]>, path?: Array<number[]> }} overlay
    */
   drawOvermap(canvas, { cell, dpr, clip }, chart, snapshot, overlay = {}) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -2465,29 +2471,31 @@ export class MapRenderer {
       }
     }
     const here = snapshot.map_notes?.player;
-    for (const note of overlay.notes ?? []) {
+    const { notes = [], marked = [], path = [] } = overlay.bare ? {} : overlay;
+    for (const note of notes) {
       if (note.at[2] !== z || !shown(note.at) || note.label) continue;
       if (note.sprite && sprite(note.sprite, note.at)) continue;
       if (sprite(`note_${note.symbol}_${note.color}`, note.at)) continue;
       this.drawCenteredText(square(note.at[0], note.at[1]), note.symbol,
         xtermColor(note.ink) ?? PALETTE.yellow, 0.75);
     }
-    for (const at of overlay.marked ?? []) if (at[2] === z && shown(at)) sprite('overmap_path', at);
+    for (const at of marked) if (at[2] === z && shown(at)) sprite('overmap_path', at);
     if (here?.[2] === z && shown(here) && snapshot.scene?.player) {
       this.drawAvatar(snapshot.scene, snapshot.scene.player, square(here[0], here[1]));
     }
     if (!sprite('cursor', chart.center)) this.drawBrackets(square(cx, cy), PALETTE.white);
-    for (const at of overlay.path ?? []) {
+    for (const at of path) {
       if (!shown(at)) continue;
       sprite(at[2] === z ? 'overmap_path' : at[2] > z ? 'overmap_path_above' : 'overmap_path_below', at);
     }
     const target = snapshot.map_notes?.waypoint ?? chart.mission;
-    if (target) this.drawMissionArrow(target, chart.center, square, {
+    if (target && !overlay.bare) this.drawMissionArrow(target, chart.center, square, {
       left: west + Math.ceil(clip.x / cell), top: north + Math.ceil(clip.y / cell),
       right: west + Math.floor((clip.x + clip.w) / cell) - 1,
       bottom: north + Math.floor((clip.y + clip.h) / cell) - 1,
     });
-    for (const note of overlay.notes ?? []) {
+    for (const [at, name] of chart.cities ?? []) if (shown(at)) this.drawChartLabel(square(at[0], at[1]), name);
+    for (const note of notes) {
       if (note.label && note.at[2] === z && shown(note.at)) this.drawChartLabel(square(note.at[0], note.at[1]), note.label);
     }
     this.ctx = old;
@@ -2759,12 +2767,53 @@ export class MapRenderer {
   }
 
   /**
-   * Renders one complete frame. Returns true if camera easing needs another frame.
+   * Shows the next frame. Pictures of the pack can still be on their way: the
+   * pack before stays until a new one has all of the frame, and later the last
+   * whole frame stays, so that no tile is missing or looks like another one.
    * @param {any} snapshot
    * @param {{ zoomIndex: number, zoomSteps?: number, fixedCamera: boolean, lookPointer?: {x: number, y: number} | null, nowMs?: number }} opts
    * @returns {boolean}
    */
   render(snapshot, opts) {
+    this.held = false;
+    const { coming } = this;
+    // One drawing asks for all pictures of the frame.
+    if (coming && !coming.pictures?.waits) {
+      const before = { atlas: this.atlas, pan: this.pan };
+      this.setAtlas(coming, opts.zoomIndex, opts.zoomSteps);
+      const animating = this.paint(snapshot, opts);
+      if (!coming.incomplete) {
+        this.coming = null;
+        return animating;
+      }
+      this.atlas = before.atlas;
+      this.pan = before.pan;
+    }
+    if (!this.atlas?.pictures?.left.size) return this.paint(snapshot, opts);
+
+    const { canvas, viewport } = this;
+    const kept = (this.lastFrame ??= document.createElement('canvas'));
+    if (kept.width !== canvas.width) kept.width = canvas.width;
+    if (kept.height !== canvas.height) kept.height = canvas.height;
+    kept.getContext('2d', { alpha: false })?.drawImage(canvas, 0, 0);
+    const animating = this.paint(snapshot, opts);
+    if (this.atlas.incomplete) {
+      this.held = true;
+      this.viewport = viewport;
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.drawImage(kept, 0, 0);
+    }
+    return animating;
+  }
+
+  /**
+   * Draws one complete frame. Returns true if camera easing needs another frame.
+   * @param {any} snapshot
+   * @param {{ zoomIndex: number, zoomSteps?: number, fixedCamera: boolean, lookPointer?: {x: number, y: number} | null, nowMs?: number }} opts
+   * @returns {boolean}
+   */
+  paint(snapshot, opts) {
+    if (this.atlas) this.atlas.incomplete = false;
     this.resize();
     const ctx = this.ctx;
     if (!ctx) {

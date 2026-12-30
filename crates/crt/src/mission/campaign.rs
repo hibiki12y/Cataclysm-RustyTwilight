@@ -808,6 +808,22 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// Whether a step to `dir` would leave held furniture on a passage that
+    /// the earlier campaigns need. BN lets it stand anywhere.
+    pub(crate) fn furniture_would_block(&self, dir: Direction) -> bool {
+        if self.campaign.is_none() || self.scenario_world() {
+            return false;
+        }
+        let Some((to, furniture)) = self.world.furniture_destination(dir) else {
+            return false;
+        };
+        self.world.map().at(to).is_some_and(|mut cell| {
+            cell.furniture = Some(furniture);
+            self.check_access(cell.move_cost().is_some(), cell, to)
+                .is_err()
+        })
+    }
+
     pub fn one_way_ascent(&self) -> bool {
         self.campaign
             .as_ref()
@@ -1327,11 +1343,17 @@ impl Mission<'_> {
             } else {
                 // A failed escape must not generate the neighboring area.
                 next.world.draw_native_neighbor(campaign.maps, dir)?;
-                if next.world.scenario_melee_target(dir) {
-                    // Generation can reveal an occupant on the exact landing.
-                    // A swing is a paid step, and the survivor stays on this map.
+                let closed =
+                    campaign.scenario_world && next.region_exit(dir) != Some(next.world.player());
+                if closed || next.world.scenario_melee_target(dir) {
+                    // Generation can reveal an occupant, a door or a wall on
+                    // the exact landing. A swing and a door are paid steps, and
+                    // the survivor stays on this map.
                     let result = next.world.apply(crt_core::Action::Step(dir));
-                    ensure!(result != Outcome::Blocked, "blocked BN crossing");
+                    if result == Outcome::Blocked {
+                        self.last = Some((result, 0));
+                        return Ok(());
+                    }
                     result
                 } else {
                     if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {

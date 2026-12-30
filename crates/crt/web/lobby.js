@@ -24,6 +24,7 @@ import {
   parseLobbyMessage,
   pickTipOfTheDay,
   resolveLobbyKeyAction,
+  serverError,
   sortRooms,
   validateUsernameClient,
 } from './lobby-protocol.js';
@@ -216,7 +217,13 @@ function tr(ko, en) {
   return lang === 'ko' ? ko : en;
 }
 
-function setBanner(el, text) {
+/** What each open banner says, to say it again after a change of language. */
+const banners = new Map();
+
+/** @param {string | (() => string)} say */
+function setBanner(el, say) {
+  const text = typeof say === 'function' ? say() : say;
+  banners.set(el, say);
   if (!text) {
     el.hidden = true;
     el.textContent = '';
@@ -250,6 +257,7 @@ function renderTitleArt() {
 
 function renderStaticText() {
   document.documentElement.lang = lang;
+  for (const [el, say] of banners) setBanner(el, say);
   els.langToggle.textContent = lang === 'ko' ? 'F2: EN' : 'F2: KO';
   els.btnLogout.textContent = tr('로그아웃', 'Logout');
   els.btnAccountLogout.textContent = tr('로그아웃', 'Logout');
@@ -506,7 +514,7 @@ function openCreation(index) {
   setBanner(els.playError, '');
   if (activeRoom) {
     selectMenu('load');
-    setBanner(els.loadError, creationError('room_active', lang));
+    setBanner(els.loadError, () => creationError('room_active', lang));
     return;
   }
   renderChoices();
@@ -568,6 +576,7 @@ function renderRooms() {
     row.appendChild(tdPlace);
 
     const tdWatch = document.createElement('td');
+    tdWatch.dataset.label = tr('관전', 'Watch');
     tdWatch.className = 'mono';
     tdWatch.textContent = String(Number(room.spectators) || 0);
     row.appendChild(tdWatch);
@@ -641,7 +650,7 @@ function renderMorgue() {
     const outClass =
       entry.outcome === 'dead'
         ? 'morgue-outcome-dead'
-        : entry.outcome === 'victory'
+        : ['victory', 'sacrificed'].includes(entry.outcome)
           ? 'morgue-outcome-victory'
           : 'morgue-outcome-saved';
     right.className = `mono ${outClass}`;
@@ -850,7 +859,7 @@ function connectLobbyWs() {
       if (chatMessages.length > 100) chatMessages.shift();
       renderChat();
     } else if (msg.type === 'error' && typeof msg.error === 'string') {
-      setBanner(els.chatError, msg.error);
+      setBanner(els.chatError, () => serverError(msg.error, lang));
     }
   });
 
@@ -902,12 +911,12 @@ async function submitAuth() {
   setBanner(els.authError, '');
   const uCheck = validateUsernameClient(els.inputUsername.value);
   if (!uCheck.ok) {
-    setBanner(els.authError, tr(uCheck.errorKo, uCheck.errorEn));
+    setBanner(els.authError, () => tr(uCheck.errorKo, uCheck.errorEn));
     return;
   }
   const password = els.inputPassword.value;
   if (password.length < 4) {
-    setBanner(els.authError, tr('비밀번호는 4자 이상 입력하세요.', 'Password must be at least 4 characters.'));
+    setBanner(els.authError, () => tr('비밀번호는 4자 이상 입력하세요.', 'Password must be at least 4 characters.'));
     return;
   }
   els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = true;
@@ -922,7 +931,7 @@ async function submitAuth() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
-      setBanner(els.authError, data.error || tr('인증에 실패했습니다.', 'Authentication failed.'));
+      setBanner(els.authError, () => serverError(data.error, lang) || tr('인증에 실패했습니다.', 'Authentication failed.'));
       return;
     }
     ++statusVersion;
@@ -947,7 +956,7 @@ async function submitAuth() {
       returnToDraft();
     } else if (activeRoom) selectMenu('load');
   } catch {
-    setBanner(els.authError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
+    setBanner(els.authError, () => tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
   } finally {
     els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = false;
     els.btnReturnDraft.disabled = false;
@@ -973,7 +982,7 @@ function requireAccount(draft, changed = false) {
   renderHeader();
   renderResumeCard();
   selectMenu('account', true);
-  if (changed) setBanner(els.authError, creationError('account_changed', lang));
+  if (changed) setBanner(els.authError, () => creationError('account_changed', lang));
 }
 
 async function requestGame(payload) {
@@ -1007,11 +1016,11 @@ async function resume(saveId) {
     if (error.message === 'auth' || error.message === 'account_changed') {
       await fetchStatus();
       if (!currentUser) signInToLoad();
-      else setBanner(els.loadError, creationError('account_changed', lang));
+      else setBanner(els.loadError, () => creationError('account_changed', lang));
     }
     else {
       if (error.message === 'room_active') await fetchStatus();
-      setBanner(els.loadError, creationError(error.message, lang));
+      setBanner(els.loadError, () => creationError(error.message, lang));
     }
   } finally {
     loadingSave = false;

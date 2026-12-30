@@ -8,6 +8,7 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
+  OPTION_TABS,
   buildActionMenuItems,
   buildPauseMenuItems,
   captureBindingKey,
@@ -94,6 +95,7 @@ import {
   nextZoom,
   zoomPixels,
   zoomScale,
+  showColors,
 } from './protocol.js';
 import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js';
 import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js';
@@ -181,6 +183,7 @@ let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = htmlLangTag(activeLang);
+if (prefs.colors) showColors(prefs.colors, document.documentElement.style);
 if (els.appShell) {
   els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
 }
@@ -245,6 +248,10 @@ let tilesetError = null;
 let atlasLoadSeq = 0;
 /** @type {AbortController | null} */
 let atlasAbortController = null;
+/** The pictures that the pack on the map still loads. @type {AbortController | null} */
+let picturesAbortController = null;
+/** Whether the banner tells about pictures for the next frame. */
+let picturesBanner = false;
 /** @type {number | null} */
 let strideTimer = null;
 /** When the last stride was sent, or the route was started. */
@@ -586,6 +593,7 @@ function scheduleRender(map = true) {
       still: calmMotion?.matches === true,
       nowMs,
     });
+    followPictures();
     // Fire, water and rain move on while the player looks at the map.
     if (renderer.moving && snapshot?.map && idleTimer === null) {
       idleTimer = window.setTimeout(() => {
@@ -668,6 +676,13 @@ function updateUI() {
     bindings: prefs.bindings,
     aimView: renderer.aimView?.mode,
     onAimView: dispatchLocalAction,
+    lang: snapshotLang,
+    onClientOptions: () => {
+      sendCommand({ cmd: 'back' });
+      menuOpen = true;
+      menuView = 'options';
+      updateUI();
+    },
     onCommand: sendCommand,
     onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
@@ -774,12 +789,29 @@ function updateUI() {
       menuView = 'options';
       updateUI();
     },
+    onColors: () => {
+      menuView = 'options';
+      optionsTab = 'colors';
+      updateUI();
+    },
+    onColor: (id, color) => {
+      prefs.colors = { ...prefs.colors, [id]: color || undefined };
+      storePreferences();
+      showColors(prefs.colors, document.documentElement.style);
+      updateUI();
+    },
+    onGameOptions: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'panel', id: 'options' });
+      updateUI();
+    },
     onBackToPause: () => {
       menuView = 'pause';
       updateUI();
     },
     onOptionsTab: (tab) => {
-      if (tab === 'ui' || tab === 'gfx' || tab === 'audio') {
+      if (OPTION_TABS.includes(tab)) {
         optionsTab = tab;
         updateUI();
       }
@@ -909,6 +941,7 @@ async function loadTileset(name) {
   }
   const controller = new AbortController();
   atlasAbortController = controller;
+  renderer.coming = null;
   const seq = ++atlasLoadSeq;
   tilesetLoading = true;
   loadingTilesetName = chosen;
@@ -919,37 +952,68 @@ async function loadTileset(name) {
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
-      onProgress: (done, total) => {
-        if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-        setStatusBanner(
-          ko
-            ? `타일셋 로딩 중: ${chosen} (${done}/${total})`
-            : `Loading tileset: ${chosen} (${done}/${total})`,
-        );
+      onPicture: (needed, error) => {
+        if (controller.signal.aborted) return;
+        if (error) return failTileset(chosen, error);
+        // The panels hold pictures too: the small map and the chart.
+        const { waits } = (renderer.coming ?? renderer.atlas).pictures;
+        if (needed && !waits) updateUI();
+        else followPictures();
       },
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-    atlasAbortController = null;
-    renderer.setAtlas(atlas, prefs.zoom, prefs.zoom_steps);
-    clearHover();
-    prefs.tileset = chosen;
-    storePreferences();
-    tilesetLoading = false;
-    loadingTilesetName = '';
-    if (connected) {
-      setStatusBanner(null);
-    }
+    renderer.coming = atlas;
     updateUI();
   } catch (err) {
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    failTileset(chosen, err);
+  }
+}
+
+/** A pack or one of its pictures cannot be loaded. The pack before stays. */
+function failTileset(name, err) {
+  if (tilesetLoading && loadingTilesetName === name) {
+    atlasAbortController?.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
-    tilesetError = isKorean(activeLang)
-      ? `타일셋 불러오기 실패 (${chosen}): ${err?.message ?? err}`
-      : `Tileset load failed (${chosen}): ${err?.message ?? err}`;
-    setStatusBanner(tilesetError, true);
+  }
+  tilesetError = isKorean(activeLang)
+    ? `타일셋 불러오기 실패 (${name}): ${err?.message ?? err}`
+    : `Tileset load failed (${name}): ${err?.message ?? err}`;
+  picturesBanner = false;
+  setStatusBanner(tilesetError, true);
+  updateUI();
+}
+
+/** After a frame: tell what it waits for, or bring the rest of a new pack. */
+function followPictures() {
+  const atlas = renderer.coming ?? renderer.atlas;
+  if (renderer.coming || renderer.held) {
+    if (!connected) return;
+    const { left, total } = atlas.pictures;
+    const count = `${atlas.name} (${total - left.size}/${total})`;
+    picturesBanner = true;
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`);
+    return;
+  }
+  if (tilesetLoading && atlas?.name === loadingTilesetName) {
+    picturesAbortController?.abort();
+    picturesAbortController = atlasAbortController;
+    atlasAbortController = null;
+    clearHover();
+    prefs.tileset = atlas.name;
+    storePreferences();
+    tilesetLoading = false;
+    loadingTilesetName = '';
+    picturesBanner = true;
+    atlas.pictures?.rest();
     updateUI();
+  }
+  if (picturesBanner && connected) {
+    picturesBanner = false;
+    setStatusBanner(null);
   }
 }
 
@@ -1112,6 +1176,7 @@ function showPlayerConflictBanner() {
   if (atlasAbortController) {
     atlasAbortController.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
   }
@@ -1347,6 +1412,7 @@ function handleServerMessage(msg) {
       if (role !== effective) {
         role = effective;
         prefs = loadPreferences(getSafeStorage(window), role);
+        showColors(prefs.colors, document.documentElement.style);
       }
       welcomed = true;
       gateway = msg.gateway === true;
@@ -1354,6 +1420,8 @@ function handleServerMessage(msg) {
         // The gateway permits built-in canvas glyphs only. Keep the user's
         // local tileset preference intact and never request a sprite sheet.
         atlasAbortController?.abort();
+        picturesAbortController?.abort();
+        renderer.coming = null;
         renderer.atlas = null;
         tilesetLoading = false;
         tilesetError = null;
@@ -1477,6 +1545,7 @@ function endAccess(message) {
   stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
+  picturesAbortController?.abort();
   connected = false;
   const socket = ws;
   ws = null;
@@ -2080,12 +2149,11 @@ function handleMenuKey(ev, key = ev.key) {
     return;
   }
   if (menuView === 'options') {
-    const order = ['ui', 'gfx', 'audio'];
     if (moveOption(els.menuModal, key)) ev.preventDefault();
     else if (key === 'Tab') {
       ev.preventDefault();
       const step = ev.shiftKey ? -1 : 1;
-      optionsTab = order[(order.indexOf(optionsTab) + step + order.length) % order.length];
+      optionsTab = OPTION_TABS[(OPTION_TABS.indexOf(optionsTab) + step + OPTION_TABS.length) % OPTION_TABS.length];
       updateUI();
     }
     return;
@@ -2376,6 +2444,15 @@ function handleReadingKey(ev, key) {
   } else if (key === '/' && helpOpen && helpKeybindings) {
     ev.preventDefault();
     els.helpModal.querySelector('#help-filter')?.focus();
+  } else if (logOpen && ['/', 'r', 'R'].includes(key)) {
+    ev.preventDefault();
+    const filter = els.logModal.querySelector('#log-filter');
+    if (key === '/') {
+      filter?.focus();
+    } else if (filter?.value) {
+      filter.value = '';
+      filter.dispatchEvent(new Event('input'));
+    }
   } else if (key === 'F1' || (prefs.keymap === 'bn' && (key === '?' || key === '0'))) {
     ev.preventDefault();
     toggleHelp(key === '?' && snapshot?.overmap_mini?.kind === 'scenario');
@@ -2465,6 +2542,12 @@ window.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     return;
   }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
+    return;
+  }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||
@@ -2480,6 +2563,14 @@ window.addEventListener('keydown', (ev) => {
         (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
       // The value of the chosen row has the focus, but the window owns these keys.
       handleMenuKey(ev);
+    }
+    return;
+  }
+  if (inInput && logOpen && els.logModal.contains(target)) {
+    // The filter works while typing. These keys give the list the keyboard.
+    if (['Enter', 'Escape'].includes(ev.key) && !ev.isComposing) {
+      ev.preventDefault();
+      target.blur();
     }
     return;
   }

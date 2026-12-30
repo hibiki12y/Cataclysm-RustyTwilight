@@ -521,7 +521,8 @@ impl World<'_> {
         Ok(made)
     }
 
-    /// The charges that the carried vessel `to` can take from `at`.
+    /// The charges that the vessel `to` can take from `at`. BN's
+    /// `handle_liquid` lists what is carried and what stands at the feet.
     fn drawable(&self, at: Point, to: u64) -> u16 {
         let Some(vessel) = vessel(self, at) else {
             return 0;
@@ -536,9 +537,12 @@ impl World<'_> {
         let Some(kind) = self.liquid_kind(&hold.liquid) else {
             return 0;
         };
+        let near = |at: Option<Point>| {
+            at.is_none() || at == Some(self.player) && self.in_wave(gates::ITEMS_FILL_BUCKETS)
+        };
         if !self
             .instance(to)
-            .is_some_and(|i| i.position.is_none() && self.conjured_seconds(to).is_none())
+            .is_some_and(|i| near(i.position) && self.conjured_seconds(to).is_none())
         {
             return 0;
         }
@@ -546,7 +550,7 @@ impl World<'_> {
             .min(u16::try_from(hold.charges).unwrap_or(u16::MAX))
     }
 
-    /// BN `handle_liquid` into a carried vessel.
+    /// BN `handle_liquid` into a vessel.
     fn draw_from_vessel(&mut self, at: Point, to: u64) -> Result<u16> {
         let n = self.drawable(at, to);
         ensure!(n > 0, "nothing to take");
@@ -923,7 +927,6 @@ pub(in crate::world::settlement) const DRAW: Job = Job {
         let liquid = world.liquid_name(&hold.liquid);
         world
             .instances()
-            .filter(|i| i.position.is_none())
             .filter_map(|i| {
                 let n = world.drawable(at, i.id);
                 let name = &world.item_definition(i.kind)?.name;
@@ -1289,6 +1292,43 @@ mod tests {
         let drawn = u32::from(w.contents(to).unwrap().charges);
         assert!(drawn > 0);
         assert_eq!(held(&w), Some(("water_clean", size - 1 - drawn)));
+    }
+
+    /// What: a keg fills a bucket at the feet, and neither one in the bag nor
+    /// one a square away.
+    /// Why: BN `handle_liquid` with a radius of 0 lists the own square, and a
+    /// bucket takes a liquid only off the body or in the hand.
+    /// How: put a bucket in each place and ask the job for its choices. A
+    /// game of 0.210.0 offers none.
+    #[test]
+    fn a_keg_fills_a_bucket_at_the_feet() {
+        for wave in [Wave::CURRENT, Wave::of_release("0.210.0").unwrap()] {
+            let mut w = world("f_wood_keg", wave);
+            let water = kind(&w, "water_clean");
+            w.place_loose_liquid(AT, water, 9, None).unwrap();
+            carry(&mut w, "bucket", None);
+            let far = Point { x: 0, y: 0 };
+            w.place_single_by_id(far, "bucket").unwrap();
+            let near = carry(&mut w, "bucket", None);
+            let position = w.player();
+            w.apply(crate::Action::Drop {
+                id: near,
+                count: 1,
+                position,
+            });
+            let picks: Vec<_> = (DRAW.choices)(&w, Worker::Survivor, &Target::Square(AT))
+                .into_iter()
+                .map(|c| c.pick)
+                .collect();
+            if wave != Wave::CURRENT {
+                assert!(picks.is_empty());
+                continue;
+            }
+            assert_eq!(picks, [near.to_string()]);
+            run(&mut w, &DRAW, &near.to_string());
+            assert_eq!(w.contents(near).unwrap().charges, 9);
+            assert_eq!(held(&w), None);
+        }
     }
 
     /// What: a full mug in the hand is poured into a keg, and only the mug.

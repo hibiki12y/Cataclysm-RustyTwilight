@@ -173,7 +173,7 @@ impl World<'_> {
         };
         let source = self
             .instances()
-            .filter(|it| it.position.is_none() && !it.equipped && compatible(it.kind))
+            .filter(|it| self.in_bag_or_hand(it) && compatible(it.kind))
             .map(|it| (it.id, it.kind, self.loose_rounds(it.id).unwrap_or(1)))
             .next()
             .ok_or(Outcome::NoAmmo)?;

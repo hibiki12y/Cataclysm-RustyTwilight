@@ -85,6 +85,13 @@ pub(super) struct Nearby {
         skip_serializing_if = "Option::is_none"
     )]
     grab: Option<crate::vehicles::VehicleGrab>,
+    /// The square of the furniture in the hands of the survivor.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    held: Option<Point>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
     /// Safe-reference map for the starting area's ground items. `None` marks
@@ -370,6 +377,7 @@ impl Nearby {
             actors: Default::default(),
             boarding: None,
             grab: None,
+            held: None,
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),
@@ -767,6 +775,9 @@ impl BnSave {
             suits_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_POWER_ARMOR)),
+            rebreathers_run: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::SM_REBREATHER)),
             tailoring_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_CLOTHING_MODS)),
@@ -973,6 +984,10 @@ impl BnSave {
         if position == player {
             save.nearby.as_mut().expect("starting floor").grab =
                 vehicles::saved_grab(&preview, &body["player"]);
+            if save.in_wave(crate::world::gates::FURNITURE_GRAB) {
+                save.nearby.as_mut().expect("starting floor").held =
+                    vehicles::held_square(preview.player(), &body["player"], "OBJECT_FURNITURE");
+            }
         }
         let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
         let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());

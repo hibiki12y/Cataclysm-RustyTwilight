@@ -998,6 +998,32 @@ test('a repeated safe-mode warning follows reassigned keys on the map and in the
   assert.equal(snapshot.messages[0].text, raw);
 });
 
+/// What: `/` in the message window finds messages by their text, or by BN's
+/// name of a type and a colon. Why: a long log hides an old event. How: type
+/// into the field of a window with three messages, in both languages.
+test('the message window filters by text and by type', t => {
+  const log = documentFor(t)();
+  const entries = [
+    { text: 'You bleed', tone: 'danger', count: 2 },
+    { text: 'You feel well', tone: 'good' },
+    { text: 'You wait: done', tone: 'plain' },
+  ];
+  const search = (value, lang = 'en') => {
+    renderLogModal(log, true, entries, lang, false, {});
+    const filter = find(log, 'help-filter');
+    filter.value = value;
+    filter.handlers.input();
+    return find(log, 'log-modal-list').children.map(row => row.textContent);
+  };
+  assert.equal(search('').length, 3);
+  assert.deepEqual(search('FEEL'), ['You feel well']);
+  assert.deepEqual(search('bad:'), ['You bleed x 2']);
+  assert.deepEqual(search('부정적:x 2', 'ko'), ['You bleed x 2']);
+  assert.deepEqual(search('good:bleed'), ['No matching messages.']);
+  // Without a type before it, BN looks only for what follows the colon.
+  assert.deepEqual(search('wait: done'), ['You wait: done']);
+});
+
 /// An imported game starts without any message. The page then wrote its own
 /// log from the status line, which gained a copy with each change of language
 /// and told of a window when only its curtains moved. Give the sidebar such a
@@ -1540,6 +1566,20 @@ test('a help topic shows the keys of the player and the colours of the text', t 
   assert.deepEqual(translateDomKey({ key: 'J' }, state, { keymap: 'bn' }).command,
     { cmd: 'choose', panel: 'help', row: 10, action: '.' });
   assert.equal(translateDomKey({ key: 'z' }, state, { keymap: 'bn' }), null);
+});
+
+// What: q opens the last topic of the help and closes the page of a topic.
+// Why: BN looks for a topic before it reads q as quit, and the list names q.
+// How: the key in the list, held down, and on the page that has no rows.
+test('q opens its help topic and still closes the text of a topic', () => {
+  const state = rows => ({ ...scenario, map: false, mode: 'panel', list: { id: 'help', rows } });
+  const list = state([{ id: 17, cells: ['q', 'Survival tips'] }]);
+  for (const key of ['q', 'Q']) {
+    assert.deepEqual(translateDomKey({ key }, list, { keymap: 'bn' }).command,
+      { cmd: 'choose', panel: 'help', row: 17, action: '.' });
+  }
+  assert.equal(translateDomKey({ key: 'q', repeat: true }, list, { keymap: 'bn' }), null);
+  assert.equal(translateDomKey({ key: 'q' }, state([]), { keymap: 'bn' }).command.key, 'esc');
 });
 
 // What: BN's capital letters answer the sleep question, and so do small ones.

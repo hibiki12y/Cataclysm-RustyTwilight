@@ -1,7 +1,7 @@
 //! Campaign clock and paused wait menu. Derive every projected arrival
 //! from the same duration the controller will apply to the survivor.
 
-use crt_core::{ClockReading, Season, MOVES_PER_TURN};
+use crt_core::{Calendar, ClockReading, Season, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
@@ -61,6 +61,19 @@ impl Language {
     pub(super) fn calendar_date(self, now: ClockReading) -> String {
         let season = self.season_name(now.season);
         format!("{season} {}{}", now.day, self.text("일", ""))
+    }
+
+    /// BN `to_string( time_point )`, which names no season if it never changes.
+    pub(crate) fn full_date(self, calendar: Calendar, moves: u64) -> String {
+        let now = calendar.at(moves);
+        let (year, time) = (now.year, wall_time(now));
+        let season = self.season_name(now.season);
+        match (calendar.eternal_day(moves), self.korean()) {
+            (Some(day), true) => format!("{year}년째, {day}일 {time}"),
+            (Some(day), false) => format!("Year {year}, day {day} {time}"),
+            (None, true) => format!("{year}년째, {season}, {}일 {time}", now.day),
+            (None, false) => format!("Year {year}, {season}, day {} {time}", now.day),
+        }
     }
 
     pub(super) fn daylight(self, now: ClockReading) -> &'static str {
@@ -274,7 +287,7 @@ impl View {
             ));
         }
         rows.push(if game.world.senses_enabled() {
-            self.paint(WATER, line(&self.senses_summary(&game.world)))
+            self.paint(WATER, line(&self.senses_summary(session)))
         } else {
             rule
         });
@@ -315,7 +328,7 @@ impl View {
         }
         rows.extend([
             line(
-                if session.sleeping && game.world.sleep_rules() && game.world.light_on() {
+                if session.sleeping && game.world.sleep_rules() && game.world.carries_light() {
                     tr(
                         "등불을 켜 두면 잠에서 깰 수 있습니다.",
                         "The lamp can wake you.",

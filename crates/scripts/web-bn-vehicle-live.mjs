@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreRepeats } from '../crt/web/protocol.js';
-import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { received, waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
 /// Start a new character of one scenario and profession in an open field.
 async function begin(context, origin, scenario, profession) {
@@ -15,7 +15,7 @@ async function begin(context, origin, scenario, profession) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => {
     socket.on('framereceived', ({ payload }) => {
-      const frame = JSON.parse(payload);
+      const frame = received(page, payload);
       if (!frame.snapshot) return;
       restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
       messages.push(frame);

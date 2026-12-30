@@ -30,6 +30,7 @@ use super::{any_target, TerrainTarget};
 use crate::{
     catalog::optional::{self, Layers, Selection},
     fingerprint::Fingerprint,
+    mapgen::LabRules,
     Catalog,
 };
 
@@ -474,6 +475,8 @@ pub(crate) struct ScenarioMap {
     bordered: bool,
     pub(crate) seed: u64,
     pub(crate) extra: Option<(String, crate::Wave)>,
+    /// The rooms that the laboratories of this game have.
+    pub(crate) labs: LabRules,
     ownership: unique::Ownership,
     grids: BTreeMap<Pos, Arc<Grid>>,
     pub(crate) destinations: BTreeMap<String, Destination>,
@@ -520,6 +523,17 @@ impl ScenarioMap {
                 let surface = grid.tiles.iter().filter(|(tile, _)| tile[2] == 0);
                 surface.map(|(&[x, y, _], id)| (grid.abs([x, y]), id.as_str()))
             })
+    }
+
+    /// The middle of every city on these overmaps, with a number of its own.
+    pub(crate) fn cities(&self) -> impl Iterator<Item = (Pos, u64)> + '_ {
+        self.grids.values().flat_map(move |grid| {
+            let middles = grid.cities.iter().map(|city| grid.abs(city.at));
+            middles.map(|at @ [x, y]| {
+                let roll = rng::rng_seed(self.seed, 0, "", [x, y, 0], 3);
+                (at, u64::from(roll))
+            })
+        })
     }
 
     pub(crate) fn section_seed(&self, mut at: Tile) -> u64 {

@@ -62,6 +62,8 @@ pub(super) struct Inventory<'a> {
     pub(super) emitters_enabled: bool,
     /// Worn suits that ran in BN keep running.
     pub(super) suits_enabled: bool,
+    /// Worn rebreathers that ran in BN keep running.
+    pub(super) rebreathers_run: bool,
     /// Whether `gates::ITEMS_CLOTHING_MODS` keeps the mods sewn into a garment.
     pub(super) tailoring_enabled: bool,
     /// Whether `gates::ANIMAL_FISHING` goes on with the set fish traps.

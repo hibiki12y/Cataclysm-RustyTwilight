@@ -96,6 +96,44 @@ fn radiation_stat_mods_match_bn_and_are_gated() {
     assert_eq!(mods.dexterity, -4);
     assert_eq!(mods.intelligence, -5);
     assert_eq!(mods.perception, -4);
+
+    // Effective attributes and survivor reflect radiation on all four stats even without surgery.
+    let eff = current
+        .effective_attributes()
+        .expect("effective attributes with survivor");
+    assert_eq!(eff.strength, 2);
+    assert_eq!(eff.dexterity, 4);
+    assert_eq!(eff.intelligence, 3);
+    assert_eq!(eff.perception, 4);
+    let eff_surv = current
+        .effective_survivor()
+        .expect("effective survivor with survivor");
+    assert_eq!(eff_surv.strength, 2);
+    assert_eq!(eff_surv.dexterity, 4);
+}
+
+/// What: radiation weakens a survivor in a new world without surgery, but not
+/// in such a world of an older release. With surgery it already did.
+/// Why: the strength decides over carried weight and melee damage, so a saved
+/// game must go on with the number that it had.
+/// How: compare the strength at 500 rad for each release with radiation
+/// sickness, once without and once with the surgery rules.
+#[test]
+fn radiation_keeps_the_strength_of_older_worlds_without_surgery() {
+    let strength = |wave: Wave, surgery: bool| {
+        let mut w = world(wave, 500, 1);
+        if surgery {
+            w.enable_starting_surgery(&[], 8).unwrap();
+        }
+        w.effective_attributes().unwrap().strength
+    };
+    for release in ["0.210.0", "0.211.0", "0.212.0", "0.213.0"] {
+        let wave = Wave::of_release(release).unwrap();
+        assert_eq!(strength(wave, false), 8, "{release}");
+        assert_eq!(strength(wave, true), 2, "{release}");
+    }
+    assert_eq!(strength(Wave::CURRENT, false), 2);
+    assert_eq!(strength(Wave::CURRENT, true), 2);
 }
 
 /// What: `rad_badge_color` matches BN's exact thresholds (`src/item.cpp`).

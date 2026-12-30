@@ -198,7 +198,13 @@ impl Session<'_> {
         };
         let here = self.mission.world.player();
         if here == exit {
-            if self.cross_boundary(dir).is_err() {
+            // A step to the side of held furniture does not leave the area.
+            let shifts = self.mission.world.shifts_furniture(dir);
+            let zone = self.mission.world.active_zone().to_owned();
+            if shifts
+                || self.cross_boundary(dir).is_err()
+                || self.mission.world.active_zone() == zone
+            {
                 self.overmap_route = None;
                 return Ok(RouteStep::Stopped(RouteStop::Blocked));
             }

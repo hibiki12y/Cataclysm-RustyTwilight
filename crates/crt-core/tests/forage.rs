@@ -329,6 +329,47 @@ fn a_tapped_maple_fills_the_vessel() {
     restore(&w, tapper().0);
 }
 
+/// What: a bucket from the bag is put under the tap and fills.
+/// Why: BN `maple_tree_sap_container` counts the room of open vessels
+/// wherever they are, because it sets them down. A game of 0.210.0 refuses.
+/// How: put a bucket from the bag under the tap, wait a day and take it. It
+/// comes back full to the ground, because the sap would run out in the bag.
+#[test]
+fn a_tapped_maple_fills_a_bucket_from_the_bag() {
+    for old in [false, true] {
+        let mut w = bare('M');
+        let wave = if old {
+            Wave::of_release("0.210.0").unwrap()
+        } else {
+            Wave::CURRENT
+        };
+        settle(&mut w, 0, 30, wave);
+        let bucket = give(&mut w, "bucket");
+        for id in ["hand_drill", "hammer", "tree_spile"] {
+            give(&mut w, id);
+        }
+        finish(&mut w, "maple_tap", "");
+        let pick = bucket.to_string();
+        if old {
+            assert!(w
+                .start_work("maple_vessel", order(&pick), u32::MAX)
+                .is_err());
+            continue;
+        }
+        finish(&mut w, "maple_vessel", &pick);
+        assert_eq!(w.instance(bucket).unwrap().position, Some(THERE));
+        w.advance_time(DAY).unwrap();
+        let drops = sap(&w, bucket);
+        assert!(drops >= 9, "{drops}");
+        let mut fresh = bare('M');
+        settle(&mut fresh, 0, 30, wave);
+        let mut w = restore(&w, fresh);
+        finish(&mut w, "maple_vessel_take", "");
+        assert_eq!(w.instance(bucket).unwrap().position, Some(HERE));
+        assert_eq!(sap(&w, bucket), drops);
+    }
+}
+
 /// BN asks for a drill, then a hammer, then the spile.
 #[test]
 fn tapping_names_what_is_missing() {

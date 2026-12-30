@@ -188,6 +188,7 @@ impl<'a> World<'a> {
                     "safe" => matches!(id, "crack_safe" | "try_dial"),
                     "gunsafe_el" => id == "hack_lock",
                     "open_safe" => id == "open_safe",
+                    "bars" => id == "slip_bars",
                     "chainfence" => id == "leap",
                     "ledge" => {
                         matches!(id, "leap" | "climb_down" | "climb_up" | "pull_up_rope")
@@ -195,6 +196,7 @@ impl<'a> World<'a> {
                     "rubble" => id == "clear_rubble",
                     "migo_nerve_cluster" => id == "nerve_cluster",
                     "fungus" => id == "fungal_flower",
+                    "dimensional_portal" => id.starts_with("portal_"),
                     "pit" => id == "cover_pit",
                     "pit_covered" => id == "uncover_pit",
                     "aggie_plant" => id == "crop_fertilize",

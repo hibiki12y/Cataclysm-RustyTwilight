@@ -981,3 +981,32 @@ fn an_imported_wool_cooldown_stands_still_in_a_carrier() {
     back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
     assert_eq!(back.livestock(East).unwrap().sheared_seconds, left);
 }
+
+/// What: a sheep is milked into a bucket on the ground, not into the one in
+/// the bag.
+/// Why: BN `activity_handlers::milk_finish` uses `handle_liquid`, which takes
+/// an open vessel only in the hand or off the body.
+/// How: carry one bucket, set another one down, milk the sheep and load.
+#[test]
+fn a_sheep_is_milked_into_a_bucket_on_the_ground() {
+    let mut raw = pen("mon_sheep", json!([{"typeid":"bucket"}]));
+    raw["active_monsters"][0]["ammo"] = json!({"milk_raw":3});
+    let s = native(raw).unwrap();
+    let fresh = || {
+        let mut w = game(&s);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w
+    };
+    let mut w = fresh();
+    assert!(w.livestock(East).unwrap().vessels.is_empty());
+    let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+    let bucket = w.place_single_by_id(at, "bucket").unwrap();
+    let vessels = w.livestock(East).unwrap().vessels;
+    assert_eq!(vessels.iter().map(|v| v.id).collect::<Vec<_>>(), [bucket]);
+    w.start_animal_work(East, AnimalProduct::Milk, Some(bucket))
+        .unwrap();
+    let report = w.continue_animal_work(u32::MAX).unwrap();
+    assert_eq!((report.finished, report.produced), (true, 3));
+    let w = resume_from(fresh(), &w);
+    assert_eq!(w.contents(bucket).unwrap().charges, 3);
+}

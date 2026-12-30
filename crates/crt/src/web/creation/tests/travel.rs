@@ -474,6 +474,114 @@ fn shelter_boundary_is_one_step_in_both_directions() {
     assert_eq!(reload(&returned).mission.world.scenario_origin(), home);
 }
 
+/// What: a step against a tree just over the border of an area is an ordinary
+/// blocked step. Why: the ground there is drawn only when the survivor steps,
+/// and the step then failed with an internal error and no message. How: walk to
+/// a border square without a look at the next area, where a copy of the game
+/// shows a tree behind it, and step.
+#[test]
+fn a_tree_over_the_border_blocks_the_step() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        location: Some("sloc_shelter".into()),
+        map_start: true,
+        ..Default::default()
+    };
+    // The square of the area and the one over its border, lane by lane.
+    let lane = |dir, n| match dir {
+        Direction::North => (Point { x: n, y: 0 }, Point { x: n, y: 119 }),
+        Direction::East => (Point { x: 119, y: n }, Point { x: 0, y: n }),
+        Direction::South => (Point { x: n, y: 119 }, Point { x: n, y: 0 }),
+        _ => (Point { x: 0, y: n }, Point { x: 119, y: n }),
+    };
+    let (mut game, dir, route) = (42..60)
+        .find_map(|seed| {
+            // Without a session nobody draws the areas in sight.
+            let game = start(data, seed, &options).build(data, Some(maps)).unwrap();
+            let known: BTreeSet<_> = game.world.visited_zones().collect();
+            let found = [
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ]
+            .into_iter()
+            .find_map(|dir| {
+                let mut drawn = game.clone();
+                drawn.world.draw_native_neighbor(maps, dir).ok()?;
+                let next = drawn.world.visited_zones().find(|id| !known.contains(id))?;
+                let next = drawn.world.zone_map(next)?;
+                (0..120).map(|n| lane(dir, n)).find_map(|(here, there)| {
+                    let cell = next.at(there)?;
+                    let tree = cell.terrain.flags.contains("TREE");
+                    let route = tree.then(|| game.world.walking_route(here))??;
+                    Some((dir, route))
+                })
+            });
+            found.map(|(dir, route)| (game, dir, route))
+        })
+        .expect("a tree at a border");
+    let areas = game.world.visited_zones().count();
+    for step in route.steps {
+        game.apply(crt_core::Action::Step(step));
+    }
+    let here = game.world.player();
+    assert_eq!(game.region_exit(dir), Some(here));
+    let before = game.world.elapsed_moves();
+    game.cross_boundary(dir).unwrap();
+    assert!(matches!(game.last, Some((crt_core::Outcome::Blocked, 0))));
+    assert_eq!(game.world.elapsed_moves(), before);
+    assert_eq!(game.world.player(), here);
+    assert_eq!(game.world.visited_zones().count(), areas);
+}
+
+/// At the border of an area a step to the side of held furniture moves the
+/// piece, so it must not leave the area. Over the border the piece has no
+/// room. A step away from the piece does leave, and opens the hand, since
+/// furniture stays in its area. Hold a dresser at the east edge and try both.
+#[test]
+fn furniture_in_hand_stays_behind_at_the_border() {
+    let mut game = shelter(42);
+    let (edge, landing) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, edge);
+    let north = edge.neighbor(Direction::North).unwrap();
+    let west = edge.neighbor(Direction::West).unwrap();
+    let world = &mut game.mission.world;
+    for at in [north, west] {
+        world.place_test_terrain("bn/start", at, "t_floor").unwrap();
+    }
+    world.place_test_furniture(north, "f_dresser").unwrap();
+    for key in ['G', '.', '6'] {
+        game.key(key).unwrap();
+    }
+    let last = |game: &Session<'_>| {
+        let (_, line) = game.visible_messages().next().unwrap();
+        line.message.text(Language::En).to_owned()
+    };
+    assert_eq!(last(&game), "The dresser collides with something.");
+    assert_eq!(game.mission.world.player(), edge);
+
+    game.key('7').unwrap();
+    let held = |game: &Session<'_>| game.mission.world.furniture_grab().map(|(at, _)| at);
+    assert_eq!(held(&game), None, "the corner is out of reach");
+    game.mission
+        .world
+        .place_test_furniture(west, "f_dresser")
+        .unwrap();
+    for key in ['G', '.'] {
+        game.key(key).unwrap();
+    }
+    assert_eq!(held(&game), Some(west));
+    let mut game = reload(&game);
+    game.key('6').unwrap();
+    assert_eq!(position(&game), landing);
+    let mut log = game.visible_messages();
+    let line = "You let go of the grabbed object.";
+    assert!(log.any(|(_, entry)| entry.message.text(Language::En) == line));
+    drop(log);
+    assert!(reload(&game).mission.world.furniture_grab().is_none());
+}
+
 /// Walk across the shelter border with the ocular implant closed. Neither
 /// entering a fresh area nor restoring it may reveal the neighboring floor.
 #[test]

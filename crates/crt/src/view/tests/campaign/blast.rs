@@ -18,6 +18,8 @@ fn a_destroyed_item_is_named_until_the_next_action() {
             {"typeid":"grenade_act","active":true,"charges":20},
             {"typeid":"bottle_glass"},
             {"typeid":"bottle_glass"},
+            {"typeid":"flashlight_on","active":true,
+                "contents":[{"typeid":"light_battery_cell","charges":100}]},
         ]);
         raw["active_monsters"] = json!([]);
     });
@@ -33,8 +35,8 @@ fn a_destroyed_item_is_named_until_the_next_action() {
     for id in bottles {
         s.replay(&format!(";{id}.")).unwrap();
     }
-    // The room is dark, so light the lamp to see three squares back.
-    s.replay(&format!("^666;{grenade}@444.")).unwrap();
+    // The room is dark. The lit flashlight shows three squares back.
+    s.replay(&format!("666;{grenade}@444.")).unwrap();
     for _ in 0..30 {
         if s.mission.world.active_explosives().is_empty() {
             break;

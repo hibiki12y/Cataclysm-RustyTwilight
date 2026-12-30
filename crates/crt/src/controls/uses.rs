@@ -16,7 +16,7 @@ use super::{
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list, refusal, ups_toggled},
+    uses::{carried, combat_tool_done, done, heating_toggled, list, refusal, ups_toggled},
     Language,
 };
 
@@ -174,6 +174,25 @@ impl Session<'_> {
         let (id, row) = (self.panel.id.clone(), self.panel.row.unwrap_or(0));
         let result = self.choose(&id, row, Deed::Square(at));
         self.back_to_map(result)
+    }
+
+    /// The light key of a survivor without the lamp of the valley. The
+    /// brightest carried light goes out, else the brightest that works goes on.
+    pub(super) fn switch_light(&mut self) -> Result<()> {
+        let uses = self.mission.world.item_uses();
+        let lights = uses.iter().filter_map(|it| {
+            let [now, then] = self.mission.world.switched_light(it)?;
+            Some((now > then, it.denial.is_none(), now.max(then), row(it)?))
+        });
+        let Some((.., light)) = lights.max() else {
+            let message = Message::new(
+                Tone::Warn,
+                "켤 수 있는 조명이 없습니다.",
+                "You have no light to switch on.",
+            );
+            return self.back_to_map(Err(Said(message).into()));
+        };
+        self.apply_once(light)
     }
 
     /// Use an item with one action from another screen. The list of all uses
@@ -390,6 +409,8 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
     let report = world.use_item_on(item, slot, part)?;
     let message = if action.action == "TOGGLE_UPS_CHARGING" {
         ups_toggled(world, report.after, world.ups_charging_enabled(item))
+    } else if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
+        heating_toggled(world, report.after, world.heats_food(item))
     } else {
         done(world, report, action)
     };
@@ -1013,6 +1034,40 @@ mod tests {
         });
     }
 
+    /// What: the use of a ration box takes it apart, and the list says so.
+    /// Why: BN `iuse::disassemble` starts the work at once, but the list only
+    /// offered it for a box whose work was already begun.
+    /// How: use a box from the list, then load and replay the game.
+    #[test]
+    fn a_ration_box_is_opened_from_the_menu() {
+        let start = || game(CampaignRules::default(), &["mre_beefstew_box"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let line = row_of(&game, ids[0], "DISASSEMBLE");
+        let uses = game.mission.world.item_uses();
+        let denial = |it: &ItemUse| it.denial.clone();
+        assert_eq!(
+            uses.iter().find(|it| it.item == ids[0]).map(denial),
+            Some(None)
+        );
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": line, "action": "."}),
+            &mut game,
+        );
+        assert!(game.mission.world.instance(ids[0]).is_none());
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &reload(&game), "after the box");
+        let (mut replayed, _) = start();
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "box replayed");
+    }
+
     /// Crafting leaves no outcome of an action behind. A tool that goes out
     /// during it must still be on the status line after a save and a load, so
     /// the save has to keep when the action began.
@@ -1574,5 +1629,48 @@ mod tests {
                 .any(|l| l.contains("You caught: ") || l.contains("You didn't catch anything.")),
             "{log:?}"
         );
+    }
+
+    /// What: a hotplate says whether it heats food, and its name has the tag
+    /// of BN. Why: both directions read "mess kit → mess kit" (#188). How:
+    /// use it twice from the menu and read the notice and the name.
+    #[test]
+    fn a_food_heater_says_what_it_will_do() {
+        let (mut game, ids) = game(CampaignRules::default(), &["mess_kit"]);
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, ids[0], "HOTPLATE");
+        let title = |game: &Session, language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.own_name(&game.mission.world, ids[0], "").to_string()
+        };
+        for (on, ko, en) in [
+            (
+                true,
+                "사용해 데웁니다.",
+                "You will try to use mess kit to heat",
+            ),
+            (
+                false,
+                "데우는데 쓰지 않습니다.",
+                "You will no longer use mess kit",
+            ),
+        ] {
+            let choose = json!({"cmd": "choose", "panel": "use-item", "row": row, "action": "."});
+            send(&mut table, choose, &mut game);
+            assert_eq!(game.mission.world.heats_food(ids[0]), on);
+            let told = game.visible_messages().next().unwrap().1.message.clone();
+            assert!(told.text(Language::Ko).contains(ko));
+            assert!(told.text(Language::En).contains(en));
+            assert_eq!(title(&game, Language::En).contains(" (heats)"), on);
+            assert_eq!(title(&game, Language::Ko).contains(" (가열 사용)"), on);
+        }
     }
 }

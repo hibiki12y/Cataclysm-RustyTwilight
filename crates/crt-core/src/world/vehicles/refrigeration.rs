@@ -202,6 +202,46 @@ impl World<'_> {
         self.rotted(mode.at(self.ambient_temperature_at(&v.zone, at), false))
     }
 
+    /// A cargo part that [`World::cargo_holds`] would list.
+    fn cargo_part(&self, id: u32, part: usize) -> Option<(&Vehicle, &PartDefinition)> {
+        let v = self
+            .vehicle(id)
+            .filter(|v| self.vehicle_refrigeration_enabled() && v.folded_item.is_none())?;
+        let def = &self.fleet.as_ref()?.data.parts()[&v.parts.get(part)?.part];
+        def.flags.contains("CARGO").then_some((v, def))
+    }
+
+    pub(in crate::world) fn is_cargo_hold(&self, id: u32, part: usize) -> bool {
+        self.cargo_part(id, part).is_some()
+    }
+
+    pub(in crate::world) fn hold_has(&self, id: u32, part: usize, item: u64) -> bool {
+        self.cargo_part(id, part).is_some_and(|(v, _)| {
+            let index = v.cargo.iter().position(|&other| other == item);
+            index.is_some_and(|index| v.cargo_parts[index] == part)
+        })
+    }
+
+    /// The free volume and the number of items of a hold, without the climate
+    /// and the food of every other one. None if it is broken.
+    pub(in crate::world) fn hold_room(&self, id: u32, part: usize) -> Option<(u64, usize)> {
+        let (v, def) = self.cargo_part(id, part)?;
+        if v.parts[part].hp == 0 {
+            return None;
+        }
+        let items = v.cargo.iter().zip(&v.cargo_parts);
+        let (used, count) = items.filter(|&(_, &index)| index == part).fold(
+            (0_u64, 0),
+            |(used, count), (&item, _)| {
+                (
+                    used + self.cargo_size(item).expect("stored item"),
+                    count + 1,
+                )
+            },
+        );
+        Some((def.size_ml.saturating_sub(used), count))
+    }
+
     pub fn cargo_holds(&self, id: u32) -> Vec<CargoHold<'_>> {
         let Some(v) = self
             .vehicle(id)

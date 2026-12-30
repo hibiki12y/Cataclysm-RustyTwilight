@@ -25,6 +25,7 @@ impl View {
             Some("read") => vec![
                 tr("훈련 (현재)", "TRAINS (CURRENT)"),
                 tr("제작법", "RECIPES"),
+                tr("흥미", "FUN"),
                 tr("챕터당", "CHAPTER IN"),
             ],
             Some("disassemble") => vec![tr("획득", "YIELD"), tr("소요시간", "TIME")],
@@ -62,13 +63,16 @@ impl View {
                 }),
                 ..Default::default()
             }),
-            "wield" => Box::new(move |it| Cells {
-                denial: world
-                    .wield_check(it.id)
-                    .and_then(Result::err)
-                    .map(|why| self.wield_refusal(world, it, why)),
-                ..Default::default()
-            }),
+            "wield" => {
+                let near = world.with_cargo_at_hand();
+                Box::new(move |it| Cells {
+                    denial: near
+                        .wield_check(it.id)
+                        .and_then(Result::err)
+                        .map(|why| self.wield_refusal(world, it, why)),
+                    ..Default::default()
+                })
+            }
             _ => return None,
         };
         Some(items.iter().map(cells).collect())
@@ -185,6 +189,7 @@ impl View {
                     .to_owned(),
             );
         }
+        let fun = world.book_fun(recipes, kind);
         let unlearned = |recipe: &&Recipe| {
             recipe.book_learn.contains_key(kind) && !session.mission.knows_recipe(&recipe.id)
         };
@@ -196,7 +201,16 @@ impl View {
             .chapter_moves(book)
             .map(|moves| self.approximate(moves));
         Cells {
-            figures: vec![trains, recipes, time.unwrap_or_default()],
+            figures: vec![
+                trains,
+                recipes,
+                if fun == 0 {
+                    String::new()
+                } else {
+                    format!("{fun:+}")
+                },
+                time.unwrap_or_default(),
+            ],
             denial,
         }
     }

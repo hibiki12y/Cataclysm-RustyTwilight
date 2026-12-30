@@ -570,6 +570,83 @@ fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
     }
 }
 
+/// The browser starts a game before all pictures of a pack are there, so it
+/// must know where each sprite lies from the sizes of the sheets alone. Compare
+/// the list of the server with the header of every PNG file that it serves for
+/// the pack, and check that a broken picture is left out.
+#[test]
+fn lists_the_sizes_of_the_sheets_of_a_tileset() {
+    let roots = StaticRoots::from_data_dir(&repo_root().join("data/json"));
+    let sizes = |roots: &StaticRoots, pack: &str| -> Value {
+        let Asset::Made(body) = http::resolve(roots, &format!("/gfx/{pack}/sheet_sizes.json"))
+        else {
+            panic!("expected the sizes of {pack}");
+        };
+        serde_json::from_slice(&body).unwrap()
+    };
+    for pack in TILESETS {
+        let listed = sizes(&roots, pack);
+        let config = fs::read(repo_root().join("gfx").join(pack).join("tile_config.json"));
+        let config: Value = serde_json::from_slice(&config.unwrap()).unwrap();
+        for sheet in config["tiles-new"].as_array().unwrap() {
+            let file = sheet["file"].as_str().unwrap();
+            assert!(listed[file][0].as_u64() > Some(0), "{pack} {file}");
+        }
+        for (file, size) in listed.as_object().unwrap() {
+            let Asset::File { path, .. } = http::resolve(&roots, &format!("/gfx/{pack}/{file}"))
+            else {
+                panic!("{pack} {file}");
+            };
+            let bytes = fs::read(path).unwrap();
+            let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+            assert_eq!(*size, serde_json::json!([number(16), number(20)]), "{file}");
+        }
+    }
+    let extra = sizes(&roots, DEFAULT_TILESET);
+    assert!(extra["external_tileset/vehicle_parts.png"].is_array());
+
+    let dir = TempDir::new("sheet-sizes");
+    let pack = dir.path().join(DEFAULT_TILESET);
+    std::fs::create_dir_all(&pack).unwrap();
+    let config = br#"{"tiles-new":[{"file":"broken.png"},{"file":"../out.png"}]}"#;
+    std::fs::write(pack.join("tile_config.json"), config).unwrap();
+    std::fs::write(pack.join("broken.png"), b"png").unwrap();
+    let roots = StaticRoots::new(None, Some(dir.path()), None);
+    assert_eq!(sizes(&roots, DEFAULT_TILESET), serde_json::json!({}));
+}
+
+/// The private image holds the records of the game data without their pictures.
+/// The browser refuses a pack when one sheet cannot be loaded, so the server
+/// must leave out a record with a missing sheet and keep the others. Two
+/// records, one of them without its picture, show it.
+#[test]
+fn a_record_of_extra_tiles_without_its_picture_is_left_out() {
+    let dir = TempDir::new("extra-tiles");
+    let root = dir.path();
+    let extra = root.join("data/json/external_tileset");
+    let pack = root.join("gfx").join(DEFAULT_TILESET);
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("tileset.txt"), "NAME: Pack\n").unwrap();
+    for name in ["kept", "lost"] {
+        let row = serde_json::json!([{ "type": "mod_tileset", "compatibility": ["Pack"],
+            "tiles-new": [{ "file": format!("external_tileset/{name}.png"), "tiles": [] }] }]);
+        std::fs::write(extra.join(format!("{name}.json")), row.to_string()).unwrap();
+    }
+    std::fs::write(extra.join("kept.png"), b"png").unwrap();
+    let roots = StaticRoots::from_data_dir(&root.join("data/json"));
+    let url = format!("/gfx/{DEFAULT_TILESET}/mod_tilesets.json");
+    let Asset::Made(body) = http::resolve(&roots, &url) else {
+        panic!("expected a list of records");
+    };
+    let records: Vec<Value> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["tiles-new"][0]["file"],
+        "external_tileset/kept.png"
+    );
+}
+
 /// Exercises the live loopback server end-to-end: HTTP tileset & traversal
 /// responses, single-player ownership (409), watcher broadcast & refusal,
 /// per-viewer language, visibility-checked `inspect`, `Restart`/`Answer` modal,
@@ -1031,6 +1108,7 @@ fn aim_info_hides_unseen_monster_and_watcher_redacts_seed_with_new_fields() {
     game.aim = Some(crate::controls::AimCursor {
         target: hidden_at,
         thrown: None,
+        reach: false,
     });
     let mut snap = crate::view::snapshot::Snapshot::new(
         &game,

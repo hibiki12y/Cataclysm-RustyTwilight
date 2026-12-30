@@ -355,6 +355,7 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
 /// `DIGITAL_STORAGE` reader, spending reader power once per minute and storing
 /// `scanned_book:<id>` on the reader's `NativeItemState::vars`.
 pub(in crate::world) const SCAN_BOOK: Job = Job {
+    vehicle: |_| None,
     id: "scan_book",
     wave: gates::MISC_ACTIVITIES,
     name: ("책 스캔", "Scan book"),

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use serde::Serialize;
+use serde_json::Value;
 
 use super::effects::Fields;
 use crate::ExplosionStats;
@@ -55,6 +56,18 @@ pub(crate) struct BlastTraits {
     /// False for a type without a damage range, which a blast never breaks.
     pub(crate) breakable: bool,
     pub(crate) cookoff: Cookoff,
+    /// The filling in percent from which a thrown vessel bursts. No part of
+    /// the hash of a blast.
+    #[serde(skip)]
+    pub(crate) bursts_at: Option<u8>,
+}
+
+/// The BN item property `burst_when_filled`. Its values are strings.
+pub(crate) fn bursts_at(slot: &Value) -> Option<u8> {
+    slot["properties"].as_array()?.iter().find_map(|row| {
+        let value = (row[0] == "burst_when_filled").then_some(&row[1])?;
+        value.as_str()?.parse().ok()
+    })
 }
 
 impl Catalog {

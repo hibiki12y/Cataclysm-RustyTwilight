@@ -5,7 +5,7 @@ use super::{
     add, rng, sites::Plan, specials, Arc, BTreeMap, Fingerprint, Grid, Pos, Rng, ScenarioMap,
     TerrainTarget, Tile, SIZE,
 };
-use crate::{character::StartLocation, Catalog};
+use crate::{character::StartLocation, mapgen::LabRules, Catalog};
 use anyhow::{bail, ensure, Result};
 
 /// BN searches each square ring clockwise, beginning one step below its
@@ -65,6 +65,7 @@ impl ScenarioMap {
                 bordered,
                 seed,
                 extra: None,
+                labs: LabRules::Plain,
                 ownership: super::unique::Ownership::from_start(&grid),
                 grids: BTreeMap::from([(grid.om, grid)]),
                 destinations: BTreeMap::new(),

@@ -80,6 +80,7 @@ pub(crate) mod unfinished;
 pub(crate) mod uses;
 pub(crate) mod valley;
 mod vehicles;
+pub(crate) mod victory;
 mod weather;
 pub(crate) mod zones;
 
@@ -360,7 +361,7 @@ fn battery_level(game: &Mission, id: u64) -> Option<String> {
 /// Reserve space for shortcuts and quantities even with wide or long BN names.
 /// The width of a text is not the sum of its letters: a variation selector
 /// (U+FE0F) has none of its own and makes the sign before it wider.
-fn fit_name(name: &str, width: usize) -> String {
+pub(crate) fn fit_name(name: &str, width: usize) -> String {
     if name.width() <= width {
         return name.into();
     }
@@ -721,6 +722,13 @@ impl View {
                 tr(
                     "시간 초과. 중계기의 전원이 꺼졌습니다.",
                     "Time expired. The relay went dark.",
+                ),
+            ),
+            Phase::Dead if game.world.victory().is_some_and(|v| v.sacrificed) => (
+                MINT,
+                tr(
+                    "목숨을 희생해 포탈을 닫았습니다. R 재시작",
+                    "You gave your life to close the portal. R to restart.",
                 ),
             ),
             Phase::Dead => (
@@ -1665,6 +1673,10 @@ impl View {
             Outcome::IncompatibleLiquid => {
                 tr("다른 액체와 섞을 수 없습니다.", "Cannot mix these liquids.")
             }
+            Outcome::OpenVessel => tr(
+                "내용물을 담으려면 바닥에 놓거나 손에 들고 있어야 합니다!",
+                "That must be on the ground or held to hold contents!",
+            ),
             Outcome::TooHeavy => tr("운반 무게 한도를 초과합니다.", "Over the weight limit."),
             Outcome::NeedsContainer => tr(
                 "용기 없이는 주울 수 없습니다.",
@@ -1832,6 +1844,11 @@ impl View {
                 &description
             }
             Outcome::Missed => tr("빗나갔습니다.", "Missed."),
+            Outcome::SwungAtAir => tr("허공을 향해 휘둘렀다.", "You swing at the air."),
+            Outcome::StruckBarrier => tr(
+                "무기가 중간에 가로막혔습니다.",
+                "Something in the way stops your weapon.",
+            ),
             Outcome::Hit | Outcome::Killed if mapgen_area(game) => {
                 let kind = game.world.last_target().expect("hit target");
                 let (_, _, name) = self.enemy(game, kind);
@@ -1875,6 +1892,21 @@ impl View {
                     format!("{name}(을)를 손에 들었습니다.")
                 } else {
                     format!("Wielding - {name}")
+                };
+                &description
+            }
+            // What is no weapon has a name instead.
+            Outcome::Wielded(item) | Outcome::Stowed(item)
+                if game.world.weapon_stats(item).is_none() =>
+            {
+                let held = matches!(outcome, Outcome::Wielded(_));
+                let id = game.world.weapon_instance().filter(|_| held);
+                let name = self.name_of(game, id, item);
+                description = match (held, self.language.korean()) {
+                    (true, true) => format!("{name}(을)를 손에 들었습니다."),
+                    (true, false) => format!("Wielding - {name}"),
+                    (false, true) => format!("{name}(을)를 넣었습니다."),
+                    (false, false) => format!("Stowed the {name}."),
                 };
                 &description
             }

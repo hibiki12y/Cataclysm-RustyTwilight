@@ -372,3 +372,46 @@ fn a_bottle_is_listed_with_its_drink() {
         assert!(list.rows.iter().any(|row| row.detail.starts_with(name)));
     }
 }
+
+/// What: the terminal shows both panes, the active one, and what they hold.
+/// Why: only the web did (#174). How: read the frames at two sizes, change
+/// the pane and its place, and read them again.
+#[test]
+fn the_terminal_shows_both_panes_and_their_loads() {
+    let (mut game, _) = bag();
+    let mut table = open(&mut game);
+    let heads = |game: &Session, language, (cols, rows)| -> [String; 2] {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        let frame = view.frame(game, cols, rows);
+        assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+        let lines = frame
+            .lines()
+            .filter(|l| l.contains(" kg  ") && l.contains(" L"));
+        let lines: Vec<_> = lines.map(str::to_owned).collect();
+        lines
+            .try_into()
+            .unwrap_or_else(|_| panic!("two panes\n{frame}"))
+    };
+    let mark = |line: &String| line.trim_start().starts_with('>');
+    for size in [(56, 21), (80, 24)] {
+        let [left, right] = heads(&game, Language::En, size);
+        assert!(left.contains("Left") && right.contains("Right"));
+        assert_ne!(mark(&left), mark(&right));
+        let [left, right] = heads(&game, Language::Ko, size);
+        assert!(left.contains("왼쪽") && right.contains("오른쪽"));
+    }
+    let size = (56, 21);
+    press(&mut game, &mut table, 'l');
+    let [left, right] = heads(&game, Language::En, size);
+    assert!(!mark(&left) && mark(&right));
+    press(&mut game, &mut table, 'h');
+    let before = heads(&game, Language::En, size);
+    assert!(mark(&before[0]));
+    press(&mut game, &mut table, 'i');
+    let after = heads(&game, Language::En, size);
+    assert!(after[0].contains("Inventory"), "{after:?}");
+    assert_ne!(before[0], after[0]);
+}

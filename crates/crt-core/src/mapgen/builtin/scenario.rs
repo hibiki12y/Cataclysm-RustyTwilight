@@ -516,7 +516,10 @@ fn shore(canvas: &mut Canvas, around: &Neighbors, seed: u64, submerged: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::checkout::{checkout, data};
+    use crate::{
+        catalog::checkout::{checkout, data},
+        mapgen::LabRules,
+    };
 
     fn draw(id: &str, around: &Neighbors) -> GeneratedMap<'static> {
         scenario_section(data(), id, around, 42).unwrap().unwrap()
@@ -576,7 +579,9 @@ mod tests {
             .with("south_west", "lake_lab_surface")
             .with("north_west", "cargo_ship_surface");
         for (id, turns) in [("bridge_north", 0), ("bridge_east", 1)] {
-            let placed = maps.scenario_tile(data, id, &around, 42, 0).unwrap();
+            let placed = maps
+                .scenario_tile(data, id, &around, (42, 0), LabRules::Beside)
+                .unwrap();
             for span in [placed, draw(id, &around)] {
                 for y in 0..=LAST {
                     for x in [0, 1, LAST - 1, LAST] {

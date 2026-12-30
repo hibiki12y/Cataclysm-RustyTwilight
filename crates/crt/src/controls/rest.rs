@@ -169,6 +169,22 @@ impl Halt {
     }
 }
 
+/// BN `wait_finish` and `wait_stamina_finish`. The clock shows how long it was.
+fn finished(breath: bool, arrived: bool) -> Message {
+    let (ko, en) = match (breath, arrived) {
+        (false, _) => ("대기하는 것을 멈춥니다.", "You finish waiting."),
+        (true, true) => (
+            "긴 기다림 끝에 몸에 활기가 돌아옵니다.",
+            "You finish waiting and feel refreshed.",
+        ),
+        (true, false) => (
+            "너무 지루해져서 대기하는 것을 멈춥니다.",
+            "You are bored of waiting, so you stop.",
+        ),
+    };
+    Message::new(Tone::Plain, ko, en)
+}
+
 /// `game::is_hostile_very_close` for a survivor who travels, with BN's
 /// warning. A trip crosses areas, so an enemy behind the border counts too.
 /// None if the distractions manager ignores such enemies.
@@ -625,6 +641,8 @@ impl Session<'_> {
         let asks_alarm = imported
             || self.mission.scenario_world()
                 && self.mission.world.in_wave(crt_core::gates::WAIT_ASKS);
+        // An older campaign has the time in its status line and no such report.
+        let says_end = self.mission.asks_at_pickup();
         let game = &mut self.mission;
         game.clear_work_reports();
         let world = &mut game.world;
@@ -736,6 +754,7 @@ impl Session<'_> {
         };
         self.scenario_controls.interrupted = question.and_then(|(kind, reason)| {
             Some(Interruption {
+                rest: None,
                 at: world.elapsed_moves(),
                 task: Task::Wait {
                     key,
@@ -746,6 +765,11 @@ impl Session<'_> {
                 reason,
             })
         });
+        let arrived = watch.as_ref().is_some_and(|watch| watch.arrived(world));
+        let whole = says_end && halt.is_none() && self.scenario_controls.interrupted.is_none();
+        if whole && (left == 0 || arrived) {
+            return Ok(Some(finished(key == BREATH, arrived)));
+        }
         // Earlier waits report a blast, a fight and an open wound anyway,
         // but not that cold or an illness ended the wait.
         Ok(halt

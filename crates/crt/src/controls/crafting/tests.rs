@@ -323,6 +323,61 @@ fn scenario_crafting_marks_new_recipes_and_counts_hidden_and_nearby_ones() {
     assert_eq!(nearby(&game), serde_json::json!(["2", 11]));
 }
 
+/// What: `U` puts new recipes above the others and `V` marks them as read.
+/// Why: a survivor who learns many recipes cannot find the new ones in a long
+/// list. How: read a recipe, sort, move the cursor, answer the question of `V`
+/// with no and with yes, and reload.
+#[test]
+fn new_recipes_come_first_and_are_marked_at_once() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    desk.type_keys("]", &mut game);
+    let list = |game: &Session| -> Vec<(String, bool)> {
+        let read = &game.scenario_controls.read_recipes;
+        let rows = game.crafting.display_rows(game);
+        rows.iter()
+            .map(|r| {
+                let new = game.mission.can_follow(&r.id) && !read.contains(&r.id);
+                (r.id.clone(), new)
+            })
+            .collect()
+    };
+    let usual = list(&game);
+    desk.type_keys("j", &mut game);
+    let read = usual[1].0.clone();
+    assert!(usual[1].1);
+    desk.type_keys("U", &mut game);
+    // The recipe that was just read stays among the new ones, under the
+    // cursor, until the list opens anew.
+    let first = list(&game);
+    assert_eq!(first[game.crafting.index], (read.clone(), false));
+    let news = first.iter().filter(|(_, new)| *new).count();
+    assert!(news > 1 && game.crafting.index <= news);
+    desk.type_keys("lh", &mut game);
+    let sorted = list(&game);
+    assert!(sorted[..news].iter().all(|(_, new)| *new));
+    assert!(sorted[news..].contains(&(read, false)));
+    let second = sorted[1].0.clone();
+    desk.type_keys("j", &mut game);
+    assert_eq!(list(&game)[1], (second, false));
+    assert_same(&game, &reload(&game), "a sorted recipe list");
+
+    desk.type_keys("V", &mut game);
+    assert_eq!(game.question, Some(crate::client::Question::ReadRecipes));
+    assert!(!game.marks_all_recipes());
+    desk.type_keys("n", &mut game);
+    assert!(list(&game).iter().any(|(_, new)| *new));
+    desk.type_keys("Vy", &mut game);
+    assert!(list(&game).iter().all(|(_, new)| !new));
+    // Nothing is new here any more, so the same key takes all the other tabs.
+    assert!(game.marks_all_recipes());
+    desk.type_keys("Vy]", &mut game);
+    assert!(list(&game).iter().all(|(_, new)| !new));
+    assert!(game.commands().is_empty());
+    assert_same(&game, &reload(&game), "recipes marked as read");
+}
+
 /// BN writes what is at hand beside each material, so that a player sees how
 /// much is missing. The recipe told only the needed amount. Read the nailboard
 /// with a stick, then with too few nails for the batch.
@@ -363,12 +418,13 @@ fn a_recipe_shows_how_much_of_each_material_is_at_hand() {
         green("heavy stick (1 of 1)")
     );
     // The test catalog has no Korean item names. Things without charges have the number in front.
+    // The socks on the feet count as well.
     search(&mut desk, &mut game, "rock_sock");
-    assert_eq!(part(&game, En, "of socks"), red("1 pair of socks"));
-    give(&mut game, "socks");
     assert_eq!(part(&game, En, "of socks"), green("1 pair of socks of 1"));
+    give(&mut game, "socks");
+    assert_eq!(part(&game, En, "of socks"), green("1 pair of socks of 2"));
     assert_eq!(
         part(&game, Ko, "pair of socks"),
-        green("pair of socks 1/보유 1")
+        green("pair of socks 1/보유 2")
     );
 }

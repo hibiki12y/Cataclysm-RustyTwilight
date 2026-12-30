@@ -289,7 +289,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn spend_stamina(&mut self, cost: u32) {
+    pub(in crate::world) fn spend_stamina(&mut self, cost: u32) {
         if let Some(survivor) = self.survivor.as_mut().filter(|_| cost > 0) {
             survivor.stamina = survivor.stamina.saturating_sub(cost);
         }

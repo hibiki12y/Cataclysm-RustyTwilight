@@ -502,7 +502,7 @@ test('Esc exposes rule managers before saving and never runs game commands for a
   const handlers = { onPanel: id => chosen.push(id), onActions: () => chosen.push('actions') };
   const menu = role => buildPauseMenuItems({ role, snapshot }, handlers);
   const items = menu('player');
-  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '9', 'a', 'S']);
+  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '7', '9', 'a']);
   for (const key of ['3', '5', '9']) items.find(row => row.key === key).run();
   assert.deepEqual(chosen, ['pickup-rules', 'safe_mode', 'actions']);
   const watch = menu('watch');
@@ -591,4 +591,80 @@ test('the names of the limbs leave room for their bars', (t) => {
     renderSidebar({ bnLimbs }, { snapshot: { hud: { limbs } }, prefs: { language } });
     assert.deepEqual(bnLimbs.children.map(row => row.children[0].textContent), names);
   }
+});
+
+// What: sidebar HUD and character sheet display effective stats and color them
+// relative to `*_base` (red when lowered, green when boosted, white when equal).
+// Why: issue #180 — verify both panels honor effective-vs-base stat fields from
+// `/ws` snapshots in English and Korean.
+// How: render `renderSidebar` and `renderScreenModal` (`mode: 'character'`) with
+// modified and unmodified `StatBlock` values and inspect text and CSS classes.
+test('sidebar HUD and character sheet display and color effective vs base stats', (t) => {
+  const { element } = withDocument(t);
+  const stats = {
+    strength: 7,
+    strength_base: 8,
+    dexterity: 10,
+    dexterity_base: 8,
+    intelligence: 7,
+    intelligence_base: 8,
+    perception: 8,
+  };
+  const bnStats = element();
+  renderSidebar(
+    { bnStats },
+    { snapshot: { hud: { stats, safe_mode: { enabled: false } } }, prefs: { language: 'en' } },
+  );
+  // Cells: Str, Dex, Power, Int, Per, Safe.
+  const cell = (idx) => {
+    const val = bnStats.children[idx].children[1];
+    return [val.textContent, val.className];
+  };
+  assert.deepEqual(cell(0), ['7', 'bn-val bn-fg-red']);
+  assert.deepEqual(cell(1), ['10', 'bn-val bn-fg-green']);
+  assert.deepEqual(cell(3), ['7', 'bn-val bn-fg-red']);
+  assert.deepEqual(cell(4), ['8', 'bn-val bn-fg-white']);
+
+  const modal = element();
+  renderScreenModal(
+    modal,
+    {
+      mode: 'character',
+      overmap_mini: { kind: 'scenario' },
+      hud: { stats },
+      character_sheet: {
+        name: 'Tweaker',
+        profession: 'Tweaker',
+        scenario: 'Evacuee',
+        location: 'Evac Shelter',
+        sex: 'Male',
+        age: 25,
+        total_xp: 0,
+        stats,
+        encumbrance: [],
+        speed: { current_speed: 100, move_cost: 100 },
+        skills: [],
+        traits: [],
+        bionics: [],
+        effects: [],
+        notes: { stats: [] },
+      },
+    },
+    'player',
+    'en',
+    {},
+  );
+  const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+  const statsBox = flatten(modal).find((n) => n.attributes?.['data-box'] === 'stats');
+  const rows = statsBox.children[1].children.slice(0, 4).map((row) => [
+    row.children[0].textContent,
+    row.children[1].textContent,
+    row.children[1].className,
+  ]);
+  assert.deepEqual(rows, [
+    ['Strength:', '7 (8)', 'bn-fg-red'],
+    ['Dexterity:', '10 (8)', 'bn-fg-lgreen'],
+    ['Intelligence:', '7 (8)', 'bn-fg-red'],
+    ['Perception:', '8 (8)', 'bn-fg-white'],
+  ]);
 });

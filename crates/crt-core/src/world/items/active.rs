@@ -121,9 +121,16 @@ impl World<'_> {
             self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
         // An exo-suit fills its own charges from a UPS (`recharge_from_ups`).
         let exosuit = self.in_wave(gates::ITEMS_POWER_ARMOR) && is_exosuit(def);
-        cannot_run(def, self.cells_of(def))
-            .filter(|&why| !music && !(exosuit && why == ToolEffect::Ups))
+        let mask = self.in_wave(gates::SM_REBREATHER) && is_rebreather(def);
+        cannot_run(def, self.cells_of(def)).filter(|&why| {
+            !music && !(exosuit && why == ToolEffect::Ups) && !(mask && why == ToolEffect::Diving)
+        })
     }
+}
+
+/// Whether a running tool of this type recycles the breath of a diver.
+pub(in crate::world) fn is_rebreather(def: &ItemDefinition) -> bool {
+    def.flags.contains("REBREATHER")
 }
 
 fn is_exosuit(def: &ItemDefinition) -> bool {
@@ -201,7 +208,8 @@ fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    (cannot_run(def, cells).is_none() || crate::world::recreation::plays_music(def))
+    let special = crate::world::recreation::plays_music(def) || is_rebreather(def);
+    (cannot_run(def, cells).is_none() || special)
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
@@ -749,12 +757,17 @@ impl World<'_> {
             return;
         }
         let cargo = self.items.cargo.contains_key(&id);
-        let batch = if cargo {
-            self.items.cargo.get_mut(&id).expect("stowed tool")
-        } else {
-            self.items.isolate(id)
+        let from = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.isolate(id).kind,
         };
-        let from = std::mem::replace(&mut batch.kind, to);
+        let batch = if cargo {
+            let batch = self.items.cargo.get_mut(&id).expect("stowed tool");
+            batch.kind = to;
+            batch
+        } else {
+            self.items.retype(id, to)
+        };
         batch.stored_charges = (capacity > 0).then_some(level.min(capacity));
         batch.damage = batch.damage.min(limit);
         let position = batch.position;
@@ -777,7 +790,7 @@ impl World<'_> {
             return;
         }
         if self.weapon_instance() == Some(id) {
-            if self.weapon_stats(to).is_none() {
+            if self.grip_stats(to).is_none() {
                 self.items.equip_weapon(None);
                 self.reset_aim();
                 self.put_away_drink(id);

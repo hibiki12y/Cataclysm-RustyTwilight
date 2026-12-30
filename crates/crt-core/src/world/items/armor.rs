@@ -16,9 +16,9 @@ use crate::{ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, Split
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
     /// Clothing and shield in dressing order for ties on a blocking layer.
-    /// Native imports can include several pairs of gloves among these layers.
+    /// Layered gloves also live here in current worlds and BN imports.
     layers: Vec<u64>,
-    /// The single glove slot for games without imported glove layers.
+    /// The single glove slot for games before layered gloves.
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
     /// Splints and their limbs. They are no armor.
@@ -321,10 +321,12 @@ impl World<'_> {
             + self.implant_encumbrance(part.id())
     }
 
-    /// A BN import can dress the survivor before thermoregulation recognizes
-    /// gloves. Keep them in the same layers when restoring the dressed body.
+    /// Keep gloves in the clothing layers instead of the legacy single slot:
+    /// since wave 3 for BN imports, and for all worlds from
+    /// [`gates::ITEMS_LAYERED_GLOVES`].
     fn layered_gloves(&self) -> bool {
-        self.items.native_inventory && self.layer_penalties_enabled()
+        self.layer_penalties_enabled()
+            && (self.items.native_inventory || self.in_wave(gates::ITEMS_LAYERED_GLOVES))
     }
 
     /// The outermost pair, including a layer order chosen by the survivor.
@@ -491,6 +493,22 @@ impl World<'_> {
         }
     }
 
+    fn copy_has_flag(&self, id: u64, flag: &str) -> bool {
+        self.instance(id)
+            .is_some_and(|it| self.has_item_flag(it.kind, flag))
+    }
+
+    /// Whether some worn item has `flag` (BN `worn_with_flag`).
+    pub(in crate::world) fn wears_flag(&self, flag: &str) -> bool {
+        self.worn_armor_ids().any(|id| self.copy_has_flag(id, flag))
+    }
+
+    /// Whether some worn item with `flag` covers the part.
+    pub(in crate::world) fn wears_flag_on(&self, site: BodySite, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.copy_has_flag(id, flag) && self.site_cover(id, site).is_some())
+    }
+
     /// Whether a worn item without `flag` covers the part
     /// (BN `exclusive_flag_coverage`). An altered copy is oversized by its
     /// present size.
@@ -503,10 +521,7 @@ impl World<'_> {
                 return self.garment_adjustments(id).and_then(|a| a.size)
                     != Some(GarmentSize::Oversize);
             }
-            !self
-                .instance(id)
-                .and_then(|it| self.item_definition(it.kind))
-                .is_some_and(|def| def.flags.contains(flag))
+            !self.copy_has_flag(id, flag)
         })
     }
 
@@ -764,7 +779,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn incompatible_gear(&self, it: ItemInstance) -> bool {
-        if self.weapon_stats(it.kind).is_some() {
+        if self.weapon_stats(it.kind).is_some()
+            || self.armor_stats(it.kind).is_none() && self.any_grip(it.kind).is_some()
+        {
             self.hands_restricted() && self.is_two_handed(it.id)
         } else {
             self.armor_stats(it.kind)
@@ -779,6 +796,12 @@ impl World<'_> {
     /// own removal costs. Apply the survivor's speed only to elapsed time.
     pub fn handling_cost(&self, id: u64) -> Option<u32> {
         Some(self.handling_moves(self.instance(id)?))
+    }
+
+    /// BN `avatar::wield`: what is worn is nearer than the bag.
+    pub(in crate::world) fn wield_moves(&self, it: ItemInstance) -> u32 {
+        let base = if it.equipped { 50 } else { 100 };
+        self.gear_handling(it, base, true)
     }
 
     pub(in crate::world) fn handling_moves(&self, it: ItemInstance) -> u32 {

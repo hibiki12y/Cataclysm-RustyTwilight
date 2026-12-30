@@ -2289,7 +2289,7 @@ impl View {
                 // What a sale takes along with a container.
                 let inside =
                     (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
-                let display = lang.item_name_by_id(world.map().catalog(), &row.name);
+                let display = self.ware_name(world, row);
                 lines.push(self.paint(
                     color,
                     line(&format!(
@@ -2297,8 +2297,8 @@ impl View {
                         i + 1,
                         row.quantity,
                         match row.physical {
-                            Some(id) => self.own_name(world, id, display).to_string(),
-                            None => display.to_owned(),
+                            Some(id) => self.own_name(world, id, &display).to_string(),
+                            None => display,
                         }
                     )),
                 ));
@@ -2644,30 +2644,44 @@ impl View {
                     "I talk   M job   A accept   C finish   X abandon",
                 )
             }),
-            line(if menu.private_offer(world, npc).is_some() {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
-                    "F follow  G guard  T settle  V forage  W lesson",
-                )
-            } else {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집",
-                    "F follow   G guard   T settle   V forage",
-                )
-            }),
             line(
-                if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
-                    tr(
-                        "B 구매   S 판매   D 식량 기부   U 무보수 완료",
-                        "B buy   S sell   D donate food   U decline payment",
-                    )
-                } else {
-                    tr(
-                        "B 구매   S 판매   D 식량 기부",
-                        "B buy   S sell   D donate one serving",
-                    )
+                match (
+                    world.can_order_follow(npc.id),
+                    menu.private_offer(world, npc).is_some(),
+                ) {
+                    (true, true) => tr(
+                        "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
+                        "F follow  G guard  T settle  V forage  W lesson",
+                    ),
+                    (true, false) => tr(
+                        "F 동행   G 경계   T 정착   V 채집",
+                        "F follow   G guard   T settle   V forage",
+                    ),
+                    (false, true) => tr(
+                        "G 경계   T 정착   V 채집   W 개인 수업",
+                        "G guard   T settle   V forage   W lesson",
+                    ),
+                    (false, false) => {
+                        tr("G 경계   T 정착   V 채집", "G guard   T settle   V forage")
+                    }
                 },
             ),
+            line(&format!(
+                "{}{}",
+                if world.can_trade(npc.id) {
+                    tr("B 구매   S 판매   ", "B buy   S sell   ")
+                } else {
+                    ""
+                },
+                if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
+                    tr(
+                        "D 식량 기부   U 무보수 완료",
+                        "D donate food   U decline payment",
+                    )
+                } else {
+                    tr("D 식량 기부", "D donate one serving")
+                },
+            )),
             controls,
             close,
         ]);

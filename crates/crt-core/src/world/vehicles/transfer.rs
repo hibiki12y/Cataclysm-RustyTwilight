@@ -98,11 +98,6 @@ impl World<'_> {
             for (part, p) in v.parts.iter().enumerate() {
                 let def = &fleet.data.parts()[&p.part];
                 if p.room(data, def, liquid) > 0 {
-                    let vehicle = v
-                        .custom_name()
-                        .map(str::to_owned)
-                        .or_else(|| v.saved_name())
-                        .unwrap_or_else(|| v.prototype.clone());
                     let tank = data
                         .item_kind(&def.item)
                         .and_then(|kind| self.item_definition(kind))
@@ -110,7 +105,7 @@ impl World<'_> {
                     tanks.push(PumpTank {
                         vehicle: v.id,
                         part,
-                        name: format!("{vehicle}: {tank}"),
+                        name: tank.to_owned(),
                     });
                 }
             }

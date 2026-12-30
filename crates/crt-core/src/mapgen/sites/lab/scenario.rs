@@ -1,10 +1,10 @@
 //! One lab.lua room in a real terrain column. The neighboring rooms control
 //! the open walls and the terrain immediately above supplies the up stairs.
 use super::{
-    entry, floors, nested, paint, Catalog, Cell, GeneratedMap, MapLibrary, Point, Random,
-    SECTOR_SIZE,
+    beside, effects, entry, floors, nested, paint, Catalog, Cell, GeneratedMap, MapLibrary, Point,
+    Random, SECTOR_SIZE,
 };
-use crate::mapgen::Neighbors;
+use crate::mapgen::{LabRules, Neighbors};
 use anyhow::{Context, Result};
 
 pub(crate) fn scenario_lab<'a>(
@@ -12,13 +12,19 @@ pub(crate) fn scenario_lab<'a>(
     maps: &MapLibrary,
     id: &str,
     around: &Neighbors,
-    seed: u64,
-    z: i32,
+    (seed, z): (u64, i32),
+    rules: LabRules,
 ) -> Result<Option<GeneratedMap<'a>>> {
     let room = id.strip_prefix("ice_").unwrap_or(id);
     if !matches!(
         room,
-        "lab" | "lab_core" | "lab_filler" | "lab_stairs" | "lab_finale"
+        "lab"
+            | "lab_core"
+            | "lab_filler"
+            | "lab_stairs"
+            | "lab_finale"
+            | "central_lab_core"
+            | "central_lab_stairs"
     ) {
         return Ok(None);
     }
@@ -31,17 +37,84 @@ pub(crate) fn scenario_lab<'a>(
         }
         return Ok(Some(drawn));
     }
-    // A nested template can fail to draw or leave no eligible stair square.
-    // Keep the first successful room and its real neighbors on every retry.
-    let mut rolls = Random(seed ^ 0x6c61_625f_726f_6c6c);
-    let mut result = underground_room(data, maps, id, around, seed);
-    for _ in 1..8 {
-        if result.is_ok() {
-            break;
+    let sewer = if rules >= LabRules::Beside {
+        beside::sewer_room(data, around)?
+    } else {
+        None
+    };
+    let mut drawn = if let Some(mut drawn) = sewer {
+        // The script has no stairs here. CRT needs them to change the floor.
+        let mut rng = Random(seed ^ STAIRS);
+        if let Some(stair) = stair_of(room, around) {
+            // Bars can close each side that a laboratory lies on.
+            let spot = stair_spot(&drawn, lab_sides(around), &mut rng)
+                .or_else(|| stair_spot(&drawn, [false; 4], &mut rng));
+            place_stair(&mut drawn, stair, spot.context("no floor beside a sewer")?)?;
         }
-        result = underground_room(data, maps, id, around, rolls.next());
+        drawn
+    } else {
+        // A nested template can fail to draw or leave no eligible stair square.
+        // Keep the first successful room and its real neighbors on every retry.
+        let mut rolls = Random(seed ^ 0x6c61_625f_726f_6c6c);
+        let mut result = underground_room(data, maps, id, around, seed);
+        for _ in 1..8 {
+            if result.is_ok() {
+                break;
+            }
+            result = underground_room(data, maps, id, around, rolls.next());
+        }
+        result?
+    };
+    if rules >= LabRules::Beside {
+        beside::apply(&mut drawn, around, seed)?;
     }
-    result.map(Some)
+    if rules >= LabRules::Whole {
+        effects::apply(&mut drawn, id, seed)?;
+    }
+    Ok(Some(drawn))
+}
+
+const STAIRS: u64 = 0x6c61_625f_7374_6169;
+
+fn lab_sides(around: &Neighbors) -> [bool; 4] {
+    [0, 1, 2, 3].map(|n| around.toward(n).is_some_and(|s| s.contains("lab")))
+}
+
+fn stair_of(room: &str, around: &Neighbors) -> Option<&'static str> {
+    if around.toward(8).is_some_and(|s| s.contains("stairs")) {
+        Some("t_stairs_up")
+    } else {
+        room.ends_with("lab_stairs").then_some("t_stairs_down")
+    }
+}
+
+/// A free square of the floor that a corridor leads to.
+fn stair_spot(drawn: &GeneratedMap<'_>, sides: [bool; 4], rng: &mut Random) -> Option<Point> {
+    let spots: Vec<_> = paint::points((SECTOR_SIZE, SECTOR_SIZE))
+        .filter(|&p| {
+            drawn.map.at(p).is_some_and(|cell| {
+                let name = cell.terrain.id.as_str();
+                name.contains("floor")
+                    && !matches!(name, "t_strconc_floor" | "t_floor_blue")
+                    && cell.furniture.is_none()
+                    && cell.move_cost().is_some()
+                    && !drawn.map.initial_traps.iter().any(|t| t.position == p)
+            })
+        })
+        .collect();
+    let first = rng.below(spots.len().max(1) as u64) as usize;
+    let mut spots = spots[first..].iter().chain(&spots[..first]).copied();
+    spots.find(|&p| reaches_corridor(&drawn.map, p, sides))
+}
+
+fn place_stair(drawn: &mut GeneratedMap<'_>, stair: &str, at: Point) -> Result<()> {
+    let data = drawn.map.catalog();
+    let cell = Cell {
+        terrain: data.terrain(stair).context("missing lab stairs")?,
+        furniture: None,
+    };
+    drawn.map.rebuild_tile(at, cell);
+    Ok(())
 }
 
 fn underground_room<'a>(
@@ -52,9 +125,9 @@ fn underground_room<'a>(
     seed: u64,
 ) -> Result<GeneratedMap<'a>> {
     let room = id.strip_prefix("ice_").unwrap_or(id);
-    let sides = [0, 1, 2, 3].map(|n| around.toward(n).is_some_and(|s| s.contains("lab")));
+    let sides = lab_sides(around);
     let ice = id.starts_with("ice_");
-    let mut rng = Random(seed ^ 0x6c61_625f_7374_6169);
+    let mut rng = Random(seed ^ STAIRS);
     let single = sides.iter().filter(|&&open| open).count() == 1;
     let template = match room {
         "lab_finale" if ice => "lab_finale_1level_ice",
@@ -93,42 +166,12 @@ fn underground_room<'a>(
     }
     drawn.spawns.retain(|s| !edge(s.position));
     drawn.map.initial_traps.retain(|s| !edge(s.position));
-    let stair = if around.toward(8).is_some_and(|s| s.contains("stairs")) {
-        Some("t_stairs_up")
-    } else if room == "lab_stairs" {
-        Some("t_stairs_down")
-    } else {
-        None
-    };
-    if let Some(stair) = stair {
-        let spots: Vec<_> = paint::points(size)
-            .filter(|&p| {
-                drawn.map.at(p).is_some_and(|cell| {
-                    let name = cell.terrain.id.as_str();
-                    name.contains("floor")
-                        && !matches!(name, "t_strconc_floor" | "t_floor_blue")
-                        && cell.furniture.is_none()
-                        && cell.move_cost().is_some()
-                        && !drawn.map.initial_traps.iter().any(|t| t.position == p)
-                })
-            })
-            .collect();
-        let first = rng.below(spots.len().max(1) as u64) as usize;
-        let point = spots[first..]
-            .iter()
-            .chain(&spots[..first])
-            .copied()
-            .find(|&p| reaches_corridor(&drawn.map, p, sides))
+    if let Some(stair) = stair_of(room, around) {
+        let spot = stair_spot(&drawn, sides, &mut rng)
             .context("no laboratory stair square connected to a corridor")?;
-        drawn.map.rebuild_tile(
-            point,
-            Cell {
-                terrain: data.terrain(stair).context("missing lab stairs")?,
-                furniture: None,
-            },
-        );
+        place_stair(&mut drawn, stair, spot)?;
     }
-    floors::lamps(&mut drawn.map, seed)?;
+    floors::lamps(&mut drawn.map, seed, room.starts_with("central_lab"))?;
     Ok(drawn)
 }
 
@@ -168,7 +211,7 @@ mod tests {
                         around.set("above", "lab_stairs");
                     }
                     let tile = maps
-                        .scenario_tile(data, id, &around, seed, z)
+                        .scenario_tile(data, id, &around, (seed, z), LabRules::Beside)
                         .with_context(|| format!("{id} {side} {seed}"))?;
                     let spot = paint::points((SECTOR_SIZE, SECTOR_SIZE))
                         .find(|&p| dir.available(tile.map.at(p).unwrap()))

@@ -58,17 +58,19 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             ),
             chosen: None,
         }),
-        Question::Step(_) | Question::Attack(_) | Question::LetGo(_) => Some(Prompt {
-            id,
-            title: String::new(),
-            detail: String::new(),
-            answers: [
-                answer('y', tr("예", "Yes"), true),
-                answer('n', tr("아니오", "No"), false),
-            ],
-            hint: "",
-            chosen: None,
-        }),
+        Question::Step(_) | Question::Attack(_) | Question::LetGo(_) | Question::ReadRecipes => {
+            Some(Prompt {
+                id,
+                title: String::new(),
+                detail: String::new(),
+                answers: [
+                    answer('y', tr("예", "Yes"), true),
+                    answer('n', tr("아니오", "No"), false),
+                ],
+                hint: "",
+                chosen: None,
+            })
+        }
     })?;
     // Both warnings use the same answers. Describe the current tile or resident.
     match prompt.id {
@@ -87,9 +89,31 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             )
             .into();
         }
+        Question::ReadRecipes => prompt.title = recipes_title(game, language),
         Question::Restart | Question::Meal => {}
     }
     Some(prompt)
+}
+
+/// The words of MARK_ALL_RECIPES_READ in `crafting_gui.cpp`.
+fn recipes_title(game: &Session, language: Language) -> String {
+    let (ko, en) = if game.marks_all_recipes() {
+        (
+            "모든 제작법을 읽은 것으로 표시할까요? 이 과정은 돌이킬 수 없습니다.",
+            "Mark all recipes as read?  This cannot be undone.",
+        )
+    } else if game.crafting.filter.is_empty() {
+        (
+            "이 탭의 제작법을 읽은 것으로 표시할까요? 이 과정은 돌이킬 수 없습니다. 예를 선택하고 V를 다시 눌러 모든 제작법을 표시할 수 있습니다.",
+            "Mark recipes in this tab as read?  This cannot be undone.  You can mark all recipes by choosing yes and pressing V again.",
+        )
+    } else {
+        (
+            "필터된 제작법을 읽은 것으로 표시할까요? 이 과정은 돌이킬 수 없습니다. 예를 선택하고 V를 다시 눌러 모든 제작법을 표시할 수 있습니다.",
+            "Mark filtered recipes as read?  This cannot be undone.  You can mark all recipes by choosing yes and pressing V again.",
+        )
+    };
+    language.text(ko, en).into()
 }
 
 /// The words of `game::prompt_dangerous_tile` and `avatar_action::move`.

@@ -152,6 +152,7 @@ impl World<'_> {
         }
         c.state.rules = hash.finish();
         c.teacher_seed = Some(seed);
+        self.settle_builds();
         Ok(())
     }
 

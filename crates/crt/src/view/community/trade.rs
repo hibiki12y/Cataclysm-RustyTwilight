@@ -1,8 +1,11 @@
 //! The screen of a draft: totals and limits from the rules, then one side.
 use super::super::{fit_name, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use super::nested_mark;
-use crate::controls::{CommunityMenu, Session};
-use crt_core::community::{Npc, Refusal};
+use crate::controls::{community::TradeRow, CommunityMenu, Session};
+use crt_core::{
+    community::{Npc, Refusal},
+    World,
+};
 use unicode_width::UnicodeWidthStr;
 
 /// Break at spaces, so that no part of a refusal is cut off.
@@ -21,6 +24,21 @@ fn fold(text: &str, width: usize) -> Vec<String> {
 }
 
 impl View {
+    /// A shop counts full containers of a liquid under the name of the liquid.
+    pub(super) fn ware_name(&self, world: &World, row: &TradeRow) -> String {
+        let lang = self.language;
+        match row
+            .physical
+            .map_or_else(|| world.bottle(&row.name), |_| None)
+        {
+            Some(b) => {
+                let (vessel, liquid) = (lang.item_name(b.vessel), lang.item_name(b.liquid));
+                format!("{vessel} [{liquid} ×{}]", b.charges)
+            }
+            None => (lang.item_name_by_id(world.map().catalog(), &row.name)).to_owned(),
+        }
+    }
+
     pub(super) fn draft_panel(
         &self,
         session: &Session,
@@ -193,11 +211,10 @@ impl View {
             } else {
                 (' ', WATER)
             };
-            let data = world.map().catalog();
-            let display = lang.item_name_by_id(data, &row.name);
+            let display = self.ware_name(world, row);
             let (chosen, id, name) = match row.physical {
                 Some(id) => {
-                    let mut name = self.own_name(world, id, display).to_string();
+                    let mut name = self.own_name(world, id, &display).to_string();
                     if world.weapon_instance() == Some(id) {
                         name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
                     }
@@ -207,7 +224,7 @@ impl View {
                 None => (
                     draft.take.get(&row.name).copied().unwrap_or(0),
                     String::new(),
-                    display.to_owned(),
+                    display,
                 ),
             };
             let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));

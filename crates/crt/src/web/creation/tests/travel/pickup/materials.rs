@@ -548,7 +548,7 @@ fn a_material_swap_rechecks_the_owner_and_state_of_every_charge() {
 }
 
 /// An attack during the thread pickup must interrupt the batch before
-/// opening a question or sending a second command for the rags.
+/// asking about the rags or sending a second command for the rags.
 #[test]
 fn an_interrupted_pickup_does_not_continue_to_the_material_prompt() {
     let mut game = loaded_bag();
@@ -557,6 +557,7 @@ fn an_interrupted_pickup_does_not_continue_to_the_material_prompt() {
     let before = game.mission.world.elapsed_moves();
     let mut desk = Table::new(&game);
     ask_about_materials(&mut game, &mut desk, "bc");
+    stop_picking_up(&mut desk, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert!(w.pickup_interrupted(before));
