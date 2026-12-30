@@ -169,7 +169,7 @@ cargo run --release --locked -- --web --load twilight.json --save twilight.json 
 
 직접 `--web`을 같은 저장 경로로 다시 실행하면 **L**로 최신 저장을 이어갑니다. 모드를 사용했다면 같은 `--mods`와 필요한 `--lua-mods`를 지정하세요. 새 캐릭터로 기존 저장을 교체하면 개요에서 확인을 묻습니다. 로비 플레이어 링크는 한 캐릭터의 저장에만 연결됩니다. 이전 링크가 만료되면 로비에서 원하는 생존자를 다시 선택하세요.
 
-브라우저 검사는 `bash crates/scripts/check-web.sh`로 실행합니다. 브라우저가 설치된 Playwright 패키지 경로를 `CRT_PLAYWRIGHT_DIR`에 지정한 뒤 `node crates/scripts/check-web-creation.mjs "$PWD/target/release/crt" chromium`으로 단독 게임과 로비의 생성, 저장, 재시작을 검사할 수 있습니다.
+브라우저 검사는 `bash crates/scripts/check-web.sh`로 실행합니다. 브라우저가 설치된 Playwright 패키지 경로를 `CRT_PLAYWRIGHT_DIR`에 지정한 뒤 `node crates/scripts/check-web-creation.mjs "$PWD/target/release/crt" chromium`으로 단독 게임과 로비의 생성, 저장, 재시작을 검사할 수 있습니다. 같은 인자로 `node crates/scripts/check-web-layout.mjs`를 실행하면 화면에서 가려지거나 잘린 부분을 검사합니다.
 
 차량 조사도 같은 브라우저에서 확인할 수 있습니다. `node crates/scripts/web-bn-vehicle-live.mjs "$PWD/target/release/crt" chromium`은 새 캐릭터로 오토바이를 조사합니다. `node crates/scripts/web-bn-vehicle-layout.mjs crates/crt/web chromium`은 가로·세로 화면에서 도면과 버튼 배치를 검사합니다.
 
