@@ -197,7 +197,7 @@ impl Session<'_> {
 
     /// Use an item with one action from another screen. The list of all uses
     /// does not stay behind it.
-    fn apply_once(&mut self, row: u64) -> Result<()> {
+    pub(in crate::controls) fn apply_once(&mut self, row: u64) -> Result<()> {
         if self.spills_to_draw(row) {
             self.ask_to_dispose(super::look::Next::Draw(PANEL.id.into(), row));
             return Ok(());

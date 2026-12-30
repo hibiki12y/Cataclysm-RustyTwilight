@@ -673,3 +673,62 @@ fn throw_takes_a_worn_garment_off() {
     ));
     assert!(!world.can_throw(hat));
 }
+
+/// What: `w` on a holster with a pistol, worn or on the floor, asks whether
+/// to draw it. Yes draws it and leaves the holster where it is. No and Esc take
+/// the holster in hand with the pistol in it.
+/// Why: BN `avatar_action::wield` asks this and invokes the holster in place.
+/// How: choose the holster in the list, reload the open question, answer it
+/// and make the same world again from the history.
+#[test]
+fn w_on_a_holster_offers_the_pistol_in_it() {
+    for (lies, answer, draws) in [
+        (true, Input::Char('y'), true),
+        (true, Input::Char('n'), false),
+        (true, Input::Esc, false),
+        (false, Input::Char('y'), true),
+        (false, Input::Esc, false),
+    ] {
+        let start = || {
+            let mut run = shelter();
+            let holster = give(&mut run, "bholster");
+            let gun = give(&mut run, "glock_19");
+            let world = &mut run.mission.world;
+            world.holster_item(holster, gun).unwrap();
+            let change = match lies {
+                true => Action::Drop {
+                    id: holster,
+                    count: 1,
+                    position: world.player(),
+                },
+                false => Action::ToggleInstance(holster),
+            };
+            world.apply(change);
+            assert_eq!(world.instance(holster).unwrap().equipped, !lies);
+            (run, holster, gun)
+        };
+        let (mut run, holster, gun) = start();
+        let place = run.mission.world.instance(holster).unwrap().position;
+        let mut desk = Table::new(&run);
+        open(&mut desk, &mut run, "wield");
+        select(&mut desk, &mut run, holster);
+        desk.press(Input::Enter, &mut run);
+        let list = current(&run, Language::En).unwrap();
+        assert_eq!(list.title, "Draw Glock 19 from deep concealment holster?");
+        assert_same(&run, &reload(&run), "the open question");
+        desk.press(answer, &mut run);
+        assert_eq!(run.mode, Mode::Move);
+        let world = &run.mission.world;
+        assert_eq!(
+            world.weapon_instance(),
+            Some(if draws { gun } else { holster })
+        );
+        assert_eq!(world.nested(holster).next().is_none(), draws);
+        if draws {
+            assert_eq!(world.instance(holster).unwrap().position, place);
+        }
+        let (mut again, ..) = start();
+        again.replay(run.commands()).unwrap();
+        assert_same(&run, &again, "the answer");
+    }
+}

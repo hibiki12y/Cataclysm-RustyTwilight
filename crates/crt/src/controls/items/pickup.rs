@@ -1246,7 +1246,7 @@ impl Session<'_> {
 
     /// Take an item from where it lies in one command, so that nothing comes
     /// between the pickup and what follows. True if the survivor slept.
-    fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
+    pub(in crate::controls) fn reach_for(&mut self, id: u64, gear: PickupGear) -> Result<bool> {
         let record = gear_record(&self.mission.world, gear).context("unrecorded gear")?;
         self.cancel();
         self.mode = Mode::Nearby;
@@ -1822,7 +1822,8 @@ impl Session<'_> {
         let world = &self.mission.world;
         if hand_reach(world) {
             // A drink in the hands first needs another place.
-            if !self.ask_to_dispose(look::Next::Hold(id)) {
+            let next = look::Next::Hold(id);
+            if !self.ask_to_dispose(next.clone()) && !self.ask_to_draw(id, next) {
                 self.reach_for(id, PickupGear::Hold)?;
             }
             return Ok(());

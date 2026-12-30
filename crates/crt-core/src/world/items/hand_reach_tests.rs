@@ -283,3 +283,35 @@ fn older_games_pick_up_first() {
         assert_eq!(refused, (Outcome::Blocked, 0), "{gear:?}");
     }
 }
+
+/// What: the hands draw from a holster that lies in reach, and the holster
+/// stays there. A holster out of reach and an old game give nothing.
+/// Why: BN `avatar_action::wield` offers this before it takes the holster,
+/// and `invoke_item` does not pick it up.
+/// How: put a pistol into a holster, lay it to the south and draw.
+#[test]
+fn a_holster_on_the_ground_gives_its_weapon() {
+    let released = Wave::of_release("0.213.0").unwrap();
+    for (wave, at, gives) in [
+        (Wave::CURRENT, SOUTH, true),
+        (Wave::CURRENT, FAR, false),
+        (released, SOUTH, false),
+    ] {
+        let mut w = start(wave);
+        let holster = carry(&mut w, "holster");
+        let gun = carry(&mut w, "glock_19");
+        w.holster_item(holster, gun).unwrap();
+        assert_eq!(w.offered_draw(holster).map(|it| it.id), Some(gun));
+        w.items.move_batch_to(holster, Some(at));
+        let kind = w.instance(holster).unwrap().kind;
+        w.items.quantities.get_mut(&kind).unwrap().carried -= 1;
+        assert_eq!(w.offered_draw(holster).is_some(), gives);
+        assert_eq!(w.draw_holstered(holster, gun).is_ok(), gives);
+        if gives {
+            assert_eq!(w.weapon_instance(), Some(gun));
+            assert_eq!(w.instance(holster).unwrap().position, Some(SOUTH));
+            assert!(w.offered_draw(holster).is_none());
+            reload(&w);
+        }
+    }
+}
