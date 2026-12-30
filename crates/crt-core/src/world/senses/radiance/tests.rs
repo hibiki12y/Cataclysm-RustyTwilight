@@ -66,7 +66,7 @@ fn rain_smoke_and_shadows_change_the_light_of_a_game() {
     assert!(dark < 10 && dark < beside && beside < bright);
 }
 
-/// What: games of the two public releases before this light keep theirs. Why:
+/// What: games of the public releases before this light keep theirs. Why:
 /// their worlds go on, and a replay must not change. How: rain, smoke and a
 /// shadow field on the road leave the light of the flashlight as it was.
 #[test]
