@@ -305,6 +305,52 @@ test('steps ahead cross squares that were seen before', () => {
   assert.equal(reach([{}, {}, {}, null, {}]), 2);
 });
 
+/// A page that opens later never saw the squares that the survivor remembers.
+/// Only their letters came, so a brick wall became a plain one. Send a kind
+/// with one square and with a group, and expect these pictures. A page that did
+/// see the square keeps its own picture, with the car, until the kind changes.
+test('remembered squares bring their ground and furniture', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const reader = new SceneReconstructor();
+  const base = { ...edge('bn/start', 0, 0, [0, 0]), width: 9, ids: ['t_brick_wall', 't_floor', 'f_oven'] };
+  const at = (x) => renderer.zoneMemory('bn/start', 0).get(packTileKey(x, 0));
+  const wall = { id: 0, glyph: '#', links: 10 };
+  const floor = { id: 1, glyph: '.' };
+  const mem = [['#', [1, -1], wall], [3, 0, 'O', floor, { id: 2, glyph: 'O' }], [4, 0, '.']];
+  renderer.rememberShownCells(reader.apply({ ...base, cells: [], mem }), 1);
+  for (const x of [1, 2]) assert.deepEqual(at(x).terrain, { name: 't_brick_wall', links: 10, glyph: '#' });
+  assert.equal(at(3).furniture.name, 'f_oven');
+  assert.equal(at(4), undefined);
+  const step = (action, change) => renderer.rememberShownCells(
+    reader.apply({ ...base, delta: true, ids: undefined, cells: [], ...change }), action);
+  const car = { seen: 'shown', at: { x: 5, y: 0 }, terrain: floor, contents: { vehicle: { id: 2, glyph: 'o' } } };
+  step(2, { cells: [car] });
+  step(3, { mem: [[5, 0, '.', floor]] });
+  assert.ok(at(5).vehicle);
+  step(4, { mem: [[5, 0, '#', wall]] });
+  assert.equal(at(5).terrain.name, 't_brick_wall');
+  assert.equal(at(5).vehicle, null);
+});
+
+/// In weak light a wall comes into view square by square, and each square joins
+/// only what is in view with it. Such a wall stayed in pieces until the page was
+/// loaded again. Show a square alone, let it fall out of sight with the joints
+/// that the server then sends, and expect these joints and the old mark.
+test('remembered walls join the squares that were seen before', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const reader = new SceneReconstructor();
+  const base = { ...edge('bn/start', 0, 0, [0, 0]), width: 9, ids: ['t_brick_wall', 'f_bench', 'fd_blood'] };
+  const wall = (links) => ({ id: 0, glyph: '#', links });
+  const bench = (links) => ({ id: 1, glyph: '=', links });
+  const shown = { seen: 'shown', at: { x: 2, y: 0 }, terrain: wall(0), furniture: bench(0), contents: { field: { id: 2, glyph: '%' } } };
+  renderer.rememberShownCells(reader.apply({ ...base, cells: [shown] }), 1);
+  renderer.rememberShownCells(reader.apply({ ...base, delta: true, ids: undefined, cells: [],
+    mem: [[2, 0, '=', wall(10), bench(2)]] }), 2);
+  const past = renderer.zoneMemory('bn/start', 0).get(packTileKey(2, 0));
+  assert.deepEqual([past.terrain.links, past.furniture.links, past.marks.names], [10, 2, ['fd_blood']]);
+  assert.equal(past.told, undefined);
+});
+
 /// The queue holds what the server has not answered. Steps after another
 /// command stay out of the picture, and so does everything after a stall.
 test('only confirmed kinds of steps count as steps ahead', () => {

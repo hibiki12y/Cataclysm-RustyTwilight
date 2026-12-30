@@ -1595,15 +1595,32 @@ pub(super) fn spread(scene: &Value) -> Value {
         let mem = mem
             .iter()
             .flat_map(|entry| match entry.as_array().unwrap().as_slice() {
-                [glyph, squares] => points(squares)
+                [glyph @ Value::String(_), squares, kind @ ..] => points(squares)
                     .into_iter()
-                    .map(|(x, y)| json!([x, y, glyph]))
+                    .map(|(x, y)| {
+                        let mut one = vec![json!(x), json!(y), glyph.clone()];
+                        one.extend_from_slice(kind);
+                        Value::Array(one)
+                    })
                     .collect(),
                 _ => vec![entry.clone()],
             });
         out["mem"] = mem.collect();
     }
     out
+}
+
+/// A cell for one entry of a spread `mem`.
+pub(super) fn memory(entry: &Value) -> Value {
+    let mut cell = json!({
+        "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
+    });
+    for (name, at) in [("terrain", 3), ("furniture", 4)] {
+        if let Some(sprite) = entry.get(at).filter(|sprite| !sprite.is_null()) {
+            cell[name] = sprite.clone();
+        }
+    }
+    cell
 }
 
 /// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
@@ -1678,11 +1695,7 @@ impl TestSceneState {
                 let tup = entry.as_array().unwrap();
                 let x = tup[0].as_i64().unwrap();
                 let y = tup[1].as_i64().unwrap();
-                let glyph = tup[2].as_str().unwrap();
-                self.cells.insert(
-                    (y, x),
-                    json!({"seen": "memory", "at": {"x": x, "y": y}, "glyph": glyph}),
-                );
+                self.cells.insert((y, x), memory(entry));
             }
         }
         for cell in scene["cells"].as_array().unwrap() {
@@ -1809,7 +1822,12 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                     dim: true,
                 }
             } else {
-                Cell::Memory { at, glyph: '#' }
+                Cell::Memory {
+                    at,
+                    glyph: '#',
+                    terrain: None,
+                    furniture: None,
+                }
             };
             scene.cells.push(cell);
         }
@@ -1839,6 +1857,8 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     snapshot.scene.cells[0] = Cell::Memory {
         at: Point { x: 0, y: 0 },
         glyph: '木',
+        terrain: None,
+        furniture: None,
     };
     snapshot.scene.cells.pop();
     let next = serde_json::to_value(encoder.encode(&snapshot)).unwrap();

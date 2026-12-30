@@ -66,6 +66,8 @@ pub enum EdgeSquare<'a> {
     Memory {
         at: [i16; 2],
         glyph: char,
+        /// See `World::remembered_kinds`.
+        kind: u16,
     },
 }
 
@@ -652,7 +654,7 @@ impl<'a> World<'a> {
                 );
             }
         }
-        let mut remember = |at @ [x, y]: [i16; 2], glyph| {
+        let mut remember = |at @ [x, y]: [i16; 2], glyph, kind| {
             let (Some(px), Some(py)) = (VIEW.checked_add_signed(x), VIEW.checked_add_signed(y))
             else {
                 return;
@@ -663,7 +665,7 @@ impl<'a> World<'a> {
                 && !present.get(px, py)
             {
                 present.set(px, py, true);
-                edges.push(EdgeSquare::Memory { at, glyph });
+                edges.push(EdgeSquare::Memory { at, glyph, kind });
             }
         };
         self.remembered_plane(self.elevation(), &mut remember);
@@ -673,7 +675,8 @@ impl<'a> World<'a> {
     /// Only an already observed glyph can appear on a different floor of a
     /// scenario. Clip the parked traces and unvisited margins in absolute map
     /// coordinates, just as on the active floor. This never generates a map.
-    pub fn remembered_plane(&self, z: i8, mut remember: impl FnMut([i16; 2], char)) {
+    /// The number is a place in `World::remembered_kinds`.
+    pub fn remembered_plane(&self, z: i8, mut remember: impl FnMut([i16; 2], char, u16)) {
         let (Some(senses), Some(floor), Some(_)) =
             (&self.senses, &self.map.native, self.scenario_origin())
         else {
@@ -838,7 +841,7 @@ impl Trace {
         [x, y, z]: [i32; 3],
         [qx, qy, qz]: [i32; 3],
         [width, height]: [u16; 2],
-        mut remember: impl FnMut([i16; 2], char),
+        mut remember: impl FnMut([i16; 2], char, u16),
     ) {
         if self.memory.is_empty() || qz != z {
             return;
@@ -861,7 +864,7 @@ impl Trace {
                     (dx + i64::from(i - first)) as i16,
                     (dy + i64::from(row)) as i16,
                 ];
-                remember(at, glyph);
+                remember(at, glyph, self.kinds.at(i));
             }
         }
     }

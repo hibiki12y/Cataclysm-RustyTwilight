@@ -9,6 +9,7 @@ mod edges;
 mod field;
 mod footfalls;
 mod hearing;
+mod kinds;
 mod lightmap;
 mod notes;
 mod openings;
@@ -51,6 +52,7 @@ use super::{
 };
 use crate::{Calendar, Direction, Distance, Map, Point};
 pub use hearing::HearingProtection;
+pub(super) use kinds::{Kind, Kinds};
 pub(super) use notes::Imported;
 pub use notes::OvermapNote;
 pub(super) use save::SenseSave;
@@ -104,6 +106,8 @@ pub(super) struct Heard {
 #[serde(deny_unknown_fields)]
 struct Trace {
     memory: BTreeMap<u32, char>,
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    kinds: Kinds,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
     /// Steps and doors of monsters that the survivor heard.
@@ -125,6 +129,8 @@ pub(super) struct Senses {
     /// How far a square is for eyes and light, see `World::optics`.
     optics: Optics,
     battery_moves: u32,
+    /// The kinds that the memory names. None in games that keep only letters.
+    kinds: Option<Arc<Vec<Kind>>>,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
     /// Terrain seen before its area could be populated, including rock and open air.
@@ -208,6 +214,7 @@ impl Senses {
                 indoors: false,
             },
             battery_moves: LAMP_CAPACITY,
+            kinds: None,
             here: Trace::default(),
             parked: BTreeMap::new(),
             scouted: BTreeMap::new(),
@@ -713,6 +720,7 @@ impl World<'_> {
         senses.fixed_tool_lights = super::items::active::fixed_tool_lights(self.map.catalog());
         senses.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(senses);
+        self.keep_kinds();
         self.observe();
         Ok(())
     }
@@ -1011,7 +1019,8 @@ impl World<'_> {
             .or_else(|| self.map.terrain_symbol(p))
             .unwrap_or(cell.terrain.symbol);
         let added = !s.here.memory.contains_key(&i);
-        s.here.memory.insert(i, symbol);
+        let kind = s.kind(cell, 0);
+        s.here.learn(i, symbol, kind);
         if (i as usize) < s.recorded.len() {
             s.recorded[i as usize] = true;
         }
@@ -1522,6 +1531,7 @@ impl World<'_> {
     pub(super) fn initialize_sky(&mut self) {
         if let Some(s) = &mut self.senses {
             s.here.memory.clear();
+            s.here.kinds = Kinds::default();
             s.recorded.fill(false);
             s.fov_unrecorded = None;
             s.observed = None;
@@ -1556,7 +1566,8 @@ impl World<'_> {
         if s.recorded[i as usize] {
             return false;
         }
-        s.here.memory.insert(i, symbol);
+        let kind = s.kind(cell, 0);
+        s.here.learn(i, symbol, kind);
         s.recorded[i as usize] = true;
         true
     }
@@ -1632,7 +1643,9 @@ impl World<'_> {
                 .map(|f| f.symbol)
                 .or_else(|| self.map.terrain_symbol(p))
                 .expect("terrain");
-            s.here.memory.insert(i, symbol);
+            let near = s.here.kinds.at(i.saturating_sub(1));
+            let kind = s.kind(cell, near);
+            s.here.learn(i, symbol, kind);
             s.recorded[i as usize] = true;
         };
         if pass.light.is_some() {

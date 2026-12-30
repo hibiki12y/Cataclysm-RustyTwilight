@@ -51,7 +51,8 @@ fn squares(value: &Value, found: &mut Vec<Point>) {
         Value::Array(list) => list.iter().for_each(|v| squares(v, found)),
         Value::Object(map) if map.get("seen") == Some(&json!("memory")) => {
             let keys: Vec<_> = map.keys().map(String::as_str).collect();
-            assert_eq!(keys, ["at", "glyph", "seen"]);
+            let known = ["at", "furniture", "glyph", "seen", "terrain"];
+            assert!(keys.iter().all(|key| known.contains(key)), "{keys:?}");
         }
         Value::Object(map) => {
             if let Some(at) = map.get("at") {
@@ -90,9 +91,12 @@ fn honest(game: &Session) -> Scene {
             count += usize::from(cell.is_some());
             match cell {
                 None => assert!(!known(at) && world.remembered(at).is_none()),
-                Some(&Cell::Memory { glyph, .. }) => {
+                Some(&Cell::Memory { glyph, terrain, .. }) => {
                     assert_eq!(world.visibility(at), Visibility::Remembered);
                     assert_eq!(world.remembered(at), Some(glyph));
+                    let kind = usize::from(world.remembered_kind(at)).checked_sub(1);
+                    let kind = kind.map(|kind| world.remembered_kinds()[kind].0.id.as_str());
+                    assert_eq!(terrain.map(|t| scene.id(t.id)), kind);
                 }
                 Some(Cell::Shown {
                     terrain,

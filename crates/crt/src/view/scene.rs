@@ -2,11 +2,13 @@
 //! nothing else: every value comes from `Seen`, which filters it.
 mod flashes;
 mod floor;
+mod memory;
 mod window;
 
 pub(crate) use flashes::Flashes;
 #[cfg(test)]
 pub(crate) use flashes::TextKind;
+pub(super) use memory::Past;
 use std::collections::{BTreeMap, HashMap};
 pub(crate) use window::MapWindow;
 
@@ -81,6 +83,11 @@ pub(crate) enum Cell {
     Memory {
         at: Point,
         glyph: char,
+        /// Missing if only the letter is known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terrain: Option<Sprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<Sprite>,
     },
     Shown {
         at: Point,
@@ -302,10 +309,11 @@ impl Scene {
     pub(super) fn new_with_options(seen: &Seen, opts: crt_core::parallel::Options) -> Self {
         let (width, height) = seen.size();
         let mut ids = Ids::default();
+        let mut past = seen.past();
         let cells = seen
             .raw_cells(opts)
             .into_iter()
-            .map(|raw| raw.intern(&mut ids))
+            .map(|raw| raw.intern(&mut ids, &mut past))
             .collect();
         let bodies = seen.bodies(&mut ids).collect();
         let npcs = seen.npcs(&mut ids).collect();

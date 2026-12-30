@@ -2,18 +2,15 @@
 //! radius on each side in the web scene so the usual cell delta, clipping,
 //! picking and isometric painter all work across the four seams and corners.
 use super::{
-    Body, Cell, Contents, Creature, Field, Id, Ids, Point, Resident, Scene, Seen, Sprite, Trap,
+    memory::Joints, Body, Cell, Contents, Creature, Field, Ids, Point, Resident, Scene, Seen,
+    Sprite, Trap,
 };
 use crate::{
     client::status::Status,
     mission::Mission,
-    view::{
-        sight::{aligned, aligns, joined, wall},
-        weather::field_look,
-        Language, View,
-    },
+    view::{weather::field_look, Language, View},
 };
-use crt_core::{Catalog, Definition, EdgeSquare, FieldKind};
+use crt_core::{Catalog, EdgeSquare, FieldKind};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -148,6 +145,7 @@ impl Scene {
         for id in &self.ids {
             ids.id(id);
         }
+        let mut past = seen.past();
         let position = |at| window.project(at).expect("view within scene margin");
         let view = View {
             language: Language::default(),
@@ -155,10 +153,9 @@ impl Scene {
         };
         for square in edges {
             let cell = match square {
-                EdgeSquare::Memory { at, glyph } => Cell::Memory {
-                    at: position(at),
-                    glyph,
-                },
+                EdgeSquare::Memory { at, glyph, kind } => {
+                    past.cell(position(at), glyph, kind, &mut ids)
+                }
                 EdgeSquare::Shown {
                     at,
                     cell,
@@ -246,30 +243,7 @@ impl Scene {
     /// glyph may disclose a wall or join a fence to an unseen neighbor.
     pub(in crate::view) fn connect_edges(&mut self, pad: u16, catalog: &Catalog) {
         let (width, height) = (self.width, self.height);
-        let index = |x: u16, y: u16| usize::from(y) * usize::from(width) + usize::from(x);
-        // What the ids stand for, once for all squares.
-        let kinds: Vec<_> = self
-            .ids
-            .iter()
-            .map(|id| (catalog.terrain(id), catalog.furniture(id)))
-            .collect();
-        let ground = |id: Id| kinds[usize::from(id.0)].0;
-        let object = |id: Id| kinds[usize::from(id.0)].1;
-        let bench = |f: &Definition| catalog.is_workbench(&f.id);
-        let mut visible = vec![None; usize::from(width) * usize::from(height)];
-        for cell in &self.cells {
-            if let Cell::Shown {
-                at,
-                terrain,
-                furniture,
-                contents,
-                ..
-            } = cell
-            {
-                let field = contents.as_ref().and_then(|c| c.field).map(|f| f.id);
-                visible[index(at.x, at.y)] = Some((terrain.id, furniture.map(|f| f.id), field));
-            }
-        }
+        let joints = Joints::new(self, catalog, false);
         for cell in &mut self.cells {
             let Cell::Shown {
                 at,
@@ -286,35 +260,9 @@ impl Scene {
             {
                 continue;
             }
-            let here = (ground(terrain.id), furniture.and_then(|f| object(f.id)));
-            terrain.links = 0;
-            let (mut links, mut benches, mut walls) = (0, 0, 0);
-            for (i, dir) in super::super::sight::SIDES.into_iter().enumerate() {
-                let Some(next) = at.neighbor(dir).filter(|p| p.x < width && p.y < height) else {
-                    continue;
-                };
-                let Some((t, f, field)) = visible[index(next.x, next.y)] else {
-                    continue;
-                };
-                let next = (ground(t), f.and_then(object));
-                let bit = |yes: bool| u8::from(yes) << i;
-                let both = |a: Option<&Definition>, b| a.zip(b).is_some_and(|(a, b)| joined(a, b));
-                terrain.links |= bit(terrain.id == t || both(here.0, next.0));
-                links |= bit(both(here.1, next.1));
-                benches |= bit(next.1.is_some_and(bench));
-                walls |= bit(next.0.is_some_and(wall) || next.1.is_some_and(wall));
-                if let Some(here) = contents.as_mut().and_then(|c| c.field.as_mut()) {
-                    if Some(here.id) == field {
-                        here.links |= 1 << i;
-                    }
-                }
-            }
-            if let Some(obj) = furniture {
-                obj.links = if links == 0 {
-                    aligned(if aligns(here) { benches } else { 0 }, walls)
-                } else {
-                    links
-                };
+            joints.join(*at, terrain, furniture.as_mut());
+            if let Some(field) = contents.as_mut().and_then(|c| c.field.as_mut()) {
+                field.links |= joints.sides(*at, |next| next.field == Some(field.id));
             }
         }
     }
@@ -332,10 +280,17 @@ impl View {
         }
         let data = mission.world.map().catalog();
         match scene.cell(point) {
-            Some(Cell::Memory { glyph, .. }) => format!(
-                "{}  {glyph}",
-                self.language.text("기억 속 지형", "Remembered terrain")
-            ),
+            Some(Cell::Memory {
+                glyph,
+                terrain,
+                furniture,
+                ..
+            }) => {
+                let kind = furniture
+                    .and_then(|f| data.furniture(scene.id(f.id)))
+                    .or_else(|| data.terrain(scene.id((*terrain)?.id)));
+                self.memory_text("  ", *glyph, kind)
+            }
             Some(Cell::Shown {
                 terrain,
                 furniture,

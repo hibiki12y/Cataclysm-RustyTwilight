@@ -194,7 +194,11 @@ mod tests {
             objects,
             dim: false,
         };
-        let hidden = EdgeSquare::Memory { at, glyph: '.' };
+        let hidden = EdgeSquare::Memory {
+            at,
+            glyph: '.',
+            kind: 0,
+        };
         let keys = [
             Key::EdgeSquare(at),
             Key::EdgeMonster(at),

@@ -1,12 +1,27 @@
 //! Keep current observations separate from remembered terrain. In particular,
 //! do not redraw furniture, doors or piles from a tile that is now in darkness.
 
-use crt_core::{Point, World};
+use crt_core::{Definition, Point, World};
 use unicode_width::UnicodeWidthChar;
 
 use super::{View, AMBER, DANGER, DIM, WATER};
 
 impl View {
+    /// What the survivor remembers of a square: its letter, and what stood
+    /// there if that is known.
+    pub(super) fn memory_text(&self, gap: &str, glyph: char, kind: Option<&Definition>) -> String {
+        let label = self.language.text("기억 속 지형", "Remembered terrain");
+        let name = kind.map_or_else(String::new, |def| format!("  {}", self.ground_name(def)));
+        format!("{label}{gap}{glyph}{name}")
+    }
+
+    /// The thing on top of a place in `World::remembered_kinds`.
+    pub(super) fn memory_top<'a>(world: &World<'a>, kind: u16) -> Option<&'a Definition> {
+        let place = usize::from(kind).checked_sub(1)?;
+        let (terrain, furniture) = *world.remembered_kinds().get(place)?;
+        Some(furniture.unwrap_or(terrain))
+    }
+
     pub(super) fn memory_tile(&self, world: &World, pos: Point) -> String {
         let Some(symbol) = world.remembered(pos) else {
             return " ".into();
