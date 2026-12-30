@@ -1484,6 +1484,18 @@ impl View {
             )
         } else if game
             .panel()
+            .is_some_and(|menu| menu.id == crate::view::help::PANEL.id)
+        {
+            if game.panel().is_some_and(|menu| !menu.pages.is_empty()) {
+                tr(" Esc 뒤로", " Esc back")
+            } else {
+                tr(
+                    " ↑↓ a-r/1-5  / 검색  F1 행동  Esc 닫기",
+                    " ↑↓ a-r/1-5  / filter  F1 menu  Esc close",
+                )
+            }
+        } else if game
+            .panel()
             .is_some_and(|menu| menu.id == crate::controls::sleep::PANEL.id)
         {
             tr(
