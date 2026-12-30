@@ -187,7 +187,7 @@ impl World<'_> {
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         if moves && v.is_upper_deck() && self.is_aboard(id) && !self.passenger_only() {
             ensure!(!self.grabbed() || action == Brake, "break the grab first");
-            return self.from_helm(id, None, |next, base| next.act_vehicle(base, action, route));
+            return self.at_helm(id, None, |next, base| next.act_vehicle(base, action, route));
         }
         // The engine, the lock and the motion of an upper deck.
         let mut lead = v

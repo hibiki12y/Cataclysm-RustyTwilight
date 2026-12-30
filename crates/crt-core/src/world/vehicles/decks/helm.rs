@@ -126,7 +126,7 @@ impl World<'_> {
 
     /// Let the driver act on the floor of the wheels, with the record that has
     /// them. `act` can go back upstairs itself, before it lets the clock run.
-    pub(in crate::world::vehicles) fn from_helm<T>(
+    pub(in crate::world::vehicles) fn at_helm<T>(
         &mut self,
         id: u32,
         maps: Option<&MapLibrary>,

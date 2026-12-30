@@ -433,7 +433,7 @@ impl World<'_> {
             ensure!(!self.passenger_only(), "take the wheel first");
             // A square of the floor upstairs means the road below it.
             let here = zone == self.active_zone();
-            return self.from_helm(id, None, |next, base| {
+            return self.at_helm(id, None, |next, base| {
                 if here {
                     next.active_zone().clone_into(&mut zone);
                 }
@@ -655,7 +655,7 @@ impl World<'_> {
     /// Execute one autodrive step toward the active destination inside the
     /// current zone. Returns `Some(reason)` when the run stops.
     pub fn step_autodrive(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
-        self.from_helm(id, None, Self::step_autodrive_at_wheels)
+        self.at_helm(id, None, Self::step_autodrive_at_wheels)
     }
 
     fn step_autodrive_at_wheels(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
@@ -715,7 +715,7 @@ impl World<'_> {
         frontier: &Frontier,
         maps: &MapLibrary,
     ) -> Result<Option<AutodriveStop>> {
-        self.from_helm(id, Some(maps), |next, id| {
+        self.at_helm(id, Some(maps), |next, id| {
             next.step_autodrive_along_roads(id, frontier, maps)
         })
     }
