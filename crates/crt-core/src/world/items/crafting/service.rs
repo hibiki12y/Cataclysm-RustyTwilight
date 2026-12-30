@@ -203,7 +203,7 @@ impl World<'_> {
             );
         }
         let time = self.reading_time(book)?;
-        self.advance_fed_time(time)?;
+        self.restful(|w| w.advance_fed_time(time))?;
         if self.hp == 0 {
             return Ok(());
         }

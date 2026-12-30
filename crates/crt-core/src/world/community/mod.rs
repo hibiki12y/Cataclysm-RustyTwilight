@@ -92,6 +92,7 @@ mod sites;
 mod solar_array;
 mod supply;
 mod survival;
+pub(in crate::world) use survival::healing_rate;
 pub use survival::{Deed, ResidentDeed};
 mod talk;
 pub use talk::dialogue_mission_gaps;

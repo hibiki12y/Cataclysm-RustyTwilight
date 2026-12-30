@@ -1033,7 +1033,7 @@ impl World<'_> {
         } else {
             Until::Done
         };
-        self.advance_interval(moves, until).map(drop)
+        self.restful(|w| w.advance_interval(moves, until)).map(drop)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
@@ -1122,8 +1122,7 @@ impl World<'_> {
             let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
             return moves.min(MOVES_PER_TURN - partial as u32);
         }
-        let needs_regen = self.injuries.as_ref().is_some_and(Injuries::has_effects)
-            || self.mutation_healing() < 0.;
+        let needs_regen = self.injuries.as_ref().is_some_and(Injuries::has_effects) || self.rots();
         if !needs_regen {
             return moves;
         }
@@ -1324,9 +1323,14 @@ impl World<'_> {
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
-        let treat = self.care();
+        let turn = u64::from(MOVES_PER_TURN);
+        let before = (now - u64::from(moves)) / turn;
+        // The bed is asked only when BN's five minutes are over.
+        let regen = |s: u64| (self.effect_epoch() + s) / u64::from(REGEN_INTERVAL);
+        let due = !self.in_wave(gates::SM_NATURAL_HEALING) || regen(before) != regen(now / turn);
+        let treat = self.care(due);
         let epoch_of_care = treat.is_some().then(|| self.effect_epoch());
-        let healing = self.mutation_healing();
+        let healing = treat.map_or_else(|| self.natural_healing(), |t| t.natural);
         let mending = self.mending_rate();
         let resistant = self.disease_progression_enabled() && self.has_mutation("INFRESIST");
         let phase = self.imported_effects.map_or(0, |e| e.phase());
@@ -1336,8 +1340,6 @@ impl World<'_> {
         let Some(injuries) = &mut self.injuries else {
             return;
         };
-        let turn = u64::from(MOVES_PER_TURN);
-        let before = (now - u64::from(moves)) / turn;
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
         // One entry for each second and part, so that a wait records the same

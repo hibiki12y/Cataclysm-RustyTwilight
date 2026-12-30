@@ -926,7 +926,11 @@ impl World<'_> {
                 harm.0 = harm.0.saturating_add(u32::from(self.damage_taken));
                 harm.1 = harm.1.saturating_add(u32::from(self.blocked_damage));
                 let start = self.elapsed_moves;
-                calm = self.advance_guided_activity(step, |_| true)?;
+                calm = if matches!(job.id, "fish" | "wash_self") {
+                    self.restful(|w| w.advance_guided_activity(step, |_| true))?
+                } else {
+                    self.advance_guided_activity(step, |_| true)?
+                };
                 let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
                 report.moves = report.moves.saturating_add(elapsed);
                 // A fall from a mount takes more time than asked, and none of

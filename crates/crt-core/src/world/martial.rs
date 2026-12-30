@@ -189,7 +189,7 @@ impl<'a> World<'a> {
         let start = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
-        self.advance_tending_activity(moves)?;
+        self.restful(|w| w.advance_tending_activity(moves))?;
         let learned = self.hp > 0
             && self.damage_taken == 0
             && self.blocked_damage == 0

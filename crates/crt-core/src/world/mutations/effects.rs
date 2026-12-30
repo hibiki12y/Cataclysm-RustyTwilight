@@ -1,6 +1,9 @@
 //! Derive the effect cache solely from active branches. Saved base abilities
 //! remain available for profile validation and for reversible upgrades.
-use super::{super::gates, Catalog, Mutations, World};
+use super::{
+    super::{community::healing_rate, gates},
+    Catalog, Mutations, World,
+};
 use crate::{MutationModifiers, StatModifier};
 
 impl Mutations {
@@ -88,7 +91,15 @@ impl World<'_> {
         }
         mods
     }
-    pub(in crate::world) fn mutation_healing(&self) -> f32 {
+    /// Natural healing in HP per second. Negative is rot. Older games heal
+    /// only with the progress of mutations, and every sleep is the best one.
+    pub(in crate::world) fn natural_healing(&self) -> f32 {
+        if self.in_wave(gates::SM_NATURAL_HEALING) {
+            let rate = self.map.catalog().healing_rate();
+            let health = self.needs().map_or(0, |n| n.health);
+            let rest = self.rest_quality() as f32;
+            return healing_rate(rate, rest, self.mutation_modifiers(), health);
+        }
         if !self.mutation_progression() {
             return 0.;
         }
@@ -98,5 +109,10 @@ impl World<'_> {
             rate = rate.max(0.) + (1. + e.healing_resting).max(0.) * (1. + n.health as f32 / 200.);
         }
         rate * self.map.catalog().healing_rate() * (1. + e.hp_modifier.clamp(-1., 0.))
+    }
+
+    /// Only a trait makes a body rot, so the bed is not asked for others.
+    pub(in crate::world) fn rots(&self) -> bool {
+        self.mutation_modifiers().healing_awake < 0. && self.natural_healing() < 0.
     }
 }

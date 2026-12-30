@@ -183,6 +183,8 @@ impl Rest {
 pub(crate) struct Live {
     /// An attempt is running now.
     pub(super) trying: bool,
+    /// An activity with BN's `rest_amount` runs now.
+    pub(super) resting: bool,
     /// Elapsed moves at which the sleep timer ends.
     end: u64,
     pain: u16,
@@ -313,7 +315,7 @@ impl World<'_> {
         }
         if self.has_active_suffer()
             || self.effect_refuses("sleep")
-            || self.mutation_healing() < 0.
+            || self.rots()
             || self.native_modifiers().any(|m| m.id != "lack_sleep")
         {
             return true;
