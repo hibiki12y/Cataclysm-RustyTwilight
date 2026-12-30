@@ -354,9 +354,14 @@ fn a_random_first_day_comes_from_the_seed() {
     assert_eq!(day(7), day(7));
 }
 
-/// Monsters keep CRT's own pace without a choice, and follow BN's
-/// next_upgrade_time with one: the multiplier scales the half-life, zero stops
-/// every upgrade, and the limit ends it unless ALWAYS_EVOLVE is on.
+/// What: monsters keep CRT's legacy pace in older waves without explicit choices,
+/// and follow BN's `next_upgrade_time` in new waves (`bn == true`) or when an
+/// option is set.
+/// Why: 0.219.0 and earlier saves rely on the old unscaled loop, while new games
+/// follow BN's default (`MONSTER_UPGRADE_FACTOR = 2.0`, `EVOLVE_MAX_ITERS = 5`,
+/// `ALWAYS_EVOLVE = false`, and season-scaled animal growth).
+/// How: compare rolls for `bn = false` vs `bn = true` across 200 seeds, plus
+/// explicit overrides (`0`, `8`, `ALWAYS_EVOLVE`, `SEASON_LENGTH`, and `50%`).
 #[test]
 fn monsters_change_at_the_chosen_pace() {
     let rule = |half_life| Upgrade {
@@ -365,31 +370,50 @@ fn monsters_change_at_the_chosen_pace() {
         target: "mon".into(),
         group: false,
     };
-    let days = |options: &[(&str, &str)], half_life, animal| {
+    let days = |options: &[(&str, &str)], bn: bool, half_life, animal| {
         let data = bare(options);
         let season = data.beginning(Asked::default()).unwrap().season_days;
-        let pace = Pace::new(data.options(), false, season);
+        let pace = Pace::new(data.options(), bn, season);
         (0..200)
             .map(|seed| pace.days(&rule(half_life), animal, &mut Random(seed)))
             .collect::<Vec<_>>()
     };
     let sum = |rolls: Vec<Option<u64>>| rolls.into_iter().flatten().sum::<u64>();
-    assert_eq!(days(&[], false, true)[0], Some(10));
-    assert!(days(&[], true, false).iter().all(Option::is_some));
+    // Older waves (bn = false) preserve CRT's legacy pace when no option is set.
+    assert_eq!(days(&[], false, false, true)[0], Some(10));
+    assert!(days(&[], false, true, false).iter().all(Option::is_some));
+    // New waves (bn = true) follow BN's defaults: 2.0x half-life, max 5 iters,
+    // no guaranteed upgrade, and animal growth scaled to season_days / 14.
+    let bn_default = days(&[], true, true, false);
+    assert!(bn_default.iter().any(Option::is_none));
+    assert!(sum(bn_default.clone()) > sum(days(&[], false, true, false)));
+    assert_eq!(
+        bn_default,
+        days(&[("MONSTER_UPGRADE_FACTOR", "2.0")], true, true, false)
+    );
+    assert_eq!(days(&[], true, false, true)[0], Some(22)); // ceil(10 * 30 / 14)
+    assert_eq!(days(&[], true, false, false)[0], Some(10));
+
     let slow = [("MONSTER_UPGRADE_FACTOR", "8"), ("EVOLVE_MAX_ITERS", "200")];
-    assert!(sum(days(&slow, true, false)) > 4 * sum(days(&[], true, false)));
+    assert!(sum(days(&slow, false, true, false)) > 4 * sum(days(&[], false, true, false)));
     for kind in [true, false] {
-        let never = days(&[("MONSTER_UPGRADE_FACTOR", "0")], kind, false);
+        let never = days(&[("MONSTER_UPGRADE_FACTOR", "0")], true, kind, false);
         assert!(never.iter().all(Option::is_none));
     }
-    let none = days(&[("EVOLVE_MAX_ITERS", "0")], true, false);
+    let none = days(&[("EVOLVE_MAX_ITERS", "0")], true, true, false);
     assert!(none.iter().all(Option::is_none));
     let always = [("EVOLVE_MAX_ITERS", "0"), ("ALWAYS_EVOLVE", "true")];
-    assert_eq!(days(&always, true, false)[0], Some(1));
-    assert_eq!(days(&[("SEASON_LENGTH", "28")], false, true)[0], Some(20));
-    assert_eq!(days(&[("SEASON_LENGTH", "28")], false, false)[0], Some(10));
+    assert_eq!(days(&always, true, true, false)[0], Some(1));
+    assert_eq!(
+        days(&[("SEASON_LENGTH", "28")], false, false, true)[0],
+        Some(20)
+    );
+    assert_eq!(
+        days(&[("SEASON_LENGTH", "28")], false, false, false)[0],
+        Some(10)
+    );
     let half = [("ANIMAL_LIFE_CYCLE_SCALING", "50")];
-    assert_eq!(days(&half, false, true)[0], Some(5));
+    assert_eq!(days(&half, true, false, true)[0], Some(5));
 }
 
 /// What: MONSTER_RESILIENCE gives every monster its share of health. Why: BN

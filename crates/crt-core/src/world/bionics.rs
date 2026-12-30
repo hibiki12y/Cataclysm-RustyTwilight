@@ -1075,6 +1075,9 @@ impl<'a> World<'a> {
                 saved.support.is_some()
                     && (sign.kind != SignKind::MotionAlarm
                         || initial.module_rules().scenario_start)
+                    && (!matches!(sign.kind, SignKind::Breathless | SignKind::Crushed)
+                        || (self.in_wave(gates::UI_WORLD_SETUP)
+                            && self.asked_bool("CROWD_CRUSH") == Some(true)))
                     && sign.second > 0
                     && sign.second <= self.elapsed_moves / u64::from(MOVES_PER_TURN),
                 "invalid implant sign"

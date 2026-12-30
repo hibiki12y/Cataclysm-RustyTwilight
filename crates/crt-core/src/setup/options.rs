@@ -140,8 +140,10 @@ const SECTIONS: &[&[Row]] = &[
         whole("EVOLVE_MAX_ITERS", 0, 200),
         switch("ALWAYS_EVOLVE"),
         whole("REVIVIFICATION_FREQUENCY", 1, 1000),
+        switch("CROWD_CRUSH"),
     ],
     &[number("RESTOCK_DELAY_MULT", 0.01, 10.0, 0.01)],
+    &[switch("canmutprofmut")],
     &[
         number("ITEM_SPAWNRATE", 0.01, 10.0, 0.01),
         category("SPAWN_RATE_ammo"),

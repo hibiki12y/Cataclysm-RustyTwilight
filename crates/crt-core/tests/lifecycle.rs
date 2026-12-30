@@ -511,3 +511,69 @@ fn a_parked_skeleton_leaves_the_same_bones_as_an_active_one() {
     assert_eq!(next.corpses().count(), 0);
     resume_decay(&next, "deer");
 }
+
+/// What: new worlds (0.220.0 / `Wave::CURRENT`) evolve half-life monsters at BN's
+/// default pace (`2.0x` half-life, 5 max iterations), whereas 0.219.0 worlds keep
+/// the legacy CRT pace so existing saves replay identically.
+/// Why: `gates::UI_WORLD_SETUP` (= OPEN, wave 13) switches default monster
+/// evolution to BN without breaking 0.219.0 and earlier checkpoints.
+/// How: advance 40 half-life monsters across 30 days on `Wave::CURRENT` vs
+/// `Wave::of_release("0.219.0")`, verify more evolve on 0.219.0 (1.0x) than on
+/// 0.220.0 (2.0x), and confirm snapshot save/restore round-trips on both waves.
+#[test]
+fn default_monster_evolution_follows_bn_only_from_wave_13() {
+    let catalog = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+            {"type":"MONSTER","id":"evolved","hp":20,"speed":0,"flags":["IMMOBILE"]},
+            {"type":"MONSTER","id":"base","hp":10,"speed":0,"flags":["IMMOBILE"],
+             "upgrades":{"half_life":10,"into":"evolved"}}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let run = |wave: crt_core::Wave| {
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":["............................................"],"fill_ter":"t_dirt"}),
+        )
+        .unwrap();
+        let make = || {
+            let mut w = World::new(spec.build(&catalog).unwrap(), p(0)).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_lifecycle(77).unwrap();
+            for x in 1..=40_u16 {
+                w.spawn_monster(p(x), "base").unwrap();
+            }
+            w
+        };
+        let mut w = make();
+        w.enter_zone("far", Some(empty(&catalog))).unwrap();
+        // 15 days: under legacy 1.0x half_life=10 most evolve; under BN 2.0x (20d) fewer do.
+        for _ in 0..15 {
+            w.advance_time(24 * HOUR).unwrap();
+        }
+        w.enter_zone("valley", None).unwrap();
+        let evolved = w
+            .monsters()
+            .iter()
+            .filter(|m| m.kind.id() == "evolved")
+            .count();
+        let snap = w.snapshot().unwrap();
+        let bytes = serde_json::to_vec(&snap).unwrap();
+        let mut restored = make();
+        restored
+            .restore_snapshot(&snap, |_| Ok(empty(&catalog)))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
+            bytes
+        );
+        evolved
+    };
+    let legacy = run(crt_core::Wave::of_release("0.219.0").unwrap());
+    let bn = run(crt_core::Wave::CURRENT);
+    assert!(
+        legacy > bn && bn > 0,
+        "expected legacy 1.0x ({legacy}) > BN 2.0x ({bn}) > 0"
+    );
+}

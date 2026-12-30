@@ -202,7 +202,7 @@ enum Origin {
 }
 
 impl GameOption {
-    fn from_data(&self) -> bool {
+    fn is_from_data(&self) -> bool {
         self.origin == Origin::Data
     }
 
@@ -212,22 +212,24 @@ impl GameOption {
         // Scenario geography reads these data overrides. They cannot
         // rearrange an imported world's already generated terrain.
         match name {
-            "CITY_SIZE" if self.from_data() => {
+            "CITY_SIZE" if self.is_from_data() => {
                 return matches!(self.value, OptionValue::Int(0..=16))
             }
-            "CITY_SPACING" if self.from_data() => {
+            "CITY_SPACING" if self.is_from_data() => {
                 return matches!(self.value, OptionValue::Int(0..=8))
             }
-            "SPECIALS_SPACING" if self.from_data() => {
+            "SPECIALS_SPACING" if self.is_from_data() => {
                 return matches!(self.value, OptionValue::Int(-1..=72))
             }
-            "SPECIALS_DENSITY" if self.from_data() => {
+            "SPECIALS_DENSITY" if self.is_from_data() => {
                 return matches!(self.value, OptionValue::Float(n) if (0.01..=10.0).contains(&n));
             }
-            "DISTANCE_INITIAL_VISIBILITY" if self.from_data() => {
+            "DISTANCE_INITIAL_VISIBILITY" if self.is_from_data() => {
                 return matches!(self.value, OptionValue::Int(3..=20));
             }
-            "CIRCLEDIST" if self.from_data() => return matches!(self.value, OptionValue::Bool(_)),
+            "CIRCLEDIST" if self.is_from_data() => {
+                return matches!(self.value, OptionValue::Bool(_))
+            }
             "BLACK_ROAD" | "STATIC_NPC" | "ENFORCE_PROFESSION_AGE_RANGE" => {
                 return matches!(self.value, OptionValue::Bool(_));
             }
@@ -254,7 +256,7 @@ impl GameOption {
         }
         APPLIED.contains(&name)
             || crate::mapgen::spawn_rates::reads(name)
-            || self.from_data() && crate::setup::fits(name, &self.value)
+            || self.is_from_data() && crate::setup::fits(name, &self.value)
     }
 }
 
@@ -367,7 +369,7 @@ impl GameOptions {
 
     /// The mod or the core data that fixes this option.
     pub(crate) fn fixed(&self, name: &str) -> Option<&GameOption> {
-        self.get(name).filter(|option| option.from_data())
+        self.get(name).filter(|option| option.is_from_data())
     }
 
     fn set(
@@ -377,7 +379,7 @@ impl GameOptions {
         default: OptionValue,
         origin: Origin,
     ) -> bool {
-        if self.get(name).is_some_and(|option| option.from_data()) {
+        if self.get(name).is_some_and(|option| option.is_from_data()) {
             return false;
         }
         self.entries.insert(
@@ -416,7 +418,7 @@ impl GameOptions {
         self.entries
             .iter()
             .filter(|(name, option)| {
-                !option.from_data()
+                !option.is_from_data()
                     && option.default.as_ref() != Some(&option.value)
                     && !option.applied(name, &[])
                     && !UNUSED.contains(&name.as_str())
