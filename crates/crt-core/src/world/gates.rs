@@ -358,6 +358,7 @@ pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
+pub const W_CLEAR_STAIRS: u16 = OPEN; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
 pub const W_CONSOLE_CORE_HACKING: u16 = 3; // W13
