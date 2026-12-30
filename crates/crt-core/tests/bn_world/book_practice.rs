@@ -229,3 +229,65 @@ fn book_practice_replays_the_journal_before_accepting_a_save() {
     }
     assert_eq!(bytes(&reload(&initial, &played)), bytes(&played));
 }
+
+/// What: reading beside an enemy that never moves gives the same journal, the
+/// same experience and the same clock as reading in peace.
+/// Why: BN asks at each disturbance, and `No` must not lose or add anything.
+/// How: learn the spell and practise it for half an hour, answer `No` at each
+/// stop and save on the way. The dice are those of one session.
+#[test]
+fn disturbed_reading_and_practice_equal_those_in_peace() {
+    let run = |watched: bool| {
+        let (mut start, manual) = student(None, 137);
+        start.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        if watched {
+            let here = start.player();
+            let beside = |d| here.neighbor(d);
+            let free = crt_core::Direction::ALL.into_iter().filter_map(beside);
+            let mut free = free.filter(|&p| start.map().standing_cost(p).is_some());
+            let at = free.next().unwrap();
+            start.spawn_monster(at, "debug_mon").unwrap();
+        }
+        let mut w = start.clone();
+        let mut stops = 0;
+        let mut finish = |w: &mut World<'static>, mut done: bool| {
+            let mut last = None;
+            while !done {
+                let rest = w.take_disturbed().expect("a rest of the book");
+                stops += 1;
+                if stops % 500 == 1 {
+                    *w = reload(&start, w);
+                    assert!(w.can_go_on(&rest));
+                }
+                let report = w.read_on(&rest).unwrap();
+                done = report.complete;
+                last = Some(report);
+            }
+            last
+        };
+        let done = w.study_spell(manual, SUBJECT).unwrap();
+        let read = finish(&mut w, done);
+        assert!(read.map_or(true, |r| r.experience.is_none()));
+        let learned = w.elapsed_moves();
+        let done = w.practice_from_book(manual, SUBJECT, Duration::HalfHour);
+        let practised = finish(&mut w, done.unwrap());
+        let progress = w.spell_progress(SUBJECT).unwrap();
+        if let Some(report) = practised {
+            assert_eq!(report.moves, w.elapsed_moves() - learned);
+            assert_eq!(report.experience, Some(progress.xp));
+        }
+        let w = reload(&start, &w);
+        let state: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+        let journal = state["community"]["events"]["spell_training"].clone();
+        assert!(!journal.is_null(), "a journal");
+        let skill = w.training().unwrap().experience;
+        (stops > 0, w.elapsed_moves(), progress.xp, skill, journal)
+    };
+    let calm = run(false);
+    let watched = run(true);
+    assert!(!calm.0 && watched.0);
+    assert_eq!(watched.1, calm.1);
+    assert_eq!(watched.2, calm.2);
+    assert_eq!(watched.3, calm.3);
+    assert_eq!(watched.4, calm.4);
+}

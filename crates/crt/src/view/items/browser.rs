@@ -116,6 +116,9 @@ struct PickupSelection {
     hotkey: String,
     marked: u32,
     units: u32,
+    /// How much of its group is marked, for a thing that lies with a bag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tie: Option<crate::controls::Tie>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -194,6 +197,7 @@ impl View {
                     } else {
                         line.count()
                     },
+                    tie: None,
                 }),
             pick: session.item_action().map(|action| Command::Action {
                 id: format!(
@@ -592,6 +596,7 @@ impl View {
                         hotkey: stack.hotkey(i),
                         marked: stack.marked,
                         units: stack.units,
+                        tie: stack.tie,
                     }),
                     pick: Some(Command::Action {
                         id: format!("pickup/toggle/{}", item.id),

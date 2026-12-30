@@ -809,6 +809,35 @@ fn an_earlier_campaign_holds_no_goods_for_tuition() {
         .is_err());
 }
 
+/// What: the thing in the hands is sold out of them, at the price that it has in the
+/// bag, and its weight leaves the survivor. Why: BN `npc_trading` lists
+/// `primary_weapon` with the goods, and running totals must follow. How: sell a
+/// held hammer with an equal one in the bag beside it, then save and load.
+#[test]
+fn the_held_thing_is_sold_out_of_the_hands() {
+    let (setup, mut w) = lender(0);
+    let hammers = carry(&mut w, "hammer", 2);
+    let price = w.npc_sell_price(ID, hammers[0]).unwrap();
+    assert!(matches!(
+        w.apply(Action::Wield(hammers[0])),
+        Outcome::Wielded(_)
+    ));
+    let weight = w.load().weight_mg;
+    assert_eq!(w.npc_sell_price(ID, hammers[0]), Some(price));
+    let quote = w.trade_quote(ID, &deal(&hammers[..1], &[]), 0).unwrap();
+    assert_eq!(quote.given, i64::from(price));
+    let mut offer = deal(&hammers[..1], &[]);
+    offer.forgive = true;
+    barter(&mut w, offer).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    assert!(w.instance(hammers[0]).is_none());
+    assert!(w.instance(hammers[1]).is_some());
+    assert_eq!(w.npc(ID).unwrap().stock["hammer"], 1);
+    let gone = data().item_definition("hammer").unwrap().weight_for(1);
+    assert_eq!(w.load().weight_mg, weight - gone);
+    setup.resume(&w);
+}
+
 /// What: the barkeeper of the Tacoma ranch sells drinks in full containers.
 /// Why: all goods of this shop are liquids, and without containers it had
 /// only money. How: pay for one of each drink with knives, look into what
