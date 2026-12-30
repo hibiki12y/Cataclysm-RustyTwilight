@@ -364,22 +364,12 @@ fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
 fn held_furniture_cannot_block_a_gate_of_the_valley() {
     use crt_core::Direction::{East, North, West};
     let mut game = campaign(None);
-<<<<<<< ours
-=======
     // A zombie on the way could hold the survivor, by the rolls of the day.
     let world = &mut game.mission.world;
     let foes: Vec<_> = world.monsters().iter().map(|m| m.position).collect();
     assert!(foes.into_iter().all(|at| world.kill_test_monster(at)));
     game.replay("aeddvag>>>>>>>>").unwrap();
->>>>>>> theirs
     let gate = game.mission.region_exit(East).unwrap();
-    game.replay("aeddvag").unwrap();
-    // Monsters stop the walk, and how often depends on the newest combat rules.
-    for _ in 0..30 {
-        if game.mission.world.player() != gate {
-            game.key('>').unwrap();
-        }
-    }
     assert_eq!(game.mission.world.player(), gate);
     let [north, west] = [North, West].map(|dir| gate.neighbor(dir).unwrap());
     for at in [north, west] {
