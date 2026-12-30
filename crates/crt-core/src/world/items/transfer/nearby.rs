@@ -59,7 +59,7 @@ impl Site {
     /// The view is centered on the far square, so its other eight squares
     /// must never count as reachable from here.
     fn reachable(&self, view: &World<'_>) -> bool {
-        if !view.transfer_places().contains(&self.end.place) {
+        if !view.place_in_reach(self.end.place) {
             return false;
         }
         let Some((_, at)) = &self.floor else {
@@ -276,8 +276,7 @@ impl World<'_> {
                 })?;
                 self.at_site(&source, |w| {
                     let Some(space) = space.filter(|_| {
-                        (from.edge.is_none() || source.reachable(w))
-                            && w.place_items(from.place).contains(&id)
+                        (from.edge.is_none() || source.reachable(w)) && w.lies_at(id, from.place)
                     }) else {
                         return Ok((0, Some(TransferStays::NoRoom)));
                     };

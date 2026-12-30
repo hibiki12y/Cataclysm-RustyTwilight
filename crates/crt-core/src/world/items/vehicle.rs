@@ -85,8 +85,10 @@ impl World<'_> {
     }
     /// [`Self::shelve`] into the hands of a resident, which spill nothing.
     pub(in crate::world) fn shelve_upright(&mut self, id: u64) {
+        let went = self.leaving(id);
         self.items.isolate(id);
         let mut batch = self.items.remove_batch(id).expect("isolated batch");
+        self.arrived(&went, None);
         if batch.position.take().is_none() {
             self.items
                 .quantities

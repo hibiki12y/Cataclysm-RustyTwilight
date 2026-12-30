@@ -1059,6 +1059,23 @@ pub(crate) fn ups_toggled(world: &World, item: Item, on: bool) -> Message {
     }
 }
 
+pub(crate) fn heating_toggled(world: &World, item: Item, on: bool) -> Message {
+    let ko = name(Language::Ko, world, item);
+    let en = name(Language::En, world, item);
+    let [ko, en] = if on {
+        [
+            format!("이제 따뜻하게 먹으면 더 맛있는 음식을 먹을 때 {ko}(을)를 사용해 데웁니다."),
+            format!("You will try to use {en} to heat food next time you eat something that should be eaten hot."),
+        ]
+    } else {
+        [
+            format!("이제 {ko}(을)를 음식을 데우는데 쓰지 않습니다."),
+            format!("You will no longer use {en} to heat food."),
+        ]
+    };
+    Message::new(Tone::Good, &ko, &en)
+}
+
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);

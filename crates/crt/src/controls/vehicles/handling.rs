@@ -134,7 +134,8 @@ fn choose(session: &mut Session, id: u64, deed: &Deed) -> Result<Step> {
         };
         session.tell(Message::new(Tone::Good, &ko, &en));
     }
-    Ok(Step::Changed)
+    // As in BN, the next key already walks with it.
+    Ok(Step::Then(After::Map))
 }
 
 impl Session<'_> {

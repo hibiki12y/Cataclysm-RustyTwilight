@@ -3,7 +3,7 @@
 //! existing controls still record each actual change in the replay history.
 pub(super) mod ammo;
 mod attack;
-mod chat;
+pub(super) mod chat;
 mod doors;
 mod fire;
 mod lore;

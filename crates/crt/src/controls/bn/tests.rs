@@ -523,3 +523,39 @@ fn scenario_character_skill_toggle_survives_save_and_replay() {
         .toggle_skill_training("unknown-skill")
         .is_err());
 }
+
+/// What: the keys that the warning of the safe mode names do what it says.
+/// Why: they toggled running and opened the nearby work (#153). How: put a
+/// zombie in sight, try a step, and press each key. Without a warning both
+/// keep their old meaning.
+#[test]
+fn the_keys_of_the_safe_mode_warning_work() {
+    let mut start = shelter();
+    let world = &mut start.mission.world;
+    let here = world.player();
+    let free = Direction::ALL.into_iter().find(|&dir| {
+        let at = here.neighbor(dir).unwrap();
+        world.can_see(at) && world.spawn_monster(at, "mon_zombie").is_ok()
+    });
+    let step = step_key(free.unwrap());
+    let hint = |game: &Session, key| {
+        let choices = Language::En.choices(game);
+        choices.into_iter().any(|item| item.key == Some(key))
+    };
+    for key in ['!', '\''] {
+        let mut game = Session::new(start.mission.clone());
+        let mut table = Table::new(&game);
+        table.press(Input::Char(step), &mut game);
+        assert!(game.safe_mode_warns());
+        assert!(!hint(&game, key), "F1 must not name it for something else");
+        let pace = movement_row(&game.mission.world);
+        table.press(Input::Char(key), &mut game);
+        assert!(!game.safe_mode_warns());
+        assert_eq!(game.safe_mode.enabled, key != '!');
+        assert_eq!(movement_row(&game.mission.world), pace);
+        assert_eq!(game.mode, Mode::Move);
+        assert!(hint(&game, '!'));
+        table.press(Input::Char('!'), &mut game);
+        assert_ne!(movement_row(&game.mission.world), pace);
+    }
+}

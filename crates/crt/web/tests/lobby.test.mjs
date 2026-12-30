@@ -23,6 +23,7 @@ import {
   parseLobbyMessage,
   pickTipOfTheDay,
   resolveLobbyKeyAction,
+  serverError,
   sortRooms,
   validateUsernameClient,
 } from '../lobby-protocol.js';
@@ -185,6 +186,24 @@ test('validateUsernameClient blocks path traversal and malformed usernames', () 
   for (const bad of ['', 'a', '../etc', 'alice/bob', 'bob space', '-start', 'a'.repeat(25), null]) {
     assert.equal(validateUsernameClient(bad).ok, false, String(bad));
   }
+});
+
+// What: a Korean page has Korean words for what the lobby server refuses.
+// Why: the server answers in English, and a changed sentence there would show
+// up untranslated. How: read each refusal from the source of the server.
+test('the refusals of the lobby server have Korean words', () => {
+  const source = ['auth.rs', 'state.rs', 'mod.rs']
+    .map(name => fs.readFileSync(path.join(WEB_DIR, '../src/web/lobby', name), 'utf8')).join('');
+  for (const text of ['Invalid username or password.', 'Too many failed login attempts. Please wait a moment.',
+    'That username is already registered.', 'Password must be between 4 and 128 characters.', 'Account limit reached.',
+    'Too many active sessions.', 'Sign in to chat in the lobby.', 'Message cannot be empty.',
+    'Message is too long (max 300 characters).', 'Please wait before sending another message.']) {
+    assert(source.includes('"' + text + '"'), 'the server no longer says: ' + text);
+    assert.match(serverError(text, 'ko'), /[가-힣]/);
+    assert.equal(serverError(text, 'en'), text);
+  }
+  assert.equal(serverError('Something new.', 'ko'), 'Something new.');
+  assert.equal(serverError(undefined, 'ko'), undefined);
 });
 
 test('sortRooms, filterRooms, and parseLobbyMessage handle live room feeds cleanly', () => {

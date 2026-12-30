@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg10';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg10';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg11';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg11';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg10';
+} from './panels.js?v=cg11';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -97,9 +97,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg10';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg10';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg10';
+} from './protocol.js?v=cg11';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg11';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg11';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -2600,6 +2600,12 @@ window.addEventListener('keydown', (ev) => {
 
   if (player && helpOpen && helpKeybindings && captureBindingKey(els.helpModal, ev)) {
     ev.preventDefault();
+    return;
+  }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
     return;
   }
   const target = ev.target;
