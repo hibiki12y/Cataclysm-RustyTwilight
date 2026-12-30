@@ -234,6 +234,8 @@ mod tests {
             let name = source["name"].as_str().unwrap();
             assert!(name.starts_with(&format!("<{}", topic.key)), "{name}");
             assert!(name.ends_with(&format!(">: {}", topic.en)), "{name}");
+            // The menu writes the key itself.
+            assert!(!topic.ko.contains(['<', '>']), "{}", topic.ko);
             let texts: Vec<_> = topic.text.iter().map(|[en, _]| en.as_str()).collect();
             let messages = source["messages"].as_array().unwrap();
             assert_eq!(
