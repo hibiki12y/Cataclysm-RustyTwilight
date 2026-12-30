@@ -113,3 +113,19 @@ fn a_drink_in_the_hands_gets_its_place_before_a_pickup() {
         replays(&game, start());
     }
 }
+
+/// What: a survivor of BN who holds a jacket, a sandwich or a book still
+/// holds it after the import and after a save.
+/// Why: the import put on the jacket or left the others in the bag, since
+/// none of them is a weapon.
+/// How: import a survivor with each thing in the hands.
+#[test]
+fn an_imported_survivor_keeps_what_the_hands_hold() {
+    for name in ["jacket_leather", "sandwich_t", "textbook_business"] {
+        let gear = json!({"weapon":{"typeid":name},"worn":[{"typeid":"backpack"}]});
+        let game = survivor(gear, json!([]));
+        let id = one(&game, name);
+        assert_eq!(held(&game), Some(id), "{name}");
+        assert_eq!(held(&reloaded(&game)), Some(id), "{name}");
+    }
+}

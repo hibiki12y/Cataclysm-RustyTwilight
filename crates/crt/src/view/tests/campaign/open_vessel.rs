@@ -308,7 +308,8 @@ fn the_wine_goes_into_the_chosen_tank_of_a_vehicle() {
         let want: &[u32] = if tanks == 2 { &[0, 0, 0, 10] } else { &[0, 10] };
         assert_eq!(filled, want);
         assert_eq!((charges(&game, glass), w.weapon_instance()), (0, None));
-        assert_eq!(w.elapsed_moves() - before, 1100);
+        // One second to pour, 1,000 moves for the wine and 112 for the glass.
+        assert_eq!(w.elapsed_moves() - before, 1112);
         replays(&game, start());
     }
 }

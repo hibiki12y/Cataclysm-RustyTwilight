@@ -146,8 +146,7 @@ impl World<'_> {
 
     fn animal_supply(&self, suitable: impl Fn(&ItemDefinition) -> bool) -> Option<ItemInstance> {
         self.instances().find(|item| {
-            item.position.is_none()
-                && !item.equipped
+            self.in_bag_or_hand(item)
                 && item.count == 1
                 && self.conjured_seconds(item.id).is_none()
                 && self.item_definition(item.kind).is_some_and(&suitable)

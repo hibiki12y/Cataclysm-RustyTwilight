@@ -162,7 +162,7 @@ impl World<'_> {
             .filter(|it| it.position.is_none() && !it.equipped)
             .ok_or_else(|| anyhow::anyhow!("starting weapon must be carried"))?;
         ensure!(
-            self.weapon_stats(it.kind).is_some() && !self.incompatible_gear(it),
+            self.grip_stats(it.kind).is_some() && !self.incompatible_gear(it),
             "cannot wield starting item {}",
             self.item_id(it.kind)
         );

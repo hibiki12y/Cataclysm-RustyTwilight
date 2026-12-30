@@ -197,6 +197,10 @@ pub enum Action {
     Shout,
     ToggleGear(Item),
     ToggleInstance(u64),
+    /// Take this into the hands even if it is a garment, or put it away.
+    Wield(u64),
+    /// Put on the garment that the hands hold.
+    Wear(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
     EquipPickup(u64, PickupGear),
@@ -1302,7 +1306,17 @@ impl<'a> World<'a> {
                 Err(reason) => return reason,
             },
             Action::ToggleRun => return self.toggle_run(),
-            Action::ToggleGear(item) => self.toggle_gear(item),
+            Action::ToggleGear(item) => {
+                let moves = self.shortcut_id(item).ok();
+                let moves = moves.and_then(|id| self.hand_moves(id, self.gear_change(id)));
+                cost = moves.unwrap_or(cost);
+                self.toggle_gear(item)
+            }
+            Action::Wield(id) => {
+                cost = self.hand_moves(id, self.wield_change(id)).unwrap_or(cost);
+                self.wield_any(id)
+            }
+            Action::Wear(id) => self.wear_from_hand(id, &mut cost),
             Action::ToggleInstance(id) => {
                 if let Some(moves) = self.splint_moves(id) {
                     cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
@@ -1312,6 +1326,7 @@ impl<'a> World<'a> {
                     };
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                cost = self.hand_moves(id, self.gear_change(id)).unwrap_or(cost);
                 self.toggle_instance(id)
             }
             Action::SetShieldSide(id, side) => {

@@ -764,7 +764,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn incompatible_gear(&self, it: ItemInstance) -> bool {
-        if self.weapon_stats(it.kind).is_some() {
+        if self.weapon_stats(it.kind).is_some()
+            || self.armor_stats(it.kind).is_none() && self.any_grip(it.kind).is_some()
+        {
             self.hands_restricted() && self.is_two_handed(it.id)
         } else {
             self.armor_stats(it.kind)
@@ -779,6 +781,12 @@ impl World<'_> {
     /// own removal costs. Apply the survivor's speed only to elapsed time.
     pub fn handling_cost(&self, id: u64) -> Option<u32> {
         Some(self.handling_moves(self.instance(id)?))
+    }
+
+    /// BN `avatar::wield`: what is worn is nearer than the bag.
+    pub(in crate::world) fn wield_moves(&self, it: ItemInstance) -> u32 {
+        let base = if it.equipped { 50 } else { 100 };
+        self.gear_handling(it, base, true)
     }
 
     pub(in crate::world) fn handling_moves(&self, it: ItemInstance) -> u32 {
