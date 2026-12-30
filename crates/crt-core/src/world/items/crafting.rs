@@ -531,6 +531,60 @@ impl World<'_> {
         }
     }
 
+    /// BN `npc_trading::transfer_items` hands goods over with `i_add`, whatever
+    /// they weigh.
+    pub(in crate::world) fn receive_goods(&mut self, ids: &[u64]) {
+        for &id in ids {
+            let on_floor = self.instance(id).filter(|it| it.position.is_some());
+            if let Some(item) = on_floor.filter(|it| !self.needs_container(it.kind)) {
+                self.collect(item);
+            }
+        }
+        self.let_tumble();
+    }
+
+    /// BN `drop_invalid_inventory`: while the pack is too full, random loose
+    /// things fall, the large ones more often.
+    fn let_tumble(&mut self) {
+        if !self.limited_inventory() || !self.can_drop_at(self.player) {
+            return;
+        }
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let mut rolls = crate::world::suffer::stream(seed, "tumble", self.elapsed_moves);
+        let mut fell = false;
+        loop {
+            let load = self.load();
+            if load.volume_ml <= load.storage_ml {
+                break;
+            }
+            let loose: Vec<_> = self
+                .instances()
+                .filter(|it| !it.equipped && self.drop_cost(it.id, it.count).is_ok())
+                .map(|it| (it.id, self.dimensions(it).1))
+                .collect();
+            let total: u64 = loose.iter().map(|&(_, ml)| ml).sum();
+            if total == 0 {
+                break;
+            }
+            let mut left = rolls.below(total);
+            let next = loose.into_iter().find(|&(_, ml)| {
+                let here = left < ml;
+                left = left.saturating_sub(ml);
+                here
+            });
+            let (id, _) = next.expect("a roll below the total");
+            let item = self.instance(id).expect("loose item");
+            self.items.isolate(id);
+            self.items.move_batch_to(id, Some(self.player));
+            let quantities = self.items.quantities.get_mut(&item.kind);
+            quantities.expect("loose item").carried -= u32::from(item.count);
+            fell = true;
+        }
+        if fell {
+            self.tell_news(crate::WorldNews::Tumbled);
+        }
+    }
+
     pub(in crate::world) fn make_product(
         &mut self,
         name: &str,

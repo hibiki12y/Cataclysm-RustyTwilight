@@ -41,6 +41,8 @@ pub enum WorldNews {
     PutAway { who: String, item: Item },
     /// More than the survivor can carry well, since this pickup.
     Overburdened,
+    /// BN `drop_invalid_inventory`: the pack did not close over new goods.
+    Tumbled,
     /// A step with too much weight, without breath or with a bad back.
     Strained,
     /// The survivor was knocked to the floor.
