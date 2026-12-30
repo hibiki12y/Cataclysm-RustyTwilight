@@ -486,13 +486,15 @@ fn the_old_square_is_forgotten() {
 /// do not mention it. A forged grip on a bed or a missing floor is refused.
 #[test]
 fn older_games_and_forged_saves_have_no_grip() {
-    let old = Room {
-        wave: Wave::of_release("0.210.0").unwrap(),
-        ..Room::default()
-    };
-    let mut w = build(&old);
-    assert!(w.furniture_handles().is_empty());
-    assert!(w.grab_furniture(PIECE).is_err());
+    for release in ["0.210.0", "0.211.0"] {
+        let mut w = build(&Room {
+            wave: Wave::of_release(release).unwrap(),
+            ..Room::default()
+        });
+        assert!(w.furniture_handles().is_empty());
+        assert!(w.grab_furniture(PIECE).is_err());
+        assert!(!saved(&w).to_string().contains("\"grip\""));
+    }
     let room = Room::default();
     let w = holding(&room);
     let save = saved(&w);
