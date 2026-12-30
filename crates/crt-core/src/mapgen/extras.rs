@@ -19,7 +19,7 @@ use super::weights::Weighted;
 use super::GeneratedMap;
 use crate::annotations::Snippets;
 use crate::catalog::optional::Row;
-use crate::{random::Random, world::gates, Catalog, Point, Wave};
+use crate::{random::Random, vehicles::VehicleCatalog, world::gates, Catalog, Point, Wave};
 
 const CHOICE_STREAM: u64 = 0x6d61_7065_7874_7261;
 
@@ -49,6 +49,14 @@ pub(in crate::mapgen) struct Site<'m, 'a> {
     pub generated: &'m mut GeneratedMap<'a>,
     pub rng: Random,
     pub around: Surroundings,
+    pub wave: Wave,
+}
+
+impl<'a> Site<'_, 'a> {
+    /// The vehicles that this game knows.
+    fn vehicles(&self) -> Result<&'a VehicleCatalog> {
+        Ok(self.catalog.vehicle_catalog()?.of_wave(Some(self.wave)))
+    }
 }
 
 type Builder = for<'m, 'a> fn(&mut Site<'m, 'a>) -> Result<bool>;
@@ -120,6 +128,7 @@ fn run_function<'a>(
     base: &GeneratedMap<'a>,
     seed: u64,
     around: Surroundings,
+    wave: Wave,
 ) -> Result<Option<GeneratedMap<'a>>> {
     let mut generated = GeneratedMap {
         map: base.map.clone(),
@@ -130,6 +139,7 @@ fn run_function<'a>(
         generated: &mut generated,
         rng: Random(seed),
         around,
+        wave,
     };
     Ok(build(&mut site)?.then_some(generated))
 }
@@ -399,7 +409,7 @@ impl MapLibrary {
             Some(Kind::Update(id)) => self.extras.update(library, catalog, base, id, extra.seed),
             Some(Kind::Function(name)) => match builder(FUNCTIONS, name, wave) {
                 Some(build) => {
-                    let mut made = run_function(build, catalog, base, extra.seed, around)?;
+                    let mut made = run_function(build, catalog, base, extra.seed, around, wave)?;
                     if let Some(made) = &mut made {
                         nature::label_graves(
                             made,
@@ -518,7 +528,7 @@ mod tests {
         let spec: crate::MapSpec = serde_json::from_value(rows).unwrap();
         let base = spec.build_populated(&data, 1).unwrap();
         let build = builder(&table, "mx_a", Wave::CURRENT).unwrap();
-        let ran = |around| run_function(build, &data, &base, 1, around).unwrap();
+        let ran = |around| run_function(build, &data, &base, 1, around, Wave::CURRENT).unwrap();
         assert!(ran(Surroundings::default()).is_none());
         let around = Surroundings {
             roads: [true; 4],

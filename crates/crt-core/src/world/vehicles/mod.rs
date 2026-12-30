@@ -456,6 +456,7 @@ impl World<'_> {
             self.fleet.is_none() && self.elapsed_moves == 0 && self.hp > 0,
             "vehicles need a live new world"
         );
+        let data = data.of_wave(self.wave);
         let mut hash = crate::fingerprint::Fingerprint::new();
         hash.record(&(data.0.hash, calendar))?;
         let items = self.map.catalog();

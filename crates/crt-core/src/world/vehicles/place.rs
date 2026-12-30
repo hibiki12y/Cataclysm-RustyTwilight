@@ -16,15 +16,30 @@ use anyhow::{ensure, Context, Result};
 pub(in crate::world) use condition::{Condition, Draft};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(super) struct Variant {
     origin: [u16; 2],
     weight: u32,
     /// All sections of one map share this list.
     #[serde(serialize_with = "serialize_entries")]
     entries: Arc<[Placement]>,
+}
+
+impl Variant {
+    /// Put other names in the place of the given ones.
+    pub fn rename(&mut self, names: &BTreeMap<String, String>) {
+        if self.entries.iter().any(|e| names.contains_key(&e.id)) {
+            let mut entries = self.entries.to_vec();
+            for entry in &mut entries {
+                if let Some(name) = names.get(&entry.id) {
+                    entry.id.clone_from(name);
+                }
+            }
+            self.entries = entries.into();
+        }
+    }
 }
 
 fn serialize_entries<S: Serializer>(
@@ -306,15 +321,7 @@ impl World<'_> {
                         let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
                         let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
                         let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
-                        let model = if let Some(group) = data.groups().get(&entry.id) {
-                            let choices = Weighted::from_counts(
-                                group.iter().map(|(name, n)| (name.as_str(), *n)),
-                            )
-                            .expect("validated group");
-                            *choices.pick(&mut rng)
-                        } else {
-                            &entry.id
-                        };
+                        let model = data.choose(&entry.id, &mut rng).expect("validated group");
                         let wear = match entry.status {
                             0 => 100,
                             1 => 20,

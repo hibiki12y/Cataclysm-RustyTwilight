@@ -204,7 +204,7 @@ impl World<'_> {
                 continue;
             }
             let cargo = v.parts.iter().enumerate().find(|(_, p)| {
-                entry.z == 0
+                entry.z == i16::from(prototype.lowest)
                     && p.offset == entry.offset
                     && data.parts()[&p.part].flags.contains("CARGO")
             });

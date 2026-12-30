@@ -283,6 +283,7 @@ pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
+pub const VEH_DECKS: u16 = OPEN; // B09, vehicles of several decks (BN 10803)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FUEL_LEAK: u16 = 3; // V17

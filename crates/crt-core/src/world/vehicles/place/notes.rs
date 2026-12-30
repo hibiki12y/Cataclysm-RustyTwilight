@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     annotations::{Note, VehicleNote, VehicleSource},
-    mapgen::{spawn_rates::vehicle_chance, weights::Weighted},
+    mapgen::spawn_rates::vehicle_chance,
     overmap::SiteSection,
     random::Random,
     world::World,
@@ -16,7 +16,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
@@ -259,15 +259,9 @@ impl World<'_> {
             return Ok(());
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        let model = match data.groups().get(&note.vehicle) {
-            Some(group) => {
-                let choices =
-                    Weighted::from_counts(group.iter().map(|(name, n)| (name.as_str(), *n)))
-                        .map_err(anyhow::Error::msg)?;
-                *choices.pick(&mut choice_rolls)
-            }
-            None => &note.vehicle,
-        };
+        let model = data
+            .choose(&note.vehicle, &mut choice_rolls)
+            .context("empty vehicle group")?;
         let mut rolls = Random(note_seed ^ NOTE_STREAM);
         let condition = Condition::roll(note.fuel, note.status, &mut rolls);
         let facing = FACINGS[((note.rotation.rem_euclid(360) + 22) / 45) as usize % 8];
