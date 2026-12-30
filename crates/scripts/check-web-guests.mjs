@@ -117,6 +117,7 @@ async function customize(visitor, saves) {
   await page.locator('#cg-next:enabled').waitFor();
   await page.fill('#cg-name', '미리보기');
   await page.locator('#cg-close').click();
+  await page.locator('#cg-discard-yes').click();
   await page.keyboard.press('u');
   await page.locator('[data-id=free] .cg-pick').click();
   await page.locator('#cg-tab-scenario').click();
@@ -212,6 +213,7 @@ async function checkLimit(visitor, first, guest) {
   }
   assert.equal((await status(page)).active_room, null);
   await page.locator('#cg-close').click();
+  await page.locator('#cg-discard-yes').click();
   await page.locator('[data-menu=load]').click();
   frames.length = 0;
   await page.locator('#saved-characters button[data-save-id="' + first.key + '"]').click();
