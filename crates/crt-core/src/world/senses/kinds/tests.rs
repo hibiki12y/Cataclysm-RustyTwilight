@@ -61,13 +61,16 @@ fn a_reload_keeps_the_kinds_of_remembered_squares() -> Result<()> {
 }
 
 /// What: a game of an earlier wave keeps only letters. Why: its saves must
-/// stay as they were. How: the same shelter under the rules of 0.212.0.
+/// stay as they were. How: the same shelter under the rules of both releases
+/// before this one.
 #[test]
 fn earlier_games_keep_only_letters() -> Result<()> {
-    let world = shelter(Wave::of_release("0.212.0").unwrap())?;
-    assert!(world.remembered(world.player()).is_some());
-    assert_eq!(world.remembered_kind(world.player()), 0);
-    assert!(json!(world.snapshot()?)["senses"].get("kinds").is_none());
+    for release in ["0.212.0", "0.213.0"] {
+        let world = shelter(Wave::of_release(release).unwrap())?;
+        assert!(world.remembered(world.player()).is_some());
+        assert_eq!(world.remembered_kind(world.player()), 0);
+        assert!(json!(world.snapshot()?)["senses"].get("kinds").is_none());
+    }
     Ok(())
 }
 

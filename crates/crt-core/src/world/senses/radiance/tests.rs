@@ -64,6 +64,28 @@ fn rain_smoke_and_shadows_change_the_light_of_a_game() {
     };
     let (bright, dark, beside) = shadowed(Wave::CURRENT);
     assert!(dark < 10 && dark < beside && beside < bright);
-    let (bright, dark, _) = shadowed(Wave::of_release("0.212.0").unwrap());
-    assert_eq!(dark, bright);
+}
+
+/// What: games of the two public releases before this light keep theirs. Why:
+/// their worlds go on, and a replay must not change. How: rain, smoke and a
+/// shadow field on the road leave the light of the flashlight as it was.
+#[test]
+fn earlier_games_keep_their_light() {
+    for release in ["0.212.0", "0.213.0"] {
+        let game = || road(Wave::of_release(release).unwrap());
+        let clear = game();
+        let mut rain = game();
+        veil_sky(&mut rain, 1.3);
+        let mut fields = game();
+        fields.place_field(at(3), "fd_smoke", 3).unwrap();
+        fields.add_field(at(2), FieldKind::Shadow, 1).unwrap();
+        for x in 0..WIDTH {
+            assert_eq!(rain.light_at(at(x)), clear.light_at(at(x)), "{release} {x}");
+            assert_eq!(
+                fields.light_at(at(x)),
+                clear.light_at(at(x)),
+                "{release} {x}"
+            );
+        }
+    }
 }

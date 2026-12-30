@@ -89,7 +89,7 @@ fn burning_monsters_resume_their_fire_from_the_checkpoint() {
     assert_eq!(state["monsters"][0]["id"], "mon_zombie");
     assert_eq!(state, crt.replay(&["--load", SAVE, "--replay", ""]));
     for (lang, text) in [
-        ("ko", "gasoline zombie: 폭발하며 불길이 번집니다!"),
+        ("ko", "휘발유 좀비: 폭발하며 불길이 번집니다!"),
         ("en", "gasoline zombie: explodes and spreads fire!"),
     ] {
         let screen = crt.success(&["--load", SAVE, "--lang", lang]);
