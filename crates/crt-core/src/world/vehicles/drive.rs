@@ -647,6 +647,10 @@ impl World<'_> {
                     }
                     if flying {
                         self.sweep_air();
+                        if crossed > 0 && self.adrift(v) {
+                            candidate.clone_from(v);
+                            continue;
+                        }
                     }
                 } else {
                     if !flying {
@@ -732,9 +736,10 @@ impl World<'_> {
         if !unattended && !self.wheel_hit().is_some_and(|hit| hit.exploded) {
             self.player = self.crew_square(v, data).context("driver seat lost")?;
         }
+        let running = v.engine_on;
         if let Some((i, point)) = impact {
             let severity = u16::from(speed.unsigned_abs()).pow(2);
-            let damage = severity * 10;
+            let damage = severity.saturating_mul(10);
             let rotor = craft.is_some() && self.rotor_strikes(v, data, i);
             if let Some(at) = point {
                 if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
@@ -800,6 +805,9 @@ impl World<'_> {
             } else {
                 self.crash_vehicle(v, data, i, damage);
             }
+            // A crash does not stop an engine in BN, and here it would drop
+            // whatever hangs on its rotors.
+            v.engine_on |= flying && running && v.source(data, 2).is_some();
             report.collision = true;
         } else if v.source(data, 2).is_none() {
             v.engine_on = false;

@@ -1,7 +1,8 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
 use super::{
-    afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES, NO_PACKAGE,
+    afloat, systems::Case, tank_capacity, State, World, AIR_SPEEDS, MAX_PARTS, MAX_VEHICLES,
+    NO_PACKAGE,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,7 +139,7 @@ impl World<'_> {
         };
         // The wreck of an aircraft can have lost what made it fast.
         let flight = self.in_wave(crate::world::gates::V_FLIGHT);
-        let speeds = if flight { -8..=30 } else { -2..=4 };
+        let speeds = if flight { AIR_SPEEDS } else { -2..=4 };
         for (i, v) in saved.vehicles.iter().enumerate() {
             let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
             let custom = v.prototype == "none" && saved.assembly.is_some();

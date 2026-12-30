@@ -26,6 +26,21 @@ fn field() -> Result<World<'static>> {
     Ok(world)
 }
 
+/// Ground that can break, all of one kind.
+fn field_on(ground: &str) -> Result<World<'static>> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(60); 60],
+        "fill_ter": ground,
+        "terrain": { ".": ground }
+    }))?;
+    let mut world = World::new(spec.build(catalog())?, Point { x: 1, y: 1 })?;
+    world.set_survivor(crate::Survivor::new(catalog()))?;
+    world.enable_wave(Wave::CURRENT)?;
+    world.enable_settlement(Calendar::default())?;
+    world.enable_vehicles(fleet(), Calendar::default())?;
+    Ok(world)
+}
+
 /// What BN measured for its own aircraft with full tanks and running engines:
 /// mass in kg, power and safe power in W, lift of the rotors and balloons in
 /// N, take-off speed, safe and top speed in the air in cm/s. Then the area of
@@ -132,5 +147,55 @@ fn every_bn_aircraft_has_the_lift_and_drag_of_bn() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// What: how much a fall breaks, against the C++ of BN. Why: BN keeps only
+/// the last of its repeated hits, so a heavy vehicle and any vehicle on dirt
+/// take nothing, and the port must not correct that by accident. How: drop
+/// each vehicle with the measured mass. Where BN takes nothing, nothing may
+/// break. Elsewhere the mean of five falls is within 18 points of the mean of
+/// BN, whose own three to six falls are up to 26 points apart.
+#[test]
+fn a_fall_breaks_as_much_as_in_bn() -> Result<()> {
+    let falls: [(&str, f64, &str, [u32; 3]); 17] = [
+        ("car", 1157.0, "t_pavement", [43, 63, 69]),
+        ("2seater2", 1760.0, "t_pavement", [45, 74, 0]),
+        ("plane_small", 880.0, "t_pavement", [65, 77, 87]),
+        // BN counts 56 after five floors, because its bike breaks in two at
+        // the handle and the front (22 % of the health) is gone. No vehicle
+        // breaks in two here.
+        ("motorcycle", 248.0, "t_pavement", [5, 6, 56 - 22]),
+        ("helicopter_gyro", 385.0, "t_pavement", [21, 16, 53]),
+        ("bus", 2632.0, "t_pavement", [0, 0, 0]),
+        ("helicopter_osprey_2a", 10900.0, "t_pavement", [0, 0, 0]),
+        ("motorcycle", 248.0, "t_grass", [0, 8, 10]),
+        ("helicopter_gyro", 385.0, "t_grass", [9, 9, 10]),
+        ("car", 1157.0, "t_grass", [0, 0, 0]),
+        ("plane_small", 881.0, "t_grass", [0, 0, 0]),
+        ("bus", 2632.0, "t_grass", [0, 0, 0]),
+        ("car", 1157.0, "t_dirt", [0, 0, 0]),
+        ("bus", 2632.0, "t_dirt", [0, 0, 0]),
+        ("2seater2", 1760.0, "t_dirt", [0, 0, 0]),
+        ("helicopter_gyro", 385.0, "t_dirt", [0, 0, 0]),
+        ("motorcycle", 248.0, "t_dirt", [0, 0, 0]),
+    ];
+    for (craft, mass, ground, losses) in falls {
+        for (floors, bn) in [1, 2, 5].into_iter().zip(losses) {
+            let mut ready = field_on(ground)?;
+            let id = ready.spawn_vehicle(craft, Point { x: 30, y: 30 }, Direction::North, 100)?;
+            let falls = (0..5).map(|seed| ready.clone().drop_for_test(id, mass, floors, seed));
+            let mean = falls.sum::<u32>() / 5;
+            assert_eq!(
+                mean == 0,
+                bn == 0,
+                "{craft} {ground} {floors}: {mean}, BN {bn}"
+            );
+            assert!(
+                mean.abs_diff(bn) <= 18,
+                "{craft} {ground} {floors}: {mean}, BN {bn}"
+            );
+        }
+    }
     Ok(())
 }

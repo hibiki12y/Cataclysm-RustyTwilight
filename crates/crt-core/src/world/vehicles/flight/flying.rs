@@ -363,39 +363,49 @@ fn a_released_helicopter_keeps_flying() -> Result<()> {
     Ok(())
 }
 
-/// What: a wall on the upper floor breaks the rotor, and the helicopter
-/// falls. Why: BN hits with the blades first. How: a row of walls in the way
-/// one floor up.
+/// What: a helicopter that runs its nose into a wall is damaged and hangs in
+/// front of it, but one that hits with a rotor loses it and falls. Why: BN
+/// `part_collision` breaks the blade alone, and no crash stops an engine. How:
+/// a row of walls one floor up, and then the same without the parts that are
+/// in front of the rotor.
 #[test]
-fn a_rotor_in_a_wall_brings_it_down() -> Result<()> {
-    let mut p = Pilot::new("2seater2", 100)?;
-    p.act(UP)?;
+fn a_wall_hurts_the_nose_or_breaks_the_rotor() -> Result<()> {
     let wall = Cell {
         terrain: checkout().0.terrain("t_brick_wall").context("wall")?,
         furniture: None,
     };
-    let zone = p.world.active_zone().to_owned();
-    for x in 0..60 {
-        p.world.edit_floor(&zone, Point { x, y: 20 }, wall)?;
-    }
-    p.world.invalidate_visibility();
-    p.world.refresh_senses();
-    for _ in 0..12 {
-        p.act(GO)?;
-        if p.height() == 0 || p.speed() == 0 {
-            break;
+    let data = checkout().0.vehicle_catalog()?;
+    for bare in [false, true] {
+        let mut p = Pilot::new("2seater2", 100)?;
+        p.act(UP)?;
+        let is_rotor = |x: &crate::vehicles::VehiclePart| data.part_def(x).has_flag("ROTOR");
+        let craft = p.world.vehicle_mut(1);
+        let rotor = craft.parts.iter().find(|x| is_rotor(x)).context("rotor")?;
+        let mount = rotor.offset;
+        if bare {
+            craft
+                .parts
+                .retain(|x| x.offset[1] != mount[1] || x.offset[0] <= mount[0]);
         }
+        let column = craft.position(mount).context("over the field")?.x;
+        let zone = p.world.active_zone().to_owned();
+        p.world
+            .edit_floor(&zone, Point { x: column, y: 20 }, wall)?;
+        p.world.invalidate_visibility();
+        p.world.refresh_senses();
+        let hit = (0..12).any(|_| {
+            let report = p.world.vehicle_action(1, GO);
+            report.is_ok_and(|r| r.collision)
+        });
+        assert!(hit);
+        p.reload()?;
+        p.wait(2)?;
+        let v = p.world.vehicle(1).context("craft")?;
+        let broken = v.parts.iter().any(|x| is_rotor(x) && x.hp == 0);
+        assert_eq!((broken, v.speed), (bare, 0));
+        assert_eq!(p.height(), i8::from(!bare));
+        assert!(v.parts.iter().any(|x| x.hp < data.part_def(x).durability));
     }
-    p.wait(2)?;
-    let v = p.world.vehicle(1).context("craft")?;
-    let data = p.world.fleet.as_ref().context("fleet")?.data.clone();
-    let rotors: Vec<_> = v
-        .parts
-        .iter()
-        .filter(|x| data.part_def(x).has_flag("ROTOR"))
-        .map(|x| x.hp)
-        .collect();
-    assert_eq!((p.height(), v.speed), (0, 0), "{rotors:?} {:?}", v.origin);
     Ok(())
 }
 
@@ -643,15 +653,16 @@ fn a_falling_machine_hits_what_is_below() -> Result<()> {
 /// as they were, random draws included.
 #[test]
 fn older_games_stay_on_the_ground() -> Result<()> {
-    let old = Wave::of_release("0.209.0").context("release")?;
-    let mut w = field_of(old);
-    assert!(!w.flight_enabled());
-    let id = w.spawn_vehicle("2seater2", AT, Direction::North, 100)?;
-    assert!(w.flight_report(id).is_none());
-    assert_eq!(w.climb_refusal(id, true), Some(ClimbRefusal::NoLift));
-    let before = serde_json::to_string(&w.snapshot()?)?;
-    assert!(w.vehicle_action(id, UP).is_err());
-    assert_eq!(serde_json::to_string(&w.snapshot()?)?, before);
+    for release in ["0.209.0", "0.211.0", "0.213.0", "0.215.0"] {
+        let mut w = field_of(Wave::of_release(release).context("release")?);
+        assert!(!w.flight_enabled(), "{release}");
+        let id = w.spawn_vehicle("2seater2", AT, Direction::North, 100)?;
+        assert!(w.flight_report(id).is_none());
+        assert_eq!(w.climb_refusal(id, true), Some(ClimbRefusal::NoLift));
+        let before = serde_json::to_string(&w.snapshot()?)?;
+        assert!(w.vehicle_action(id, UP).is_err());
+        assert_eq!(serde_json::to_string(&w.snapshot()?)?, before);
+    }
     Ok(())
 }
 

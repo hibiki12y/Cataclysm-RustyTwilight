@@ -24,9 +24,10 @@ use std::{collections::BTreeMap, f64::consts::PI};
 pub(super) const SQUARE_MPS: f64 = 1.788_16;
 /// BN `air_density` in kg/m^3.
 const AIR_DENSITY: f64 = 1.29;
-/// No aircraft goes faster, in squares in a turn. BN holds its autopilot in
-/// the air to 120 mph.
-const TOP_SPEED: i8 = 30;
+/// No aircraft goes faster, in squares in a turn. The fastest helicopters of
+/// BN reach about this, its jets twice as much. It is the side of an area, so
+/// that a turn never leaves the next one, and what the saved field can hold.
+const TOP_SPEED: i8 = 120;
 /// The speeds that a save of BN can give to a vehicle in the air. Reverse is
 /// a quarter of the top speed, as in BN.
 pub(in crate::world) const AIR_SPEEDS: std::ops::RangeInclusive<i8> = -TOP_SPEED / 4..=TOP_SPEED;
@@ -34,7 +35,14 @@ pub(in crate::world) const AIR_SPEEDS: std::ops::RangeInclusive<i8> = -TOP_SPEED
 pub(super) const ROW: System = System {
     name: "flight",
     wave: gates::V_FLIGHT,
-    reads: &["propeller_diameter", "lift_coff", "height", "m2c"],
+    reads: &[
+        "propeller_diameter",
+        "lift_coff",
+        "height",
+        "m2c",
+        "damage_modifier",
+        "bonus",
+    ],
     ground,
     rest: in_the_air,
     pass: |world, id, _| world.settle_flight(id),
