@@ -43,14 +43,6 @@ pub(crate) struct Scrap {
     pub qualities: BTreeSet<String>,
 }
 
-/// An item's shares before losses and the products limited by missing tools.
-/// Two materials can have the same product, so both sets can name it.
-#[derive(Debug, Default)]
-pub(crate) struct Recovery {
-    pub products: BTreeMap<String, f32>,
-    pub missing: BTreeSet<String>,
-}
-
 /// The salvage rules of one data set.
 #[derive(Debug, Default)]
 pub(crate) struct SalvageCatalog {
@@ -198,35 +190,48 @@ impl SalvageCatalog {
             .min()
     }
 
-    /// Divide by all materials before checking tools. Removing a share must
-    /// neither enlarge the others nor remove a different source of the same product.
+    /// BN's `salvage_results`: the exact amounts before any loss, in the order
+    /// of the product ids. Every material counts in the share, also those that
+    /// give nothing. BN does not ask here which tools there are.
     pub fn yields<'a>(
         &self,
         materials: impl ExactSizeIterator<Item = &'a str>,
         weight_mg: u64,
         unit: impl Fn(&str) -> Option<u64>,
-        can_cut: impl Fn(&Scrap) -> bool,
-    ) -> Recovery {
+    ) -> BTreeMap<String, f32> {
         let share = 1.0_f32 / materials.len() as f32;
-        let mut all = Recovery::default();
+        let mut all = BTreeMap::new();
         for material in materials {
-            let Some(scrap) = self.cuttable(material) else {
-                continue;
-            };
-            let Some(product) = &scrap.product else {
+            let Some(product) = self.cuttable(material).and_then(|s| s.product.as_ref()) else {
                 continue;
             };
             let Some(one) = unit(product).filter(|&n| n > 0) else {
                 continue;
             };
-            let amount = weight_mg as f32 * share / one as f32;
-            if can_cut(scrap) {
-                *all.products.entry(product.clone()).or_default() += amount;
-            } else if amount >= 1.0 {
-                all.missing.insert(product.clone());
-            }
+            *all.entry(product.clone()).or_insert(0.0) += weight_mg as f32 * share / one as f32;
         }
         all
+    }
+
+    /// The materials that BN's `prompt_warnings` names. `can_cut` says if a
+    /// tool for the material is there. BN is silent on a share that is too
+    /// light for one piece of the product.
+    pub fn without_tool<'a>(
+        &self,
+        materials: impl ExactSizeIterator<Item = &'a str>,
+        weight_mg: u64,
+        unit: impl Fn(&str) -> Option<u64>,
+        can_cut: impl Fn(&Scrap) -> bool,
+    ) -> Vec<&'a str> {
+        let share = weight_mg / (materials.len() as u64).max(1);
+        materials
+            .filter(|material| {
+                self.materials.get(*material).is_some_and(|scrap| {
+                    let one = scrap.product.as_deref().and_then(&unit);
+                    one.is_some_and(|one| one <= share) && !can_cut(scrap)
+                })
+            })
+            .collect()
     }
 
     /// BN's `moves_to_salvage`, which truncates after each material.
@@ -364,9 +369,7 @@ mod tests {
             let def = data.item_definition(id).unwrap();
             let weight = def.weight_for(def.default_charges.max(1));
             let materials = || def.materials.iter().map(String::as_str).collect::<Vec<_>>();
-            let yields = t
-                .yields(materials().into_iter(), weight, real, |_| true)
-                .products;
+            let yields = t.yields(materials().into_iter(), weight, real);
             (t.moves(materials().into_iter(), weight), yields, weight)
         };
         let floor = |yields: &BTreeMap<String, f32>, factor: f32| {
@@ -399,10 +402,11 @@ mod tests {
         );
     }
 
-    /// Two materials may yield the same item but need different tools.
-    /// A tool for the first can recover only its half of the weight.
+    /// What: a cut gives the shares of both materials, and BN names those
+    /// without a tool. Why: BN's `complete_salvage` never asks for the tools.
+    /// How: two materials give the same scrap but need different tools.
     #[test]
-    fn shared_products_keep_only_the_supported_shares() {
+    fn a_missing_tool_is_named_but_costs_no_share() {
         let table = SalvageCatalog::build(&[
             json!({"type":"material","id":"a","salvaged_into":"scrap"}),
             json!({"type":"material","id":"b","salvaged_into":"scrap"}),
@@ -410,17 +414,20 @@ mod tests {
             json!({"type":"tool_quality","id":"B","salvagable_materials":["b"]}),
         ])
         .unwrap();
-        let got = table.yields(
-            ["a", "b"].into_iter(),
-            250,
-            |_| Some(50),
-            |s| s.qualities.contains("A"),
+        let unit = |_: &str| Some(50);
+        let named = |weight| {
+            table.without_tool(["a", "b"].into_iter(), weight, unit, |s| {
+                s.qualities.contains("A")
+            })
+        };
+        assert_eq!(
+            table.yields(["a", "b"].into_iter(), 250, unit)["scrap"],
+            5.0
         );
-        assert_eq!(got.products["scrap"], 2.5);
-        assert!(got.missing.contains("scrap"));
+        assert_eq!(named(250), ["b"]);
+        assert_eq!(named(100), ["b"]);
         // BN does not warn of a share that is too small for one piece.
-        let small = table.yields(["a", "b"].into_iter(), 90, |_| Some(50), |_| false);
-        assert!(small.missing.is_empty());
+        assert!(named(99).is_empty());
     }
 
     /// Why: acceptance line 1, skill changes only the chance of one loss of
