@@ -1,7 +1,7 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{panels, Language, Mode, Session};
-use crate::client::Command;
-use crt_core::{overmap::Vertical, Scan, ShotAim};
+use crate::{client::Command, controls::GearChoice, translate::format_printf};
+use crt_core::{overmap::Vertical, PickupGear, Scan, ShotAim};
 use serde::Serialize;
 
 /// A button. `key` is the shortcut to print on it, and `pick` is what to
@@ -11,6 +11,17 @@ pub(crate) struct ActionItem {
     pub key: Option<char>,
     pub label: String,
     pub pick: Command,
+}
+
+/// An answer to the question of a pickup that does not fit.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct PickupAnswer {
+    pub key: char,
+    pub label: String,
+    /// What it costs to put the weapon away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moves: Option<String>,
+    pub enabled: bool,
 }
 
 /// The keys that go down and up a stair.
@@ -54,6 +65,77 @@ impl Language {
             Some((_, _, false)) => self.text("고양이 포획", "Cage cat"),
             None => self.text("현장 행동", "Field action"),
         }
+    }
+
+    /// Every answer to the open question of a pickup, also the impossible
+    /// ones, which BN shows in grey.
+    pub(crate) fn pickup_answers(self, game: &Session) -> Vec<PickupAnswer> {
+        let question = game.menu.pickup.as_ref().and_then(|p| p.overflow);
+        let Some((choice, id)) = question.zip(game.menu.id) else {
+            return Vec::new();
+        };
+        let world = &game.mission.world;
+        let view = super::View {
+            language: self,
+            color: false,
+        };
+        let name = |id| {
+            let it = world.instance(id).expect("checked pickup item");
+            view.listed_name(&game.mission, it).to_string()
+        };
+        let printf = |ko, en, names: &[&str]| format_printf(self.text(ko, en), names);
+        let target = choice.target_name(name(id));
+        let held = choice.held.map(name).unwrap_or_default();
+        let spills = choice.held.is_some_and(|id| world.stow_spills(id));
+        let label = |gear| match gear {
+            Some(PickupGear::Wear) => printf("%s 착용", "Wear %s", &[&target]),
+            None => printf(
+                "%1$s 처리 후 %2$s 손에 들기",
+                "Dispose of %1$s and wield %2$s",
+                &[&held, &target],
+            ),
+            Some(PickupGear::Wield) => printf("%s 손에 들기", "Wield %s", &[&target]),
+            Some(PickupGear::Spill) => {
+                let inside = world.first_content(id).expect("filled bucket");
+                let data = world.map().catalog();
+                let inside = self.item_name_by_id(data, world.item_id(inside));
+                printf(
+                    "%1$s(을)를 버리고, %2$s(을)를 줍는다.",
+                    "Spill %1$s, then pick up %2$s",
+                    &[inside, &target],
+                )
+            }
+            Some(PickupGear::StowAndWield) if spills => printf(
+                "내용물을 비우고 소지품에 넣기",
+                "Spill contents and store in inventory",
+                &[],
+            ),
+            Some(PickupGear::StowAndWield) => printf("소지품에 넣기", "Store in inventory", &[]),
+            Some(PickupGear::DropAndWield) => printf("물건 버리기", "Drop item", &[]),
+            Some(PickupGear::WearAndWield) if spills => printf(
+                "내용물을 비우고 장비하기",
+                "Spill contents and wear item",
+                &[],
+            ),
+            Some(PickupGear::WearAndWield) => printf("착용하기", "Wear item", &[]),
+            Some(PickupGear::HolsterAndWield(id)) => {
+                printf("%s에 넣기", "Store in %s", &[&name(id)])
+            }
+        };
+        let moves = |row: &GearChoice| {
+            let gear = row.gear.filter(|_| choice.disposing && row.enabled)?;
+            let moves = world.disposal_moves(gear)?;
+            let time = super::seconds(world.elapsed_cost(moves).into());
+            Some(format!("{time}{} ({moves})", self.text("초", "s")))
+        };
+        let rows = choice.choices(world, id).into_iter();
+        rows.map(|row| PickupAnswer {
+            key: row.key,
+            label: label(row.gear),
+            moves: moves(&row),
+            enabled: row.enabled,
+        })
+        .collect()
     }
 
     /// Everything that F1 and the sidebar offer now: the actions of the open
@@ -112,56 +194,13 @@ impl Language {
             return panel.map_or(Vec::new(), |list| list.actions.clone());
         }
         if let Some(choice) = game.menu.pickup.as_ref().and_then(|p| p.overflow) {
-            let world = &game.mission.world;
-            let view = super::View {
-                language: self,
-                color: false,
-            };
-            let name = |id| {
-                let it = world.instance(id).expect("checked pickup item");
-                view.listed_name(&game.mission, it).to_string()
-            };
             let id = game.menu.id.expect("capacity question");
-            let target = choice.target_name(name(id));
-            let old = choice.held.map(name);
-            return choice
-                .keys(world, id)
-                .into_iter()
-                .map(|key| {
-                    let label = match (key, &old, self.korean()) {
-                        ('W', _, true) => format!("{target} 착용"),
-                        ('W', _, false) => format!("Wear {target}"),
-                        ('w', Some(held), true) => format!("{held} 처리 후 {target} 손에 들기"),
-                        ('w', Some(held), false) => format!("Dispose of {held} and wield {target}"),
-                        ('w', None, true) => format!("{target} 손에 들기"),
-                        ('w', None, false) => format!("Wield {target}"),
-                        ('s', _, korean) => {
-                            let data = world.map().catalog();
-                            let inside = world.first_content(id).expect("filled bucket");
-                            let inside = self.item_name_by_id(data, world.item_id(inside));
-                            if korean {
-                                format!("{inside}(을)를 버리고, {target}(을)를 줍는다.")
-                            } else {
-                                format!("Spill {inside}, then pick up {target}")
-                            }
-                        }
-                        ('1', _, _) if choice.held.is_some_and(|id| world.stow_spills(id)) => self
-                            .text(
-                                "내용물을 비우고 소지품에 넣기",
-                                "Spill contents and store in inventory",
-                            )
-                            .to_owned(),
-                        ('1', _, _) => self.text("소지품에 보관", "Store in inventory").to_owned(),
-                        ('2', _, _) => self.text("바닥에 내려놓기", "Drop item").to_owned(),
-                        _ => unreachable!("pickup option"),
-                    };
-                    item(
-                        Some(key),
-                        &label,
-                        Command::Action {
-                            id: format!("pickup/{}", choice.command(id, key)),
-                        },
-                    )
+            let rows = self.pickup_answers(game).into_iter();
+            return rows
+                .filter(|row| row.enabled)
+                .map(|row| {
+                    let id = format!("pickup/{}", choice.command(id, row.key));
+                    item(Some(row.key), &row.label, Command::Action { id })
                 })
                 .collect();
         }

@@ -71,7 +71,7 @@ pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
-pub(crate) use items::{asks_before_undressing, PICKUP_PAGE};
+pub(crate) use items::{asks_before_undressing, GearChoice, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 

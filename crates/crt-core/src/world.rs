@@ -137,6 +137,9 @@ pub enum PickupGear {
     Wield,
     StowAndWield,
     DropAndWield,
+    WearAndWield,
+    /// The weapon goes into this worn holster.
+    HolsterAndWield(u64),
     /// Empty a filled bucket first, then put it into storage.
     Spill,
 }
@@ -1698,6 +1701,7 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        self.note_overburden(load);
         let elapsed = self.thaw(elapsed);
         self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;

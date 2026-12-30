@@ -50,6 +50,16 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             &format!("그릴 수 없는 지형 {id}: 트인 땅입니다."),
             &format!("Cannot draw {id}: open ground instead."),
         ),
+        WorldNews::Overburdened => Message::new(
+            Tone::Danger,
+            "너무 많은 짐을 들었다!",
+            "You're overburdened!",
+        ),
+        WorldNews::Strained => Message::new(
+            Tone::Danger,
+            "몸이 짊어진 짐에 짓눌립니다!",
+            "Your body strains under the weight!",
+        ),
         WorldNews::Barbs => Message::new(
             Tone::Plain,
             "가시를 쏘아 보냅니다.",

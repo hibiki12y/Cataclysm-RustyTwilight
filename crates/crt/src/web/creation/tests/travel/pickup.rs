@@ -530,9 +530,9 @@ fn pickup_overflow_wear_stow_and_drop_are_explicit_and_replayable() {
     reload(&old);
 }
 
-/// BN asks about an anvil that is too heavy and about a bucket with a rag in
+/// BN asks about an engine that is too heavy and about a bucket with a rag in
 /// it, before it looks at the room. What: the texts, the order and the keys of
-/// both questions. Why: the anvil was only refused, and the bucket lost its
+/// both questions. Why: the engine was only refused, and the bucket lost its
 /// contents without a word. How: answer each question in the browser's list,
 /// reload at the question, and replay the recorded commands from the start.
 #[test]
@@ -560,15 +560,15 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
         (question.to_owned(), rows.collect())
     };
 
-    let (first, _, anvil) = start("anvil");
+    let (first, _, engine) = start("v12_combustion");
     let mut game = reload(&first);
     let mut desk = Table::new(&game);
     mark_sheets(&mut game, &mut desk);
     assert_eq!(
         labels(&game, Language::En),
         texts(
-            "The anvil is too heavy!",
-            &[('w', "Dispose of pocket knife and wield anvil")]
+            "The V12 engine is too heavy!",
+            &[('w', "Dispose of pocket knife and wield V12 engine")]
         )
     );
     assert!(labels(&game, Language::Ko)
@@ -576,7 +576,7 @@ fn pickup_asks_about_heavy_items_and_filled_buckets() {
         .ends_with("(은)는 너무 무겁다!"));
     let mut game = reload(&game);
     desk.type_keys("w2", &mut game);
-    assert_eq!(game.mission.world.weapon_instance(), Some(anvil));
+    assert_eq!(game.mission.world.weapon_instance(), Some(engine));
     let mut replay = reload(&first);
     replay.replay(game.commands()).unwrap();
     assert_same(&game, &replay, "heavy");
@@ -642,6 +642,111 @@ fn pickup_spills_a_bucket_first() {
     let mut replay = reload(&first);
     replay.replay(game.commands()).unwrap();
     assert_same(&game, &replay, "spill");
+}
+
+/// BN `uilist` shows an impossible answer in grey, and `dispose_item` also
+/// offers to wear the weapon or to put it in a worn holster. What: the rows of
+/// both questions. Why: CRT hid what it could not do, so nobody saw that a
+/// sheath is an answer. How: hold a knife, wear a sheath, press the grey key
+/// and then the sheath, and replay the recorded command.
+#[test]
+fn pickup_offers_a_holster_and_shows_impossible_answers() {
+    let (mut game, _, knife, ids) = sheets(true, 2);
+    let sheath = give(&mut game, "bootsheath");
+    let world = &mut game.mission.world;
+    if !world.instance(sheath).unwrap().equipped {
+        world.apply(crt_core::Action::ToggleInstance(sheath));
+    }
+    assert!(world.worn_holsters_for(knife).eq([sheath]));
+    let start = reload(&game);
+    let mut game = reload(&start);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    let answers = |game: &Session| {
+        let snap = Snapshot::for_web(game, Default::default(), Language::En);
+        let keys: String = snap.actions.iter().filter_map(|row| row.key).collect();
+        let sheet = serde_json::to_value(snap.inventory.unwrap()).unwrap();
+        let rows = sheet["pickup"]["answers"].as_array().unwrap().clone();
+        let possible = rows.iter().filter(|row| row["enabled"] == true);
+        let possible: String = possible.map(|row| row["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, possible, "only possible answers can be chosen");
+        rows.iter()
+            .map(|row| {
+                let text = |name: &str| row[name].as_str().unwrap_or("-").to_owned();
+                format!("{} {} {}", text("key"), text("label"), text("moves"))
+            })
+            .collect::<Vec<_>>()
+    };
+    desk.press(Input::Char('w'), &mut game);
+    let mut game = reload(&game);
+    let world = &game.mission.world;
+    let swap = crt_core::PickupGear::HolsterAndWield(sheath);
+    let moves = world.disposal_moves(swap).unwrap();
+    let [store, drop, wear, holster] = &answers(&game)[..] else {
+        panic!("four answers");
+    };
+    assert!(store.starts_with("1 Store in inventory 1."), "{store}");
+    assert_eq!(drop, "2 Drop item 0.00s (0)");
+    assert_eq!(wear, "3 Wear item -");
+    assert!(holster.starts_with("4 Store in "), "{holster}");
+    assert!(holster.ends_with(&format!("({moves})")), "{holster}");
+    crate::controls::gear_testing::check_frames(&game, |lang| {
+        vec![
+            lang.text("(을)를 내려놓습니까?", "Stop wielding pocket knife?")
+                .into(),
+            lang.text("[3] 착용하기", "[3] Wear item").into(),
+            lang.text("에 넣기", "[4] Store in ").into(),
+        ]
+    });
+
+    let before = game.mission.world.elapsed_moves();
+    desk.press(Input::Char('3'), &mut game);
+    assert_eq!(answers(&game).len(), 4, "a grey answer does nothing");
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    desk.press(Input::Char('4'), &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(ids[1]));
+    assert!(world.nested(sheath).any(|it| it.id == knife));
+    assert_eq!(world.elapsed_moves() - before, u64::from(100 + moves));
+    assert!(game.commands().ends_with(&format!(",{}#", ids[1])));
+    let mut replay = reload(&start);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "holster");
+}
+
+/// A sheet in the hands can be worn to make place for the next one. What: the
+/// answer 3 and its recorded key. Why: BN has it, CRT had only the bag and the
+/// floor. How: hold the second of three sheets, take the third, and replay.
+/// Then a fourth sheet shows a grey answer for wearing it.
+#[test]
+fn pickup_wears_the_held_garment_first() {
+    let (start, here, _, ids) = sheets(false, 3);
+    let mut game = reload(&start);
+    let mut desk = Table::new(&game);
+    mark_sheets(&mut game, &mut desk);
+    desk.press(Input::Char('w'), &mut game);
+    assert_eq!(game.mission.world.weapon_instance(), Some(ids[1]));
+    mark_sheets(&mut game, &mut desk);
+    let before = game.mission.world.elapsed_moves();
+    let swap = crt_core::PickupGear::WearAndWield;
+    let moves = game.mission.world.disposal_moves(swap).unwrap();
+    desk.type_keys("w3", &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(ids[2]));
+    assert!(world.worn_armor_ids().any(|id| id == ids[1]));
+    assert_eq!(world.elapsed_moves() - before, u64::from(100 + moves));
+    let mut replay = reload(&start);
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "worn sheet");
+
+    let mut game = reload(&game);
+    let world = &mut game.mission.world;
+    let sheet = world.place_single_by_id(here, "sheet").unwrap();
+    let wear = world.pickup_equip_preview(sheet, crt_core::PickupGear::Wear);
+    mark_sheets(&mut game, &mut desk);
+    let rows = Language::En.pickup_answers(&game);
+    assert_eq!((rows[0].key, rows[1].key), ('W', 'w'));
+    assert_eq!(rows[0].enabled, matches!(wear, crt_core::Outcome::Worn(_)));
 }
 
 /// A partial quantity fitting in the bag needs no question. An empty hand

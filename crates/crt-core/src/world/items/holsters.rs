@@ -444,6 +444,12 @@ impl<'a> World<'a> {
         moves * 10 / (level + 10)
     }
 
+    /// BN `Character::item_store_cost`.
+    pub(super) fn holster_moves(&self, holster: u64, item: u64) -> Option<u32> {
+        let (it, spec) = (self.instance(item)?, self.holster_spec(holster)?);
+        Some(self.gear_practised(it, self.gear_handling(it, spec.draw_cost, false)))
+    }
+
     /// Put carried or wielded `item` into the carried or worn `holster`.
     /// Returns BN's move cost.
     pub fn holster_item(&mut self, holster: u64, item: u64) -> Result<u32> {
@@ -456,8 +462,9 @@ impl<'a> World<'a> {
             return Err(GearDenial::Worn.into());
         }
         self.holster_fit(holster, item)?;
-        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
-        let moves = self.gear_practised(inst, self.gear_handling(inst, spec.draw_cost, false));
+        let moves = self
+            .holster_moves(holster, item)
+            .ok_or(GearDenial::NotHolster)?;
         let mut next = self.clone();
         let cost = next.elapsed_cost(moves);
         #[cfg(feature = "lua")]
