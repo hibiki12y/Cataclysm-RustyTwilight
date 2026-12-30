@@ -640,13 +640,13 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
 cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
-cargo run --quiet --locked -- --campaign --magical-nights --replay 'w0m.saeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --campaign --magical-nights --replay 'wdd0m.aasaeddvag>0s;' --save magic-v033.json
 cargo run --quiet --locked -- --load magic-v033.json --replay '.0s;.0s;.'
 cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
 ```
 
 첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
-마법 예제는 북쪽 밝은 곳에서 마법 화살을 배우고 적을 조준해 저장합니다. 두 번 실패한 뒤 9 피해를 주고 1레벨에 도달합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
+마법 예제는 북쪽 칸에서 교재를 집고 좀비가 보이지 않는 동쪽 칸에서 마법 화살을 배운 뒤 적을 조준해 저장합니다. 두 번 실패한 뒤 9 피해를 주고 1레벨에 도달합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
 
 기본 설치는 10분이 걸립니다. 학습 시간은 주문마다 다릅니다. 피격되어 중단되면 물품이 남습니다. 손전등은 정전 중에도 시야를 넓히고, 차량의 불투명한 부품은 적과의 시선을 차단합니다.
 직업별 장치와 후천 변이, 충전량과 켜진 상태, 배운 주문과 조준한 대상을 각각 저장합니다.
@@ -745,9 +745,9 @@ Lua 전역 변수, 열린 파일과 실행 중인 함수는 저장하지 않습�
 새 캠페인에서는 벽이 범위 주문을 막고, 적중할 때마다 피해가 90~110% 사이에서 달라집니다. 시전 화면은 범위 안의 아군 수를 표시하고 자신이 범위에 들어가면 경고합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'w0m3.0m3.0sl' --save fire-v039.json
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'wdd0m3.0m3.0sl' --save fire-v039.json
 cargo run --quiet --locked -- --load fire-v039.json --replay '.'
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'w0m2.saeddvag>0s;.0s;.0s;.'
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'wdd0m2.aasaeddvag>..........0s;.0s;.0s;.'
 ```
 
 첫 명령은 불타는 손을 익히고 연습한 뒤 동쪽을 조준해 저장합니다. 마지막은 식물로 적에게 7 피해를 주고 84초 동안 속도를 늦춥니다.
@@ -1013,10 +1013,10 @@ cargo run --quiet --locked -- --load stairs-v056.json --replay ']'
 
 ## 스크롤로 고양이를 불러오기
 
-북쪽 선반에서 고양이 소환 스크롤을 집고 **0 M**으로 배웁니다. 시드 42에서는 첫 두 번의 시전이 실패합니다. 세 번째 시전을 확정하기 전에 저장합니다.
+북쪽 선반에서 고양이 소환 스크롤을 집고, 좀비가 보이지 않는 동쪽 칸으로 옮겨 **0 M**으로 배웁니다. 시드 42에서는 첫 두 번의 시전이 실패합니다. 세 번째 시전을 확정하기 전에 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --shelter-item spell_scroll_summon_cats --replay 'w0m.0s.0s.0s' --save cat-v057.json
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item spell_scroll_summon_cats --replay 'wdd0m.0s.0s.0s' --save cat-v057.json
 cargo run --quiet --locked -- --load cat-v057.json --replay '.'
 ```
 
@@ -1126,7 +1126,7 @@ cargo run --quiet --locked -- --load badge-v064.json --replay 'c.'
 `--magical-nights`로 시작해 두루마리를 주운 뒤 **0 M**으로 주문을 배웁니다. 아래 예제는 첫 시전에 실패한 뒤 두 번째 시전 직전에 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --freeform --intelligence 20 --shelter-item spell_scroll_crystallize_mana --replay 'w0m.0s.0s' --save crystal-v065.json
+cargo run --quiet --locked -- --campaign --magical-nights --freeform --intelligence 20 --shelter-item spell_scroll_crystallize_mana --replay 'wdd0m.0s.0s' --save crystal-v065.json
 cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 ```
 
@@ -3371,10 +3371,10 @@ cargo run --quiet --locked -- --load practice-v163.json --replay '."z.' --save t
 
 ## 마법서에서 클래스 얻기
 
-`--magical-nights`로 시작하면 대피소에서 마법 화살을 배울 수 있습니다. **W**로 북쪽의 밝은 곳에 가서 **0M**으로 교재를 열고 **.**으로 읽으세요. **0S**로 주문 목록을 열면 마법 화살이 첫 번째에 있습니다. **J**를 한 번씩 누르면 클래스 보너스로 받은 룬과 마나 결정화 주문을 차례로 볼 수 있습니다.
+`--magical-nights`로 시작하면 대피소에서 마법 화살을 배울 수 있습니다. **W**로 북쪽 칸의 교재를 줍고, **D**를 두 번 눌러 좀비가 보이지 않는 칸으로 가서 **0M**으로 교재를 열고 **.**으로 읽으세요. **0S**로 주문 목록을 열면 마법 화살이 첫 번째에 있습니다. **J**를 한 번씩 누르면 클래스 보너스로 받은 룬과 마나 결정화 주문을 차례로 볼 수 있습니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --magical-nights --seed 42 --replay 'w0m.0s' --save book-v164.json
+cargo run --quiet --locked -- --campaign --magical-nights --seed 42 --replay 'wdd0m.0s' --save book-v164.json
 cargo run --quiet --locked -- --load book-v164.json --replay 'j' --save rune-v164.json
 cargo run --quiet --locked -- --load rune-v164.json --replay 'j' --save crystal-v164.json
 ```
