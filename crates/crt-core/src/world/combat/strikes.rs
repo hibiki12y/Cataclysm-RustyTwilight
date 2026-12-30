@@ -778,7 +778,7 @@ impl<'a> World<'a> {
         let Some(survivor) = self.spell_survivor() else {
             return Vec::new();
         };
-        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon, None) else {
             return Vec::new();
         };
         used.roll(
@@ -791,11 +791,29 @@ impl<'a> World<'a> {
         )
     }
 
+    /// The attack of a blow at a resident. `reach` is the distance of a reach
+    /// attack.
+    pub(in crate::world) fn attack_on_a_person(
+        &self,
+        kind: Item,
+        reach: Option<u16>,
+    ) -> Option<&'a crate::MeleeAttack> {
+        let usual = self.preview_weapon_attack(kind);
+        match reach {
+            Some(away) if self.selected_weapon_attack().is_none() => usual
+                .filter(|a| a.in_range(away))
+                .or_else(|| self.weapon_attacks().find(|a| a.in_range(away)))
+                .or(usual),
+            _ => usual,
+        }
+    }
+
     /// The item, attack and technique of a blow at a resident, so that the
-    /// damage and the lesson agree.
+    /// damage and the lesson agree. A reach attack has no technique.
     fn swing_against_a_person(
         &self,
         weapon: Option<Item>,
+        reach: Option<u16>,
     ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
         // The hands can hold a garment or a pile of material, which BN swings
         // too. Only a preview of a thing that is not held has no blow.
@@ -805,8 +823,9 @@ impl<'a> World<'a> {
             return None;
         }
         let swung = self.martial_weapon(weapon);
-        let profile = swung.and_then(|k| self.preview_weapon_attack(k));
-        let technique = self.technique_for(weapon).filter(|t| {
+        let profile = swung.and_then(|k| self.attack_on_a_person(k, reach));
+        let technique = self.technique_for(weapon).filter(|_| reach.is_none());
+        let technique = technique.filter(|t| {
             !self.martial_techniques_enabled()
                 || !t.effects.critical_only
                     && swung.map_or(true, |kind| self.technique_profile(t, kind, profile))
@@ -824,8 +843,12 @@ impl<'a> World<'a> {
     }
 
     /// The lesson of a blow at a resident, which is measured before it lands.
-    pub(in crate::world) fn swing_lesson(&self, weapon: Option<Item>) -> Lesson {
-        self.swing_against_a_person(weapon)
+    pub(in crate::world) fn swing_lesson(
+        &self,
+        weapon: Option<Item>,
+        reach: Option<u16>,
+    ) -> Lesson {
+        self.swing_against_a_person(weapon, reach)
             .map_or(Lesson::Unarmed, |(used, _, swung)| {
                 self.lesson_of(used, swung)
             })
@@ -834,7 +857,11 @@ impl<'a> World<'a> {
     /// The survivor, or the mech that they pilot, against a hostile resident
     /// who dodges and wears armor: the report with its rolls and, on a hit,
     /// the swings.
-    pub(in crate::world) fn swing_at_resident(&mut self, id: u32) -> (AttackReport, Vec<Swing>) {
+    pub(in crate::world) fn swing_at_resident(
+        &mut self,
+        id: u32,
+        reach: Option<u16>,
+    ) -> (AttackReport, Vec<Swing>) {
         let now = self.elapsed_moves;
         if self.piloting_mech() {
             let mech = self.ridden_animal().expect("pilot");
@@ -857,7 +884,7 @@ impl<'a> World<'a> {
         let weapon = self.weapon();
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(weapon, now);
-        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon, reach) else {
             let target = self.combatant(Target::Resident(id));
             return (
                 AttackReport::new(Combatant::Player, target, -1, 0),

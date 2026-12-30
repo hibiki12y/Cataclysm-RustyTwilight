@@ -157,6 +157,12 @@ pub enum PickupProblem {
 pub enum Action {
     Step(Direction),
     Reach(Direction),
+    /// Strike at any square within the reach of the weapon. The player agreed
+    /// to strike the peaceful `resident` there.
+    ReachAt {
+        target: Point,
+        resident: Option<u32>,
+    },
     /// Attack the monster on `target` and, if a controlled technique follows,
     /// throw it toward `toward`.
     Hurl {
@@ -255,6 +261,10 @@ pub enum Outcome<I = Item> {
     NoTarget,
     Hit,
     Missed,
+    /// A long weapon reached a square with nobody on it.
+    SwungAtAir,
+    /// Something on the way stopped a long weapon.
+    StruckBarrier,
     Aimed,
     Fired,
     Misfire,
@@ -331,6 +341,8 @@ impl<I> Outcome<I> {
             Self::NoTarget => Outcome::NoTarget,
             Self::Hit => Outcome::Hit,
             Self::Missed => Outcome::Missed,
+            Self::SwungAtAir => Outcome::SwungAtAir,
+            Self::StruckBarrier => Outcome::StruckBarrier,
             Self::Aimed => Outcome::Aimed,
             Self::Fired => Outcome::Fired,
             Self::Misfire => Outcome::Misfire,
@@ -1224,6 +1236,7 @@ impl<'a> World<'a> {
                 action,
                 Action::Step(_)
                     | Action::Reach(_)
+                    | Action::ReachAt { .. }
                     | Action::Hurl { .. }
                     | Action::Open(_)
                     | Action::OpenHere
@@ -1434,6 +1447,12 @@ impl<'a> World<'a> {
                 };
                 cost = self.attack_cost();
                 self.strike(index, &mut cost, true)
+            }
+            Action::ReachAt { target, resident } => {
+                match self.reach_attack(target, resident, &mut cost) {
+                    refused @ (Outcome::NoTarget | Outcome::OutOfRange) => return refused,
+                    outcome => outcome,
+                }
             }
             Action::Step(direction) if self.scenario_melee_target(direction) => {
                 cost = self.attack_cost();
@@ -1686,7 +1705,7 @@ impl<'a> World<'a> {
             cost,
             elapsed,
             load,
-            matches!(action, Action::Reach(_)),
+            matches!(action, Action::Reach(_) | Action::ReachAt { .. }),
         );
         if let Some(old) = haul_from {
             self.follow_haul(old);

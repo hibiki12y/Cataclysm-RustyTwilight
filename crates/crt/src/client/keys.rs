@@ -450,6 +450,7 @@ mod tests {
             g.aim = Some(AimCursor {
                 target: g.mission.world.player(),
                 thrown: None,
+                reach: false,
             });
         }),
         ("crafting", "wasd.<", |g| g.mode = Mode::Crafting),

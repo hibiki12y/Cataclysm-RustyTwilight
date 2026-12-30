@@ -720,7 +720,8 @@ pub(crate) struct AimInfo {
     pub ammo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fire_mode: Option<String>,
-    pub recoil: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recoil: Option<u32>,
     pub distance: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_name: Option<String>,
@@ -2073,6 +2074,12 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
             None,
             Some(view.language.text("던지기", "Throw").to_owned()),
         )
+    } else if cursor.reach {
+        let name = world.weapon().map(|kind| {
+            view.name_of(&game.mission, world.weapon_instance(), kind)
+                .to_string()
+        });
+        (name, None, None)
     } else if let Some(gun) = world.wielded_ranged() {
         let wname = view
             .name_of(&game.mission, world.weapon_instance(), gun.weapon)
@@ -2083,7 +2090,12 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         (None, None, None)
     };
-    let preview = cursor.thrown.is_none().then(|| world.shot_preview(target));
+    let preview = if cursor.reach {
+        let line = world.reach_line(target);
+        Some(super::ranged::reach_preview(world, target, &line))
+    } else {
+        cursor.thrown.is_none().then(|| world.shot_preview(target))
+    };
     let blocked = preview.as_ref().is_some_and(|p| p.is_err());
     let (target_name, target_hp) = if let Some(monster) = world
         .monsters()
@@ -2110,7 +2122,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         (None, None)
     };
-    let recoil = world.target_recoil(target);
+    let recoil = (!cursor.reach).then(|| world.target_recoil(target));
     let hint = match &preview {
         Some(Err(outcome)) => view.shot_error(world, *outcome).to_owned(),
         _ => view

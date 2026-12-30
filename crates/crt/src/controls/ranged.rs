@@ -17,6 +17,9 @@ pub struct AimCursor {
     pub target: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thrown: Option<u64>,
+    /// The square is for the long weapon in the hands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reach: bool,
 }
 
 fn attitude(monster: &Monster<'_>, here: Point) -> MonsterAttitude {
@@ -56,7 +59,8 @@ fn subject(world: &World, at: Point) -> Option<Subject> {
 
 /// BN prefers hostiles over neutral wildlife. Keep the original distance
 /// order outside scenarios because replay directions use this starting point.
-fn targets(world: &World, thrown: Option<u64>) -> Vec<Point> {
+fn targets(world: &World, cursor: AimCursor) -> Vec<Point> {
+    let AimCursor { thrown, reach, .. } = cursor;
     let here = world.player();
     let scenario = world.scenario_origin().is_some();
     let skip_mount = scenario || world.native_companions_enabled();
@@ -87,15 +91,18 @@ fn targets(world: &World, thrown: Option<u64>) -> Vec<Point> {
                 && world.npc_at(at).is_some_and(|n| n.id == npc.id)
                 && world.can_see(at)
                 && !world.monsters().iter().any(|m| m.position == at)
-                && match thrown {
-                    Some(id) => world.throw_preview(id, at).is_ok(),
-                    None => world.shot_preview(at).is_ok(),
-                }
-                && world.shot_path(at).last() == Some(&at)
+                && (reach
+                    || match thrown {
+                        Some(id) => world.throw_preview(id, at).is_ok(),
+                        None => world.shot_preview(at).is_ok(),
+                    } && world.shot_path(at).last() == Some(&at))
             {
                 targets.push((at, true));
             }
         }
+    }
+    if reach {
+        targets.retain(|&(at, _)| world.weapon_reaches(at) && world.reach_line(at).stop.is_none());
     }
     targets.sort_unstable_by_key(|&(point, hostile)| {
         let dx = u64::from(point.x.abs_diff(here.x));
@@ -106,15 +113,22 @@ fn targets(world: &World, thrown: Option<u64>) -> Vec<Point> {
 }
 
 impl AimCursor {
-    fn initial(world: &World, thrown: Option<u64>) -> Self {
-        let visible = targets(world, thrown);
+    fn initial(world: &World, thrown: Option<u64>, reach: bool) -> Self {
+        let mut cursor = Self {
+            target: world.player(),
+            thrown,
+            reach,
+        };
+        let visible = targets(world, cursor);
         let previous = world.aim_target().filter(|at| {
-            thrown.is_none() && (world.scenario_origin().is_none() || visible.contains(at))
+            thrown.is_none()
+                && !reach
+                && (world.scenario_origin().is_none() || visible.contains(at))
         });
-        let target = previous
-            .or_else(|| visible.first().copied())
-            .unwrap_or_else(|| world.player());
-        Self { target, thrown }
+        if let Some(at) = previous.or_else(|| visible.first().copied()) {
+            cursor.target = at;
+        }
+        cursor
     }
 
     /// Out-of-range squares are valid cursor positions. Only the committed
@@ -123,11 +137,15 @@ impl AimCursor {
         world.ranged_enabled()
             && world.map().at(self.target).is_some()
             && self.thrown.map_or(true, |id| world.can_throw(id))
+            && (!self.reach || self.thrown.is_none() && world.reaches_squares())
     }
 
     /// The BN browser sends 'z' for regular aim because old replays use
     /// 'a' to move west. Throwing has no aim-and-fire choices.
     fn shot_aim(self, key: char) -> Option<ShotAim> {
+        if self.reach {
+            return None;
+        }
         match (self.thrown, key) {
             (None, 'z') => Some(ShotAim::Regular),
             (None, 'c') => Some(ShotAim::Careful),
@@ -136,8 +154,24 @@ impl AimCursor {
         }
     }
 
+    /// The gun in the hands is what the cursor aims.
+    pub fn shoots(self) -> bool {
+        self.thrown.is_none() && !self.reach
+    }
+
+    /// A visible enemy stands on the square.
+    pub(super) fn at_enemy(self, world: &World) -> bool {
+        match subject(world, self.target) {
+            Some(Subject::Monster { .. }) => world.monsters().iter().any(|m| {
+                m.position == self.target && attitude(m, world.player()) == MonsterAttitude::Attack
+            }),
+            Some(Subject::Resident { hostile, .. }) => hostile,
+            None => false,
+        }
+    }
+
     fn cycle(&mut self, world: &World, previous: bool) {
-        let visible = targets(world, self.thrown);
+        let visible = targets(world, *self);
         if visible.is_empty() {
             return;
         }
@@ -157,9 +191,9 @@ impl AimCursor {
         if let Some(id) = self.thrown {
             commands.push_str(&format!(";{id}@"));
         } else {
-            commands.push('*');
+            commands.push(if self.reach { '/' } else { '*' });
         }
-        let mut from = Self::initial(world, self.thrown).target;
+        let mut from = Self::initial(world, self.thrown, self.reach).target;
         if from == self.target {
             return;
         }
@@ -201,8 +235,17 @@ impl Session<'_> {
             self.mission.world.ranged_enabled(),
             "ranged controls are disabled"
         );
+        self.point_at(thrown, false)
+    }
+
+    /// BN `target_handler::mode_reach`.
+    pub(super) fn begin_reach(&mut self) -> Result<()> {
+        self.point_at(None, true)
+    }
+
+    fn point_at(&mut self, thrown: Option<u64>, reach: bool) -> Result<()> {
         if !self.mission.phase.finished() {
-            let cursor = AimCursor::initial(&self.mission.world, thrown);
+            let cursor = AimCursor::initial(&self.mission.world, thrown, reach);
             ensure!(cursor.valid(&self.mission.world), "select a carried item");
             self.cancel();
             self.mode = Mode::Aim;
@@ -226,11 +269,15 @@ impl Session<'_> {
                         return None;
                     }
                 }
-                match cursor.thrown {
-                    Some(id) => world.throw_preview(id, cursor.target),
-                    None => world.shot_preview(cursor.target),
+                if cursor.reach {
+                    world.weapon_reaches(cursor.target).then_some(())?;
+                } else {
+                    match cursor.thrown {
+                        Some(id) => world.throw_preview(id, cursor.target),
+                        None => world.shot_preview(cursor.target),
+                    }
+                    .ok()?;
                 }
-                .ok()?;
                 cursor.target
             }
             Mode::Panel if key == '.' => {
@@ -300,7 +347,7 @@ impl Session<'_> {
             }
             '[' | ']' => cursor.cycle(world, key == '['),
             '0' if self.mission.scenario_world() => cursor.target = world.player(),
-            'm' if cursor.thrown.is_none() => {
+            'm' if cursor.shoots() => {
                 self.mission.world.cycle_fire_mode()?;
                 // Selection is free. Record it independently of the live
                 // cursor so replay resumes movement before the next action.
@@ -320,10 +367,10 @@ impl Session<'_> {
                     &format!("Fire mode: {mode_label}"),
                 )));
             }
-            'o' if cursor.thrown.is_none() && world.can_switch_aim_ammo() => {
+            'o' if cursor.shoots() && world.can_switch_aim_ammo() => {
                 return self.open_panel(super::bn::AMMO.id);
             }
-            ':' | '-' if cursor.thrown.is_none() => {
+            ':' | '-' if cursor.shoots() => {
                 self.act(
                     key,
                     if key == ':' {
@@ -334,7 +381,7 @@ impl Session<'_> {
                 );
                 return Ok(());
             }
-            '+' if cursor.thrown.is_none() => {
+            '+' if cursor.shoots() => {
                 let before = subject(world, cursor.target);
                 self.act('+', Action::Aim(cursor.target));
                 if self.mission.phase.finished() {
@@ -346,7 +393,13 @@ impl Session<'_> {
                 self.mode = Mode::Aim;
             }
             '.' => {
-                let action = if let Some(id) = cursor.thrown {
+                let action = if cursor.reach {
+                    // The client has asked before this key.
+                    Action::ReachAt {
+                        target: cursor.target,
+                        resident: world.non_enemy_target(cursor.target),
+                    }
+                } else if let Some(id) = cursor.thrown {
                     Action::Throw {
                         id,
                         target: cursor.target,

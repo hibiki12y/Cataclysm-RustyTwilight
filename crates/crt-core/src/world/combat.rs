@@ -21,6 +21,7 @@ mod mounted;
 mod practice;
 mod projectile;
 pub(in crate::world) use projectile::ResidentShot;
+mod reach;
 mod reactions;
 mod strikes;
 mod targets;

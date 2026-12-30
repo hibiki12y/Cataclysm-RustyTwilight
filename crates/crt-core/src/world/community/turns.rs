@@ -147,10 +147,21 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn strike_npc(&mut self, target: Point, cost: &mut u32) -> Outcome {
+        self.strike_person(target, cost, false)
+    }
+
+    /// A blow from afar uses no technique and no mech.
+    pub(in crate::world) fn strike_person(
+        &mut self,
+        target: Point,
+        cost: &mut u32,
+        reach: bool,
+    ) -> Outcome {
+        let from_afar = reach.then(|| distance(self.player, target));
         if self
             .martial_weapon(self.weapon())
-            .and_then(|kind| self.preview_weapon_attack(kind))
-            .is_some_and(|a| !a.in_range(1))
+            .and_then(|kind| self.attack_on_a_person(kind, from_afar))
+            .is_some_and(|a| !a.in_range(from_afar.unwrap_or(1)))
         {
             return Outcome::Blocked;
         }
@@ -159,9 +170,9 @@ impl World<'_> {
         if piloting {
             self.spend_mech_power(2);
         }
-        let lesson = self.swing_lesson(self.weapon());
+        let lesson = self.swing_lesson(self.weapon(), from_afar);
         if self.residents_defend() {
-            let (mut report, swings) = self.swing_at_resident(id);
+            let (mut report, swings) = self.swing_at_resident(id, from_afar);
             if report.part.is_none() {
                 self.record_blow(report);
                 self.damage_dealt = 0;

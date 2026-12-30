@@ -198,6 +198,12 @@ impl Session<'_> {
             world.combat_enabled() && world.boarded_vehicle().is_none(),
             "cannot attack"
         );
+        // A newer game looks at every square in reach below.
+        let straight = if world.reaches_squares() {
+            1
+        } else {
+            world.reach().max(1)
+        };
         let mut reach_target = None;
         let mut edge_creatures = None;
         for dir in Direction::ALL {
@@ -224,7 +230,7 @@ impl Session<'_> {
                 continue;
             }
             let mut at = world.player();
-            for range in 1..=world.reach().max(1) {
+            for range in 1..=straight {
                 let Some(next) = at.neighbor(dir) else { break };
                 at = next;
                 let Some(cell) = world.map().at(at) else {
@@ -256,6 +262,16 @@ impl Session<'_> {
         if let Some(dir) = reach_target {
             self.key('/')?;
             return self.key(step_key(dir));
+        }
+        if self.mission.world.reaches_squares() {
+            self.begin_reach()?;
+            if self
+                .aim
+                .is_some_and(|cursor| cursor.at_enemy(&self.mission.world))
+            {
+                return self.key('.');
+            }
+            self.cancel();
         }
         if self.safe_mode_stops_step() {
             return Ok(());
