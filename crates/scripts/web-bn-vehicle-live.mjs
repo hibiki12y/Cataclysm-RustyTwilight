@@ -6,10 +6,8 @@ import { join } from 'node:path';
 import { restoreRepeats } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 
-/// Seed 42 parks the biker's motorcycle in an open field. Approach just the
-/// front wheel so the two e presses test automatic targeting and the actual
-/// examine menu. Only the walk should cost time or leave replay commands.
-async function inspect(context, origin) {
+/// Start a new character of one scenario and profession in an open field.
+async function begin(context, origin, scenario, profession) {
   const page = await context.newPage();
   const errors = [];
   const messages = [];
@@ -32,18 +30,62 @@ async function inspect(context, origin) {
   await page.keyboard.press('u');
   await page.locator('[data-id=free] .cg-pick').click();
   await page.locator('#cg-tab-scenario').click();
-  await page.locator('[data-id=wilderness] .cg-pick').click();
+  await page.locator(`[data-id=${scenario}] .cg-pick`).click();
   await page.selectOption('#cg-location', 'sloc_field');
   await page.locator('#cg-tab-profession').click();
-  await page.locator('[data-id=biker] .cg-pick').click();
+  await page.locator(`[data-id=${profession}] .cg-pick`).click();
   await page.locator('#cg-tab-overview').click();
   await page.fill('#cg-name', 'Rider');
   await page.locator('#cg-next:enabled').click();
-  await waitFor(() => messages.some(m => m.type === 'welcome' && m.role === 'player'), 'biker welcome');
+  await waitFor(() => messages.some(m => m.type === 'welcome' && m.role === 'player'), `${profession} welcome`);
   await page.locator('#btn-character').filter({ hasText: 'Rider' }).waitFor();
   await page.locator('#status-banner').waitFor({ state: 'hidden' });
+  return { page, errors, messages, commands, current: () => messages.at(-1).snapshot };
+}
 
-  const current = () => messages.at(-1).snapshot;
+/// The helicopter pilot of BN's last flight walks aboard, takes off, flies
+/// east and lands. The buttons and the panel must show what the keys do, the
+/// ground must stay in sight, and a step in the air must stay a small frame.
+async function fly(context, origin) {
+  const { page, errors, messages, current } = await begin(context, origin, 'last_flight', 'heli_pilot_scenario');
+  const press = async key => {
+    const before = messages.length;
+    await page.keyboard.press(key);
+    await waitFor(() => messages.length > before, 'flight input ' + key);
+    return current();
+  };
+  for (const key of ['ArrowLeft', 'ArrowLeft', ...Array(7).fill('ArrowUp'), '^', 'b', '^', 'e']) await press(key);
+  const craft = () => current().hud.vehicle_hud.flight;
+  assert.equal(craft().altitude, 0);
+  assert.ok(craft().lift > 100, 'the rotors must carry the craft');
+  assert.deepEqual(['<', '>'].filter(key => !current().actions.some(a => a.key === key)), [], 'buttons for touch');
+  await press('<');
+  await press('<');
+  assert.deepEqual([current().scene.floor, craft().altitude, craft().flying], [2, 2, true]);
+  await page.getByText(/altitude/i).first().waitFor();
+  const sizes = [];
+  for (let i = 0; i < 3; i++) {
+    const { scene } = await press('ArrowUp');
+    assert.equal(scene.floor, 2);
+    sizes.push(JSON.stringify(scene).length);
+  }
+  assert.ok(Math.max(...sizes) < 200_000, `frames in the air: ${sizes}`);
+  for (let i = 0; i < 4 && current().hud.vehicle_hud.speed; i++) await press('5');
+  await press('>');
+  await press('>');
+  assert.deepEqual([current().scene.floor, craft().altitude, craft().flying], [0, 0, false]);
+  const { action } = current();
+  await press('>');
+  assert.equal(current().action, action, 'a refused descent takes no turn');
+  await page.getByText('You are already landed!').filter({ visible: true }).first().waitFor();
+  assert.deepEqual(errors, []);
+}
+
+/// Seed 42 parks the biker's motorcycle in an open field. Approach just the
+/// front wheel so the two e presses test automatic targeting and the actual
+/// examine menu. Only the walk should cost time or leave replay commands.
+async function inspect(context, origin) {
+  const { page, errors, messages, commands, current } = await begin(context, origin, 'wilderness', 'biker');
   const start = current().scene;
   const wheel = start.cells.find(c => start.ids[c.contents?.vehicle?.part] === 'wheel_motorbike');
   assert.ok(wheel, 'the new biker must see the front wheel');
@@ -139,6 +181,14 @@ await withBrowsers(async (browser, engine) => {
     assert.equal(game.character.profession, 'biker');
     assert.equal(game.actions, '9wwwwww');
     console.log(engine, 'motorcycle examination OK');
+    const flight = join(dir, 'flight.json');
+    await withServer(browser, dir, args.map(a => a === save ? flight : a), async ({ context, origin, stop }) => {
+      await fly(context, origin);
+      await stop();
+    });
+    const { game: pilot } = JSON.parse(readFileSync(flight, 'utf8'));
+    assert.equal(pilot.character.profession, 'heli_pilot_scenario');
+    console.log(engine, 'helicopter flight OK');
   } finally {
     rmSync(dir, { recursive: true });
   }
