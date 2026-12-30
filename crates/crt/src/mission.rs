@@ -281,6 +281,11 @@ impl Start<'_> {
             "invalid scenario world settings"
         );
         ensure!(
+            data.world_setup().is_default()
+                || self.campaign && !self.tutorial && self.bn_import.is_none(),
+            "world options need a new campaign"
+        );
+        ensure!(
             self.frontier_spawns != Some(true)
                 || (self.campaign
                     && !self.tutorial

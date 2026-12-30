@@ -126,7 +126,7 @@ impl Ownership {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        overmap, specials, spiral, Geography, Land, PreparedGrid, Rng, ScenarioMap, Sites,
+        overmap, specials, spiral, Geography, Land, PreparedGrid, Rng, ScenarioMap, Shape, Sites,
     };
     use super::*;
     use serde_json::json;
@@ -142,6 +142,34 @@ mod tests {
             assert_eq!(cursor.position(center), om);
             cursor = cursor.next();
         }
+    }
+
+    const SHAPE: Shape = Shape {
+        city_size: 8,
+        city_spacing: 4,
+        special_spacing: 6,
+        special_density: 1.0,
+    };
+
+    /// What: worlds with other cities do not share overmaps. Why: rooms of a
+    /// server share the data and often a seed. How: the same seed and place
+    /// with another city size must be drawn again, the first one must not.
+    #[test]
+    fn another_shape_of_the_world_is_another_overmap() {
+        let source = fixture();
+        let cities = Shape {
+            city_size: 2,
+            ..SHAPE
+        };
+        let first = source.cached(SHAPE, 1, [0, 0], &[], |_| Grid::new(1, [0, 0]));
+        let mut drawn = false;
+        let other = source.cached(cities, 1, [0, 0], &[], |_| {
+            drawn = true;
+            Grid::new(1, [0, 0])
+        });
+        assert!(drawn && !Arc::ptr_eq(&first, &other));
+        let again = source.cached(SHAPE, 1, [0, 0], &[], |_| panic!("duplicate draw"));
+        assert!(Arc::ptr_eq(&first, &again));
     }
 
     fn fixture() -> Geography {
@@ -173,7 +201,7 @@ mod tests {
         let center = [-1200, 500];
         let order = spiral(center, 1);
         let draw = |om: Pos, excluded: &[String]| {
-            source.cached(42, om, excluded, |_| {
+            source.cached(SHAPE, 42, om, excluded, |_| {
                 let mut grid = Grid::new(42, om);
                 if om == center {
                     grid.land.fill(Land::Forest);
@@ -199,7 +227,7 @@ mod tests {
             expected.insert(om, grid);
         }
         for i in 0..50 {
-            source.cached(99, [i, 0], &[], |_| Grid::new(99, [i, 0]));
+            source.cached(SHAPE, 99, [i, 0], &[], |_| Grid::new(99, [i, 0]));
         }
         let mut restored = Ownership::from_start(&draw(center, &[]));
         for &om in order[1..].iter().rev() {
@@ -236,13 +264,13 @@ mod tests {
     #[test]
     fn an_inflight_draw_survives_cache_pressure() {
         let source = fixture();
-        let first = source.cached(1, [0, 0], &[], |_| {
+        let first = source.cached(SHAPE, 1, [0, 0], &[], |_| {
             for x in 1..=50 {
-                source.cached(1, [x, 0], &[], |_| Grid::new(1, [x, 0]));
+                source.cached(SHAPE, 1, [x, 0], &[], |_| Grid::new(1, [x, 0]));
             }
             Grid::new(1, [0, 0])
         });
-        let next = source.cached(1, [0, 0], &[], |_| panic!("duplicate draw"));
+        let next = source.cached(SHAPE, 1, [0, 0], &[], |_| panic!("duplicate draw"));
         assert!(Arc::ptr_eq(&first, &next));
     }
 
@@ -252,7 +280,7 @@ mod tests {
     fn ownership_variants_share_only_the_prepared_grid() {
         let source = fixture();
         let at = [2, -3];
-        let raw = source.cached(1, at, &[], |base| {
+        let raw = source.cached(SHAPE, 1, at, &[], |base| {
             let prepared = base.get_or_init(|| PreparedGrid {
                 grid: Grid::new(1, at),
                 rng: Rng::new(1),
@@ -263,7 +291,7 @@ mod tests {
             grid
         });
         let excluded = ["cabin".to_owned()];
-        let variant = source.cached(1, at, &excluded, |base| {
+        let variant = source.cached(SHAPE, 1, at, &excluded, |base| {
             base.get()
                 .expect("the same terrain was prepared")
                 .grid
@@ -273,9 +301,9 @@ mod tests {
         assert_eq!(variant.label([1, 1, 0]), "field");
         assert!(Arc::ptr_eq(
             &variant,
-            &source.cached(1, at, &excluded, |_| panic!("duplicate variant"))
+            &source.cached(SHAPE, 1, at, &excluded, |_| panic!("duplicate variant"))
         ));
-        source.cached(2, at, &[], |base| {
+        source.cached(SHAPE, 2, at, &[], |base| {
             assert!(base.get().is_none(), "different seeds shared a base");
             Grid::new(2, at)
         });

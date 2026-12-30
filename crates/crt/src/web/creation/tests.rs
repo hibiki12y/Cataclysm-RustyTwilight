@@ -3,6 +3,7 @@ mod notes;
 mod overmap;
 mod travel;
 mod windows;
+mod worlds;
 
 use super::*;
 use crate::checkpoint;

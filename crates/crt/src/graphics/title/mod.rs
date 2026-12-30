@@ -435,6 +435,7 @@ impl Title {
         options.add_artifacts(&mut data, Some(&saved))?;
         load_resume_powers(&saved, &mut data, paths.data, plan.as_ref())?;
         crate::mod_notice::print(&data, &[], lang);
+        let data = saved.world_catalog(&data)?.unwrap_or(data);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;
         window.campaign(paths, game, &data, &maps, plan.as_ref(), true)

@@ -2205,6 +2205,12 @@ fn run() -> Result<()> {
                 )?;
             }
             mod_notice::print(&data, approved, language);
+            // The options of the world lie over the data that is loaded now.
+            let world = match &saved {
+                Some(saved) => saved.world_catalog(&data)?,
+                None => None,
+            };
+            let data = world.map_or(data, ManuallyDrop::new);
             let interactive =
                 graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
             let mut web_server = web_addr

@@ -670,25 +670,26 @@ impl Construction {
 
 impl Catalog {
     pub(super) fn index_constructions(&mut self) {
-        self.builds_by_group.clear();
-        self.builds_by_post_terrain.clear();
-        self.builds_by_post_furniture.clear();
-        for (id, plan) in &self.builds {
+        let this = &mut **self;
+        this.builds_by_group.clear();
+        this.builds_by_post_terrain.clear();
+        this.builds_by_post_furniture.clear();
+        for (id, plan) in &this.builds {
             if plan.rules.group.is_empty() {
                 continue;
             }
-            self.builds_by_group
+            this.builds_by_group
                 .entry(plan.rules.group.clone())
                 .or_default()
                 .push(id.clone());
             if let Some(ter) = &plan.post_terrain {
-                self.builds_by_post_terrain
+                this.builds_by_post_terrain
                     .entry(ter.clone())
                     .or_default()
                     .push(id.clone());
             }
             if let Some(furn) = &plan.post_furniture {
-                self.builds_by_post_furniture
+                this.builds_by_post_furniture
                     .entry(furn.clone())
                     .or_default()
                     .push(id.clone());

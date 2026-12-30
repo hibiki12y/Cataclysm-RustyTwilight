@@ -335,9 +335,34 @@ pub(crate) struct Late {
     pub(crate) monsters: BTreeSet<String>,
 }
 
-/// Base-game definitions indexed separately, as in BN's two generic factories.
+/// The data of BN and its mods, under the options of one world. A world with
+/// options of its own shares the definitions, see [`Catalog::for_world`].
 #[derive(Debug)]
 pub struct Catalog {
+    shared: Arc<CatalogData>,
+    options: GameOptions,
+    /// The choices of the player in `options`.
+    setup: crate::setup::WorldSetup,
+}
+
+impl std::ops::Deref for Catalog {
+    type Target = CatalogData;
+
+    fn deref(&self) -> &CatalogData {
+        &self.shared
+    }
+}
+
+/// The data changes only while it is read, before any world shares it.
+impl std::ops::DerefMut for Catalog {
+    fn deref_mut(&mut self) -> &mut CatalogData {
+        Arc::get_mut(&mut self.shared).expect("data that no world shares yet")
+    }
+}
+
+/// Base-game definitions indexed separately, as in BN's two generic factories.
+#[derive(Debug)]
+pub struct CatalogData {
     /// Unique identifier for caching validation results against this exact catalog.
     pub(crate) id: u64,
     source: Option<PathBuf>,
@@ -396,7 +421,6 @@ pub struct Catalog {
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
-    options: GameOptions,
     stamina: StaminaRules,
     needs: NeedsRates,
     healing_rate: f32,
@@ -810,6 +834,25 @@ impl Catalog {
 
     pub fn options(&self) -> &GameOptions {
         &self.options
+    }
+
+    /// What the player chose for this world, for its save. The mods are left
+    /// out, because the client keeps them with their fingerprint.
+    pub fn world_setup(&self) -> &crate::setup::WorldSetup {
+        &self.setup
+    }
+
+    pub(crate) fn with_world(&self, options: GameOptions, setup: crate::setup::WorldSetup) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            options,
+            setup,
+        }
+    }
+
+    /// Whether the data of this mod is loaded. The core always is.
+    pub(crate) fn has_mod(&self, id: &str) -> bool {
+        id == "bn" || self.mod_sources.iter().any(|info| info.id == id)
     }
 
     /// The highest intensity of a field.
@@ -1706,7 +1749,7 @@ impl Sources {
         );
         let (takedown, special_builds, builds) = builds_res?;
         static NEXT_CATALOG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let mut catalog = Catalog {
+        let shared = CatalogData {
             id: NEXT_CATALOG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             source: None,
             files: None,
@@ -1770,7 +1813,6 @@ impl Sources {
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
             healing_rate: self.healing_rate.unwrap_or(0.0002),
-            options,
             climate: self.climate,
             emissions: self.emissions,
             compactions: self.compactions,
@@ -1795,6 +1837,11 @@ impl Sources {
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),
+        };
+        let mut catalog = Catalog {
+            shared: Arc::new(shared),
+            options,
+            setup: Default::default(),
         };
         if let Some(settings) = self.region {
             catalog.region = settings.compile(&catalog).context("default region")?;

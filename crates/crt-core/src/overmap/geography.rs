@@ -309,11 +309,39 @@ struct PreparedGrid {
     trailheads: bool,
 }
 
+/// The options of the world that shape an overmap. Worlds that share the data
+/// must not share overmaps when these differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    city_size: i32,
+    city_spacing: i32,
+    special_spacing: i32,
+    special_density: f64,
+}
+
+impl Shape {
+    fn of(data: &Catalog) -> Self {
+        let options = data.options();
+        let int =
+            |name, default, low, high| options.int(name).unwrap_or(default).clamp(low, high) as i32;
+        Self {
+            city_size: int("CITY_SIZE", 8, 0, 16),
+            city_spacing: int("CITY_SPACING", 4, 0, 8),
+            special_spacing: int("SPECIALS_SPACING", 6, -1, 72),
+            special_density: options
+                .number("SPECIALS_DENSITY")
+                .unwrap_or(1.0)
+                .clamp(0.01, 10.0),
+        }
+    }
+}
+
 /// A rare location can inspect up to 49 overmaps before making a choice.
 /// Share in-flight draws for identical world seeds, including parallel
 /// starts, and release the cache lock before doing any terrain generation.
 #[derive(Debug)]
 struct CachedGrid {
+    shape: Shape,
     seed: u64,
     om: Pos,
     excluded: Vec<String>,
@@ -355,30 +383,33 @@ impl Geography {
     }
 
     fn grid_excluding(&self, data: &Catalog, seed: u64, om: Pos, excluded: &[String]) -> Arc<Grid> {
-        self.cached(seed, om, excluded, |base| {
-            let prepared = base.get_or_init(|| self.prepare(data, seed, om));
+        let shape = Shape::of(data);
+        self.cached(shape, seed, om, excluded, |base| {
+            let prepared = base.get_or_init(|| self.prepare(shape, seed, om));
             self.draw(prepared.clone(), excluded)
         })
     }
 
     fn cached(
         &self,
+        shape: Shape,
         seed: u64,
         om: Pos,
         excluded: &[String],
         draw: impl FnOnce(&OnceLock<PreparedGrid>) -> Grid,
     ) -> Arc<Grid> {
+        let same = |grid: &CachedGrid| grid.seed == seed && grid.om == om && grid.shape == shape;
         let slot = {
             let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
             let slot = if let Some(i) = recent
                 .iter()
-                .position(|grid| grid.seed == seed && grid.om == om && grid.excluded == excluded)
+                .position(|grid| same(grid) && grid.excluded == excluded)
             {
                 recent.remove(i).expect("cached overmap")
             } else {
                 let base = recent
                     .iter()
-                    .find(|grid| grid.seed == seed && grid.om == om)
+                    .find(|grid| same(grid))
                     .map(|grid| grid.base.clone())
                     .unwrap_or_default();
                 // A slow draw may still have callers waiting on its OnceLock.
@@ -390,6 +421,7 @@ impl Geography {
                     recent.remove(i);
                 }
                 Arc::new(CachedGrid {
+                    shape,
                     seed,
                     om,
                     excluded: excluded.to_vec(),
@@ -405,21 +437,12 @@ impl Geography {
             .clone()
     }
 
-    fn prepare(&self, data: &Catalog, seed: u64, om: Pos) -> PreparedGrid {
+    fn prepare(&self, shape: Shape, seed: u64, om: Pos) -> PreparedGrid {
         let mut grid = Grid::new(seed, om);
         let mut rng = Rng::overmap(seed, om[0], om[1]);
-        let size = data.options().int("CITY_SIZE").unwrap_or(8).clamp(0, 16) as i32;
-        let spacing = data.options().int("CITY_SPACING").unwrap_or(4).clamp(0, 8) as i32;
-        grid.special_spacing = data
-            .options()
-            .int("SPECIALS_SPACING")
-            .unwrap_or(6)
-            .clamp(-1, 72) as i32;
-        grid.special_density = data
-            .options()
-            .number("SPECIALS_DENSITY")
-            .unwrap_or(1.0)
-            .clamp(0.01, 10.0);
+        let (size, spacing) = (shape.city_size, shape.city_spacing);
+        grid.special_spacing = shape.special_spacing;
+        grid.special_density = shape.special_density;
         landscape::generate(&mut grid, &mut rng);
         cities::generate(&mut grid, &mut rng, size, spacing, &self.sites);
         roads::trails(&mut grid, &mut rng);

@@ -1,0 +1,132 @@
+//! Games in a world whose options the player chose.
+
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
+
+use crt_core::{
+    setup::{world_options, OptionKind, WorldSetup},
+    OptionValue,
+};
+
+use super::*;
+
+fn draft() -> CharacterOptions {
+    CharacterOptions {
+        name: Some("이현".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    }
+}
+
+/// Start, play some minutes, save, open and save again.
+fn plays(data: &Catalog, turns: usize) -> Vec<u8> {
+    let (_, maps) = checkout();
+    let options = draft();
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    for _ in 0..turns {
+        game.key('.').unwrap();
+    }
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let opened = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert!(checkpoint::encode(data, &opened).unwrap() == bytes);
+    bytes
+}
+
+/// What: a setup without choices is the game of today. Why: it must not move
+/// a world, nor add to its save. How: the same seed with and without it, also
+/// when a client names every default.
+#[test]
+fn a_world_without_choices_is_the_same_world() {
+    let (data, _) = checkout();
+    let before = plays(data, 3);
+    let named = world_options(data.options());
+    let named = WorldSetup {
+        options: (named.into_iter())
+            .map(|option| (option.id.to_owned(), option.default))
+            .collect(),
+        ..Default::default()
+    };
+    for setup in [WorldSetup::default(), named] {
+        let world = data.for_world(&setup).unwrap();
+        assert!(plays(&world, 3) == before);
+    }
+}
+
+/// What: a save keeps the choices, and opens only under them. Why: the map
+/// comes from the seed and the options each time a save is opened. How: save a
+/// world with a name and small cities, find the options in the file, open it
+/// on the shared data by itself, and refuse it on another world.
+#[test]
+fn a_save_opens_with_the_options_of_its_world() {
+    let (data, maps) = checkout();
+    let mut setup = WorldSetup {
+        name: Some("새 터전".into()),
+        ..Default::default()
+    };
+    setup.set_option("CITY_SIZE", "2").unwrap();
+    let world = data.for_world(&setup).unwrap();
+    let bytes = plays(&world, 1);
+    assert!(bytes != plays(data, 1));
+    let error = checkpoint::decode_with_maps(&bytes, data, maps)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("other options"), "{error:#}");
+
+    let path = std::env::temp_dir().join(format!("crt-world-setup-{}", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    let saved = checkpoint::load(&path);
+    std::fs::remove_file(&path).unwrap();
+    let saved = saved.unwrap();
+    assert_eq!(saved.world, setup);
+    let again = saved.world_catalog(data).unwrap().unwrap();
+    assert_eq!(again.world_setup(), &setup);
+    checkpoint::restore_authorized(saved, &again, Some(maps), &[]).unwrap();
+}
+
+/// What: every option at both ends of its range. Why: a rule that reads an
+/// option must stand its extremes, in play and in a save. How: a world for
+/// each value, with some minutes of play, saved and opened.
+#[test]
+fn every_option_can_stand_its_extremes() {
+    let (data, _) = checkout();
+    let mut cases = vec![];
+    for option in world_options(data.options()) {
+        let values = match option.kind {
+            OptionKind::Bool => [false, true].map(OptionValue::Bool).to_vec(),
+            OptionKind::Int { min, max, .. } => [min, max].map(OptionValue::Int).to_vec(),
+            OptionKind::Float { min, max, .. } => [min, max].map(OptionValue::Float).to_vec(),
+            OptionKind::Choice => (option.choices.iter())
+                .map(|choice| OptionValue::Text(choice.id.to_owned()))
+                .collect(),
+        };
+        let values = values.into_iter().filter(|value| *value != option.default);
+        cases.extend(values.map(|value| (option.id, value)));
+    }
+    let next = AtomicUsize::new(0);
+    let slow = Mutex::new(vec![]);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some((id, value)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let setup = WorldSetup {
+                        options: [((*id).to_owned(), value.clone())].into(),
+                        ..Default::default()
+                    };
+                    let begun = std::time::Instant::now();
+                    let world = data.for_world(&setup).unwrap();
+                    assert!(world.world_setup() == &setup, "{id}");
+                    plays(&world, 5);
+                    slow.lock().unwrap().push((begun.elapsed(), *id, value));
+                }
+            });
+        }
+    });
+    let mut slow = slow.into_inner().unwrap();
+    slow.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
+    println!("{:?}", &slow[..5]);
+}

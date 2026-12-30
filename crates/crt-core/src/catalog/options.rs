@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod built_in;
@@ -92,7 +93,8 @@ const ONCE: [&str; 9] = [
 ];
 
 /// A value with the type that its `stype` declares.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum OptionValue {
     Bool(bool),
     Int(i64),
@@ -172,31 +174,48 @@ pub struct GameOption {
     pub default: Option<OptionValue>,
     /// The mod that set the value last. None for the core data and the world.
     pub mod_id: Option<String>,
-    /// Only a row in the data outranks a setting of the world.
-    from_data: bool,
+    origin: Origin,
+}
+
+/// Who set an option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// A row in the data, which outranks every setting of the world.
+    Data,
+    /// The files of an imported BN world.
+    World,
+    /// The player, when they set up a world of CRT. The setup offers only
+    /// options that have an effect.
+    Setup,
 }
 
 impl GameOption {
+    fn from_data(&self) -> bool {
+        self.origin == Origin::Data
+    }
+
     /// CRT can only switch training off, and only while the scripts of the
     /// mod that asks for it run.
     fn applied(&self, name: &str, scripts: &[String]) -> bool {
         // Scenario geography reads these data overrides. They cannot
         // rearrange an imported world's already generated terrain.
         match name {
-            "CITY_SIZE" if self.from_data => return matches!(self.value, OptionValue::Int(0..=16)),
-            "CITY_SPACING" if self.from_data => {
+            "CITY_SIZE" if self.from_data() => {
+                return matches!(self.value, OptionValue::Int(0..=16))
+            }
+            "CITY_SPACING" if self.from_data() => {
                 return matches!(self.value, OptionValue::Int(0..=8))
             }
-            "SPECIALS_SPACING" if self.from_data => {
+            "SPECIALS_SPACING" if self.from_data() => {
                 return matches!(self.value, OptionValue::Int(-1..=72))
             }
-            "SPECIALS_DENSITY" if self.from_data => {
+            "SPECIALS_DENSITY" if self.from_data() => {
                 return matches!(self.value, OptionValue::Float(n) if (0.01..=10.0).contains(&n));
             }
-            "DISTANCE_INITIAL_VISIBILITY" if self.from_data => {
+            "DISTANCE_INITIAL_VISIBILITY" if self.from_data() => {
                 return matches!(self.value, OptionValue::Int(3..=20));
             }
-            "CIRCLEDIST" if self.from_data => return matches!(self.value, OptionValue::Bool(_)),
+            "CIRCLEDIST" if self.from_data() => return matches!(self.value, OptionValue::Bool(_)),
             "BLACK_ROAD" | "STATIC_NPC" | "ENFORCE_PROFESSION_AGE_RANGE" => {
                 return matches!(self.value, OptionValue::Bool(_));
             }
@@ -278,7 +297,38 @@ impl GameOptions {
     /// Add a setting of the world and say whether it counts. As in BN, a row
     /// in the core data or in a mod outranks it.
     pub fn set_world(&mut self, name: &str, value: OptionValue, default: OptionValue) -> bool {
-        if self.get(name).is_some_and(|option| option.from_data) {
+        self.set(name, value, default, Origin::World)
+    }
+
+    /// The same options under what a player chose for a new world. A choice
+    /// that an earlier setup made does not remain.
+    pub(crate) fn chosen<'a>(
+        &self,
+        choices: impl IntoIterator<Item = (&'a str, OptionValue, OptionValue)>,
+    ) -> Self {
+        let mut options = self.clone();
+        options
+            .entries
+            .retain(|_, option| option.origin != Origin::Setup);
+        for (name, value, default) in choices {
+            options.set(name, value, default, Origin::Setup);
+        }
+        options
+    }
+
+    /// The mod or the core data that fixes this option.
+    pub(crate) fn fixed(&self, name: &str) -> Option<&GameOption> {
+        self.get(name).filter(|option| option.from_data())
+    }
+
+    fn set(
+        &mut self,
+        name: &str,
+        value: OptionValue,
+        default: OptionValue,
+        origin: Origin,
+    ) -> bool {
+        if self.get(name).is_some_and(|option| option.from_data()) {
             return false;
         }
         self.entries.insert(
@@ -287,7 +337,7 @@ impl GameOptions {
                 value,
                 default: Some(default),
                 mod_id: None,
-                from_data: false,
+                origin,
             },
         );
         true
@@ -305,6 +355,7 @@ impl GameOptions {
             .map(|(name, option)| (name.as_str(), option))
             .filter(|(name, option)| {
                 option.default.as_ref() != Some(&option.value)
+                    && option.origin != Origin::Setup
                     && !option.applied(name, scripts)
                     && !UNUSED.contains(name)
             })
@@ -316,7 +367,7 @@ impl GameOptions {
         self.entries
             .iter()
             .filter(|(name, option)| {
-                !option.from_data
+                !option.from_data()
                     && option.default.as_ref() != Some(&option.value)
                     && !option.applied(name, &[])
                     && !UNUSED.contains(&name.as_str())
@@ -411,7 +462,7 @@ impl Loader {
                     value,
                     default,
                     mod_id: self.mod_id.clone(),
-                    from_data: true,
+                    origin: Origin::Data,
                 },
             );
         } else {
