@@ -556,6 +556,10 @@ impl View {
             Some(TravelError::Blocked) => lang
                 .text("지금은 이동할 수 없습니다.", "You cannot travel right now.")
                 .into(),
+            None if travel.path.is_empty() => {
+                let note = game.map_notes.at(center);
+                note.map_or_else(String::new, |note| note.shown(lang).text)
+            }
             None => lang.travel_destination(&travel.path),
         };
         if !status.is_empty() || lines[2].is_empty() {
@@ -609,6 +613,15 @@ impl View {
         let view = session.scenario_controls.map_view;
         let cities = path.map_or_else(Vec::new, |_| atlas.cities(lang, z));
         let labels = city_letters(&cities, [x, y], [radius_x, radius_y]);
+        // The marks of the player are as private as the route.
+        let marks = path.map(|_| &session.map_notes);
+        let notes: HashMap<_, _> = marks
+            .filter(|_| !view.bare)
+            .into_iter()
+            .flat_map(|marks| marks.iter())
+            .filter(|note| note.z == z)
+            .map(|note| (note.position(), note.shown(lang)))
+            .collect();
         let path = path.filter(|_| !view.bare).unwrap_or_default();
         let route: HashSet<_> = path.iter().copied().collect();
         let mut grid = Vec::new();
@@ -642,12 +655,25 @@ impl View {
                 } else if tile.glyph != '@' && !legend.iter().any(|entry| entry.name == tile.name) {
                     legend.push(tile);
                 }
-                if !route.is_empty() && known.is_some() && !tile.target && tile.glyph != '@' {
-                    // tile_at already checked both offsets for overflow.
-                    let at = [x + dx, y + dy, z];
-                    if route.contains(&at) {
-                        tile.glyph = if path.last() == Some(&at) { 'X' } else { '+' };
-                        tile.fg = MINT;
+                let at = [x.saturating_add(dx), y.saturating_add(dy), z];
+                if let Some(marks) = marks.filter(|_| !tile.target && tile.glyph != '@') {
+                    if known.is_some() {
+                        if marks.is_explored(at) {
+                            tile.fg = 8;
+                        }
+                        if !view.bare && marks.is_path(at) {
+                            tile.glyph = '!';
+                            tile.fg = 12;
+                        }
+                        if route.contains(&at) {
+                            tile.glyph = if path.last() == Some(&at) { 'X' } else { '+' };
+                            tile.fg = MINT;
+                        }
+                    }
+                    // Only a note can cover a square that nobody has seen.
+                    if let Some(note) = notes.get(&at) {
+                        tile.glyph = note.glyph;
+                        tile.fg = map_colors(note.color).0;
                     }
                 }
                 if dx == 0 && dy == 0 {
@@ -675,20 +701,44 @@ impl View {
             row.push_str(&format!("   {marker} {}", fit_name(tile.name, space)));
         }
         lines.extend(grid);
-        let mut keys = lang
-            .text(
+        let journal = game.world.community_enabled() && !game.phase.finished();
+        let mut keys = String::new();
+        if let Some(marks) = marks {
+            // The most useful ones first. F1 lists them all.
+            for (offered, ko, en) in [
+                (true, "m / Esc 닫기", "m / Esc close"),
+                (true, "F1 더 보기", "F1 more"),
+                (true, "N 메모", "N note"),
+                (true, "/ 찾기", "/ search"),
+                (true, "0 중심", "0 center"),
+                (true, "< > 층", "< > floor"),
+                (true, "f 고속", "f fast"),
+                (marks.at(center).is_some(), "D 메모 삭제", "D delete note"),
+                (marks.iter().next().is_some(), "L 메모 리스트", "L notes"),
+                (journal, "M 임무", "M missions"),
+                (true, "E 탐사 완료", "E explored"),
+                (true, "P 여행 경로", "P path"),
+                (true, "c 웨이포인트", "c waypoint"),
+                (true, "O 표시 덮기", "O overlays"),
+                (true, "A 지형 코드", "A land use"),
+                (true, "C 도시", "C cities"),
+                (true, "T 오솔길", "T trails"),
+            ] {
+                let hint = lang.text(ko, en);
+                let gap = if keys.is_empty() { "" } else { "  " };
+                if offered && keys.width() + gap.len() + hint.width() <= usize::from(cols) {
+                    keys.push_str(gap);
+                    keys.push_str(hint);
+                }
+            }
+        } else {
+            keys.push_str(lang.text(
                 "m / Esc 닫기  방향키 이동  0 중심  f 고속  < > 층",
                 "m / Esc close  Arrows pan  0 center  f fast  < > floor",
-            )
-            .to_owned();
-        if game.world.community_enabled() && !game.phase.finished() && cols >= 68 {
-            keys.push_str(lang.text("  M 임무", "  M missions"));
-        }
-        if cols >= 110 {
-            keys.push_str(lang.text(
-                "  O 표시 덮기  A 지형 코드  C 도시  T 오솔길",
-                "  O overlays  A land use  C cities  T trails",
             ));
+            if journal && cols >= 68 {
+                keys.push_str(lang.text("  M 임무", "  M missions"));
+            }
         }
         lines.push(fit_name(&keys, usize::from(cols)));
         lines

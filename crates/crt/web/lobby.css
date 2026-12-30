@@ -854,6 +854,22 @@ button {
   .motd-keys-grid { grid-template-columns: 1fr; }
   .bn-footer { min-height: 52px; font-size: 12px; }
   .text-input { font-size: 16px; }
+  /* Each room is a card with its buttons beside the name of the player. */
+  .games-table, .games-table tbody { display: block; }
+  .games-table thead { display: none; }
+  .games-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 8px 4px;
+    border-bottom: 1px dotted var(--bn-dgray);
+  }
+  .games-table td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .games-table td:nth-child(2) { grid-column: 1 / -1; }
+  .games-table td:nth-child(even):not(:nth-child(2)) { text-align: right; }
+  .games-table td:last-child { grid-area: 1 / 2; }
+  .games-table td:last-child .btn { min-height: 36px; padding-inline: 14px; }
+  .games-table td[data-label]::before { content: attr(data-label) " "; color: var(--bn-gray); }
 }
 
 @media (max-width: 360px) {

@@ -4129,7 +4129,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .bn-limbs, .bn-char, .bn-stats { grid-template-columns: 15ch 15ch minmax(0, 1fr); gap: 0; }
   .bn-carry, .bn-needs, .bn-mana { grid-template-columns: 22ch minmax(0, 1fr); gap: 0; }
   .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
-    :is(.bn-limbs, .bn-char, .bn-stats, .bn-carry, .bn-needs, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+    :is(.bn-limbs, .bn-char, .bn-stats, .bn-mana) { grid-template-columns: 16ch minmax(0, 1fr); }
+  /* `draw_weightvolume_compact`: 32 columns hold one of these values in a row. */
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
+    :is(.bn-carry, .bn-needs) { grid-template-columns: minmax(0, 1fr); }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-row { flex-wrap: wrap; }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-links { flex-basis: 100%; }
   .app-shell[data-sidebar-style] .bn-loc-block { gap: 0; }
   .bn-overmap { border: 0; padding: 0; line-height: 16px; }
   .bn-overmap.om-cols-5 { grid-template-columns: repeat(5, 1ch); }
@@ -4411,6 +4416,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
+  /* The speed and the counter stand beside the tabs, which scroll in the rest of the row. */
+  .viewport-modal:has(> .recipe-categories) { --header: 44ch; }
+  .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
+  .viewport-modal > .recipe-categories { gap: 1ch; }
+  .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: var(--header); }
+  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
+    right: 4px; width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
+  }
   .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
   .recipe-categories .recipe-tab, .construction-tab {
     position: relative; overflow: visible; min-height: 24px; padding: 0 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;

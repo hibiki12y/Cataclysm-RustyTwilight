@@ -170,8 +170,7 @@ fn a_full_bucket_spills_when_it_goes_into_the_bag() {
 fn a_bucket_on_the_ground_is_filled_cleaned_and_drunk_from() {
     let mut w = start(Wave::CURRENT);
     let river = Point { x: 1, y: 1 };
-    let zone = w.active_zone().to_owned();
-    w.place_test_terrain(&zone, river, "t_water_sh").unwrap();
+    w.lay_terrain(river, "t_water_sh").unwrap();
     carry(&mut w, "pur_tablets");
     let bucket = w.place_single_by_id(EAST, "bucket").unwrap();
     let drawn = w.fill_from_source(river, bucket).unwrap();

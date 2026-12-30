@@ -968,11 +968,7 @@ fn serve_on_with_timeouts<'a>(
     let initial_locale = config
         .locale
         .unwrap_or_else(|| Language::default().locale());
-    let mission = &game.mission;
-    let created = mission.character_options();
-    if created.is_some_and(|o| o.map_start) || mission.imported_world() {
-        config.languages.enable_survivor_names();
-    }
+    config.languages.enable_names_of(&game.mission);
     let (default_lang, notices) = config.languages.open(initial_locale);
     for notice in notices {
         eprintln!("{}", notice.text(default_lang));

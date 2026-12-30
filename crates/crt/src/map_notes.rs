@@ -239,7 +239,7 @@ impl NoteSheet {
 /// Maximum number of saved overmap notes in one campaign.
 const MAX_NOTES: usize = 512;
 /// The BN notes manager accepts 0 (the marked tile alone) through 20.
-const MAX_DANGER_RADIUS: u8 = 20;
+pub(crate) const MAX_DANGER_RADIUS: u8 = 20;
 
 /// Short codes in BN's color manager are case-sensitive.
 fn note_color(code: &str) -> &'static str {
@@ -360,9 +360,33 @@ impl MapNote {
             && !self.text.chars().any(char::is_control)
     }
 
-    fn position(&self) -> [i32; 3] {
+    pub(crate) fn position(&self) -> [i32; 3] {
         [self.coord.x, self.coord.y, self.z]
     }
+
+    /// The note without the codes for its glyph, colour and picture.
+    pub(crate) fn shown(&self, language: Language) -> ShownNote {
+        let display = parse_note(&self.text);
+        ShownNote {
+            glyph: display
+                .symbol
+                .or_else(|| fits_cell(self.symbol).then_some(self.symbol))
+                .unwrap_or('N'),
+            color: display.color,
+            text: if self.auto {
+                auto::words(display.text, language)
+            } else {
+                display.text.to_owned()
+            },
+        }
+    }
+}
+
+/// What a screen writes of a note.
+pub(crate) struct ShownNote {
+    pub glyph: char,
+    pub color: &'static str,
+    pub text: String,
 }
 
 /// Deterministic collection of overmap notes keyed by `(x, y, z)`.
@@ -492,24 +516,16 @@ impl MapNotes {
                     }
                     value.to_owned()
                 };
-                let display = parse_note(&n.text);
-                let shown = if n.auto {
-                    auto::words(display.text, language)
-                } else {
-                    display.text.to_owned()
-                };
+                let shown = n.shown(language);
                 NoteEntry {
                     note: MapNote {
                         text: title(&n.text),
-                        symbol: display
-                            .symbol
-                            .or_else(|| fits_cell(n.symbol).then_some(n.symbol))
-                            .unwrap_or('N'),
+                        symbol: shown.glyph,
                         ..*n
                     },
-                    display: title(&shown),
-                    color: display.color,
-                    sprite: display.sprite.map(title),
+                    display: title(&shown.text),
+                    color: shown.color,
+                    sprite: parse_note(&n.text).sprite.map(title),
                     label: note_label(&n.text).map(title),
                     dangerous: self.is_dangerous(n.position()),
                 }

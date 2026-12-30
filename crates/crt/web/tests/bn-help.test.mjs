@@ -1568,6 +1568,20 @@ test('a help topic shows the keys of the player and the colours of the text', t 
   assert.equal(translateDomKey({ key: 'z' }, state, { keymap: 'bn' }), null);
 });
 
+// What: q opens the last topic of the help and closes the page of a topic.
+// Why: BN looks for a topic before it reads q as quit, and the list names q.
+// How: the key in the list, held down, and on the page that has no rows.
+test('q opens its help topic and still closes the text of a topic', () => {
+  const state = rows => ({ ...scenario, map: false, mode: 'panel', list: { id: 'help', rows } });
+  const list = state([{ id: 17, cells: ['q', 'Survival tips'] }]);
+  for (const key of ['q', 'Q']) {
+    assert.deepEqual(translateDomKey({ key }, list, { keymap: 'bn' }).command,
+      { cmd: 'choose', panel: 'help', row: 17, action: '.' });
+  }
+  assert.equal(translateDomKey({ key: 'q', repeat: true }, list, { keymap: 'bn' }), null);
+  assert.equal(translateDomKey({ key: 'q' }, state([]), { keymap: 'bn' }).command.key, 'esc');
+});
+
 // What: BN's capital letters answer the sleep question, and so do small ones.
 // Why: `s` moves a cursor and `n` walks elsewhere, but here they are answers.
 // How: the three rows of the question, and a letter that has none.

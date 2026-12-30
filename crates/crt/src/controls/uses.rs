@@ -16,7 +16,7 @@ use super::{
 };
 use crate::view::{
     marks::Tone,
-    uses::{carried, combat_tool_done, done, list, refusal, ups_toggled},
+    uses::{carried, combat_tool_done, done, heating_toggled, list, refusal, ups_toggled},
     Language,
 };
 
@@ -409,6 +409,8 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
     let report = world.use_item_on(item, slot, part)?;
     let message = if action.action == "TOGGLE_UPS_CHARGING" {
         ups_toggled(world, report.after, world.ups_charging_enabled(item))
+    } else if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
+        heating_toggled(world, report.after, world.heats_food(item))
     } else {
         done(world, report, action)
     };
@@ -1627,5 +1629,48 @@ mod tests {
                 .any(|l| l.contains("You caught: ") || l.contains("You didn't catch anything.")),
             "{log:?}"
         );
+    }
+
+    /// What: a hotplate says whether it heats food, and its name has the tag
+    /// of BN. Why: both directions read "mess kit → mess kit" (#188). How:
+    /// use it twice from the menu and read the notice and the name.
+    #[test]
+    fn a_food_heater_says_what_it_will_do() {
+        let (mut game, ids) = game(CampaignRules::default(), &["mess_kit"]);
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, ids[0], "HOTPLATE");
+        let title = |game: &Session, language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.own_name(&game.mission.world, ids[0], "").to_string()
+        };
+        for (on, ko, en) in [
+            (
+                true,
+                "사용해 데웁니다.",
+                "You will try to use mess kit to heat",
+            ),
+            (
+                false,
+                "데우는데 쓰지 않습니다.",
+                "You will no longer use mess kit",
+            ),
+        ] {
+            let choose = json!({"cmd": "choose", "panel": "use-item", "row": row, "action": "."});
+            send(&mut table, choose, &mut game);
+            assert_eq!(game.mission.world.heats_food(ids[0]), on);
+            let told = game.visible_messages().next().unwrap().1.message.clone();
+            assert!(told.text(Language::Ko).contains(ko));
+            assert!(told.text(Language::En).contains(en));
+            assert_eq!(title(&game, Language::En).contains(" (heats)"), on);
+            assert_eq!(title(&game, Language::Ko).contains(" (가열 사용)"), on);
+        }
     }
 }

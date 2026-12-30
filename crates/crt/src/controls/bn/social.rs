@@ -82,7 +82,7 @@ impl Session<'_> {
                     .is_some_and(|npc| can_talk(self, npc)),
             "no follower within reach"
         );
-        self.start_talk(id)
+        self.talk_with(id)
     }
 }
 
@@ -144,8 +144,9 @@ fn can_talk(game: &Session, npc: &Npc) -> bool {
     let world = &game.mission.world;
     world.obeys_player(npc.id)
         && world.left_body() != Some(npc.id)
-        && npc.zone == world.active_zone()
-        && CommunityMenu::default().can_converse(&game.mission, npc)
+        && (world.can_chat_at_distance(npc.id)
+            || npc.zone == world.active_zone()
+                && CommunityMenu::default().can_converse(&game.mission, npc))
 }
 
 fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Language) {

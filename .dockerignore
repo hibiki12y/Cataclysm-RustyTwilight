@@ -10,6 +10,7 @@ crates/scripts/
 !data/names/
 data/names/*
 !data/names/en.json
+!data/names/ko.json
 !data/sound/
 !gfx/
 gfx/tile_config.json

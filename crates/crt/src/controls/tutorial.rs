@@ -253,7 +253,7 @@ impl Session<'_> {
     pub(crate) fn lesson_keys(&mut self) -> Keys {
         let mut keys = Keys::new();
         let table = [
-            ("wait", Mode::Move, "Wait"),
+            ("wait", Mode::Move, "Pause"),
             ("open", Mode::Move, "Open door"),
             ("shut", Mode::Move, "Close door"),
             ("nearby", Mode::Move, "Nearby"),
