@@ -281,8 +281,8 @@ fn an_uppercase_c_opens_the_chat() {
 }
 
 /// What: the list of followers offers a talk as far as the chat does. Why:
-/// it asked for the next square (#175). How: post a guard, take steps away
-/// from them, and start the talk from the list.
+/// it asked for the next square (#175). How: free a prisoner, who joins, post
+/// them as a guard, take steps away and start the talk from the list.
 #[test]
 fn a_visible_follower_can_be_called_from_the_list_of_factions() {
     let mut start = shelter();
@@ -291,9 +291,10 @@ fn a_visible_follower_can_be_called_from_the_list_of_factions() {
     let id = Direction::ALL
         .into_iter()
         .filter_map(|dir| here.neighbor(dir))
-        .find_map(|at| world.spawn_npc("survivor_camper", at).ok())
+        .find_map(|at| world.spawn_npc("mi-go_prisoner", at).ok())
         .unwrap();
-    world.interact_npc(id, NpcAction::Follow).unwrap();
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
     world.interact_npc(id, NpcAction::Guard).unwrap();
     let mut game = Direction::ALL
         .into_iter()

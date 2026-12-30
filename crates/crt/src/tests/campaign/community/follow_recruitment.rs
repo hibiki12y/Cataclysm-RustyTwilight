@@ -323,34 +323,31 @@ fn recruited_ally_can_still_guard_and_follow_again() {
     );
 }
 
-/// What: Earlier wave 3 (`0.210.0`) scenario saves keep their original `"f.`
-/// replay behavior so existing checkpoints remain loadable and deterministic.
-/// Why: Gameplay rule changes must be wave-gated on `gates::OPEN` to avoid
-/// breaking replay of saves created on release 0.210.0.
-/// How: Start the same Evac Shelter scenario pinned to `0.210.0`, confirm `"f.`
-/// still switches the starting NPC to `Duty::Follow`, and verify reload parity.
+/// What: scenario games of released waves keep their original `"f.` command,
+/// which makes a resident follow without recruitment.
+/// Why: a new rule must not change the replay of a game that began before it.
+/// How: start the same Evac Shelter scenario with the rules of the first and
+/// the last release that had it, let the starting NPC follow, and reload.
 #[test]
-fn wave_210_scenario_preserves_legacy_follow_replay() {
-    let mut game = scenario_session(
-        "evacuee",
-        "unemployed",
-        "sloc_shelter",
-        CampaignRules::Wave(Wave::of_release("0.210.0").unwrap()),
-        None,
-    );
-    let id = game
-        .mission
-        .world
-        .npcs()
-        .find(|n| n.template == "scenario_starting_npc")
-        .unwrap()
-        .id;
-    game.replay("\"f.").unwrap();
-    assert_eq!(game.mission.world.npc(id).unwrap().duty, Duty::Follow);
-    assert_eq!(
-        resume(&game).mission.world.npc(id).unwrap().duty,
-        Duty::Follow
-    );
+fn released_scenarios_keep_the_follow_command_without_recruitment() {
+    for release in ["0.210.0", "0.213.0"] {
+        let mut game = scenario_session(
+            "evacuee",
+            "unemployed",
+            "sloc_shelter",
+            CampaignRules::Wave(Wave::of_release(release).unwrap()),
+            None,
+        );
+        let mut npcs = game.mission.world.npcs();
+        let resident = npcs.find(|n| n.template == "scenario_starting_npc");
+        let id = resident.unwrap().id;
+        drop(npcs);
+        game.replay("\"f.").unwrap();
+        for game in [&game, &resume(&game)] {
+            let npc = game.mission.world.npc(id).unwrap();
+            assert_eq!(npc.duty, Duty::Follow, "{release}");
+        }
+    }
 }
 
 /// What: An imported Bright Nights save blocks `"f.` on static `attitude: 0`

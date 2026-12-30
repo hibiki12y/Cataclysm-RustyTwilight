@@ -199,15 +199,15 @@ fn a_pure_stabbing_weapon_tracks_its_own_wear() {
     assert_eq!(w.weapon_condition(2).unwrap().damage, 1);
 }
 
-/// What: a new wave-4 survivor layers gloves across starting gear, manual
-/// wearing, reordering and snapshot restore, while wave 3 keeps the legacy
+/// What: a survivor of a new game layers gloves across starting gear, manual
+/// wearing, reordering and snapshot restore, while released waves keep the
 /// single glove slot. Why: `layered_gloves` previously required an imported
 /// inventory, leaving new soldiers with unworn tactical gloves and displacing
 /// liners when worn. How: dress a `soldier` with thermoregulation enabled in
-/// `Wave::CURRENT` and in `0.210.0`, toggle and reorder the gloves, verify
+/// `Wave::CURRENT`, `0.210.0` and `0.213.0`, toggle and reorder the gloves, verify
 /// `MAX_WORN_PER_TYPE`, and round-trip a snapshot.
 #[test]
-fn new_games_layer_gloves_while_wave_3_keeps_the_single_slot() {
+fn new_games_layer_gloves_while_released_waves_keep_the_single_slot() {
     let data = catalog();
     let characters = data.character_catalog().unwrap();
     let options = CharacterOptions {
@@ -302,18 +302,20 @@ fn new_games_layer_gloves_while_wave_3_keeps_the_single_slot() {
     assert_eq!(w.wear_denial(extra2), Some(WearDenial::OnlyOne));
     assert_eq!(w.apply(Action::ToggleInstance(extra2)), Outcome::Blocked);
 
-    // Release 0.210.0 (wave 3) keeps the single glove slot for non-imports.
-    let mut old = setup(Wave::of_release("0.210.0").unwrap());
-    let old_liner = find(&old, "gloves_liner");
-    let old_outer = find(&old, "gloves_tactical");
-    assert!(old.instance(old_liner).unwrap().equipped);
-    assert!(!old.instance(old_outer).unwrap().equipped);
-    assert_eq!(old.gloves_instance(), Some(old_liner));
-    assert_eq!(
-        old.apply(Action::ToggleInstance(old_outer)),
-        Outcome::Worn(outer_kind)
-    );
-    assert!(!old.instance(old_liner).unwrap().equipped);
-    assert!(old.instance(old_outer).unwrap().equipped);
-    assert_eq!(old.gloves_instance(), Some(old_outer));
+    // Released waves keep the single glove slot for games that are no import.
+    for release in ["0.210.0", "0.213.0"] {
+        let mut old = setup(Wave::of_release(release).unwrap());
+        let old_liner = find(&old, "gloves_liner");
+        let old_outer = find(&old, "gloves_tactical");
+        assert!(old.instance(old_liner).unwrap().equipped);
+        assert!(!old.instance(old_outer).unwrap().equipped);
+        assert_eq!(old.gloves_instance(), Some(old_liner));
+        assert_eq!(
+            old.apply(Action::ToggleInstance(old_outer)),
+            Outcome::Worn(outer_kind)
+        );
+        assert!(!old.instance(old_liner).unwrap().equipped);
+        assert!(old.instance(old_outer).unwrap().equipped);
+        assert_eq!(old.gloves_instance(), Some(old_outer));
+    }
 }

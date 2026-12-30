@@ -1522,12 +1522,12 @@ fn imported_gloves_before_boots_preserve_and_validate_worn_ids() {
     }
 }
 
-/// What: wave 4 layers gloves in both imports and new games, wave 3 layers
+/// What: a new game and an import layer gloves, waves 3 to 6 layer
 /// gloves only in imports, and wave 1 keeps the single glove slot everywhere.
 /// Why: issue #150 enabled layered gloves for new games at `ITEMS_LAYERED_GLOVES`
-/// without altering wave-3 non-imports or older saves. How: dress a fencing
+/// without altering released non-imports or older saves. How: dress a fencing
 /// gauntlet, leather gloves and wooden shield across imported and local worlds
-/// at current, `0.210.0`, and `0.208.0` waves, and check worn counts and
+/// at current, `0.213.0`, `0.210.0` and `0.208.0` waves, and check worn counts and
 /// preferred shield side.
 #[test]
 fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
@@ -1554,12 +1554,17 @@ fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
         assert_eq!(w.worn_armor_ids().count(), 4);
         assert_eq!(w.shield_side(), Some(Side::Right));
     }
-    let mut local_wave3 = fresh();
-    local_wave3
-        .enable_wave(Wave::of_release("0.210.0").unwrap())
-        .unwrap();
-    local_wave3.equip_profile(current.profile()).unwrap();
-    for w in [local_wave3, resume_gloves(&old, &with_gloves(&old))] {
+    let released = |release| {
+        let mut w = fresh();
+        w.enable_wave(Wave::of_release(release).unwrap()).unwrap();
+        w.equip_profile(current.profile()).unwrap();
+        w
+    };
+    for w in [
+        released("0.210.0"),
+        released("0.213.0"),
+        resume_gloves(&old, &with_gloves(&old)),
+    ] {
         let glove = w.gloves_instance().unwrap();
         assert_eq!(
             w.item_id(w.instance(glove).unwrap().kind),

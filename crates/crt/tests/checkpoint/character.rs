@@ -236,13 +236,13 @@ fn abilities_above_twenty_survive_a_save_in_another_process() {
 }
 
 /// What: a new Soldier starts wearing both glove liners and tactical gloves,
-/// toggling tactical gloves leaves the liners worn, and `--rules 0.210.0` keeps
+/// toggling tactical gloves leaves the liners worn, and `--rules` of a release keeps
 /// the legacy single glove slot. Why: verify issue #150 end to end across save
-/// and reload without breaking older wave-3 campaigns. How: inspect `soldier`
-/// in both current and `0.210.0` rules, toggle `gloves_tactical` by instance
+/// and reload without breaking older campaigns. How: inspect `soldier`
+/// in current, `0.210.0` and `0.213.0` rules, toggle `gloves_tactical` by instance
 /// id, and compare state after `--save` and `--load`.
 #[test]
-fn a_new_soldier_layers_gloves_while_release_0_210_keeps_one_slot() {
+fn a_new_soldier_layers_gloves_while_released_rules_keep_one_slot() {
     let crt = Sandbox::new("");
     let glove = |state: &Value, id: &str| {
         state["item_instances"]
@@ -298,33 +298,35 @@ fn a_new_soldier_layers_gloves_while_release_0_210_keeps_one_slot() {
     assert_eq!(reworn["equipment"]["gloves"], "gloves_tactical");
     assert_eq!(reworn, crt.replay(&["--load", SAVE, "--replay", ""]));
 
-    let old = crt.replay(&[
-        "--campaign",
-        "--rules",
-        "0.210.0",
-        "--seed",
-        "42",
-        "--profession",
-        "soldier",
-        "--replay",
-        "",
-        "--save",
-        SAVE,
-    ]);
-    let old_outer_id = glove(&old, "gloves_tactical")["instance"].as_u64().unwrap();
-    assert_eq!(glove(&old, "gloves_liner")["equipped"], true);
-    assert_eq!(glove(&old, "gloves_tactical")["equipped"], false);
-    assert_eq!(old["equipment"]["gloves"], "gloves_liner");
-    let swapped = crt.replay(&[
-        "--load",
-        SAVE,
-        "--replay",
-        &format!(";{old_outer_id}e"),
-        "--save",
-        SAVE,
-    ]);
-    assert_eq!(glove(&swapped, "gloves_liner")["equipped"], false);
-    assert_eq!(glove(&swapped, "gloves_tactical")["equipped"], true);
-    assert_eq!(swapped["equipment"]["gloves"], "gloves_tactical");
-    assert_eq!(swapped, crt.replay(&["--load", SAVE, "--replay", ""]));
+    for release in ["0.210.0", "0.213.0"] {
+        let old = crt.replay(&[
+            "--campaign",
+            "--rules",
+            release,
+            "--seed",
+            "42",
+            "--profession",
+            "soldier",
+            "--replay",
+            "",
+            "--save",
+            SAVE,
+        ]);
+        let old_outer_id = glove(&old, "gloves_tactical")["instance"].as_u64().unwrap();
+        assert_eq!(glove(&old, "gloves_liner")["equipped"], true);
+        assert_eq!(glove(&old, "gloves_tactical")["equipped"], false);
+        assert_eq!(old["equipment"]["gloves"], "gloves_liner");
+        let swapped = crt.replay(&[
+            "--load",
+            SAVE,
+            "--replay",
+            &format!(";{old_outer_id}e"),
+            "--save",
+            SAVE,
+        ]);
+        assert_eq!(glove(&swapped, "gloves_liner")["equipped"], false);
+        assert_eq!(glove(&swapped, "gloves_tactical")["equipped"], true);
+        assert_eq!(swapped["equipment"]["gloves"], "gloves_tactical");
+        assert_eq!(swapped, crt.replay(&["--load", SAVE, "--replay", ""]));
+    }
 }
