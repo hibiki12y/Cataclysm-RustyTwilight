@@ -549,7 +549,7 @@ def fly_helicopter(press, tr, save, before):
         return tr(f"고도 {floor}", f"Altitude {floor}")
 
     lift = tr("양력", "Lift")
-    press("5", "Wasp", lift, altitude(2))
+    press("5", lift, altitude(2))
     press("]", altitude(3), tr("상승시킵니다", "into an ascent"))
     for floor in (2, 1, 0):
         press("[", altitude(floor), tr("하강시킵니다", "into a descent"))

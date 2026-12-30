@@ -120,37 +120,34 @@ impl Language {
             tr("조명 끔", "Dark")
         };
         let craft = world.flight_report(v.id);
-        // Skids, floats and a machine in the air need no wheels.
-        let wheels = if world.vehicle_hazards_enabled() && craft.is_none() {
+        // Skids, floats and a machine in the air need no wheels. A narrow
+        // screen cuts the end of the line, so the instruments come first.
+        let first = if let Some(craft) = craft {
+            let share = u64::from(craft.lift) * 100 / u64::from(craft.weight.max(1));
+            let (altitude, lift) = (tr("고도", "Altitude"), tr("양력", "Lift"));
+            format!("{altitude} {} {lift} {share}%   ", craft.altitude)
+        } else if world.vehicle_hazards_enabled() {
             match world.vehicle_speed_limit(v.id) {
                 Some(0) => tr("바퀴 지지 불가   ", "No wheel support   "),
                 Some(1) => tr("속도 제한 1   ", "Speed limit 1   "),
                 _ => "",
             }
+            .to_owned()
         } else {
-            ""
+            String::new()
         };
-        let gap = if !wheels.is_empty() && world.vehicle_refrigeration_enabled() {
+        let gap = if !first.is_empty() && world.vehicle_refrigeration_enabled() {
             " "
         } else {
             "   "
         };
         let mut line = format!(
-            "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
+            "{first}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
             v.charge(),
             world.vehicle_capacity(v.id).unwrap_or_default()
         );
-        if let Some(craft) = craft {
-            let share = u64::from(craft.lift) * 100 / u64::from(craft.weight.max(1));
-            line.push_str(&format!(
-                "{gap}{} {}{gap}{} {share}%",
-                tr("고도", "Altitude"),
-                craft.altitude,
-                tr("양력", "Lift"),
-            ));
-        }
         if world.cruise_enabled() {
             use crt_core::vehicles::AutopilotMode;
             if let Some(target) = world.vehicle_cruise(v.id) {
