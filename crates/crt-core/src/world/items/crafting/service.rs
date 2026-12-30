@@ -2,6 +2,7 @@
 //! required tool, charge, ingredient and destination has been validated.
 use super::World;
 use crate::{
+    character::{MoraleGain, MoraleSubject},
     crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Requirements, Usage, WorkReport},
     Direction, MOVES_PER_TURN,
 };
@@ -98,6 +99,54 @@ impl World<'_> {
     /// The time of one chapter for this reader, before any interruption.
     pub fn chapter_moves(&self, book: &Chapter) -> Option<u32> {
         self.reading_time(book).ok()
+    }
+
+    /// The joy of reading a book of this kind, `get_book_fun_for`. Older games
+    /// read without any. CRT does not count the chapters of a book, which only
+    /// a mod can give it.
+    pub fn book_fun(&self, recipes: &RecipeCatalog, kind: &str) -> i32 {
+        let data = self.map.catalog();
+        let book = recipes.chapter(kind).zip(data.item_definition(kind));
+        let Some((book, def)) = book.filter(|_| self.in_wave(crate::world::gates::BOOK_FUN)) else {
+            return 0;
+        };
+        let about = |flag: &str| def.flags.contains(flag);
+        // The traits that have the flags SPIRITUAL, CANNIBAL and PSYCHOPATH.
+        let spiritual = self.knows_trait("SPIRITUAL") && about("INSPIRATIONAL");
+        let eager = |ids: &[&str]| ids.iter().any(|id| self.knows_trait(id));
+        let boosted = spiritual
+            || about("BOOK_CANNIBAL") && eager(&["CANNIBAL", "PSYCHOPATH", "SAPIOVORE", "KILLER"])
+            || about("MORBID") && eager(&["PSYCHOPATH", "KILLER"]);
+        let fun = if boosted { book.fun.abs() } else { book.fun };
+        fun + 2 * i32::from(spiritual) + i32::from(self.knows_trait("LOVES_BOOKS"))
+    }
+
+    /// The mood of a chapter. `avatar::read` keeps what is left of earlier
+    /// chapters for the `opened` moves of this one, and `avatar::do_read` adds
+    /// to it at the end, up to three times as much.
+    pub(super) fn enjoy_book(
+        &mut self,
+        recipes: &RecipeCatalog,
+        kind: &str,
+        opened: Option<u32>,
+    ) -> Result<()> {
+        let fun = self.book_fun(recipes, kind);
+        if fun == 0 || self.elapsed_moves == 0 {
+            return Ok(());
+        }
+        let (bonus, fades) = match opened {
+            Some(moves) => (0, i32::try_from(moves / 1000)?),
+            None => (fun * 5, 30 * 60),
+        };
+        self.add_morale(&MoraleGain {
+            kind: "morale_book",
+            subject: MoraleSubject::Item(kind.to_owned()),
+            bonus,
+            max: fun * 15,
+            lasts: fades + 30 * 60,
+            fades,
+            capped: opened.is_none(),
+        })
     }
 
     /// The first tool that is missing to take an item of this kind apart. The

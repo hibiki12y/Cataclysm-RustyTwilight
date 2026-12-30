@@ -820,3 +820,66 @@ mod resume;
 
 #[path = "crafting/salvage.rs"]
 mod salvage;
+
+/// What: the mood of a book. Why: BN pays for the time of reading with joy,
+/// `get_book_fun_for`, and a game of an older release goes on without it. How:
+/// ask for the joy of four books by the traits of the reader, then read five
+/// chapters of a novel, before and after the rule. The mood comes at the end
+/// of a chapter, and it can hold that of three chapters.
+#[test]
+fn a_book_gives_the_mood_of_bn() {
+    use crt_core::{character::CharacterProfile, crafting::ItemWork, Survivor, Wave};
+    let (data, recipes) = data();
+    let reader = |wave: &str, traits: &[&str]| {
+        let mut w = fresh(data, "t_floor");
+        w.enable_wave(Wave::of_release(wave).unwrap()).unwrap();
+        let mut profile = CharacterProfile::valley(Survivor::new(data), 15);
+        profile
+            .traits
+            .extend(traits.iter().map(|&id| id.to_owned()));
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        w
+    };
+    let books = [
+        "novel_scifi",
+        "holybook_bible1",
+        "cookbook_human",
+        "manual_pistol",
+    ];
+    for (traits, joys) in [
+        (&[][..], [2, 1, -5, 0]),
+        (&["SPIRITUAL"], [2, 3, -5, 0]),
+        (&["CANNIBAL", "LOVES_BOOKS"], [3, 2, 6, 1]),
+    ] {
+        let w = reader("0.212.0", traits);
+        assert_eq!(books.map(|id| w.book_fun(recipes, id)), joys, "{traits:?}");
+        let w = reader("0.211.0", traits);
+        assert_eq!(books.map(|id| w.book_fun(recipes, id)), [0; 4]);
+    }
+    for (wave, first) in [("0.212.0", Some(10)), ("0.211.0", None)] {
+        let mut w = reader(wave, &[]);
+        let id = w.place_single_by_id(pos(1), "novel_scifi").unwrap();
+        let mood = |w: &World<'_>| {
+            let mut all = w.training().unwrap().morale_sources().into_iter();
+            all.find(|row| row.kind == "morale_book")
+                .map(|row| row.points)
+        };
+        let study = |w: &mut World<'_>, budget| {
+            let action = ItemWork::Study;
+            w.item_work_for(recipes, id, action, budget, &Default::default())
+                .unwrap()
+        };
+        assert!(!study(&mut w, 6_000).completed);
+        assert_eq!(mood(&w), None);
+        let mut moods = Vec::new();
+        for _ in 0..5 {
+            assert!(study(&mut w, u32::MAX).completed);
+            moods.push(mood(&w));
+        }
+        assert_eq!(moods[0], first);
+        assert_eq!(moods[1] > first, first.is_some());
+        assert!(moods.iter().all(|&points| points <= Some(30)));
+    }
+}

@@ -56,6 +56,7 @@ pub const B_VEHICLE_CONTENTS: u16 = 3; // B09
 pub const B_VEHICLE_LINKS: u16 = 3; // B09
 pub const B_VEHICLE_PARTS: u16 = 3; // B09
 pub const B_WORLD_OPTIONS: u16 = 3; // B14
+pub const BOOK_FUN: u16 = OPEN; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
