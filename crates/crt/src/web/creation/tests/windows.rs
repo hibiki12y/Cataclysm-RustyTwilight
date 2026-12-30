@@ -585,6 +585,14 @@ fn sleep_danger_continues_and_ignores_only_this_threat() {
         game.mission.world.sleep_report().unwrap().ended,
         Some(crt_core::Wake::Hurt)
     );
+    // The survivor never slept, so the log must not say that pain woke them.
+    let told = |language| {
+        let entries = game.visible_messages();
+        let said = entries.map(|(_, entry)| entry.message.text(language).to_owned());
+        said.collect::<Vec<_>>()
+    };
+    assert!(told(Language::En).contains(&"You get hurt and stop trying to sleep.".to_owned()));
+    assert!(told(Language::Ko).contains(&"다쳐서 잠을 청하다 그만뒀습니다.".to_owned()));
     assert_eq!(
         game.commands(),
         "{sleep:3:.}{interrupted:2:.}{interrupted:4:.}"
