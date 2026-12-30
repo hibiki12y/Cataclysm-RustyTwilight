@@ -81,6 +81,11 @@ impl Trace {
         self.memory.insert(square, glyph);
         self.kinds.set(square, kind);
     }
+
+    pub(super) fn forget(&mut self, square: u32) {
+        self.memory.remove(&square);
+        self.kinds.set(square, 0);
+    }
 }
 
 impl Senses {

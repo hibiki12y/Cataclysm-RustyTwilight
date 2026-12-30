@@ -1502,7 +1502,7 @@ impl World<'_> {
     pub(in crate::world) fn forget_tile(&mut self, p: Point) {
         let i = index(&self.map, p);
         if let Some(s) = &mut self.senses {
-            s.here.memory.remove(&i);
+            s.here.forget(i);
             if let Some(recorded) = s.recorded.get_mut(i as usize) {
                 *recorded = false;
             }
