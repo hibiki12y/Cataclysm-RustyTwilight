@@ -570,10 +570,7 @@ impl ArmorStats {
             matches!(flag.as_str(), "SPLINT" | "IS_PET_ARMOR")
                 || flag.starts_with("POWERARMOR_") && flag != "POWERARMOR_COMPATIBLE"
         });
-        if special
-            || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
-            || record.get("consumed_slots").is_some()
-        {
+        if special || record.get("consumed_slots").is_some() {
             return Ok(None);
         }
         let mut portions = match record.get("armor_portion_data") {
@@ -634,7 +631,7 @@ impl ArmorStats {
             .flags
             .iter()
             .any(|f| f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE");
-        if !power || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+        if !power {
             return Ok(None);
         }
         if let Some(portions) = record.get("armor_portion_data") {

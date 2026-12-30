@@ -150,13 +150,30 @@ impl World<'_> {
         false
     }
 
-    /// Whether this is a gun with a strap, a lanyard or a clip on it.
+    /// Whether this weapon also goes on the body: a gun with a strap, a lanyard
+    /// or a clip on it, a bow, a rope.
     pub fn has_sling(&self, id: u64) -> bool {
+        let own = |it: ItemInstance| {
+            self.weapon_stats(it.kind).is_some() && self.has_worn_supply_armor(it.kind)
+        };
+        self.stored_item(id).is_some_and(own) || self.strapped(id)
+    }
+
+    /// Whether BN reads the `armor_data` of this type and this game does too.
+    fn has_worn_supply_armor(&self, kind: Item) -> bool {
+        self.item_definition(kind).is_some_and(|d| d.worn_supply)
+            && self.armor_stats(kind).is_some()
+    }
+
+    /// Whether only a part of this gun lets it hang on the body. BN
+    /// `find_armor_data` asks the type first.
+    fn strapped(&self, id: u64) -> bool {
         let data = self.map.catalog();
         let gun = |it: &ItemInstance| data.gun_stats(it.kind).is_some();
         let Some(it) = self
             .stored_item(id)
             .filter(|it| self.gun_slings_enabled() && gun(it))
+            .filter(|it| !self.has_worn_supply_armor(it.kind))
         else {
             return false;
         };
@@ -170,7 +187,7 @@ impl World<'_> {
     /// (BN `item::is_armor`, `get_covered_body_parts`, `get_encumber`,
     /// `get_avg_coverage`, `get_layer`).
     pub(in crate::world) fn sling_armor(&self, id: u64) -> Option<(ArmorStats, ArmorProfile)> {
-        if !self.has_sling(id) {
+        if !self.strapped(id) {
             return None;
         }
         let it = self.stored_item(id)?;
@@ -250,6 +267,7 @@ impl World<'_> {
         if !self.in_wave(gates::ITEMS_HOLSTERS)
             || !self.combat_enabled()
             || self.gear_flag(item, ARMOR_PLATE) && !self.in_wave(gates::ITEMS_ARMOR_PLATES)
+            || self.never_worn(item)
         {
             return None;
         }
@@ -866,7 +884,28 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn hands_restricted(&self) -> bool {
-        self.shield_stats().is_some_and(ArmorStats::restricts_hands)
+        self.hinders_hands_without(None)
+    }
+
+    /// The same once `off` is no longer on the body.
+    pub(super) fn hinders_hands_without(&self, off: Option<u64>) -> bool {
+        self.worn_armor_ids()
+            .filter(|&id| Some(id) != off)
+            .any(|id| self.hinders_hands(id))
+    }
+
+    /// BN `flag_RESTRICT_HANDS`: a shield, a briefcase or a hide bag.
+    pub(super) fn hinders_hands(&self, id: u64) -> bool {
+        let Some(kind) = self.stored_item(id).map(|it| it.kind) else {
+            return false;
+        };
+        self.is_shield(kind)
+            || self.in_wave(gates::ITEMS_WORN_SUPPLIES) && self.gear_flag(kind, "RESTRICT_HANDS")
+    }
+
+    pub(super) fn is_shield(&self, kind: Item) -> bool {
+        self.armor_stats(kind)
+            .is_some_and(ArmorStats::restricts_hands)
     }
 
     /// BN's item::is_two_handed for a medium human. Include liquid and

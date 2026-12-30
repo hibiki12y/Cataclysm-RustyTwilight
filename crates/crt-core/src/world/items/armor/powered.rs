@@ -5,7 +5,7 @@
 use super::{Item, World};
 use crate::catalog::ARMOR_PLATE;
 use crate::world::gates;
-use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
+use crate::{ArmorProfile, ArmorStats, BodyPart, ItemInstance, Side};
 
 /// The bionics with BN's flag `BIONIC_ARMOR_INTERFACE` and their
 /// `fuel_efficiency`: the joules of one charge are 1000 divided by it.
@@ -43,6 +43,8 @@ pub enum WearDenial {
     PlateCarrierFull,
     /// A plate is still in the carrier.
     PlatesWorn,
+    /// Something else already takes the hand that this needs.
+    HandsTaken,
 }
 
 /// The body parts, both hands, both feet and the mouth.
@@ -67,10 +69,26 @@ fn meet(a: [bool; PARTS], b: [bool; PARTS]) -> bool {
 impl World<'_> {
     /// Armor values of a power armor piece in a game that has its rules.
     pub(in crate::world) fn powered_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
-        if !self.in_wave(gates::ITEMS_POWER_ARMOR) {
+        if !self.in_wave(gates::ITEMS_POWER_ARMOR) || self.never_worn(item) {
             return None;
         }
         self.map.catalog().powered_armor(item)
+    }
+
+    /// Whether this game is older than the clothes of BN that are no clothes
+    /// by their type.
+    pub(super) fn never_worn(&self, item: Item) -> bool {
+        !self.in_wave(gates::ITEMS_WORN_SUPPLIES)
+            && self.item_definition(item).is_some_and(|d| d.worn_supply)
+    }
+
+    /// Whether a worn thing is still at hand like those of the bag: a rope
+    /// around the body, a belt of ammunition.
+    pub(in crate::world) fn worn_at_hand(&self, it: &ItemInstance) -> bool {
+        it.equipped
+            && self.items.weapon != Some(it.id)
+            && self.in_wave(gates::ITEMS_WORN_SUPPLIES)
+            && self.item_definition(it.kind).is_some_and(|d| d.worn_supply)
     }
 
     pub(super) fn gear_flag(&self, item: Item, flag: &str) -> bool {
@@ -116,6 +134,20 @@ impl World<'_> {
                 .is_some_and(|new| worn.iter().any(|&old| self.shoe_in_the_way(old, kind, new)))
     }
 
+    /// The last hand check of BN `Character::can_wear`. A shield still takes the
+    /// place of another one, and has its own rule about the weapon.
+    fn hand_refused(&self, id: u64, kind: Item) -> bool {
+        if !self.in_wave(gates::ITEMS_WORN_SUPPLIES) || !self.hinders_hands(id) {
+            return false;
+        }
+        if self.is_shield(kind) {
+            let shield = self.shield_instance();
+            return self.hinders_hands_without(shield);
+        }
+        let weapon = self.weapon_instance().filter(|&held| held != id);
+        self.hinders_hands_without(Some(id)) || weapon.is_some_and(|held| self.is_two_handed(held))
+    }
+
     /// The slots of BN `Character::can_wear`: each worn carrier has room for
     /// its plates, and the worn plates use it up.
     fn plate_refused(&self, kind: Item, worn: &[Item]) -> Option<WearDenial> {
@@ -150,6 +182,9 @@ impl World<'_> {
             .filter_map(|old| Some((old, self.instance(old)?.kind)))
             .collect();
         let kinds: Vec<_> = worn.iter().map(|&(_, old)| old).collect();
+        if self.hand_refused(id, kind) {
+            return Some(No::HandsTaken);
+        }
         let powered = self.in_wave(gates::ITEMS_POWER_ARMOR);
         let fits = |id| self.instance_has_flag(id, "POWERARMOR_COMPATIBLE");
         let sling = |id| self.sling_armor(id).map(|(stats, _)| cover(stats));

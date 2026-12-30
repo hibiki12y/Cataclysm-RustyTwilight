@@ -306,3 +306,188 @@ fn a_soldier_starts_with_the_plate_on() {
         assert_eq!(plates[0].equipped, worn);
     }
 }
+
+/// Put `id` on with the action that the item page offers for it.
+fn put_on(w: &mut World, item: u64) -> Outcome {
+    w.apply(w.dressing(item))
+}
+
+/// What: everything that BN gives `armor_data` goes on the body and comes off
+/// again, and a save keeps it there. Why: canteens, ropes, belts and bows are
+/// no clothes by their type, so CRT left them in the bag. How: wear each one
+/// alone, but a part of power armor only on its frame.
+#[test]
+fn supplies_with_armor_data_are_worn() {
+    let supplies = [
+        "2lcanteen",
+        "LAW_Packed",
+        "belt223",
+        "camelbak",
+        "canteen",
+        "canteen_wood",
+        "compositebow",
+        "flask_hip",
+        "hide_bag",
+        "longbow",
+        "rope_30",
+        "rope_6",
+        "seatbelt",
+        "shotbelt_20",
+        "vine_30",
+        "waterskin",
+        "waterskin3",
+        "briefcase_smg",
+    ];
+    for id in supplies {
+        let mut w = current();
+        let item = take(&mut w, id);
+        if w.instance(item).unwrap().equipped {
+            w.apply(w.dressing(item));
+        }
+        assert!(!w.worn_armor_ids().any(|worn| worn == item), "{id}");
+        let on = put_on(&mut w, item);
+        assert!(matches!(on, Outcome::Worn(_)), "{id}: {on:?}");
+        let mut w = resume(&w);
+        assert!(w.worn_armor_ids().eq([item]), "{id}");
+        let off = put_on(&mut w, item);
+        assert!(matches!(off, Outcome::Removed(_)), "{id}: {off:?}");
+    }
+    let mut w = current();
+    let canteen = refused(&mut w, "power_armor_canteen");
+    assert_eq!(canteen, Some(WearDenial::NeedsExoskeleton));
+}
+
+/// What: a child item changes single members of the `armor_data` of its parent,
+/// and the pockets of a worn water pack count. Why: BN reads the slot that way.
+/// How: compare the short and the long rope, and the room with a camelbak on.
+#[test]
+fn a_child_overrides_single_members_of_armor_data() {
+    let w = current();
+    let stats = |id| w.armor_stats(data().item_kind(id).unwrap()).unwrap();
+    let ropes = [stats("rope_6"), stats("rope_30")];
+    assert_eq!(ropes.map(|r| r.encumbrance), [3, 12]);
+    assert!(ropes.iter().all(|r| r.covers(BodyPart::Torso)));
+    assert_eq!(stats("canteen").encumbrance, 2);
+    assert_eq!(stats("power_armor_canteen").encumbrance, 4);
+    assert!(stats("power_armor_canteen").covers(BodyPart::LegL));
+    let mut w = w;
+    let before = w.load().storage_ml;
+    let pack = take(&mut w, "camelbak");
+    put_on(&mut w, pack);
+    assert_eq!(w.load().storage_ml, before + 1000);
+}
+
+/// What: a new camper starts with the canteen on the leg and drinks from it
+/// there. Why: BN wears it at the start (`newcharacter.cpp`), and a worn vessel
+/// must stay as useful as one of the bag. How: dress the profession now and in
+/// 0.215.0, fill the canteen, resume and drink.
+#[test]
+fn a_camper_starts_with_the_canteen_on() {
+    let options = CharacterOptions {
+        scenario: "evacuee".to_owned(),
+        profession: "camper".to_owned(),
+        freeform: true,
+        ..Default::default()
+    };
+    let characters = data().character_catalog().unwrap();
+    let profile = characters.create(data(), &options, 42).unwrap();
+    let kind = data().item_kind("canteen").unwrap();
+    for (wave, worn) in [
+        (Wave::CURRENT, true),
+        (Wave::of_release("0.215.0").unwrap(), false),
+    ] {
+        let mut w = blank();
+        w.set_survivor(profile.survivor(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_wave(wave).unwrap();
+        w.equip_profile(&profile).unwrap();
+        let canteen = w.instances().find(|it| it.kind == kind).unwrap();
+        assert_eq!(canteen.equipped, worn);
+    }
+    let mut w = current();
+    let canteen = w.place_single_by_id(SUPPLIES, "canteen").unwrap();
+    let water = data().item_kind("water_clean").unwrap();
+    w.place_liquid(canteen, water, 2).unwrap();
+    w.apply(Action::Pickup(canteen));
+    if !w.instance(canteen).unwrap().equipped {
+        put_on(&mut w, canteen);
+    }
+    let mut w = resume(&w);
+    let drunk = w.apply(Action::ConsumeAnyway(canteen));
+    assert!(matches!(drunk, Outcome::Consumed(_)), "{drunk:?}");
+    assert_eq!(w.contents(canteen).unwrap().charges, 1);
+    assert!(w.instance(canteen).unwrap().equipped);
+}
+
+/// What: a game of 0.215.0 wears none of them, and its saves open. Why: old
+/// saves must replay as they were. How: try a canteen, a bow and a water pack
+/// there, and resume.
+#[test]
+fn an_older_game_wears_no_supplies() {
+    let mut w = start(Wave::of_release("0.215.0").unwrap());
+    for id in ["canteen", "camelbak", "longbow", "rope_6"] {
+        let item = take(&mut w, id);
+        assert!(w.armor_instance_stats(item).is_none(), "{id}");
+        assert_eq!(w.wear_change(item), Outcome::Blocked, "{id}");
+    }
+    assert_eq!(w.worn_armor_ids().count(), 0);
+    resume(&w);
+}
+
+/// What: a worn bow comes into the hands, and a hide bag keeps two-handed
+/// weapons out of them. Why: BN wields worn things, and `RESTRICT_HANDS` leaves
+/// one hand free. How: change the bow over, then try a pike with the bag on and
+/// the bag with the pike in the hands.
+#[test]
+fn a_hide_bag_takes_one_hand() {
+    let mut w = current();
+    let bow = take(&mut w, "longbow");
+    assert!(matches!(put_on(&mut w, bow), Outcome::Worn(_)));
+    let mut armed = w.clone();
+    let held = armed.apply(Action::Wield(bow));
+    assert!(matches!(held, Outcome::Wielded(_)));
+    assert_eq!(armed.worn_armor_ids().count(), 0);
+
+    let mut bagged = w.clone();
+    let bag = take(&mut bagged, "hide_bag");
+    assert!(matches!(put_on(&mut bagged, bag), Outcome::Worn(_)));
+    let second = refused(&mut bagged, "hide_tainted_bag");
+    assert_eq!(second, Some(WearDenial::HandsTaken));
+    let pike = bagged.place_single_by_id(SUPPLIES, "pike").unwrap();
+    bagged.apply(Action::Pickup(pike));
+    bagged.apply(Action::Wield(pike));
+    assert_ne!(bagged.weapon_instance(), Some(pike));
+
+    let pike = w.place_single_by_id(SUPPLIES, "pike").unwrap();
+    w.apply(Action::Pickup(pike));
+    if w.weapon_instance() != Some(pike) {
+        w.apply(Action::Wield(pike));
+    }
+    assert_eq!(w.weapon_instance(), Some(pike));
+    let bag = refused(&mut w, "hide_bag");
+    assert_eq!(bag, Some(WearDenial::HandsTaken));
+}
+
+/// What: a gun takes the ammunition belt that the survivor wears. Why: BN
+/// searches the worn things for ammunition too. How: reload with nothing but
+/// a loaded belt around the body.
+#[test]
+fn a_worn_belt_reloads_the_gun() {
+    let mut w = current();
+    w.enable_ranged().unwrap();
+    let gun = take(&mut w, "m249");
+    let belt = take(&mut w, "belt223");
+    let loose = take(&mut w, "223");
+    w.reload_selected(belt, loose, None).unwrap();
+    assert!(matches!(put_on(&mut w, belt), Outcome::Worn(_)));
+    if w.weapon_instance() != Some(gun) {
+        w.apply(Action::Wield(gun));
+    }
+    let offers = w.reload_offers(gun);
+    assert!(offers.iter().any(|o| o.source.id == belt), "{offers:?}");
+    w.reload_selected(gun, belt, None).unwrap();
+    assert!(w.instance(belt).is_none());
+    assert_eq!(w.worn_armor_ids().count(), 0);
+    w.snapshot().unwrap();
+}

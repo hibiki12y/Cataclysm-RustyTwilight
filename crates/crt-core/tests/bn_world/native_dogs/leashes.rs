@@ -5,7 +5,7 @@ use crt_core::{
     overmap::Vertical::{Down, Up},
     Direction::{East, South, SouthEast},
     LeashAction::*,
-    LeashState, WorldSnapshot,
+    LeashState, Outcome, WorldSnapshot,
 };
 
 fn effect(id: &str) -> Value {
@@ -103,6 +103,22 @@ fn pet_leashes_choose_exact_items_and_leave_time_unchanged() {
     assert_eq!(held(&w, "rope_6_plastic"), second);
     assert!(w.cargo_item(second).is_none());
     assert_eq!(w.elapsed_moves(), 0);
+}
+
+/// What: the rope around the survivor's body is a leash too. Why: BN looks
+/// through the worn things as well, and a rancher starts with the rope on.
+/// How: wear a rope, tie it to the pet and look that it left the body.
+#[test]
+fn pet_leashes_take_a_worn_rope() {
+    let s = equipped(&Files::new(), json!([pet()]));
+    let mut w = game(&s);
+    let rope = held(&w, "rope_6");
+    assert!(matches!(w.apply(w.dressing(rope)), Outcome::Worn(_)));
+    assert!(w.leash_actions(East).contains(&Attach(rope)));
+    w.interact_pet_leash(East, Attach(rope)).unwrap();
+    assert!(!w.worn_armor_ids().any(|id| id == rope));
+    assert!(w.cargo_item(rope).is_some());
+    restored(&s, &w);
 }
 
 /// A legacy tether can become a leash without creating a free rope.

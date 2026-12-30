@@ -71,6 +71,10 @@ pub(crate) fn wear_denial_words(why: WearDenial) -> (&'static str, &'static str)
             "방탄판을 착용하고 있는 동안에는 플레이트 캐리어를 벗을 수 없습니다.",
             "You can't take off a plate carrier while wearing armor plates.",
         ),
+        No::HandsTaken => (
+            "그걸 입으려면 빈 손이 있어야 합니다.",
+            "You don't have a hand free to wear that.",
+        ),
     }
 }
 

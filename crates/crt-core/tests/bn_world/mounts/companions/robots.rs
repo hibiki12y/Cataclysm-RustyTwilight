@@ -1070,12 +1070,12 @@ fn a_carded_mech_drops_its_battery_at_the_survivors_feet() {
 }
 
 /// BN's i_add never refuses a leash, but CRT cannot carry one without
-/// room. A survivor with no pack and a wielded hammer finds the rope at
-/// their feet instead.
+/// room. A survivor with no pack, a wielded hammer and as many ropes around
+/// the body as BN allows finds the rope at their feet instead.
 #[test]
 fn a_leash_without_room_lands_at_the_survivors_feet() {
     let mut raw = pen("mon_hazmatbot", json!([]));
-    raw["player"]["worn"] = json!([]);
+    raw["player"]["worn"] = json!([{"typeid":"rope_6"},{"typeid":"rope_6"}]);
     raw["player"]["weapon"] = json!({"typeid":"hammer"});
     let m = &mut raw["active_monsters"][0];
     m["tied_item"] = json!({"typeid":"rope_6"});

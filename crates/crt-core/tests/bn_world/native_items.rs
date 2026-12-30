@@ -159,6 +159,30 @@ fn native_items_leave_out_variables_that_other_rules_own() {
     );
 }
 
+/// What: a canteen and a bow that BN wears arrive worn, and a rope of the bag
+/// stays there. Why: they are no clothes by their type, and CRT put them in the
+/// bag. How: import a survivor with them, look at the body and resume.
+#[test]
+fn native_items_keep_worn_supplies_on_the_body() {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"},
+            {"typeid":"canteen","contents":{"items":[{"typeid":"water_clean","charges":2}]}},
+            {"typeid":"longbow"}]);
+        s["player"]["inv"] = json!([{"typeid":"rope_6"}]);
+    });
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    for (id, worn) in [("canteen", true), ("longbow", true), ("rope_6", false)] {
+        let item = w.instance(one(&w, id)).unwrap();
+        assert_eq!((item.position, item.equipped), (None, worn), "{id}");
+    }
+    assert_eq!(w.contents(one(&w, "canteen")).unwrap().charges, 2);
+    assert_ne!(w.weapon_instance(), Some(one(&w, "longbow")));
+    resume(&save, &w);
+}
+
 /// The arm of a worn shield has its own field. The label next to it stays.
 #[test]
 fn native_items_move_only_the_worn_shields_arm() {

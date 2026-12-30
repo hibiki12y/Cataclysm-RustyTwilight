@@ -153,7 +153,7 @@ impl World<'_> {
             actions.extend(
                 self.instances()
                     .filter(|it| {
-                        self.in_bag_or_hand(it)
+                        (self.in_bag_or_hand(it) || self.worn_at_hand(it))
                             && it.count == 1
                             && self.conjured_seconds(it.id).is_none()
                             && self.item_definition(it.kind).is_some_and(rope)
@@ -188,6 +188,7 @@ impl World<'_> {
         }
         match action {
             Attach(id) => {
+                self.take_off_worn(id);
                 self.store_cargo(id)?;
                 state.leashed = true;
                 state.rope = Some(id);
