@@ -540,6 +540,9 @@ enum Until<'f, W> {
     News,
     /// As [`Until::Idle`], for an activity during which BN refuels fires.
     Tending(&'f dyn Fn(&W) -> bool),
+    /// An operation on the survivor, who notices nothing. It stops only when
+    /// this turns false.
+    Operated(&'f dyn Fn(&W) -> bool),
 }
 
 impl World<'_> {
@@ -1075,6 +1078,16 @@ impl World<'_> {
         self.advance_interval(moves, Until::Idle(&available))
     }
 
+    /// Let the time of an operation on the survivor pass. Nothing wakes the
+    /// patient, so only a loss of the equipment stops it.
+    pub(super) fn advance_operation(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Until::Operated(&available))
+    }
+
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
@@ -1183,12 +1196,21 @@ impl World<'_> {
             Until::Idle(available) | Until::Tending(available) => Some(available),
             _ => None,
         };
+        let operated = match until {
+            Until::Operated(available) => Some(available),
+            _ => None,
+        };
         // BN waits with `ACT_WAIT`, which refuels too.
         let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
         // BN `player_activity::do_turn` ticks `rooted()` on rooted activities.
         let rooted_act = matches!(
             until,
-            Until::Done | Until::News | Until::Fed | Until::Idle(_) | Until::Tending(_)
+            Until::Done
+                | Until::News
+                | Until::Fed
+                | Until::Idle(_)
+                | Until::Tending(_)
+                | Until::Operated(_)
         );
         let damage = self.damage_taken;
         let blocked = self.blocked_damage;
@@ -1276,8 +1298,12 @@ impl World<'_> {
                     || self.nearby_work_threat()
                     || spotted
             });
-            if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
-            {
+            let roused = self.woke_up() || self.vomit_woke_sleeper(start) || self.passed_out();
+            let stopped = match operated {
+                Some(available) => !available(self),
+                None => roused || interrupted,
+            };
+            if stopped {
                 return Ok(false);
             }
             if matches!(until, Until::News)

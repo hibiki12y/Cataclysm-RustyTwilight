@@ -695,30 +695,32 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.running = false;
         next.reset_aim();
-        next.set_narcosis(p.anesthesia > 0);
-        next.advance_activity(p.moves)?;
+        // BN puts every patient to sleep before the first cut.
+        let asleep = self.in_wave(gates::SM_OPERATIONS);
+        next.set_narcosis(asleep || p.anesthesia > 0);
+        if asleep {
+            next.spend_anesthetic(p.anesthesia)?;
+            next.advance_operation(p.moves, |w| !p.station || w.at_autodoc())?;
+        } else {
+            next.advance_activity(p.moves)?;
+        }
         next.set_narcosis(false);
+        let disturbed = !asleep
+            && (next.damage_taken > 0
+                || next.blocked_damage > 0
+                || p.assistant.is_some() && p.assistant != next.surgery_assistant());
         if next.hp == 0
             || next.elapsed_moves - start != u64::from(p.moves)
-            || next.damage_taken > 0
-            || next.blocked_damage > 0
+            || disturbed
             || p.station && !next.at_autodoc()
-            || p.assistant.is_some() && p.assistant != next.surgery_assistant()
             || item.is_some_and(|id| next.implant_item(id).is_none())
         {
             *self = next;
             return Ok(None);
         }
-        let mut remaining = p.anesthesia;
-        for (kit, n) in next.anesthetic_kits().collect::<Vec<_>>() {
-            if remaining == 0 {
-                break;
-            }
-            let used = n.min(remaining);
-            next.spend_tool_charges(kit, used);
-            remaining -= used;
+        if !asleep {
+            next.spend_anesthetic(p.anesthesia)?;
         }
-        ensure!(remaining == 0, "missing anesthesia");
         let mut r = SurgeryReport {
             id: b.id.clone(),
             source: (source != b.id).then(|| source.to_owned()),
@@ -749,8 +751,9 @@ impl<'a> World<'a> {
         }
         let state = next.bionics.as_mut().expect("enabled");
         if let Some((lo, hi)) = state.resolve_operation(next.map.catalog(), &mut r, p.difficulty)? {
+            let before = next.damage_taken;
             next.surgical_damage(b, lo, hi);
-            r.damage = next.damage_taken;
+            r.damage = next.damage_taken - before;
         }
         if self.implant_weapon() != next.implant_weapon() {
             next.clear_weapon_attack();
@@ -813,6 +816,20 @@ impl<'a> World<'a> {
         next.observe();
         *self = next;
         Ok(Some(r))
+    }
+
+    fn spend_anesthetic(&mut self, charges: u32) -> Result<()> {
+        let mut remaining = charges;
+        for (kit, n) in self.anesthetic_kits().collect::<Vec<_>>() {
+            if remaining == 0 {
+                break;
+            }
+            let used = n.min(remaining);
+            self.spend_tool_charges(kit, used);
+            remaining -= used;
+        }
+        ensure!(remaining == 0, "missing anesthesia");
+        Ok(())
     }
 
     fn surgical_damage(&mut self, b: &Bionic, lo: u16, hi: u16) {
