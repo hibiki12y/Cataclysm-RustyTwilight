@@ -20,7 +20,7 @@ The policy is about code, not about people. The [Code of Conduct](CODE_OF_CONDUC
 - Say what is wrong or missing, and how Bright Nights behaves there.
 - Play the change in a browser and compare it with Bright Nights.
 - Ask the AI for proof, and question results that look too good.
-- Decide what is merged, released and deployed.
+- Set the rules for merging, releasing and deploying. During the alpha, a finished and tested fix is deployed at once.
 
 [Open an issue](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues/new/choose) for a bug, a difference from Bright Nights or a goal. You may write in English or Korean, and you do not need to propose code. [Report a security problem privately](https://github.com/hibiki12y/Cataclysm-RustyTwilight/security/advisories/new).
 
