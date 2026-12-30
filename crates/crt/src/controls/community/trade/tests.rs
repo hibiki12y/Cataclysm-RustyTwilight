@@ -8,6 +8,8 @@ use crate::{
         panels::tests::{frames, reload},
         Mode,
     },
+    mission::{CampaignRules, Start},
+    view::Language,
 };
 use crt_core::Direction;
 
@@ -20,7 +22,7 @@ fn at_trader() -> (Session<'static>, u32, u64) {
     let trader = Direction::ALL
         .into_iter()
         .filter_map(|d| here.neighbor(d))
-        .find_map(|p| world.spawn_npc("NPC_homeless_group_survivor", p).ok())
+        .find_map(|p| world.spawn_npc("NPC_homeless_survivor", p).ok())
         .unwrap();
     let kind = world.map().catalog().item_kind("katana").unwrap();
     let sale = world.give_starting_item(kind).unwrap();
@@ -150,7 +152,7 @@ fn a_trade_filter_stays_with_its_partner_and_side() {
     let other = Direction::ALL
         .into_iter()
         .filter_map(|d| here.neighbor(d))
-        .find_map(|p| world.spawn_npc("NPC_homeless_group_survivor", p).ok())
+        .find_map(|p| world.spawn_npc("NPC_homeless_survivor", p).ok())
         .unwrap();
     let open = |id| {
         let index = CommunityMenu::neighbors(world)
@@ -276,4 +278,70 @@ fn scenario_trade_search_is_text_and_pages_keep_each_side() {
     assert_eq!(game.community.draft(), draft);
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.commands().is_empty());
+}
+
+/// What: only people whose dialogue offers a trade trade, and an ally.
+/// Why: BN opens the trade with `talk_function::start_trade` alone. The
+/// survivor menu sold bandages on credit for every refugee.
+/// How: stand beside Boris, who offers none, and ask in the menu and in the
+/// core. Then ask a camper, whose dialogue offers one. A game of 0.213.0 still
+/// buys from Boris.
+#[test]
+fn only_a_trader_opens_the_trade() {
+    let beside = |mut game: Session<'static>, template: &str| {
+        let world = &mut game.mission.world;
+        let here = world.player();
+        let id = Direction::ALL
+            .into_iter()
+            .filter_map(|d| here.neighbor(d))
+            .find_map(|p| world.spawn_npc(template, p).ok())
+            .unwrap();
+        let index = CommunityMenu::neighbors(world).position(|n| n.id == id);
+        let index = index.unwrap();
+        (game, id, format!("\"{}", "]".repeat(index)))
+    };
+    const BORIS: &str = "refugee_BorisBorichenko";
+    let bandage = || crt_core::community::NpcAction::Buy("bandages".into());
+    let (mut game, boris, open) = beside(shelter(), BORIS);
+    let world = &game.mission.world;
+    assert!(world.npc(boris).unwrap().stock.is_empty());
+    assert!(world.clone().interact_npc(boris, bandage()).is_err());
+    game.replay(&open).unwrap();
+    for key in ['b', 's'] {
+        assert!(game.key(key).is_err());
+        assert_eq!(game.community.input, CommunityInput::Talk);
+    }
+    let offers = |game: &Session| {
+        let (_, actions) = Language::En.actions(game);
+        actions.iter().any(|(key, _)| *key == 'b')
+    };
+    assert!(!offers(&game));
+
+    let (mut game, _, open) = beside(shelter(), "survivor_camper");
+    game.replay(&open).unwrap();
+    assert!(offers(&game));
+    game.key('b').unwrap();
+    assert_eq!(game.community.input, CommunityInput::Buy);
+
+    let (data, maps) = crate::client::tests::checkout();
+    let options = crt_core::character::CharacterOptions {
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let old = Start {
+        campaign: true,
+        scenario_world: true,
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(crt_core::Survivor::new(data)),
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.213.0").unwrap()),
+        ..Default::default()
+    };
+    let old = Session::new(old.build(data, Some(maps)).unwrap());
+    let (mut old, id, open) = beside(old, BORIS);
+    old.replay(&format!("{open}b")).unwrap();
+    old.mission.world.interact_npc(id, bandage()).unwrap();
 }

@@ -1164,6 +1164,9 @@ impl Language {
                     if !world.can_order_follow(npc.id) {
                         options.retain(|(key, _)| *key != 'f');
                     }
+                    if !world.can_trade(npc.id) {
+                        options.retain(|(key, _)| !matches!(key, 'b' | 's'));
+                    }
                     if game.community.claim_chance(mission, npc).is_some() {
                         options.insert(2, ('!', tr("허위 보고 검토", "Review false report")));
                     }

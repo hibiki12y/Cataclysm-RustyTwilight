@@ -2666,19 +2666,22 @@ impl View {
                     }
                 },
             ),
-            line(
+            line(&format!(
+                "{}{}",
+                if world.can_trade(npc.id) {
+                    tr("B 구매   S 판매   ", "B buy   S sell   ")
+                } else {
+                    ""
+                },
                 if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
                     tr(
-                        "B 구매   S 판매   D 식량 기부   U 무보수 완료",
-                        "B buy   S sell   D donate food   U decline payment",
+                        "D 식량 기부   U 무보수 완료",
+                        "D donate food   U decline payment",
                     )
                 } else {
-                    tr(
-                        "B 구매   S 판매   D 식량 기부",
-                        "B buy   S sell   D donate one serving",
-                    )
+                    tr("D 식량 기부", "D donate one serving")
                 },
-            ),
+            )),
             controls,
             close,
         ]);

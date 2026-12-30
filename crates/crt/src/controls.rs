@@ -1636,6 +1636,9 @@ impl<'a> Session<'a> {
             return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '^' && self.mission.world.senses_enabled() && !self.mission.world.has_lamp() {
+                return self.switch_light();
+            }
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
                 self.act(
                     key,
