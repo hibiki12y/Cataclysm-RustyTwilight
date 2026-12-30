@@ -381,8 +381,9 @@ fn answering(cmd: Command) -> Command {
 }
 
 /// The item list takes the answer to its own question as a key. Enter gives the
-/// `chosen` answer, which is No until an arrow moves to Yes.
-fn meal_answer(cmd: Command, asks: bool, chosen: bool) -> Command {
+/// `chosen` answer, which is No until an arrow moves to Yes. The keys that open
+/// the question or act on the list behind it say No.
+fn meal_answer(cmd: Command, chosen: bool) -> Command {
     let yes = match cmd {
         Command::Answer { yes } => yes,
         Command::Press {
@@ -391,7 +392,7 @@ fn meal_answer(cmd: Command, asks: bool, chosen: bool) -> Command {
         Command::Press { key: Input::Enter } => chosen,
         Command::Press {
             key: Input::Char(' ' | '.'),
-        } if asks => false,
+        } => false,
         _ => return cmd,
     };
     Command::Key {
@@ -515,15 +516,15 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     let cmd = if game.question.is_some() {
         answering(cmd)
     } else if game.menu.confirm_meal && game.mode.item_list() {
-        // BN `query_popup::query_once`: both arrows go round the two answers.
+        // BN `query_popup::query_once`: LEFT and RIGHT go round the two answers.
         if let Command::Press {
-            key: Input::Left | Input::Right,
+            key: Input::Left | Input::Right | Input::Char('h' | 'l' | '4' | '6'),
         } = cmd
         {
             game.menu.chose_yes ^= true;
             return Reply::Done;
         }
-        meal_answer(cmd, game.mission.scenario_world(), game.menu.chose_yes)
+        meal_answer(cmd, game.menu.chose_yes)
     } else {
         let cmd = crate::controls::interrupt::answering(game, cmd);
         crate::view::panels::answering(game, cmd)

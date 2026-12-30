@@ -837,10 +837,12 @@ mod tests {
     };
     use serde_json::json;
 
+    /// A new character, or one of the valley in a game of release 0.211.0.
     fn clinic(ids: &[&str], starter: bool) -> Result<World<'static>> {
         let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
         let mut w = World::new(map.build(data())?, Point { x: 0, y: 0 })?;
-        w.enable_wave(Wave::CURRENT)?;
+        let old = Wave::of_release("0.211.0").unwrap();
+        w.enable_wave(if starter { Wave::CURRENT } else { old })?;
         w.set_survivor(Survivor::new(data()))?;
         w.enable_injuries()?;
         w.enable_combat()?;

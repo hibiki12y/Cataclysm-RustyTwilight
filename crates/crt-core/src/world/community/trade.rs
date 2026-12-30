@@ -785,7 +785,11 @@ impl World<'_> {
                 self.pay_gifts(std::slice::from_ref(&gift), report)?;
             }
         }
-        self.stow_products(&report.received[first..]);
+        if self.in_wave(gates::ITEMS_UNWEIGHED) {
+            self.receive_goods(&report.received);
+        } else {
+            self.stow_products(&report.received[first..]);
+        }
         match lesson {
             Some((subject, price)) => {
                 // An ally keeps the balance, so only the fee can change it.

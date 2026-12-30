@@ -129,3 +129,32 @@ fn an_imported_survivor_keeps_what_the_hands_hold() {
         assert_eq!(held(&reloaded(&game)), Some(id), "{name}");
     }
 }
+
+/// What: g opens the pickup window of a new game in a world from Bright
+/// Nights. Why: the player could only take one thing at a time from the short
+/// list. How: mark two of three things, load the open window, take both and
+/// replay the records, whose keys still mean what they did.
+#[test]
+fn an_imported_survivor_marks_things_in_the_pickup_window() {
+    let ground = || json!([{"typeid":"rag"},{"typeid":"pockknife"},{"typeid":"rock"}]);
+    let mut game = start("backpack", ground());
+    let ids = ["rag", "rock"].map(|kind| one(&game, kind));
+    press(&mut game, "g");
+    assert!(game.menu.pickup.is_some());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    for id in ids {
+        game.scenario_action(&format!("pickup/toggle/{id}"))
+            .unwrap();
+    }
+    let mut game = reloaded(&game);
+    press(&mut game, "\n");
+    let world = &game.mission.world;
+    assert!(ids
+        .iter()
+        .all(|&id| world.instance(id).unwrap().position.is_none()));
+    let floor = world
+        .instances()
+        .filter(|it| it.position == Some(world.player()));
+    assert_eq!(floor.count(), 1);
+    replays(&game, start("backpack", ground()));
+}

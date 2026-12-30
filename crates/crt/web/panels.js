@@ -1865,6 +1865,12 @@ const UILISTS = new Set([
   'sleep', 'sleep-question', 'vehicle-turrets', 'wait', 'water-extract', 'work', 'zone-activities',
 ]);
 
+// Imported worlds use the BN menu and key legend for the sleep question.
+function usesBnMenu(snapshot, keymap) {
+  const kind = snapshot.overmap_mini?.kind;
+  return keymap === 'bn' && (kind === 'scenario' || (kind === 'bn' && snapshot.list?.id === 'sleep'));
+}
+
 /**
  * Renders the fullscreen BN 2-pane `ListPanel` (Inventory `i`, Crafting `&`,
  * Nearby `,`, Homestead `*`, Vehicle `^`, etc.) matching `src/inventory_ui.cpp`
@@ -1978,7 +1984,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       ? tr(lang, '방향키나 옆 칸을 눌러 바로 실행', 'Press a direction or tap a tile to act immediately.')
       : look ? tr(lang, 'Enter 또는 왼쪽 클릭으로 종료', 'Enter or left click to finish')
       : tr(lang, '지도에서 칸 선택 (Enter 확인 · Esc 취소)', 'Select square on map (Enter confirm · Esc cancel)');
-    if (adjacent && snapshot.overmap_mini?.kind === 'scenario' && handlers.keymap === 'bn') {
+    if (adjacent && (snapshot.overmap_mini?.kind === 'scenario' || list.id === 'pickup') && handlers.keymap === 'bn') {
       cursorBanner.appendChild(directionPopup(list.title, hint, lang));
     } else {
       cursorBanner.appendChild(el('span', adjacent ? 'bn-fg-yellow adjacent-prompt' : 'bn-fg-yellow', list.title + ' — ' + hint));
@@ -2032,8 +2038,8 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   listModal.dataset.panel = list.id;
   const nearby = list.id === 'listitems' && list.nearby;
   listModal.dataset.nearby = nearby ? 'true' : 'false';
-  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) && !list.passage && !list.edit && handlers.keymap === 'bn' &&
-    snapshot.overmap_mini?.kind === 'scenario');
+  listModal.dataset.uilist = String((UILISTS.has(list.id) || list.id === 'zones' && !zoneManager(list)) &&
+    !list.passage && !list.edit && usesBnMenu(snapshot, handlers.keymap));
   if (list.id === 'listitems' && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario') {
     const view = {};
     nearbyViews.set(listModal, view);
@@ -3019,7 +3025,7 @@ function sleepEscapeLabel(snapshot, lang) {
 }
 
 function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
-  const bn = canMutate && handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario';
+  const bn = canMutate && usesBnMenu(snapshot, handlers.keymap);
   const footer = el('div', 'modal-footer bn-legend-bar' + (bn ? ' scenario-legend' : ''));
   const controls = bn ? el('div', 'scenario-controls') : footer;
   const nearby = handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' &&
@@ -3092,7 +3098,7 @@ function menuLegend(snapshot, canMutate, lang, handlers, overmap) {
 
 function appendLegendKey(button, item, snapshot, { keymap, projection }) {
   if (!item.key) return;
-  const k = keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario'
+  const k = usesBnMenu(snapshot, keymap)
     ? contextKey(item.key, snapshot, projection) : formatShortcut(item.key, snapshot.list?.actions);
   if (!k) return;
   if (keymap === 'bn' && snapshot.list?.id === 'listitems') {

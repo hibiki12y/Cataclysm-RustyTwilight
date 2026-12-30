@@ -267,8 +267,9 @@ impl<'a> World<'a> {
             // its removal first instead of silently detaching several IDs.
             self.assembled(it.kind, &parts)
                 .map_err(|_| err(MountInUse))?;
-            destination =
-                self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
+            let def = self.item_definition(kind).expect("gunmod");
+            let weight = it.position.map_or(0, |_| def.weight_for(1));
+            destination = self.return_location(weight, def.volume_for(1))?;
         } else {
             parts.push(kind);
             catalog

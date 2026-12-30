@@ -757,8 +757,9 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
     );
     assert!(old2.contents(old_carried).is_none());
 
-    // An overburdened survivor falls back to an empty ground vessel instead of failing.
-    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::CURRENT);
+    // An overburdened survivor of an older game falls back to an empty ground
+    // vessel instead of failing. New games do not look at the weight.
+    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::of_release("0.211.0").unwrap());
     heavy.set_manual_pickup(true);
     let h_canteen = heavy
         .give_starting_item(data.item_kind("canteen").unwrap())

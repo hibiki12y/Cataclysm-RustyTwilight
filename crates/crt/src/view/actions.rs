@@ -355,6 +355,9 @@ impl Language {
         if mapped && !scenario {
             items.push(('g', tr("경로", "Route")));
         }
+        if !scenario && mission.pickup_window() && !mission.phase.finished() {
+            items.push(('g', tr("줍기", "Pick up")));
+        }
         if mapped && !scenario && game.guide_exit.is_some() && !mission.phase.finished() {
             items.push(('>', tr("출구로 이동", "Walk to exit")));
         }

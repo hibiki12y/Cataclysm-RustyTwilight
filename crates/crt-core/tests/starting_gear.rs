@@ -991,3 +991,40 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
     );
     assert!(many > 0, "no profession has two holsters");
 }
+
+/// What: the worn hip holster of the Police Sniper holds the pistol and then
+/// its lanyard. Why: BN `Item_modifier::modify` puts the gun into the holster
+/// first and the extra contents into what then holds the gun; the lanyard once
+/// started loose. How: equip the profession, look into the holster, draw the
+/// pistol, and look again.
+#[test]
+fn a_lanyard_starts_behind_the_pistol_in_its_holster() {
+    let data = &checkout().data;
+    let options = jobs().into_iter().find(|o| o.profession == "sniper_police");
+    let profile = issue(&options.unwrap(), 42);
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let outfit = ScenarioOutfit {
+        packed: true,
+        ..Default::default()
+    };
+    world.equip_scenario_outfit(&profile, outfit).unwrap();
+    let inside = |world: &World<'_>, holder: u64| -> Vec<_> {
+        let rows = world
+            .nested(holder)
+            .map(|it| (it.id, world.item_id(it.kind)));
+        rows.map(|(id, name)| (id, name.to_owned())).collect()
+    };
+    let holster = data.item_kind("holster").unwrap();
+    let mut worn = world.worn_armor_ids();
+    let holster = worn.find(|&id| world.instance(id).unwrap().kind == holster);
+    drop(worn);
+    let holster = holster.expect("the worn hip holster");
+    let held = inside(&world, holster);
+    let names: Vec<_> = held.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(names, ["usp_45", "pistol_lanyard"]);
+    world.draw_holstered(holster, held[0].0).unwrap();
+    assert_eq!(inside(&world, holster), held[1..]);
+}

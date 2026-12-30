@@ -56,6 +56,11 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             "너무 많은 짐을 들었다!",
             "You're overburdened!",
         ),
+        WorldNews::Tumbled => Message::new(
+            Tone::Danger,
+            "몇몇 물품이 바닥으로 굴러떨어졌습니다.",
+            "Some items tumble to the floor.",
+        ),
         WorldNews::Strained => Message::new(
             Tone::Danger,
             "몸이 짊어진 짐에 짓눌립니다!",
