@@ -641,7 +641,7 @@ function renderMorgue() {
     const outClass =
       entry.outcome === 'dead'
         ? 'morgue-outcome-dead'
-        : entry.outcome === 'victory'
+        : ['victory', 'sacrificed'].includes(entry.outcome)
           ? 'morgue-outcome-victory'
           : 'morgue-outcome-saved';
     right.className = `mono ${outClass}`;
