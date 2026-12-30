@@ -14,7 +14,7 @@ mod fling;
 mod ignition;
 mod knockback;
 pub(in crate::world) use knockback::{Course, Throw};
-mod line_of_fire;
+pub(super) mod line_of_fire;
 pub use line_of_fire::{Meeting, ShotLine, ShotStop};
 mod marksmanship;
 mod mounted;
