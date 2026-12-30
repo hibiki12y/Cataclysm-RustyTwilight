@@ -763,3 +763,22 @@ fn horde_origin_monster_is_skipped_by_breeding_dates() {
     let saved = save(&w);
     assert!(saved["features"].get("breeding").is_none());
 }
+
+/// What: a hallucination of a beast has no date for its young, and a save
+/// that holds such a date opens without it. Why: games up to 0.212.0 dated
+/// it, and then refused their own save. How: imagine a hen, let a turn pass,
+/// and add the date to the save by hand.
+#[test]
+fn a_hallucination_has_no_young() {
+    let mut w = yard("hen", 1);
+    w.spawn_hallucination("hen", at(6, 6)).unwrap();
+    let slot = w.monsters().iter().find(|m| m.is_hallucination());
+    let slot = slot.unwrap().spawn_index;
+    w.advance_time(SECOND as u32).unwrap();
+    let mut saved = save(&w);
+    let dates = &mut saved["features"]["breeding"]["next"]["valley"];
+    assert_eq!(dates.as_object().unwrap().len(), 1);
+    dates[slot.to_string()] = json!(PERIOD);
+    let back = load(yard("hen", 1), saved).unwrap();
+    assert_eq!(save(&back), save(&w));
+}
