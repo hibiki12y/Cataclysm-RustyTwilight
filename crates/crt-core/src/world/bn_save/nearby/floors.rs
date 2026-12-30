@@ -16,7 +16,7 @@ use std::collections::HashSet;
 mod push;
 pub use push::NativeStairPush;
 
-fn squares() -> impl Iterator<Item = Point> {
+pub(super) fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
 
@@ -38,7 +38,11 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        let mut world = World::new(map, at)?;
+        let mut world = if zone_index > 0 && save.in_wave(gates::VEH_DECKS) {
+            World::above_ground(map, at)?
+        } else {
+            World::new(map, at)?
+        };
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
         // installed gun parts and wear as the survivor. Select the rules
@@ -190,11 +194,19 @@ impl Nearby {
         }
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
+            .or_else(|| save.in_wave(gates::VEH_DECKS).then(|| air(&map))?)
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
         self.world(map, at, save, 0, zone_index, zone_name)
     }
+}
+/// A square of open air, where only the deck of a vehicle holds somebody.
+pub(super) fn air(map: &Map<'_>) -> Option<Point> {
+    squares().find(|&p| {
+        map.resident(p)
+            .is_some_and(|cell| cell.terrain.has_flag("NO_FLOOR"))
+    })
 }
 impl BnSave {
     pub fn includes_floors(&self) -> bool {
@@ -298,7 +310,7 @@ impl BnSave {
                     crate::world::SaveFault::VehicleGrab
                 );
             }
-            for car in &area.fleet {
+            for car in area.fleet.iter().flat_map(|car| car.all_decks()) {
                 car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
@@ -338,7 +350,11 @@ impl BnSave {
                     "duplicate absent BN resident"
                 );
             }
-            vehicles += area.fleet.len();
+            vehicles += area
+                .fleet
+                .iter()
+                .map(|car| car.all_decks().count())
+                .sum::<usize>();
             monsters += area.actors.monsters.len();
             for (count, max, limit) in [
                 (vehicles, MAX_VEHICLES, ImportLimit::Vehicles),
@@ -410,7 +426,8 @@ impl BnSave {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
             for record in &area.fleet {
-                let mut vehicle = record.materialize(w, fleet.len() as u32 + 1)?;
+                let mut vehicle =
+                    record.materialize(w, fleet.len() as u32 + 1, record.stored_j() > 0)?;
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
@@ -454,6 +471,14 @@ impl BnSave {
                 .map(|(idx, area)| (name(area.origin, start.origin), area.origin, idx == 0))
                 .collect();
             w.place_distant_on_import(&zones)?;
+        }
+        // Vehicles keep the numbers of the save. Their upper decks follow.
+        let cars = self.native_areas().flat_map(|area| &area.fleet);
+        for (i, car) in cars.enumerate().filter(|(_, car)| car.has_decks()) {
+            let next = fleet.len() as u32 + 1;
+            let decks = car.raise(w, &mut fleet[i], next)?;
+            links.extend(car.deck_links().map(|own| (0, own)));
+            fleet.extend(decks);
         }
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
@@ -526,7 +551,7 @@ impl<'a> World<'a> {
             return Ok(start);
         }
         let z = self.zones.parked.get(id).context("unknown native floor")?;
-        let mut initial = Self::new(z.map.clone(), z.player)?;
+        let mut initial = Self::above_ground(z.map.clone(), z.player)?;
         initial.zombies = z.monsters.clone();
         initial.unplaced_monsters = z.unplaced;
         initial.charger = z.charger;

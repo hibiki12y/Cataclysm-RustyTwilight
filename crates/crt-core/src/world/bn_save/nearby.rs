@@ -329,7 +329,7 @@ impl Nearby {
         }
         self.validate_vehicle_cables()?;
         for vehicle in &self.fleet {
-            vehicle.validate(saved)?;
+            vehicle.validate(&saved)?;
         }
         let mut stacks = HashSet::new();
         for (at, stack) in &self.ground {
@@ -806,6 +806,22 @@ impl BnSave {
         let terminals_enabled = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
+        let raw = &body["player"];
+        let upstairs = raw["in_vehicle"] == true && raw.get("mounted_creature").is_none();
+        let left = if upstairs {
+            let id = raw["id"].as_i64().and_then(|id| i32::try_from(id).ok());
+            travel::leave_upper_deck(
+                &mut source,
+                player,
+                id,
+                &mut inventory,
+                terminals_enabled,
+                opts,
+            )?
+        } else {
+            None
+        };
+        let (player, people) = left.unwrap_or((player, Default::default()));
         let mut area = Nearby::read_with_options(
             &mut source,
             player,
@@ -815,6 +831,7 @@ impl BnSave {
             opts,
         )?
         .context("missing BN starting floor")?;
+        people.seat_again(&mut area);
         // What BN never saved is drawn later from the overmap, which the import keeps.
         let mut atlas = save
             .wave
@@ -827,6 +844,12 @@ impl BnSave {
             atlas.as_mut(),
             opts,
         )?;
+        let mut areas: Vec<_> = std::iter::once(&mut area).chain(&mut floors).collect();
+        if !vehicles::sort_by_floor(&mut areas) {
+            inventory
+                .warnings
+                .insert("A vehicle on a floor that was not imported was omitted.".into());
+        }
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {
                 save.carried_animals.push(super::cages::Carried {
@@ -860,6 +883,7 @@ impl BnSave {
                 atlas.as_mut(),
                 save.wave
                     .is_some_and(|w| w.reaches(crate::world::gates::NPC_DISTANT_FOLLOWERS)),
+                people,
             )?,
         );
         save.atlas = atlas.filter(|a| !a.is_empty()).map(Box::new);
@@ -877,6 +901,7 @@ impl BnSave {
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
         let mut parking = vehicles::Parking::new(&area, &floors, player, &body["player"]);
+        parking.look_up(std::iter::once(&area).chain(&floors), data)?;
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
         if links {

@@ -4,6 +4,7 @@
 use super::{
     super::{Vehicle, World},
     ride::Upstairs,
+    Deck,
 };
 use crate::{
     overmap::{LevelCoord, RegionCoord, Vertical, SECTOR_SIZE},
@@ -143,5 +144,36 @@ impl World<'_> {
     /// on it, so that it needs no stairs of its own.
     pub(crate) fn floor_for_decks(&self, z: i32) -> bool {
         z > 0 && self.in_wave(gates::VEH_DECKS)
+    }
+}
+
+impl World<'_> {
+    /// Join the decks of a vehicle from BN, before the fleet is checked.
+    pub(in crate::world) fn stack_imported_decks(
+        &self,
+        base: &mut Vehicle,
+        decks: &mut [Vehicle],
+    ) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::VEH_DECKS) && !base.has_decks(),
+            "a vehicle cannot get decks"
+        );
+        let above: Vec<_> = decks.iter().skip(1).map(|v| Some(v.id)).collect();
+        for ((level, deck), above) in (1..).zip(&mut *decks).zip(above.into_iter().chain([None])) {
+            deck.zone = self
+                .deck_zone(&base.zone, level)
+                .context("no floor above the vehicle")?;
+            deck.systems.deck = Some(Deck {
+                base: base.id,
+                level,
+                above,
+            });
+        }
+        base.systems.deck = decks.first().map(|deck| Deck {
+            base: base.id,
+            level: 0,
+            above: Some(deck.id),
+        });
+        Ok(())
     }
 }

@@ -185,6 +185,33 @@ fn enqueue(pending: &mut VecDeque<(Abs, usize, u128)>, origin: Abs, links: [u128
     }
 }
 
+/// Read the floors under the survivor for a vehicle that holds them on an upper
+/// deck, and find them a place on the lowest one.
+pub(super) fn leave_upper_deck(
+    source: &mut Source,
+    player: Abs,
+    id: Option<i32>,
+    inv: &mut Inventory,
+    terminals_enabled: bool,
+    opts: crate::parallel::Options,
+) -> Result<Option<(Abs, super::vehicles::Downstairs)>> {
+    let mut origin = super::origin(player)?;
+    while origin[2] > -10 {
+        origin[2] -= 1;
+        let Some(mut below) = Candidate::read(source, origin, inv, terminals_enabled, opts)? else {
+            continue;
+        };
+        if below.area.holds_deck(player) {
+            let mut people = super::vehicles::Downstairs::default();
+            let data = inv.data.vehicle_catalog()?;
+            let area = std::iter::once(&mut below.area);
+            let at = people.place(area, player, id, data, inv.warnings);
+            return Ok((at != player).then_some((at, people)));
+        }
+    }
+    Ok(None)
+}
+
 impl Nearby {
     pub(super) fn connected_floors(
         &self,
@@ -201,15 +228,30 @@ impl Nearby {
             .connections;
         let mut pending = VecDeque::new();
         enqueue(&mut pending, self.origin, links);
+        // The floors of the upper decks are read without any stairs to them.
+        let over =
+            |area: &Self| (area.deck_floors() > 0).then_some((area.origin, area.deck_floors()));
+        let mut decks: Vec<_> = over(self).into_iter().collect();
         let mut included = BTreeSet::from([self.origin]);
         let mut candidates = BTreeMap::new();
         let mut floors = vec![];
         let mut capped = false;
         let draws = atlas.is_some();
-        while let Some((origin, side, mask)) = pending.pop_front() {
+        loop {
+            let deck = decks.pop();
+            let Some((origin, side, mask)) = deck
+                .map(|(origin, _)| (origin, 1, u128::MAX))
+                .or_else(|| pending.pop_front())
+            else {
+                break;
+            };
             let to = adjacent(origin, side);
-            if included.contains(&to)
-                || !(-10..=10).contains(&to[2])
+            let higher = deck.and_then(|(_, n)| Some((to, n.checked_sub(1).filter(|&n| n > 0)?)));
+            if included.contains(&to) {
+                decks.extend(higher);
+                continue;
+            }
+            if !(-10..=10).contains(&to[2])
                 || (to[0] + 48).unsigned_abs() > 2_000_000_000
                 || (to[1] + 48).unsigned_abs() > 2_000_000_000
             {
@@ -226,13 +268,13 @@ impl Nearby {
                 slot.insert(Candidate::read(source, to, inv, terminals_enabled, opts)?);
             }
             let Some(candidate) = &candidates[&to] else {
-                if side < 2 && !draws {
+                if side < 2 && !draws && deck.is_none() {
                     inv.warnings
                         .insert("Stairs without a saved destination are blocked.".into());
                 }
                 continue;
             };
-            if mask & candidate.connections[side ^ 1] == 0 {
+            if deck.is_none() && mask & candidate.connections[side ^ 1] == 0 {
                 if side < 2 {
                     inv.warnings.insert(
                         "Stairs without a matching return in the same overmap tile are blocked."
@@ -246,6 +288,8 @@ impl Nearby {
             inv.warnings.extend(candidate.warnings);
             included.insert(to);
             enqueue(&mut pending, to, candidate.connections);
+            decks.extend(higher);
+            decks.extend(over(&candidate.area));
             floors.push(candidate.area);
         }
         if let Some(atlas) = atlas {

@@ -27,6 +27,11 @@ fn clear(map: &Map<'_>, p: Point) -> bool {
         })
 }
 
+/// Whether the square, on any floor, is over or under this area.
+fn within(area: &Nearby, [x, y, _]: Abs) -> bool {
+    area.local([x, y, area.origin[2]]).is_some()
+}
+
 impl Parked {
     fn unattended(&self) -> bool {
         let m = &self.motion;
@@ -50,11 +55,13 @@ impl Parked {
     /// or west of the floor. Several parts can share a mount.
     fn footprint(&self, corner: Abs) -> HashSet<Abs> {
         let [x, y, z] = absolute(corner, self.origin);
-        self.parts
-            .iter()
-            .map(|part| {
-                let (dx, dy) = turned(part.offset.map(i32::from), self.facing);
-                [x + dx, y + dy, z]
+        (z..)
+            .zip(self.all_decks())
+            .flat_map(|(z, deck)| {
+                deck.parts.iter().map(move |part| {
+                    let (dx, dy) = turned(part.offset.map(i32::from), deck.facing);
+                    [x + dx, y + dy, z]
+                })
             })
             .collect()
     }
@@ -69,6 +76,8 @@ pub(in crate::world::bn_save::nearby) struct Parking {
     /// Mounts beyond their vehicle's own floor. They must withdraw from
     /// the neighbor, even if that neighbor has a parked vehicle there.
     overhangs: HashSet<Abs>,
+    /// Where no deck can hang on the floors over vehicles with decks.
+    closed: HashSet<Abs>,
     remote: bool,
 }
 
@@ -113,7 +122,7 @@ impl Parking {
                 old.insert(at(car.origin));
                 let attached = !car.unattended();
                 for p in old {
-                    let taken = if area.local(p).is_some() {
+                    let taken = if area.local([p[0], p[1], area.origin[2]]).is_some() {
                         &mut spots.occupied
                     } else {
                         &mut spots.overhangs
@@ -125,6 +134,34 @@ impl Parking {
             }
         }
         spots
+    }
+
+    /// Note the walls and floors that BN saved over vehicles with decks.
+    pub(in crate::world::bn_save::nearby) fn look_up<'a>(
+        &mut self,
+        areas: impl Iterator<Item = &'a Nearby> + Clone,
+        data: &crate::Catalog,
+    ) -> Result<()> {
+        for area in areas.clone() {
+            let [x, y, z] = area.origin;
+            let over = areas.clone().any(|low| {
+                let [lx, ly, lz] = low.origin;
+                (lx, ly) == (x, y)
+                    && lz < z
+                    && usize::try_from(z - lz).is_ok_and(|n| n <= low.deck_floors())
+            });
+            if !over {
+                continue;
+            }
+            let map = area.map(data, true)?;
+            let shut = super::super::floors::squares().filter(|&p| {
+                map.resident(p).is_some_and(|cell| {
+                    !cell.terrain.has_flag("NO_FLOOR") && map.standing_cost(p).is_none()
+                })
+            });
+            self.closed.extend(shut.map(|p| absolute(area.origin, p)));
+        }
+        Ok(())
     }
 
     /// Resolve in fleet order. Reserve each new footprint before choosing
@@ -169,7 +206,7 @@ impl Parking {
             );
         }
         for (i, to) in moves {
-            area.fleet[i].origin = to;
+            area.fleet[i].put(to);
         }
         Ok(())
     }
@@ -179,6 +216,10 @@ impl Parking {
         let mut supported = false;
         let mut blocked = false;
         for &pos in &old {
+            if pos[2] != area.origin[2] {
+                blocked |= self.closed.contains(&pos) || !within(area, pos);
+                continue;
+            }
             let Some((p, cell)) = area.local(pos).and_then(|p| Some((p, map.resident(p)?))) else {
                 // Outside this floor or in a submap BN never saved.
                 blocked = true;
@@ -229,7 +270,11 @@ impl Parking {
                 !self.fixed.contains(&pos)
                     && !self.overhangs.contains(&pos)
                     && (!self.occupied.contains(&pos) || old.contains(&pos))
-                    && area.local(pos).is_some_and(|p| clear(map, p))
+                    && if pos[2] == area.origin[2] {
+                        area.local(pos).is_some_and(|p| clear(map, p))
+                    } else {
+                        within(area, pos) && !self.closed.contains(&pos)
+                    }
             })
         })?;
         self.occupied.extend(shift(to));
