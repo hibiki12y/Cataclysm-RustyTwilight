@@ -123,10 +123,10 @@ const HELP: &str =
                    On a friendly robot, - and . deactivate it into its item (a pet
                    mech lists the battery first; press ] to reach it). Press ] past
                    deactivation to reload or unload its gun with . (100 moves).
-                   In a new BN world import, select an inactive robot with , or ;
-                   and press A to deploy. Choose a free adjacent square. Drones
-                   place themselves. Robots take compatible loose ammo even if
-                   they turn hostile. Blocked placements cost nothing.
+                   Select an inactive robot with , or ; and press A to deploy.
+                   Choose a free adjacent square. Drones place themselves.
+                   Robots take compatible loose ammo even if they turn hostile.
+                   Blocked placements cost nothing.
                    Press ) for the zone manager: loot and work zones.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'

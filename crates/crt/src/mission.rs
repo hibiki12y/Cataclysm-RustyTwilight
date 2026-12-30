@@ -1324,9 +1324,7 @@ impl Start<'_> {
                             game.world.enable_native_companion_actions()?;
                             if self.campaign_rules >= CampaignRules::NativeRobotControls {
                                 game.world.enable_native_robot_controls()?;
-                                if nearby.is_some()
-                                    && self.campaign_rules >= CampaignRules::NativeRobotItems
-                                {
+                                if self.campaign_rules >= CampaignRules::NativeRobotItems {
                                     game.world.enable_native_robot_items()?;
                                 }
                             }

@@ -1,7 +1,10 @@
-//! Pets and mechs of a new game that starts without a BN import.
+//! Pets, mechs and robots of a new game that starts without a BN import.
 use crate::{
     client::tests::checkout,
-    controls::{gear_testing::reload, Session},
+    controls::{
+        gear_testing::{give, reload},
+        Session,
+    },
     mission::{CampaignRules, InjuryStart, Start},
 };
 use crt_core::{character::CharacterOptions, Survivor, Wave};
@@ -54,4 +57,22 @@ fn a_mech_pilot_powers_and_boards_the_starting_mech() {
 
     let old = CampaignRules::Wave(Wave::of_release("0.211.0").unwrap());
     assert!(status(&pilot(old)).is_none());
+}
+
+/// Checks that a new game deploys an inactive robot, which BN does with the
+/// `place_monster` use of the item. A manhack chooses its own square, uses the
+/// item up and stays after a save.
+#[test]
+fn an_inactive_robot_can_be_deployed() {
+    let mut game = pilot(CampaignRules::default());
+    let item = give(&mut game, "bot_manhack");
+    let world = &mut game.mission.world;
+    assert!(world.robot_deployment(item).unwrap().random);
+    let before = world.monsters().len();
+    assert!(world.deploy_robot(item, None).unwrap().is_some());
+    assert!(world.instance(item).is_none());
+    let game = reload(&game);
+    let monsters = game.mission.world.monsters();
+    assert_eq!(monsters.len(), before + 1);
+    assert!(monsters.iter().any(|m| m.deployed_robot()));
 }
