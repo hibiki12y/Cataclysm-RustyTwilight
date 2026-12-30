@@ -8,7 +8,6 @@ use super::{
     named::{declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
     robots::trace_line,
     spellcasting::{brood, call_brood, call_sites, roll_count},
-    swarm::ZONE_MONSTER_CAP,
     World,
 };
 use crate::{
@@ -134,7 +133,7 @@ fn prepare_call(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         world.target_square(foe)?
     };
     // BN checks neither range nor sight for a summoning.
-    (jumps(spell) || world.living_monsters() < ZONE_MONSTER_CAP).then_some(Plan {
+    (jumps(spell) || world.under_zone_cap()).then_some(Plan {
         cost: 0,
         target: Some(foe),
         square: Some(square),
@@ -175,7 +174,7 @@ fn call_phantoms(world: &mut World<'_>, caller: &str, center: Point, spell: &Spe
     };
     let mut sites = call_sites(world, center, spell.radius(level), def);
     for _ in 0..roll_count(world, spell, level) {
-        if sites.is_empty() || world.living_monsters() >= ZONE_MONSTER_CAP {
+        if sites.is_empty() || !world.under_zone_cap() {
             break;
         }
         let rolls = &mut world.combat_state().rolls;

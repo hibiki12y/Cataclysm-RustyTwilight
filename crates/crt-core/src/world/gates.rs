@@ -70,6 +70,7 @@ pub const COMBAT_CONDITIONS: u16 = 3; // C05
 pub const COMBAT_CONTACT_ATTACKS: u16 = 3; // C05, C11
 pub const COMBAT_CONTROL_ATTACKS: u16 = 3; // C10
 pub const COMBAT_COVER_DAMAGE: u16 = 3; // C26
+pub const COMBAT_CROWDS: u16 = OPEN; // births of special attacks
 pub const COMBAT_DEPLOYERS: u16 = 3; // C09
 pub const COMBAT_DISABLING_AMMO: u16 = 3; // C21
 pub const COMBAT_EDGE_MELEE: u16 = 3; // Scenario borders
