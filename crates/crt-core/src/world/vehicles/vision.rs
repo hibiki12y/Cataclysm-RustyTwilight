@@ -123,6 +123,10 @@ pub(in crate::world) struct VehicleSight {
     pub(super) has_overlap: bool,
     tiles: Vec<Option<VehTile>>,
     lamps: Vec<Lamp>,
+    /// The squares that hide what is behind them.
+    panels: Vec<Point>,
+    /// Lamps of worlds whose light follows BN, see `beacons`.
+    pub(super) lanterns: Vec<super::beacons::Lantern>,
 }
 
 impl VehicleSight {
@@ -164,6 +168,7 @@ impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
         let Some(fleet) = &self.fleet else { return };
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
+        let casts = self.casts_light();
         let optics = self.optics();
         let width = self.map.width();
         let height = self.map.height();
@@ -174,6 +179,8 @@ impl World<'_> {
             has_overlap: false,
             tiles: vec![None; usize::from(width) * usize::from(height)],
             lamps: Vec::new(),
+            panels: Vec::new(),
+            lanterns: self.lanterns(self.active_zone()),
         };
         let data = &fleet.data;
         let active = self.active_zone();
@@ -187,6 +194,9 @@ impl World<'_> {
                 };
                 let hides = v.hides(data, i);
                 if at.x < width && at.y < height {
+                    if hides {
+                        sight.panels.push(at);
+                    }
                     let idx = usize::from(at.y) * usize::from(width) + usize::from(at.x);
                     match &mut sight.tiles[idx] {
                         None => {
@@ -230,8 +240,9 @@ impl World<'_> {
                         }
                     }
                 }
-                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each, optics) {
-                    sight.lamps.push(lamp);
+                if !casts {
+                    let lamp = Lamp::on_mount(data, part, at, heading, lit, each, optics);
+                    sight.lamps.extend(lamp);
                 }
             }
             Lamp::join(&mut sight.lamps[first..]);
@@ -277,6 +288,14 @@ impl World<'_> {
         lamps
     }
 
+    /// The squares of an area that parts of vehicles hide.
+    pub(in crate::world) fn panels(&self, zone: &str) -> Vec<Point> {
+        match &self.fleet {
+            Some(fleet) if zone == self.active_zone() => fleet.sight.panels.clone(),
+            _ => self.parked_vehicle_occluders(zone).collect(),
+        }
+    }
+
     /// Parked maps do not have the active vehicle sight index. Check the
     /// same working panels and open doors when looking across a border.
     pub(in crate::world) fn parked_vehicle_occluders<'w>(
@@ -302,6 +321,9 @@ impl World<'_> {
     }
 
     pub fn vehicle_illuminates(&self, p: Point) -> bool {
+        if self.casts_light() {
+            return self.lit_by_vehicle(p);
+        }
         self.fleet
             .as_ref()
             .is_some_and(|f| f.sight.light(p, |from| self.map.sees(from, p)) > 0)

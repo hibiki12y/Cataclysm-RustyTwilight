@@ -54,6 +54,7 @@ impl World<'_> {
         let mut pass = self.sight_pass();
         if self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             pass.sight.passive.ground.push((at, BURNING_GLOW));
+            self.relight(&mut pass);
         }
         self.can_see_with(&pass, at)
     }
@@ -62,6 +63,7 @@ impl World<'_> {
     pub(in crate::world) fn sight_beside_fire(&self, at: Point, glow: u16) -> SightPass {
         let mut pass = self.sight_pass();
         pass.sight.passive.ground.push((at, glow));
+        self.relight(&mut pass);
         pass
     }
 
@@ -347,8 +349,8 @@ mod tests {
         let moved = Point { x: 13, y: 10 };
         w.zombies[0].position = moved;
         assert_eq!(w.light_at(moved), 8);
-        // 8 / (2 e^0.077) = 3.7 is no more than a dark room has.
-        assert_eq!(w.light_at(beside), 0);
+        // 8 / (2 e^0.077) = 3.7 is little more than a dark room has.
+        assert_eq!(w.light_at(beside), 1);
 
         // Disappears when extinguished.
         w.zombies[0].timers.burning_until = w.elapsed_moves;

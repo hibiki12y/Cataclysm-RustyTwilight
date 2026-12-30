@@ -261,6 +261,26 @@ impl ArmorStats {
         }
     }
 
+    /// BN wearable firearm without `islot_armor` (e.g. a gun fitted with
+    /// `shoulder_strap`, `pistol_lanyard`, or `belt_clip`): covers the torso,
+    /// offers no protection, and computes encumbrance (`volume / 750 ml`) and
+    /// average coverage (`min(volume / 500 ml, 100)`) from its current volume.
+    pub(crate) fn slung_gun(volume_ml: u64) -> Self {
+        let mut parts = [false; BodyPart::ALL.len()];
+        parts[BodyPart::Torso as usize] = true;
+        Self {
+            protection: 0,
+            coverage: (volume_ml / 500).min(100) as u8,
+            encumbrance: (volume_ml / 750).min(u64::from(u16::MAX)) as u16,
+            max_encumbrance: None,
+            parts,
+            hand_armor: None,
+            feet: None,
+            suit_contact: [false; 3],
+            portions: None,
+        }
+    }
+
     /// Feet have no independent hit weight. A boot never covers the full leg.
     pub fn covers_foot(self, side: Side) -> bool {
         if let Some(portions) = self.portions {

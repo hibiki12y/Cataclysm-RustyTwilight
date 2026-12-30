@@ -1052,11 +1052,12 @@ impl<'a> World<'a> {
                 storage_ml.div_ceil(10) as f64 / 100.0,
             );
         }
-        if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
-            let fitted = self
-                .armor_instance_stats(id)
-                .or_else(|| self.cargo_armor_stats(id))
-                .unwrap_or(stats);
+        if let Some(fitted) = self
+            .armor_instance_stats(id)
+            .or_else(|| self.cargo_armor_stats(id))
+            .or_else(|| self.armor_stats(item.kind))
+            .filter(|s| s.coverage > 0 || self.sling_armor(id).is_some())
+        {
             add(FigureKind::Coverage, false, f64::from(fitted.coverage));
             add(
                 FigureKind::Encumbrance,
@@ -1068,7 +1069,7 @@ impl<'a> World<'a> {
                 false,
                 f64::from(self.garment_warmth(id, def)),
             );
-            if let Some(profile) = self.armor_profile(item.kind) {
+            if let Some(profile) = self.armor_instance_profile(id) {
                 let damage = if cargo {
                     self.cargo_damage(id)
                 } else {

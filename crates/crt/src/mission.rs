@@ -882,6 +882,13 @@ impl Start<'_> {
                         game.world.equip_profile(&profile)?
                     };
                     campaign.capped_loads = issued.capped_loads;
+                    // The stairs that lead away must stay clear. Loading
+                    // builds the start again, so older games keep theirs.
+                    let clears = game.world.in_wave(crt_core::gates::W_CLEAR_STAIRS);
+                    if clears && campaign.stairs().is_some() {
+                        game.world.hold_starting_gear(&issued.ground)?;
+                        campaign.starting_gear = issued.ground;
+                    }
                 }
                 if !self
                     .bn_import

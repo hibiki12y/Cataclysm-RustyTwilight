@@ -29,7 +29,7 @@ pub(super) fn usable(world: &World, id: u64) -> bool {
         || world.item_uses().iter().any(|entry| entry.item == id)
 }
 
-fn worn(world: &World, id: u64) -> bool {
+pub(super) fn worn(world: &World, id: u64) -> bool {
     world.worn_armor_ids().any(|worn| worn == id) || sided(world, id)
 }
 
@@ -39,9 +39,9 @@ fn sided(world: &World, id: u64) -> bool {
 
 /// Armor of any kind. A splint has no armor figures, but it can go on.
 fn garment(world: &World, it: ItemInstance) -> bool {
-    world.armor_stats(it.kind).is_some()
+    world.armor_instance_stats(it.id).is_some()
         || worn(world, it.id)
-        || matches!(world.gear_change(it.id), Outcome::Worn(_))
+        || matches!(world.dress_change(it.id), Outcome::Worn(_))
 }
 
 /// Every action that this port has, in the order of BN's `add_entry` calls.
@@ -148,13 +148,9 @@ impl Session<'_> {
             'E' if !Selector::Eat.accepts(world, it) => Cant,
             'E' => either(!asks_before_eating(world, it.id), Iffy),
             'W' | 'T' if !garment(world, it) => Cant,
-            'W' => either(
-                matches!(world.gear_change(it.id), Outcome::Worn(_))
-                    || matches!(world.wear_change(it.id), Outcome::Worn(_)),
-                Iffy,
-            ),
+            'W' => either(matches!(world.dress_change(it.id), Outcome::Worn(_)), Iffy),
             'T' => either(
-                matches!(world.gear_change(it.id), Outcome::Removed(_))
+                matches!(world.dress_change(it.id), Outcome::Removed(_))
                     || asks_before_undressing(world, it.id),
                 Iffy,
             ),

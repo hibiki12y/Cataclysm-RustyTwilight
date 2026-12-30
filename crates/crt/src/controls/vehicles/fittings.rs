@@ -108,7 +108,7 @@ fn warn(ko: impl Into<String>, en: impl Into<String>) -> anyhow::Error {
 }
 
 /// Show the reason that the rules give.
-fn said<T>(result: Result<T>) -> Result<T> {
+pub(super) fn said<T>(result: Result<T>) -> Result<T> {
     result.map_err(|error| match error.downcast_ref::<FittingRefusal>() {
         Some(FittingRefusal(words)) => warn(words.ko.as_str(), words.en.as_str()),
         None => error,

@@ -1627,6 +1627,7 @@ mod tests {
         // Open sky over x 0..=2, a roof from x 3: the spread mask reaches 3.
         let row = 0b0000_0000_1111;
         m.native = Some(Arc::new(NativeFloor {
+            bare: Default::default(),
             origin: [0; 3],
             saved: 1,
             connections: [0; 6],

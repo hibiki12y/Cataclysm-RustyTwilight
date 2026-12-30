@@ -19,8 +19,8 @@ pub(crate) use trade::{deals, Draft};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{
-        ClaimResult, DaveReply, LaborKind, Npc, NpcAction, QuestStatus, Speech, TeacherSkill,
-        TeacherSpell, TeacherStyle, TrainingOffer,
+        ClaimResult, DaveReply, LaborKind, Npc, NpcAction, NpcReport, QuestStatus, Speech,
+        TeacherSkill, TeacherSpell, TeacherStyle, TrainingOffer,
     },
     Direction, Freshness, World,
 };
@@ -29,7 +29,7 @@ pub(crate) use dialogue::{Exchange, TALK};
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{direction_for_key, step_key, Mode, Session};
+use super::{direction_for_key, rest::Look, step_key, Mode, Session};
 use crate::mission::{Mission, Phase};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -833,14 +833,37 @@ impl Mission<'_> {
         let npc = menu.selected(&self.world).context("no adjacent survivor")?;
         let action = menu.action(self, npc)?;
         ensure!(self.campaign.is_some(), "not a campaign");
+        let imagined = self.world.is_hallu_npc(npc.id);
         let report = self
             .world
             .interact_npc_quest(npc.id, menu.quest_index, action)?;
+        if imagined {
+            // Nobody is there any more, and nobody has said anything.
+            self.clear_work_reports();
+            self.last = None;
+        } else {
+            self.note_talk(report, menu.input);
+        }
+        Ok(())
+    }
+
+    /// Go on with a lesson. True unless something disturbs it again.
+    pub(super) fn study_on(&mut self, teacher: u32) -> Result<bool> {
+        let before = self.community_report();
+        let input = before.filter(|report| report.id == teacher);
+        let input = input.map_or(CommunityInput::Train, |report| report.input);
+        ensure!(self.campaign.is_some(), "not a campaign");
+        let report = self.world.interact_npc(teacher, NpcAction::ResumeLesson)?;
+        self.note_talk(report, input);
+        Ok(!self.world.disturbed())
+    }
+
+    fn note_talk(&mut self, report: NpcReport, input: CommunityInput) {
         self.clear_work_reports();
         let campaign = self.campaign.as_mut().expect("campaign");
         campaign.community_report = Some(CommunityReport {
             id: report.id,
-            input: menu.input,
+            input,
             moves: report.elapsed,
             received: report.received.len(),
             learned: report.learned,
@@ -856,7 +879,6 @@ impl Mission<'_> {
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }
-        Ok(())
     }
 }
 
@@ -1105,6 +1127,7 @@ impl Session<'_> {
                     menu.confirm = true;
                     return Ok(());
                 }
+                let look = Look::new(world);
                 if let Err(error) = self.mission.interact(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -1158,6 +1181,7 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                self.follow_work(look, Default::default());
             }
             _ => {
                 ensure!(

@@ -85,11 +85,18 @@ impl World<'_> {
             !outfit.reject_overfilled_guns,
         )?;
         if outfit.transfer_overflow {
-            for &id in &issued.ground {
-                self.collect(self.instance(id).context("missing starting equipment")?);
-            }
+            self.hold_starting_gear(&issued.ground)?;
         }
         Ok(issued)
+    }
+
+    /// Take the overflow along to the floor where the survivor starts.
+    /// [`Self::unpack_starting_gear`] puts it down there.
+    pub fn hold_starting_gear(&mut self, ids: &[u64]) -> Result<()> {
+        for &id in ids {
+            self.collect(self.instance(id).context("missing starting equipment")?);
+        }
+        Ok(())
     }
 
     /// Put only the overflow from character creation at the survivor's feet.
@@ -197,7 +204,11 @@ impl World<'_> {
             let first = outfit.candidates.len();
             let mut beside = Vec::new();
             let item = if outfit.packed() {
-                Cow::Owned(packed::lay_out(self.map.catalog(), item, 1, &mut beside))
+                let mut own = packed::lay_out(self.map.catalog(), item, 1, &mut beside);
+                if next.gun_slings_enabled() {
+                    packed::fit_slings(self.map.catalog(), &mut own);
+                }
+                Cow::Owned(own)
             } else {
                 Cow::Borrowed(item)
             };
@@ -1271,7 +1282,13 @@ impl Outfit {
             .candidates
             .iter()
             .filter(|c| c.wear)
-            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
+            .filter_map(|c| {
+                Some((
+                    c.item,
+                    world.armor_instance_stats(c.item.id)?,
+                    c.shield_side,
+                ))
+            })
             .collect();
         // CRT wears one garment per layer and part. Split items take only
         // the places that are still free, so every garment that was worn
@@ -1311,9 +1328,10 @@ impl Outfit {
         }
         for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
-            if world.free_armor_slot(it.kind, stats)
+            let clash = world.incompatible_gear(it) && !world.has_sling(it.id);
+            if world.free_armor_slot_for(it.id, it.kind, stats)
                 && !world.needs_container(it.kind)
-                && !world.incompatible_gear(it)
+                && !clash
                 && load.can_lift(weight, heavy)
             {
                 world.collect(it);

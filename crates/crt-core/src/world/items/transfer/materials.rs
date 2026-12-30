@@ -1,7 +1,7 @@
 //! A dismantled sheet leaves separate physical ids for the charges of
 //! one rag stack. Keep those ids in old saves and in the survivor's bag.
 use super::{super::found::is_charge_stackable, gates, TransferPlace, World};
-use crate::{Action, Outcome, PickupGear, PickupProblem};
+use crate::{Action, Item, Outcome, PickupGear, PickupProblem};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -10,9 +10,38 @@ impl World<'_> {
     /// Other items still need their ordinary pickup and ownership checks.
     pub fn pickup_material_preview(&self, ids: &[u64], amount: u32) -> Option<Outcome> {
         let first = self.instance(*ids.first()?)?;
+        is_charge_stackable(self.map.catalog(), first.kind)
+            .then(|| self.pile_preview(ids, amount))
+            .flatten()
+    }
+
+    /// Whether the hands take a pile of this kind as one object.
+    fn held_as_pile(&self, kind: Item) -> bool {
+        is_charge_stackable(self.map.catalog(), kind)
+            || self.holds_piles() && self.counted(kind) && kind != Item::Bandage
+    }
+
+    /// Whether the hands take this amount of the pile of `first` in one go.
+    pub fn takes_as_pile(&self, first: u64, amount: u32) -> bool {
+        self.holds_piles() && self.material_in_hand(first, amount).is_ok()
+    }
+
+    /// Why the marked part of a pile of other counted things, such as food,
+    /// does not go into the bag. BN then offers the hands for all of it. One
+    /// whole pack has its own question.
+    pub fn pile_refusal(&self, ids: &[u64], amount: u32) -> Option<Outcome> {
+        let whole = ids.first().is_some_and(|&id| self.item_units(id) == amount);
+        (self.holds_piles() && !whole)
+            .then(|| self.pile_preview(ids, amount))
+            .flatten()
+            .filter(|outcome| !matches!(outcome, Outcome::PickedUp(_)))
+    }
+
+    fn pile_preview(&self, ids: &[u64], amount: u32) -> Option<Outcome> {
+        let first = self.instance(*ids.first()?)?;
         let units = u32::from(self.pack_charges(first.id)?);
         if amount < 2
-            || !is_charge_stackable(self.map.catalog(), first.kind)
+            || !self.held_as_pile(first.kind)
             || units == 0
             || ids.len() != amount.div_ceil(units) as usize
             || !ids.windows(2).all(|pair| pair[0] < pair[1])
@@ -60,7 +89,7 @@ impl World<'_> {
             .and_then(|it| it.position)
             .context("missing material")?;
         let group = self
-            .place_groups(TransferPlace::Ground(at))
+            .pickup_groups(TransferPlace::Ground(at))
             .into_iter()
             .find(|ids| ids.first() == Some(&first))
             .context("missing material stack")?;
@@ -74,7 +103,7 @@ impl World<'_> {
     /// Why BN asks before it takes this amount of the pile.
     pub fn material_problem(&self, first: u64, amount: u32) -> Option<PickupProblem> {
         let ids = self.material_ids(first, amount).ok()?;
-        match self.pickup_material_preview(&ids, amount)? {
+        match self.pile_preview(&ids, amount)? {
             Outcome::TooHeavy => Some(PickupProblem::TooHeavy),
             Outcome::NoStorage => Some(PickupProblem::NoRoom),
             _ => None,
@@ -85,11 +114,13 @@ impl World<'_> {
     /// exact group on a copy so cancellation and a failed swap keep every id.
     fn material_in_hand(&self, first: u64, amount: u32) -> Result<(Self, u64)> {
         ensure!(
-            self.in_wave(gates::W_MAPGEN_RULES) && self.material_problem(first, amount).is_some(),
+            self.in_wave(gates::W_MAPGEN_RULES)
+                && (self.holds_piles() || self.material_problem(first, amount).is_some()),
             "invalid material pickup"
         );
         let units = self.item_units(first);
         let ids = self.material_ids(first, amount)?;
+        ensure!(self.pile_preview(&ids, amount).is_some(), "not a pile");
         let charges = u16::try_from(amount)?;
         let mut next = self.clone();
         let held = if amount < units {

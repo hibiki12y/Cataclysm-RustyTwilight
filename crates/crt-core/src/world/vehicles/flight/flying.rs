@@ -657,7 +657,9 @@ fn a_falling_machine_hits_what_is_below() -> Result<()> {
 /// as they were, random draws included.
 #[test]
 fn older_games_stay_on_the_ground() -> Result<()> {
-    for release in ["0.209.0", "0.211.0", "0.213.0", "0.215.0"] {
+    for release in [
+        "0.209.0", "0.211.0", "0.213.0", "0.216.0", "0.218.0", "0.219.0",
+    ] {
         let mut w = field_of(Wave::of_release(release).context("release")?);
         assert!(!w.flight_enabled(), "{release}");
         let id = w.spawn_vehicle("2seater2", AT, Direction::North, 100)?;

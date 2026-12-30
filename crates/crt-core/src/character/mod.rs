@@ -29,8 +29,8 @@ use crate::{
     Calendar, Catalog, MapLibrary, Survivor,
 };
 pub use gear::{
-    CorpseState, CuffsState, FittedToolMod, ItemBonuses, ItemComponent, ItemLight, NativeItemState,
-    RadioChannel, RobotItemState, StartingItem,
+    CorpseState, CuffsState, DropToken, FittedToolMod, ItemBonuses, ItemComponent, ItemLight,
+    NativeItemState, RadioChannel, RobotItemState, StartingItem,
 };
 pub use location::{OvermapOrigin, StartLocation};
 pub use select::{Attributes, CharacterOptions, CharacterPreview, CreationRules, Points};

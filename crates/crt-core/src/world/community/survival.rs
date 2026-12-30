@@ -222,8 +222,13 @@ impl Npc {
 impl World<'_> {
     /// Remove an item picked up by survival if present. Returns whether it was found there.
     pub(super) fn take_survival_found(&mut self, id: u32, item: u64) -> bool {
-        let npc = self.npc_mut(id);
-        let Some(state) = &mut npc.features.survival else {
+        self.npc_mut(id).forget_found(item)
+    }
+}
+
+impl Npc {
+    pub(super) fn forget_found(&mut self, item: u64) -> bool {
+        let Some(state) = &mut self.features.survival else {
             return false;
         };
         let Some(pos) = state.found.iter().position(|&x| x == item) else {
@@ -231,7 +236,7 @@ impl World<'_> {
         };
         state.found.remove(pos);
         if **state == Survival::default() {
-            npc.features.survival = None;
+            self.features.survival = None;
         }
         true
     }
@@ -709,7 +714,7 @@ impl<'a> World<'a> {
                 MOVES_PER_TURN,
                 None,
                 self.in_wave(gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .is_some()

@@ -1168,3 +1168,105 @@ fn the_line_under_a_list_names_the_drink() {
     inspect(&mut desk, &mut run, bottle);
     named(&run, ["Item actions", "물품 행동"]);
 }
+
+/// What: a strapped rifle can be worn, taken off, wielded, unwielded,
+/// inspected for `shoulder_strap` in `GUN MODS` and item info, and targeted
+/// in `Reload item` and `Unload item` with full command replay and save
+/// restore.
+/// Why: Issues #151 and #176 — strapped rifles are both weapons and armor, so
+/// wear/take-off and wield/unwield must work independently in the UI and
+/// never hide the rifle from `Reload item` / `Unload item`.
+/// How: Start a `soldier` scenario session, verify `m4a1` starts worn with
+/// `shoulder_strap` and `holo_sight` in `gun_mods`, wield via `wield`, verify
+/// `GUN MODS` and `Reload item`/`Unload item`, sling back via `wear`, take off
+/// via `take_off`, replay commands, and reload a checkpoint.
+#[test]
+fn strapped_rifle_wears_wields_shows_gun_mods_and_reloads_in_ui() {
+    let (data, maps) = crate::client::tests::checkout();
+    let character = crt_core::character::CharacterOptions {
+        scenario: "evacuee".into(),
+        profession: "soldier".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let start = crate::mission::Start {
+        campaign: true,
+        scenario_world: true,
+        seed: Some(42),
+        character: Some(&character),
+        survivor: Some(crt_core::Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        injury_start: Some(crate::mission::InjuryStart::default()),
+        ..Default::default()
+    };
+    let fresh = || Session::new(start.build(data, Some(maps)).unwrap());
+    let mut run = fresh();
+    let rifle = run
+        .mission
+        .world
+        .instances()
+        .find(|it| run.mission.world.item_id(it.kind) == "m4a1")
+        .expect("soldier m4a1")
+        .id;
+
+    // Starts worn with both shoulder_strap and holo_sight in gun_mods.
+    assert!(run.mission.world.worn_armor_ids().any(|id| id == rifle));
+    assert_eq!(run.mission.world.weapon_instance(), None);
+    let mods: Vec<&str> = run
+        .mission
+        .world
+        .gun_mods(rifle)
+        .map(|(_, k)| run.mission.world.item_id(k))
+        .collect();
+    assert!(mods.contains(&"shoulder_strap"), "{mods:?}");
+    assert!(mods.contains(&"holo_sight"), "{mods:?}");
+
+    // Appears in both Reload item and Unload item while worn.
+    assert!(crate::controls::bn::ammo::service::hosts(&run.mission.world, true).contains(&rifle));
+    assert!(crate::controls::bn::ammo::service::hosts(&run.mission.world, false).contains(&rifle));
+
+    // Wield the worn rifle via `wield` selector.
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "wield", rifle);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), Some(rifle));
+    assert!(!run.mission.world.worn_armor_ids().any(|id| id == rifle));
+
+    // Opening GUN MODS in `;` shows shoulder_strap and holo_sight.
+    run.replay(&format!(";{rifle}g")).unwrap();
+    assert!(run.menu.gun_mods);
+    let mod_rows: Vec<&str> = run
+        .menu
+        .rows(&run.mission.world, run.mode)
+        .into_iter()
+        .map(|it| run.mission.world.item_id(it.kind))
+        .collect();
+    assert!(mod_rows.contains(&"shoulder_strap"), "{mod_rows:?}");
+    assert!(mod_rows.contains(&"holo_sight"), "{mod_rows:?}");
+    desk.press(Input::Esc, &mut run);
+
+    // Wear directly from wielded via `wear` selector.
+    select(&mut desk, &mut run, "wear", rifle);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), None);
+    assert!(run.mission.world.worn_armor_ids().any(|id| id == rifle));
+
+    // Take off via `take_off` selector, then wear again via item details `W`.
+    select(&mut desk, &mut run, "take_off", rifle);
+    desk.press(Input::Enter, &mut run);
+    assert!(!run.mission.world.worn_armor_ids().any(|id| id == rifle));
+    assert_eq!(run.mission.world.weapon_instance(), None);
+
+    inspect(&mut desk, &mut run, rifle);
+    desk.press(Input::Char('W'), &mut run);
+    assert!(run.mission.world.worn_armor_ids().any(|id| id == rifle));
+
+    // Replay from scratch and roundtrip through a checkpoint.
+    let mut replayed = fresh();
+    replayed.replay(run.commands()).unwrap();
+    assert_same(&run, &replayed, "strapped rifle ui replay");
+    let loaded = reload(&run);
+    assert_same(&run, &loaded, "strapped rifle ui checkpoint");
+}

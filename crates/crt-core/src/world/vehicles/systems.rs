@@ -36,6 +36,7 @@ const SYSTEMS: &[System] = &[
     super::autodrive::ROW,
     STOWAWAYS,
     super::lamps::LIT,
+    super::beacons::AIM,
     super::comfort::COMFORT,
     super::stains::BLOOD,
     super::labels::LABEL,
@@ -212,6 +213,14 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) lit: Option<super::lamps::Current>,
+    /// The direction of a lamp against that of the vehicle, in degrees
+    /// clockwise. Lamps that shine ahead leave it out.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(in crate::world) aim: Option<u16>,
     /// Stains, in BN units.
     #[serde(default, skip_serializing_if = "unstained")]
     pub(in crate::world) blood: u32,

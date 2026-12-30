@@ -388,6 +388,9 @@ impl World<'_> {
                         hash.record(&(bare, old))?;
                     }
                 }
+                if self.gun_slings_enabled() {
+                    hash.record(&data.gun_mod_stats(kind).map(|m| m.armor))?;
+                }
             }
             if self.gun_reliability_enabled() {
                 hash.record(&(
@@ -491,7 +494,7 @@ impl World<'_> {
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
             robot: self.items.robot_items.get(&id).cloned(),
-            native: self.items.native.get(id).cloned(),
+            native: self.items.native.record(id).cloned(),
             born_at: batch.born_at.min(clock),
             freshness_bonus_moves: (batch.born_at - clock).max(0),
             rot_delta: batch.rot_delta
@@ -778,6 +781,7 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && (!state.carries_import_state()
                         || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
+                    && (state.dropped.is_none() || self.in_wave(gates::BAG_GROUPS))
                     && (state.owner.is_none() && state.old_owner.is_none()
                         || self.ownership_enabled())
                     && (!state.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
@@ -1036,6 +1040,7 @@ impl World<'_> {
                             && data.definition_for_item(batch.kind).is_some_and(|d| {
                                 d.count_by_charges
                                     && (rounds <= d.default_charges
+                                        || self.in_wave(gates::ITEMS_WIELD_STACK)
                                         || (self.in_wave(gates::W_MAPGEN_RULES)
                                             && super::found::is_charge_stackable(data, batch.kind)))
                             })))
@@ -1064,7 +1069,7 @@ impl World<'_> {
         // A turret holds guns that no hand can fire, as stowed items.
         let turret = self.items.mounted.is_some_and(|m| m.0 == id);
         let configured = if turret {
-            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+            self.assembled_on_mount(batch.kind, &self.mod_kinds(id))
         } else {
             self.assembled(batch.kind, &self.mod_kinds(id))
         };
@@ -1340,8 +1345,13 @@ impl World<'_> {
                 );
                 self.items.equip_weapon(Some(id));
             } else {
-                let stats = self.armor_stats(kind).context("invalid worn armor")?;
-                ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
+                let stats = self
+                    .armor_instance_stats(id)
+                    .context("invalid worn armor")?;
+                ensure!(
+                    self.free_armor_slot_for(id, kind, stats),
+                    "overlapping armor"
+                );
                 self.items.worn = self.wearing(id, stats);
             }
         }

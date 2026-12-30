@@ -258,6 +258,7 @@ fn an_import_has_roofs_only_under_its_ceiling() -> Result<()> {
             // BN calls the first submap outside, the second one covered.
             sky: [((0, 0), [0xfff; 12]), ((1, 0), [0; 12])].into(),
             sites: Default::default(),
+            bare: Default::default(),
         }));
         let mut world = World::new(map, Point { x: 1, y: 1 })?;
         world.enable_wave(Wave::CURRENT)?;

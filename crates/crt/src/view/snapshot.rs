@@ -2660,6 +2660,7 @@ impl Snapshot {
                 .scenario_maps()
                 .map_or_else(Vec::new, |maps| seen.gaze().edge_openings(maps, &edges));
             scene.extend_for_web(&seen, &mut status, edges, &lower);
+            scene.connect_memory(seen.mission().world.map().catalog());
             if let Some(window) = scene.window {
                 scene.marks.extend(
                     highlights

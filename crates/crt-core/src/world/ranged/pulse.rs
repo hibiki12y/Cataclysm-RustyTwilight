@@ -136,8 +136,7 @@ impl World<'_> {
     /// contract or convert a pet into a temporary ally.
     fn scramble(&mut self, index: usize, now: u64) {
         let m = &self.zombies[index];
-        if m.bn_friendly() || m.tamed_by_feeding() || m.mission_pet.is_some() || m.summon.is_some()
-        {
+        if m.bn_friendly() || m.tamed_by_feeding() || m.mission_pet.is_some() || m.is_passing() {
             return;
         }
         let rolls = self.pulse_rolls();

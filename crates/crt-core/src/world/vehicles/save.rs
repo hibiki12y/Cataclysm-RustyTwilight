@@ -126,7 +126,8 @@ impl World<'_> {
                                 .get(i)
                                 .is_some_and(|v| v.prototype == original.prototype)
                         }))
-                && saved.populated.iter().all(|s| self.zone_map(s).is_some()),
+                && saved.populated.iter().all(|s| self.zone_map(s).is_some())
+                && saved.job.as_ref().map_or(true, |job| job.span().valid()),
             "invalid vehicle data or zones"
         );
         let data = &fleet.data;

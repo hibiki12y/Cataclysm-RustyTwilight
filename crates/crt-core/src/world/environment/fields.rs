@@ -459,6 +459,16 @@ impl Fields {
     }
 }
 
+/// What the fields of a square do to light.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct Air {
+    /// How much denser they make the air. Nothing passes 0.
+    pub(in crate::world) veil: f32,
+    pub(in crate::world) glow: u8,
+    /// The light that they set, whatever shines there.
+    pub(in crate::world) shade: Option<f32>,
+}
+
 impl Environment {
     pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
         self.here.unobscured(map, from, to)
@@ -509,6 +519,39 @@ impl Environment {
                     !map.catalog().climate.fields[k].opaque[usize::from(c.intensity - 1)]
                 })
             })
+    }
+
+    /// How each square with fields changes the light, on this floor or a
+    /// parked one.
+    pub(in crate::world) fn airs<'w>(
+        &'w self,
+        id: &str,
+        active: bool,
+        map: &'w Map<'_>,
+    ) -> impl Iterator<Item = (Point, Air)> + 'w {
+        let fields = if active {
+            Some(&self.here)
+        } else {
+            self.parked.get(id).map(std::sync::Arc::as_ref)
+        };
+        let cells = fields.into_iter().flat_map(|f| &f.cells);
+        cells.map(|(&i, row)| {
+            let clear = Air {
+                veil: 1.,
+                glow: 0,
+                shade: None,
+            };
+            let air = row.iter().fold(clear, |air, (kind, c)| {
+                let rules = &map.catalog().climate.fields[kind];
+                let level = usize::from(c.intensity - 1);
+                Air {
+                    veil: air.veil * rules.veil[level],
+                    glow: air.glow.max(rules.light[level]),
+                    shade: rules.shade[level].or(air.shade),
+                }
+            });
+            (point(map, i), air)
+        })
     }
 
     /// Light from a parked floor uses its current fire and smoke density.

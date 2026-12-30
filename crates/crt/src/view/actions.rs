@@ -1,6 +1,10 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{panels, Language, Mode, Session};
-use crate::{client::Command, controls::GearChoice, translate::format_printf};
+use crate::{
+    client::Command,
+    controls::{Answer, GearChoice},
+    translate::format_printf,
+};
 use crt_core::{overmap::Vertical, PickupGear, Scan, ShotAim};
 use serde::Serialize;
 
@@ -88,18 +92,23 @@ impl Language {
         let target = choice.target_name(name(id));
         let held = choice.held.map(name).unwrap_or_default();
         let spills = choice.held.is_some_and(|id| world.stow_spills(id));
-        let label = |gear| match gear {
-            Some(PickupGear::Wear) => printf("%s 착용", "Wear %s", &[&target]),
-            None => printf(
+        let label = |answer| match answer {
+            Answer::Gear(PickupGear::Wear) => printf("%s 착용", "Wear %s", &[&target]),
+            Answer::Dispose => printf(
                 "%1$s 처리 후 %2$s 손에 들기",
                 "Dispose of %1$s and wield %2$s",
                 &[&held, &target],
             ),
-            Some(PickupGear::Wield | PickupGear::Hold) => {
+            Answer::Gear(PickupGear::Wield | PickupGear::Hold) => {
                 printf("%s 손에 들기", "Wield %s", &[&target])
             }
-            Some(PickupGear::Use) => printf("%s 사용", "Use %s", &[&target]),
-            Some(PickupGear::Spill) => {
+            Answer::Gear(PickupGear::Use) => printf("%s 사용", "Use %s", &[&target]),
+            Answer::Alone => printf(
+                "%s(을)를 줍는다. 내용물은 빼고.",
+                "Pick up just %s, without contents",
+                &[&target],
+            ),
+            Answer::Gear(PickupGear::Spill) => {
                 let inside = world.first_content(id).expect("filled bucket");
                 let data = world.map().catalog();
                 let inside = self.item_name_by_id(data, world.item_id(inside));
@@ -109,25 +118,32 @@ impl Language {
                     &[inside, &target],
                 )
             }
-            Some(PickupGear::StowAndWield) if spills => printf(
+            Answer::Gear(PickupGear::StowAndWield) if spills => printf(
                 "내용물을 비우고 소지품에 넣기",
                 "Spill contents and store in inventory",
                 &[],
             ),
-            Some(PickupGear::StowAndWield) => printf("소지품에 넣기", "Store in inventory", &[]),
-            Some(PickupGear::DropAndWield) => printf("물건 버리기", "Drop item", &[]),
-            Some(PickupGear::WearAndWield) if spills => printf(
+            Answer::Gear(PickupGear::StowAndWield) => {
+                printf("소지품에 넣기", "Store in inventory", &[])
+            }
+            Answer::Gear(PickupGear::DropAndWield) => printf("물건 버리기", "Drop item", &[]),
+            Answer::Gear(PickupGear::WearAndWield) if spills => printf(
                 "내용물을 비우고 장비하기",
                 "Spill contents and wear item",
                 &[],
             ),
-            Some(PickupGear::WearAndWield) => printf("착용하기", "Wear item", &[]),
-            Some(PickupGear::HolsterAndWield(id)) => {
+            Answer::Gear(PickupGear::WearAndWield) => printf("착용하기", "Wear item", &[]),
+            Answer::Gear(PickupGear::HolsterAndWield(id)) => {
                 printf("%s에 넣기", "Store in %s", &[&name(id)])
             }
         };
         let moves = |row: &GearChoice| {
-            let gear = row.gear.filter(|_| choice.disposing && row.enabled)?;
+            let Answer::Gear(gear) = row.answer else {
+                return None;
+            };
+            if !(choice.disposing && row.enabled) {
+                return None;
+            }
             let moves = world.disposal_moves(gear)?;
             let time = super::seconds(world.elapsed_cost(moves).into());
             Some(format!("{time}{} ({moves})", self.text("초", "s")))
@@ -135,7 +151,7 @@ impl Language {
         let rows = choice.choices(world, id).into_iter();
         rows.map(|row| PickupAnswer {
             key: row.key,
-            label: label(row.gear),
+            label: label(row.answer),
             moves: moves(&row),
             enabled: row.enabled,
         })

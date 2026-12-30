@@ -36,6 +36,9 @@ def version(binary):
 def examples(minor):
     """Keep inputs on their original rules, including open menus and later reports."""
     yield "route", ["--campaign"], "aeddva g>>>>>>>>d", ">d"
+    # Since 0.211 a zombie in sight interrupts who reads at the shelf. It does
+    # not see the square two steps to the east.
+    shelf, back = ("wdd", "aa") if minor >= 211 else ("w", "")
     if minor >= 99:
         yield (
             "inhaler",
@@ -351,7 +354,7 @@ def examples(minor):
         yield (
             "book_bonus",
             ["--campaign", "--magical-nights"],
-            "w0m.0s2",
+            f"{shelf}0m.0s2",
             "j",
         )
     if minor >= 165:
@@ -890,14 +893,14 @@ def examples(minor):
         yield (
             "pyro_practice",
             ["--campaign", "--magical-nights", "--shelter-item", "pyro"],
-            "w0m3.0m3",
+            f"{shelf}0m3.0m3",
             ".0sl",
         )
     if minor >= 38:
         yield (
             "book_aim",
             ["--campaign", "--magical-nights"],
-            "w0m.saeddvag>0s;",
+            f"{shelf}0m.{back}saeddvag>0s;",
             ".0s;.0s;.",
         )
 

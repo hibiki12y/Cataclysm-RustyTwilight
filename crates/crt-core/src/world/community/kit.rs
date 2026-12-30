@@ -81,6 +81,19 @@ impl Kit {
 }
 
 impl Npc {
+    /// Forget an item that left the resident, in the record that explains it.
+    /// A save compares these records with the gear.
+    pub(super) fn forget_item(&mut self, item: u64) {
+        if self.forget_fetched(item) || self.forget_found(item) {
+            return;
+        }
+        let kit = self.features.kit.get_or_insert_with(Kit::default);
+        kit.lose(item, true);
+        if kit.is_empty() {
+            self.features.kit = None;
+        }
+    }
+
     /// Remove the lost copy from the dressing history. A garment the
     /// survivor supplied was never part of the initial defense record.
     pub(super) fn forget_ruined_garment(&mut self, id: u64) -> bool {
@@ -664,19 +677,11 @@ impl World<'_> {
                 .unwrap_or_default()
         });
         let zone = self.active_zone().to_owned();
-        let took_found = self.take_survival_found(id, item);
         let npc = self.npc_mut(id);
-        if !took_found {
+        npc.forget_item(item);
+        if let Some(worn) = worn_left {
             let kit = npc.features.kit.get_or_insert_with(Kit::default);
-            if !kit.got.remove(&item) {
-                kit.gone.insert(item);
-            }
-            if let Some(worn) = worn_left {
-                kit.worn = Some(worn);
-            }
-            if kit.is_empty() {
-                npc.features.kit = None;
-            }
+            kit.worn = Some(worn);
         }
         if was_weapon {
             self.set_resident_grip(id, None, true, 0);
@@ -698,17 +703,7 @@ impl World<'_> {
         }
         let item = npc.gear.as_ref()?.weapon?;
         let zone = npc.zone.clone();
-        let took_found = self.take_survival_found(id, item);
-        let npc = self.npc_mut(id);
-        if !took_found {
-            let kit = npc.features.kit.get_or_insert_with(Kit::default);
-            if !kit.got.remove(&item) {
-                kit.gone.insert(item);
-            }
-            if kit.is_empty() {
-                npc.features.kit = None;
-            }
-        }
+        self.npc_mut(id).forget_item(item);
         self.set_resident_grip(id, None, true, 0);
         self.rebuild_companion_gear(id, None, Some(item));
         self.drop_stored_items(&zone, pos, std::iter::once(item));

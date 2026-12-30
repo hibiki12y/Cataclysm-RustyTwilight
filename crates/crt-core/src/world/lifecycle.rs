@@ -445,7 +445,7 @@ impl Population {
         allow_evolve: &mut dyn FnMut(&str, &str, &str) -> Option<String>,
     ) {
         for actor in monsters {
-            if actor.summon.is_some()
+            if actor.is_passing()
                 || actor.native.as_ref().is_some_and(|m| m.evolution.is_some())
                 || self
                     .changed

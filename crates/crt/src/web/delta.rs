@@ -736,6 +736,10 @@ enum WireCell {
     Memory {
         at: Point,
         glyph: char,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terrain: Option<WireSprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<WireSprite>,
     },
     Shown {
         at: Point,
@@ -918,9 +922,16 @@ fn map_contents(c: &Contents, remap: &[u16]) -> WireContents {
 
 fn map_cell(cell: &Cell, remap: &[u16]) -> WireCell {
     match cell {
-        Cell::Memory { at, glyph } => WireCell::Memory {
+        Cell::Memory {
+            at,
+            glyph,
+            terrain,
+            furniture,
+        } => WireCell::Memory {
             at: *at,
             glyph: *glyph,
+            terrain: terrain.as_ref().map(|t| map_sprite(t, remap)),
+            furniture: furniture.as_ref().map(|f| map_sprite(f, remap)),
         },
         Cell::Shown {
             at,
@@ -1048,12 +1059,21 @@ fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
             WireCell::Memory {
                 at: a,
                 glyph: g_prev,
+                terrain: t_prev,
+                furniture: f_prev,
             },
             Cell::Memory {
                 at: b,
                 glyph: g_next,
+                terrain: t_next,
+                furniture: f_next,
             },
-        ) => a == b && g_prev == g_next,
+        ) => {
+            a == b
+                && g_prev == g_next
+                && opt_sprite_matches(t_prev.as_ref(), t_next.as_ref(), remap)
+                && opt_sprite_matches(f_prev.as_ref(), f_next.as_ref(), remap)
+        }
         (
             WireCell::Shown {
                 at: a,
@@ -1102,14 +1122,22 @@ fn lower_entries(below: Vec<WireBelow>, scene: &Scene) -> Vec<Lower> {
     }
 }
 
-fn memory_entries(mem: Vec<(u16, u16, char)>, scene: &Scene) -> Vec<Remembered> {
-    if scene.window.is_some() {
-        alike::group_memory(mem, scene.width)
-    } else {
-        mem.into_iter()
-            .map(|(x, y, glyph)| Remembered::One(x, y, glyph))
-            .collect()
+impl WireCell {
+    /// The ground and the furniture, as far as this cell names them.
+    fn kind(&self) -> (Option<WireSprite>, Option<WireSprite>) {
+        match *self {
+            Self::Memory {
+                terrain, furniture, ..
+            } => (terrain, furniture),
+            Self::Shown {
+                terrain, furniture, ..
+            } => (Some(terrain), furniture),
+        }
     }
+}
+
+fn memory_entries(mem: Vec<(WireCell, bool)>, scene: &Scene) -> Vec<Remembered> {
+    alike::group_memory(mem, scene.width, scene.window.is_some())
 }
 
 /// Per-connection scene state that produces full snapshots on initial connect
@@ -1295,9 +1323,12 @@ impl SceneEncoder {
         let mut changed_shown = Vec::new();
         let mut changed_mem = Vec::new();
         for (idx, wire_cell) in changed {
-            self.cells[idx] = Some(wire_cell.clone());
+            let old = self.cells[idx].replace(wire_cell.clone());
             match wire_cell {
-                WireCell::Memory { at, glyph } => changed_mem.push((at.x, at.y, glyph)),
+                memory @ WireCell::Memory { .. } => {
+                    let kept = old.is_some_and(|old| old.kind() == memory.kind());
+                    changed_mem.push((memory, kept));
+                }
                 shown => changed_shown.push(shown),
             }
         }
@@ -1407,13 +1438,9 @@ impl SceneEncoder {
         // copy, so the next step can hide, reveal or remove any memory.
         let mut mem = Vec::new();
         if scene.window.is_some() {
-            cells.retain(|cell| match *cell {
-                WireCell::Shown { .. } => true,
-                WireCell::Memory { at, glyph } => {
-                    mem.push((at.x, at.y, glyph));
-                    false
-                }
-            });
+            (cells, mem) = cells
+                .into_iter()
+                .partition(|cell| matches!(cell, WireCell::Shown { .. }));
         }
         WireScene {
             delta: false,
@@ -1426,7 +1453,7 @@ impl SceneEncoder {
             looks: tile_styles(scene, &scene.ids),
             ids_append: Vec::new(),
             cells: shown_entries(cells, scene),
-            mem: memory_entries(mem, scene),
+            mem: memory_entries(mem.into_iter().map(|cell| (cell, false)).collect(), scene),
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),

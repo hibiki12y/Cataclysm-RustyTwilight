@@ -7,6 +7,7 @@ mod actors;
 pub(super) use activities::omitted;
 pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask, MultiTask};
 pub(super) use actors::{ContainedAnimal, ContainedCat, UNPLACED};
+mod bags;
 mod boarding;
 mod consoles;
 mod crops;
@@ -122,6 +123,9 @@ struct Chunk {
     at: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sky: Option<[u16; SUB as usize]>,
+    /// The squares with nothing above them, if `sky` differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bare: Option<[u16; SUB as usize]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     consoles: Vec<consoles::Console>,
     #[serde(default, skip_serializing_if = "zero")]
@@ -249,6 +253,12 @@ impl Nearby {
                 c.sky.map_or(true, |rows| (0..10).contains(&self.origin[2])
                     && rows.into_iter().all(|r| r < 1 << SUB)),
                 "invalid BN daylight mask"
+            );
+            ensure!(
+                c.bare.map_or(true, |rows| c
+                    .sky
+                    .is_some_and(|sky| (rows.iter()).zip(sky).all(|(r, s)| r & !s == 0))),
+                "invalid BN roof mask"
             );
             ensure!(
                 c.at.x < SIDE
@@ -493,6 +503,7 @@ impl Nearby {
                 let consoles = consoles::read(&sm.computers, terminals_enabled)?;
                 area.chunks.push(Chunk {
                     sky: None,
+                    bare: None,
                     consoles,
                     at,
                     terrain,
@@ -555,12 +566,14 @@ impl Nearby {
                             }
                         }
                     }
+                    let tokens = bags::tokens(&raw_items, inventory);
                     let stack = raw_items
                         .iter()
+                        .zip(tokens)
                         .enumerate()
-                        .map(|(item_index, it)| {
+                        .map(|(item_index, (it, token))| {
                             let start = inventory.carried.len();
-                            let item =
+                            let mut item =
                                 inventory.in_ground_slot(0, stack_index, item_index, |inv| {
                                     inv.item(it, None, 0)
                                 })?;
@@ -574,6 +587,10 @@ impl Nearby {
                                     path,
                                     animal: entry.animal,
                                 });
+                            }
+                            if token.is_some() {
+                                let state = item.native.get_or_insert_with(Default::default);
+                                state.dropped = token;
                             }
                             Ok(item)
                         })
@@ -662,6 +679,11 @@ impl Nearby {
                     .chunks
                     .iter()
                     .filter_map(|c| c.sky.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
+                    .collect(),
+                bare: self
+                    .chunks
+                    .iter()
+                    .filter_map(|c| c.bare.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
                     .collect(),
                 offsets: self
                     .chunks
@@ -787,6 +809,9 @@ impl BnSave {
             runs_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_FERMENTERS_MILL)),
+            bags_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::BAG_GROUPS)),
             ownership: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_OWNERSHIP)),

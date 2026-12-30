@@ -79,6 +79,7 @@ impl<'a> World<'a> {
                 offsets: Default::default(),
                 sky: Default::default(),
                 sites: Default::default(),
+                bare: Default::default(),
             })
         });
         Ok(map)

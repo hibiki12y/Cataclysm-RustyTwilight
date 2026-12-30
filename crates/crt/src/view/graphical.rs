@@ -52,7 +52,8 @@ impl View {
                 return tr("무언가 따뜻한 것이 느껴집니다.", "You see something warm.").into();
             }
             return if let Some(ch) = world.remembered(pos) {
-                format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
+                let kind = Self::memory_top(world, world.remembered_kind(pos));
+                self.memory_text("  ", ch, kind)
             } else {
                 tr("보이지 않습니다.", "Out of sight").into()
             };

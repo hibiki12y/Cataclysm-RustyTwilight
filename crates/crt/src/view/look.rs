@@ -684,9 +684,11 @@ impl<'w, 'a> Look<'w, 'a> {
         )
     }
 
-    fn unseen(&self, glyph: Option<char>) -> SquareLine {
-        let name = glyph.map_or_else(String::new, |glyph| {
-            format!("{} {glyph}", self.tr("기억 속 지형", "Remembered terrain"))
+    /// The letter of the square and its place in `World::remembered_kinds`.
+    fn unseen(&self, memory: Option<(char, u16)>) -> SquareLine {
+        let name = memory.map_or_else(String::new, |(glyph, kind)| {
+            let kind = View::memory_top(self.world(), kind);
+            self.view.memory_text(" ", glyph, kind)
         });
         let message = self.tr("보이지 않는 칸입니다.", "This square is out of sight.");
         (0, vec![message.to_owned(), name], String::new())
@@ -731,7 +733,8 @@ impl<'w, 'a> Look<'w, 'a> {
         let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
         if !self.gaze.sees(at) {
             if world.senses_enabled() {
-                return vec![self.unseen(world.remembered(at))];
+                let memory = world.remembered(at);
+                return vec![self.unseen(memory.map(|g| (g, world.remembered_kind(at))))];
             }
             let (name, detail) = self.ground(cell.terrain);
             let cells = vec![
@@ -874,8 +877,8 @@ impl<'w, 'a> Look<'w, 'a> {
         };
         let (cell, objects) = match square {
             Some(EdgeSquare::Shown { cell, objects, .. }) => (cell, objects),
-            Some(EdgeSquare::Memory { glyph, .. }) => {
-                return vec![read_only(self.unseen(Some(glyph)))]
+            Some(EdgeSquare::Memory { glyph, kind, .. }) => {
+                return vec![read_only(self.unseen(Some((glyph, kind))))]
             }
             None => return vec![read_only(self.unseen(None))],
         };
@@ -1939,7 +1942,7 @@ mod tests {
             assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
             ids.push(keys);
             for glyph in [Some('#'), None] {
-                let remembered = glyph.map(|glyph| EdgeSquare::Memory { at, glyph });
+                let remembered = glyph.map(|glyph| EdgeSquare::Memory { at, glyph, kind: 0 });
                 let hidden = look.edge_square_rows(remembered);
                 assert_eq!(hidden.len(), 1);
                 assert!(!hidden[0].enabled && hidden[0].detail.is_empty());
@@ -1997,7 +2000,14 @@ mod tests {
             assert!(visible
                 .iter()
                 .any(|row| row.detail == expected && !row.enabled));
-            for other in [square(None), EdgeSquare::Memory { at, glyph: '#' }] {
+            for other in [
+                square(None),
+                EdgeSquare::Memory {
+                    at,
+                    glyph: '#',
+                    kind: 0,
+                },
+            ] {
                 let rows = look.edge_square_rows(Some(other));
                 assert!(rows.iter().all(|row| row.detail != expected));
             }

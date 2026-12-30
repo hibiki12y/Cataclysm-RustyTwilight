@@ -7,7 +7,9 @@
 //! another weapon, follows as the same command as ever, so an old record of
 //! that command still spills the drink at the feet.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, Item, LiquidStack, Outcome, Point, PouredOut, World};
+use crt_core::{
+    Action, Direction, Item, LiquidStack, Outcome, PickupGear, Point, PouredOut, World,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -16,7 +18,7 @@ use super::{
     Deed, Language, ListPanel, PanelDef, PanelMenu, PanelRow, Session, Step, EXAMINE,
 };
 use crate::{
-    controls::{gear, items::asks_before_eating, panels::Edit, Mode, VehicleMenu},
+    controls::{gear, items::asks_before_eating, panels::Edit, uses, Mode, VehicleMenu},
     messages::Message,
     translate::format_printf,
     view::{gear::kind_name, marks::Tone, View},
@@ -31,6 +33,8 @@ const GROUND: u64 = STORE + 5;
 const SOME: u64 = STORE + 6;
 const YES: u64 = STORE + 7;
 const NO: u64 = STORE + 8;
+const DRAW: u64 = STORE + 9;
+const WIELD: u64 = STORE + 30;
 /// The digit of a direction follows.
 const SQUARE: u64 = STORE + 10;
 const KEG: u64 = STORE + 20;
@@ -91,6 +95,9 @@ pub(crate) enum Next {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
+    /// BN `avatar_action::wield` asks about a holster that holds something.
+    /// Here the vessel is that holster, which is not in the hands.
+    Holster,
     Vessel,
     Drink,
     /// The meal has a warning.
@@ -182,6 +189,13 @@ impl Disposal {
                         && world.reach_square(*id).is_some()
             }
         };
+        if self.stage == Stage::Holster {
+            let asked = matches!(self.next, Next::Gear(id) | Next::Hold(id) if id == self.vessel);
+            return next
+                && asked
+                && menu.edit.is_none()
+                && world.offered_draw(self.vessel).is_some();
+        }
         let held = world.held_open_drink();
         next && held.is_some_and(|(id, stack)| {
             id == self.vessel
@@ -196,6 +210,20 @@ impl Disposal {
     }
 }
 
+impl Disposal {
+    /// The list that must be open to this game for the question to stand.
+    pub(in crate::controls) fn panel(&self) -> &'static str {
+        match self.stage {
+            Stage::Holster => uses::PANEL.id,
+            _ => POUR_OUT.id,
+        }
+    }
+}
+
+fn takes(change: Outcome) -> bool {
+    matches!(change, Outcome::Wielded(_))
+}
+
 fn draws(row: u64) -> bool {
     gear::Choice::read(row).is_some_and(|choice| choice.verb == gear::Verb::Draw)
 }
@@ -204,11 +232,26 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
     let world = &game.mission.world;
     let tr = |ko, en| lang.text(ko, en);
     let mut list = ListPanel::new(EXAMINE.id, "");
+    if disposal.stage == Stage::Holster {
+        let holster = disposal.vessel;
+        if let Some(inside) = world.offered_draw(holster) {
+            let words = tr("%2$s에서 %1$s(을)를 꺼냅니까?", "Draw %1$s from %2$s?");
+            let host = world
+                .instance(holster)
+                .or_else(|| world.cargo_item(holster));
+            let host = host.map_or("", |it| kind_name(lang, world, it.kind));
+            list.title = format_printf(words, &[kind_name(lang, world, inside.kind), host]);
+            query_yn(&mut list, DRAW, WIELD, lang);
+        }
+        list.action('.', tr("선택", "Select"));
+        return list;
+    }
     let Some((vessel, stack)) = world.held_open_drink() else {
         return list;
     };
     let drink = drink_name(world, stack, lang);
     match disposal.stage {
+        Stage::Holster => {}
         Stage::Vessel => {
             let name = vessel_name(game, vessel, lang);
             let words = tr("%s(을)를 내려놓습니까?", "Stop wielding %s?");
@@ -504,13 +547,61 @@ impl Session<'_> {
     /// Taking `id` in hand, or away, puts the vessel in the hands away.
     pub(in crate::controls) fn ask_before_gear(&mut self, id: u64) -> bool {
         let world = &self.mission.world;
-        self.changes_hands(id, world.gear_change(id)) && self.ask_to_dispose(Next::Gear(id))
+        let change = world.gear_change(id);
+        self.changes_hands(id, change) && self.ask_to_dispose(Next::Gear(id))
+            || takes(change) && self.ask_to_draw(id, Next::Gear(id))
     }
 
     /// The same for a garment that the hands take.
     pub(in crate::controls) fn ask_before_wield(&mut self, id: u64) -> bool {
         let world = &self.mission.world;
-        self.changes_hands(id, world.wield_change(id)) && self.ask_to_dispose(Next::Hold(id))
+        let change = world.wield_change(id);
+        self.changes_hands(id, change) && self.ask_to_dispose(Next::Hold(id))
+            || (takes(change) || change == Outcome::NoStorage)
+                && self.ask_to_draw(id, Next::Hold(id))
+    }
+
+    /// Ask whether to draw from the holster `id` before the hands take it.
+    pub(in crate::controls) fn ask_to_draw(&mut self, id: u64, next: Next) -> bool {
+        let world = &self.mission.world;
+        // The list of uses holds the command that draws.
+        if !(uses::PANEL.available)(self) || world.offered_draw(id).is_none() {
+            return false;
+        }
+        self.cancel();
+        self.mode = Mode::Panel;
+        self.panel = PanelMenu {
+            id: EXAMINE.id.into(),
+            dispose: Some(Box::new(Disposal {
+                vessel: id,
+                stage: Stage::Holster,
+                next,
+            })),
+            ..Default::default()
+        };
+        true
+    }
+
+    /// BN `invoke_item`: a holster that is full of one thing gives it at once.
+    /// Any other opens its menu. One that is not carried has none here.
+    fn draw_first(&mut self, holster: u64) -> Result<()> {
+        let world = &self.mission.world;
+        let inside = world.offered_draw(holster).context("nothing to draw")?;
+        let spec = world.holster_spec(holster).context("not a holster")?;
+        let count = world.nested(holster).filter(|n| n.depth == 1).count();
+        let near = world.reach_square(holster).is_some();
+        self.cancel();
+        if !near && (count > 1 || count < spec.multi) {
+            return self.activate_item(holster);
+        }
+        let row = gear::Choice {
+            verb: gear::Verb::Draw,
+            host: holster,
+            other: inside.id,
+            extra: 0,
+        };
+        let row = row.row().context("unaddressable holster")?;
+        self.apply_once(row)
     }
 
     fn changes_hands(&self, id: u64, change: Outcome) -> bool {
@@ -525,7 +616,7 @@ impl Session<'_> {
                 world.weapon_instance() == Some(id)
                     || world
                         .instance(id)
-                        .is_some_and(|it| !it.equipped && held(it))
+                        .is_some_and(|it| (!it.equipped || world.has_sling(id)) && held(it))
             }
             _ => false,
         }
@@ -577,18 +668,47 @@ impl Session<'_> {
     /// Esc leaves the first question with the vessel in the hands. After it
     /// BN asks until the drink is gone. Only a survivor with no ground in
     /// reach may keep it.
-    pub(in crate::controls) fn leave_disposal(&mut self) {
+    pub(in crate::controls) fn leave_disposal(&mut self) -> Result<()> {
         let world = &self.mission.world;
         let stage = self.panel.dispose.as_ref().map(|d| d.stage);
         let open = |at| world.can_drop_at(at);
         let ground = SQUARES.iter().any(|s| square(world, s.0).is_some_and(open));
         match stage {
-            Some(Stage::Drink) if !ground => return self.cancel(),
-            None | Some(Stage::Vessel) => return self.cancel(),
-            Some(Stage::Warning) => {}
-            Some(_) => self.never_mind(),
+            Some(Stage::Drink) if !ground => self.cancel(),
+            // BN takes Esc for no.
+            Some(Stage::Holster) => return self.take_holster(),
+            None | Some(Stage::Vessel) => self.cancel(),
+            Some(Stage::Warning) => self.dispose_stage(Stage::Drink),
+            Some(_) => {
+                self.never_mind();
+                self.dispose_stage(Stage::Drink);
+            }
         }
-        self.dispose_stage(Stage::Drink);
+        Ok(())
+    }
+
+    /// The answer no: the hands take the holster with what is in it.
+    fn take_holster(&mut self) -> Result<()> {
+        let disposal = self.panel.dispose.take().context("no holster")?;
+        let id = disposal.vessel;
+        self.cancel();
+        if self.mission.world.reach_square(id).is_some() {
+            return self.reach_for(id, PickupGear::Hold).map(|_| ());
+        }
+        self.take_carried(disposal.next)
+    }
+
+    /// The command that the player gave before the question.
+    fn take_carried(&mut self, next: Next) -> Result<()> {
+        let (id, key, action) = match next {
+            Next::Gear(id) => (id, 'e', Action::ToggleInstance(id)),
+            Next::Hold(id) => (id, 'x', Action::Wield(id)),
+            _ => bail!("nothing to take in hand"),
+        };
+        self.mode = Mode::Carried;
+        self.menu.id = Some(id);
+        self.request_item(key, action)?;
+        self.settle().map(|_| ())
     }
 
     pub(super) fn dispose_choice(&mut self, row: u64, action: char) -> Result<()> {
@@ -607,6 +727,8 @@ impl Session<'_> {
         let vessel = disposal.vessel;
         let world = &self.mission.world;
         match row {
+            DRAW => return self.draw_first(vessel),
+            WIELD => return self.take_holster(),
             STORE => self.dispose_stage(Stage::Drink),
             DROP => return self.dispose_drop(disposal),
             CONSUME if asks_before_eating(world, vessel) => self.dispose_stage(Stage::Warning),
@@ -815,27 +937,22 @@ impl Session<'_> {
             Next::Gear(id) => {
                 let change = self.mission.world.gear_change(id);
                 let gone = id == vessel && !matches!(change, Outcome::Stowed(_));
-                if gone || change == Outcome::Blocked {
+                if gone || change == Outcome::Blocked || takes(change) && self.ask_to_draw(id, next)
+                {
                     return Ok(());
                 }
-                self.mode = Mode::Carried;
-                self.menu.id = Some(id);
-                self.request_item('e', Action::ToggleInstance(id))?;
-                self.settle()?;
-                Ok(())
+                self.take_carried(Next::Gear(id))
             }
             Next::Hold(id) if self.mission.world.reach_square(id).is_some() => {
                 self.wield_from_ground(id)
             }
             Next::Hold(id) => {
-                if self.mission.world.wield_change(id) == Outcome::Blocked {
+                if self.mission.world.wield_change(id) == Outcome::Blocked
+                    || self.ask_to_draw(id, next)
+                {
                     return Ok(());
                 }
-                self.mode = Mode::Carried;
-                self.menu.id = Some(id);
-                self.request_item('x', Action::Wield(id))?;
-                self.settle()?;
-                Ok(())
+                self.take_carried(Next::Hold(id))
             }
             Next::Draw(panel, row) => self.begin(&panel, row, Deed::Act('.')),
             Next::Pickup(id) => self.hold_pickup(id),

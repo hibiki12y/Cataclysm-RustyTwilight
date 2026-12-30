@@ -75,7 +75,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn write_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
+    pub(super) fn write_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
         self.update_item_state(id, |state| match letter {
             Some(ch) => {
                 state.vars.insert(INVLET_VAR.into(), ch.to_string());

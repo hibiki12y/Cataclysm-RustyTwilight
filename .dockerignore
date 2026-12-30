@@ -23,6 +23,7 @@ lang/*
 lang/po/_DO_NOT_EDIT_FILES_IN_THIS_DIR_BY_HAND
 !docker/entrypoint.sh
 !docker/healthcheck.sh
+!docker/tile-pictures.sh
 # Exclude local environment files even inside allowed directories.
 **/.env
 **/.env.*

@@ -565,6 +565,7 @@ fn a_pause_does_not_sound_at_once() {
 
 fn native(z: i32) -> NativeFloor {
     NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, z],
         saved: 1,
         connections: [0; 6],

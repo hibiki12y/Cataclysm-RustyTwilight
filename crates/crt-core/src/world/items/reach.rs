@@ -160,6 +160,11 @@ impl<'a> World<'a> {
     /// None for a thing that no hand holds here. BN lists a weapon that
     /// cannot be taken now with the reason.
     pub fn wield_check(&self, id: u64) -> Option<Result<(), WieldDenial>> {
+        if self.one_hand_free() {
+            if let Some(whole) = self.with_pile(id) {
+                return whole.wield_check(id);
+            }
+        }
         if let Some(laid) = self.with_cargo_laid(id) {
             return laid.wield_check(id);
         }
@@ -176,7 +181,9 @@ impl<'a> World<'a> {
         if let Some(cuffs) = self.cuffs_locked() {
             return held(cuffs);
         }
-        if it.equipped {
+        // A gun on its strap has to come into the hands like one of the bag.
+        let slung = self.has_sling(it.id) && self.weapon_instance() != Some(it.id);
+        if it.equipped && !slung {
             return None;
         }
         if self.working_arms() == 0 {

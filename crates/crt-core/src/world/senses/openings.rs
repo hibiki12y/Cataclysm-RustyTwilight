@@ -308,17 +308,21 @@ impl<'a> World<'a> {
     /// Keep what was seen below in the memory of its floor, for the day the
     /// survivor walks there.
     pub(super) fn remember_openings(&mut self) {
-        let mut news: Vec<(u8, u32, char)> = Vec::new();
+        let mut news: Vec<(u8, u32, char, Cell<'a>)> = Vec::new();
         self.glance_down(None, |id, map, p, depth, _| {
-            let furniture = map.at(p).and_then(|c| c.furniture);
-            let symbol = furniture
+            let Some(cell) = map.at(p) else {
+                return;
+            };
+            let symbol = cell
+                .furniture
                 .map(|f| f.symbol)
                 .or_else(|| map.terrain_symbol(p));
             let i = index(map, p);
-            let trace = self.senses.as_ref().and_then(|s| s.parked.get(id));
-            if let (Some(symbol), Some(trace)) = (symbol, trace) {
-                if trace.memory.get(&i) != Some(&symbol) {
-                    news.push((depth, i, symbol));
+            let senses = self.senses.as_ref();
+            let trace = senses.and_then(|s| s.parked.get(id));
+            if let (Some(symbol), Some(s), Some(trace)) = (symbol, senses, trace) {
+                if trace.memory.get(&i) != Some(&symbol) || !s.same_kind(trace.kinds.at(i), cell) {
+                    news.push((depth, i, symbol, cell));
                 }
             }
         });
@@ -326,11 +330,18 @@ impl<'a> World<'a> {
             return;
         }
         let floors = self.floors_below();
-        let traces = &mut self.senses.as_mut().expect("checked").parked;
-        for (depth, i, symbol) in news {
-            let trace = traces.get_mut(&floors[usize::from(depth)]);
-            let trace = trace.expect("checked");
-            std::sync::Arc::make_mut(trace).memory.insert(i, symbol);
+        let s = self.senses.as_mut().expect("checked");
+        let mut near = 0;
+        for (depth, i, symbol, cell) in news {
+            let kind = s.kind(cell, near);
+            near = kind;
+            let trace = s
+                .parked
+                .get_mut(&floors[usize::from(depth)])
+                .expect("checked");
+            if trace.memory.get(&i) != Some(&symbol) || trace.kinds.at(i) != kind {
+                std::sync::Arc::make_mut(trace).learn(i, symbol, kind);
+            }
         }
     }
 }
