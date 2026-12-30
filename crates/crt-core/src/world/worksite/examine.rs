@@ -188,6 +188,7 @@ impl<'a> World<'a> {
                     "safe" => matches!(id, "crack_safe" | "try_dial"),
                     "gunsafe_el" => id == "hack_lock",
                     "open_safe" => id == "open_safe",
+                    "bars" => id == "slip_bars",
                     "chainfence" => id == "leap",
                     "ledge" => {
                         matches!(id, "leap" | "climb_down" | "climb_up" | "pull_up_rope")

@@ -60,6 +60,7 @@ pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
+pub const COMBAT_BARS: u16 = OPEN; // iexamine::bars
 pub const COMBAT_BLAST_BREACH: u16 = 3; // C22
 pub const COMBAT_BLAST_FLING: u16 = 3; // C22
 pub const COMBAT_BOSS_POWERS: u16 = 3; // C03, C10
