@@ -124,7 +124,7 @@ Press **?** on the play map to change a primary shortcut in this browser. Search
 
 The **q** option in the **Esc** menu also asks you to confirm before leaving the game.
 
-In the inventory, **Tab** switches between individual items and categories. Press **w** to wield the selected item, **W** to wear it or `*` to mark it as a favorite. Press **/** and type `c:electronics` to see items in that category.
+In the inventory, **Tab** switches between individual items and categories. Press **w** to wield the selected item, **W** to wear it or `*` to mark it as a favorite. In a new game the hands hold anything but loose liquid: food, medicine, books and clothes too. You can eat or use a thing from there, throw it or hit with it, and **W** puts on a garment that you hold. Press **/** and type `c:electronics` to see items in that category.
 
 On the character screen, **Tab** and **Shift+Tab** cycle through six sections. Select a skill and press **Enter** to pause or resume training. A skill purchase offered by a mod requires confirmation.
 
@@ -2896,8 +2896,8 @@ At the default stats without armor, an undamaged bolted bat deals **73 damage** 
 
 `--list-items` prints the sorted list of concrete BN item IDs, one per line. `--item-info ID` shows an item after
 `copy-from` inheritance and adjustments. The bolted bat inherits its 1,750 ml volume from `bat` through `bat_metal`.
-It weighs 850 g and has 33 bashing damage and a +2 hit bonus. The `weapon` field gives the base stats for weapons
-you can wield in CRT and is `null` for other items. The bolted bat has a base attack cost of 107 moves. An unarmored survivor
+It weighs 850 g and has 33 bashing damage and a +2 hit bonus. The `weapon` field gives the base stats of
+weapons and is `null` for other items, which the hands can hold all the same. The bolted bat has a base attack cost of 107 moves. An unarmored survivor
 with the default stats can swing it one-handed in 87 moves.
 
 ```sh
