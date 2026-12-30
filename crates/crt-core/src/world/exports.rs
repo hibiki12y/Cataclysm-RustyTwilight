@@ -68,6 +68,7 @@ pub use super::consumption::Taste;
 pub use super::death::FlameDeath;
 pub use super::death::FlameOutcome;
 pub use super::disease::Disease;
+pub use super::disturbed::{Disturbed, StudyReport, WorkSpan};
 pub use super::dogs::LeashAction;
 pub use super::dogs::LeashState;
 pub use super::dogs::PetArmorAction;

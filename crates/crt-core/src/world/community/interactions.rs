@@ -146,7 +146,7 @@ impl World<'_> {
             })
     }
 
-    pub(super) fn can_talk(&self, id: u32) -> Result<()> {
+    pub(in crate::world) fn can_talk(&self, id: u32) -> Result<()> {
         self.check_npc_range(id, false)
     }
 

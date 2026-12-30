@@ -317,6 +317,7 @@ pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
+pub const LOST_WORK_ASKS: u16 = OPEN; // and so do books, lessons, the starter and the winch
 pub const WAIT_ASKS: u16 = 3; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = 3; // and so does other disturbed work
 pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however far

@@ -1333,7 +1333,10 @@ impl Session<'_> {
             }
             return step;
         }
-        if self.report.is_none() && self.mission.last.is_none() {
+        // Work that goes on after a question has told of itself.
+        let told =
+            def.id == super::interrupt::PANEL.id && !self.mission.same_work_reports(&before.0);
+        if self.report.is_none() && self.mission.last.is_none() && !told {
             // Nothing to say about this change. Old news would mislead.
             self.mission.clear_work_reports();
         }

@@ -11,7 +11,10 @@ pub(crate) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, BuildSpecial, Construction, Direction, ItemInstance, Point};
+use crt_core::{
+    community::WinchResult, gates, BuildSpecial, Construction, Direction, Disturbed, ItemInstance,
+    Point,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, interrupt::Task, rest::Look, step_key, Mode, Notice, Session};
@@ -639,6 +642,31 @@ impl<'a> Mission<'a> {
         )
     }
 
+    /// Go on at a winch. True unless something disturbs it again.
+    pub(super) fn winch_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let &Disturbed::Winch { control, span } = rest else {
+            bail!("not a winch");
+        };
+        let mut next = self.world.clone();
+        let result = next.winch_on(rest)?;
+        let report = HomesteadReport {
+            input: HomesteadInput::Gate,
+            target: control,
+            destination: None,
+            moves: next.elapsed_moves() - span.began(),
+            completed: result.completed(),
+            harvested: 0,
+            leftovers: 0,
+            winch: Some(result),
+            reclaimed: None,
+            takedown: None,
+            news: None,
+            unsated: false,
+        };
+        self.finish_homestead(next, report)?;
+        Ok(result != WinchResult::Interrupted)
+    }
+
     /// The callback tells its own result in the Lua messages, so no work
     /// report is kept.
     #[cfg(feature = "lua")]
@@ -990,7 +1018,8 @@ impl Session<'_> {
             '.' => {
                 ensure!(menu.number != Some(0), "enter a row number");
                 let command = menu.command(&self.mission)?;
-                let look = (menu.input == Build).then(|| Look::new(&self.mission.world));
+                let look = Look::new(&self.mission.world);
+                let builds = menu.input == Build;
                 if let Err(error) = self.mission.homestead(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -999,10 +1028,13 @@ impl Session<'_> {
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
-                if let Some(look) = look {
+                if builds {
                     self.ask_about(&look, Task::Build);
                 }
                 self.commit_commands();
+                if !builds {
+                    self.follow_work(look, Default::default());
+                }
             }
             _ => {
                 let input = HomesteadInput::ALL
