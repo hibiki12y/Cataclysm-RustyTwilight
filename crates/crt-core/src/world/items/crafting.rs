@@ -73,6 +73,7 @@ impl World<'_> {
         if usage.implant_j > 0 {
             self.change_implant_power(-(usage.implant_j as i64));
         }
+        let mut undressed = false;
         for spent in &usage.components {
             if let Some(container) = spent.holder {
                 if self.is_nested(container) {
@@ -86,7 +87,14 @@ impl World<'_> {
                 self.consume_nested_material(spent.id, spent.count as u16);
                 continue;
             }
+            if self.items.worn.ids().any(|worn| worn == spent.id) {
+                self.items.worn.remove(spent.id);
+                undressed = true;
+            }
             self.spend_carried(spent.id, spent.count as u16);
+        }
+        if undressed {
+            self.let_tumble();
         }
         for spent in &usage.tools {
             if self.is_nested(spent.id) {

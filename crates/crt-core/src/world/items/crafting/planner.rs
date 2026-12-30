@@ -59,10 +59,10 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    /// `held` is the material in the hands, which BN takes last.
-    fn indexed(mut self, held: Option<u64>) -> Self {
-        self.stock
-            .sort_by_key(|s| (s.fuel, held == Some(s.id), s.id));
+    /// `rank` puts the worn materials late and the one in the hands last, as
+    /// in BN `Character::remove_items_with`.
+    fn indexed(mut self, rank: impl Fn(u64) -> u8) -> Self {
+        self.stock.sort_by_key(|s| (s.fuel, rank(s.id), s.id));
         for (idx, s) in self.stock.iter().enumerate() {
             self.by_name.entry(s.name).or_default().push(idx);
             if s.component {
@@ -524,6 +524,18 @@ impl World<'_> {
         )
     }
 
+    /// 1 for a worn item and 2 for the wielded one where they count as
+    /// materials, otherwise 0.
+    fn equipped_component_rank(&self, id: u64) -> u8 {
+        if self.items.weapon == Some(id) {
+            return 2 * u8::from(self.in_wave(gates::ITEMS_WIELDED_COMPONENT));
+        }
+        let worn = self.in_wave(gates::ITEMS_WORN_COMPONENT)
+            && self.cuffs_locked() != Some(id)
+            && self.items.worn.ids().any(|worn| worn == id);
+        u8::from(worn)
+    }
+
     /// The item with this id as a material and a tool, with its contents.
     fn push_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
         let name = self.item_id(placed.kind);
@@ -533,8 +545,8 @@ impl World<'_> {
         let loaded = self.items.ammo.loads.contains_key(&id)
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);
-        let held = self.items.weapon == Some(id) && self.in_wave(gates::ITEMS_WIELDED_COMPONENT);
-        let component = (held || !self.items.equipped(id))
+        let on_body = self.items.equipped(id);
+        let component = (!on_body || self.equipped_component_rank(id) > 0)
             && !self.item_favorite(id)
             && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
@@ -704,7 +716,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed(None);
+        .indexed(|_| 0);
         Ok(planner.search(0, Plan::default())?.is_some())
     }
 
@@ -759,7 +771,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed(None);
+        .indexed(|_| 0);
         let plan = planner
             .search(0, Plan::default())?
             .context("missing requirements")?;
@@ -969,7 +981,6 @@ impl World<'_> {
                 inside: None,
             });
         }
-        let held = self.items.weapon;
         let mut planner = Planner {
             recipes,
             stock,
@@ -984,7 +995,7 @@ impl World<'_> {
             implant_j: self.bionic_power_j(),
             fixtures,
         }
-        .indexed(held.filter(|_| self.in_wave(gates::ITEMS_WIELDED_COMPONENT)));
+        .indexed(|id| self.equipped_component_rank(id));
         let plan = planner
             .search(0, Plan::default())?
             .context("missing accessible materials, charged tools or required qualities")?;
@@ -1142,7 +1153,7 @@ mod tests {
                 implant_j: 0,
                 fixtures: Vec::new(),
             }
-            .indexed(None);
+            .indexed(|_| 0);
             planner.search(0, Plan::default()).unwrap().unwrap()
         };
         let a = run(compressed);

@@ -169,6 +169,7 @@ pub const ITEMS_UNWEIGHED: u16 = OPEN; // i_add and reloads ignore the weight, i
 pub const ITEMS_UPS: u16 = 3; // I29, X02
 pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_weapon()
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
+pub const ITEMS_WORN_COMPONENT: u16 = OPEN; // crafting_inventory takes worn
 pub const LUA_CHARACTER_HOOKS: u16 = 3; // L01
 pub const LUA_CONSOLE_DESPAWN: u16 = 3; // L03
 pub const LUA_CORE_DEVICES: u16 = 3; // L04
