@@ -1158,7 +1158,7 @@ impl World<'_> {
         self.in_wave(crate::world::gates::ITEMS_THROW_WORN)
             && self.worn_armor_ids().any(|worn| worn == id)
             && matches!(
-                self.gear_change(id),
+                self.wear_change(id),
                 Outcome::Removed(_) | Outcome::NoStorage
             )
             && self.drop_cost(id, 1).is_ok()

@@ -1278,8 +1278,9 @@ fn scenario_wielding_honors_the_first_allowed_item() {
     assert_eq!(kit.ground, [gear_id(&w, "bat"), gear_id(&w, "ax")]);
 }
 
-/// A loaded but unmarked rifle cannot fit without a pack. Take it to the
-/// starting floor, drop it at the survivor's feet and reload its magazine.
+/// A loaded, unstrapped and unmarked rifle cannot fit without a pack. Take it
+/// to the starting floor, drop it at the survivor's feet and reload its
+/// magazine.
 #[test]
 fn scenario_overflow_keeps_the_loaded_rifle_on_the_starting_floor() {
     let mut profile = start(CharacterOptions {
@@ -1288,6 +1289,9 @@ fn scenario_overflow_keeps_the_loaded_rifle_on_the_starting_floor() {
     })
     .unwrap();
     profile.items.retain(|item| item.id == "m4a1");
+    for item in &mut profile.items {
+        item.gun_mods.retain(|part| part.id != "shoulder_strap");
+    }
     let mut w = fresh();
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     let outfit = crt_core::character::ScenarioOutfit {

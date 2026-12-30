@@ -138,6 +138,7 @@ pub const ITEMS_FURNACES_POWER: u16 = 3; // I06
 pub const ITEMS_FURNITURE_TOOLS: u16 = 3; // I05
 pub const ITEMS_GUN_AUXILIARY_AUX: u16 = 3; // I16
 pub const ITEMS_GUN_AUXILIARY_UPS: u16 = 3; // I16
+pub const ITEMS_GUN_SLINGS: u16 = OPEN; // IS_ARMOR gunmods (shoulder_strap, pistol_lanyard, belt_clip)
 pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26

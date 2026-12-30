@@ -110,13 +110,67 @@ impl World<'_> {
                 .is_some_and(|new| worn.iter().any(|&old| self.shoe_in_the_way(old, kind, new)))
     }
 
-    /// BN `Character::can_wear`, its part about power armor.
-    pub(in crate::world) fn wear_denial_of(&self, kind: Item) -> Option<WearDenial> {
-        let worn: Vec<_> = self
+    /// Instance-aware version of BN `Character::can_wear`, handling firearms
+    /// made wearable by an `IS_ARMOR` gunmod and worn slung weapons.
+    pub(in crate::world) fn wear_denial_for(&self, id: u64, kind: Item) -> Option<WearDenial> {
+        use WearDenial as No;
+        let worn_ids: Vec<(u64, Item)> = self
             .worn_armor_ids()
-            .filter_map(|id| Some(self.instance(id)?.kind))
+            .filter_map(|old| Some((old, self.instance(old)?.kind)))
             .collect();
-        self.wear_denial_over(kind, &worn)
+        let sling = self.sling_armor(id).is_some();
+        if self.worn_plainly(kind) || sling || self.layer_penalties_enabled() {
+            let same = worn_ids.iter().filter(|&&(_, old)| old == kind).count();
+            if same >= MOST_OF_A_TYPE || same > 0 && self.instance_has_flag(id, "ONLY_ONE") {
+                return Some(No::OnlyOne);
+            }
+        }
+        if !self.in_wave(gates::ITEMS_POWER_ARMOR) {
+            return None;
+        }
+        if self.instance_has_flag(id, "EXOSUIT")
+            && worn_ids
+                .iter()
+                .any(|&(_, old)| self.gear_flag(old, "EXOSUIT"))
+        {
+            return Some(No::SecondExoskeleton);
+        }
+        let new = cover(self.armor_instance_stats(id)?);
+        let worn: Vec<_> = worn_ids
+            .iter()
+            .filter_map(|&(old_id, old)| {
+                Some((old_id, old, cover(self.armor_instance_stats(old_id)?)))
+            })
+            .collect();
+        let has_old = |old_id, flag| self.instance_has_flag(old_id, flag);
+        let exo = worn.iter().any(|&(old_id, _, _)| has_old(old_id, EXO));
+        let armored = exo
+            || worn
+                .iter()
+                .any(|&(_, old, parts)| self.power_piece(old) && parts[BodyPart::Head as usize]);
+        if !self.power_piece(kind) {
+            let blocked = armored
+                && !self.instance_has_flag(id, "POWERARMOR_COMPATIBLE")
+                && worn.iter().any(|&(_, _, parts)| meet(parts, new));
+            if blocked {
+                return Some(No::UnderPowerArmor);
+            }
+            let olds: Vec<_> = worn.iter().map(|&(_, old, _)| old).collect();
+            return self.shoes_refuse(kind, &olds).then_some(No::Footwear);
+        }
+        for &(old_id, old, parts) in &worn {
+            if meet(parts, new)
+                && !has_old(old_id, "POWERARMOR_COMPATIBLE")
+                && !self.power_piece(old)
+            {
+                return Some(No::OverGear);
+            }
+            if has_old(old_id, EXO) && self.instance_has_flag(id, EXO) {
+                return Some(No::SecondExoskeleton);
+            }
+        }
+        let worn_kinds: Vec<_> = worn_ids.into_iter().map(|(_, old)| old).collect();
+        self.wear_denial_over(kind, &worn_kinds)
     }
 
     /// The same for anyone who wears `worn`.
@@ -210,12 +264,12 @@ impl World<'_> {
         (same >= MOST_OF_A_TYPE || same > 0 && has(kind, "ONLY_ONE")).then_some(No::OnlyOne)
     }
 
-    /// Why the carried item `id` cannot go on, or the worn one cannot come
-    /// off.
+    /// Why the carried or wielded item `id` cannot go on, or the worn one
+    /// cannot come off.
     pub fn wear_denial(&self, id: u64) -> Option<WearDenial> {
         let it = self.instance(id)?;
-        if !it.equipped {
-            return self.wear_denial_of(it.kind);
+        if !self.worn_armor_ids().any(|worn| worn == id) {
+            return self.wear_denial_for(id, it.kind);
         }
         let others = self.worn_armor_ids().filter(|&other| other != id);
         let others = others.filter_map(|other| Some(self.instance(other)?.kind));

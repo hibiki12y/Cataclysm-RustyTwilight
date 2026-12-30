@@ -857,6 +857,7 @@ impl<'a> Session<'a> {
             Action::InstallWithKit(id, _)
             | Action::InstallGunMod(id)
             | Action::ToggleInstance(id)
+            | Action::WearInstance(id)
             | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
@@ -1035,6 +1036,7 @@ impl<'a> Session<'a> {
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
                 | Action::RemoveGunMod(_)
+                | Action::WearInstance(_)
                 | Action::SetShieldSide(..)
                 | Action::Charge { .. }
                 | Action::Discharge { .. } => {

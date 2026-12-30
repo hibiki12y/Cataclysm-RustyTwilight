@@ -61,7 +61,13 @@ impl World<'_> {
             };
         }
         if gear == Wear {
-            return if self.can_put_on(kind) && !self.incompatible_gear(it) {
+            let clash = self
+                .armor_instance_stats(id)
+                .is_some_and(crate::ArmorStats::restricts_hands)
+                && self
+                    .weapon_instance()
+                    .is_some_and(|held| self.is_two_handed(held));
+            return if self.can_put_on(id, kind) && !clash {
                 Outcome::Worn(kind)
             } else {
                 Outcome::Blocked
@@ -88,7 +94,7 @@ impl World<'_> {
             (WearAndWield, Some(old)) => {
                 let kind = self.instance(old).expect("held item").kind;
                 // What the survivor wears then can take up a hand.
-                self.can_put_on(kind) && {
+                self.can_put_on(old, kind) && {
                     let mut next = self.clone();
                     next.wear_held(old);
                     next.hands_denial(it).is_none()
@@ -106,10 +112,10 @@ impl World<'_> {
         }
     }
 
-    fn can_put_on(&self, kind: Item) -> bool {
-        self.armor_stats(kind)
-            .is_some_and(|armor| self.free_armor_slot(kind, armor))
-            && self.wear_denial_of(kind).is_none()
+    fn can_put_on(&self, id: u64, kind: Item) -> bool {
+        self.armor_instance_stats(id)
+            .is_some_and(|armor| self.free_armor_slot_for(id, kind, armor))
+            && self.wear_denial(id).is_none()
             && !self.wool_allergy_blocks(kind)
     }
 
@@ -137,8 +143,7 @@ impl World<'_> {
         if self.stow_spills(id) {
             self.empty_bucket(id);
         }
-        let kind = self.instance(id).expect("held item").kind;
-        let armor = self.armor_stats(kind).expect("checked garment");
+        let armor = self.armor_instance_stats(id).expect("checked garment");
         self.items.isolate(id);
         self.items.equip_weapon(None);
         self.items.worn = self.wearing(id, armor);
@@ -150,7 +155,7 @@ impl World<'_> {
     /// encumbrance of the covered body parts.
     fn pickup_wear_moves(&self, it: ItemInstance) -> u32 {
         let handling = f64::from(self.handling_moves(it));
-        let moves = match self.armor_profile(it.kind).map(|p| p.layer) {
+        let moves = match self.armor_instance_profile(it.id).map(|p| p.layer) {
             Some(ArmorLayer::Underwear) => handling * 1.5,
             Some(ArmorLayer::Waist | ArmorLayer::Outer) => handling / 1.5,
             Some(ArmorLayer::Belted) => handling / 2.,

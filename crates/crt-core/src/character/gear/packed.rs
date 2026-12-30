@@ -205,7 +205,7 @@ fn gear(data: &Catalog, piece: FoundPiece, rng: &mut Random) -> Result<StartingI
         } else if liquid && drink.is_none() {
             drink = Some(inner);
         } else if gun.is_some() && data.gun_mod_stats(kind).is_some_and(|part| part.works()) {
-            // A part without a use here, like a shoulder strap, stays inside.
+            // A part without a use here, like a brass catcher, stays inside.
             item.gun_mods.push(inner);
         } else {
             item.contents.push(inner);

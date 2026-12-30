@@ -132,7 +132,7 @@ pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
     world.instance(id).is_some_and(|it| {
         it.equipped
             && world.worn_armor_ids().any(|worn| worn == id)
-            && world.gear_change(id) == Outcome::NoStorage
+            && world.wear_change(id) == Outcome::NoStorage
             && world.drop_cost(id, it.count).is_ok()
     })
 }
@@ -345,6 +345,7 @@ impl ItemMenu {
                 Action::EquipPickup(it.id, pickup::recorded_gear(world, key)?)
             }
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
+            (Mode::Carried, false, 'v') => Action::WearInstance(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
                 self.drop_action(world, it, key)?
             }
@@ -1074,10 +1075,15 @@ impl Session<'_> {
             }
             ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
-                if self.tell_wear_denial(id) {
+                let wear_action =
+                    self.mission.world.wear_change(id) == self.mission.world.gear_change(id);
+                if wear_action && self.tell_wear_denial(id) {
                     return Ok(());
                 }
-                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                if wear_action
+                    && self.menu.selector.is_some()
+                    && asks_before_undressing(&self.mission.world, id)
+                {
                     self.menu.ask_about(id);
                     return Ok(());
                 }
@@ -1089,6 +1095,21 @@ impl Session<'_> {
                     return Ok(());
                 }
                 self.request_item(key, Action::ToggleInstance(id))?;
+            }
+            ('v', None) if carried && self.mission.survival => {
+                let id = selected()?.id;
+                if self.tell_wear_denial(id) {
+                    return Ok(());
+                }
+                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                    self.menu.ask_about(id);
+                    return Ok(());
+                }
+                ensure!(
+                    self.mission.world.wear_change(id) != Outcome::Blocked,
+                    "item cannot be worn"
+                );
+                self.request_item(key, Action::WearInstance(id))?;
             }
             ('.', None) if !carried => self.request_item(key, Action::Pickup(selected()?.id))?,
             // A distinct verb keeps older *1 drops of a whole pack replayable.

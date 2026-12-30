@@ -250,6 +250,7 @@ impl Selector {
                 || !matches!(
                     (self, key),
                     (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e')
+                        | (Self::Inventory | Self::Wear | Self::TakeOff | Self::InventoryItem { .. }, 'v')
                         | (Self::Drop | Self::InventoryItem { .. }, '.')
                         | (Self::DropAdj, '1'..='4' | '6'..='9')
                 )
@@ -336,12 +337,14 @@ impl Selector {
             Self::Apply | Self::ReloadItem | Self::Unload => false,
             // BN also shows what cannot go on, with the reason.
             Self::Wear => {
-                matches!(world.gear_change(it.id), Outcome::Worn(_))
-                    || !it.equipped && world.wear_denial(it.id).is_some()
+                matches!(world.wear_change(it.id), Outcome::Worn(_))
+                    || !world.worn_armor_ids().any(|w| w == it.id)
+                        && world.wear_denial(it.id).is_some()
             }
             Self::TakeOff => {
-                matches!(world.gear_change(it.id), Outcome::Removed(_))
-                    || it.equipped && world.wear_denial(it.id).is_some()
+                matches!(world.wear_change(it.id), Outcome::Removed(_))
+                    || world.worn_armor_ids().any(|w| w == it.id)
+                        && world.wear_denial(it.id).is_some()
                     || asks_before_undressing(world, it.id)
             }
             // The wielded weapon is in the list too. It is put away.
@@ -549,10 +552,11 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let mut choices = Vec::new();
-        match world.gear_change(it.id) {
-            Outcome::Worn(_) => choices.push(('W', "wear")),
-            Outcome::Wielded(_) => choices.push(('w', "wield")),
-            _ => {}
+        if matches!(world.wear_change(it.id), Outcome::Worn(_)) {
+            choices.push(('W', "wear"));
+        }
+        if matches!(world.wield_change(it.id), Outcome::Wielded(_)) {
+            choices.push(('w', "wield"));
         }
         if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
             choices.push((
@@ -580,6 +584,10 @@ impl Session<'_> {
         self.menu.typing_id = false;
         if key == '*' {
             self.favor_line(it.id)?;
+        } else if key == 'W'
+            && self.mission.world.wear_change(it.id) != self.mission.world.gear_change(it.id)
+        {
+            self.item_list_key('v')?;
         } else {
             self.item_list_key('e')?;
         }
@@ -913,7 +921,14 @@ impl Session<'_> {
                     'a' => return self.activate_item(it.id),
                     'R' => 'b',
                     'E' => '!',
-                    'w' | 'W' | 'T' => 'e',
+                    'w' => 'e',
+                    'W' | 'T' => {
+                        if world.wear_change(it.id) == world.gear_change(it.id) {
+                            'e'
+                        } else {
+                            'v'
+                        }
+                    }
                     't' => '@',
                     'd' => '.',
                     'D' => 'z',
@@ -936,7 +951,14 @@ impl Session<'_> {
                 }
             }
             Selector::Wield if it.position.is_some() => return self.wield_from_ground(it.id),
-            Selector::Wear | Selector::TakeOff | Selector::Wield => 'e',
+            Selector::Wield => 'e',
+            Selector::Wear | Selector::TakeOff => {
+                if world.wear_change(it.id) == world.gear_change(it.id) {
+                    'e'
+                } else {
+                    'v'
+                }
+            }
             Selector::Read => 'b',
             Selector::Eat => '!',
             Selector::Drop => '.',

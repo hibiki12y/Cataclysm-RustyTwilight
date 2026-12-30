@@ -578,11 +578,18 @@ impl Language {
                 let rows = game.menu.rows(world, game.mode);
                 let selected = game.menu.index(&rows).map(|index| rows[index]);
                 let mut actions = if carried {
-                    vec![
+                    let mut list = vec![
                         ('e', tr("착용·해제", "Equip")),
                         ('.', tr("내려놓기", "Drop")),
                         ('d', tr("옆 칸에 놓기", "Drop nearby")),
-                    ]
+                    ];
+                    if selected.is_some_and(|r| {
+                        let wear = world.wear_change(r.id);
+                        wear != crt_core::Outcome::Blocked && wear != world.gear_change(r.id)
+                    }) {
+                        list.insert(1, ('v', tr("착용·벗기", "Wear / Take off")));
+                    }
+                    list
                 } else {
                     vec![('.', tr("줍기", "Pick up"))]
                 };

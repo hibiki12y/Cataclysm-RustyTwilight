@@ -72,7 +72,7 @@ impl<'a> World<'a> {
         if let Some(cuffs) = self.cuffs_locked() {
             return held(cuffs);
         }
-        if it.equipped {
+        if self.weapon_instance() == Some(it.id) {
             return None;
         }
         if self.working_arms() == 0 {
@@ -105,7 +105,7 @@ impl<'a> World<'a> {
         }
         let outcome = match it.position {
             Some(_) => self.pickup_preview(it.id),
-            None => self.gear_change(it.id),
+            None => self.wield_change(it.id),
         };
         match outcome {
             Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Stowed(_) => None,

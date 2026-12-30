@@ -197,6 +197,9 @@ pub enum Action {
     Shout,
     ToggleGear(Item),
     ToggleInstance(u64),
+    /// Explicitly wear or take off a physical item (distinct from wielding when
+    /// an item is both a weapon and armor, such as a firearm with a sling).
+    WearInstance(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
     EquipPickup(u64, PickupGear),
@@ -1310,6 +1313,17 @@ impl<'a> World<'a> {
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
                 self.toggle_instance(id)
+            }
+            Action::WearInstance(id) => {
+                if let Some(moves) = self.splint_moves(id) {
+                    cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
+                        SPLINT_OFF_MOVES
+                    } else {
+                        moves
+                    };
+                }
+                cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                self.wear_instance(id)
             }
             Action::SetShieldSide(id, side) => {
                 cost = 250;
