@@ -25,11 +25,12 @@ mod style_training;
 mod teacher_skills;
 
 use super::*;
+use crate::client::{tests::Table, Input};
 use crate::mission::CampaignRules;
 use crt_core::{
     character::CharacterOptions,
     community::{Duty, QuestStatus},
-    Point,
+    Point, Wave,
 };
 
 fn campaign(
@@ -1305,42 +1306,42 @@ fn anomaly_destination_is_on_the_intercom_panel() {
     assert!(!run.mission.world.quest_ready(1));
 }
 
-/// Use real campaign controls to report the prospectus and approach both
-/// sides of the garage. Reload before confirming and after each operation.
-#[test]
-fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
-    use crt_core::community::WinchResult;
-    fn reach(run: &mut Session<'_>, target: Point) {
-        // The whole ranch is 216 squares wide.
-        for _ in 0..240 {
-            let w = &run.mission.world;
-            if w.player() == target {
-                return;
-            }
-            if w.grabbed() {
-                run.replay("@g").unwrap();
-                continue;
-            }
-            let route = w.walking_route(target).unwrap_or_else(|| {
-                panic!(
-                    "cannot reach {target:?} from {:?} in {}",
-                    w.player(),
-                    run.mission.region_name()
-                )
-            });
-            run.key(crate::controls::step_key(route.steps[0])).unwrap();
+/// Walk with the keys of a player.
+fn reach(run: &mut Session<'_>, target: Point) {
+    // The whole ranch is 216 squares wide.
+    for _ in 0..240 {
+        let w = &run.mission.world;
+        if w.player() == target {
+            return;
         }
-        panic!(
-            "stopped at {:?} on way to {target:?}",
-            run.mission.world.player()
-        )
+        if w.grabbed() {
+            run.replay("@g").unwrap();
+            continue;
+        }
+        let route = w.walking_route(target).unwrap_or_else(|| {
+            panic!(
+                "cannot reach {target:?} from {:?} in {}",
+                w.player(),
+                run.mission.region_name()
+            )
+        });
+        run.key(crate::controls::step_key(route.steps[0])).unwrap();
     }
+    panic!(
+        "stopped at {:?} on way to {target:?}",
+        run.mission.world.player()
+    )
+}
+
+/// Report the prospectus with real campaign controls and walk to the garage of
+/// the ranch.
+fn at_the_garage(rules: CampaignRules) -> Session<'static> {
     let job = "MISSION_FREE_MERCHANTS_EVAC_3";
     let (catalog, maps) = checkout();
     let mut run = Session::new(
         Start {
             campaign: true,
-            campaign_rules: crate::mission::CampaignRules::pinned(),
+            campaign_rules: rules,
             seed: Some(42),
             quest_id: Some(job),
             survivor: Some(Survivor {
@@ -1375,6 +1376,92 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
         run.key('d').unwrap();
     }
     assert_eq!(run.mission.region_name(), "evac_center_8");
+    run
+}
+
+/// The square from which the survivor works the winch at row `y` of the garage.
+fn beside_the_winch(run: &Session, y: u16) -> Point {
+    let route = &run.mission.campaign.as_ref().unwrap().field_route;
+    let sections = route[&run.mission.region_coord()].sections(0).unwrap();
+    let garage = sections.iter().find(|s| s.map == "evac_center_8").unwrap();
+    garage.translate(Point { x: 16, y }).unwrap()
+}
+
+/// An enemy in sight that neither moves nor strikes, for work that asks.
+fn watch(run: &mut Session) {
+    let world = &mut run.mission.world;
+    let here = world.player();
+    let near = |v: u16| v.saturating_sub(4)..=v + 4;
+    let squares = near(here.y).flat_map(|y| near(here.x).map(move |x| Point { x, y }));
+    let mut free = squares
+        .filter(|at| here.x.abs_diff(at.x).max(here.y.abs_diff(at.y)) >= 3)
+        .filter(|&at| world.map().standing_cost(at).is_some() && world.can_see(at));
+    let at = free.next().expect("a square in sight");
+    world.spawn_monster(at, "debug_mon").unwrap();
+}
+
+/// Press the keys at the screen, where a question can open.
+fn type_keys(desk: &mut Table, run: &mut Session<'static>, keys: &str) {
+    for key in keys.chars() {
+        desk.press(Input::Char(key), run);
+    }
+}
+
+/// The question that is open ends like this.
+fn asks(run: &Session, ko: &str, en: &str) {
+    for (language, end) in [(Language::Ko, ko), (Language::En, en)] {
+        let list = crate::view::panels::current(run, language).expect("a question");
+        assert!(list.title.ends_with(end), "{}", list.title);
+    }
+}
+
+/// What: a disturbed winch asks with its own verb. Yes leaves the door as it
+/// was, and No turns on until the door is open.
+/// Why: BN turns the winch as an activity, and half a minute of it was lost.
+/// How: an enemy watches the survivor at the garage of the ranch. Only games
+/// with a scenario have such questions, so the test makes it one.
+#[test]
+fn a_disturbed_winch_asks() {
+    let mut run = at_the_garage(CampaignRules::Wave(Wave::CURRENT));
+    let at = beside_the_winch(&run, 3);
+    reach(&mut run, at);
+    watch(&mut run);
+    run.mission.campaign.as_mut().unwrap().scenario_world = true;
+    let mut desk = Table::new(&run);
+    type_keys(&mut desk, &mut run, "|6g.");
+    asks(
+        &run,
+        "윈치 작동시키기(을)를 멈춥니까?",
+        "Stop working the winch?",
+    );
+    assert_eq!(run.mission.world.ranch_gate_open(), Some(false));
+    let start = run.mission.world.elapsed_moves();
+    desk.press(Input::Char('y'), &mut run);
+    assert_eq!(run.mode, Mode::Move);
+    assert_eq!(run.mission.world.elapsed_moves(), start);
+    assert_eq!(run.mission.world.ranch_gate_open(), Some(false));
+    type_keys(&mut desk, &mut run, "|6g.");
+    for _ in 0..40 {
+        if run.mission.world.ranch_gate_open() == Some(true) {
+            break;
+        }
+        asks(
+            &run,
+            "윈치 작동시키기(을)를 멈춥니까?",
+            "Stop working the winch?",
+        );
+        desk.press(Input::Char('n'), &mut run);
+    }
+    assert_eq!(run.mode, Mode::Move);
+    assert_eq!(run.mission.world.ranch_gate_open(), Some(true));
+}
+
+/// Reload before confirming the winch and after each operation, on both sides
+/// of the garage.
+#[test]
+fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
+    use crt_core::community::WinchResult;
+    let mut run = at_the_garage(CampaignRules::pinned());
     for (y, result, ko, en) in [
         (
             3,
@@ -1389,14 +1476,7 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
             "winch the garage door shut",
         ),
     ] {
-        let garage = run.mission.campaign.as_ref().unwrap().field_route
-            [&run.mission.region_coord()]
-            .sections(0)
-            .unwrap()
-            .iter()
-            .find(|section| section.map == "evac_center_8")
-            .unwrap();
-        let control_side = garage.translate(Point { x: 16, y }).unwrap();
+        let control_side = beside_the_winch(&run, y);
         reach(&mut run, control_side);
         let start = run.mission.world.elapsed_moves();
         run.replay("|6g").unwrap();

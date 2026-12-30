@@ -226,12 +226,12 @@ fn a_disturbed_starter_goes_on() {
     assert_eq!(on(&w), on(&calm));
 }
 
-/// What: a game of 0.211.0 works to the end without a stop.
+/// What: a game of 0.215.0 works to the end without a stop.
 /// Why: a started game keeps its rules.
 /// How: do both kinds of work beside the same enemy.
 #[test]
 fn an_older_game_never_stops_work_on_a_vehicle() {
-    let old = Wave::of_release("0.211.0").unwrap();
+    let old = Wave::of_release("0.215.0").unwrap();
     let (mut w, car, index) = mechanic(old);
     watch(&mut w);
     let work = VehicleWork::Remove(index);

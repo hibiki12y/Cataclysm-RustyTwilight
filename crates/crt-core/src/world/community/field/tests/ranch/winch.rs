@@ -277,7 +277,7 @@ fn ranch_winch_ends_the_talk_and_job_of_a_crushed_resident() {
 }
 
 /// What: a disturbed winch goes on after the answer `No` and needs 18 seconds
-/// in all, and a game of 0.211.0 keeps nothing of it.
+/// in all, and a game of 0.215.0 keeps nothing of it.
 /// Why: the work began afresh each time, so an enemy in sight kept the door
 /// shut for good.
 /// How: put an enemy that never moves in sight and answer until the end.
@@ -313,7 +313,7 @@ fn a_disturbed_winch_goes_on_where_it_stopped() {
     panels(&w, true);
 
     let old = |w: &mut World<'_>| {
-        let wave = crate::Wave::of_release("0.211.0").unwrap();
+        let wave = crate::Wave::of_release("0.215.0").unwrap();
         w.enable_wave(wave).unwrap();
     };
     let mut w = watched(ready_with(old).2);

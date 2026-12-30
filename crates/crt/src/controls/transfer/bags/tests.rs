@@ -8,7 +8,10 @@ use crate::{
     mission::{PickupMode, Start},
     view::Language,
 };
-use crt_core::{character::CharacterOptions, Action, Outcome, Survivor, TransferPlace as Place};
+use crt_core::{
+    character::CharacterOptions, Action, Direction, Outcome, PickupGear, Survivor,
+    TransferPlace as Place,
+};
 
 fn act(desk: &mut Table, game: &mut Session<'static>, id: &str) {
     desk.done(Command::Action { id: id.into() }, game);
@@ -248,4 +251,38 @@ fn a_held_bag_brings_its_things_after_the_question_about_the_weapon() {
     let taken = |id: &u64| world.instance(*id).unwrap().position.is_none();
     assert!(!taken(&plank) && taken(&ids[0]) && taken(&ids[1]));
     assert_same(&copy, &reload(&copy), "after the answer");
+}
+
+/// What: `w` for the bag with a glass of water in the hands asks about the
+/// glass first, and the things still come along with the bag.
+/// Why: this question closes the list, so it has to remember the group.
+/// How: put down the backpack, fill a glass, press the key, reload the
+/// question and drop the glass.
+#[test]
+fn a_held_bag_brings_its_things_after_the_question_about_a_drink() {
+    let (mut game, bag, ids) = packed(&BOTH, &["rock", "rag"]);
+    put_down(&mut game, &[bag, ids[0], ids[1]]);
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let beside = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| here.neighbor(dir));
+    let mut free = beside.filter(|&at| world.can_drop_at(at) && world.can_pick_up_at(at));
+    let at = free.next().unwrap();
+    let glass = world.place_single_by_id(at, "glass").unwrap();
+    let water = world.map().catalog().item_kind("water_clean").unwrap();
+    world.place_liquid(glass, water, 1).unwrap();
+    world.apply(Action::EquipPickup(glass, PickupGear::Hold));
+    assert_eq!(world.held_open_drink().map(|it| it.0), Some(glass));
+    let mut desk = open_list(&mut game);
+    desk.press(Input::Char('w'), &mut game);
+    assert_eq!(game.mission.world.weapon_instance(), Some(glass));
+    let mut game = reload(&game);
+    Table::new(&game).press(Input::Char('2'), &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.weapon_instance(), Some(bag));
+    for id in ids {
+        assert_eq!(world.instance(id).unwrap().position, None);
+    }
+    assert!(world.instance(glass).unwrap().position.is_some());
 }

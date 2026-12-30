@@ -378,6 +378,43 @@ fn a_weak_survivor_strains_and_a_weaker_one_fails() {
     }
 }
 
+/// What: a boulder that needs a strength of 32 lets anybody move it, however
+/// weak, but not without strain.
+/// Why: it looks like a mistake and is the rule of BN `grabbed_furn_move`. It
+/// asks for the strength only while the extra moves stay at 1,000 or less,
+/// which ends with 30. The strain comes before that and spares nobody.
+/// How: a survivor with a strength of 1 leads the boulder to and fro. Every
+/// try either hurts or moves it for 10 * 32 + 32 * 32 + 100 moves, and pain
+/// makes both a little slower.
+#[test]
+fn the_heaviest_furniture_yields_to_anybody() {
+    let mut w = holding(&Room {
+        furniture: "f_boulder_large",
+        strength: 1,
+        ..Room::default()
+    });
+    let mut strained = 0;
+    for _ in 0..40 {
+        let before = w.furniture_grab().unwrap().0;
+        let pain = w.perceived_pain();
+        let dir = if before == PIECE { South } else { North };
+        let moves = step(&mut w, dir).1;
+        let words = told(&mut w);
+        let after = w.furniture_grab().unwrap().0;
+        if words == [Told::Strained] {
+            strained += 1;
+            assert_eq!(after, before);
+            assert!((100..200).contains(&moves), "{moves}");
+            assert!(w.perceived_pain() > pain);
+        } else {
+            assert_ne!(after, before, "{words:?}");
+            assert!((1444..3000).contains(&moves), "{moves}");
+            assert!(words.starts_with(&[Told::Slow]), "{words:?}");
+        }
+    }
+    assert!((5..=35).contains(&strained), "{strained}");
+}
+
 /// A small fire rides on a pushed brazier and a larger one stays behind, but
 /// any fire follows a pulled one (`map::move_furn` and `game::walk_move`).
 #[test]
