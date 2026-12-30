@@ -1,7 +1,10 @@
 //! A terminal view of the same physical stacks and marks as the web picker.
 //! A short terminal scrolls within a page and keeps the totals in view.
 use super::{compact_measurements, fit_name, Session, View, AMBER, DANGER, DIM, MINT, PALE, RUST};
-use crate::{controls::PICKUP_PAGE, view::fit_tail};
+use crate::{
+    controls::{Tie, PICKUP_PAGE},
+    view::{fit_tail, BLUE},
+};
 use unicode_width::UnicodeWidthStr;
 
 impl View {
@@ -166,7 +169,9 @@ impl View {
             } else {
                 ""
             };
-            let left = format!("{arrow} {key:<3} {mark} {owner}");
+            // BN marks what lies with a bag by the colour of this sign.
+            let tie = if stack.tie.is_some() { '\\' } else { ' ' };
+            let left = format!("{arrow} {key:<3}{tie}{mark} {owner}");
             let (mg, ml) = stack.dimensions(world, stack.units);
             let detail = quantity(stack);
             let amount = if stack.marked > 0 {
@@ -196,7 +201,23 @@ impl View {
             } else {
                 PALE
             };
-            lines.push(self.paint(color, line(&format!("{left}{name}{padding}{right}"))));
+            let text = line(&format!("{left}{name}{padding}{right}"));
+            let Some(tie) = stack.tie else {
+                lines.push(self.paint(color, text));
+                continue;
+            };
+            let (before, rest) = text.split_once('\\').unwrap_or((&text, ""));
+            let sign = match tie {
+                Tie::Whole => BLUE,
+                Tie::Part => AMBER,
+                Tie::Loose => DIM,
+            };
+            lines.push(format!(
+                "{}{}{}",
+                self.paint(color, before),
+                self.paint(sign, "\\"),
+                self.paint(color, rest)
+            ));
         }
         lines.resize(
             lines.len() + room.saturating_sub(end - first),

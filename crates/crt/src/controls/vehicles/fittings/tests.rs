@@ -717,3 +717,45 @@ fn a_seat_is_given_to_a_follower() {
     assert!(row(&game, "Crew seat").1.contains("nobody"));
     settled(&game);
 }
+
+/// What: the row of a headlight tells where it shines and turns it to a square.
+/// Why: BN asks for the direction of a lamp when it is installed, and no key
+/// did that. How: a parked car with a headlight in reach, its row pointed at a
+/// square behind the car, then a reload and a replay.
+#[test]
+fn a_headlight_is_turned_from_the_list() {
+    let mission = yard(&[]);
+    let player = mission.world.player();
+    let in_reach = |world: &World, car: u32| {
+        let vehicle = world.vehicle(car).unwrap();
+        vehicle.facing == Direction::East
+            && world.vehicle_at(player).is_none()
+            && world.lamp_aims(car).iter().any(|&(part, _)| {
+                let at = vehicle.position(vehicle.parts[part].offset).unwrap();
+                at.x == player.x && at.y.abs_diff(player.y) == 1
+            })
+    };
+    let (mission, car) = placed(&mission, "motorcycle", in_reach);
+    let mut game = Session::new(mission);
+    open(&mut game);
+    let name = {
+        let world = &game.mission.world;
+        let (part, _) = world.lamp_aims(car)[0];
+        let id = &world.vehicle(car).unwrap().parts[part].part;
+        Language::En.vehicle_part_name(world, id).to_string()
+    };
+    let before = row(&game, &name).1;
+    assert!(before.ends_with(" E"), "{before}");
+    let before = game.mission.world.elapsed_moves();
+    choose(&mut game, &name);
+    point_at(
+        &mut game,
+        Point {
+            x: player.x - 9,
+            ..player
+        },
+    );
+    assert!(row(&game, &name).1.ends_with(" W"));
+    assert_eq!(game.mission.world.elapsed_moves(), before + 100);
+    settled(&game);
+}

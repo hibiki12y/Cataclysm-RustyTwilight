@@ -90,6 +90,7 @@ mod tests {
         let mut map = Map::from_cells(data, 25, 25, vec![cell; 25 * 25]);
         map.set_elevation(-1);
         map.native = Some(std::sync::Arc::new(NativeFloor {
+            bare: Default::default(),
             origin: [-24, -24, -1],
             saved: (1 << 100) - 1,
             connections: [0; 6],

@@ -4,7 +4,10 @@ use super::{
     practice::{Practice, Record},
     Readings, SpellTraining, World,
 };
-use crate::{Catalog, Spell, SpellPracticeDuration, MOVES_PER_TURN};
+use crate::{
+    world::disturbed::{Disturbed, StudyReport},
+    Catalog, Spell, SpellPracticeDuration, MOVES_PER_TURN,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -203,23 +206,79 @@ impl World<'_> {
             duration,
         )?;
         let record = self.run_spell_practice(&mut practice, &rules.skill)?;
-        let complete = record.complete();
-        let journal = self
-            .community
-            .as_mut()
-            .and_then(|c| c.state.events.as_mut())
-            .and_then(|e| e.spell_training.as_mut())
-            .context("missing spell training")?;
-        journal.minimum.insert(id.into(), practice.xp);
-        journal.sessions_mut()?.push(Session {
+        let session = Session {
             at,
             manual,
             spell: id.into(),
             previous,
             duration,
             record,
-        });
+        };
+        self.end_book_practice(book_id, session, practice.xp)
+    }
+
+    /// Write a session down. True if its work is done.
+    fn end_book_practice(&mut self, book: u64, session: Session, xp: u32) -> Result<bool> {
+        let (complete, disturbed) = (session.record.complete(), session.record.disturbed());
+        let spell = session.spell.clone();
+        let journal = self.spell_journal()?;
+        journal.minimum.insert(spell.clone(), xp);
+        journal.sessions_mut()?.push(session);
         self.finish_spell_lesson()?;
+        if disturbed {
+            self.pause_work(Disturbed::Practice { book, spell });
+        }
         Ok(complete)
+    }
+
+    fn spell_journal(&mut self) -> Result<&mut SpellTraining> {
+        self.community
+            .as_mut()
+            .and_then(|c| c.state.events.as_mut())
+            .and_then(|e| e.spell_training.as_mut())
+            .context("missing spell training")
+    }
+
+    /// The last session, if something disturbed it just now.
+    pub(in crate::world) fn disturbed_practice(&self, spell: &str) -> Option<u64> {
+        let books = self.spell_lessons()?.books.as_ref()?;
+        let last = books.sessions.as_ref()?.last()?;
+        let now = last.at.checked_add(last.record.elapsed)?;
+        (last.record.disturbed() && last.spell == spell && now == self.elapsed_moves)
+            .then_some(last.at)
+    }
+
+    /// Go on with the last session as if nothing had disturbed it. The journal
+    /// then shows one session, with the same dice as without the pause.
+    pub(in crate::world) fn practice_on(&mut self, book: u64, id: &str) -> Result<StudyReport> {
+        let at = self.disturbed_practice(id).context("no paused practice")?;
+        let seed = self.spell_lessons().context("missing spell training")?.seed;
+        let mut session = self
+            .spell_journal()?
+            .sessions_mut()?
+            .last()
+            .cloned()
+            .context("no paused practice")?;
+        let spell = taught_by(self.map.catalog(), &session.manual, id)?;
+        let rules = spell.rules.as_ref().context("missing practice rules")?;
+        let record = session.record.clone();
+        let mut practice = begin(
+            seed,
+            at,
+            spell,
+            session.previous,
+            record.skill,
+            session.duration,
+        )?;
+        practice.replay(&record, record.elapsed)?;
+        session.record = self.go_on_practicing(&mut practice, &rules.skill, record)?;
+        let experience = practice.xp - session.previous;
+        self.spell_journal()?.sessions_mut()?.pop();
+        let complete = self.end_book_practice(book, session, practice.xp)?;
+        Ok(StudyReport {
+            complete,
+            moves: self.elapsed_moves - at,
+            experience: Some(experience),
+        })
     }
 }

@@ -604,11 +604,16 @@ fn a_blast_shows_only_the_squares_in_sight() {
 fn a_hidden_middle_of_a_blast_is_not_told() {
     let mut rows = vec![".".repeat(15); 15];
     rows[4] = format!("{0}.{0}", "#".repeat(7));
-    let mut w = yard(Wave::CURRENT, rows, 9);
-    let id = armed(&mut w, "grenade", None);
-    let target = at(7, 3);
-    assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
-    let bomb = w.active_explosives()[0].position;
+    // Three squares behind the gap not even its own fire shows the bomb.
+    let thrown = (1..60).find_map(|seed| {
+        let mut w = yard(Wave::CURRENT, rows.clone(), seed);
+        let id = armed(&mut w, "grenade", None);
+        let target = at(7, 1);
+        assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
+        let bomb = w.active_explosives()[0].position;
+        (bomb == target).then_some((w, id, bomb))
+    });
+    let (mut w, id, bomb) = thrown.expect("a throw that hits");
     for _ in 0..3 {
         let step = Action::Step(crt_core::Direction::West);
         assert_eq!(w.apply(step), Outcome::Moved);

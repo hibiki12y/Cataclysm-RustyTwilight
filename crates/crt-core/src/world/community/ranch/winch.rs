@@ -1,8 +1,11 @@
 //! The report restores two handles on opposite sides of one brick pier.
 //! Both operate the same run of shutters in the garage.
 use super::{completed, garage, garage_section, Encounter, World, JOB};
-use crate::{BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point};
-use anyhow::{ensure, Context, Result};
+use crate::{
+    world::disturbed::{Disturbed, WorkSpan},
+    BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point,
+};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 const CONTROL: &str = "t_gates_mech_control_lab";
@@ -81,19 +84,36 @@ impl World<'_> {
             !self.is_riding() && self.boarded_vehicle().is_none(),
             "dismount before operating the winch"
         );
+        let gate = self.map.catalog().gates.get(CONTROL);
+        let gate = gate.context("unknown garage control")?;
+        let span = WorkSpan::new(self.elapsed_moves, self.elapsed_cost(gate.moves));
+        self.turn_winch(control, span)
+    }
+
+    /// Whether the survivor stands on foot beside the working winch.
+    pub(in crate::world) fn at_winch(&self, control: Point) -> bool {
+        self.work_square(control).is_ok()
+            && self.ranch_winch(control)
+            && !self.is_riding()
+            && self.boarded_vehicle().is_none()
+    }
+
+    /// Go on at the winch at the moment when something disturbed the work.
+    pub fn winch_on(&mut self, work: &Disturbed) -> Result<WinchResult> {
+        self.ensure_can_go_on(work)?;
+        match *work {
+            Disturbed::Winch { control, span } => self.turn_winch(control, span),
+            _ => bail!("not a winch"),
+        }
+    }
+
+    fn turn_winch(&mut self, control: Point, mut span: WorkSpan) -> Result<WinchResult> {
         let data = self.map.catalog();
         let gate = data.gates.get(CONTROL).context("unknown garage control")?;
         let damage = u16::try_from(gate.bashing_damage).context("invalid gate force")?;
-        let cost = self.elapsed_cost(gate.moves);
-        let start = self.elapsed_moves;
-        self.reset_aim();
-        self.running = false;
-        self.advance_activity(cost)?;
-        if self.elapsed_moves - start < u64::from(cost)
-            || self.work_square(control).is_err()
-            || !self.ranch_winch(control)
-            || self.damage_taken > 0
-        {
+        let done = self.pass_span(&mut span, Self::advance_activity)?;
+        if !done || self.work_square(control).is_err() || !self.ranch_winch(control) {
+            self.pause_work(Disturbed::Winch { control, span });
             return Ok(WinchResult::Interrupted);
         }
         let Some((row, closing)) = self.shutters() else {

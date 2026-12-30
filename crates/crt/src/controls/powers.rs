@@ -217,6 +217,22 @@ impl DeviceMenu {
     }
 }
 impl PowersReport {
+    /// A finished action of this page that has done nothing yet.
+    pub(super) fn of(action: PowersPage) -> Self {
+        Self {
+            action,
+            moves: 0,
+            complete: true,
+            units: 0,
+            hits: 0,
+            healed: 0,
+            experience: None,
+            self_damage: None,
+            fuel_j: None,
+            drawn: Vec::new(),
+        }
+    }
+
     pub(crate) fn blood_analysis(&self) -> bool {
         self.action == PowersPage::Implants && self.units == blood::RESULT
     }
@@ -512,18 +528,7 @@ impl PowersMenu {
         next.clear_action_feedback();
         let start = next.elapsed_moves();
         let mut command = format!("0{}{}", self.page.key(), self.index + 1);
-        let mut report = PowersReport {
-            action: self.page,
-            moves: 0,
-            complete: true,
-            units: 0,
-            hits: 0,
-            healed: 0,
-            experience: None,
-            self_damage: None,
-            fuel_j: None,
-            drawn: Vec::new(),
-        };
+        let mut report = PowersReport::of(self.page);
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
             Purify => {
@@ -1053,6 +1058,7 @@ impl Session<'_> {
             // A translocation spell asks for its gate first.
             '.' if menu.travels(world) => self.open_panel(super::translocator::ID)?,
             '.' | '+' if key == '.' || menu.gun_aims(world) => {
+                let look = super::rest::Look::new(world);
                 let result = if key == '+' {
                     menu.aim_implant(&mut self.mission)
                 } else {
@@ -1087,6 +1093,7 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                self.follow_work(look, Default::default());
                 if (blood::PANEL.available)(self) {
                     self.open_panel(blood::PANEL.id)?;
                 }

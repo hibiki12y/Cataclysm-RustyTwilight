@@ -1,8 +1,25 @@
 //! BN `make_drop_preview` and `reorder_for_dropping`: several drops at once.
 //! A plan changes nothing. The caller performs its entries as ordinary drops.
-use std::collections::BTreeMap;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, VecDeque},
+};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{ItemInstance, Load, Outcome, Point, World};
+
+/// What leaves the pack together with a worn bag, each with its amount.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BagDrop {
+    /// It fits into the bag and stays with it on the ground.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contents: Vec<(u64, u16)>,
+    /// The remaining pockets do not hold it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spilled: Vec<(u64, u16)>,
+}
 
 /// One entry of a plan, in the order in which the items leave the survivor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +34,9 @@ pub struct PlannedDrop {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DropPlan {
     pub drops: Vec<PlannedDrop>,
+    /// The worn bags among them that [`World::drop_bag`] puts down. Their
+    /// things are entries of `drops` too, right before the bag.
+    pub bags: BTreeMap<u64, BagDrop>,
     /// What the survivor carries after the last drop.
     pub load: Load,
 }
@@ -133,9 +153,7 @@ impl World<'_> {
                 })
                 .filter(|&(_, volume, ..)| volume > 0)
                 .collect();
-            loose.sort_by_key(|&(favorite, volume, _, it)| {
-                (favorite, std::cmp::Reverse(volume), it.id)
-            });
+            loose.sort_by_key(|&(favorite, volume, _, it)| (favorite, Reverse(volume), it.id));
             for (_, volume, weight, it) in loose {
                 if load.volume_ml <= load.storage_ml {
                     break;
@@ -154,22 +172,87 @@ impl World<'_> {
             }
         }
         packed.sort_by_key(|&(volume, _, drop)| (volume, drop.id));
-        clothes.sort_by_key(|&(_, _, drop)| {
-            let storage = self
-                .instance(drop.id)
-                .and_then(|it| self.item_definition(it.kind))
-                .map_or(0, |def| self.garment_storage_ml(drop.id, def));
-            (std::cmp::Reverse(storage), drop.id)
-        });
-        DropPlan {
-            drops: held
-                .into_iter()
-                .chain(packed)
-                .chain(clothes)
-                .map(|(_, _, drop)| drop)
-                .collect(),
+        clothes.sort_by_key(|&(_, _, drop)| (Reverse(self.bag_storage(drop.id)), drop.id));
+        let mut plan = DropPlan {
+            drops: held.into_iter().map(|(_, _, drop)| drop).collect(),
+            bags: BTreeMap::new(),
             load,
+        };
+        let packed = packed.into_iter().map(|(_, _, drop)| drop).collect();
+        let clothes = clothes.into_iter().map(|(_, _, drop)| drop).collect();
+        if self.keeps_bags_together() {
+            self.fill_bags(&mut plan, packed, clothes);
+        } else {
+            plan.drops.extend(packed);
+            plan.drops.extend(clothes);
         }
+        plan
+    }
+
+    /// BN `reorder_for_dropping`: each bag takes the smallest things that are
+    /// left, as long as they fit. Unlike there, what fits into no bag leaves
+    /// the pack before the bags, so that the pockets hold the rest.
+    fn fill_bags(&self, plan: &mut DropPlan, packed: Vec<PlannedDrop>, clothes: Vec<PlannedDrop>) {
+        let size = |drop: &PlannedDrop| self.drop_volume(drop.id, drop.count);
+        let mut left = VecDeque::from(packed);
+        let mut filled = Vec::new();
+        for bag in clothes {
+            let mut room = self.bag_storage(bag.id);
+            let mut contents = Vec::new();
+            while let Some(next) = left.front().copied().filter(|it| size(it) <= room) {
+                room -= size(&next);
+                contents.push(next);
+                left.pop_front();
+            }
+            filled.push((bag, contents));
+        }
+        let (mut fallen, loose): (Vec<_>, Vec<_>) = left.into_iter().partition(|it| it.automatic);
+        // In the order in which the plan chose them.
+        fallen.sort_by_key(|it| (self.item_favorite(it.id), Reverse(size(it)), it.id));
+        let mut carried: u64 = filled
+            .iter()
+            .flat_map(|(_, contents)| contents)
+            .chain(&fallen)
+            .map(size)
+            .fold(plan.load.volume_ml, u64::saturating_add);
+        let mut storage = filled
+            .iter()
+            .map(|(bag, _)| self.bag_storage(bag.id))
+            .fold(plan.load.storage_ml, u64::saturating_add);
+        plan.drops.extend(loose);
+        for at in 0..filled.len() {
+            let (bag, contents) = (filled[at].0, std::mem::take(&mut filled[at].1));
+            storage = storage.saturating_sub(self.bag_storage(bag.id));
+            carried = contents.iter().map(size).fold(carried, u64::saturating_sub);
+            let mut spilled = Vec::new();
+            while carried > storage {
+                // The things of a later bag tumble down when nothing else is left.
+                let next = if fallen.is_empty() {
+                    let mut later = filled[at + 1..].iter_mut().rev();
+                    later.find_map(|(_, contents)| contents.pop())
+                } else {
+                    Some(fallen.remove(0))
+                };
+                let Some(next) = next else { break };
+                carried = carried.saturating_sub(size(&next));
+                spilled.push(next);
+            }
+            let parts = |drops: &[PlannedDrop]| -> Vec<_> {
+                drops.iter().map(|it| (it.id, it.count)).collect()
+            };
+            if !(contents.is_empty() && spilled.is_empty()) {
+                let load = BagDrop {
+                    contents: parts(&contents),
+                    spilled: parts(&spilled),
+                };
+                plan.bags.insert(bag.id, load);
+            }
+            plan.drops.extend(contents);
+            plan.drops.extend(spilled);
+            plan.drops.push(bag);
+        }
+        // Without a bag among the drops they cost what other drops cost.
+        plan.drops.extend(fallen);
     }
 }
 

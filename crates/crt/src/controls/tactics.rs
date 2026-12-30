@@ -404,6 +404,7 @@ impl Session<'_> {
                 }
             }
             _ => {
+                let look = super::rest::Look::new(&self.mission.world);
                 let result = menu.apply(&mut self.mission, key);
                 menu.blocked = result.is_err();
                 let command = result?;
@@ -412,6 +413,7 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                self.follow_work(look, Default::default());
             }
         }
         Ok(())

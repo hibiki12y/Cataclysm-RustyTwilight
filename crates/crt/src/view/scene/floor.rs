@@ -2,7 +2,7 @@
 //! scene. No tile outside those openings can supply live objects or terrain.
 use std::collections::BTreeMap;
 
-use super::{Cell, Contents, Scene, Seen};
+use super::{Cell, Contents, Ids, Scene, Seen};
 
 impl Scene {
     /// Return the floor under the cursor. Keep the survivor's absolute
@@ -12,9 +12,15 @@ impl Scene {
         let floor = self.floor.checked_add(dz)?;
         window.look_dz = dz;
         let mut cells = BTreeMap::new();
-        seen.world().remembered_plane(floor, |pos, glyph| {
+        let mut ids = Ids::default();
+        for id in &self.ids {
+            ids.id(id);
+        }
+        let mut past = seen.past();
+        seen.world().remembered_plane(floor, |pos, glyph, kind| {
             if let Some(at) = window.project(pos) {
-                cells.insert((at.y, at.x), Cell::Memory { at, glyph });
+                let cell = past.cell(at, glyph, kind, &mut ids);
+                cells.insert((at.y, at.x), cell);
             }
         });
         let mut bodies = Vec::new();
@@ -52,14 +58,14 @@ impl Scene {
             .copied()
             .into_iter()
             .collect();
-        Some(Self {
+        let mut scene = Self {
+            looks: seen.tile_styles(&ids.list),
+            ids: ids.list,
             zone: self.zone.clone(),
             floor,
             width: self.width,
             height: self.height,
             window: Some(window),
-            ids: self.ids.clone(),
-            looks: self.looks.clone(),
             cells: cells.into_values().collect(),
             bodies,
             npcs,
@@ -70,6 +76,8 @@ impl Scene {
             guided: 0,
             focus: self.focus,
             flashes: None,
-        })
+        };
+        scene.connect_memory(seen.world().map().catalog());
+        Some(scene)
     }
 }

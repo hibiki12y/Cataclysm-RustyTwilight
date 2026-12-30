@@ -346,6 +346,11 @@ fn older_games_and_plain_rain_do_not_change() {
                 assert!(features.is_empty(), "{features:?}");
                 saved.as_object_mut().unwrap().remove("features");
             }
+            // New games remember the kind of the ground beside its letter.
+            let senses = saved["senses"].as_object_mut().unwrap();
+            senses.remove("kinds");
+            let here = &mut senses["zones"]["valley"];
+            here.as_object_mut().unwrap().remove("kinds");
             // The new rules have their own fingerprint, the senses' too.
             for part in ["environment", "senses"] {
                 saved[part].as_object_mut().unwrap().remove("rules");

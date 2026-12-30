@@ -265,6 +265,42 @@ fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     assert_eq!(resumed.light_at(resumed.player()), resumed.ambient_light());
 }
 
+/// What: the middle of a roof three squares wide keeps the sun out. Why: BN
+/// calls a square beside an open one outside, so its record of a roof cannot
+/// tell a narrow one from none, and imports lit the floor like a field. How:
+/// compare the squares below such a strip and beside it, before and after the
+/// import went through a save.
+#[test]
+fn a_narrow_roof_stops_the_sun() {
+    let files = Files::new();
+    let mut ground = map();
+    ground[0]["terrain"] = json!([["t_floor", 144]]);
+    files.map(&ground);
+    let mut strip = vec![json!(["t_open_air", 5])];
+    for _ in 0..11 {
+        strip.extend([json!(["t_flat_roof", 3]), json!(["t_open_air", 9])]);
+    }
+    strip.extend([json!(["t_flat_roof", 3]), json!(["t_open_air", 4])]);
+    ceiling(&files, 1, Value::Array(strip));
+    let save = files.load().unwrap();
+    let saved = serde_json::to_value(&save).unwrap();
+    assert_eq!(saved["nearby"]["chunks"][0]["bare"][5], 0b1111_0001_1111);
+    for save in [save, serde_json::from_value(saved).unwrap()] {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_senses(crt_core::Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        let Point { x, y } = w.player();
+        let [west, middle, east] = [4, 6, 8].map(|column| {
+            let x = x - x % 12 + column;
+            w.light_at(Point { x, y })
+        });
+        assert_eq!([west, east], [w.ambient_light(); 2]);
+        assert!(middle < east, "{middle} {east}");
+    }
+}
+
 /// Test a light path across the negative-to-zero submap boundary, a real
 /// tent canopy, and the bounds of the serialized twelve-bit exposure rows.
 #[test]

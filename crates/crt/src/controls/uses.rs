@@ -91,9 +91,7 @@ impl Session<'_> {
             );
             return Err(Said(known).into());
         }
-        let data = world.map().catalog();
-        let [ko, en] =
-            crate::view::names::said_languages().map(|l| l.style_name(data, &style.id).to_string());
+        let look = super::rest::Look::new(world);
         let mut next = world.clone();
         let learned = next.study_martial_manual(id)?;
         self.mission.clear_work_reports();
@@ -102,15 +100,9 @@ impl Session<'_> {
         if self.mission.world.hp() == 0 {
             self.mission.phase = crate::mission::Phase::Dead;
         }
-        self.tell(if learned {
-            Message::new(
-                Tone::Good,
-                &format!("{ko}을(를) 익혔습니다."),
-                &format!("You learn {en}."),
-            )
-        } else {
-            Message::new(Tone::Warn, "읽기를 멈췄습니다.", "You stop reading.")
-        });
+        if learned || !self.follow_work(look, Default::default()) {
+            self.tell_manual(id, learned);
+        }
         Ok(())
     }
 
@@ -207,7 +199,7 @@ impl Session<'_> {
 
     /// Use an item with one action from another screen. The list of all uses
     /// does not stay behind it.
-    fn apply_once(&mut self, row: u64) -> Result<()> {
+    pub(in crate::controls) fn apply_once(&mut self, row: u64) -> Result<()> {
         if self.spills_to_draw(row) {
             self.ask_to_dispose(super::look::Next::Draw(PANEL.id.into(), row));
             return Ok(());
