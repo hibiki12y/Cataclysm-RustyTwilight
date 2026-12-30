@@ -51,7 +51,8 @@ fn squares(value: &Value, found: &mut Vec<Point>) {
         Value::Array(list) => list.iter().for_each(|v| squares(v, found)),
         Value::Object(map) if map.get("seen") == Some(&json!("memory")) => {
             let keys: Vec<_> = map.keys().map(String::as_str).collect();
-            assert_eq!(keys, ["at", "glyph", "seen"]);
+            let known = ["at", "furniture", "glyph", "seen", "terrain"];
+            assert!(keys.iter().all(|key| known.contains(key)), "{keys:?}");
         }
         Value::Object(map) => {
             if let Some(at) = map.get("at") {
@@ -90,9 +91,12 @@ fn honest(game: &Session) -> Scene {
             count += usize::from(cell.is_some());
             match cell {
                 None => assert!(!known(at) && world.remembered(at).is_none()),
-                Some(&Cell::Memory { glyph, .. }) => {
+                Some(&Cell::Memory { glyph, terrain, .. }) => {
                     assert_eq!(world.visibility(at), Visibility::Remembered);
                     assert_eq!(world.remembered(at), Some(glyph));
+                    let kind = usize::from(world.remembered_kind(at)).checked_sub(1);
+                    let kind = kind.map(|kind| world.remembered_kinds()[kind].0.id.as_str());
+                    assert_eq!(terrain.map(|t| scene.id(t.id)), kind);
                 }
                 Some(Cell::Shown {
                     terrain,
@@ -257,6 +261,27 @@ fn contents<T>(
         Cell::Shown { contents, .. } => get(contents.as_ref()?),
         Cell::Memory { .. } => None,
     }
+}
+
+/// A road or a wall goes on where the view ends, if the survivor remembers the
+/// next square. In the browser its picture ended there, and the square came
+/// again with each step. Let smoke hide all but the nearest squares of a road,
+/// and expect the last one in view to join the remembered one.
+#[test]
+fn the_edge_of_the_view_joins_the_remembered_squares() {
+    let mut game = floor();
+    smoke(&mut game);
+    let scene = Snapshot::for_web(&game, Status::default(), Language::En).scene;
+    let Point { x, y } = scene.player.at;
+    let [edge, past] = [1, 2].map(|dx| scene.cell(Point { x: x + dx, y }));
+    let Some(Cell::Memory { terrain, .. }) = past else {
+        panic!("{past:?}");
+    };
+    assert!(terrain.is_some());
+    let Some(Cell::Shown { terrain, .. }) = edge else {
+        panic!("{edge:?}");
+    };
+    assert_eq!(terrain.links & 0b10, 0b10);
 }
 
 /// Each kind of object once: visible with its id, then absent with its id

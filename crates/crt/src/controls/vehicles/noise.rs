@@ -183,7 +183,8 @@ mod tests {
         panic!("no place for {model}");
     }
 
-    /// The list on both sizes and in both languages, with nothing cut.
+    /// The list on both sizes and in both languages, with nothing cut. The
+    /// answer leaves out the headlights, which make no sound.
     fn shown(game: &mut Session<'static>) -> Vec<(String, bool)> {
         game.open_panel(DEVICE_LIST.id).unwrap();
         let screens = frames(game);
@@ -200,6 +201,7 @@ mod tests {
         }
         rows(game, Language::En)
             .into_iter()
+            .filter(|(_, cells, _)| cells[1] != "headlight")
             .map(|(_, cells, enabled)| (format!("{} {}", cells[1], cells[2]), enabled))
             .collect()
     }

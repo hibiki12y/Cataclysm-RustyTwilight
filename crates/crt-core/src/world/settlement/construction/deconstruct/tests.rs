@@ -665,6 +665,7 @@ fn darkness_stops_a_start_and_a_resume() {
 
 fn saved_floor(mut w: World<'static>, z: i32, saved: u128) -> World<'static> {
     w.map.native = Some(std::sync::Arc::new(NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, z],
         saved,
         connections: [0; 6],
@@ -762,21 +763,22 @@ fn a_door_that_closes_above_moves_the_parked_survivor() {
 }
 
 /// A stack of rounds above the pack size is saved and loaded without ranged
-/// combat, and a stack of anything else above its pack is refused. Why: taking
-/// a tile apart makes the first and never the second. How: 200 pebbles of a
-/// planter, then the same number written for a plank.
+/// combat, and a stack of anything else above its pack is refused before
+/// 0.218.0. Why: taking a tile apart makes the first and never the second; since
+/// 0.218.0 the hands hold a whole pile, so such a stack is right. How: 200 pebbles
+/// of a planter, then a large number written for a plank, under both rules.
 #[test]
 fn only_rounds_may_exceed_a_pack_in_a_save() {
     let cell = tile("t_dirt", Some("f_planter"));
-    let mut w = floor(cell, Some(Wave::CURRENT));
-    w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
-    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let load = |saved: &serde_json::Value| {
-        let saved = serde_json::from_value(saved.clone()).unwrap();
-        floor(cell, Some(Wave::CURRENT))
-            .restore_snapshot(&saved, |_| Ok(floor(cell, Some(Wave::CURRENT))))
+    let saved = |wave| {
+        let mut w = floor(cell, Some(wave));
+        w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
+        serde_json::to_value(w.snapshot().unwrap()).unwrap()
     };
-    load(&saved).unwrap();
+    let load = |saved: &serde_json::Value, wave| {
+        let saved = serde_json::from_value(saved.clone()).unwrap();
+        floor(cell, Some(wave)).restore_snapshot(&saved, |_| Ok(floor(cell, Some(wave))))
+    };
     /// Put `rounds` on the first record of a plank.
     fn stretch(v: &mut serde_json::Value, rounds: u64) -> bool {
         match v {
@@ -794,8 +796,18 @@ fn only_rounds_may_exceed_a_pack_in_a_save() {
             _ => false,
         }
     }
-    let mut broken = saved.clone();
-    assert!(stretch(&mut broken, 65535), "no plank record");
-    let error = format!("{:#}", load(&broken).unwrap_err());
-    assert!(error.contains("invalid remaining charges"), "{error}");
+    let old = Wave::of_release("0.217.0").unwrap();
+    for wave in [old, Wave::CURRENT] {
+        let mut stack = saved(wave);
+        load(&stack, wave).unwrap();
+        assert!(stretch(&mut stack, 65535), "no plank record");
+        match load(&stack, wave) {
+            Ok(()) => assert_eq!(wave, Wave::CURRENT),
+            Err(error) => {
+                let error = format!("{error:#}");
+                assert!(error.contains("invalid remaining charges"), "{error}");
+                assert_eq!(wave, old);
+            }
+        }
+    }
 }

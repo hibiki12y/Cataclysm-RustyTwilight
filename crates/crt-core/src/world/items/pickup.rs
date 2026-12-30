@@ -53,12 +53,24 @@ impl World<'_> {
 
     /// Check the live physical item again on confirmation and replay.
     pub fn pickup_equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
+        let outcome = self.equip_preview(id, gear);
+        match gear {
+            PickupGear::Hold => {
+                self.with_whole_pile(id, outcome, |view| view.equip_preview(id, gear))
+            }
+            _ => outcome,
+        }
+    }
+
+    fn equip_preview(&self, id: u64, gear: PickupGear) -> Outcome {
         use PickupGear::*;
         if let Some(laid) = self.with_cargo_laid(id) {
-            return laid.pickup_equip_preview(id, gear);
+            return laid.equip_preview(id, gear);
         }
-        let direct = self.taken_directly(id);
-        if !direct && (matches!(gear, Hold | Use) || self.pickup_problem(id).is_none()) {
+        // The things around a bag can be the problem, not the bag.
+        let asks = self.pickup_problem(id).is_some()
+            || self.leads_group(id) && matches!(self.pickup_preview(id), Outcome::PickedUp(_));
+        if !self.taken_directly(id) && (matches!(gear, Hold | Use) || !asks) {
             return Outcome::Blocked;
         }
         let it = self.instance(id).expect("reachable pickup");
@@ -289,6 +301,16 @@ impl World<'_> {
         gear: PickupGear,
         cost: &mut u32,
     ) -> Outcome {
+        if gear == PickupGear::Hold {
+            if let Some(mut next) = self.with_pile(id) {
+                let outcome = next.equip_pickup(id, gear, cost);
+                // Nothing joins if the hands stay as they are.
+                if matches!(outcome, Outcome::Wielded(_)) {
+                    *self = next;
+                }
+                return outcome;
+            }
+        }
         let Some(hold) = self.cargo_hold(id) else {
             return self.equip_from_ground(id, gear, cost);
         };
@@ -377,6 +399,7 @@ impl World<'_> {
         self.finish_pickup(id, slot, matches!(slot, Outcome::Wielded(_)));
         if let Some(old) = stowed {
             self.spill_stowed(old);
+            self.part_pile(old);
         }
         slot
     }

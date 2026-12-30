@@ -16,9 +16,12 @@
 // Release 0.213.0 ended at bcd1ab9439ca2d3a59a59f481226f3c8b2daa18e.
 // Release 0.214.0 ended at 85a329d65010578c47af3bd5b57de713cbf655b6.
 // Release 0.215.0 ended at f2372f9df381776b193c25f25f4400452d001a88.
+// Release 0.216.0 ended at 02e60bd9c9d9b8961d0172c2a152963083d054e7.
+// Release 0.217.0 ended at e6cbdc7ed3cb4f6664b9263d4b0e24055688c484.
+// Release 0.218.0 ended at 5e04b07324404a2256b801d10832a5c4eeb05034.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 9;
+pub const OPEN: u16 = 12;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -62,6 +65,7 @@ pub const B_VEHICLE_CONTENTS: u16 = 3; // B09
 pub const B_VEHICLE_LINKS: u16 = 3; // B09
 pub const B_VEHICLE_PARTS: u16 = 3; // B09
 pub const B_WORLD_OPTIONS: u16 = 3; // B14
+pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
@@ -156,7 +160,7 @@ pub const ITEMS_FURNACES_POWER: u16 = 3; // I06
 pub const ITEMS_FURNITURE_TOOLS: u16 = 3; // I05
 pub const ITEMS_GUN_AUXILIARY_AUX: u16 = 3; // I16
 pub const ITEMS_GUN_AUXILIARY_UPS: u16 = 3; // I16
-pub const ITEMS_GUN_SLINGS: u16 = OPEN; // IS_ARMOR gunmods (shoulder_strap, pistol_lanyard, belt_clip)
+pub const ITEMS_GUN_SLINGS: u16 = 9; // IS_ARMOR gunmods (shoulder_strap, pistol_lanyard, belt_clip)
 pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
@@ -191,6 +195,9 @@ pub const ITEMS_UPS: u16 = 3; // I29, X02
 pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_weapon()
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
+pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
+pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
+pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
 pub const LUA_CHARACTER_HOOKS: u16 = 3; // L01
 pub const LUA_CONSOLE_DESPAWN: u16 = 3; // L03
@@ -246,7 +253,7 @@ pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
-pub const NPC_TRADE_LIQUIDS: u16 = OPEN; // item::in_its_container of npc::shop_restock
+pub const NPC_TRADE_LIQUIDS: u16 = 9; // item::in_its_container of npc::shop_restock
 pub const NPC_TRADE_OFFER: u16 = 7; // talk_function::start_trade alone opens a trade
 pub const NPC_TRADE_RESTOCK: u16 = 3; // N02
 pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
@@ -262,6 +269,8 @@ pub const ROBOT_MENU_HOOKS: u16 = 3; // A03
 pub const ROBOT_NEW_GAMES: u16 = 8; // mechs and pets of a start without BN import
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
+pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
+pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
@@ -339,6 +348,7 @@ pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
+pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and the winch
 pub const WAIT_ASKS: u16 = 3; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = 3; // and so does other disturbed work
 pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however far
@@ -361,7 +371,7 @@ pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_INTERIOR: u16 = 3; // W02
-pub const W_LAB_NEIGHBORS: u16 = OPEN; // lab.lua, the rooms beside a sewer, slime pit or ant hill
+pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
 pub const W_LEDGES: u16 = 3; // W17
 pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02

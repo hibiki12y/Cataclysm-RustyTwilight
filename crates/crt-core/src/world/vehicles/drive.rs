@@ -70,6 +70,9 @@ pub struct VehicleReport {
     pub ignition: Option<super::ignition::IgnitionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Work on the vehicle is not done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
 }
 
 /// What moves the vehicle in a drive.
@@ -123,14 +126,9 @@ impl World<'_> {
         self.act_vehicle(id, action, None)
     }
 
-    pub(super) fn act_vehicle(
-        &mut self,
-        id: u32,
-        action: VehicleAction,
-        route: Option<super::travel::Route<'_>>,
-    ) -> Result<VehicleReport> {
+    /// What every action needs. True if it goes by remote control.
+    pub(super) fn ensure_in_hand(&self, v: &Vehicle, action: &VehicleAction) -> Result<bool> {
         use VehicleAction::*;
-        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         let aboard = self.boarded_vehicle().map(|v| v.id);
         let remote = self.in_wave(crate::world::gates::VEH_CRUISE)
             && v.is_remote()
@@ -146,21 +144,36 @@ impl World<'_> {
         );
         ensure!(
             self.hp > 0
-                && (remote || self.nearby(&v))
-                && aboard.map_or(true, |active| active == id),
+                && (remote || self.nearby(v))
+                && aboard.map_or(true, |active| active == v.id),
             "vehicle out of reach"
         );
-        let rider = self.rider() && aboard == Some(id);
+        let rider = self.rider() && aboard == Some(v.id);
         ensure!(
             v.speed == 0
                 || matches!(action, Drive { .. } | Brake | Release)
                 || rider && matches!(action, Board),
             "brake first"
         );
-        let data = self.fleet.as_ref().expect("enabled").data.clone();
         if remote {
-            ensure!(self.remote_in_range(&v, &data), "vehicle out of range");
+            let fleet = self.fleet.as_ref().expect("enabled");
+            ensure!(self.remote_in_range(v, &fleet.data), "vehicle out of range");
         }
+        Ok(remote)
+    }
+
+    pub(super) fn act_vehicle(
+        &mut self,
+        id: u32,
+        action: VehicleAction,
+        route: Option<super::travel::Route<'_>>,
+    ) -> Result<VehicleReport> {
+        use VehicleAction::*;
+        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let aboard = self.boarded_vehicle().map(|v| v.id);
+        let remote = self.ensure_in_hand(&v, &action)?;
+        let rider = self.rider() && aboard == Some(id);
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
@@ -251,7 +264,7 @@ impl World<'_> {
             }
             Start => {
                 if self.ignition_enabled() {
-                    return self.ignite(id);
+                    return self.ignite(id, false);
                 }
                 ensure!(
                     (aboard == Some(id) && self.berth(&v, &data) == Some(self.player) || remote)

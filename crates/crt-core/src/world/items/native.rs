@@ -22,7 +22,7 @@ pub(in crate::world) use wear::{split_wear, wear_fits};
 
 use super::{super::FADED_LIMIT, World};
 use crate::{
-    character::{NativeItemState, StartingItem, UnfinishedCraft},
+    character::{DropToken, NativeItemState, StartingItem, UnfinishedCraft},
     Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -91,8 +91,32 @@ impl NativeStates {
         self.ups.remove(&id);
     }
 
+    /// The record of an item. The mark of a drop alone is none.
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
+        let state = self.record(id)?;
+        (state.dropped.is_none() || state.unmarked().is_some()).then_some(state)
+    }
+
+    /// What a save keeps, with the mark of a drop.
+    pub(super) fn record(&self, id: u64) -> Option<&NativeItemState> {
         self.entries.get(&id).map(Arc::as_ref)
+    }
+
+    pub(super) fn dropped(&self, id: u64) -> Option<DropToken> {
+        self.record(id)?.dropped
+    }
+
+    /// Mark what a unit was put down with. The caller has isolated the item.
+    pub(super) fn set_dropped(&mut self, id: u64, dropped: Option<DropToken>) {
+        let old = self.entries.get(&id);
+        if old.and_then(|state| state.dropped) == dropped {
+            return;
+        }
+        let state = old.map(|state| (**state).clone()).unwrap_or_default();
+        match (NativeItemState { dropped, ..state }).nonempty() {
+            Some(state) => self.put(id, state),
+            None => self.remove(id),
+        }
     }
 
     /// Every item state record in ascending physical id order.
@@ -141,7 +165,13 @@ impl NativeStates {
         self.ups.iter().copied()
     }
 
-    pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
+    /// Whoever writes a state may not have seen the mark of a drop. It stays.
+    pub(super) fn insert(&mut self, id: u64, mut state: NativeItemState) {
+        state.dropped = state.dropped.or(self.dropped(id));
+        self.put(id, state);
+    }
+
+    fn put(&mut self, id: u64, state: NativeItemState) {
         self.sync_sets(id, &state);
         self.entries.insert(id, Arc::new(state));
     }
@@ -531,6 +561,7 @@ impl World<'_> {
                 && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR)),
             "invalid item wear"
         );
+        state.dropped = state.dropped.or(self.items.native.dropped(id));
         let state = state.nonempty();
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()

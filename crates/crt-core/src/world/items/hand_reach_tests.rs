@@ -76,6 +76,7 @@ fn timed(w: &mut World<'_>, action: Action) -> (Outcome, u64) {
 fn reload(w: &World<'_>) -> World<'static> {
     let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
     let mut copy = start(Wave::CURRENT);
+    copy.set_manual_pickup(w.manual_pickup);
     let parsed: WorldSnapshot = serde_json::from_slice(&saved).unwrap();
     copy.restore_snapshot(&parsed, |_| Ok(room())).unwrap();
     let again = serde_json::to_vec(&copy.snapshot().unwrap()).unwrap();
@@ -282,4 +283,122 @@ fn older_games_pick_up_first() {
         let refused = timed(&mut w, Action::EquipPickup(id, gear));
         assert_eq!(refused, (Outcome::Blocked, 0), "{gear:?}");
     }
+}
+
+/// What: a worn bag goes into the hands although the other pockets cannot
+/// hold its load. What does not fit falls, and nothing is lost. An old game
+/// refuses.
+/// Why: BN `avatar::wield` never asks for this room, and
+/// `drop_invalid_inventory` lets the rest tumble.
+/// How: wear a duffel bag, fill it with stones, take it in hand and count
+/// the stones in the bag and on the floor.
+#[test]
+fn the_load_of_a_bag_falls_when_the_hands_take_it() {
+    for (wave, falls) in [
+        (Wave::CURRENT, true),
+        (Wave::of_release("0.213.0").unwrap(), false),
+    ] {
+        let mut w = start(wave);
+        w.set_manual_pickup(true);
+        let bag = carry(&mut w, "duffelbag");
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(bag)),
+            Outcome::Worn(_)
+        ));
+        for _ in 0..12 {
+            let stone = w.place_single_by_id(SOUTH, "rock").unwrap();
+            let stone = w.instance(stone).unwrap();
+            w.collect(stone);
+        }
+        let weight = w.load().weight_mg;
+        let (outcome, _) = timed(&mut w, Action::Wield(bag));
+        if !falls {
+            assert_eq!(outcome, Outcome::NoStorage);
+            assert_eq!(w.weapon_instance(), None);
+            continue;
+        }
+        assert!(matches!(outcome, Outcome::Wielded(_)), "{outcome:?}");
+        let load = w.load();
+        assert!(load.volume_ml <= load.storage_ml, "{load:?}");
+        assert!(load.weight_mg < weight, "{load:?}");
+        let lying = w.ground_instances_at(HERE).count();
+        assert!(lying > 0);
+        let stones = w.instances().filter(|it| it.kind == kind("rock")).count();
+        assert_eq!(stones, 12);
+        assert!(w.has_news(&crate::WorldNews::Tumbled));
+        w.take_news();
+        reload(&w);
+    }
+}
+
+/// What: the hands draw from a holster that lies in reach, and the holster
+/// stays there. A holster out of reach and an old game give nothing.
+/// Why: BN `avatar_action::wield` offers this before it takes the holster,
+/// and `invoke_item` does not pick it up.
+/// How: put a pistol into a holster, lay it to the south and draw.
+#[test]
+fn a_holster_on_the_ground_gives_its_weapon() {
+    let released = Wave::of_release("0.213.0").unwrap();
+    for (wave, at, gives) in [
+        (Wave::CURRENT, SOUTH, true),
+        (Wave::CURRENT, FAR, false),
+        (released, SOUTH, false),
+    ] {
+        let mut w = start(wave);
+        let holster = carry(&mut w, "holster");
+        let gun = carry(&mut w, "glock_19");
+        w.holster_item(holster, gun).unwrap();
+        assert_eq!(w.offered_draw(holster).map(|it| it.id), Some(gun));
+        w.items.move_batch_to(holster, Some(at));
+        let kind = w.instance(holster).unwrap().kind;
+        w.items.quantities.get_mut(&kind).unwrap().carried -= 1;
+        assert_eq!(w.offered_draw(holster).is_some(), gives);
+        assert_eq!(w.draw_holstered(holster, gun).is_ok(), gives);
+        if gives {
+            assert_eq!(w.weapon_instance(), Some(gun));
+            assert_eq!(w.instance(holster).unwrap().position, Some(SOUTH));
+            assert!(w.offered_draw(holster).is_none());
+            reload(&w);
+        }
+    }
+}
+
+/// What: a recipe takes the loose rags first and then those that it still
+/// needs from the pile in the hands. The rest stays held.
+/// Why: BN `Character::crafting_inventory` adds `primary_weapon`, and
+/// `use_charges` takes a part of a pile.
+/// How: hold five rags, lay two beside, use four and then the last three.
+#[test]
+fn a_recipe_takes_a_part_of_the_pile_in_the_hands() {
+    use crate::crafting::{Component, Requirements};
+    let mut w = start(Wave::CURRENT);
+    let needs = |count| Requirements {
+        components: vec![vec![Component {
+            id: "rag".into(),
+            count,
+            recoverable: true,
+        }]],
+        ..Default::default()
+    };
+    let recipes = data().recipe_catalog().unwrap();
+    w.place_item_by_id(SOUTH, "rag", 5).unwrap();
+    let held = w.ground_instances_at(SOUTH).next().unwrap().id;
+    assert!(matches!(
+        w.apply(Action::EquipPickup(held, PickupGear::Hold)),
+        Outcome::Wielded(_)
+    ));
+    assert_eq!(w.item_units(held), 5);
+    let weight = w.load().weight_mg;
+    w.place_item_by_id(SOUTH, "rag", 2).unwrap();
+    assert!(w.consume_requirements(recipes, &needs(8), 1).is_err());
+    w.consume_requirements(recipes, &needs(4), 1).unwrap();
+    assert_eq!(w.weapon_instance(), Some(held));
+    assert_eq!(w.item_units(held), 3);
+    assert_eq!(w.load().weight_mg, weight * 3 / 5);
+    assert_eq!(w.ground_instances_at(SOUTH).count(), 0);
+    reload(&w);
+    w.consume_requirements(recipes, &needs(3), 1).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(w.load().weight_mg, 0);
+    reload(&w);
 }

@@ -11,6 +11,7 @@ mod generators;
 pub(super) mod grab;
 pub(super) mod handling;
 mod inspection;
+mod lamps;
 pub(crate) use inspection::{VehiclePlan, INSPECTION, TEXT_CHARS};
 mod noise;
 mod security;
@@ -19,8 +20,8 @@ use super::theft::Held;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::ThiefMode;
 use crt_core::{
-    vehicles::{Cooling, CoolingUnit, Vehicle, VehicleAction, VehicleWork},
-    Direction, ItemInstance, World,
+    vehicles::{Cooling, CoolingUnit, Start, Vehicle, VehicleAction, VehicleReport, VehicleWork},
+    Direction, Disturbed, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
 
@@ -316,9 +317,29 @@ pub struct VehicleFeedback {
     pub tank: Option<TankFeedback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignition: Option<crt_core::vehicles::Start>,
+    /// Work on a part is not done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
 }
 
 impl VehicleFeedback {
+    fn of(id: u32, input: VehicleInput, report: &VehicleReport) -> Self {
+        Self {
+            id,
+            input,
+            moves: report.elapsed,
+            moved: report.moved,
+            collision: report.collision,
+            transferred: report.transferred,
+            produced: report.produced.len(),
+            cooler: None,
+            cable: None,
+            tank: None,
+            ignition: report.ignition.map(|ignition| ignition.result),
+            interrupted: report.interrupted,
+        }
+    }
+
     pub(crate) fn valid_tank(self, world: &World, v: &Vehicle) -> bool {
         let Some(tank) = self.tank else {
             return self.input != VehicleInput::Tanks;
@@ -693,6 +714,55 @@ impl Mission<'_> {
         self.campaign.as_ref()?.vehicle_report.as_ref()
     }
 
+    fn note_vehicle(&mut self, report: VehicleFeedback) {
+        self.campaign.as_mut().expect("campaign").vehicle_report = Some(report);
+    }
+
+    /// Go on with work on a part. True unless something disturbs it again.
+    pub(in crate::controls) fn vehicle_work_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let Disturbed::Vehicle(job) = rest else {
+            bail!("no work on a vehicle");
+        };
+        let id = job.vehicle();
+        let before = self.vehicle_report().filter(|report| report.id == id);
+        let input = before
+            .map(|report| report.input)
+            .filter(|input| input.work());
+        let input = input.unwrap_or(match job.work() {
+            VehicleWork::Install { .. } => VehicleInput::Install,
+            VehicleWork::Remove(_) => VehicleInput::Remove,
+            VehicleWork::Repair(_) => VehicleInput::Repair,
+        });
+        let mut next = self.world.clone();
+        let report = next.vehicle_work_on(
+            rest,
+            self.recipes().context("missing recipes")?,
+            &self.training().context("missing skills")?.skills,
+        )?;
+        self.world = next;
+        self.drop_reports();
+        self.note_vehicle(VehicleFeedback {
+            moves: self.world.elapsed_moves() - job.span().began(),
+            ..VehicleFeedback::of(id, input, &report)
+        });
+        Ok(!report.interrupted)
+    }
+
+    /// Go on with the starter. True unless something disturbs it again.
+    pub(in crate::controls) fn start_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let &Disturbed::Engine { vehicle, span } = rest else {
+            bail!("not a starter");
+        };
+        let report = self.world.start_on(rest)?;
+        self.drop_reports();
+        self.note_vehicle(VehicleFeedback {
+            moves: self.world.elapsed_moves() - span.began(),
+            ..VehicleFeedback::of(vehicle, VehicleInput::Drive, &report)
+        });
+        let result = report.ignition.map(|ignition| ignition.result);
+        Ok(result != Some(Start::Interrupted))
+    }
+
     fn use_vehicle(&mut self, menu: &VehicleMenu, key: char) -> Result<()> {
         use VehicleInput::*;
         let mut cooler = None;
@@ -803,7 +873,7 @@ impl Mission<'_> {
                     }
                 };
                 let mut next = self.world.clone();
-                let result = next.vehicle_work(
+                let result = next.start_vehicle_work(
                     id,
                     work,
                     self.recipes().context("missing recipes")?,
@@ -880,10 +950,10 @@ impl Mission<'_> {
                         _ => unreachable!(),
                     }
                 };
-                if matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake) {
-                    self.drive(action)?
-                } else {
-                    self.world.vehicle_action(id, action)?
+                match action {
+                    VehicleAction::Drive { .. } | VehicleAction::Brake => self.drive(action)?,
+                    VehicleAction::Start => self.world.start_engine(id)?,
+                    _ => self.world.vehicle_action(id, action)?,
                 }
             };
             (id, report)
@@ -895,18 +965,11 @@ impl Mission<'_> {
             // no report without one.
             return Ok(());
         }
-        self.campaign.as_mut().expect("campaign").vehicle_report = Some(VehicleFeedback {
-            id,
-            input: menu.input,
-            moves: report.elapsed,
-            moved: report.moved,
-            collision: report.collision,
-            transferred: report.transferred,
-            produced: report.produced.len(),
+        self.note_vehicle(VehicleFeedback {
             cooler,
             cable,
             tank,
-            ignition: report.ignition.map(|ig| ig.result),
+            ..VehicleFeedback::of(id, menu.input, &report)
         });
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
@@ -1180,6 +1243,7 @@ impl Session<'_> {
                         && !self.mission.world.passenger_only(),
                     self.mission.world.rider(),
                 );
+                let look = super::rest::Look::new(&self.mission.world);
                 if let Err(err) = self.mission.use_vehicle(menu, key) {
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
@@ -1208,6 +1272,7 @@ impl Session<'_> {
                 }
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();
+                self.follow_work(look, Default::default());
             }
             _ => {
                 ensure!(v.is_some(), "no vehicle nearby");

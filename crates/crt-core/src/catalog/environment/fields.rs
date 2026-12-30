@@ -349,6 +349,8 @@ impl FieldRules {
             protection: 0,
             opaque: vec![false; LEVELS],
             light: vec![0; LEVELS],
+            veil: vec![1.; LEVELS],
+            shade: vec![None; LEVELS],
             radiation: vec![0; LEVELS],
             burns: vec![(0, 0); LEVELS],
             effects: vec![Vec::new(); LEVELS],
@@ -381,6 +383,8 @@ impl FieldRules {
         self.dangerous = vec![false; levels];
         self.opaque = vec![false; levels];
         self.light = vec![0; levels];
+        self.veil = vec![1.; levels];
+        self.shade = vec![None; levels];
         self.radiation = vec![0; levels];
         self.burns = vec![(0, 0); levels];
         self.effects = vec![Vec::new(); levels];
