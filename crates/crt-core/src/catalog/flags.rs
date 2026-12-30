@@ -45,6 +45,8 @@ impl TileFlags {
     pub(crate) const MOUNTABLE: u64 = 1 << 32;
     pub(crate) const FLAT: u64 = 1 << 33;
     pub(crate) const ROAD: u64 = 1 << 34;
+    pub(crate) const Z_TRANSPARENT: u64 = 1 << 35;
+    pub(crate) const SUN_ROOF_ABOVE: u64 = 1 << 36;
 
     #[inline]
     pub(crate) fn bit(name: &str) -> u64 {
@@ -84,6 +86,8 @@ impl TileFlags {
             "MOUNTABLE" => Self::MOUNTABLE,
             "FLAT" => Self::FLAT,
             "ROAD" => Self::ROAD,
+            "Z_TRANSPARENT" => Self::Z_TRANSPARENT,
+            "SUN_ROOF_ABOVE" => Self::SUN_ROOF_ABOVE,
             _ => 0,
         }
     }
@@ -453,6 +457,8 @@ impl PartFlags {
     pub(crate) const CIRCLE_LIGHT: u64 = 1 << 60;
     /// Synthetic bit set when any flag ends with `"_LIGHT"`.
     pub(crate) const ANY_LIGHT: u64 = 1 << 61;
+    /// Synthetic bit set for `ROTOR`, `WING`, or `BALLOON` (BN `has_lift`).
+    pub(crate) const ANY_LIFT: u64 = 1 << 62;
 
     #[inline]
     pub(crate) fn bit(name: &str) -> u64 {
@@ -529,7 +535,12 @@ impl PartFlags {
             } else {
                 0
             };
-            acc | Self::bit(name) | light
+            let lift = if matches!(name.as_str(), "ROTOR" | "WING" | "BALLOON") {
+                Self::ANY_LIFT
+            } else {
+                0
+            };
+            acc | Self::bit(name) | light | lift
         }))
     }
 
@@ -584,6 +595,8 @@ mod tests {
             "MOUNTABLE",
             "FLAT",
             "ROAD",
+            "Z_TRANSPARENT",
+            "SUN_ROOF_ABOVE",
         ];
         let mut seen = 0u64;
         for name in tile_names {
@@ -809,6 +822,16 @@ mod tests {
         }
         assert_eq!(PartFlags::bit("UNKNOWN_PART_FLAG"), 0);
         assert_eq!(PartFlags::bit("ANY_LIGHT"), 0);
+        assert_eq!(PartFlags::bit("ANY_LIFT"), 0);
+        for lift in ["ROTOR", "WING", "BALLOON"] {
+            let set: BTreeSet<String> = [lift.to_owned()].into_iter().collect();
+            assert!(
+                PartFlags::from_names(&set).has(PartFlags::ANY_LIFT),
+                "{lift}"
+            );
+        }
+        let prop: BTreeSet<String> = ["PROPELLER".to_owned()].into_iter().collect();
+        assert!(!PartFlags::from_names(&prop).has(PartFlags::ANY_LIFT));
     }
 
     /// What: shipped BN terrain, furniture, items, monsters, species, and

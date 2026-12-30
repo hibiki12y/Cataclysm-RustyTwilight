@@ -175,7 +175,7 @@ fn thrust(area: f64, watts: u64) -> f64 {
 
 /// Whether a part is one that BN `has_lift` looks for.
 pub(super) fn lifts(def: &PartDefinition) -> bool {
-    ["ROTOR", "WING", "BALLOON"].iter().any(|f| def.has_flag(f))
+    def.flag_bits.has(PartFlags::ANY_LIFT)
 }
 
 impl Vehicle {

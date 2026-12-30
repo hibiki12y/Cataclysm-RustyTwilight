@@ -5,10 +5,15 @@
 use std::sync::Arc;
 
 use super::{super::openings, EdgeArea, EdgeSquare, SightPass, World, LAMP, PORTABLE};
-use crate::{
-    world::{gates, items::has_flag},
-    Cell, Map, MapLibrary, Opening, Point,
-};
+use crate::{catalog::flags::TileFlags, world::gates, Cell, Map, MapLibrary, Opening, Point};
+
+const OPEN_MASK: u64 = TileFlags::NO_FLOOR | TileFlags::Z_TRANSPARENT;
+
+#[inline]
+fn airy(cell: Cell<'_>) -> bool {
+    cell.terrain.flag_bits.has(OPEN_MASK)
+        || cell.furniture.is_some_and(|f| f.flag_bits.has(OPEN_MASK))
+}
 
 /// A square of a lower floor outside the active area. `at` counts from the
 /// corner of the active area, and `opening.at` from its own.
@@ -23,6 +28,7 @@ enum Level<'w, 'a> {
         id: &'w str,
         map: &'w Map<'a>,
         lights: Arc<Vec<super::Light>>,
+        opaque: Vec<u32>,
     },
     Preview {
         area: Arc<EdgeArea>,
@@ -126,7 +132,15 @@ impl<'w, 'a> Shaft<'w, 'a> {
                     .previews
                     .parked_lights(origin, map, optics, world.elevation())
             };
-            return Level::Visited { id, map, lights };
+            let opaque = world.environment.as_ref().map_or_else(Vec::new, |env| {
+                env.opaque_cells(id, id == world.active_zone(), map)
+            });
+            return Level::Visited {
+                id,
+                map,
+                lights,
+                opaque,
+            };
         }
         let data = world.map.catalog();
         if let Some(terrain) = data.terrain("t_open_air").filter(|_| world.all_air(origin)) {
@@ -159,18 +173,18 @@ impl<'w, 'a> Shaft<'w, 'a> {
 
     fn open(&self, at: [i16; 2], depth: usize) -> bool {
         let cell = |depth| self.at(at, depth).and_then(|(level, p)| level.cell(p));
-        cell(depth).is_some_and(|c| has_flag(c, "NO_FLOOR") || has_flag(c, "Z_TRANSPARENT"))
+        cell(depth).is_some_and(airy)
             && !cell(depth + 1)
                 .and_then(|c| c.furniture)
-                .is_some_and(|f| f.flags.contains("SUN_ROOF_ABOVE"))
+                .is_some_and(|f| f.flag_bits.has(TileFlags::SUN_ROOF_ABOVE))
     }
 
     fn clear(&self, at: [i16; 2], depth: usize) -> bool {
         self.at(at, depth).is_some_and(|(level, p)| {
             level.cell(p).is_some_and(Cell::transparent)
-                && match (level, &self.world.environment) {
-                    (Level::Visited { id, map, .. }, Some(env)) => {
-                        env.clear_on(id, *id == self.world.active_zone(), map, p)
+                && match level {
+                    Level::Visited { map, opaque, .. } if !opaque.is_empty() => {
+                        opaque.binary_search(&super::index(map, p)).is_err()
                     }
                     _ => true,
                 }
@@ -209,7 +223,6 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         edges: &[EdgeSquare<'a>],
     ) -> Vec<EdgeOpening<'a>> {
-        let airy = |cell: Cell<'_>| has_flag(cell, "NO_FLOOR") || has_flag(cell, "Z_TRANSPARENT");
         if self.elevation() <= 0
             || !self.in_wave(gates::V_FLIGHT)
             || !self.in_wave(gates::W_OPEN_VIEW)

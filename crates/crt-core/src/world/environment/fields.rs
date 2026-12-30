@@ -490,13 +490,27 @@ impl Environment {
         self.here.light_from(map, glowing, to, optics)
     }
 
-    /// Whether a floor has no field at all.
-    pub(in crate::world) fn bare_on(&self, id: &str, active: bool) -> bool {
-        if active {
-            self.here.cells.is_empty()
+    /// Sorted cell indices of fields on one floor that block sight.
+    /// Empty when no field on that floor is opaque (including thin smoke).
+    pub(in crate::world) fn opaque_cells(&self, id: &str, active: bool, map: &Map<'_>) -> Vec<u32> {
+        let fields = if active {
+            Some(&self.here)
         } else {
-            self.parked.get(id).map_or(true, |f| f.cells.is_empty())
-        }
+            self.parked.get(id).map(std::sync::Arc::as_ref)
+        };
+        let Some(fields) = fields.filter(|f| !f.cells.is_empty()) else {
+            return Vec::new();
+        };
+        let rules = &map.catalog().climate.fields;
+        fields
+            .cells
+            .iter()
+            .filter_map(|(&i, row)| {
+                row.iter()
+                    .any(|(k, c)| rules[k].opaque[usize::from(c.intensity - 1)])
+                    .then_some(i)
+            })
+            .collect()
     }
 
     /// Whether the smoke of one floor lets a look pass this square.
