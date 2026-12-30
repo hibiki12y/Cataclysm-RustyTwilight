@@ -60,7 +60,8 @@ impl View {
             words.push(self.enemy(game, monster.kind).2.to_owned());
         }
         if let Some(resident) = &below.resident {
-            words.push(resident.name.clone());
+            let name = self.language.resident_name(&game.world, &resident.name);
+            words.push(name.to_owned());
         }
         if let Some(vehicle) = below.vehicle.and_then(|id| game.world.vehicle(id)) {
             words.push(

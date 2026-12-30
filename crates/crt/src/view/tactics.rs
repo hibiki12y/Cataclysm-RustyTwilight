@@ -1140,7 +1140,7 @@ impl View {
                             tr("이미 습득", "Already known").into()
                         } else {
                             let moves = u64::from(def.study_minutes.unwrap_or(10))
-                                * u64::from(world.reading_minute(0));
+                                * u64::from(world.lit_reading_minute(0));
                             let label = tr("학습 시간", "Study time");
                             if moves % 6000 == 0 {
                                 format!("{label} {} min", moves / 6000)

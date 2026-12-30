@@ -90,6 +90,8 @@ pub(crate) enum Next {
     Draw(String, u64),
     /// Hold this item of the pickup list.
     Pickup(u64),
+    /// Hold this bag and take these amounts of the things around it along.
+    PickupGroup(u64, Vec<(u64, u32)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,7 +185,7 @@ impl Disposal {
                 world.instance(*id).is_some_and(|it| it.position.is_none())
             }
             Next::Draw(_, row) => draws(*row),
-            Next::Pickup(id) => {
+            Next::Pickup(id) | Next::PickupGroup(id, _) => {
                 world.pickup_problem(*id).is_some()
                     || world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
                         && world.reach_square(*id).is_some()
@@ -401,7 +403,7 @@ fn store_cost(world: &World, vessel: u64, next: &Next) -> Option<u32> {
         Next::Hold(_) => Some(0),
         Next::Gear(id) if *id != vessel => Some(0),
         Next::Gear(_) => Some(crt_core::MOVES_PER_TURN),
-        Next::Draw(..) | Next::Pickup(_) => world.handling_cost(vessel),
+        Next::Draw(..) | Next::Pickup(_) | Next::PickupGroup(..) => world.handling_cost(vessel),
     }
 }
 
@@ -955,7 +957,8 @@ impl Session<'_> {
                 self.take_carried(Next::Hold(id))
             }
             Next::Draw(panel, row) => self.begin(&panel, row, Deed::Act('.')),
-            Next::Pickup(id) => self.hold_pickup(id),
+            Next::Pickup(id) => self.hold_pickup(id, &[]),
+            Next::PickupGroup(id, things) => self.hold_pickup(id, &things),
         }
     }
 }

@@ -13,7 +13,12 @@ use super::{
     uses::questions::Question,
     Session,
 };
-use crate::{messages::Message, view::marks::Tone, view::names::said_name, view::Language};
+use crate::{
+    messages::Message,
+    view::marks::Tone,
+    view::names::{resident_names, said_name},
+    view::Language,
+};
 
 /// Whether `choose` takes the action.
 pub(super) fn handles(action: &str) -> bool {
@@ -75,20 +80,19 @@ pub(super) fn feed_person(game: &mut Session, item: u64, at: Point) -> Result<St
     let kind = world.instance(item).map(|it| it.kind);
     let kind = world.contents(item).map(|c| c.kind).or(kind);
     let [food_ko, food] = names(world, kind);
-    let person = world
-        .npc_at(at)
-        .map_or_else(String::new, |n| n.name.clone());
+    let person = world.npc_at(at).map_or("", |n| &n.name);
+    let [person_ko, person] = resident_names(world, person);
     let message = match world.offer_resident_pet_food(dir, item, true)? {
         ResidentFeedingOutcome::Tolerated => Message::new(
             Tone::Plain,
-            &format!("{person}의 입에 {food_ko}을(를) 넣었습니다. \"다시는 주지 마.\""),
+            &format!("{person_ko}의 입에 {food_ko}을(를) 넣었습니다. \"다시는 주지 마.\""),
             &format!(
                 "You put your {food} into {person}'s mouth!  \"Okay, but please, don't give me this again...\""
             ),
         ),
         ResidentFeedingOutcome::Angered => Message::new(
             Tone::Warn,
-            &format!("{person}이(가) {food_ko}을(를) 손에서 쳐냈습니다!"),
+            &format!("{person_ko}이(가) {food_ko}을(를) 손에서 쳐냈습니다!"),
             &format!("{person} knocks the {food} out from your hand!"),
         ),
         ResidentFeedingOutcome::Declined => return Err(anyhow!("nothing was offered")),

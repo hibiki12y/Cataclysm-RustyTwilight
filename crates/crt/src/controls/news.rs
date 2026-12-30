@@ -11,9 +11,11 @@ impl Session<'_> {
     pub(crate) fn world_news(&mut self) -> Vec<Message> {
         let news = self.mission.world.take_news();
         let catalog = self.mission.world.map().catalog();
+        let world = &self.mission.world;
+        let called = |name: &str| world.korean_resident_name(name).to_owned();
         let lines: Vec<_> = news
             .iter()
-            .filter_map(|news| Some((news, line(catalog, news)?)))
+            .filter_map(|news| Some((news, line(catalog, news, &called)?)))
             .collect();
         // What the line of the action does not say also stands on the screen.
         let loud = lines.iter().find(|(news, _)| {

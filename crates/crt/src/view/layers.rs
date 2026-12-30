@@ -59,6 +59,22 @@ pub(crate) fn wear_denial_words(why: WearDenial) -> (&'static str, &'static str)
             "다른 파워 아머 부품을 먼저 벗어야 합니다.",
             "Take off the other power armor parts first.",
         ),
+        No::NoPlateCarrier => (
+            "호환되는 장비 없이는 장갑판을 착용할 수 없습니다!",
+            "Can't wear mounted armor pieces without a compatible mount!",
+        ),
+        No::PlateCarrierFull => (
+            "착용 가능한 부위보다 장갑판을 더 많이 착용할 수 없습니다!",
+            "Can't wear more mounted armor pieces then compatible mount spots!",
+        ),
+        No::PlatesWorn => (
+            "방탄판을 착용하고 있는 동안에는 플레이트 캐리어를 벗을 수 없습니다.",
+            "You can't take off a plate carrier while wearing armor plates.",
+        ),
+        No::HandsTaken => (
+            "그걸 입으려면 빈 손이 있어야 합니다.",
+            "You don't have a hand free to wear that.",
+        ),
     }
 }
 

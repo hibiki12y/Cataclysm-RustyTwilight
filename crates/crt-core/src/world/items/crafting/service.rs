@@ -180,7 +180,7 @@ impl World<'_> {
         };
         if self.reads_at_own_pace() || self.memory_coprocessor().is_some() {
             Ok(u32::try_from(
-                (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
+                (u64::from(book.moves) * u64::from(self.lit_reading_minute(book.intelligence)))
                     .div_ceil(6000),
             )?)
         } else {
@@ -246,6 +246,7 @@ impl World<'_> {
             .context("select a readable book")?;
         let student = self.training().context("reading requires a character")?;
         ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        ensure!(!self.too_dark_to_read(), "too dark to read");
         self.ensure_focus()?;
         if let Some(skill) = &book.skill {
             ensure!(

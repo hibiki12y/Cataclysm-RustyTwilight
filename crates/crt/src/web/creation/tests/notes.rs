@@ -4,7 +4,7 @@ use crate::{
     client::{status::Status, tests::Table, Command, Input},
     controls::Mode,
     map_notes::auto::AutoNotes,
-    view::{snapshot::Snapshot, Language},
+    view::{names::said_languages, snapshot::Snapshot, Language},
 };
 use crt_core::{
     overmap::{OterMatch, TerrainTarget},
@@ -58,6 +58,9 @@ fn the_crash_of_a_new_game_has_a_note() {
     let en = "Helicopter Crash: A helicopter crashed here.";
     assert_eq!(shown(&game, Language::En), [en]);
     assert_eq!(shown(&reload(&game), Language::En), [en]);
+    let [korean, _] = said_languages();
+    let ko = "헬리콥터 추락사고: 헬리콥터가 여기에 추락했습니다.";
+    assert_eq!(shown(&game, korean), [ko]);
     game.map_notes.write(at, "AUTO: goes up".into()).unwrap();
     assert!(!game.map_notes.at(at).unwrap().auto);
     assert_eq!(shown(&reload(&game), Language::Ko), ["AUTO: goes up"]);

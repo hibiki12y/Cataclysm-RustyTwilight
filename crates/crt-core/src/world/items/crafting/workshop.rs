@@ -392,7 +392,7 @@ impl World<'_> {
                         && j.tool.is_none()
                         && j.adjustment.is_none()
                         && recipes.chapter(&j.kind).is_some_and(|b| {
-                            b.moves.div_ceil(60) <= j.total && j.total <= b.moves.saturating_mul(10)
+                            b.moves.div_ceil(60) <= j.total && j.total <= b.moves.saturating_mul(40)
                         })
                 }
             };
@@ -815,6 +815,13 @@ impl World<'_> {
         let id = report.item;
         let action = report.action.clone();
         let plan = self.work_plan(recipes, id, &action, known)?;
+        // Only a book that is still closed needs the light.
+        ensure!(
+            action != ItemWork::Study
+                || !self.too_dark_to_read()
+                || self.work_remaining(id, action.clone()).is_some(),
+            "too dark to read"
+        );
         let started = self.elapsed_moves;
         let mut job = Job {
             item: id,

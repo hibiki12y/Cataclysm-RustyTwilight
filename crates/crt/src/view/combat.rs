@@ -355,7 +355,8 @@ impl View {
             Combatant::Player => return tr("생존자", "You").into(),
             Combatant::Resident(id) => {
                 let npc = game.world.npc(*id);
-                return npc.map_or(tr("주민", "Resident"), |npc| &npc.name).into();
+                let name = npc.map(|npc| self.language.resident_name(&game.world, &npc.name));
+                return name.unwrap_or(tr("주민", "Resident")).into();
             }
             Combatant::Vehicle(id) => {
                 let vehicle = game.world.vehicle(*id);

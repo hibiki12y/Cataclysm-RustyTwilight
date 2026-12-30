@@ -21,7 +21,7 @@ pub(crate) mod devices;
 pub(crate) mod diary;
 pub(crate) mod dormant;
 mod doses;
-mod effects;
+pub(crate) mod effects;
 mod encounter;
 mod events;
 mod figure;

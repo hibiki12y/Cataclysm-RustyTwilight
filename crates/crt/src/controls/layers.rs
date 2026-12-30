@@ -11,7 +11,7 @@ use anyhow::{ensure, Result};
 
 use super::{
     panels::{Deed, Step},
-    PanelDef, Session,
+    Notice, PanelDef, Session,
 };
 use crate::{
     messages::Message,
@@ -77,7 +77,8 @@ impl Session<'_> {
         let why = self.mission.world.wear_denial(id);
         if let Some(why) = why {
             let (ko, en) = data::wear_denial_words(why);
-            self.tell(Message::new(Tone::Warn, ko, en));
+            // A report would only show on the map, and this is an item page.
+            self.notice = Some(Notice::Kept(Message::new(Tone::Warn, ko, en)));
         }
         why.is_some()
     }
@@ -88,7 +89,10 @@ mod tests {
     use super::*;
     use crate::{
         checkpoint,
-        client::tests::{checkout, encode},
+        client::{
+            tests::{checkout, encode, Table},
+            Input,
+        },
         controls::panels::SELECT,
         mission::{CampaignRules, Start},
         view::{Language, View},
@@ -188,5 +192,35 @@ mod tests {
         let (mut game, ids) = self::game(CampaignRules::default(), &["power_armor_helmet_basic"]);
         assert!(game.tell_wear_denial(ids[0]));
         check_frames(&game, |language| language.text("파워 아머", "power armor"));
+    }
+
+    /// What: the inventory says why a plate stays off, and why a carrier with a
+    /// plate stays on. Why: BN names the cause each time. How: ask for the plate
+    /// alone, for a second one and for the carrier.
+    #[test]
+    fn plates_and_their_carrier_say_why() {
+        let rules = CampaignRules::default;
+        let items = [
+            "ceramic_ballistic_plate",
+            "ballistic_vest_esapi",
+            "hard_ballistic_plate",
+        ];
+        let (mut game, ids) = self::game(rules(), &items);
+        assert!(game.tell_wear_denial(ids[0]));
+        check_frames(&game, |l| l.text("호환되는 장비", "without a compatible"));
+        for id in [ids[1], ids[0]] {
+            game.mission.world.apply(Action::ToggleInstance(id));
+            assert!(game.mission.world.instance(id).unwrap().equipped);
+        }
+        // The page of the item shows the reason to the player.
+        let mut desk = Table::new(&game);
+        for (id, ko, en) in [
+            (ids[2], "더 많이 착용", "more mounted armor"),
+            (ids[1], "플레이트 캐리어", "take off a plate carrier"),
+        ] {
+            desk.type_keys(&format!(";{id}e"), &mut game);
+            check_frames(&game, |l| l.text(ko, en));
+            desk.press(Input::Esc, &mut game);
+        }
     }
 }

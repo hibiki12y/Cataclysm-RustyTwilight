@@ -11786,6 +11786,102 @@ location	Hidden Lab Stairs	숨겨진 연구소 계단
 location	LMOE shelter	LMOE 대피소
 location	Military Base Warehouse	군사기지 창고
 location	Water Tower	급수탑
+map_extra	A SWAT truck stopped here.  Something's moving nearby…	이곳에 SWAT 트럭 한 대가 정차해있습니다. 그 근처에서 무언가가 움직이고 있습니다...
+map_extra	A car crash ended in violence here.	끔찍한 교통사고 현장입니다.
+map_extra	A collapsed shed.	무너진 헛간이 있습니다.
+map_extra	A copse of trees.	잡목림입니다.
+map_extra	A dermatik nest.	더마틱 둥지입니다.
+map_extra	A grave.	묘지입니다.
+map_extra	A helicopter crashed here.	헬리콥터가 여기에 추락했습니다.
+map_extra	A mass grave.	공동묘지입니다.
+map_extra	A meadow of tall grass.	기다란 풀들이 자라난 초원입니다.
+map_extra	A portal is here.	이곳에 포탈이 있습니다.
+map_extra	A prison bus.	죄수 호송 버스입니다.
+map_extra	A shootout happened here.	이곳에서 사격전이 벌어졌습니다.
+map_extra	A small clay deposit is here.	소규모 점토 퇴적지입니다.
+map_extra	A small pond is here.	작은 연못이 있습니다.
+map_extra	A spider nest is here.	거미둥지가 존재합니다.
+map_extra	A vehicle surrounded by zombies.	좀비들에게 포위당한 차량입니다.
+map_extra	A wasp nest is here.	말벌 집이 존재합니다.
+map_extra	A wasp nest.	말벌 둥지입니다.
+map_extra	Aircraft Crash	비행선 추락지
+map_extra	An aircraft crashed here.	비행선이 여기에 추락했습니다.
+map_extra	Burned Ground	화재 흔적
+map_extra	Casings	사격전 흔적
+map_extra	Clay Deposit	점토 퇴적지
+map_extra	Clearcut	개벌지
+map_extra	Corpses	시체
+map_extra	Crater	크레이터
+map_extra	Dead Survivors	죽은 생존자
+map_extra	Dead Vegetation	죽은 초목
+map_extra	Derelict shed	버려진 헛간
+map_extra	Dermatik Nest	더마틱 둥지
+map_extra	Drug Deal	마약 거래
+map_extra	Eater of The Dead	죽음을 먹는 자
+map_extra	Grave	묘지
+map_extra	Grove	단일수림
+map_extra	Helicopter Crash	헬리콥터 추락사고
+map_extra	Looters	수집가
+map_extra	Lost Campers	길 잃은 캠핑객
+map_extra	Marloss Pilgrimage	말로스 순례지
+map_extra	Mass Grave	공동묘지
+map_extra	Military	군대
+map_extra	Minefield	지뢰밭
+map_extra	Mines are scattered here.	이곳에 지뢰가 흩어져있습니다.
+map_extra	Most trees in this area were uniformly cut down.	이곳의 나무들이 대부분 반듯하게 잘려나갔습니다.
+map_extra	Nothing	없음
+map_extra	Nothing of interest is here.	딱히 흥미로운건 없습니다.
+map_extra	Pond	연못
+map_extra	Portal	포탈
+map_extra	Prison Bus	죄수 호송 버스
+map_extra	Road Mayhem	길가의 아수라장
+map_extra	Roadblock (Bandits)	바리케이드 (약탈자)
+map_extra	Roadblock (Military)	바리케이드 (군사)
+map_extra	Roadworks	도로 공사
+map_extra	SWAT Truck	SWAT 수송 트럭
+map_extra	Scientists	과학자 시체
+map_extra	Several corpses are here, along with whatever killed them…	이곳에 시체 여럿이 널려있고, 그 시체를 만든 원인도 같이 있습니다...
+map_extra	Several corpses of drug dealers are here.	마약상들의 시체가 널려있습니다.
+map_extra	Several corpses of scientists are here.	과학자들의 시체가 널려있습니다.
+map_extra	Several corpses of soldiers are here.	군인들의 시체가 널려있습니다.
+map_extra	Several corpses of survivors are here, along with whatever killed them.	이곳에 생존자들의 시체 여럿이 널려있고, 그 시체를 만든 원인도 같이 있습니다...
+map_extra	Several corpses of teenagers out camping are here.	이곳에 한창 캠핑 중이던 청소년들의 시체가 널려있습니다.
+map_extra	Several supply crates were dropped here.	보급상자 몇 개가 이곳에 떨어졌습니다.
+map_extra	Sewer Grate	하수도 배수시설
+map_extra	Sewer Grid	하수도 기준선
+map_extra	Sewer Maintenance	하수도 관리실
+map_extra	Sewer Pipes	하수도관
+map_extra	Sewer Roundabout	하수도 로터리
+map_extra	Sewer grate.	하수도 배수시설입니다.
+map_extra	Sewer grid.	하수도 기준선입니다.
+map_extra	Sewer maintenance.	하수도 관리실입니다.
+map_extra	Sewer pipes and pumps.	하수도관과 펌프입니다.
+map_extra	Sewer roundabout.	하수도 로터리입니다.
+map_extra	Shia LaBeouf	샤이아 라보프
+map_extra	Shrubbery	관목숲
+map_extra	Some looters are gathering everything not nailed down.	수집가들이 못박혀 고정되지 않은 것들을 죄다 긁어모으고 있습니다.
+map_extra	Some road work was being done here.	도로공사 현장입니다.
+map_extra	Some unfortunates from the billions lost in the Cataclysm.	대재앙으로 사라진 수억 명 중 불운한 일부입니다.
+map_extra	Something big and nasty is nearby.	뭔가 크고 역겨운 것이 근처에 있습니다.
+map_extra	Spider Nest	거미 둥지
+map_extra	Spiders	거미
+map_extra	Stand of trees	수목장
+map_extra	Strange Figure	기이한 형상
+map_extra	Supply Drop	보급품 낙하지점
+map_extra	Surrounded Vehicle	포위된 차량
+map_extra	Tall grass	긴 풀
+map_extra	The Marloss Pilgrimage is here.	말로스 신도들의 순례지입니다.
+map_extra	The cannibal is nearby.	식인종이 근처에 있습니다.
+map_extra	The vegetation here seems mostly dead.	이곳의 초목은 대부분 죽은 것 같습니다.
+map_extra	There is a crater here.	이곳에 크레이터가 파여있습니다.
+map_extra	These woods seem to contain a strange figure.	이 숲에 기이한 형상이 나타나는 것 같습니다.
+map_extra	This area has been burned down.	이곳은 죄다 불타버렸습니다.
+map_extra	This area is covered with a single type of shrubs.	이곳에 한 종류의 덤불이 집중적으로 자라고 있습니다.
+map_extra	This area is covered with a single type of trees.	이곳에 한 종류의 나무가 집중적으로 자라고 있습니다.
+map_extra	This area is covered with webs.  Probably spiders are nearby.	이곳은 거미줄로 덮여있습니다. 아마 거미들이 근처에 있을 것입니다.
+map_extra	This road is blocked by bandits.	이 도로는 약탈자들에 의해 차단되었습니다.
+map_extra	This road is blocked by military.	이 도로는 군인들에 의해 차단되었습니다.
+map_extra	Wasp Nest	말벌 집
 material	Alcohol	알코올
 material	Aluminum	알루미늄
 material	Bean	콩
@@ -13085,6 +13181,35 @@ sound	whump!	쿵!
 sound	whump.	쿵.
 sound	whunk!	터엉!
 sound	womp!	왕!
+species	a flying insect	날아다니는 곤충
+species	abberation	변이체
+species	amphibian	양서류
+species	an angry wasp	성난 말벌 떼
+species	bird	조류
+species	blob	블럽
+species	centipede	지네
+species	debug monster	디버그 괴물
+species	everything (debug)	만물들 (디버그)
+species	fish	어류
+species	flying robot	날아다니는 로봇들
+species	fungus	진균
+species	hallucination	환각
+species	horror	공포
+species	human	인간
+species	insect	곤충
+species	leech plant	거머리 식물
+species	mammal	포유류
+species	mollusk	연체동물
+species	mutant	돌연변이
+species	nether creature	지옥 생물
+species	plant	식물
+species	reptile	파충류
+species	robot	로봇
+species	skeleton	스켈레톤
+species	spider	거미
+species	unknown species	정체불명
+species	worm	벌레
+species	zombie	좀비
 spell	A burst of flame and heat set off by a tripwire trap.	인계철선 함정으로 발동한 불꽃 및 열기 폭발입니다.
 spell	A jolt of electricity set off by a tripwire trap.	인계철선 함정으로 발동한 전기 공격입니다.
 spell	A spray of corrosive acid set off by a tripwire trap.	인계철선 함정으로 발동한 부식성 강산 분출입니다.

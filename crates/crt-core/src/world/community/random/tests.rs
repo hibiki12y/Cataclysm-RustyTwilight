@@ -1,6 +1,6 @@
 use super::super::*;
 use super::{chance, HOUR};
-use crate::{Calendar, Catalog, MapSpec, Wave};
+use crate::{gates, Calendar, Catalog, MapSpec, Wave};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -230,6 +230,71 @@ fn people_arrive_out_of_sight_with_a_mission() {
     }
     let names: BTreeSet<_> = people.iter().map(|n| &n.name).collect();
     assert_eq!(names.len(), people.len());
+}
+
+/// The same start and days under two waves. A Korean player has a name from
+/// BN's Korean list for each arrival in a new world only. A world that began
+/// before the rule shows the names its player knows. The rule must not change
+/// anything else, so the two saves differ in the number of the wave alone, and
+/// a restored game gives the same names again.
+#[test]
+fn arrivals_of_new_worlds_have_a_korean_name_to_show() {
+    let play = |wave: u16| {
+        let mut w = fresh(2.0, false);
+        w.enable_wave(Wave::try_from(wave).unwrap()).unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_standing(7).unwrap();
+        w.start_random_npcs(true, 7).unwrap();
+        let start = w.clone();
+        hours(&mut w, 120);
+        (start, w)
+    };
+    let (mut loaded, new) = play(gates::NPC_KOREAN_NAMES);
+    let (_, old) = play(gates::NPC_KOREAN_NAMES - 1);
+    let state = |w: &World<'_>| {
+        let mut save: Value = serde_json::from_str(&bytes(w)).unwrap();
+        save.as_object_mut().unwrap().remove("wave").expect("wave");
+        save
+    };
+    assert_eq!(state(&new), state(&old));
+    loaded
+        .restore_snapshot(&new.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let list = super::Names::korean();
+    let mut shown = BTreeSet::new();
+    for npc in new.npcs() {
+        assert_eq!(old.korean_resident_name(&npc.name), npc.name);
+        let name = new.korean_resident_name(&npc.name);
+        let (given, family) = name.split_once(' ').unwrap();
+        let male = new.resident_is_man(npc);
+        assert!(
+            list.given[usize::from(male)].iter().any(|n| n == given),
+            "{name}"
+        );
+        assert!(list.family.iter().any(|n| n == family), "{name}");
+        assert_eq!(loaded.korean_resident_name(&npc.name), name);
+        assert!(shown.insert(name), "two people are {name}");
+    }
+    assert!(shown.len() >= 3);
+    assert_eq!(new.korean_resident_name("Somebody Else"), "Somebody Else");
+}
+
+/// Teammates of a profession and the resident of the first shelter roll their
+/// names in other places than later arrivals. They need a Korean name too,
+/// each a different one.
+#[test]
+fn people_of_the_start_have_a_korean_name_too() -> Result<()> {
+    let mut world = opener_room()?;
+    world.start_profession_followers(&["NC_DOCTOR"; 3].map(String::from), 42, None, false)?;
+    world.start_scenario_resident(42, None)?;
+    let names: BTreeSet<_> = world
+        .npcs()
+        .map(|n| world.korean_resident_name(&n.name))
+        .collect();
+    assert_eq!(names.len(), 4);
+    assert!(names.iter().all(|name| !name.is_ascii()), "{names:?}");
+    Ok(())
 }
 
 /// Put somebody next to the survivor, as if they had walked up.

@@ -1295,7 +1295,7 @@ impl View {
                 if unit == 1000 && !w.has_bionic("bio_batteries") {
                     let bat_sys = self.language.bionic_name(data, "bio_batteries");
                     details.push(if self.language.korean() {
-                        format!("{bat_sys}이 필요합니다.")
+                        format!("{bat_sys}이(가) 필요합니다.")
                     } else {
                         format!("Install {bat_sys} first.")
                     });
@@ -1498,7 +1498,7 @@ impl View {
                     } else if !w.can_see(p) {
                         tr("미확인", "Unseen")
                     } else if let Some(n) = w.npc_at(p).filter(|_| w.arcana_enabled()) {
-                        n.name.as_str()
+                        self.language.resident_name(w, &n.name)
                     } else {
                         w.monsters()
                             .iter()

@@ -269,9 +269,9 @@ mod tests {
         assert_eq!(original.monster_name(turkey), "turkey");
         assert_eq!(web.monster_name(turkey), "칠면조");
         assert_eq!(Language::En.monster_name(turkey), "turkey");
-        assert_eq!(original.resident_name("scavenger"), "scavenger");
-        assert_eq!(web.resident_name("scavenger"), "수색꾼");
-        assert_eq!(web.resident_name("Sam"), "Sam");
+        assert_eq!(original.occupation("scavenger"), "scavenger");
+        assert_eq!(web.occupation("scavenger"), "수색꾼");
+        assert_eq!(web.occupation("Sam"), "Sam");
         assert_eq!(original.dialogue_text("Hello there."), "Hello there.");
         assert_eq!(web.dialogue_text("Hello there."), "안녕.");
         assert_eq!(original.buff_name(data, "buff_judo_static"), "Judo Stance");

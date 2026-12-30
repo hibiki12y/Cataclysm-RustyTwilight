@@ -135,8 +135,8 @@ pub(super) fn blocked_refusal() -> Words {
 
 fn weak_tool(quality: i16) -> Words {
     Words::new(
-        format!("이 도구로는 힘이 모자랍니다. PRY {quality}이 필요합니다."),
-        format!("Not enough leverage: PRY {quality} is needed."),
+        format!("이 도구로는 힘이 모자랍니다. 지레 {quality}이(가) 필요합니다."),
+        format!("Not enough leverage: prying {quality} is needed."),
     )
 }
 

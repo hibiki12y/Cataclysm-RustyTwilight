@@ -1167,6 +1167,14 @@ body {
   font-size: var(--t, 11px);
   opacity: 0.88;
 }
+/* A narrow list keeps the whole name. What stands beside it goes below. */
+@media (max-width: 680px) {
+  .viewport-modal:not([data-nearby="true"], [data-panel="diary"]) > .list-split-body .list-row { flex-wrap: wrap; justify-content: flex-end; row-gap: 0; }
+  .viewport-modal:not([data-nearby="true"], [data-panel="diary"], [data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) > .list-split-body {
+    .list-cell-first { flex: 1 0 auto; max-width: calc(100% - 1.2ch - 6px); white-space: normal; overflow-wrap: anywhere; }
+    .list-cell-rest { flex-shrink: 1; max-width: calc(100% - 1.2ch - 6px); white-space: normal; overflow-wrap: anywhere; text-align: right; }
+  }
+}
 
 .list-detail-pane {
   overflow-y: auto;
@@ -4257,13 +4265,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     white-space: pre-wrap;
   }
   .char-sheet.is-scenario .modal-footer { width: max-content; max-width: 100%; margin: 0; padding: 0 1ch; border: 0; background: var(--bn-black); }
-  .char-sheet-grid > [data-box="stats"] { grid-area: stats; }
-  .char-sheet-grid > [data-box="encumbrance"] { grid-area: encumbrance; }
-  .char-sheet-grid > [data-box="speed"] { grid-area: speed; }
-  .char-sheet-grid > [data-box="skills"] { grid-area: skills; }
-  .char-sheet-grid > [data-box="traits"] { grid-area: traits; }
-  .char-sheet-grid > [data-box="bionics"] { grid-area: bionics; }
-  .char-sheet-grid > [data-box="effects"] { grid-area: effects; }
+  .is-scenario > .char-sheet-grid > [data-box="stats"] { grid-area: stats; }
+  .is-scenario > .char-sheet-grid > [data-box="encumbrance"] { grid-area: encumbrance; }
+  .is-scenario > .char-sheet-grid > [data-box="speed"] { grid-area: speed; }
+  .is-scenario > .char-sheet-grid > [data-box="skills"] { grid-area: skills; }
+  .is-scenario > .char-sheet-grid > [data-box="traits"] { grid-area: traits; }
+  .is-scenario > .char-sheet-grid > [data-box="bionics"] { grid-area: bionics; }
+  .is-scenario > .char-sheet-grid > [data-box="effects"] { grid-area: effects; }
   .cs-burden { display: inline-flex; gap: 2ch; white-space: pre; }
   .inventory-sheet .inventory-row { min-height: 20px; padding: 2px 9px; line-height: 16px; }
   .inventory-section { padding: 8px 9px 2px; }
@@ -4563,7 +4571,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet:not(.is-details) :is(.inventory-labels, .inventory-section) { display: none; }
   .inventory-sheet:not(.is-details) .inventory-source-column {
     display: grid;
-    grid-template-columns: repeat(12, auto);
+    flex-shrink: 0;
+    grid-template-columns: auto repeat(11, max-content);
     align-content: start;
     justify-content: start;
   }
@@ -4580,6 +4589,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet .inventory-row.selected { background: transparent; }
   .inventory-sheet .inventory-row.selected > .inventory-bn { color: var(--bn-white); background: var(--bn-select); }
   .inventory-bn-letter { display: inline-block; width: 2ch; }
+  /* BN `inventory_column::set_width`: the name gives way, never a number. */
+  .inventory-sheet:not(.is-details) .inventory-list.is-tight > .inventory-source-column { flex-shrink: 1; }
+  .is-tight .inventory-bn > .inventory-bn-name { min-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
   .inventory-bn-letter:has(+ .pickup-tie) { width: 1ch; }
   .inventory-figure { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; text-align: right; }
   .inventory-row .inventory-denial { grid-column: 2 / -1; text-align: right; }

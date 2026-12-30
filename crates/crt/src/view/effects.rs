@@ -306,7 +306,7 @@ pub(super) fn context(raw: &str) -> Option<&'static str> {
 }
 
 /// BN's English name of an effect in the words of the player.
-pub(super) fn data_name(language: Language, raw: &str) -> String {
+pub(crate) fn data_name(language: Language, raw: &str) -> String {
     match context(raw).and_then(|context| language.lookup_inline(raw, Some(context), None)) {
         Some(found) => found.to_owned(),
         None => language.data_text("effect", raw),

@@ -154,7 +154,7 @@ impl View {
             at: npc.position,
             tint: DANGER,
             glyph: 'X',
-            name: npc.name.clone(),
+            name: self.language.resident_name(world, &npc.name).to_owned(),
             state: format!("{state}   HP {}", npc.hp),
         }
     }

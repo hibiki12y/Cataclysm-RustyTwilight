@@ -113,7 +113,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let teaches = |npc: &Npc| CommunityMenu::default().can_browse_skills(world, npc);
     let nothing = train && !world.npc(id).is_some_and(teaches);
     let message = topics::result(
-        game.mission.world.map().catalog(),
+        &game.mission.world,
         &Outcome {
             name: &name,
             trial,

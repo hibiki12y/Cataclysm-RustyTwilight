@@ -145,6 +145,24 @@ impl World<'_> {
     /// point of intelligence is added after the mutation multiplier, unless a
     /// perk such as `PROF_DICEMASTER` waives the complexity penalty.
     pub fn reading_minute(&self, required: u8) -> u32 {
+        self.minute_of_reading(required, 1.)
+    }
+
+    /// [`Self::reading_minute`] in the light that the survivor has here.
+    /// `avatar::time_to_read` slows the pace in dim light, but not the time
+    /// that a hard book adds.
+    pub fn lit_reading_minute(&self, required: u8) -> u32 {
+        let lit = !self.in_wave(gates::SM_READING_LIGHT);
+        self.minute_of_reading(required, if lit { 1. } else { self.fine_vision() })
+    }
+
+    /// Whether it is too dark here to open a book, `avatar::get_book_reader`.
+    /// A chapter that is open goes on when the light fails.
+    pub fn too_dark_to_read(&self) -> bool {
+        self.in_wave(gates::SM_READING_LIGHT) && !self.can_see_fine_details()
+    }
+
+    fn minute_of_reading(&self, required: u8, vision: f32) -> u32 {
         let base = self.training().map_or(8, |t| t.stats.intelligence);
         let no_penalty = self.no_reading_complexity_penalty();
         if self.reads_at_own_pace() {
@@ -165,7 +183,7 @@ impl World<'_> {
             } else {
                 u32::from(required.saturating_sub(int)) * 100
             };
-            return pace.max(least).saturating_add(extra);
+            return ((pace.max(least) as f32 * vision) as u32).saturating_add(extra);
         }
         let extra = if no_penalty {
             0
