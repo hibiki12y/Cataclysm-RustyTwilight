@@ -143,6 +143,7 @@ pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
 pub const ITEMS_IMPORT_STATE: u16 = 3; // I20
+pub const ITEMS_LAYERED_GLOVES: u16 = OPEN; // Character::can_wear layers gloves in new games
 pub const ITEMS_LAYER_PENALTY: u16 = 3; // The + of the encumbrance rows
 pub const ITEMS_METAL_CUTTING: u16 = 3; // I15
 pub const ITEMS_NESTED_STORAGE_CORE: u16 = 3; // I09

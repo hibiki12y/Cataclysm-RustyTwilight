@@ -3178,6 +3178,74 @@ mod tests {
         Ok(())
     }
 
+    /// What: a new scenario-world Soldier starts wearing both `gloves_liner`
+    /// and `gloves_tactical`, keeps `gloves_liner` worn when toggling
+    /// `gloves_tactical`, and round-trips through checkpoint encode/decode.
+    /// Why: web/scenario games use `scenario_world: true` and packed outfits,
+    /// which previously left `gloves_tactical` unworn. How: build an `evacuee`
+    /// `soldier` scenario start at seed 42, toggle `gloves_tactical` off and
+    /// on, and compare encoded bytes across reloads.
+    #[test]
+    fn a_new_scenario_soldier_layers_gloves_across_save_and_load() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "evacuee".into(),
+            profession: "soldier".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps))?);
+        let find = |s: &Session<'_>, id: &str| {
+            s.mission
+                .world
+                .instances()
+                .find(|it| s.mission.world.item_id(it.kind) == id)
+                .expect("glove")
+        };
+        let liner = find(&session, "gloves_liner");
+        let outer = find(&session, "gloves_tactical");
+        assert!(liner.equipped);
+        assert!(outer.equipped);
+        assert_eq!(session.mission.world.gloves_instance(), Some(outer.id));
+
+        let bytes = encode(data, &session)?;
+        let mut loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(find(&loaded, "gloves_tactical").equipped);
+
+        loaded.replay(&format!(";{}e", outer.id))?;
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(!find(&loaded, "gloves_tactical").equipped);
+        assert_eq!(loaded.mission.world.gloves_instance(), Some(liner.id));
+
+        loaded.replay(&format!(";{}e", outer.id))?;
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(find(&loaded, "gloves_tactical").equipped);
+        assert_eq!(loaded.mission.world.gloves_instance(), Some(outer.id));
+
+        let after = encode(data, &loaded)?;
+        let reloaded = decode_with_maps(&after, data, maps)?;
+        assert!(after == encode(data, &reloaded)?);
+        session.key('.')?;
+        let next = encode(data, &session)?;
+        assert!(next == encode(data, &decode_with_maps(&next, data, maps)?)?);
+        Ok(())
+    }
+
     /// A new game butchers a person as a job, which tells its result itself.
     /// Butcher one, save the state of the mission, load it and compare. A
     /// saved state that claims a report of a one-command cut is refused.

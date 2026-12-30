@@ -1512,8 +1512,13 @@ fn imported_gloves_before_boots_preserve_and_validate_worn_ids() {
     }
 }
 
-/// Only current imports layer the two gloves. The inner fencing glove
-/// makes the left hand busier, so the shield must go on the right.
+/// What: wave 4 layers gloves in both imports and new games, wave 3 layers
+/// gloves only in imports, and wave 1 keeps the single glove slot everywhere.
+/// Why: issue #150 enabled layered gloves for new games at `ITEMS_LAYERED_GLOVES`
+/// without altering wave-3 non-imports or older saves. How: dress a fencing
+/// gauntlet, leather gloves and wooden shield across imported and local worlds
+/// at current, `0.210.0`, and `0.208.0` waves, and check worn counts and
+/// preferred shield side.
 #[test]
 fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
     use crt_core::{Side, Wave};
@@ -1525,13 +1530,26 @@ fn imported_gloves_keep_the_legacy_slot_outside_current_imports() {
     ]);
     let old = before_last_turns(raw.clone());
     let current = BnSave::parse(&encoded(raw), data()).unwrap();
-    let w = resume_gloves(&current, &with_gloves(&current));
-    assert_eq!(w.worn_armor_ids().count(), 4);
-    assert_eq!(w.shield_side(), Some(Side::Right));
-    let mut local = fresh();
-    local.enable_wave(Wave::CURRENT).unwrap();
-    local.equip_profile(current.profile()).unwrap();
-    for w in [local, resume_gloves(&old, &with_gloves(&old))] {
+    let mut wave3_raw = serde_json::to_value(&current).unwrap();
+    older::rewind(&mut wave3_raw, "0.210.0");
+    let wave3_import: BnSave = serde_json::from_value(wave3_raw).unwrap();
+    let mut local_current = fresh();
+    local_current.enable_wave(Wave::CURRENT).unwrap();
+    local_current.equip_profile(current.profile()).unwrap();
+    for w in [
+        resume_gloves(&current, &with_gloves(&current)),
+        resume_gloves(&wave3_import, &with_gloves(&wave3_import)),
+        local_current,
+    ] {
+        assert_eq!(w.worn_armor_ids().count(), 4);
+        assert_eq!(w.shield_side(), Some(Side::Right));
+    }
+    let mut local_wave3 = fresh();
+    local_wave3
+        .enable_wave(Wave::of_release("0.210.0").unwrap())
+        .unwrap();
+    local_wave3.equip_profile(current.profile()).unwrap();
+    for w in [local_wave3, resume_gloves(&old, &with_gloves(&old))] {
         let glove = w.gloves_instance().unwrap();
         assert_eq!(
             w.item_id(w.instance(glove).unwrap().kind),
