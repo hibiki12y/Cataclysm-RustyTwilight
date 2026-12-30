@@ -547,6 +547,12 @@ impl World<'_> {
         }
     }
 
+    /// How long the dead stay down, after REVIVIFICATION_FREQUENCY in hours.
+    pub(in crate::world) fn revival_wait(&self) -> u64 {
+        self.asked_int("REVIVIFICATION_FREQUENCY")
+            .map_or(REVIVAL, |hours| hours as u64 * HOUR)
+    }
+
     /// How fast monsters change their form in this world.
     pub(in crate::world) fn growth_pace(&self) -> crate::setup::Pace {
         let options = self.map.catalog().options();
@@ -813,6 +819,7 @@ impl World<'_> {
         consumed: bool,
         excess: u32,
     ) {
+        let revival = self.revival_wait();
         let Some(s) = &mut self.lifecycle else {
             return;
         };
@@ -841,7 +848,7 @@ impl World<'_> {
         let pulped = damage == 4000;
         let revive_at = def
             .filter(|d| !pulped && d.flags.contains("REVIVES"))
-            .and_then(|_| now.checked_add(REVIVAL));
+            .and_then(|_| now.checked_add(revival));
         life.remains = Some(Corpse {
             slot,
             monster: name.into(),

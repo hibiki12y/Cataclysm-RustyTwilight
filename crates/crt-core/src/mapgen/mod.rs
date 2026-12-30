@@ -46,7 +46,7 @@ use serde::Deserialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{random::Random, Catalog, Map, Point};
-pub(crate) use groups::MonsterGroups;
+pub(crate) use groups::{FirstDay, MonsterGroups};
 pub(crate) use item_groups::ItemGroups;
 pub use item_groups::ItemSource;
 pub(crate) use item_groups::Outputs;

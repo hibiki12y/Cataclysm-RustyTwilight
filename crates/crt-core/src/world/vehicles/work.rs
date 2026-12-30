@@ -124,6 +124,12 @@ impl World<'_> {
                 .checked_mul(MOVES_PER_TURN)
                 .context("work time overflow")?,
         };
+        let moves = match self.asked_int("VEHICLE_WORK_SCALING") {
+            Some(percent) => (u64::from(moves) * percent as u64 / 100)
+                .try_into()
+                .context("work time overflow")?,
+            None => moves,
+        };
         if !matches!(work, Repair(_)) {
             self.ensure_jacked(&v, name)?;
         }

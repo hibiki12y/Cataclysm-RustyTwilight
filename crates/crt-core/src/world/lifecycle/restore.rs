@@ -3,7 +3,7 @@
 
 use super::{
     births::{BodyReplay, SlotRange},
-    ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL,
+    ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES,
 };
 use crate::world::{bionics::whole_water, gates};
 use std::collections::BTreeSet;
@@ -330,7 +330,7 @@ impl World<'_> {
             if f.revivals > 0 && f.body.is_empty() {
                 ensure!(
                     (revives || f.evolved || could_revive)
-                        && u64::from(f.revivals) <= (now - born) / REVIVAL,
+                        && u64::from(f.revivals) <= (now - born) / self.revival_wait(),
                     "invalid revival history"
                 );
                 let def = def.context("unknown revived monster")?;
@@ -403,7 +403,7 @@ impl World<'_> {
                     "invalid cuts of a corpse"
                 );
                 let deadline = if revives && c.can_rise() {
-                    f.waits_from(c.died_at).checked_add(REVIVAL)
+                    f.waits_from(c.died_at).checked_add(self.revival_wait())
                 } else {
                     None
                 };

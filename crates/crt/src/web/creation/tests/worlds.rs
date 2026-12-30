@@ -12,13 +12,16 @@ use crt_core::{
 
 use super::*;
 
-fn draft() -> CharacterOptions {
+/// A survivor for this world. Some options forbid the usual one.
+fn draft(data: &Catalog) -> CharacterOptions {
+    let cities = data.options().int("CITY_SIZE") != Some(0);
+    let pools = data.options().text("CHARACTER_POINT_POOLS");
     CharacterOptions {
         name: Some("이현".into()),
-        scenario: "evacuee".into(),
+        scenario: if cities { "evacuee" } else { "wilderness" }.into(),
         profession: "unemployed".into(),
         map_start: true,
-        freeform: true,
+        freeform: !matches!(pools, Some("multi_pool" | "no_freeform")),
         ..Default::default()
     }
 }
@@ -26,7 +29,7 @@ fn draft() -> CharacterOptions {
 /// Start, play some minutes, save, open and save again.
 fn plays(data: &Catalog, turns: usize) -> Vec<u8> {
     let (_, maps) = checkout();
-    let options = draft();
+    let options = draft(data);
     let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
     for _ in 0..turns {
         game.key('.').unwrap();

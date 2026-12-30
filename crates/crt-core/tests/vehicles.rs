@@ -396,6 +396,31 @@ fn battery_lighting_solar_and_parked_zones() {
     resume(game(), &w);
 }
 
+/// VEHICLE_WORK_SCALING is a percentage of the work time. Take the horn off a
+/// bicycle in worlds with twice the time, with half of it and with none,
+/// where the work still costs one move.
+#[test]
+fn the_world_scales_the_time_of_vehicle_work() {
+    let (data, vehicles, recipes, _) = checkout();
+    for (percent, moves) in [("200", 30000), ("50", 7500), ("0", 1)] {
+        let mut setup = crt_core::setup::WorldSetup::default();
+        setup.set_option("VEHICLE_WORK_SCALING", percent).unwrap();
+        let data = data.for_world(&setup).unwrap();
+        let rows = vec![".".repeat(24); 24];
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":rows,"fill_ter":"t_pavement"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), p(9, 9)).unwrap();
+        w.set_manual_pickup(true);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_vehicles(vehicles, Calendar::default()).unwrap();
+        let id = spawn(&mut w, "bicycle", 0);
+        w.place_single_by_id(w.player().neighbor(East).unwrap(), "screwdriver")
+            .unwrap();
+        let done = w.vehicle_work(id, Remove(2), recipes, &BTreeMap::new());
+        assert_eq!(done.unwrap().elapsed, moves, "{percent}");
+    }
+}
+
 /// Removal checks the actual screwdriver quality and drops one horn.
 /// Installation then consumes that part, leaving the same tool in place.
 #[test]

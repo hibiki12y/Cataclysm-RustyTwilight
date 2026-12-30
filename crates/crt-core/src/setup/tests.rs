@@ -391,3 +391,36 @@ fn monsters_change_at_the_chosen_pace() {
     let half = [("ANIMAL_LIFE_CYCLE_SCALING", "50")];
     assert_eq!(days(&half, false, true)[0], Some(5));
 }
+
+/// What: MONSTER_RESILIENCE gives every monster its share of health. Why: BN
+/// scales the types themselves, but here worlds share the definitions. How:
+/// worlds with more, with almost none and with the default over the bundled
+/// data, and a mech, which BN leaves alone.
+#[test]
+fn monsters_get_the_health_of_their_world() {
+    let index = index();
+    let data = Catalog::load(index.entries()["bn"].root_dir()).unwrap();
+    let hp = |data: &Catalog, id: &str| data.monster_definition(id).unwrap().hp;
+    let world = |from: &Catalog, percent: &str| {
+        let mut setup = WorldSetup::default();
+        setup.set_option("MONSTER_RESILIENCE", percent).unwrap();
+        from.for_world(&setup).unwrap()
+    };
+    let usual = hp(&data, "mon_zombie");
+    let tough = world(&data, "250");
+    assert_eq!(
+        u32::from(hp(&tough, "mon_zombie")),
+        u32::from(usual) * 5 / 2
+    );
+    let mech = data
+        .monster_definitions()
+        .find(|d| d.has_flag("RIDEABLE_MECH") && d.hp > 0)
+        .unwrap();
+    assert_eq!(hp(&tough, &mech.id), mech.hp);
+    // The second world scales the data and not the first world.
+    let frail = world(&tough, "1");
+    assert_eq!(hp(&frail, "mon_zombie"), (usual / 100).max(1));
+    let alive = |data: &Catalog| data.monster_definitions().filter(|d| d.hp > 0).count();
+    assert_eq!(alive(&frail), alive(&data));
+    assert_eq!(hp(&data, "mon_zombie"), usual);
+}
