@@ -576,6 +576,7 @@ function renderRooms() {
     row.appendChild(tdPlace);
 
     const tdWatch = document.createElement('td');
+    tdWatch.dataset.label = tr('관전', 'Watch');
     tdWatch.className = 'mono';
     tdWatch.textContent = String(Number(room.spectators) || 0);
     row.appendChild(tdWatch);

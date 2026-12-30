@@ -180,7 +180,45 @@ async function lobbyRefusal(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyRefusal];
+/// What: a watcher on a phone sees every live game with its button. Why: the
+/// table was 850 px wide and the button stood at its end. How: register,
+/// start a game, and read the list in a second, small page in both languages.
+async function liveGamesOnPhone(browser, dir) {
+  const args = ['--lobby', '127.0.0.1:0', '--lobby-dir', dir, '--lang', 'ko'];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const player = await context.newPage();
+    await player.goto(origin);
+    await player.locator('[data-menu=account]').click();
+    await player.locator('#input-username').fill('walker');
+    await player.locator('#tab-register').click();
+    await player.locator('#input-password').fill('correct horse');
+    await player.locator('#btn-auth-submit').click();
+    await player.locator('#btn-logout').waitFor();
+    await player.locator('[data-creation=default]').click();
+    await player.waitForURL(/room=walker/);
+
+    const watcher = await context.newPage();
+    await watcher.goto(origin);
+    await watcher.locator('[data-menu=watch]').click();
+    for (const view of [phone, { width: 390, height: 844 }]) {
+      await watcher.setViewportSize(view);
+      for (const lang of ['ko', 'en']) {
+        if (await watcher.locator('html').getAttribute('lang') !== lang) await watcher.locator('#lang-toggle').click();
+        const button = watcher.locator('#games-tbody button').last();
+        await button.filter({ hasText: lang === 'ko' ? '관전' : 'Watch' }).waitFor();
+        const place = await button.evaluate(node => {
+          const { left, right, top, bottom } = node.getBoundingClientRect();
+          const table = node.closest('.table-wrap');
+          return { left, right, top, bottom, room: table.clientWidth, used: table.scrollWidth,
+            seen: node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) };
+        });
+        assert(place.seen && place.used <= place.room, `${view.width} ${lang} ${JSON.stringify(place)}`);
+      }
+    }
+  });
+}
+
+const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyRefusal, liveGamesOnPhone];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
