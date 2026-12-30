@@ -115,6 +115,9 @@ struct Chunk {
     at: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sky: Option<[u16; SUB as usize]>,
+    /// The squares with nothing above them, if `sky` differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bare: Option<[u16; SUB as usize]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     consoles: Vec<consoles::Console>,
     #[serde(default, skip_serializing_if = "zero")]
@@ -242,6 +245,12 @@ impl Nearby {
                 c.sky.map_or(true, |rows| (0..10).contains(&self.origin[2])
                     && rows.into_iter().all(|r| r < 1 << SUB)),
                 "invalid BN daylight mask"
+            );
+            ensure!(
+                c.bare.map_or(true, |rows| c
+                    .sky
+                    .is_some_and(|sky| (rows.iter()).zip(sky).all(|(r, s)| r & !s == 0))),
+                "invalid BN roof mask"
             );
             ensure!(
                 c.at.x < SIDE
@@ -485,6 +494,7 @@ impl Nearby {
                 let consoles = consoles::read(&sm.computers, terminals_enabled)?;
                 area.chunks.push(Chunk {
                     sky: None,
+                    bare: None,
                     consoles,
                     at,
                     terrain,
@@ -654,6 +664,11 @@ impl Nearby {
                     .chunks
                     .iter()
                     .filter_map(|c| c.sky.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
+                    .collect(),
+                bare: self
+                    .chunks
+                    .iter()
+                    .filter_map(|c| c.bare.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
                     .collect(),
                 offsets: self
                     .chunks

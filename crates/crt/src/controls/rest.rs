@@ -1025,6 +1025,10 @@ mod tests {
     fn an_enemy_ends_both_waits_before_it_strikes() {
         for key in [BREATH, WEATHER] {
             let mut game = open(start(0));
+            // One zombie outside would walk into the view through a window.
+            let world = &mut game.mission.world;
+            let strays: Vec<_> = world.monsters().iter().map(|m| m.position).collect();
+            assert!(strays.into_iter().all(|at| world.kill_test_monster(at)));
             // Walk next to the closed west curtain (97,77) and open it so the west lawn is in sight.
             game.key('a').unwrap();
             game.key('a').unwrap();

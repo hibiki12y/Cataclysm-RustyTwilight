@@ -330,6 +330,7 @@ mod tests {
         let mut sky = [0xfff; 12];
         sky[3..=8].fill(0xfff & !(0b11_1111 << 3));
         map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+            bare: Default::default(),
             origin: [0; 3],
             saved: 1,
             connections: [0; 6],

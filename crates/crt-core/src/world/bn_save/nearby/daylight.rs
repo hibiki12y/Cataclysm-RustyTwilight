@@ -155,13 +155,19 @@ pub(super) fn read(
     // A completely absent roof record retains the pre-existing terrain rule.
     let mut keys = light.keys().copied().collect::<Vec<_>>();
     keys.sort_unstable_by_key(|k| std::cmp::Reverse(k[2]));
+    // `outside` passes a roof of two squares. Sunlight needs the bare column.
+    let mut bare = BTreeMap::new();
     for key @ [x, y, z] in keys {
         let sky = outside(key, &light).unwrap_or(OPEN);
+        let above = bare.get(&[x, y, z + 1]).copied().unwrap_or(OPEN);
         let blocked = canopies.get(&[x, y, z - 1]).copied().unwrap_or_default();
         let through = light.get_mut(&key).expect("saved ceiling");
+        let mut column = above;
         for i in 0..through.len() {
+            column[i] &= through[i] & !blocked[i];
             through[i] &= sky[i] & !blocked[i];
         }
+        bare.insert(key, column);
     }
     for area in std::iter::once(start)
         .chain(floors)
@@ -169,7 +175,11 @@ pub(super) fn read(
     {
         for i in 0..area.chunks.len() {
             let key = submap(area, area.chunks[i].at);
-            area.chunks[i].sky = outside(key, &light);
+            let sky = outside(key, &light);
+            area.chunks[i].sky = sky;
+            let [x, y, z] = key;
+            let column = bare.get(&[x, y, z + 1]).copied();
+            area.chunks[i].bare = column.filter(|&c| sky.is_some_and(|sky| sky != c));
         }
     }
     Ok(())

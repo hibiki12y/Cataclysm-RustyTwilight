@@ -98,7 +98,7 @@ struct Site {
     overhead: BTreeMap<u32, overhead::Overhead>,
     /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
-    ceilings: BTreeMap<u32, bool>,
+    ceilings: BTreeMap<u32, overhead::Ceiling>,
     /// Squares whose crop came with the BN import.
     #[serde(skip)]
     imported: BTreeSet<u32>,

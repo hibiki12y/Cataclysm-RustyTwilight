@@ -25,6 +25,7 @@ fn connected() -> World<'static> {
     cells[2 * 24 + 2].furniture = data.furniture("f_cable_connector");
     let mut map = Map::from_cells(data, 24, 24, cells);
     map.native = Some(Arc::new(NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, 0],
         saved: u128::MAX,
         connections: [0; 6],
@@ -185,6 +186,7 @@ fn rich_grid(modern: bool) -> World<'static> {
     put(&mut cells, 8, 2, "f_charger");
     let mut map = Map::from_cells(data, 24, 24, cells);
     map.native = Some(Arc::new(NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, 0],
         saved: u128::MAX,
         connections: [0; 6],

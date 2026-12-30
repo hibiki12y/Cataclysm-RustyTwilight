@@ -461,6 +461,7 @@ mod tests {
         let parsed = read(&raw, true).unwrap();
         let make_chunk = |consoles: Vec<Console>| Chunk {
             sky: None,
+            bare: None,
             consoles,
             at: Point { x: 0, y: 0 },
             terrain: vec![("t_console".into(), SUB * SUB)],

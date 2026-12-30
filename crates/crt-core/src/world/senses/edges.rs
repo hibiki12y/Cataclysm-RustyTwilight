@@ -16,7 +16,12 @@ use std::{
 use crt_kernel::BitGrid256;
 
 use super::{
-    daylight::Optics, field, index, Light, SightPass, Trace, World, FIXED, LAMP, PORTABLE, VIEW,
+    cast::Grid,
+    daylight::Optics,
+    field, index,
+    lightmap::{LightMap, Plan},
+    radiance::whole,
+    Light, SightPass, Trace, World, FIXED, LAMP, PORTABLE, VIEW,
 };
 use crate::{
     world::items::has_flag, Catalog, Cell, Distance, FieldKind, Item, Map, MapLibrary, Point, Trap,
@@ -76,6 +81,7 @@ pub(in crate::world) struct EdgeArea {
     palette: Vec<(String, Option<String>)>,
     cells: Vec<u16>,
     lights: Vec<Light>,
+    plan: Arc<Plan>,
 }
 
 #[derive(Debug, Default)]
@@ -180,6 +186,7 @@ impl EdgeCache {
                 palette,
                 cells,
                 lights,
+                plan: Arc::new(Plan::of(&map)),
             })
         };
         entries.push_front(area.clone());
@@ -211,6 +218,14 @@ struct Window<'a> {
     objects: BTreeMap<usize, EdgeObjects<'a>>,
     sources: Vec<([u16; 2], lighting::Source)>,
     opaque: BitGrid256,
+    /// In games whose light follows BN: the light of all areas and how much of
+    /// it reaches the eyes.
+    cast: Option<Cast>,
+}
+
+struct Cast {
+    light: Arc<LightMap>,
+    seen: Arc<Grid>,
 }
 
 fn slot([x, y]: [u16; 2]) -> usize {
@@ -276,6 +291,7 @@ impl<'a> Window<'a> {
             objects: BTreeMap::new(),
             sources: Vec::new(),
             opaque: BitGrid256::new(WIDTH, WIDTH),
+            cast: None,
         }
     }
 
@@ -308,6 +324,9 @@ impl<'a> Window<'a> {
         lights: &[Light],
         zone: Option<&str>,
     ) {
+        if world.casts_light() {
+            return self.fill_ground(world, area, map, zone);
+        }
         let active = zone == Some(world.active_zone());
         let fields = zone
             .filter(|_| !active)
@@ -360,6 +379,56 @@ impl<'a> Window<'a> {
                 }
             }
         }
+    }
+
+    /// The squares without their light, which is cast over all areas at once.
+    fn fill_ground(&mut self, world: &World<'a>, area: &Patch, map: &Map<'a>, zone: Option<&str>) {
+        for (at @ [x, y], p) in area.positions() {
+            let cell = map.at(p);
+            self.squares[slot(at)].cell = cell;
+            self.opaque.set(x, y, !cell.is_some_and(Cell::transparent));
+        }
+        let Some(id) = zone else { return };
+        let mut hide = |p| {
+            if let Some([x, y]) = area.project(p) {
+                self.opaque.set(x, y, true);
+            }
+        };
+        if let Some(env) = &world.environment {
+            let fields = env.airs(id, id == world.active_zone(), map);
+            fields
+                .filter(|(_, air)| air.veil <= 0.)
+                .for_each(|(p, _)| hide(p));
+        }
+        world.panels(id).into_iter().for_each(hide);
+    }
+
+    /// Cast the light over the finished ground.
+    fn cast(
+        &mut self,
+        world: &World<'a>,
+        pass: &SightPass,
+        eyes: [i32; 2],
+        previews: &[([i32; 2], Arc<Plan>)],
+    ) {
+        self.cast = world.radiance(&pass.sight, eyes, previews).map(|light| {
+            let seen = light.seen_from(eyes);
+            Cast { light, seen }
+        });
+    }
+
+    /// How bright a square looks, see `LightMap::apparent`.
+    fn apparent(&self, cast: &Cast, at: [u16; 2]) -> Option<f32> {
+        let (eyes, p) = (self.place(EYES), self.place(at));
+        cast.light.apparent(&cast.seen, eyes, p, self.reach.bend())
+    }
+
+    /// A square of the window on the active map.
+    fn place(&self, [x, y]: [u16; 2]) -> [i32; 2] {
+        [
+            i32::from(self.origin[0]) + i32::from(x),
+            i32::from(self.origin[1]) + i32::from(y),
+        ]
     }
 
     /// Index the occupied squares only. A diagonal sight line can still be
@@ -466,6 +535,9 @@ impl<'a> Window<'a> {
     }
 
     fn light_for(&self, at: [u16; 2]) -> u8 {
+        if let Some(cast) = &self.cast {
+            return whole(cast.light.at(self.place(at)));
+        }
         let light = self.squares[slot(at)].light;
         let lamp = self.optics.lamp(self.lamp, self.gap(at), PORTABLE);
         light.max(lamp)
@@ -478,6 +550,10 @@ impl<'a> Window<'a> {
 
     fn visible(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
         let d = self.gap(at);
+        if let Some(cast) = self.cast.as_ref().filter(|_| d <= self.range) {
+            let shown = |a| d <= 1 || self.reach.makes_out(a);
+            return self.apparent(cast, at).is_some_and(shown);
+        }
         if d > self.range || !self.clear(at) {
             return false;
         }
@@ -495,6 +571,10 @@ impl<'a> Window<'a> {
 
     /// The same limit as on the active map: BN's `lit_level::LOW`.
     fn dim(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
+        if let Some(cast) = &self.cast {
+            let apparent = self.apparent(cast, at);
+            return !apparent.is_some_and(|a| a > super::reach::AMBIENT_LIT);
+        }
         let gap = f32::from(self.gap(at)) * self.weather;
         let lit = |q| self.reach.colors(self.light_for(q), gap);
         if cell.transparent() {
@@ -702,6 +782,7 @@ impl<'a> World<'a> {
         );
         let [sx, sy, z] = floor.origin;
         let mut neighbors = Vec::new();
+        let mut previews = Vec::new();
         for dy in [-height, 0, height] {
             for dx in [-width, 0, width] {
                 if dx == 0 && dy == 0 {
@@ -718,21 +799,28 @@ impl<'a> World<'a> {
                 if !window.available(&patch) {
                     window.blocked(&patch);
                 } else if let Some((id, area)) = parked {
-                    let lights = source
-                        .previews
-                        .parked_lights(origin, &area.map, self.optics());
+                    let lights = if self.casts_light() {
+                        Arc::default()
+                    } else {
+                        (source.previews).parked_lights(origin, &area.map, self.optics())
+                    };
                     window.fill(self, pass, &patch, &area.map, &lights, Some(id));
                     neighbors.push((id, patch));
                 } else if let Some(preview) =
                     maps.and_then(|maps| self.scenario_preview(maps, origin))
                 {
                     window.preview(pass, &patch, self.map.catalog(), &preview);
+                    previews.push(([dx, dy].map(i32::from), preview.plan.clone()));
                 } else {
                     window.blocked(&patch);
                 }
             }
         }
-        window.cast_sources();
+        if self.casts_light() {
+            window.cast(self, pass, window.place(EYES), &previews);
+        } else {
+            window.cast_sources();
+        }
         if maps.is_some() && !pass.sight.blinded && !pass.blindfold {
             for (id, patch) in neighbors {
                 window.parked_objects(self, &patch, id);
