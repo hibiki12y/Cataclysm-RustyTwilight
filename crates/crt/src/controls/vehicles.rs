@@ -521,8 +521,9 @@ impl VehicleMenu {
             .filter(|it| match self.input {
                 Store => !it.equipped && it.position.map_or(true, |p| world.can_access_items(p)),
                 Refuel => {
-                    world.contents(it.id).is_some()
-                        && it.position.map_or(true, |p| world.can_access_items(p))
+                    (world.contents(it.id).is_some()
+                        && it.position.map_or(true, |p| world.can_access_items(p)))
+                        || world.solid_fuel_item(v.id, it.id)
                 }
                 Charge | Discharge => {
                     it.position.is_none()

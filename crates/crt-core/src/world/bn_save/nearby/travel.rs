@@ -119,6 +119,7 @@ impl Candidate {
             carriers_enabled: inv.carriers_enabled,
             keep_resident_gear: inv.keep_resident_gear,
             vehicle_contents_enabled: inv.vehicle_contents_enabled,
+            flight_enabled: inv.flight_enabled,
             active_tools_enabled: inv.active_tools_enabled,
             emitters_enabled: inv.emitters_enabled,
             suits_enabled: inv.suits_enabled,

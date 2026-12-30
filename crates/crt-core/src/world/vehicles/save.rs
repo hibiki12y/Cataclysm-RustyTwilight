@@ -1,8 +1,8 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
 use super::{
-    afloat, systems::Case, tank_capacity, State, World, AIR_SPEEDS, MAX_PARTS, MAX_VEHICLES,
-    NO_PACKAGE,
+    afloat, bunker_capacity, systems::Case, tank_capacity, State, World, AIR_SPEEDS, MAX_PARTS,
+    MAX_VEHICLES, NO_PACKAGE,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,12 +347,18 @@ impl World<'_> {
                 }
                 if let Some(fuel) = &p.fuel {
                     let reactor = self.reactor_room(d, fuel);
-                    let cap = reactor.unwrap_or_else(|| tank_capacity(map.catalog(), d, fuel));
+                    let bunker = (flight && reactor.is_none())
+                        .then(|| bunker_capacity(map.catalog(), data, d, fuel))
+                        .filter(|&cap| cap > 0);
+                    let cap = reactor
+                        .or(bunker)
+                        .unwrap_or_else(|| tank_capacity(map.catalog(), d, fuel));
                     ensure!(
                         cap > 0
                             && p.charges <= cap
                             && (p.hp > 0 || p.charges == 0)
                             && (reactor.is_some()
+                                || bunker.is_some()
                                 || !saved.tank_liquids
                                 || p.charges == 0
                                 || d.accepts_liquid(fuel)),

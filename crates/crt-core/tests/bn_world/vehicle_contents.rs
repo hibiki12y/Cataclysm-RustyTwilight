@@ -393,3 +393,162 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
         assert_eq!(reloaded.turret(at).unwrap().rounds, 0);
     }
 }
+
+/// Checks: a BN save containing a `fuel_bunker` holding `coal_lump` imports the
+/// coal directly into `part.fuel`/`part.charges` with zero unsupported-content
+/// warning under `Wave::CURRENT` and round-trips through snapshot save/load,
+/// while pre-flight `0.219.0` preserves the legacy `part.contents` fallback.
+/// Why: steam engines and airships in BN saves store solid fuel inside a
+/// `MAGAZINE` `fuel_bunker` base item. How: build a minimal steam vehicle save
+/// with 1,500 `coal_lump` in `fuel_bunker`, import at `Wave::CURRENT` and at
+/// `0.219.0`, and compare fuel charges, warnings, and snapshot reload.
+#[test]
+fn solid_fuel_bunker_imports_as_fuel_under_flight_wave() {
+    let steam_cart = json!({
+        "type": "bicycle",
+        "name": "Steam Cart",
+        "posx": 7,
+        "posy": 5,
+        "faceDir": 0,
+        "parts": [
+            {
+                "id": "frame_wood_cross",
+                "base": {"typeid": "frame_wood"},
+                "mount_dx": 0,
+                "mount_dy": 0
+            },
+            {
+                "id": "engine_steam_small",
+                "base": {"typeid": "steam_triple_small"},
+                "mount_dx": 0,
+                "mount_dy": 0
+            },
+            {
+                "id": "fuel_bunker",
+                "base": {
+                    "typeid": "fuel_bunker",
+                    "contents": [{"typeid": "coal_lump", "charges": 1500}]
+                },
+                "mount_dx": 0,
+                "mount_dy": 0
+            }
+        ]
+    });
+    let f = Files::new();
+    f.write(
+        "test.sav",
+        json!({
+            "turn": 43200,
+            "player": {
+                "id": 1, "name": "Stoker", "abs_pos": [-7, -7, 0],
+                "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+                "stamina": 8000, "active_missions": []
+            }
+        }),
+    );
+    f.map(&json!([{
+        "version": 30,
+        "coordinates": [-1, -1, 0],
+        "terrain": [["t_floor", 144]],
+        "vehicles": [steam_cart]
+    }]));
+
+    let save = f.load().unwrap();
+    assert!(
+        !save
+            .warnings()
+            .iter()
+            .any(|w| w.contains("Unsupported internal")),
+        "unexpected warning: {:?}",
+        save.warnings()
+    );
+    let w = start(&save);
+    let v = w.vehicles().next().expect("steam cart");
+    let bunker = v.parts.iter().find(|p| p.part == "fuel_bunker").unwrap();
+    assert_eq!(bunker.fuel.as_deref(), Some("coal_lump"));
+    assert_eq!(bunker.charges, 1500);
+    assert!(bunker.contents.is_empty());
+    assert_eq!(
+        w.vehicle_gauge(v.id),
+        Some(("coal_lump".to_owned(), 1500, 2000))
+    );
+    let snap = w.snapshot().unwrap();
+    let mut restored = start(&save);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    let rv = restored.vehicles().next().expect("restored steam cart");
+    assert_eq!(rv.fuel("coal_lump"), 1500);
+
+    // On 0.219.0 (before V_FLIGHT), a snapshot with coal in fuel_bunker is
+    // rejected while a legacy `contents` save still loads cleanly.
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.219.0");
+    fn bunker_to_legacy(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                if map.get("part").and_then(Value::as_str) == Some("fuel_bunker") {
+                    map.insert("fuel".into(), Value::Null);
+                    map.insert("charges".into(), json!(0));
+                    map.insert(
+                        "contents".into(),
+                        json!([{"id": "coal_lump", "charges": 1500}]),
+                    );
+                }
+                for child in map.values_mut() {
+                    bunker_to_legacy(child);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    bunker_to_legacy(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    bunker_to_legacy(&mut raw);
+    let old_save: BnSave = serde_json::from_value(raw).unwrap();
+    let old_w = start(&old_save);
+    let old_v = old_w.vehicles().next().expect("old steam cart");
+    let old_bunker = old_v
+        .parts
+        .iter()
+        .find(|p| p.part == "fuel_bunker")
+        .unwrap();
+    assert_eq!(old_bunker.fuel, None);
+    assert_eq!(old_bunker.charges, 0);
+    assert_eq!(
+        old_bunker.contents,
+        [PartContent {
+            id: "coal_lump".into(),
+            charges: 1500
+        }]
+    );
+    let mut bad_snap = serde_json::to_value(&old_w.snapshot().unwrap()).unwrap();
+    fn inject_bunker_fuel(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                if map.get("part").and_then(Value::as_str) == Some("fuel_bunker") {
+                    map.insert("fuel".into(), json!("coal_lump"));
+                    map.insert("charges".into(), json!(100));
+                }
+                for child in map.values_mut() {
+                    inject_bunker_fuel(child);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    inject_bunker_fuel(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    inject_bunker_fuel(&mut bad_snap);
+    let bad_snap: crt_core::WorldSnapshot = serde_json::from_value(bad_snap).unwrap();
+    let mut check_old = start(&old_save);
+    assert!(check_old
+        .restore_snapshot(&bad_snap, |_| unreachable!())
+        .is_err());
+}

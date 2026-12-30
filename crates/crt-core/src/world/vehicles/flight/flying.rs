@@ -791,3 +791,252 @@ fn the_ground_shows_across_a_border() -> Result<()> {
     }
     Ok(())
 }
+
+/// What: an airship and airboat spawn with solid coal in their bunkers, fly
+/// under steam power, burn coal, and refuel from loose coal or charcoal stacks,
+/// while pre-flight waves leave bunkers empty and reject solid refueling.
+/// Why: `fuel_bunker` is a `MAGAZINE` part whose solid fuel is gated on
+/// `V_FLIGHT`. How: fly `airship` and `airboat` via `Pilot` (which saves and
+/// reloads after every action), top up from a ground coal stack, empty a bunker
+/// and load charcoal, then verify the same flow stays gated off on `0.219.0`.
+#[test]
+fn airship_and_airboat_fly_burn_coal_and_refuel_with_solid_fuel() -> Result<()> {
+    let data = &checkout().0;
+    let coal = data.item_kind("coal_lump").context("coal_lump")?;
+    let charcoal = data.item_kind("charcoal").context("charcoal")?;
+
+    for (craft, expected_cap) in [("airship", 6000_u64), ("airboat", 4000_u64)] {
+        let mut w = field();
+        let id = w.spawn_vehicle(craft, AT, Direction::North, 100)?;
+        assert_eq!(
+            w.vehicle_gauge(id),
+            Some(("coal_lump".to_owned(), expected_cap, expected_cap)),
+            "{craft} gauge at full"
+        );
+        let mut p = Pilot::over(
+            field(),
+            craft,
+            (Point { x: 20, y: 35 }, Direction::East),
+            100,
+        )?;
+        p.act(UP)?;
+        p.act(UP)?;
+        assert!(
+            p.world.flight_report(1).context("flight")?.flying,
+            "{craft} should lift off"
+        );
+        let fuel_before = p.world.vehicle(1).context("craft")?.fuel("coal_lump");
+        for _ in 0..4 {
+            p.act(GO)?;
+        }
+        assert!(p.speed() > 0, "{craft} should accelerate under steam");
+        assert!(
+            p.world.vehicle(1).context("craft")?.fuel("coal_lump") < fuel_before,
+            "{craft} should burn coal in flight"
+        );
+        while p.speed() != 0 {
+            p.act(Brake)?;
+        }
+        p.act(DOWN)?;
+        p.act(DOWN)?;
+        assert!(
+            !p.world.flight_report(1).context("flight")?.flying,
+            "{craft} should land"
+        );
+    }
+
+    // Refuel a half-full airboat with coal_lump, and an empty airboat with charcoal.
+    let mut w = field();
+    let id = w.spawn_vehicle("airboat", AT, Direction::North, 50)?;
+    let initial = w.clone();
+    assert_eq!(
+        w.vehicle_gauge(id),
+        Some(("coal_lump".to_owned(), 2000, 4000))
+    );
+    let near = Point {
+        x: AT.x,
+        y: AT.y + 4,
+    };
+    while w.player.y < near.y {
+        w.apply(crate::Action::Step(Direction::South));
+    }
+    while w.player.x < near.x {
+        w.apply(crate::Action::Step(Direction::East));
+    }
+    // Walk right beside the vehicle and drop loose coal to refuel.
+    let beside = w
+        .vehicle(id)
+        .context("airboat")?
+        .parts
+        .iter()
+        .filter_map(|p| w.vehicle(id)?.position(p.offset))
+        .find_map(|p| {
+            [
+                Direction::North,
+                Direction::South,
+                Direction::East,
+                Direction::West,
+            ]
+            .into_iter()
+            .filter_map(|d| p.neighbor(d))
+            .find(|&q| w.vehicle_at(q).is_none() && w.map().standing_cost(q).is_some())
+        })
+        .context("tile beside airboat")?;
+    w.place_item(beside, coal, 1)?;
+    // Move survivor to `beside`.
+    while w.player.x < beside.x {
+        w.apply(crate::Action::Step(Direction::East));
+    }
+    while w.player.x > beside.x {
+        w.apply(crate::Action::Step(Direction::West));
+    }
+    while w.player.y < beside.y {
+        w.apply(crate::Action::Step(Direction::South));
+    }
+    while w.player.y > beside.y {
+        w.apply(crate::Action::Step(Direction::North));
+    }
+    let coal_id = w
+        .instances()
+        .find(|it| it.kind == coal)
+        .context("placed coal")?
+        .id;
+    assert!(w.solid_fuel_item(id, coal_id));
+    let before_charges = w.pack_charges(coal_id).context("coal charges")?;
+    let report = w.vehicle_action(
+        id,
+        Refuel {
+            item: coal_id,
+            amount: 100,
+        },
+    )?;
+    assert_eq!(report.transferred, 100);
+    assert_eq!(w.vehicle(id).context("airboat")?.fuel("coal_lump"), 2100);
+    assert_eq!(w.pack_charges(coal_id), Some(before_charges - 100));
+    // Save and reload after refueling.
+    let snap = w.snapshot()?;
+    let mut reloaded = initial;
+    reloaded.restore_snapshot(&snap, |_| unreachable!())?;
+    assert_eq!(
+        reloaded
+            .vehicle(id)
+            .context("reloaded airboat")?
+            .fuel("coal_lump"),
+        2100
+    );
+
+    // Empty bunkers accept charcoal too.
+    let mut empty = field();
+    let eid = empty.spawn_vehicle("airboat", AT, Direction::North, 0)?;
+    assert_eq!(
+        empty.vehicle_gauge(eid),
+        Some(("coal_lump".to_owned(), 0, 4000))
+    );
+    let ebeside = empty
+        .vehicle(eid)
+        .context("empty airboat")?
+        .parts
+        .iter()
+        .filter_map(|p| empty.vehicle(eid)?.position(p.offset))
+        .find_map(|p| {
+            [
+                Direction::North,
+                Direction::South,
+                Direction::East,
+                Direction::West,
+            ]
+            .into_iter()
+            .filter_map(|d| p.neighbor(d))
+            .find(|&q| empty.vehicle_at(q).is_none() && empty.map().standing_cost(q).is_some())
+        })
+        .context("tile beside empty airboat")?;
+    empty.place_item(ebeside, charcoal, 1)?;
+    while empty.player.x < ebeside.x {
+        empty.apply(crate::Action::Step(Direction::East));
+    }
+    while empty.player.x > ebeside.x {
+        empty.apply(crate::Action::Step(Direction::West));
+    }
+    while empty.player.y < ebeside.y {
+        empty.apply(crate::Action::Step(Direction::South));
+    }
+    while empty.player.y > ebeside.y {
+        empty.apply(crate::Action::Step(Direction::North));
+    }
+    let ch_id = empty
+        .instances()
+        .find(|it| it.kind == charcoal)
+        .context("placed charcoal")?
+        .id;
+    assert!(empty.solid_fuel_item(eid, ch_id));
+    let ch_qty = empty.pack_charges(ch_id).context("charcoal charges")?;
+    let rep = empty.vehicle_action(
+        eid,
+        Refuel {
+            item: ch_id,
+            amount: ch_qty,
+        },
+    )?;
+    assert_eq!(rep.transferred, u32::from(ch_qty));
+    assert!(empty.instance(ch_id).is_none(), "emptied stack is consumed");
+    assert_eq!(
+        empty.vehicle(eid).context("airboat")?.fuel("charcoal"),
+        u64::from(ch_qty)
+    );
+
+    // Pre-flight wave (`0.219.0`) leaves bunkers empty and refuses solid refueling.
+    let mut old = field_of(Wave::of_release("0.219.0").context("0.219.0")?);
+    let oid = old.spawn_vehicle("airboat", AT, Direction::North, 100)?;
+    assert_eq!(
+        old.vehicle(oid).context("old airboat")?.fuel("coal_lump"),
+        0
+    );
+    assert_eq!(old.vehicle_gauge(oid), None);
+    let obeside = old
+        .vehicle(oid)
+        .context("old airboat")?
+        .parts
+        .iter()
+        .filter_map(|p| old.vehicle(oid)?.position(p.offset))
+        .find_map(|p| {
+            [
+                Direction::North,
+                Direction::South,
+                Direction::East,
+                Direction::West,
+            ]
+            .into_iter()
+            .filter_map(|d| p.neighbor(d))
+            .find(|&q| old.vehicle_at(q).is_none() && old.map().standing_cost(q).is_some())
+        })
+        .context("tile beside old airboat")?;
+    old.place_item(obeside, coal, 1)?;
+    while old.player.x < obeside.x {
+        old.apply(crate::Action::Step(Direction::East));
+    }
+    while old.player.x > obeside.x {
+        old.apply(crate::Action::Step(Direction::West));
+    }
+    while old.player.y < obeside.y {
+        old.apply(crate::Action::Step(Direction::South));
+    }
+    while old.player.y > obeside.y {
+        old.apply(crate::Action::Step(Direction::North));
+    }
+    let ocoal = old
+        .instances()
+        .find(|it| it.kind == coal)
+        .context("old coal")?
+        .id;
+    assert!(!old.solid_fuel_item(oid, ocoal));
+    assert!(old
+        .vehicle_action(
+            oid,
+            Refuel {
+                item: ocoal,
+                amount: 10,
+            },
+        )
+        .is_err());
+    Ok(())
+}

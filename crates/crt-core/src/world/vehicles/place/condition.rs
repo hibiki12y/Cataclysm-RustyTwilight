@@ -277,6 +277,11 @@ impl Condition {
                     let units = tank_charge(size, stack, self.fuel, rate, rolls);
                     v.vehicle.parts[i].charges = units.min(cap);
                 }
+            } else if let Some(fuel) = v.vehicle.parts[i].fuel.clone() {
+                let cap = super::super::bunker_capacity(items, data, def, &fuel);
+                if cap > 0 {
+                    v.vehicle.parts[i].charges = bunker_charge(cap, self.fuel, rate, rolls);
+                }
             }
             let durability = def.durability;
             if self.status == 0 {
@@ -415,6 +420,22 @@ fn tank_charge(capacity_ml: u64, stack_size: u32, pct: i32, rate: f64, rolls: &m
     // `ammo_set` cuts at the capacity of the tank in units.
     let most = capacity_ml.checked_div(250 / stack).unwrap_or(u64::MAX);
     u32::try_from(units.min(most)).unwrap_or(u32::MAX)
+}
+
+/// Units in a solid-fuel bunker before damage (BN `init_state` for `is_fuel_store`).
+fn bunker_charge(capacity: u32, pct: i32, rate: f64, rolls: &mut Random) -> u32 {
+    let pct = u32::try_from(pct).unwrap_or(0);
+    let units = u64::from(capacity) * u64::from(pct) / 100;
+    let units = if rate < 1.0 {
+        if rolls.uniform() < rate {
+            units
+        } else {
+            0
+        }
+    } else {
+        (units as f64 * rate) as u64
+    };
+    u32::try_from(units).unwrap_or(u32::MAX).min(capacity)
 }
 
 #[cfg(test)]

@@ -131,12 +131,7 @@ fn every_bn_aircraft_has_the_lift_and_drag_of_bn() -> Result<()> {
                 (kmh(takeoff) / 1.609 / 4.0).ceil(),
             ),
         ];
-        // CRT has no bunker for the coal of these two yet.
-        let cold = ["airship", "airboat"].contains(&name);
         for (what, ours, theirs) in pairs {
-            if cold && (what.contains("power") || what.contains("speed")) {
-                continue;
-            }
             if !near(ours, theirs) {
                 wrong.push(format!("{name} {what}: {ours:.3}, BN {theirs:.3}"));
             }
