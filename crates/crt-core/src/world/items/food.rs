@@ -69,18 +69,92 @@ impl FoodState {
 }
 
 impl World<'_> {
-    /// Inspect a food pack, or the liquid in the selected vessel. At the
-    /// reference temperature the elapsed seconds equal BN's accumulated rot.
+    /// BN `Character::can_consume` / `get_consumable_from` for solid food
+    /// nested inside a container (`can_medium`, `can_food`, `bag_plastic`, etc.).
+    /// Never descends more than one level and skips `NO_RELOAD` containers.
+    pub(in crate::world) fn nested_food(
+        &self,
+        id: u64,
+        batch: super::Batch,
+    ) -> Option<(u64, super::Batch)> {
+        if !self.in_wave(crate::world::gates::ITEMS_EAT_CONTAINED)
+            || batch.contents.is_some()
+            || batch.units() != 1
+        {
+            return None;
+        }
+        let def = self.item_definition(batch.kind)?;
+        if def.container.is_none() || def.flags.contains("NO_RELOAD") {
+            return None;
+        }
+        let &child_id = self.items.nested.children(id).first()?;
+        let child = *self.items.nested.get(child_id)?;
+        child.contents.is_none().then_some((child_id, child))
+    }
+
+    pub(in crate::world) fn nested_root(&self, id: u64) -> u64 {
+        self.items.nested.root(id)
+    }
+
+    pub(in crate::world) fn first_nested_kind(&self, id: u64) -> Option<Item> {
+        let &child = self.items.nested.children(id).first()?;
+        Some(self.items.nested.get(child)?.kind)
+    }
+
+    /// Physical id holding per-item food state (taint, marks, cooked fun,
+    /// crafting components). Liquids attach to their container; nested solids
+    /// keep their own id.
+    pub(in crate::world) fn food_target_id(&self, id: u64, food: &FoodState) -> u64 {
+        if self.contents(id).is_some() {
+            id
+        } else {
+            food.id
+        }
+    }
+
+    /// Whether a factory-sealed container cannot currently be unsealed because
+    /// the opened container type reached its quantity limit.
+    fn sealed_container_blocked(&self, id: u64) -> bool {
+        let Some((_, batch)) = self.items.batch(id) else {
+            return false;
+        };
+        let Some(def) = self.item_definition(batch.kind) else {
+            return false;
+        };
+        let Some(opened_name) = def.unseals_into.as_deref() else {
+            return false;
+        };
+        let Some(opened) = self.map.catalog().item_kind(opened_name) else {
+            return true;
+        };
+        self.items
+            .quantities
+            .get(&opened)
+            .is_some_and(|q| q.total >= self.quantity_limit())
+    }
+
+    /// Inspect a food pack, the liquid in the selected vessel, or solid food
+    /// nested inside a container. At the reference temperature the elapsed
+    /// seconds equal BN's accumulated rot.
     pub fn food(&self, id: u64) -> Option<FoodState> {
         self.needs()?;
         let item = self.instance(id)?;
-        if self.antifungal(item.kind) || self.fungicide(item.kind) {
-            let def = self.item_definition(item.kind)?;
+        let (_, batch) = self.items.batch(id)?;
+        let (target_id, target_kind) = self
+            .nested_food(id, batch)
+            .map_or((id, item.kind), |(child_id, child)| (child_id, child.kind));
+        if self.antifungal(target_kind) || self.fungicide(target_kind) {
+            let def = self.item_definition(target_kind)?;
             let portions = def.default_charges.max(1);
             return Some(FoodState {
-                id,
-                kind: item.kind,
-                portions: self.items.portions.get(&id).copied().unwrap_or(portions),
+                id: target_id,
+                kind: target_kind,
+                portions: self
+                    .items
+                    .portions
+                    .get(&target_id)
+                    .copied()
+                    .unwrap_or(portions),
                 age_seconds: 0,
                 freshness_bonus: 0,
                 temperature: None,
@@ -102,7 +176,6 @@ impl World<'_> {
                 }),
             });
         }
-        let (_, batch) = self.items.batch(id)?;
         self.food_in_batch(
             id,
             batch,
@@ -188,26 +261,43 @@ impl World<'_> {
         temperature_at: impl FnOnce(bool) -> super::FoodTemperature,
         for_survivor: bool,
     ) -> Option<FoodState> {
-        let (kind, child) = batch
-            .contents
-            .map_or((batch.kind, None), |l| (l.kind, Some(l)));
+        let (kind, child_liquid, nested) = if let Some(liquid) = batch.contents {
+            (liquid.kind, Some(liquid), None)
+        } else if let Some((child_id, child_batch)) = self.nested_food(id, batch) {
+            (child_batch.kind, None, Some((child_id, child_batch)))
+        } else {
+            (batch.kind, None, None)
+        };
         let mut stats = self.serving_stats(kind, for_survivor)?;
         if for_survivor && stats.parasites > 0 && self.immune_to_food_parasites() {
             stats.parasites = 0;
         }
-        let portions = child.map_or_else(
+        let food_id = child_liquid
+            .map(|l| l.id)
+            .or_else(|| nested.map(|(cid, _)| cid))
+            .unwrap_or(id);
+        let portions = child_liquid.map_or_else(
             || {
                 self.items
                     .portions
-                    .get(&id)
+                    .get(&food_id)
                     .copied()
                     .unwrap_or(stats.portions)
             },
             |l| l.charges,
         );
-        let paused = batch.preserved(self);
-        let clock = if paused { 0 } else { self.elapsed_moves };
-        let rot = batch.food_rot(clock);
+        let (paused, rot) = match nested {
+            Some((child_id, child_batch)) => {
+                let paused = child_batch.preserved(self) || self.in_preserving_container(child_id);
+                let clock = if paused { 0 } else { self.elapsed_moves };
+                (paused, child_batch.food_rot(clock))
+            }
+            None => {
+                let paused = batch.preserved(self);
+                let clock = if paused { 0 } else { self.elapsed_moves };
+                (paused, batch.food_rot(clock))
+            }
+        };
         let age_seconds = rot.max(0) as u64;
         let temperature = (self.food_temperature_enabled() && stats.spoils_seconds > 0)
             .then(|| temperature_at(paused));
@@ -224,7 +314,7 @@ impl World<'_> {
             Freshness::Ordinary
         };
         Some(FoodState {
-            id: child.map_or(id, |l| l.id),
+            id: food_id,
             kind,
             portions,
             age_seconds,
@@ -243,27 +333,32 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0
-            || item.position.is_some_and(|p| !self.can_access_items(p))
-            || !self.water_sources_enabled() && self.taint_of(id).0 > 0
-        {
+        if self.hp == 0 || item.position.is_some_and(|p| !self.can_access_items(p)) {
             return Outcome::Blocked;
         }
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
+        let target = self.food_target_id(id, &food);
+        if !self.water_sources_enabled() && self.taint_of(target).0 > 0 {
+            return Outcome::Blocked;
+        }
+        if food.id != id && self.contents(id).is_none() && self.sealed_container_blocked(id) {
+            return Outcome::Blocked;
+        }
         self.serving_preview(self.serving_of(id, food.kind, &food))
     }
 
     fn serving_of(&self, id: u64, kind: Item, food: &FoodState) -> Serving {
+        let target = self.food_target_id(id, food);
         Serving {
-            item: Some(id),
+            item: Some(target),
             kind,
             stats: food.stats,
             freshness: food.freshness,
             age_seconds: food.age_seconds,
-            poison: super::serving_poison(self.taint_of(id).0),
-            marks: self.marks_of(id, kind),
+            poison: super::serving_poison(self.taint_of(target).0),
+            marks: self.marks_of(target, kind),
         }
     }
 
@@ -502,18 +597,238 @@ impl World<'_> {
 
     pub(in crate::world) fn remove_portion(&mut self, id: u64, food: FoodState) {
         self.open_vessel(id);
-        let batch = self.items.isolate(id);
-        if let Some(mut stack) = batch.contents {
+        if self
+            .items
+            .batch(id)
+            .is_some_and(|(_, batch)| batch.contents.is_some())
+        {
+            let batch = self.items.isolate(id);
+            let mut stack = batch.contents.expect("checked liquid");
             stack.charges -= 1;
             batch.contents = (stack.charges > 0).then_some(stack);
             if stack.charges == 0 {
                 batch.born_at = 0;
                 batch.rot_delta = 0;
             }
-        } else if food.portions > 1 {
-            self.items.portions.insert(id, food.portions - 1);
+        } else if food.id != id && self.is_nested(food.id) {
+            if food.portions > 1 {
+                self.items.portions.insert(food.id, food.portions - 1);
+            } else {
+                self.items.end_one_nested(food.id);
+            }
         } else {
-            self.items.consume_one(id);
+            let _ = self.items.isolate(id);
+            if food.portions > 1 {
+                self.items.portions.insert(id, food.portions - 1);
+            } else {
+                self.items.consume_one(id);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, Calendar, MapSpec, Point, Survivor, Wave, MOVES_PER_TURN};
+    use serde_json::json;
+
+    const HERE: Point = Point { x: 1, y: 1 };
+    const NEXT: Point = Point { x: 2, y: 1 };
+
+    fn world(wave: Wave) -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", "...", "..."],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.begin_needy(130, 360, 1400).unwrap();
+        w
+    }
+
+    fn seal_beans(w: &mut World<'static>, ground: Option<Point>) -> (u64, u64) {
+        let can_kind = w.map.catalog().item_kind("can_medium").unwrap();
+        let beans_kind = w.map.catalog().item_kind("can_beans").unwrap();
+        let can = w.give_starting_item(can_kind).unwrap();
+        let beans = w.give_starting_item(beans_kind).unwrap();
+        w.items.isolate(beans).born_at = 0;
+        w.nest(beans, can);
+        if let Some(at) = ground {
+            let kind = w.items.isolate(can).kind;
+            w.items.move_batch_to(can, Some(at));
+            w.items.quantities.get_mut(&kind).unwrap().carried -= 1;
+        }
+        (can, beans)
+    }
+
+    fn revive_hungry(w: &mut World<'_>) {
+        w.hp = 100;
+        let n = w.needs.as_mut().unwrap();
+        n.death = None;
+        n.thirst = 100;
+        n.stomach_kcal = 0;
+        n.stored_kcal = 15_000;
+        n.bloated_seconds = 0;
+    }
+
+    /// What: a sealed tin can holding solid food is recognized by `World::food`,
+    /// can be eaten directly without unloading or a can opener, unseals on the
+    /// first serving (releasing preserved rot clocks), and leaves the empty
+    /// opened can after the final serving; wave 0.220.0 keeps its old behavior.
+    /// Why: BN `Character::can_consume` / `consume_item` / `on_contents_changed`
+    /// allow eating directly from containers, and `B_SEALED_CANS` nests solid
+    /// canned food inside `can_medium`.
+    /// How: nest `can_beans` in `can_medium` at Wave::CURRENT and Wave 0.220.0,
+    /// advance 20 days, eat both servings (carried and on ground), check rot
+    /// after unsealing, and check non-container / nested-vessel / quantity-cap limits.
+    #[test]
+    fn eating_solid_food_from_sealed_can_unseals_and_keeps_old_wave_unchanged() {
+        let day = 86_400 * MOVES_PER_TURN;
+
+        // 0.220.0 (Wave 13) must not change released rules.
+        let mut old = world(Wave::of_release("0.220.0").unwrap());
+        let (old_can, _) = seal_beans(&mut old, None);
+        assert!(old.food(old_can).is_none());
+        assert_eq!(old.consume_preview(old_can), Outcome::NotFood);
+
+        // Wave 14 (Wave::CURRENT): sealed beans stay fresh past 20 days and can be eaten.
+        let mut cur = world(Wave::CURRENT);
+        let (can, beans) = seal_beans(&mut cur, None);
+        cur.advance_time(20 * day).unwrap();
+        revive_hungry(&mut cur);
+
+        let state = cur.food(can).expect("sealed can of beans must be edible");
+        assert_eq!(state.id, beans);
+        assert_eq!(cur.item_id(state.kind), "can_beans");
+        assert_eq!(state.portions, 2);
+        assert!(state.preserved);
+        assert_eq!(state.freshness, Freshness::Fresh);
+        assert_eq!(state.age_seconds, 0);
+        assert_eq!(
+            cur.consume_preview(can),
+            Outcome::Consumed(cur.map.catalog().item_kind("can_beans").unwrap())
+        );
+
+        // First serving: eats 1 portion, unseals can_medium -> can_medium_unsealed,
+        // and releases preserved rot clock so the remaining serving starts fresh now.
+        let before_kcal = cur.needs().unwrap().stomach_kcal;
+        let outcome = cur.apply(Action::Consume(can));
+        assert_eq!(
+            outcome,
+            Outcome::Consumed(cur.map.catalog().item_kind("can_beans").unwrap())
+        );
+        assert!(cur.needs().unwrap().stomach_kcal > before_kcal);
+        assert_eq!(
+            cur.item_id(cur.instance(can).unwrap().kind),
+            "can_medium_unsealed"
+        );
+        let after_one = cur.food(can).expect("one serving left in opened can");
+        assert_eq!(after_one.id, beans);
+        assert_eq!(after_one.portions, 1);
+        assert!(!after_one.preserved);
+        assert_eq!(after_one.freshness, Freshness::Fresh);
+
+        // Eating the second (final) serving removes nested beans and leaves empty opened can.
+        let outcome = cur.apply(Action::Consume(can));
+        assert_eq!(
+            outcome,
+            Outcome::Consumed(cur.map.catalog().item_kind("can_beans").unwrap())
+        );
+        assert!(cur.food(can).is_none());
+        assert!(cur.nested(can).next().is_none());
+        assert_eq!(
+            cur.item_id(cur.instance(can).unwrap().kind),
+            "can_medium_unsealed"
+        );
+
+        // After unsealing, remaining food ages and rots normally (spring weather is cool).
+        let mut rot_world = world(Wave::CURRENT);
+        let (rcan, _) = seal_beans(&mut rot_world, None);
+        rot_world.advance_time(20 * day).unwrap();
+        revive_hungry(&mut rot_world);
+        assert!(matches!(
+            rot_world.apply(Action::Consume(rcan)),
+            Outcome::Consumed(_)
+        ));
+        rot_world.advance_time(day).unwrap();
+        assert!(rot_world.food(rcan).unwrap().age_seconds > 0);
+        rot_world.advance_time(10 * day).unwrap();
+        assert_eq!(rot_world.food(rcan).unwrap().freshness, Freshness::Rotten);
+
+        // Eating canned food directly from an adjacent ground square works too.
+        let mut ground_world = world(Wave::CURRENT);
+        let (gcan, _) = seal_beans(&mut ground_world, Some(NEXT));
+        assert!(ground_world.food(gcan).is_some());
+        assert!(matches!(
+            ground_world.apply(Action::Consume(gcan)),
+            Outcome::Consumed(_)
+        ));
+        assert_eq!(
+            ground_world.item_id(ground_world.instance(gcan).unwrap().kind),
+            "can_medium_unsealed"
+        );
+        assert_eq!(ground_world.instance(gcan).unwrap().position, Some(NEXT));
+        assert_eq!(ground_world.food(gcan).unwrap().portions, 1);
+
+        // Non-containers (ARMOR backpack) and nested containers holding liquid are NOT
+        // directly consumable (matching BN can_consume_as_is).
+        let mut limit_world = world(Wave::CURRENT);
+        let beans_kind = limit_world.map.catalog().item_kind("can_beans").unwrap();
+        let pack = limit_world
+            .give_starting_item(limit_world.map.catalog().item_kind("backpack").unwrap())
+            .unwrap();
+        let b1 = limit_world.give_starting_item(beans_kind).unwrap();
+        limit_world.nest(b1, pack);
+        assert!(limit_world.food(pack).is_none());
+
+        let bag = limit_world
+            .give_starting_item(limit_world.map.catalog().item_kind("bag_plastic").unwrap())
+            .unwrap();
+        let inner_bottle = limit_world
+            .give_starting_item(
+                limit_world
+                    .map
+                    .catalog()
+                    .item_kind("bottle_plastic")
+                    .unwrap(),
+            )
+            .unwrap();
+        let water = limit_world.map.catalog().item_kind("water_clean").unwrap();
+        limit_world
+            .fill_empty_vessel(inner_bottle, water, 1)
+            .unwrap();
+        limit_world.nest(inner_bottle, bag);
+        assert!(limit_world.food(bag).is_none());
+
+        // Quantity cap on the unsealed container refuses to eat through the factory seal.
+        let (capped_can, _) = seal_beans(&mut limit_world, None);
+        let opened = limit_world
+            .map
+            .catalog()
+            .item_kind("can_medium_unsealed")
+            .unwrap();
+        let cap = limit_world.quantity_limit();
+        limit_world
+            .items
+            .quantities
+            .entry(opened)
+            .or_default()
+            .total = cap;
+        assert_eq!(limit_world.consume_preview(capped_can), Outcome::Blocked);
+        assert_eq!(
+            limit_world.apply(Action::Consume(capped_can)),
+            Outcome::Blocked
+        );
+        assert_eq!(
+            limit_world.item_id(limit_world.instance(capped_can).unwrap().kind),
+            "can_medium"
+        );
     }
 }

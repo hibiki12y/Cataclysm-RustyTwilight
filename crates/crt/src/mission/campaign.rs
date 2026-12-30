@@ -272,8 +272,8 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 
 #[derive(Clone)]
 pub struct Campaign<'a> {
-    /// The lessons of the tutorial game. A real campaign has none.
-    pub(crate) tutorial: Option<super::tutorial::Tutorial>,
+    /// The chapter of the tutorial. A real campaign has none.
+    pub(crate) tutorial: Option<&'static super::tutorial::Chapter>,
     pub(crate) rules: CampaignRules,
     pub(crate) powers: super::PowerOptions,
     pub(crate) powers_report: Option<crate::controls::PowersReport>,
@@ -391,12 +391,6 @@ impl<'a> Campaign<'a> {
                 if imported { "bn_world" } else { "valley" }.to_owned(),
             )]),
         })
-    }
-
-    /// Turn a new campaign into the tutorial game.
-    pub(super) fn tutorial(&mut self) {
-        self.imported = false;
-        self.tutorial = Some(Default::default());
     }
 
     pub(crate) fn starts_away(&self) -> bool {
@@ -858,9 +852,6 @@ impl Mission<'_> {
         let Some(c) = &self.campaign else {
             return false;
         };
-        if c.tutorial.is_some() {
-            return self.tutorial_can_climb(dir);
-        }
         if c.imported {
             return c.rules >= CampaignRules::NativeFloors
                 && !self.phase.finished()
@@ -999,9 +990,7 @@ impl Mission<'_> {
                 || self.world.is_bare_floor(self.world.active_zone())
                 || !self.authored_stairs(dir)
         });
-        if c.tutorial.is_some() {
-            self.tutorial_stairs()?;
-        } else if c.imported {
+        if c.imported {
             self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
         } else if made {

@@ -69,6 +69,7 @@ impl ScenarioMap {
                 ownership: super::unique::Ownership::from_start(&grid),
                 grids: BTreeMap::from([(grid.om, grid)]),
                 destinations: BTreeMap::new(),
+                practice: None,
             };
             result.cover(data, start, data.options().initial_visibility() as i32)?;
             Ok(result)

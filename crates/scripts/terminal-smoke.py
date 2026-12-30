@@ -1799,6 +1799,8 @@ def terminal(command, directory, lang, cols, rows, scenario, log, children):
     """Set the PTY size before startup and reap the child on every error path."""
     log(f"Checking {lang} {cols}x{rows} {directory.name}")
     slot = directory / f"{lang}-{cols}.crt"
+    # The first start asks whether the player wants the tutorial.
+    (directory / ".crt-tutorial-offered").touch()
     env = dict(os.environ, TERM="xterm-256color", XDG_DATA_HOME=str(directory))
     if cols == 56:
         env["NO_COLOR"] = "1"

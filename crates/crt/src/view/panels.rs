@@ -1213,8 +1213,20 @@ pub(crate) fn signs(game: &Session) -> Vec<Mark> {
     if let Some(mark) = autodrive_mark(game) {
         marks.push(mark);
     }
+    marks.extend(goal_mark(game));
     marks.extend(selection_marks(game));
     marks
+}
+
+/// The square of the current goal, once the player has tried for a while.
+pub(super) fn goal_mark(game: &Session) -> Option<Mark> {
+    let goals = super::tutorial::GoalPanel::new(game, Language::default(), false)?;
+    Some(Mark {
+        at: goals.lit()?,
+        shape: Shape::Fill,
+        tone: Tone::Warn,
+        glyph: None,
+    })
 }
 
 pub(super) fn target_mark(at: Point) -> Mark {

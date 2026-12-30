@@ -49,7 +49,7 @@ test('only available suggestions precede the groups and terminal choices stay co
   const first = buildActionMenuItems(shelter, 'en', '', 'bn', unbound)[0];
   assert.equal(first.key, '');
   assert.deepEqual(first.pick, { cmd: 'action', id: 'examine' });
-  for (const state of [{ question: {} }, { lesson: {} }, { editing: true },
+  for (const state of [{ question: {} }, { editing: true },
     { status: { route: {} } }, { status: { slots: { selected: 0 } } }]) {
     assert.deepEqual(buildActionMenuItems({ ...shelter, ...state }, 'en'), []);
   }

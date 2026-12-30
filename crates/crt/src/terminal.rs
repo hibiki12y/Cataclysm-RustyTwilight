@@ -2,6 +2,7 @@ mod chart;
 mod travel;
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
+use crate::mission::tutorial;
 use crate::translate::{Languages, Locale};
 use crate::view::{
     actions::{has_twin, ActionItem},
@@ -34,6 +36,15 @@ enum Pick {
     Note([i32; 3]),
     Actions,
     Language,
+    /// Save this game and go to the tutorial, which is another one.
+    Tutorial,
+}
+
+/// How the player left the terminal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum End {
+    Quit,
+    Tutorial,
 }
 
 /// A row of an overlay.
@@ -125,7 +136,7 @@ impl Actions {
 
     /// The menu that BN opens with Esc on the map, with the entries that exist
     /// here.
-    fn main(language: Language) -> Self {
+    fn main(language: Language, session: &Session) -> Self {
         let entry = |key: &str, ko, en, pick| Entry {
             key: key.into(),
             label: language.text(ko, en).into(),
@@ -142,6 +153,19 @@ impl Actions {
                     "Language (KO/EN)",
                     Pick::Language,
                 ),
+                if session.course.is_some() {
+                    let panel = crate::controls::tutorial::PANEL;
+                    let id = panel.id.into();
+                    let (ko, en) = panel.label;
+                    entry("T", ko, en, Pick::Cmd(Command::Panel { id }))
+                } else {
+                    entry(
+                        "T",
+                        "저장하고 튜토리얼로",
+                        "Save and go to the tutorial",
+                        Pick::Tutorial,
+                    )
+                },
                 entry(
                     " ",
                     "저장하고 종료",
@@ -295,7 +319,7 @@ fn request(
                     *actions = Actions::list(language, session);
                     None
                 }
-                Pick::Language | Pick::Chart(_) | Pick::Note(_) => None,
+                Pick::Language | Pick::Tutorial | Pick::Chart(_) | Pick::Note(_) => None,
             },
             KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
@@ -588,13 +612,47 @@ pub(crate) fn play<'a>(
     view: View,
     languages: Languages,
     storage: &mut Storage<'a, '_>,
-) -> io::Result<()> {
+) -> io::Result<End> {
     let tongues = Tongues::new(languages, view.language);
     match interact(session, view, tongues, storage) {
         // Reading or writing a lost terminal fails. That is no other error.
-        Err(_) if !io::stdin().is_terminal() => Ok(()),
+        Err(_) if !io::stdin().is_terminal() => Ok(End::Quit),
         ended => ended,
     }
+}
+
+/// Ask once, at the first start, whether the player wants to learn the game.
+pub(crate) fn offers_tutorial(save: &Path, language: Language) -> io::Result<bool> {
+    let beside = |name| save.with_file_name(name);
+    let asked = beside(".crt-tutorial-offered");
+    let known = [
+        asked.clone(),
+        beside(tutorial::FIRST_SAVE),
+        tutorial::save_path(Some(save)),
+    ];
+    let shown = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if !shown || known.iter().any(|path| path.exists()) {
+        return Ok(false);
+    }
+    let question = language.text(
+        "이 게임이 처음인가요? 짧은 튜토리얼로 시작할 수 있습니다.\n[T] 튜토리얼   [Enter] 바로 게임 시작",
+        "New here? You can start with a short tutorial.\n[T] Tutorial   [Enter] Straight to the game",
+    );
+    print!("{question}\n> ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    // A folder that cannot be written only means the same question again.
+    let _ = std::fs::write(asked, "");
+    Ok(matches!(answer.trim(), "t" | "T" | "ㅅ" | "y" | "Y"))
+}
+
+/// Whether Enter chooses the way to the tutorial.
+fn picks_tutorial(key: KeyEvent, actions: &Option<Actions>, size: (u16, u16)) -> bool {
+    let menu = actions.as_ref().filter(|_| !too_small(size));
+    key.code == KeyCode::Enter
+        && key.kind != KeyEventKind::Release
+        && menu.is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Tutorial))
 }
 
 fn toggles_language(
@@ -653,7 +711,7 @@ fn flip_language(
         let index = menu.index;
         let main = menu.is_main();
         *actions = if main {
-            Some(Actions::main(view.language))
+            Some(Actions::main(view.language, session))
         } else if menu.is_notes() {
             chart::notes(session, view.language)
         } else {
@@ -670,7 +728,7 @@ fn interact<'a>(
     mut view: View,
     mut tongues: Tongues,
     storage: &mut Storage<'a, '_>,
-) -> io::Result<()> {
+) -> io::Result<End> {
     let _screen = Screen::open()?;
     let busy = Arc::new(AtomicBool::new(false));
     let lost = watch_terminal(Arc::clone(&busy))?;
@@ -679,7 +737,9 @@ fn interact<'a>(
     let mut keyboard = Keyboard::default();
     let mut slots = Slots::new(storage.manual.path);
     let mut idle = Duration::ZERO;
+    let mut end;
     loop {
+        end = End::Quit;
         let size @ (cols, rows) = terminal::size()?;
         let frame = if too_small(size) {
             format!(
@@ -722,8 +782,14 @@ fn interact<'a>(
                     continue;
                 }
                 let waited = std::mem::take(&mut idle) + ready.elapsed();
+                let tutorial = picks_tutorial(key, &keyboard.actions, size);
+                if tutorial {
+                    keyboard.actions = None;
+                    end = End::Tutorial;
+                }
                 let next = |limit| event::poll(limit)?.then(event::read).transpose();
                 match keyboard.command(key, waited, next, session, view.language, size)? {
+                    _ if tutorial => Command::SaveQuit {},
                     Some(cmd) => cmd,
                     None => continue,
                 }
@@ -741,18 +807,17 @@ fn interact<'a>(
         match reply {
             Reply::Quit => break,
             Reply::Menu if !too_small(size) => {
-                keyboard.actions = Some(Actions::main(view.language));
+                keyboard.actions = Some(Actions::main(view.language, session));
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok(end)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use unicode_width::UnicodeWidthStr;
 
     /// What it checks: the last resort of a lost terminal does not end the
@@ -937,7 +1002,7 @@ mod tests {
                 (vec![KeyCode::Enter], None),
                 (vec![KeyCode::F(1)], None),
             ] {
-                let mut menu = Some(Actions::main(language));
+                let mut menu = Some(Actions::main(language, &game));
                 let frame = menu.as_ref().unwrap().frame(language, (MIN_COLS, MIN_ROWS));
                 assert!(frame.lines().count() <= usize::from(MIN_ROWS));
                 let wide = |line: &str| line.width() > usize::from(MIN_COLS);
@@ -1283,7 +1348,7 @@ mod tests {
             color: false,
         };
         let mut tongues = Tongues::new(Languages::new(Path::new(""), None), view.language);
-        let mut menu = Some(Actions::main(Language::Ko));
+        let mut menu = Some(Actions::main(Language::Ko, &game));
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert!(toggles_language(
             press(KeyCode::F(2)),

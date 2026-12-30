@@ -270,7 +270,7 @@ test('vehicle inspection guards unavailable actions, malformed coordinates and s
   }
   moveVehicleView(modal, 'vehicle_zoom_in');
   assert.equal(get('vehicle-grid').dataset.zoom, '100');
-  for (const cover of [{ lesson: {} }, { question: {} }, { status: { slots: { selected: 0 } } }]) {
+  for (const cover of [{ question: {} }, { status: { slots: { selected: 0 } } }]) {
     show({ ...state, ...cover });
     assert(modal.all('button').every(btn => btn.disabled));
   }

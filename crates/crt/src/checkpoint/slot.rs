@@ -201,18 +201,35 @@ impl Drop for Pending {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Game,
+    Tutorial,
+    /// Of the tutorial before the current one. Nothing writes over it.
+    FirstTutorial,
+}
+
+impl Kind {
+    fn of(session: &Session) -> Self {
+        match session.initial.tutorial() {
+            Some(_) => Self::Tutorial,
+            None => Self::Game,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
     len: u64,
     hash: u64,
-    tutorial: bool,
+    kind: Kind,
 }
 
 impl Stamp {
-    fn of(bytes: &[u8], tutorial: bool) -> Self {
+    fn of(bytes: &[u8], kind: Kind) -> Self {
         Self {
             len: bytes.len() as u64,
             hash: hash_bytes(bytes),
-            tutorial,
+            kind,
         }
     }
 
@@ -221,15 +238,15 @@ impl Stamp {
     }
 
     /// A tutorial and a campaign never take the place of each other.
-    fn check_kind(self, path: &Path, tutorial: bool) -> Result<()> {
+    fn check_kind(self, path: &Path, kind: Kind) -> Result<()> {
         ensure!(
-            self.tutorial == tutorial,
+            self.kind == kind,
             "{} holds a {}. Choose another file",
             path.display(),
-            if self.tutorial {
-                "tutorial game"
-            } else {
-                "game that is not the tutorial"
+            match self.kind {
+                Kind::Tutorial => "tutorial game",
+                Kind::FirstTutorial => "game of an older tutorial",
+                Kind::Game => "game that is not the tutorial",
             }
         );
         Ok(())
@@ -267,7 +284,11 @@ fn existing_cached(
     let stamp = Stamp {
         len,
         hash,
-        tutorial: parsed.tutorial,
+        kind: match (parsed.first_tutorial(), parsed.tutorial) {
+            (true, _) => Kind::FirstTutorial,
+            (_, true) => Kind::Tutorial,
+            _ => Kind::Game,
+        },
     };
     if let Some(map) = cache {
         map.insert(path.to_path_buf(), stamp);
@@ -320,7 +341,7 @@ impl Slot<'_> {
         Ok(WriteJob {
             path: self.path.to_owned(),
             backup,
-            stamp: Stamp::of(&bytes, session.initial.tutorial().is_some()),
+            stamp: Stamp::of(&bytes, Kind::of(session)),
             bytes,
             after: previous
                 .filter(|path| *path != self.path)
@@ -390,7 +411,7 @@ struct AsyncWriter {
 fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
     let previous = existing_cached(&job.path, Some(cache))?;
     if let Some((old, stamp)) = &previous {
-        stamp.check_kind(&job.path, job.stamp.tutorial)?;
+        stamp.check_kind(&job.path, job.stamp.kind)?;
         if *old == job.bytes {
             // A replay can return to exactly the previous checkpoint. Make
             // it the resume target without rotating a distinct backup.
@@ -477,7 +498,7 @@ impl<'a> Autosave<'a> {
         // Refuse at the start, not when the game is over and must be saved.
         for slot in slot.iter().chain([manual]) {
             if let Some((_, stamp)) = existing_cached(slot.path, Some(&mut verified))? {
-                stamp.check_kind(slot.path, session.initial.tutorial().is_some())?;
+                stamp.check_kind(slot.path, Kind::of(session))?;
             }
         }
         Ok(Self {

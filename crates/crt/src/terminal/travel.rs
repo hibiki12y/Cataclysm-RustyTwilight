@@ -14,7 +14,6 @@ pub(super) fn chart_open(game: &Session) -> bool {
     game.scenario_chart_open()
         && !game.map_travel.confirm
         && game.question.is_none()
-        && game.lessons.is_empty()
         && !game.start_menu_visible()
 }
 
@@ -106,7 +105,6 @@ impl Keyboard {
             || slots.selected.is_some()
             || game.question.is_some()
             || game.map_travel.confirm
-            || !game.lessons.is_empty()
         {
             return None;
         }

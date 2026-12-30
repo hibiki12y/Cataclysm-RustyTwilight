@@ -7,6 +7,8 @@ mod landscape;
 pub(crate) use landscape::Water;
 mod noise;
 mod population;
+mod practice;
+pub use practice::PracticeGround;
 mod rng;
 mod roads;
 mod select;
@@ -480,6 +482,8 @@ pub(crate) struct ScenarioMap {
     ownership: unique::Ownership,
     grids: BTreeMap<Pos, Arc<Grid>>,
     pub(crate) destinations: BTreeMap<String, Destination>,
+    /// A place that was drawn by hand instead of a searched one.
+    practice: Option<Arc<PracticeGround>>,
 }
 
 impl ScenarioMap {

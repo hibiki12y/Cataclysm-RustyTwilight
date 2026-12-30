@@ -397,12 +397,8 @@ pub struct Session<'a> {
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
-    /// Tutorial lessons that wait to be read, with the keys that they name.
-    /// Never saved: the save holds which lessons were shown.
-    pub(crate) lessons: std::collections::VecDeque<(
-        &'static crate::view::tutorial::Lesson,
-        crate::view::tutorial::Keys,
-    )>,
+    /// How far the player is in the tutorial. A campaign has none.
+    pub(crate) course: Option<crate::mission::tutorial::Course>,
     /// The state of the open list. Read it with `Session::panel`, because an
     /// old one stays here after the list is closed.
     panel: PanelMenu,
@@ -466,6 +462,8 @@ impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
         let safe_mode = crate::safe_mode::SafeMode::at_start(&mission);
+        let course = mission.tutorial();
+        let course = course.map(crate::mission::tutorial::Course::new);
         let mut session = Self {
             initial: mission.clone(),
             initial_rules: std::sync::OnceLock::new(),
@@ -499,7 +497,7 @@ impl<'a> Session<'a> {
             notice: None,
             refused: None,
             question: None,
-            lessons: Default::default(),
+            course,
             panel: PanelMenu::default(),
             report: None,
             began: now,
@@ -1341,7 +1339,7 @@ impl<'a> Session<'a> {
         self.body_news()?;
         // A death in a list or a conversation passes no action of the world.
         self.mission.world.minirose_dead_mans_switch();
-        self.teach();
+        self.follow_course();
         self.tell_theft();
         self.arrest_order()?;
         self.remember();
@@ -1865,7 +1863,6 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             'm' if (scenario || self.mission.valley.is_some())
-                && self.mission.tutorial().is_none()
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
@@ -1953,8 +1950,10 @@ impl<'a> Session<'a> {
                 self.safe_mode = crate::safe_mode::SafeMode::at_start(&self.mission);
                 self.tell_tumbled();
                 self.scenario_controls = Default::default();
-                self.lessons.clear();
-                self.teach();
+                if let Some(course) = &mut self.course {
+                    course.again();
+                }
+                self.follow_course();
                 return Ok(());
             }
             '.' | '5' => {

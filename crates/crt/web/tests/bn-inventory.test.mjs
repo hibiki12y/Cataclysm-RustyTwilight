@@ -24,7 +24,7 @@ test('imported games distinguish eat and apply from the ordinary carried list', 
       assert.equal(input(undefined, { key, ctrlKey: true }, map), null);
       assert.equal(input(undefined, { key, repeat: true }, map), null);
       for (const guard of [{ editing: true }, { list: {} }, { status: { slots: { selected: 0 } } },
-        { hud: { finished: true } }, { question: {} }, { lesson: {} }, { mode: 'aim' }]) {
+        { hud: { finished: true } }, { question: {} }, { mode: 'aim' }]) {
         assert.notDeepEqual(input(undefined, key, { ...map, ...guard }), expected);
       }
     }

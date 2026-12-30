@@ -15,7 +15,6 @@ pub(super) fn can_start(game: &Session, origin: [i32; 3], at: Point, action: u64
     let world = &game.mission.world;
     game.mode == Mode::Move
         && game.question.is_none()
-        && game.lessons.is_empty()
         && map_mode(game)
         && !game.mission.phase.finished()
         && world.arrest_question().is_none()

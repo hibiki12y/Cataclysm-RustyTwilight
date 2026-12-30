@@ -62,7 +62,7 @@ test('BN spectators accept held and Korean zoom keys only on an available map', 
         assert.equal(resolveWatcherKeyAction(event, state, 'bn'), action);
       }
       for (const change of [
-        { map: false }, { editing: true }, { question: {} }, { lesson: {} },
+        { map: false }, { editing: true }, { question: {} },
         { status: { slots: { selected: 0 } } }, { mode: 'panel', list: { id: 'pickup' } },
         { actions: [{ key: 'y', pick: { cmd: 'key', key: 'y' } }] },
       ]) assert.equal(resolveWatcherKeyAction(event, { ...map, ...change }, 'bn'), null);

@@ -151,6 +151,7 @@ pub const ITEMS_DECONSTRUCTION_CONDITIONS: u16 = 3; // I13
 pub const ITEMS_DECONSTRUCTION_TAKE_APART: u16 = 3; // I13
 pub const ITEMS_DEPLOYABLES: u16 = 3; // I10
 pub const ITEMS_DISSECTION: u16 = 3; // I18, I21
+pub const ITEMS_EAT_CONTAINED: u16 = OPEN; // Character::can_consume / get_consumable_from for nested solid food
 pub const ITEMS_ENCUMBRANCE_EFFECTS: u16 = 3; // I12
 pub const ITEMS_ENGINE_FAULTS: u16 = 3; // I21
 pub const ITEMS_FERMENTERS_MILL: u16 = 3; // I06

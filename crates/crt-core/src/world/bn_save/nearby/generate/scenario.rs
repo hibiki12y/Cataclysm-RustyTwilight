@@ -6,8 +6,8 @@ mod central_lab;
 use super::{Abs, Atlas, Nearby, Unsaved};
 use crate::{
     mapgen::{open_ground, LabRules, MapExtra, Neighbors, Surroundings},
-    overmap::{geography::ScenarioMap, ScenarioStart, SiteSection, SECTOR_SIZE},
-    Catalog, GeneratedMap, MapLibrary, Point, StartSite, World,
+    overmap::{geography::ScenarioMap, PracticeGround, ScenarioStart, SiteSection, SECTOR_SIZE},
+    Catalog, GeneratedMap, MapLibrary, Point, SpawnKind, StartSite, World,
 };
 use anyhow::{ensure, Context, Result};
 use std::{collections::BTreeSet, sync::Arc};
@@ -21,6 +21,22 @@ pub(super) fn section<'a>(
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
     let id = plan.label(at).context("outside the generated overmap")?;
     let seed = plan.section_seed(at);
+    if let Some((terrain, map)) = plan.drawn(at) {
+        let mut tile = map
+            .build_populated(data, seed)
+            .with_context(|| format!("drawing {terrain} by hand"))?;
+        ensure!(
+            (tile.map.width(), tile.map.height()) == (SECTOR_SIZE, SECTOR_SIZE),
+            "invalid size of {terrain}"
+        );
+        tile.map.section = Some(SiteSection {
+            map: terrain.to_owned(),
+            origin: Point { x: 0, y: 0 },
+            turns: 0,
+        });
+        tile.map.section_seed = Some(seed);
+        return Ok((tile, None));
+    }
     let drawn = maps.scenario_tile(data, id, around, (seed, at[2]), plan.labs);
     let mut tile = match drawn {
         Ok(tile) => tile,
@@ -47,8 +63,22 @@ pub(super) fn section<'a>(
             tile = updated;
         }
     }
-    data.geography()?.populate(id, seed, &mut tile)?;
+    if plan.is_practice() {
+        // Nobody lives around a hand-drawn place.
+        tile.spawns.retain(|spawn| spawn.kind == SpawnKind::Item);
+    } else {
+        data.geography()?.populate(id, seed, &mut tile)?;
+    }
     Ok((tile, None))
+}
+
+/// How a world on a scenario map starts, whoever chose the map.
+struct Settings {
+    seed: u64,
+    survivor: crate::Survivor,
+    wave: crate::Wave,
+    scenario_outfits: bool,
+    single_layers: bool,
 }
 
 impl<'a> World<'a> {
@@ -75,6 +105,79 @@ impl<'a> World<'a> {
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
         plan.labs = LabRules::of(start.wave);
+        let settings = Settings {
+            seed,
+            survivor: start.survivor,
+            wave: start.wave,
+            scenario_outfits,
+            single_layers,
+        };
+        let (mut world, id) = Self::on_scenario_map(data, maps, plan, settings)?;
+        world.prepare_start_house(start.location.flags.contains("BOARDED"), seed);
+        let position = world
+            .choose_start_square(seed, start.location.allows_outside())
+            .with_context(|| format!("placing survivor in {id}"))?;
+        Ok((
+            world,
+            StartSite {
+                map: id,
+                position,
+                fallback: false,
+            },
+        ))
+    }
+
+    /// A place that was drawn by hand, under the rules of a scenario world.
+    /// The survivor starts on the square that the place names.
+    pub fn new_practice(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        ground: Arc<PracticeGround>,
+        (seed, survivor, wave): (u64, crate::Survivor, crate::Wave),
+    ) -> Result<(Self, StartSite)> {
+        let Point { x, y } = ground.start;
+        let settings = Settings {
+            seed,
+            survivor,
+            wave,
+            scenario_outfits: true,
+            single_layers: false,
+        };
+        let plan = ScenarioMap::practice(data, seed, ground)?;
+        let (mut world, id) = Self::on_scenario_map(data, maps, plan, settings)?;
+        let position = Point {
+            x: 2 * SECTOR_SIZE + x,
+            y: 2 * SECTOR_SIZE + y,
+        };
+        ensure!(
+            world.map.standing_cost(position).is_some(),
+            "the start of {id} is blocked"
+        );
+        world.player = position;
+        Ok((
+            world,
+            StartSite {
+                map: id,
+                position,
+                fallback: false,
+            },
+        ))
+    }
+
+    /// Draw the area around the start of an overmap and move in.
+    fn on_scenario_map(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        plan: ScenarioMap,
+        settings: Settings,
+    ) -> Result<(Self, String)> {
+        let Settings {
+            seed,
+            survivor,
+            wave,
+            scenario_outfits,
+            single_layers,
+        } = settings;
         let [x, y, z] = plan.start;
         let area = Nearby::blank([(x - 2) * 24, (y - 2) * 24, z]);
         let mut map = area.map(data, true)?;
@@ -111,25 +214,14 @@ impl<'a> World<'a> {
             told: Default::default(),
         }));
         world.zones.active = Some(world.initial_zone_id().into());
-        world.enable_wave(start.wave)?;
+        world.enable_wave(wave)?;
         world.set_single_layers(single_layers);
-        world.set_survivor(start.survivor)?;
+        world.set_survivor(survivor)?;
         world.seed_combat(seed);
         area.settle(&mut world, &spawns, true)?;
         world.settle_found_start()?;
-        world.prepare_start_house(start.location.flags.contains("BOARDED"), seed);
-        let position = world
-            .choose_start_square(seed, start.location.allows_outside())
-            .with_context(|| format!("placing survivor in {id}"))?;
         world.tell_open_ground(unsupported);
-        Ok((
-            world,
-            StartSite {
-                map: id,
-                position,
-                fallback: false,
-            },
-        ))
+        Ok((world, id))
     }
 
     /// Startup searches can extend beyond the initial fifteen-tile view.
@@ -140,6 +232,11 @@ impl<'a> World<'a> {
             .as_mut()
             .context("missing scenario")?;
         plan.cover(self.map.catalog(), plan.start, radius)
+    }
+
+    /// A place that was drawn for a lesson has only what its author put there.
+    pub(in crate::world) fn on_practice_ground(&self) -> bool {
+        self.scenario_map().is_some_and(ScenarioMap::is_practice)
     }
 
     pub(super) fn scenario_map(&self) -> Option<&ScenarioMap> {

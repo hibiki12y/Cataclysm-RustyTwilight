@@ -187,7 +187,7 @@ test('look inspection leaves viewers, other cursors and legacy scenes alone', ()
     renderSidebar(els, { role, snapshot, inspectState: { ...scene.focus, text: 'grass' } });
     assert.equal(els.lookOverlay.hidden, true);
   }
-  for (const modal of [{ map: false }, { question: {} }, { lesson: {} }, { status: { slots: { selected: 0 } } }]) {
+  for (const modal of [{ map: false }, { question: {} }, { status: { slots: { selected: 0 } } }]) {
     const snapshot = { ...look, ...modal };
     assert.equal(lookCursorFocus(snapshot, 'player'), null);
     renderSidebar(els, { role: 'player', snapshot, inspectState: { ...scene.focus, text: 'grass' } });
@@ -398,7 +398,7 @@ test('only a survivor on foot walks ahead', () => {
   const free = { map: true, mode: 'move', hud: { pace: { by: 'walking' } }, scene: {} };
   assert.equal(walksFreely(free), true);
   for (const change of [
-    { mode: 'panel' }, { map: false }, { question: {} }, { lesson: {} }, { list: { id: 'look' } }, { grabbed: 'zombie' },
+    { mode: 'panel' }, { map: false }, { question: {} }, { list: { id: 'look' } }, { grabbed: 'zombie' },
     { hud: { pace: { by: 'driving' } } }, { hud: { pace: { by: 'passenger' } } }, { hud: { ...free.hud, finished: true } },
     { status: { route: { moving: true } } }, { status: { slots: { selected: 0 } } }, { scene: { window: { look_dz: 1 } } },
   ]) assert.equal(walksFreely({ ...free, ...change }), false, JSON.stringify(change));

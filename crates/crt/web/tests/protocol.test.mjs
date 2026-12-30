@@ -474,32 +474,6 @@ test('xtermColor, text helpers, and refusal messages work cleanly', () => {
   assert.match(refusalText('unreachable', 'ko'), /경로/);
 });
 
-test('Snapshot.lesson closes only on Enter/Space/Esc and suppresses repeats', () => {
-  const lessonSnap = {
-    map: true,
-    mode: 'move',
-    question: null,
-    lesson: { title: 'Tutorial', text: 'Welcome!', hint: 'Enter: Close' },
-  };
-  const liveSnap = { map: true, mode: 'move', question: null, lesson: null };
-  const guard = new KeyRepeatGuard();
-
-  for (const key of ['Enter', ' ', 'Escape']) {
-    assert.deepEqual(translateDomKey({ key, repeat: false }, lessonSnap), {
-      kind: 'command',
-      command: { cmd: 'back' },
-    });
-    assert.equal(translateDomKey({ key, repeat: true }, lessonSnap), null);
-  }
-  for (const key of ['ArrowRight', 'w', 'r', 'q', 'F5']) {
-    assert.equal(translateDomKey({ key, repeat: false }, lessonSnap), null);
-  }
-  assert.equal(guard.shouldIgnore({ key: ' ', code: 'Space', repeat: false }, lessonSnap), false);
-  assert.equal(guard.shouldIgnore({ key: ' ', code: 'Space', repeat: true }, liveSnap), true);
-  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: false }, lessonSnap), false);
-  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }, liveSnap), true);
-});
-
 test('scene.below renders after ground with furniture, contents, actors, and depth shade', () => {
   const rect = { x: 0, y: 0, w: 400, h: 400 };
   const pos = { x: 5, y: 5 };
@@ -1190,7 +1164,7 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
   assert.equal(xtermColor(14), BN_COLORS.LCYAN);
   assert.equal(xtermColor(15), BN_COLORS.WHITE);
 
-  const idleMap = { map: true, mode: 'move', editing: false, question: null, lesson: null, hud: { pace: { by: 'walking' } } };
+  const idleMap = { map: true, mode: 'move', editing: false, question: null, hud: { pace: { by: 'walking' } } };
   const drivingMap = { ...idleMap, hud: { pace: { by: 'driving', speed: 2 } } };
   const bn = { keymap: 'bn' };
 
@@ -1259,7 +1233,7 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
   }
 
   // Modals keep native keys (no BN idle-map remapping).
-  const invSnap = { map: false, mode: 'inventory', editing: false, question: null, lesson: null };
+  const invSnap = { map: false, mode: 'inventory', editing: false, question: null };
   assert.deepEqual(translateDomKey({ key: 'r' }, invSnap, bn), { kind: 'command', command: { cmd: 'press', key: { char: 'r' } } });
   assert.deepEqual(translateDomKey({ key: 'Escape' }, invSnap, bn), { kind: 'command', command: { cmd: 'press', key: 'esc' } });
 

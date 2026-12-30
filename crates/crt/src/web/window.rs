@@ -37,7 +37,6 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         let at = Point { x, y };
         if in_slots
             || game.question.is_some()
-            || !game.lessons.is_empty()
             || !map_mode(game)
             || mode != game.mode
             || action != game.action_number()

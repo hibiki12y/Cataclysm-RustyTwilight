@@ -174,6 +174,18 @@ export function newDraft(catalog, name, seed = randomSeed()) {
   };
 }
 
+/** What suits the first campaign after the tutorial: an evacuee in a shelter
+ * with the full pack of a camper. The player can change all of it. */
+export function suggestCharacter(catalog, options) {
+  selectScenario(catalog, options, 'evacuee');
+  if (catalog.scenarios.get(options.scenario).professions.includes('camper')) options.profession = 'camper';
+  normalize(catalog, options);
+  const { initial } = catalog.rules;
+  const free = getPool(options) === 'multiple' ? initial.stats
+    : totalPoints(catalog) - catalog.professions.get(options.profession).points;
+  for (let i = 0; i < Math.min(free, 8); ++i) stepStat(options, STATS[i % STATS.length][0], 1);
+}
+
 /** BN resets purchases, age and occupation when changing scenarios. The
  * player's identity, hair and choice of point system survive the change. */
 export function selectScenario(catalog, options, id, random = Math.random) {

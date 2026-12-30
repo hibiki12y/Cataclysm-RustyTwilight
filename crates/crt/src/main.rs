@@ -58,8 +58,8 @@ const HELP: &str =
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
-  --tutorial       Learn the basic actions in BN's tutorial house. Its save is
-                   crt-tutorial.json, or the file of --save or --load.
+  --tutorial       Learn the game in short chapters. The progress is kept in
+                   crt-tutorial-2.json, or in the file of --save.
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
@@ -541,10 +541,23 @@ fn tutorial_allows_flag(arg: Option<&str>) -> bool {
 
 fn main() -> Result<()> {
     let language = spoken(env::args_os());
-    run().map_err(|e| compat::translate(e, language))
+    run(env::args_os().skip(1)).map_err(|e| compat::translate(e, language))
 }
 
-fn run() -> Result<()> {
+/// Start again as `crt --tutorial`, with a save beside that of the game.
+fn run_tutorial(data_dir: &Path, locale: Option<&'static Locale>, save: &Path) -> Result<()> {
+    let mut args: Vec<OsString> = vec!["--tutorial".into(), "--data-dir".into(), data_dir.into()];
+    if let Some(locale) = locale {
+        args.extend(["--lang".into(), locale.id.into()]);
+    }
+    args.extend([
+        "--save".into(),
+        mission::tutorial::save_path(Some(save)).into(),
+    ]);
+    run(args.into_iter())
+}
+
+fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     let mut web_addr = None;
@@ -559,6 +572,8 @@ fn run() -> Result<()> {
     let mut tutorial = false;
     // Every other option chooses another game.
     let mut tutorial_alone = true;
+    // Whoever names more than files has played before.
+    let mut newcomer = true;
     let mut locale: Option<&'static Locale> = None;
     let mut seed = None;
     let mut spawns = None;
@@ -593,9 +608,13 @@ fn run() -> Result<()> {
     let mut load_path = None;
     let mut save_path = None;
     let mut autosave_path = None;
-    let mut args = env::args_os().skip(1).peekable();
+    let mut args = args.peekable();
     while let Some(arg) = args.next() {
         tutorial_alone &= tutorial_allows_flag(arg.to_str());
+        newcomer &= matches!(
+            arg.to_str(),
+            Some("--campaign" | "--lang" | "--data-dir" | "--save" | "--autosave")
+        );
         #[cfg(feature = "graphics")]
         {
             title &= matches!(
@@ -1214,7 +1233,6 @@ fn run() -> Result<()> {
         }
         campaign = true;
         survival = true;
-        seed = Some(mission::tutorial::SEED);
     }
     if compatibility.import.is_some() {
         powers.implants = true;
@@ -1562,10 +1580,45 @@ fn run() -> Result<()> {
             autosave_path.as_deref(),
         );
     }
-    let saved = load_path
+    let mut saved = load_path
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
+    if newcomer {
+        let save = save_path.as_deref().unwrap_or(Path::new("crt-save.json"));
+        let known = save.exists() || autosave_path.as_ref().is_some_and(|path| path.exists());
+        if !known && terminal::offers_tutorial(save, language)? {
+            return run_tutorial(&data_dir, locale, save);
+        }
+    }
+    if tutorial && matches!(command, Command::Play) {
+        // The progress is kept without being asked for a file.
+        let path = save_path.get_or_insert_with(|| mission::tutorial::save_path(None));
+        if path.try_exists()? {
+            saved = Some(checkpoint::load(path)?);
+        } else if Path::new(mission::tutorial::FIRST_SAVE).exists() {
+            mission::tutorial::tell_new(language);
+        }
+    }
+    if saved
+        .as_ref()
+        .is_some_and(checkpoint::Checkpoint::first_tutorial)
+    {
+        mission::tutorial::tell_new(language);
+        let old = if tutorial {
+            save_path.take()
+        } else {
+            load_path.take()
+        };
+        // The old file stays as it is, whatever file the player named.
+        if save_path.is_none() || save_path == old {
+            save_path = Some(mission::tutorial::save_path(old.as_deref()));
+        }
+        autosave_path = autosave_path.filter(|path| Some(path) != old.as_ref());
+        saved = None;
+        tutorial = true;
+        campaign = true;
+    }
     let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
     if matches!(
         command,
@@ -1616,7 +1669,7 @@ fn run() -> Result<()> {
         loose_cells: false,
         unpacked: false,
         reject_overfilled_guns: false,
-        tutorial,
+        tutorial: None,
         campaign,
         campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
@@ -2095,13 +2148,7 @@ fn run() -> Result<()> {
                 .as_deref()
                 .or(load_path.as_deref())
                 .map(std::borrow::Cow::Borrowed)
-                .unwrap_or_else(|| {
-                    if tutorial {
-                        mission::tutorial::save_path(None).into()
-                    } else {
-                        Path::new("crt-save.json").into()
-                    }
-                });
+                .unwrap_or_else(|| Path::new("crt-save.json").into());
             let manual_path = manual_path.as_ref();
             let mods_dir = plan
                 .as_ref()
@@ -2257,13 +2304,21 @@ fn run() -> Result<()> {
                 }
                 Ok((session, autosave, load))
             };
-            let restore = |saved, path| {
-                let game = checkpoint::restore_authorized(saved, &data, maps, approved)
-                    .with_context(|| format!("loading {}", Path::display(path)))?;
+            let restore = |saved: checkpoint::Checkpoint, path| {
+                let course = maps.filter(|_| saved.course.is_some());
+                let game = match course {
+                    Some(maps) => client::tutorial::resume(saved, &data, maps)
+                        .and_then(|game| game.context("no progress of the tutorial")),
+                    None => checkpoint::restore_authorized(saved, &data, maps, approved),
+                };
+                let game = game.with_context(|| format!("loading {}", Path::display(path)))?;
                 prepare(game, Some(path))
             };
             let (mut session, mut autosave, loaded_from) = match saved {
-                Some(saved) => restore(saved, load_path.as_deref().expect("save path"))?,
+                Some(saved) => {
+                    let path = load_path.as_deref().or(save_path.as_deref());
+                    restore(saved, path.expect("save path"))?
+                }
                 None => {
                     if let Some(hazard) = hazard {
                         hazard::check(hazard, &data)?;
@@ -2302,7 +2357,6 @@ fn run() -> Result<()> {
                         }
                         if interactive
                             && options.campaign
-                            && !tutorial
                             && !manual
                             && !dangerous
                             && !is_import
@@ -2312,7 +2366,6 @@ fn run() -> Result<()> {
                         }
                         let mut session = Session::new(game);
                         session.set_export_language(language);
-                        session.teach();
                         Ok(session)
                     };
                     if let Some(server) = web_server.as_mut().filter(|_| create_in_browser) {
@@ -2339,7 +2392,8 @@ fn run() -> Result<()> {
                         };
                         ready
                     } else if tutorial {
-                        prepare(setup_game(Start::tutorial(&data))?, None)?
+                        let maps = maps.context("the tutorial needs the maps of BN")?;
+                        prepare(client::tutorial::first(&data, maps)?, None)?
                     } else {
                         prepare(setup_game(start(&data))?, None)?
                     }
@@ -2348,7 +2402,7 @@ fn run() -> Result<()> {
             #[cfg(feature = "lua")]
             mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
             // A game that ends with an error of the terminal is saved first.
-            let mut ended = Ok(());
+            let mut ended = Ok(terminal::End::Quit);
             if interactive {
                 let mut storage = client::slots::Storage {
                     manual: &slot,
@@ -2402,7 +2456,14 @@ fn run() -> Result<()> {
                 }
                 autosave.save(&session)?;
             }
-            ended?;
+            if ended? == terminal::End::Tutorial {
+                return run_tutorial(&data_dir, locale, manual_path);
+            }
+            if let Some(course) = &session.course {
+                if course.wish == Some(mission::tutorial::Wish::Create) {
+                    println!("{}", mission::tutorial::first_campaign(language));
+                }
+            }
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
                 if session.menu.deploying {
@@ -2813,6 +2874,10 @@ fn report(game: &Mission) -> serde_json::Value {
             result["relay"] = json!([game.relay.x, game.relay.y]);
         }
         result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
+    }
+    if let Some(chapter) = game.tutorial() {
+        result["seed"] = game.seed().into();
+        result["tutorial"] = chapter.id.into();
     }
     if game.world.manual_pickup() {
         result["manual_pickup"] = true.into();
@@ -4150,7 +4215,7 @@ mod cli_tests {
     /// What: `--tutorial` accepts `--web` alongside `--graphics`/`--lang`/save
     /// flags while still rejecting unrelated campaign options.
     /// Why: `tutorial_alone` previously rejected `--tutorial --web` even though
-    /// the Web client implements `#lesson-modal`.
+    /// the Web client shows the goals too.
     /// How: check `tutorial_allows_flag` on allowed and disallowed CLI flags.
     #[test]
     fn tutorial_allows_web_flag() {

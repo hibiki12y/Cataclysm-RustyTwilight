@@ -6,7 +6,7 @@ pub use complex::{Building, BuildingStart};
 mod frontier;
 pub(crate) mod geography;
 pub(crate) use geography::SIZE;
-pub use geography::{walking_path, ScenarioStart};
+pub use geography::{walking_path, PracticeGround, ScenarioStart};
 pub(crate) mod levels;
 mod procedural;
 mod terrain;

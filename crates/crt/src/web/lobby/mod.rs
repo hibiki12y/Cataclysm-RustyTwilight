@@ -30,8 +30,8 @@ use serde::Deserialize;
 use auth::{validate_username, AuthStore};
 use room::{run_room, RoomEvent, RoomParams};
 use state::{
-    valid_save_id, LobbyState, RoomHandle, RoomSummary, UserSlotGuard, MAX_HTTP_CONNS,
-    ROOM_IDLE_REAP,
+    tutorial_player, tutorial_room, valid_save_id, LobbyState, RoomHandle, RoomSummary,
+    UserSlotGuard, MAX_HTTP_CONNS, ROOM_IDLE_REAP, TUTORIAL_SAVE,
 };
 pub(crate) use state::{DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
@@ -42,6 +42,7 @@ use super::{
     ScopeShutdown, ServerTimeouts, StaticRoots, WebBind, WsFrameEvent, MAX_POST_BODY,
 };
 use crate::{
+    mission::tutorial,
     translate::{Languages, Locale},
     view::Language,
 };
@@ -87,6 +88,13 @@ enum PlayBody {
     },
     Resume {
         save_id: String,
+        expected_user: Option<String>,
+    },
+    /// Go on with the tutorial, or start it. Uses the same account or guest
+    /// session as a campaign. `done` holds chapters finished in this browser.
+    Tutorial {
+        #[serde(default)]
+        done: std::collections::BTreeSet<String>,
         expected_user: Option<String>,
     },
 }
@@ -270,7 +278,8 @@ struct RequestCtx<'a> {
 }
 
 fn is_valid_room_id(raw: &str) -> bool {
-    validate_username(raw).is_ok() && raw == raw.to_ascii_lowercase()
+    let base = tutorial_player(raw).unwrap_or(raw);
+    validate_username(base).is_ok() && base == base.to_ascii_lowercase()
 }
 
 fn player_url(room: &str, save_id: &str) -> String {
@@ -289,6 +298,10 @@ fn room_player<'a>(
     room: &str,
     auth: &AuthStore,
 ) -> Result<Option<RoomPlayer<'a>>, (u16, &'static str)> {
+    let learner = tutorial_player(room);
+    if learner.is_some() && !req.query.starts_with("role=player") {
+        return Err((403, "Forbidden"));
+    }
     if req.query == "role=watch" || (req.query.is_empty() && req.path.starts_with("/api/")) {
         return Ok(None);
     }
@@ -298,7 +311,7 @@ fn room_player<'a>(
         .filter(|id| valid_save_id(id))
         .ok_or((400, "Bad Request"))?;
     let (token, user) = auth.authenticate(req).ok_or((401, "Unauthorized"))?;
-    if user.user != room {
+    if user.user != learner.unwrap_or(room) {
         return Err((403, "Forbidden"));
     }
     Ok(Some(RoomPlayer { save_id, token }))
@@ -507,10 +520,12 @@ fn handle_request<'env>(
                 return;
             }
             if let Some(revoked) = auth.logout(&req) {
-                if let Some(room_tx) = lobby.room_sender(&revoked.user, None) {
-                    let _ = room_tx.try_send(RoomEvent::RevokeSession {
-                        session_token: revoked.token,
-                    });
+                for room in [tutorial_room(&revoked.user), revoked.user] {
+                    if let Some(room_tx) = lobby.room_sender(&room, None) {
+                        let _ = room_tx.try_send(RoomEvent::RevokeSession {
+                            session_token: revoked.token.clone(),
+                        });
+                    }
                 }
             }
             let cookie = auth.clear_cookie_header();
@@ -559,18 +574,26 @@ fn handle_request<'env>(
                 );
                 return;
             };
+            let learning = matches!(form, PlayBody::Tutorial { .. });
             // A second browser tab can have changed the login since this
             // draft or save list was opened. Never start under that account.
             let expected = match &form {
-                PlayBody::New { expected_user, .. } | PlayBody::Resume { expected_user, .. } => {
-                    expected_user
-                }
+                PlayBody::New { expected_user, .. }
+                | PlayBody::Resume { expected_user, .. }
+                | PlayBody::Tutorial { expected_user, .. } => expected_user,
             };
             if expected.as_ref().is_some_and(|id| id != &user.user) {
                 return json_error(&mut stream, &req.method, 409, "Conflict", "account_changed");
             }
-            if let Some(active) = lobby.active_room_for(&user.user) {
-                if matches!(&form, PlayBody::Resume { save_id, .. } if save_id == &active.save_id) {
+            let room_id = if learning {
+                tutorial_room(&user.user)
+            } else {
+                user.user.clone()
+            };
+            if let Some(active) = lobby.active_room_for(&room_id) {
+                if learning
+                    || matches!(&form, PlayBody::Resume { save_id, .. } if save_id == &active.save_id)
+                {
                     let payload = serde_json::json!({
                         "ok": true, "room_id": active.room_id, "save_id": active.save_id, "resumed": true,
                         "play_url": player_url(&active.room_id, &active.save_id),
@@ -588,7 +611,7 @@ fn handle_request<'env>(
                 json_error(&mut stream, &req.method, 409, "Conflict", "room_active");
                 return;
             }
-            let lease = match lobby.reserve_room(&user.user) {
+            let lease = match lobby.reserve_room(&room_id) {
                 Ok(lease) => lease,
                 Err("room_active") => {
                     return json_error(&mut stream, &req.method, 409, "Conflict", "room_active");
@@ -598,6 +621,7 @@ fn handle_request<'env>(
                 }
             };
             let user_dir = lobby.user_saves(&user.user);
+            let tutorial_dir = lobby.tutorial_save_dir(&user.user);
             let approved = ctx.compatibility.map_or(&[][..], |s| s.approved_scripts());
             #[cfg(feature = "lua")]
             let _room_scripts = maps.isolated_scripts();
@@ -695,14 +719,36 @@ fn handle_request<'env>(
                         };
                     (session, survivor, save_id, Some(path))
                 }
+                PlayBody::Tutorial { done, .. } => {
+                    let survivor = ctx.creator.survivor(tutorial::survivor());
+                    let game =
+                        room::load_tutorial(data, maps, &tutorial_dir, done, ctx.default_lang);
+                    let (game, load) = match game {
+                        Ok(game) => game,
+                        Err(err) => {
+                            eprintln!("crt --lobby could not start the tutorial: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "start_failed",
+                            );
+                        }
+                    };
+                    (game, survivor, TUTORIAL_SAVE.to_owned(), load)
+                }
             };
             let resumed = load_path.is_some();
-            let save_dir = user_dir.join(&save_id);
+            let save_dir = if learning {
+                tutorial_dir
+            } else {
+                user_dir.join(&save_id)
+            };
             let manual_path = save_dir.join("character.json");
             let autosave_path = save_dir.join("autosave.json");
             let (room_tx, room_rx) = mpsc::sync_channel::<RoomEvent>(ROOM_EXTERNAL_CAP);
             let player_connected = Arc::new(AtomicBool::new(false));
-            let room_id = user.user.clone();
             let handle = RoomHandle {
                 room_id: room_id.clone(),
                 save_id: save_id.clone(),
@@ -862,8 +908,9 @@ fn handle_request<'env>(
                 let _ = http::write_error(&mut stream, 404, "Not Found", "");
                 return;
             };
+            let owner = tutorial_player(room_id).unwrap_or(room_id);
             let (role, transfer_user, session_token) = match player {
-                Some(p) => (Role::Player, Some(room_id), Some(p.token)),
+                Some(p) => (Role::Player, Some(owner), Some(p.token)),
                 None => (Role::Watch, None, None),
             };
             let Some(user_guard) = lobby.try_acquire_slot(transfer_user) else {
