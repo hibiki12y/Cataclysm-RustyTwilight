@@ -48,7 +48,7 @@ fn round_trip(game: &mut Session<'_>) {
 /// after a turn. Why: opening a save builds the start anew from the seed, which
 /// must put every round, part and drink where it was. How: start each one in
 /// its first scenario and load it twice. No loose gun may lose its stats to the
-/// parts that BN fits to it.
+/// parts that BN fits to it. Gear without room always has a message.
 #[test]
 fn a_new_game_of_every_profession_opens_again() {
     let (data, _) = checkout();
@@ -63,6 +63,9 @@ fn a_new_game_of_every_profession_opens_again() {
         let mut game = play(&scene.id, job);
         assert!(game.initial.packed_start());
         let world = &game.mission.world;
+        let left = game.mission.tumbled();
+        let told = crate::view::messages::tumbled(&game.mission);
+        assert_eq!(told.is_none(), left.is_empty(), "{job}: {left:?}");
         for it in world.instances() {
             let bare = data.gun_stats(it.kind).is_some() && world.fitted_gun_stats(it.id).is_none();
             assert!(!bare, "{} has bad parts", world.item_id(it.kind));

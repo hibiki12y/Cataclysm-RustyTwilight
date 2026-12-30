@@ -528,7 +528,15 @@ impl<'a> Session<'a> {
         debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
         debug_assert!(opened.is_ok(), "the order of arrest is a panel");
+        session.tell_tumbled();
         session
+    }
+
+    /// A start says which gear found no room. A save keeps the message.
+    fn tell_tumbled(&mut self) {
+        if let Some(message) = crate::view::messages::tumbled(&self.mission) {
+            self.observe_message(message);
+        }
     }
 
     pub(crate) fn set_export_dir(&mut self, dir: Option<&std::path::Path>) {
@@ -1876,6 +1884,7 @@ impl<'a> Session<'a> {
                 self.announced = None;
                 self.history = Default::default();
                 self.safe_mode = crate::safe_mode::SafeMode::at_start(&self.mission);
+                self.tell_tumbled();
                 self.scenario_controls = Default::default();
                 self.lessons.clear();
                 self.teach();

@@ -35,6 +35,34 @@ pub(crate) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option
     Some(Message::new(tone, ko?.trim(), en?.trim()))
 }
 
+/// BN `drop_on_map` for things that tumble down. BN drops them in the first
+/// turn, and here they lie there from the start.
+pub(crate) fn tumbled(game: &Mission) -> Option<Message> {
+    let world = &game.world;
+    let ids = game.tumbled().iter();
+    let fallen: Vec<_> = ids.filter_map(|&id| world.instance(id)).collect();
+    let first = fallen.first()?;
+    let cell = world.map().at(first.position?)?;
+    let one_type = fallen.iter().all(|it| it.kind == first.kind);
+    let count: u64 = fallen.iter().map(|it| u64::from(it.count)).sum();
+    both(Tone::Danger, |view| {
+        let ground = view.ground_name(cell.furniture.unwrap_or(cell.terrain));
+        let tr = |ko: String, en: String| Some(view.language.text(&ko, &en).to_owned());
+        if !one_type {
+            return tr(
+                format!("몇몇 물품이 {ground}(으)로 굴러떨어졌습니다."),
+                format!("Some items tumble to the {ground}."),
+            );
+        }
+        let name = view.language.counted_item(world, first.kind, count);
+        let verb = if count == 1 { "tumbles" } else { "tumble" };
+        tr(
+            format!("{name}(이)가 {ground}(으)로 굴러떨어졌습니다."),
+            format!("Your {name} {verb} to the {ground}."),
+        )
+    })
+}
+
 /// What the last recorded action tells, in the order of the events. `passed`
 /// says that it took time: only then the wounds and events are its own.
 /// `fresh` says the same of the result and the reports.

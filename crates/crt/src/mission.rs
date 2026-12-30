@@ -869,6 +869,9 @@ impl Start<'_> {
                     campaign.starting_cells = issued.device_cells;
                     campaign.packed_start = outfit.packed;
                     campaign.capped_loads = issued.capped_loads;
+                    if outfit.packed {
+                        campaign.tumbled.clone_from(&issued.ground);
+                    }
                     if outfit.transfer_overflow {
                         campaign.starting_gear = issued.ground;
                     }
