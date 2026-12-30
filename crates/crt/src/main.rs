@@ -3117,7 +3117,7 @@ fn report(game: &Mission) -> serde_json::Value {
         if game.world.senses_enabled() {
             let world = &game.world;
             result["senses"] = json!({
-                "light_on": world.light_on(), "lamp_seconds": world.lamp_seconds(),
+                "light_on": world.carries_light(), "lamp_seconds": world.lamp_seconds(),
                 "ambient_light": world.ambient_light(), "light": world.light_at(point),
                 "sound": world.sound_at(point), "scent": world.scent_at(point),
                 "known_tiles": world.known_tiles(),

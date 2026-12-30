@@ -161,6 +161,24 @@ impl World<'_> {
         self.in_wave(gates::NPC_TRADE_BARTER)
     }
 
+    /// Whether people trade only if their dialogue offers it, as in BN. The
+    /// valley of CRT has a trade menu for everybody.
+    pub(super) fn trades_by_talk(&self) -> bool {
+        self.in_wave(gates::NPC_TRADE_OFFER) && self.map.native.is_some()
+    }
+
+    /// Whether this resident trades with the survivor. An ally does, and one
+    /// who owes for a mission pays with goods.
+    pub fn can_trade(&self, id: u32) -> bool {
+        self.npc(id).is_some_and(|npc| {
+            !self.trades_by_talk()
+                || self.is_ally(npc)
+                || npc.credit > 0
+                || self.negotiation(id).is_some()
+                || self.talk_trades(npc)
+        })
+    }
+
     /// What a stock may hold.
     pub(in crate::world) fn stocks(&self, name: &str) -> bool {
         if self.trade_base(name).is_some() {

@@ -14,9 +14,10 @@
 // Release 0.211.0 ended at b617d59e90466b6b35bb99e458eb2715a3f3e26b.
 // Release 0.212.0 ended at 650b0d121451304d51902f7507d22348c685c3ef.
 // Release 0.213.0 ended at bcd1ab9439ca2d3a59a59f481226f3c8b2daa18e.
+// Release 0.214.0 ended at 85a329d65010578c47af3bd5b57de713cbf655b6.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 7;
+pub const OPEN: u16 = 8;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -47,6 +48,7 @@ pub const B_MONSTER_PURSUIT: u16 = 3; // B07
 pub const B_OLD_VERSIONS: u16 = 3; // B16
 pub const B_OPEN_VESSELS: u16 = 4; // BN drinks standing on the ground
 pub const B_OVERMAP_HORDES: u16 = 3; // B12
+pub const B_OWN_LIGHT: u16 = 7; // Character::active_light has carried lights only
 pub const B_PARTIAL_CONSTRUCTION: u16 = 3; // B10
 pub const B_PLANTED_CROPS: u16 = 3; // B19
 pub const B_SEALED_CANS: u16 = 3; // B06
@@ -156,9 +158,11 @@ pub const ITEMS_GUN_AUXILIARY_UPS: u16 = 3; // I16
 pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
+pub const ITEMS_HAND_REACH: u16 = 7; // item::obtain, avatar::wield and w/W of the pickup list, also from cargo
 pub const ITEMS_FILL_BUCKETS: u16 = 5; // allow_bucket of get_remaining_capacity_for_liquid
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
 pub const ITEMS_IMPORT_STATE: u16 = 3; // I20
+pub const ITEMS_LAYERED_GLOVES: u16 = 7; // Character::can_wear layers gloves in new games
 pub const ITEMS_LAYER_PENALTY: u16 = 3; // The + of the encumbrance rows
 pub const ITEMS_METAL_CUTTING: u16 = 3; // I15
 pub const ITEMS_NESTED_STORAGE_CORE: u16 = 3; // I09
@@ -216,6 +220,8 @@ pub const MISC_STATISTICS_EVENTS: u16 = 3; // X01
 pub const MISC_STATISTICS_GOALS: u16 = 3; // X01
 pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
+pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
+pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05
 pub const NPC_CLASS_LESSON: u16 = 3; // N05
@@ -226,6 +232,7 @@ pub const NPC_DIALOGUE_PROGRESS: u16 = 3; // N01
 pub const NPC_DIALOGUE_UI: u16 = 3; // N01
 pub const NPC_DIRECT_CONTROL: u16 = 3; // N09
 pub const NPC_DISTANT_FOLLOWERS: u16 = 3; // N06
+pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign_guard
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
@@ -236,6 +243,7 @@ pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
+pub const NPC_TRADE_OFFER: u16 = 7; // talk_function::start_trade alone opens a trade
 pub const NPC_TRADE_RESTOCK: u16 = 3; // N02
 pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
@@ -257,6 +265,7 @@ pub const SM_BIONIC_SENSES: u16 = 3; // M05
 pub const SM_BIONIC_SURVIVAL: u16 = 3; // M05
 pub const SM_CBM_SLOTS: u16 = 5; // CBM_SLOTS_ENABLED of imported and valley characters
 pub const SM_CLIMATE_GEAR: u16 = 3; // S15, S22
+pub const SM_CRAVING_CLOCK: u16 = 7; // add_morale lasts an hour without a time
 pub const SM_DIET: u16 = 3; // S06, S19
 pub const SM_DIVING: u16 = 3; // S14
 pub const SM_DREAMS: u16 = 3; // S10
@@ -277,6 +286,7 @@ pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quali
 pub const SM_OPERATIONS: u16 = OPEN; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
+pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = OPEN; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
