@@ -24,7 +24,7 @@ pub use openings::{Opening, OpeningResident};
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub(in crate::world) use self::{
@@ -119,6 +119,8 @@ pub(super) struct Senses {
     /// How far a square is for eyes and light, see `World::optics`.
     optics: Optics,
     battery_moves: u32,
+    /// The valley supplies a lamp. A BN survivor has only what they carry.
+    lamp: bool,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
     /// Terrain seen before its area could be populated, including rock and open air.
@@ -200,6 +202,7 @@ impl Senses {
                 indoors: false,
             },
             battery_moves: LAMP_CAPACITY,
+            lamp: true,
             here: Trace::default(),
             parked: BTreeMap::new(),
             scouted: BTreeMap::new(),
@@ -721,6 +724,25 @@ impl World<'_> {
         self.senses.as_ref().is_some_and(|s| s.light_on)
     }
 
+    /// Whether a light that the survivor has with them is on.
+    pub fn carries_light(&self) -> bool {
+        self.light_on() || self.tool_lights().0 > 0
+    }
+
+    /// Whether the survivor has the lamp that the valley supplies.
+    pub fn has_lamp(&self) -> bool {
+        self.senses.as_ref().is_some_and(|s| s.lamp)
+    }
+
+    /// Start without the lamp of the valley, as in BN.
+    pub fn withhold_lamp(&mut self) -> Result<()> {
+        ensure!(self.elapsed_moves == 0, "start already played");
+        let s = self.senses.as_mut().context("no senses")?;
+        s.lamp = false;
+        s.battery_moves = 0;
+        Ok(())
+    }
+
     /// Remaining portable light runtime, rounded up to whole seconds.
     pub fn lamp_seconds(&self) -> u32 {
         self.senses
@@ -731,7 +753,8 @@ impl World<'_> {
     /// The supplied lamp uses its own reserve. An explicit attempt to turn
     /// an exhausted lamp back on draws from one compatible carried light cell.
     pub(super) fn toggle_light(&mut self) -> Result<Outcome, Outcome> {
-        let s = self.senses.as_ref().ok_or(Outcome::Blocked)?;
+        let s = self.senses.as_ref().filter(|s| s.lamp);
+        let s = s.ok_or(Outcome::Blocked)?;
         let mut reserve = s.battery_moves;
         if reserve == 0 {
             let cell = self

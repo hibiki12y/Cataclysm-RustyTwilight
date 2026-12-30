@@ -8,7 +8,7 @@ pub use clock::ClockStart;
 mod diary;
 #[cfg(test)]
 pub(crate) use diary::DiaryChange;
-pub(crate) use diary::{format_change, format_time, Diary};
+pub(crate) use diary::{format_change, format_date, format_time, Diary};
 mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;
@@ -1062,6 +1062,11 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Senses {
                 if !game.world.senses_enabled() {
                     game.world.enable_senses(calendar)?;
+                }
+                if (self.tutorial || game.scenario_world() || game.imported_world())
+                    && game.world.in_wave(crt_core::gates::B_OWN_LIGHT)
+                {
+                    game.world.withhold_lamp()?;
                 }
                 if self.campaign_rules >= CampaignRules::NativeSpellStudy {
                     game.world.enable_passive_lights()?;

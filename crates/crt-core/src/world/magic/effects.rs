@@ -168,6 +168,25 @@ impl World<'_> {
             })
             .sum()
     }
+    /// Survivor snapshot with effective `strength` and `dexterity` after active
+    /// mutations, implants, drugs, addictions, radiation, spells, relics, stat
+    /// growth, and ailments.
+    pub fn effective_survivor(&self) -> Option<Survivor> {
+        self.spell_survivor()
+    }
+
+    /// Effective STR, DEX, INT, and PER after all active simulation modifiers.
+    pub fn effective_attributes(&self) -> Option<crate::character::Attributes> {
+        let survivor = self.spell_survivor()?;
+        let base_int = self.training().map_or(8, |t| t.stats.intelligence);
+        Some(crate::character::Attributes {
+            strength: survivor.strength,
+            dexterity: survivor.dexterity,
+            intelligence: self.effective_intelligence(base_int),
+            perception: self.perception(),
+        })
+    }
+
     pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
         let mut s = self.survivor?;
         let limit = i32::from(self.stat_limit(20));

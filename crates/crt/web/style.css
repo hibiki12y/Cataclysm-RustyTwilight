@@ -1212,6 +1212,10 @@ body {
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-first { flex: 0 0 2ch; }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+/* A narrow list wraps the date of a page and cuts the text that follows. */
+.viewport-modal[data-panel="diary"] .list-cell-first { flex: 0 0 auto; }
+.viewport-modal[data-panel="diary"] .list-cell-rest { flex: 1 1 auto; min-width: 0; white-space: normal; }
+.viewport-modal[data-panel="diary"] .list-cell-rest:last-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .examine-dialog .edit-form,
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="examine"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,

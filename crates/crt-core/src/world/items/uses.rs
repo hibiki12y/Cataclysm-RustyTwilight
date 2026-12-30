@@ -763,6 +763,24 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The light of an item before and after a use that does nothing but
+    /// switch it. A fuse or a flare cannot be put out again and is none.
+    pub fn switched_light(&self, item: &ItemUse<'_>) -> Option<[u16; 2]> {
+        let UseRule::Transform(rule) = &item.action.rule else {
+            return None;
+        };
+        let to = self.transform_target(item.kind, rule)?;
+        let returns = self.uses_of(to).into_iter().flatten().any(|(_, action)| {
+            let UseRule::Transform(rule) = &action.rule else {
+                return false;
+            };
+            self.transform_target(to, rule) == Some(item.kind)
+        });
+        let light = |kind| self.item_definition(kind).map(super::active::light);
+        let levels = [light(item.kind)?, light(to)?];
+        (returns && levels[0] != levels[1]).then_some(levels)
+    }
+
     fn one_way(&self, from: Item, action: &UseAction) -> bool {
         let UseRule::Transform(rule) = &action.rule else {
             return false;
