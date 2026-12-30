@@ -29,7 +29,7 @@ impl Monster<'_> {
     }
 
     fn companion_menu(&self) -> bool {
-        if self.summon.is_some() || !self.friendly_animal() {
+        if self.is_passing() || !self.friendly_animal() {
             return false;
         }
         // A payment or hacking prompt takes priority over mfriend_menu.

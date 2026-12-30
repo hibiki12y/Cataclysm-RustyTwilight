@@ -241,14 +241,17 @@ pub(crate) enum Rest {
 }
 
 impl Rest {
-    /// `open`: no time has passed since the disturbance.
+    /// `open`: no time has passed since the disturbance. Nobody asks about an
+    /// older one, and its items may be gone.
     fn valid(&self, task: Task, world: &World, open: bool) -> bool {
         match self {
             Self::Work(rest) => task == Task::of_work(rest) && (!open || world.can_go_on(rest)),
             Self::Moves(moves) => moves.task() == Some(task) && moves.valid(world),
-            Self::Haul(rest) => task == Task::MoveItems && world.hauling() && rest.valid(),
+            Self::Haul(rest) => {
+                task == Task::MoveItems && (!open || world.hauling()) && rest.valid()
+            }
             Self::Drops(rest) => task == Task::Drop && rest.valid(),
-            Self::Pickup(rest) => task == Task::PickUp && rest.valid(world),
+            Self::Pickup(rest) => task == Task::PickUp && (!open || rest.valid(world)),
         }
     }
 

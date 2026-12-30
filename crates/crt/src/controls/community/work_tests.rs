@@ -5,8 +5,11 @@ use crt_core::{
 };
 
 use crate::{
-    client::tests::checkout,
-    controls::{panels::tests::frames, CommunityMenu, Session},
+    client::tests::{checkout, shelter},
+    controls::{
+        panels::tests::{frames, reload},
+        CommunityInput, CommunityMenu, CommunityReport, Session,
+    },
     mission::{CampaignRules, Start},
 };
 
@@ -261,4 +264,43 @@ fn new_labor_orders_render_and_assign_from_the_screen() {
         game.mission.world.resident_labor(id),
         Some(LaborKind::Build)
     );
+}
+
+/// What: a game opens again after a talk with a hallucination. Why: the talk
+/// left a report without any time in it, and the save check refused the game
+/// for good. How: ask an imagined person about work and load the game, then do
+/// the same with the report that releases before 0.219.0 have written.
+#[test]
+fn a_talk_with_a_hallucination_leaves_no_report() {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let id = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find_map(|at| world.spawn_hallucination_npc(at).ok())
+        .expect("a free square");
+    let at = CommunityMenu::neighbors(world)
+        .position(|n| n.id == id)
+        .unwrap();
+    game.key('"').unwrap();
+    (0..at).for_each(|_| game.key(']').unwrap());
+    game.key(CommunityInput::Guard.key()).unwrap();
+    game.key('.').unwrap();
+    assert!(!game.mission.world.npc(id).unwrap().alive());
+    assert_eq!(game.mission.community_report(), None);
+    reload(&game);
+
+    let campaign = game.mission.campaign.as_mut().unwrap();
+    campaign.community_report = Some(CommunityReport {
+        id,
+        input: CommunityInput::Guard,
+        moves: 0,
+        received: 0,
+        learned: Vec::new(),
+        completed: None,
+        claim: None,
+        message: String::new(),
+    });
+    assert_eq!(reload(&game).mission.community_report(), None);
 }

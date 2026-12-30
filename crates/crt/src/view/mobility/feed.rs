@@ -43,6 +43,13 @@ impl View {
                 Tone::Warn,
                 tr(" 동물이 먹이를 거부했습니다.", " Animal refused the food."),
             ),
+            Vanished => (
+                Tone::Warn,
+                tr(
+                    " 먹이를 주려 했지만 사라졌습니다!",
+                    " You try to feed it, but it vanishes!",
+                ),
+            ),
             Declined => (
                 Tone::Warn,
                 tr(" 먹이를 주지 않았습니다.", " Feeding declined."),

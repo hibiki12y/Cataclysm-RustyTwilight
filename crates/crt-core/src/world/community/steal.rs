@@ -112,13 +112,8 @@ impl World<'_> {
         ensure!(zone == self.active_zone(), "move closer to interact");
         let taken = match &loot.source {
             &Source::Carried(item) => {
-                let npc = self.npc_mut(id);
-                if let Some(gear) = &mut npc.gear {
-                    gear.carried.retain(|&other| other != item);
-                    if gear.ids().next().is_none() {
-                        npc.gear = None;
-                    }
-                }
+                self.npc_mut(id).forget_item(item);
+                self.rebuild_companion_gear(id, None, Some(item));
                 self.drop_stored_items(&zone, self.player, std::iter::once(item));
                 vec![item]
             }
