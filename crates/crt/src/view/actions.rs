@@ -438,7 +438,7 @@ impl Language {
             items.extend([
                 ('o', tr("문 열기", "Open door")),
                 ('c', tr("문 닫기", "Close door")),
-                ('.', tr("한 턴 대기", "Wait")),
+                ('.', tr("한 턴 대기", "Pause")),
             ]);
             if mission.survival {
                 items.extend([

@@ -258,4 +258,16 @@ mod tests {
             }
         }
     }
+
+    /// What: the F1 menu of a new survivor names each action once. Why: two
+    /// different ones were called Wait (#185). How: compare the labels.
+    #[test]
+    fn the_menu_has_no_two_waits() {
+        let game = crate::client::tests::shelter();
+        for (language, name) in [(Language::En, "Wait"), (Language::Ko, "기다리기")] {
+            let choices = language.choices(&game);
+            let waits = choices.iter().filter(|item| item.label == name);
+            assert_eq!(waits.count(), 1);
+        }
+    }
 }
