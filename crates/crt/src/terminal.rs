@@ -17,6 +17,7 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
+use crate::translate::{Languages, Locale};
 use crate::view::{
     actions::{has_twin, ActionItem},
     Language, View, MIN_COLS, MIN_ROWS,
@@ -557,9 +558,11 @@ fn next_event(lost: &AtomicBool) -> io::Result<Option<Event>> {
 pub(crate) fn play<'a>(
     session: &mut Session<'a>,
     view: View,
+    languages: Languages,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
-    match interact(session, view, storage) {
+    let tongues = Tongues::new(languages, view.language);
+    match interact(session, view, tongues, storage) {
         // Reading or writing a lost terminal fails. That is no other error.
         Err(_) if !io::stdin().is_terminal() => Ok(()),
         ended => ended,
@@ -583,11 +586,40 @@ fn toggles_language(
                 .is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Language)))
 }
 
-fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut Session) {
-    view.language = match view.language {
-        Language::Ko => Language::En,
-        Language::En | Language::Loaded(_) => Language::Ko,
-    };
+/// The two languages of F2, Korean and one other, with their files.
+struct Tongues {
+    languages: Languages,
+    other: &'static Locale,
+}
+
+impl Tongues {
+    fn new(languages: Languages, start: Language) -> Self {
+        let other = if start.korean() { Language::En } else { start };
+        Self {
+            languages,
+            other: other.locale(),
+        }
+    }
+
+    /// Files are read once, at the first change. A broken one was reported
+    /// at the start or leaves the texts of the game.
+    fn after(&mut self, language: Language) -> Language {
+        let locale = if language.korean() {
+            self.other
+        } else {
+            Language::Ko.locale()
+        };
+        self.languages.open(locale).0
+    }
+}
+
+fn flip_language(
+    view: &mut View,
+    tongues: &mut Tongues,
+    actions: &mut Option<Actions>,
+    session: &mut Session,
+) {
+    view.language = tongues.after(view.language);
     session.set_export_language(view.language);
     if let Some(menu) = actions {
         let index = menu.index;
@@ -606,6 +638,7 @@ fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut S
 fn interact<'a>(
     session: &mut Session<'a>,
     mut view: View,
+    mut tongues: Tongues,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
     let _screen = Screen::open()?;
@@ -655,7 +688,7 @@ fn interact<'a>(
                     continue;
                 };
                 if toggles_language(key, &keyboard.actions, session, size) {
-                    flip_language(&mut view, &mut keyboard.actions, session);
+                    flip_language(&mut view, &mut tongues, &mut keyboard.actions, session);
                     continue;
                 }
                 let waited = std::mem::take(&mut idle) + ready.elapsed();
@@ -689,6 +722,7 @@ fn interact<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use unicode_width::UnicodeWidthStr;
 
     /// What it checks: the last resort of a lost terminal does not end the
@@ -1218,6 +1252,7 @@ mod tests {
             language: Language::Ko,
             color: false,
         };
+        let mut tongues = Tongues::new(Languages::new(Path::new(""), None), view.language);
         let mut menu = Some(Actions::main(Language::Ko));
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert!(toggles_language(
@@ -1226,7 +1261,7 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &mut game);
+        flip_language(&mut view, &mut tongues, &mut menu, &mut game);
         assert_eq!(view.language, Language::En);
         assert_eq!(game.export_language(), Language::En);
         assert!(menu.as_ref().unwrap().is_main());
@@ -1240,7 +1275,7 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &mut game);
+        flip_language(&mut view, &mut tongues, &mut menu, &mut game);
         assert_eq!(view.language, Language::Ko);
         assert_eq!(game.export_language(), Language::Ko);
         assert_eq!(menu.as_ref().unwrap().index, 2);
@@ -1250,5 +1285,35 @@ mod tests {
             &game,
             (40, 10)
         ));
+    }
+
+    /// What: F2 changes between English and the Korean files that were loaded
+    /// at the start. Why: the first press stayed Korean and dropped the files
+    /// (#166). How: install one entry, press F2 four times and compare.
+    #[test]
+    fn f2_keeps_the_loaded_files() {
+        let root = std::env::temp_dir().join(format!("crt-f2-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/json")).unwrap();
+        std::fs::create_dir_all(root.join("lang/po")).unwrap();
+        let entry = "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+                     \"Content-Transfer-Encoding: 8bit\\n\"\n\n\
+                     msgid \"boxer shorts\"\nmsgstr \"번역된 사각팬티\"\n";
+        std::fs::write(root.join("lang/po/ko.po"), entry).unwrap();
+        let mut languages = Languages::new(&root.join("data/json"), None);
+        let (ko, notices) = languages.open(Language::Ko.locale());
+        assert!(notices.is_empty() && matches!(ko, Language::Loaded(_)));
+        let mut game =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        let mut view = View {
+            language: ko,
+            color: false,
+        };
+        let mut tongues = Tongues::new(languages, ko);
+        for expected in [Language::En, ko, Language::En, ko] {
+            flip_language(&mut view, &mut tongues, &mut None, &mut game);
+            assert_eq!(view.language, expected);
+            assert_eq!(game.export_language(), expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

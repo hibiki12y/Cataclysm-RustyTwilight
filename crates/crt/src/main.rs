@@ -2379,7 +2379,7 @@ fn run() -> Result<()> {
                     let language = open_language(&mut languages, locale);
                     session.set_export_language(language);
                     let view = View { language, color };
-                    ended = terminal::play(&mut session, view, &mut storage);
+                    ended = terminal::play(&mut session, view, languages, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
