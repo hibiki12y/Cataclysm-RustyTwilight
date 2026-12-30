@@ -1080,21 +1080,27 @@ def check_death(name, initial, continued):
 
 
 def check_salvage(continued, replay, check_reload, origin, resumed):
-    """Take the magazines, then try the 100 kg wreck with and without overload."""
+    """Take the magazines, then try the 100 kg wreck with full and with free hands.
+
+    It is below four times the capacity, but too bulky for a pack in either mode.
+    """
     items = continued["item_instances"]
     (wreck,) = [it for it in items if it["id"] == "broken_secubot"]
     (hammer,) = [it for it in items if it["id"] == "hammer_sledge"]
     loads = [it for it in items if it["id"] == "stanag30"]
     take = "".join(f",{it['instance']}." for it in loads)
+    lift = f",{wreck['instance']}."
     # Free both hands before lifting the wreck in either mode.
-    pickup = take + f";{hammer['instance']}*1.,{wreck['instance']}."
+    pickup = take + f";{hammer['instance']}*1." + lift
+    lifted = dict(wreck, position=None, equipped=True)
     for name, start, keys, expected in (
-        ("safe", ["--load", resumed], pickup, wreck),
+        ("hands_full", ["--load", resumed], take + lift, wreck),
+        ("safe", ["--load", resumed], pickup, lifted),
         (
             "overloaded",
             [*origin, "--manual-pickup", "--dangerous-pickups"],
             "dd" + pickup,
-            dict(wreck, position=None, equipped=True),
+            lifted,
         ),
     ):
         slot = resumed.with_name(f"{name}.json")

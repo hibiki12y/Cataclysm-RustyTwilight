@@ -134,11 +134,12 @@ def prepare_mask(press, tr):
 
 def drive_truck(press, tr, save, before):
     """Keep navigation free and commit only the dose and mask preparation."""
-    drive = press("$", "Food Truck", tr("J 냉장·냉동", "J coolers"), "0/45 W")
+    name = tr("푸드 트럭", "Food Truck")
+    drive = press("$", name, tr("J 냉장·냉동", "J coolers"), "0/45 W")
     # The arrows drive, which a survivor outside the truck cannot do.
     blocked = tr("위치·차량 상태", "Check position, vehicle state")
     for key in [UP, DOWN]:
-        press(key, "Food Truck", "0/45 W", blocked)
+        press(key, name, "0/45 W", blocked)
     coolers = press("j", "> 1   #3", tr("J/K 선택", "J/K select"))
     press(DOWN, "> 2   #5", "minifreezer")
     if press(UP) != coolers:
@@ -788,7 +789,8 @@ def death_effects(press, tr, save, before, *, name):
     press("d")
     if name == "wreck_magazines":
         wear = tr("손상 125", "wear 125")
-        heavy = tr("무게 초과", "Too heavy")
+        # 100 kg is below four times the capacity, but 65 L fit in no backpack.
+        bulky = tr("수납 불가", "No room")
 
         def magazines(key, *labels):
             page = press(key, *labels, "5.56x45mm", "×1")
@@ -801,13 +803,13 @@ def death_effects(press, tr, save, before, *, name):
             save()
             press(key)
 
-        magazines(",", wear, heavy)
+        magazines(",", wear, bulky)
         press("d")
-        magazines(",", wear, heavy)
+        magazines(",", wear, bulky)
         for key in ",4.,5.,6.":
             press(key)
         magazines(";")
-        page = press(",", wear, heavy)
+        page = press(",", wear, bulky)
         if "5.56x45mm" in page:
             raise RuntimeError(f"picked magazines still on the floor\n{page}")
         press(",")

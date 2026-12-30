@@ -143,11 +143,13 @@ def survivors(root):
 
     # The 1,000 requested lumps arrive loose. Step off the starting
     # square and back to collect the overflow before heading to the gate.
+    # They weigh 530 kg, and nobody lifts more than four times the capacity
+    # of 13 kg and 4 kg for each point of strength.
     character(
         root / "rider.sav",
         turn=43200,
         name="Rider",
-        str_max=16,
+        str_max=32,
         dex_max=14,
         per_max=10,
         stamina=10000,
