@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     checkpoint,
     client::{tests::Table, Command, Input, Reply},
+    mission::CampaignRules,
     view::View,
 };
 use crt_core::Wave;
@@ -601,4 +602,38 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
             .any(|l| matches!(l.id, "DARK" | "DARK_NO_FLASH")),
         "dark basement lesson should not fire while lamp is on"
     );
+}
+
+/// A tutorial under the rules of an older release.
+fn old_tutorial(release: &str) -> Session<'static> {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut start = crate::mission::Start::tutorial(data);
+    start.campaign_rules = CampaignRules::Wave(Wave::of_release(release).unwrap());
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.teach();
+    game
+}
+
+/// Checks: the house holds one of each thing of BN's `mapgen_tutorial`, and a
+/// tutorial of 0.211.0 keeps its 117 things.
+/// Why: a pack of 50 rounds was placed 50 times, which hid the gun on the
+/// rack.
+/// How: count the things of a new game and of one with the old rules, then
+/// open a save of the old one.
+#[test]
+fn the_house_holds_each_thing_once() {
+    let (data, maps) = crate::client::tests::checkout();
+    let count = |game: &Session, id: &str| {
+        let all = game.mission.world.instances();
+        all.filter(|it| data.item_id(it.kind) == id).count()
+    };
+    let game = new_tutorial();
+    for id in ["9mm", "9mmP", "uzi", "uzimag", "cig", "codeine", "machete"] {
+        assert_eq!(count(&game, id), 1, "{id}");
+    }
+    let old = old_tutorial("0.211.0");
+    let bytes = checkpoint::encode(data, &old).unwrap();
+    let old = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(count(&old, "9mm"), 50);
+    assert_eq!(old.mission.world.instances().count(), 117);
 }

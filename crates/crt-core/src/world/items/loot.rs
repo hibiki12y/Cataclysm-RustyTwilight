@@ -5,9 +5,9 @@
 use super::found::separate;
 use super::{ammunition::Load, Item, World};
 use crate::{
-    crafting::Alterations, mapgen::FoundPiece, random::Random, Catalog, GunStats, SpawnKind,
+    crafting::Alterations, mapgen::FoundPiece, random::Random, Catalog, GunStats, Point, SpawnKind,
 };
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 
 /// What is left of one compartment. BN limits volume and the number of items,
 /// never the weight.
@@ -191,6 +191,22 @@ impl World<'_> {
         for _ in 0..count {
             self.items.consume_one(id);
         }
+    }
+
+    /// BN `map::spawn_item`: one new item with the charges and the fit that the
+    /// dice give it.
+    pub fn spawn_item(&mut self, at: Point, id: &str, seed: u64) -> Result<()> {
+        let data = self.map.catalog();
+        ensure!(data.has_item(id), "unknown item {id}");
+        let mut rng = Random(seed);
+        let piece = data.new_piece(id, &mut rng);
+        let placed = self.put_piece(at, &piece);
+        ensure!(!placed.is_empty(), "no place for {id} at {at:?}");
+        for id in placed.into_iter().flatten() {
+            let kind = self.instance(id).context("new item")?.kind;
+            self.fit_loot(id, kind, &mut rng);
+        }
+        Ok(())
     }
 
     /// BN gives one in three of the group items of a variable size the fit.

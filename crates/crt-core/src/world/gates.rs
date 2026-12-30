@@ -212,6 +212,7 @@ pub const MISC_STATISTICS_EVENTS: u16 = 3; // X01
 pub const MISC_STATISTICS_GOALS: u16 = 3; // X01
 pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
+pub const MISC_TUTORIAL_STOCK: u16 = OPEN; // mapgen_tutorial spawns each item once
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05
 pub const NPC_CLASS_LESSON: u16 = 3; // N05
