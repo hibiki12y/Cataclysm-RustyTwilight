@@ -725,7 +725,8 @@ fn one_dose_brings_its_lesson() {
 /// and takes water from the pool in the basement.
 /// Why: the water lay on the floor without a vessel, so the lessons about the
 /// empty bottle and the pool had nothing to fill.
-/// How: drink both portions, go down and fill the bottle at the pool.
+/// How: drink both portions with an hour in between, go down and fill the
+/// bottle at the pool.
 #[test]
 fn the_empty_bottle_takes_water_in_the_basement() {
     let mut game = new_tutorial();
@@ -734,7 +735,7 @@ fn the_empty_bottle_takes_water_in_the_basement() {
     let seen = |game: &Session, id: &str| game.mission.tutorial().unwrap().seen.contains(id);
     assert!(seen(&game, "DRANK_WATER"));
     game.lessons.clear();
-    game.replay(&format!(";{bottle}!.")).unwrap();
+    game.replay(&format!("~3;{bottle}!.")).unwrap();
     assert!(game.mission.world.contents(bottle).is_none());
 
     walk(&mut game, crate::mission::tutorial::STAIRS);
