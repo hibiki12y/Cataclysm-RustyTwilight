@@ -4,13 +4,15 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{bail, ensure, Context, Result};
-use crt_core::{crafting::ItemWork, gates, World, MOVES_PER_TURN};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use crt_core::{crafting::ItemWork, gates, HaulRest, PetStashReport, World, MOVES_PER_TURN};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    items::{DropRest, PickupRest},
     panels::{After, Deed, PanelDef, PanelMenu, Step},
     rest::Look,
+    transfer::{self, moves::Moves},
     Mode, Session,
 };
 use crate::{
@@ -19,9 +21,13 @@ use crate::{
     mission::Mission,
     view::{
         panels::{ListPanel, PanelRow},
+        transfer::left_behind,
         Language,
     },
 };
+
+#[cfg(test)]
+mod tests;
 
 /// `distraction_type`, in the order in which the manager lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -102,6 +108,11 @@ pub(crate) enum Task {
     Build,
     /// Reading, repairing, mending or taking apart one item.
     Item,
+    Drop,
+    PickUp,
+    MoveItems,
+    /// The queue of a pet's bag in an imported game.
+    Stash,
 }
 
 /// Crafting and building stop after ten minutes for each command.
@@ -126,6 +137,10 @@ impl Task {
                 ItemWork::Dismantle => ("분해", "disassembly"),
                 ItemWork::Maintain(_) => ("고치기", "mending"),
             },
+            Self::Drop => ("내려놓기", "dropping"),
+            Self::PickUp => ("줍기", "picking up"),
+            Self::MoveItems => ("물품 옮기기", "moving items"),
+            Self::Stash => world.pet_stash_activity().map(|_| ("숨기기", "stashing"))?,
             Self::Job => match world.current_work()?.job.as_str() {
                 "clear_rubble" => ("돌 치우기", "clearing that rubble"),
                 "chop_tree" => ("벌목", "chopping down a tree"),
@@ -186,10 +201,56 @@ pub(crate) struct Interruption {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ignored: BTreeSet<Distraction>,
     pub reason: Message,
+    /// The part of a transfer that has not moved. The world does not keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Box<Rest>>,
+}
+
+/// What an answer brings to its end, or leaves where it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Rest {
+    Moves(Moves),
+    Haul(HaulRest),
+    /// Lists whose items are separate commands of the record. A replay never
+    /// asks about them, so their answers are not recorded either.
+    Drops(DropRest),
+    Pickup(PickupRest),
+}
+
+impl Rest {
+    fn valid(&self, task: Task, world: &World) -> bool {
+        match self {
+            Self::Moves(moves) => moves.task() == Some(task) && moves.valid(world),
+            Self::Haul(rest) => task == Task::MoveItems && world.hauling() && rest.valid(),
+            Self::Drops(rest) => task == Task::Drop && rest.valid(),
+            Self::Pickup(rest) => task == Task::PickUp && rest.valid(world),
+        }
+    }
+
+    fn listed(&self) -> bool {
+        matches!(self, Self::Drops(_) | Self::Pickup(_))
+    }
+}
+
+/// What the news of one piece of a list means for the next one.
+pub(super) enum Heed {
+    Calm,
+    /// Something came that the player ignores.
+    Ignored,
+    Ask(Distraction, Message),
+    /// Nothing that BN has a question for.
+    Stop,
 }
 
 impl Interruption {
-    pub(crate) fn valid(&self, now: u64) -> bool {
+    pub(crate) fn valid(&self, world: &World) -> bool {
+        let now = world.elapsed_moves();
+        let carries = matches!(self.task, Task::Drop | Task::PickUp | Task::MoveItems);
+        let rest = match &self.rest {
+            Some(rest) => rest.valid(self.task, world),
+            None => !carries,
+        };
         let task = match self.task {
             Task::Sleep => self.at == now && self.kind == HostileNear && self.ignored.is_empty(),
             Task::Wait { key, left } => {
@@ -197,7 +258,7 @@ impl Interruption {
             }
             _ => self.kind != Alert,
         };
-        self.at <= now && task && self.reason.valid()
+        self.at <= now && task && rest && self.reason.valid()
     }
 
     /// Only a timed choice of the imported rest menu can ask about proximity.
@@ -295,6 +356,18 @@ pub(super) const PANEL: PanelDef = PanelDef {
             // An answered question must not come back from a save.
             game.scenario_controls.interrupted = None;
         }
+        match (row, stopped.rest.take().map(|rest| *rest)) {
+            (YES | MANAGER, Some(Rest::Moves(moves))) => {
+                transfer::moves::stop(game, moves, &stopped.reason);
+            }
+            (YES | MANAGER, Some(Rest::Haul(rest))) => {
+                game.tell(left_behind(rest.count(), Some(&stopped.reason)));
+            }
+            (YES | MANAGER, _) if stopped.task == Task::Stash => {
+                game.mission.world.cancel_pet_stash()?;
+            }
+            (_, rest) => stopped.rest = rest.map(Box::new),
+        }
         match row {
             YES => return Ok(Step::Then(After::Map)),
             MANAGER => return Ok(Step::Then(After::Distractions)),
@@ -311,6 +384,17 @@ pub(super) const PANEL: PanelDef = PanelDef {
                     .world
                     .continue_past_danger(stopped.ignored.contains(&HostileNear))?;
                 game.scenario_controls.interrupted = None;
+            }
+            Task::Drop | Task::PickUp | Task::MoveItems => match stopped.rest.map(|rest| *rest) {
+                Some(Rest::Moves(moves)) => {
+                    return transfer::moves::go_on(game, moves, stopped.ignored);
+                }
+                Some(Rest::Haul(rest)) => game.haul_on(&rest, stopped.ignored)?,
+                _ => bail!("nothing left to move"),
+            },
+            Task::Stash => {
+                let report = game.stash_on(u32::MAX, stopped.ignored)?;
+                game.report_stash(report);
             }
             task => game.go_on_with(task, stopped.ignored)?,
         }
@@ -405,7 +489,165 @@ impl Session<'_> {
             kind,
             ignored: BTreeSet::new(),
             reason,
+            rest: None,
         });
+    }
+
+    /// Whether BN's question comes when something stops a transfer.
+    pub(super) fn asks_about_transfers(&self) -> bool {
+        self.mission.scenario_world() && self.mission.world.in_wave(gates::WORK_SPOTS)
+    }
+
+    pub(super) fn ask_about_rest(
+        &mut self,
+        (kind, reason): (Distraction, Message),
+        task: Task,
+        ignored: BTreeSet<Distraction>,
+        rest: Rest,
+    ) {
+        self.scenario_controls.interrupted = Some(Interruption {
+            at: self.mission.world.elapsed_moves(),
+            task,
+            kind,
+            ignored,
+            reason,
+            rest: Some(Box::new(rest)),
+        });
+    }
+
+    /// Whether a list goes on after one of its pieces. `look` and `start` are
+    /// from before that piece.
+    pub(super) fn heed(&self, look: &Look, start: u64, ignored: &BTreeSet<Distraction>) -> Heed {
+        let world = &self.mission.world;
+        let disturbed = world.pickup_interrupted(start);
+        let news = look
+            .news(world)
+            .filter(|_| self.asks_about_transfers())
+            .map(|(kind, reason)| {
+                let off = &self.scenario_controls.ignored_distractions;
+                if off.contains(&kind) || ignored.contains(&kind) {
+                    Heed::Ignored
+                } else {
+                    Heed::Ask(kind, reason)
+                }
+            });
+        match news {
+            Some(heed) => heed,
+            None if disturbed => Heed::Stop,
+            None => Heed::Calm,
+        }
+    }
+
+    /// Answer the question of a list. Its rest goes on as commands of its own.
+    pub(super) fn answer_list(&mut self, row: u64, deed: &Deed) -> Option<Result<Step>> {
+        let stopped = open_question(self)?;
+        stopped.rest.as_ref().filter(|rest| rest.listed())?;
+        if *deed != Deed::Act('.') || !(YES..=IGNORE).contains(&row) {
+            return Some(Err(anyhow!("no such answer")));
+        }
+        let mut stopped = self.scenario_controls.interrupted.take()?;
+        let rest = *stopped.rest.take()?;
+        if matches!(row, YES | MANAGER) {
+            let left = match &rest {
+                Rest::Drops(rest) => rest.count(),
+                Rest::Pickup(rest) => rest.count(),
+                Rest::Moves(_) | Rest::Haul(_) => return None,
+            };
+            self.observe_message(left_behind(left, Some(&stopped.reason)));
+            let after = if row == YES {
+                After::Map
+            } else {
+                After::Distractions
+            };
+            return Some(Ok(Step::Then(after)));
+        }
+        if row == IGNORE {
+            stopped.ignored.insert(stopped.kind);
+        }
+        self.cancel();
+        let result = match rest {
+            Rest::Drops(rest) => self.drop_rest(rest, &stopped.ignored),
+            Rest::Pickup(rest) => self.pick_up_rest(rest, &stopped.ignored),
+            Rest::Moves(_) | Rest::Haul(_) => return None,
+        };
+        Some(result.map(|()| Step::Then(After::Map)))
+    }
+
+    /// Ask about the items that the last step did not bring along. `look` is
+    /// from before the step.
+    pub(super) fn ask_about_haul(&mut self, mut look: Look, ignored: BTreeSet<Distraction>) {
+        let off = &self.scenario_controls.ignored_distractions | &ignored;
+        loop {
+            let world = &mut self.mission.world;
+            // Without a name for the reason the report counts what stays.
+            let news = look.news(world).or_else(|| Look::seen_again(world));
+            let Some((kind, reason)) = news else {
+                return;
+            };
+            let Some(rest) = world.take_haul_rest() else {
+                return;
+            };
+            if !off.contains(&kind) {
+                let rest = Rest::Haul(rest);
+                self.ask_about_rest((kind, reason), Task::MoveItems, ignored, rest);
+                return;
+            }
+            look = Look::new(world);
+            if world.haul_on(&rest).is_err() {
+                return;
+            }
+        }
+    }
+
+    fn haul_on(&mut self, rest: &HaulRest, ignored: BTreeSet<Distraction>) -> Result<()> {
+        let look = Look::new(&self.mission.world);
+        self.mission.world.haul_on(rest)?;
+        self.scenario_controls.interrupted = None;
+        self.ask_about_haul(look, ignored);
+        Ok(())
+    }
+
+    /// Put things into the bag of a pet until the queue ends, the turns have
+    /// passed or something stops it that the player does not ignore.
+    pub(super) fn stash_on(
+        &mut self,
+        turns: u32,
+        ignored: BTreeSet<Distraction>,
+    ) -> Result<PetStashReport> {
+        let off = &self.scenario_controls.ignored_distractions | &ignored;
+        let mut sum = PetStashReport::default();
+        loop {
+            let look = Look::new(&self.mission.world);
+            let report = self.mission.world.continue_pet_stash(turns)?;
+            self.scenario_controls.interrupted = None;
+            sum = PetStashReport {
+                moves: sum.moves + report.moves,
+                elapsed_moves: sum.elapsed_moves + report.elapsed_moves,
+                stored: sum.stored + report.stored,
+                dropped: sum.dropped + report.dropped,
+                ..report
+            };
+            // A single turn is a choice of its own and needs no question.
+            if !report.interrupted || turns != u32::MAX {
+                return Ok(sum);
+            }
+            let world = &self.mission.world;
+            let news = look.news(world).or_else(|| Look::seen_again(world));
+            let Some((kind, reason)) = news else {
+                return Ok(sum);
+            };
+            if !off.contains(&kind) {
+                self.scenario_controls.interrupted = Some(Interruption {
+                    at: world.elapsed_moves(),
+                    task: Task::Stash,
+                    kind,
+                    ignored,
+                    reason,
+                    rest: None,
+                });
+                return Ok(sum);
+            }
+        }
     }
 
     /// Go on with paused work until it is done, ten minutes of crafting have
@@ -446,6 +688,7 @@ impl Session<'_> {
                     kind,
                     ignored,
                     reason,
+                    rest: None,
                 });
                 return Ok(());
             }
@@ -457,6 +700,9 @@ impl Session<'_> {
         match task {
             Task::Sleep => bail!("sleep has its own clock"),
             Task::Wait { .. } => bail!("a wait has its own clock"),
+            Task::Drop | Task::PickUp | Task::MoveItems | Task::Stash => {
+                bail!("a transfer has its own rest")
+            }
             Task::Job => return super::homestead::work::proceed(self),
             Task::Craft => {
                 let job = self.mission.world.current_craft();

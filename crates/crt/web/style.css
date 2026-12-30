@@ -1190,28 +1190,28 @@ body {
   font-size: var(--t, 12px);
 }
 
-/* The wait and sleep prompts have one answer per line, with no separate inspector. */
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) {
+/* The prompts of waits, sleep and interruptions have one answer per line, with no separate inspector. */
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) {
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   width: min(100%, 32rem);
   max-height: 100%;
   height: fit-content;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-split-body {
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-split-body {
   display: flex;
   flex: 1 1 auto;
 }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-scroll-wrap { width: 100%; border: 0; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-detail-pane,
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .modal-header-right { display: none; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-scroll-wrap { width: 100%; border: 0; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-detail-pane,
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .modal-header-right { display: none; }
 @media (pointer: coarse), (max-width: 680px) {
-  .viewport-modal[data-panel="sleep-question"] .list-row { min-height: 44px; align-items: center; }
+  .viewport-modal:is([data-panel="sleep-question"], [data-panel="interrupted"]) .list-row { min-height: 44px; align-items: center; }
 }
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"]) .list-row { padding-block: 5px; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-first { flex: 0 0 2ch; }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
-.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-first { flex: 0 0 2ch; }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-row:not(.selected) .list-cell-first { color: var(--bn-yellow); }
+.viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) .list-cell-rest { flex: 1; white-space: normal; font-size: inherit; }
 .examine-dialog .edit-form,
 .viewport-modal:is([data-panel="wait"], [data-panel="sleep"], [data-panel="examine"]) .edit-form { flex-wrap: wrap; }
 .examine-dialog .edit-label,

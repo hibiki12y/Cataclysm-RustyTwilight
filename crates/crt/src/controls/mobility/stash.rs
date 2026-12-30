@@ -1,8 +1,9 @@
 //! Select physical inventory stacks in the order requested. Replaying that
 //! order matters when equally sized items compete for space in the bag.
 use super::MobilityMenu;
+use crate::{controls::Notice, mission::Phase};
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{PetStashChoice, PetStashPlan, World};
+use crt_core::{PetStashChoice, PetStashPlan, PetStashReport, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -144,27 +145,25 @@ impl super::Session<'_> {
     /// Resume the original BN queue, including its move balance. Leaving
     /// this page preserves the queue, while N explicitly abandons it.
     pub(super) fn stash_activity_key(&mut self, key: char) -> Result<()> {
-        use crate::{controls::Notice, mission::Phase};
-        let world = &mut self.mission.world;
         let (command, notice) = match key {
             '_' | '\u{1b}' => {
                 self.cancel();
                 return Ok(());
             }
             'n' => {
-                world.cancel_pet_stash()?;
+                self.mission.world.cancel_pet_stash()?;
                 ('n', Notice::PetStashCancelled)
             }
-            'x' => ('x', Notice::PetStashProgress(world.continue_pet_stash(1)?)),
+            'x' => (
+                'x',
+                Notice::PetStashProgress(self.stash_on(1, Default::default())?),
+            ),
             '.' | 'y' => (
                 '.',
-                Notice::PetStashProgress(world.continue_pet_stash(u32::MAX)?),
+                Notice::PetStashProgress(self.stash_on(u32::MAX, Default::default())?),
             ),
             _ => bail!("continue or cancel the pet transfer"),
         };
-        if world.hp() == 0 {
-            self.mission.phase = Phase::Dead;
-        }
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
@@ -172,7 +171,17 @@ impl super::Session<'_> {
         self.commands.truncate(self.committed);
         self.commands.extend(['_', command]);
         self.commit_commands();
-        self.announce(notice);
+        match notice {
+            Notice::PetStashProgress(report) => self.report_stash(report),
+            notice => self.announce(notice),
+        }
         Ok(())
+    }
+
+    pub(in crate::controls) fn report_stash(&mut self, report: PetStashReport) {
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        self.announce(Notice::PetStashProgress(report));
     }
 }
