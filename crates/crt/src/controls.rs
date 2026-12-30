@@ -1334,6 +1334,12 @@ impl<'a> Session<'a> {
 
     /// A stopped scenario step has no action to report. Keep the warning
     /// with other free observations, including its repeat count.
+    /// Whether the safe mode keeps a survivor of a scenario from walking.
+    pub(crate) fn safe_mode_warns(&self) -> bool {
+        self.mission.world.scenario_origin().is_some()
+            && self.safe_mode.threat(&self.mission).is_some()
+    }
+
     fn safe_mode_stops_step(&mut self) -> bool {
         let Some(message) = self.safe_mode.check_step(&self.mission) else {
             return false;
