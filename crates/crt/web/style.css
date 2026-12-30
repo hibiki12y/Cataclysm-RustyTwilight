@@ -1161,6 +1161,15 @@ body {
   font-size: var(--t, 11px);
   opacity: 0.88;
 }
+/* A narrow list keeps the whole name. What stands beside it goes below. */
+@media (max-width: 680px) {
+  .viewport-modal:not([data-nearby="true"], [data-panel="diary"]) > .list-split-body .list-row { flex-wrap: wrap; row-gap: 0; }
+  .viewport-modal:not([data-nearby="true"], [data-panel="diary"], [data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) > .list-split-body {
+    .list-cell-first { flex: 1 0 auto; max-width: calc(100% - 1.2ch - 6px); white-space: normal; overflow-wrap: anywhere; }
+    .list-cell-first + .list-cell-rest { margin-left: auto; }
+    .list-cell-rest { flex-shrink: 1; max-width: calc(100% - 1.2ch - 6px); white-space: normal; overflow-wrap: anywhere; text-align: right; }
+  }
+}
 
 .list-detail-pane {
   overflow-y: auto;
@@ -4553,7 +4562,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet:not(.is-details) :is(.inventory-labels, .inventory-section) { display: none; }
   .inventory-sheet:not(.is-details) .inventory-source-column {
     display: grid;
-    grid-template-columns: repeat(12, auto);
+    flex-shrink: 0;
+    grid-template-columns: auto repeat(11, max-content);
     align-content: start;
     justify-content: start;
   }
@@ -4570,6 +4580,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .inventory-sheet .inventory-row.selected { background: transparent; }
   .inventory-sheet .inventory-row.selected > .inventory-bn { color: var(--bn-white); background: var(--bn-select); }
   .inventory-bn-letter { display: inline-block; width: 2ch; }
+  /* BN `inventory_column::set_width`: the name gives way, never a number. */
+  .inventory-sheet:not(.is-details) .inventory-list.is-tight > .inventory-source-column { flex-shrink: 1; }
+  .is-tight .inventory-bn > .inventory-bn-name { min-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
   .inventory-figure { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; text-align: right; }
   .inventory-row .inventory-denial { grid-column: 2 / -1; text-align: right; }
   .inventory-sheet .is-refused:not(.selected) .inventory-bn-name, .inventory-sheet .is-refused:not(.selected) .inventory-bn-name * { color: var(--bn-dgray); }

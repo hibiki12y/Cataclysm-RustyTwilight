@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { renderScreenModal } from '../panels.js';
+import { fitInventoryColumns, renderScreenModal } from '../panels.js';
 import { buildClientMessage, translateDomKey } from '../protocol.js';
 
 const file = new URL('../../../../data/raw/keybindings/keybindings.json', import.meta.url);
@@ -568,4 +568,46 @@ test('capacity and weapon disposal choices use physical ids and have no default 
     modal.all('pickup-cancel')[0].handlers.click();
     assert.deepEqual(sent.at(-1), { cmd: 'back' });
   }
+});
+
+// What: a wield window that is too narrow for its three columns. Why: BN puts
+// the last columns below the others and then shortens the names, but never a
+// number, by which the player compares weapons. How: columns that report the
+// sum of their widths, in windows for three, two and one of them and less.
+test('inventory columns that do not fit go below each other', () => {
+  const picture = (room, widths) => {
+    const columns = widths.map(([name, width]) => ({ name, width, childNodes: [name],
+      append(...rows) { this.childNodes.push(...rows); },
+      remove() { shown.splice(shown.indexOf(this), 1); } }));
+    const shown = [...columns];
+    const classes = [];
+    fitInventoryColumns({
+      clientWidth: room,
+      get scrollWidth() { return shown.reduce((sum, column) => sum + column.width, 0); },
+      querySelectorAll: () => columns.filter(column => column.name !== 'chosen'),
+      querySelector: () => columns.find(column => column.name === 'chosen'),
+      classList: { add: name => classes.push(name) },
+    });
+    return [shown.map(column => column.childNodes.join('+')), classes];
+  };
+  const three = [['bag', 40], ['ground', 40], ['worn', 40]];
+  assert.deepEqual(picture(120, three), [['bag', 'ground', 'worn'], []]);
+  assert.deepEqual(picture(100, three), [['bag', 'ground+worn'], []]);
+  assert.deepEqual(picture(50, three), [['bag+ground+worn'], []]);
+  assert.deepEqual(picture(30, three), [['bag+ground+worn'], ['is-tight']]);
+  const chosen = [...three, ['chosen', 20]];
+  assert.deepEqual(picture(60, chosen), [['bag+ground+worn', 'chosen'], []]);
+  assert.deepEqual(picture(50, chosen), [['bag+ground+worn'], []]);
+});
+
+// What: the styles of the two lists that once cut the text a player needs.
+// Why: no unit test has a layout, and one word in the style brings the fault
+// back. How: numbers must keep their full width, and a narrow list must wrap.
+test('numbers of the inventory and names of a narrow list are never cut', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.inventory-source-column \{[^}]*grid-template-columns: auto repeat\(11, max-content\);/);
+  const narrow = css.slice(css.indexOf('/* A narrow list keeps the whole name.')).split('\n}\n')[0];
+  assert.match(narrow, /max-width: 680px/);
+  assert.match(narrow, /\.list-row \{ flex-wrap: wrap;/);
+  assert.match(narrow, /\.list-cell-first \{ flex: 1 0 auto;[^}]*white-space: normal;/);
 });
