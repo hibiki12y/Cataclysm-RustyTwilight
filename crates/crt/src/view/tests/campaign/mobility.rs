@@ -364,8 +364,21 @@ fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
 fn held_furniture_cannot_block_a_gate_of_the_valley() {
     use crt_core::Direction::{East, North, West};
     let mut game = campaign(None);
-    game.replay("aeddvag>>>>>>>>").unwrap();
+    game.replay("aeddvag").unwrap();
     let gate = game.mission.region_exit(East).unwrap();
+    // Whoever stands in the way of the walk is fought.
+    for _ in 0..60 {
+        let world = &game.mission.world;
+        if world.player() == gate {
+            break;
+        }
+        let beside = "wasd".chars().find(|&key| {
+            let at =
+                crate::controls::direction_for_key(key).and_then(|d| world.player().neighbor(d));
+            at.is_some_and(|at| world.monsters().iter().any(|m| m.position == at))
+        });
+        game.key(beside.unwrap_or('>')).unwrap();
+    }
     assert_eq!(game.mission.world.player(), gate);
     let [north, west] = [North, West].map(|dir| gate.neighbor(dir).unwrap());
     for at in [north, west] {
