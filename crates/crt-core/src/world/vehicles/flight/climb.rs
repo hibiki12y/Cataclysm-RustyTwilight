@@ -458,6 +458,7 @@ impl World<'_> {
 
     /// The area beside the active one at the same height in a BN world. The
     /// ground there is drawn as on a visit, and the air over it is made.
+    /// Staged atomically so a failure leaves no partial floors behind.
     pub(in crate::world::vehicles) fn open_air_beside(
         &mut self,
         maps: Option<&MapLibrary>,
@@ -465,12 +466,14 @@ impl World<'_> {
     ) -> Result<()> {
         let height = self.map.elevation();
         let floors = maps.map_or(FloorSource::Bare, FloorSource::Maps);
-        let mut zone = self
+        let mut next = self.clone();
+        let mut zone = next
             .ground_beside(maps, direction)?
             .context("nothing is known of the ground there")?;
         for _ in 0..height {
-            zone = self.ensure_floor(&zone, Vertical::Up, floors)?;
+            zone = next.ensure_floor(&zone, Vertical::Up, floors)?;
         }
+        *self = next;
         Ok(())
     }
 }

@@ -21,6 +21,16 @@ use super::{
 use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
+/// Tile budget from `V_FLIGHT` on, matching `FLIGHT_MOST_AREAS` (2,048 120×120 areas).
+const FLIGHT_MAX_TILES: usize = 1 << 25;
+
+fn max_tiles(wave: Option<super::rules::Wave>) -> usize {
+    if wave.is_some_and(|w| w.reaches(super::gates::V_FLIGHT)) {
+        FLIGHT_MAX_TILES
+    } else {
+        MAX_TILES
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -364,7 +374,7 @@ impl<'a> World<'a> {
                 total.checked_add(usize::from(map.width()) * usize::from(map.height()))
             })
             .context("zone area overflow")?;
-        ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+        ensure!(tiles <= max_tiles(self.wave), "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             wave: self.wave,
@@ -691,7 +701,7 @@ impl<'a> World<'a> {
             tiles = tiles
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;
-            ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+            ensure!(tiles <= max_tiles(s.wave), "too many loaded tiles");
             // A phantasm neither lives nor dies, so it is no part of the kill count.
             generated += initial
                 .zombies

@@ -30,8 +30,20 @@ use crate::{
 const OVERMAP: i32 = 180;
 const OMTS: i32 = 5;
 const SQUARES: u32 = (OVERMAP * OVERMAP) as u32;
-/// Areas that a game can hold at once. A save may hold 2²² squares.
+/// Areas that a game can hold at once before `V_FLIGHT`. A pre-flight save
+/// may hold at most 2²² squares.
 const MOST_AREAS: usize = 256;
+/// Areas that a flying game (`V_FLIGHT`) can hold at once, covering 1,000+
+/// traversed areas plus upper floors while staying within `WorldSnapshot::MAX_ZONES`.
+const FLIGHT_MOST_AREAS: usize = 2048;
+
+fn most_areas_for(wave: Option<crate::Wave>) -> usize {
+    if wave.is_some_and(|w| w.reaches(gates::V_FLIGHT)) {
+        FLIGHT_MOST_AREAS
+    } else {
+        MOST_AREAS
+    }
+}
 /// BN spreads a pack no further than this from its mark.
 const PACK_REACH: u16 = 3;
 /// A monster drawn this near a saved vehicle could stand inside it.
@@ -577,6 +589,10 @@ impl<'a> World<'a> {
         self.undrawn_area(adjacent(origin, side))
     }
 
+    fn most_areas(&self) -> usize {
+        most_areas_for(self.wave)
+    }
+
     fn undrawn_area(&self, target: Abs) -> Option<(String, Abs)> {
         let unsaved = self.unsaved.as_ref()?;
         let start = self
@@ -589,7 +605,7 @@ impl<'a> World<'a> {
             && !unsaved.atlas.held.contains(&target)
             && (-10..=10).contains(&target[2])
             && self.zone_map(&id).is_none()
-            && self.visited_zones().count() < MOST_AREAS)
+            && self.visited_zones().count() < self.most_areas())
             .then_some((id, target))
     }
 
@@ -892,10 +908,11 @@ impl<'a> World<'a> {
             return Ok(());
         }
         let unsaved = self.unsaved.as_ref().context("unexpected drawn BN areas")?;
+        let most = self.most_areas().min(most_areas_for(saved.wave()));
         ensure!(
             !unsaved.atlas.capped
-                && areas.len() < MOST_AREAS
-                && self.visited_zones().count() + areas.len() <= MOST_AREAS,
+                && areas.len() < most
+                && self.visited_zones().count() + areas.len() <= most,
             "unexpected drawn BN areas"
         );
         let held = unsaved.atlas.held.clone();
