@@ -248,7 +248,8 @@ impl Interruption {
         let now = world.elapsed_moves();
         let carries = matches!(self.task, Task::Drop | Task::PickUp | Task::MoveItems);
         let rest = match &self.rest {
-            Some(rest) => rest.valid(self.task, world),
+            // Nobody asks about an old list, and its items may be gone.
+            Some(rest) => self.at < now || rest.valid(self.task, world),
             None => !carries,
         };
         let task = match self.task {

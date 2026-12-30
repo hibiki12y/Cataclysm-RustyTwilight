@@ -336,6 +336,28 @@ fn the_pickup_list_asks_between_its_items() {
     check_list(&mut game, &keys, "picking up", done);
 }
 
+/// What: a game opens after time has passed over a question that nobody
+/// answered. Why: its list named items that were no longer in reach, and the
+/// save check refused the game for good. How: stop a pickup, leave the question
+/// as played back keys do, step onto the items and load the game.
+#[test]
+fn an_old_question_does_not_lose_the_game() {
+    let (mut game, spoons, dir, at) = littered("spoon");
+    let key = crate::controls::step_key(dir);
+    let keys = [
+        action("pickup_manual"),
+        Command::Key { key },
+        action(&format!("pickup/toggle/{}", spoons[0])),
+    ];
+    confirm_list(&mut game, &keys);
+    assert!(title(&game, Language::En).is_some());
+    game.cancel();
+    game.mission.world.apply(crt_core::Action::Step(dir));
+    assert_eq!(game.mission.world.player(), at);
+    assert!(game.scenario_controls.interrupted.is_some());
+    assert_eq!(title(&reload(&game), Language::En), None);
+}
+
 /// What: a step with a haul asks about the items that have not come yet. Why:
 /// the rest stayed behind with a bare count. How: drag planks one square, answer
 /// No until all are here, and Yes on a copy, which leaves them there.
