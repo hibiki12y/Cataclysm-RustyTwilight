@@ -41,10 +41,7 @@ impl View {
 
     /// The question that the open item list waits for.
     pub(crate) fn meal_question(&self, game: &Session) -> Option<Prompt> {
-        if !game.menu.confirm_meal
-            || !game.mode.item_list()
-            || !game.mission.scenario_world() && !game.show_inventory_sheet()
-        {
+        if !game.menu.confirm_meal || !game.mode.item_list() {
             return None;
         }
         let tr = |ko, en| self.language.text(ko, en);

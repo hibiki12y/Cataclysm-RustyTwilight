@@ -652,7 +652,7 @@ impl World<'_> {
         }
         if obj.damage > 0 {
             ensure!(
-                obj.damage <= self.damage_limit(kind) && batch.units() == 1,
+                obj.damage <= self.marked_limit(kind) && batch.units() == 1,
                 "invalid item damage"
             );
         }
@@ -800,7 +800,7 @@ impl World<'_> {
                     && state.magazine.is_none()
                     && state.carried_damage == 0
                     && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR))
-                    && wear_fits(batch.damage, state.wear, self.damage_limit(kind)),
+                    && wear_fits(batch.damage, state.wear, self.marked_limit(kind)),
                 "invalid item state"
             );
             if state.craft.is_some() {

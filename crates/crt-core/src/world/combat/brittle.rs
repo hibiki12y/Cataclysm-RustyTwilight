@@ -30,6 +30,38 @@ pub(super) fn should_shatter(def: &ItemDefinition, strength: u8, rolls: &mut Ran
 }
 
 impl World<'_> {
+    /// BN `handle_action.cpp` `smash`: glass in the hand may break on the wall
+    /// or furniture that it hits. A mech strikes with its own fists.
+    pub(in crate::world) fn shatter_on_terrain(&mut self) {
+        if !self.in_wave(gates::ITEMS_FILL_BUCKETS) || self.hp == 0 || self.piloting_mech() {
+            return;
+        }
+        let Some((id, kind)) = self.weapon_instance().zip(self.weapon()) else {
+            return;
+        };
+        let Some(def) = self.item_definition(kind).filter(|def| can_shatter(def)) else {
+            return;
+        };
+        let vol = (def.volume_ml / 250).max(0) as u64;
+        let mut rolls = self.brittle_rolls(id);
+        if rolls.below(vol + 4) >= vol {
+            return;
+        }
+        self.shatter_weapon_item(id);
+        self.noise(self.player, SHATTER_VOLUME, self.elapsed_moves);
+        self.last_weapon_wear = Some(WeaponWearEvent {
+            id,
+            kind,
+            destroyed: true,
+        });
+        let right = rolls.below(vol + 1) as u16;
+        self.receive_damage(BodyPart::ArmR, right, InjuryKind::Cut);
+        if vol > 20 && self.hp > 0 {
+            let left = rolls.below(vol / 2 + 1) as u16;
+            self.receive_damage(BodyPart::ArmL, left, InjuryKind::Cut);
+        }
+    }
+
     /// Separate deterministic stream so brittle-weapon rolls never perturb
     /// `combat`, `wear_rolls`, `hit_rolls`, or other saved streams.
     fn brittle_rolls(&self, weapon_id: u64) -> Random {

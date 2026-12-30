@@ -82,6 +82,34 @@ test('BN overmap keys pan, change floors or close without triggering gameplay', 
   for (const key of ['g', 'G', 'r', 'p', '5', 'H', 'J', 'K', 'L']) assert.equal(input(key), null);
 });
 
+/// The switches of BN reach the server only if it knows them, blinking stays
+/// in the browser, and the text map shows a city name and hides the overlays.
+/// Wide letters take two squares, so the rows must keep their width.
+test('the overmap switches reach the server and the text map follows them', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const input = key => translateDomKey({ key }, snapshot, { keymap: 'bn' });
+  for (const key of 'BOACT') assert.equal(input(key), null, key);
+  const at = dx => [-16 + dx, -4, -1];
+  snapshot.map_notes = {
+    center: at(0), player: at(-4), explored: [], path: [at(1)], mark_cells: [{ at: at(1), known: true }],
+    entries: [{ coord: { x: at(2)[0], y: -4 }, z: -1, text: 'N:private', symbol: 'N' }],
+  };
+  snapshot.chart_tiles = { center: at(0), size: [63, 29], view: {}, cities: [[[-26, -4], '서울'], [[-16, -4], '부산']] };
+  for (const key of 'OACT') {
+    assert.deepEqual(input(key), { kind: 'command', command: { cmd: 'press', key: { char: key } } });
+  }
+  assert.deepEqual(input('B'), { kind: 'local', action: 'note_B' });
+  const row = () => text(find(modal, 'om-wide').children[14]);
+  const render = () => renderScreenModal(modal, snapshot, 'player', 'ko', { keymap: 'bn' });
+  render();
+  // The name under the cursor is left out.
+  assert.equal(row(), '#'.repeat(19) + '서울' + '#'.repeat(9) + '!N' + '#'.repeat(29));
+  snapshot.chart_tiles = { ...snapshot.chart_tiles, view: { bare: true }, cities: [] };
+  render();
+  assert.equal(row(), '#'.repeat(63));
+});
+
 /// A raw press on the scenario map would run the terminal's mark shortcut.
 /// CRT hides these controls and still uses P to save the current game.
 test('CRT overmap keys save without changing private BN marks', () => {

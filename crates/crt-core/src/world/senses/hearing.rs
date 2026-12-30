@@ -54,6 +54,55 @@ fn damage(
     (felt > 0 && felt as u64 * 100 >= roll).then(|| felt - DEAF_FROM)
 }
 
+/// What the survivor hears, as the sidebar of BN needs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SoundLevel {
+    pub decibels: i32,
+    /// The noise of this place without any event.
+    pub ambient: i32,
+}
+
+/// `dist_vol_loss`: what a sound loses on the way from the square before, in
+/// hundredths of a dB.
+const LOSS: [u16; 121] = [
+    0, 1500, 602, 352, 250, 194, 158, 134, 116, 102, 92, 83, 76, 70, 64, 60, 56, 53, 50, 47, 45,
+    42, 40, 39, 37, 35, 34, 33, 32, 30, 29, 28, 28, 27, 26, 25, 24, 24, 23, 23, 22, 21, 21, 20, 20,
+    20, 19, 19, 18, 18, 18, 17, 17, 17, 16, 16, 16, 15, 15, 15, 15, 14, 14, 14, 14, 13, 13, 13, 13,
+    13, 12, 12, 12, 12, 12, 12, 12, 11, 11, 11, 11, 11, 11, 11, 10, 10, 10, 10, 10, 10, 10, 10, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7,
+];
+
+/// `wind_noise_db`, for a wind in kilometres an hour.
+pub(super) fn wind_noise(kmh: u16) -> i32 {
+    (2.24 * f64::from(kmh) / 3.6).round().min(150.) as i32
+}
+
+impl SoundLevel {
+    pub fn relative(self) -> i32 {
+        self.decibels - self.ambient
+    }
+
+    /// `average_minvol_distance`: the squares until the sound is lost in the
+    /// noise of the place.
+    pub fn tiles(self) -> u32 {
+        let mut left = self.relative() * 100;
+        if left <= 0 {
+            return 3;
+        }
+        let mut squares = 0;
+        while left > 0 && squares < 250 {
+            squares += 1;
+            // BN goes to and fro at the end of its table, and the square
+            // beyond the table takes nothing.
+            let at = if squares < LOSS.len() { squares } else { 120 };
+            if squares <= 120 || squares % 2 == 0 {
+                left -= i32::from(LOSS[at]);
+            }
+        }
+        squares as u32
+    }
+}
+
 impl World<'_> {
     /// The protection of everything that is worn.
     pub fn hearing_protection(&self) -> HearingProtection {
@@ -216,5 +265,20 @@ mod tests {
             .filter_map(|seed| damage(127, none, 1., &mut Random(seed)))
             .collect();
         assert!(!low.is_empty() && low.iter().all(|&s| s == -3));
+    }
+
+    /// What: the number of squares in the sidebar. Why: BN shows 4 for a
+    /// step of 60 dB in a quiet room and 3 for silence, not the dB. How:
+    /// compare levels with the values that BN showed or its table gives.
+    #[test]
+    fn a_level_becomes_the_squares_of_bn() {
+        let tiles = |decibels, ambient| super::SoundLevel { decibels, ambient }.tiles();
+        assert_eq!(tiles(35, 35), 3);
+        assert_eq!(tiles(25, 35), 3);
+        assert_eq!(tiles(60, 35), 4);
+        assert_eq!(tiles(36, 35), 1);
+        assert_eq!(tiles(180, 35), 250);
+        assert_eq!(super::wind_noise(0), 0);
+        assert_eq!(super::wind_noise(16), 10);
     }
 }

@@ -176,6 +176,8 @@ fn native_transport_vehicle_uses_the_current_lane_and_clears_the_walking_guide()
     assert_eq!(s.guide_exit, Some(Direction::East));
     s.replay("$b$ew").unwrap();
     assert!(!s.guide && s.guide_exit.is_none() && s.guide_stair.is_none());
+    // A driver cannot start sleeping from the map.
+    assert!(s.open_panel("sleep").is_err());
     s.replay(&".".repeat(59)).unwrap();
     assert_eq!(s.mission.world.active_zone(), "bn/0/-72/0");
     screens(&s, |lang, screen| {
@@ -217,6 +219,7 @@ fn native_transport_rider_keeps_the_mount_and_correct_return_hint() {
     s.replay("a").unwrap();
     assert!(s.mission.world.is_riding());
     assert_eq!(s.mission.world.active_zone(), "valley");
+    assert!(s.open_panel("sleep").is_err());
 }
 
 /// A native passenger must see how to get out at both terminal widths,
@@ -235,6 +238,7 @@ fn native_boarding_passenger_has_exit_instead_of_driving_prompts() {
         },
     );
     assert!(s.mission.world.passenger_only());
+    assert!(s.lists().any(|list| list.id == "sleep"));
     screens(&s, |lang, screen| {
         assert!(screen.contains(lang.text("동승", "Passenger")), "{screen}");
         assert!(screen.contains(lang.text("$B 하차", "$B exit")), "{screen}");

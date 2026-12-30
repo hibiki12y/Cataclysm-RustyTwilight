@@ -77,6 +77,7 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::support::GENERATOR,
     &super::super::support::ZOMBIE_FUSE,
     &super::super::support::EVOLVE_KILL_STRIKE,
+    &super::super::bile_spray::BOOMER_GLOW,
     &super::super::nurse::CHECK_UP,
     &super::super::nurse::ASSIST,
     &super::super::nurse::OPERATE,

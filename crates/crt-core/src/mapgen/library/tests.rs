@@ -132,7 +132,7 @@ fn scenario_repairs_preserve_the_legacy_map_lists() {
         assert_eq!(weights, vec![weight; variants], "{id}");
         let name = format!("{id}_east");
         let tile = maps
-            .scenario_tile(data, &name, &Neighbors::default(), 42, -1)
+            .scenario_tile(data, &name, &Neighbors::default(), (42, -1), true)
             .unwrap();
         assert_eq!((tile.map.width(), tile.map.height()), (24, 24));
         assert!(tile
@@ -167,7 +167,7 @@ fn scenario_escape_entrance_keeps_its_neighbor_rules() {
             .with("above", above);
         for seed in 0..12 {
             let tile = maps
-                .scenario_tile(data, "lab_escape_entrance", &around, seed, -1)
+                .scenario_tile(data, "lab_escape_entrance", &around, (seed, -1), true)
                 .unwrap();
             let has_stairs = paint::points((24, 24))
                 .any(|p| tile.map.at(p).unwrap().terrain.id == "t_stairs_up");
@@ -186,7 +186,9 @@ fn scenario_tower_crops_damaged_siblings_before_rotation() {
     let neighbors = Neighbors::default();
     for section in &floor.sections {
         let name = format!("{}_south", section.map);
-        let tile = maps.scenario_tile(data, &name, &neighbors, 42, 0).unwrap();
+        let tile = maps
+            .scenario_tile(data, &name, &neighbors, (42, 0), true)
+            .unwrap();
         for p in paint::points((24, 24)) {
             let absolute = section.translate(p).unwrap();
             let original = floor.generated.map.at(absolute).unwrap();
@@ -199,7 +201,13 @@ fn scenario_tower_crops_damaged_siblings_before_rotation() {
         }
     }
     let basement = maps
-        .scenario_tile(data, "office_tower_collapse_b_a0", &neighbors, 42, -1)
+        .scenario_tile(
+            data,
+            "office_tower_collapse_b_a0",
+            &neighbors,
+            (42, -1),
+            true,
+        )
         .unwrap();
     assert!(!basement.spawns.iter().any(|s| s.id == "template_photonics"));
     assert_eq!(

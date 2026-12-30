@@ -8,6 +8,8 @@ pub use auto_pickup::PickupRule;
 mod batteries;
 #[cfg(test)]
 mod blast_tests;
+#[cfg(test)]
+mod bucket_tests;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;
@@ -78,6 +80,8 @@ pub(in crate::world) mod uses;
 mod vehicle;
 mod water;
 mod wear;
+#[cfg(test)]
+mod wield_tests;
 mod writing;
 pub use wear::GunModDamage;
 mod zones;
@@ -837,6 +841,10 @@ impl Items {
             quantities.carried -= 1;
         }
         if empty {
+            // The last bite or dose of what the hands hold leaves them empty.
+            if self.weapon == Some(first) {
+                self.equip_weapon(None);
+            }
             self.batches.remove(&first);
             self.unindex_batch(first, position);
             self.end_nested(first);
@@ -1478,7 +1486,15 @@ impl World<'_> {
             .items
             .batches
             .iter()
-            .filter(|(&first, b)| b.carried(item) && !self.items.equipped(first))
+            .filter(|(_, b)| b.carried(item))
+            .filter(|&(&first, _)| !self.items.equipped(first))
+            // What the hands hold goes last.
+            .chain(
+                self.items
+                    .batches
+                    .iter()
+                    .filter(|&(&first, b)| b.carried(item) && self.uses_held(first)),
+            )
             .find_map(|(&first, b)| {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
@@ -1498,7 +1514,7 @@ impl World<'_> {
         true
     }
 
-    fn limited_inventory(&self) -> bool {
+    pub(super) fn limited_inventory(&self) -> bool {
         self.manual_pickup && self.survivor.is_some()
     }
 
@@ -1535,7 +1551,7 @@ impl World<'_> {
             if !load.can_store(weight, volume, self.lifts_overload()) {
                 let slot = if self.weapon().is_none()
                     && self.mech_weapon().is_none()
-                    && self.can_wield_instance(id, kind)
+                    && self.is_weapon_instance(id, kind)
                 {
                     Outcome::Wielded(kind)
                 } else if self
@@ -1813,8 +1829,31 @@ impl World<'_> {
         else {
             return Outcome::Blocked;
         };
-        let kind = item.kind;
-        let wieldable = self.weapon_instance() == Some(id) || self.can_wield_instance(id, kind);
+        self.gear_change_of(item, false)
+    }
+
+    /// The same for the `w` of BN: a garment goes into the hands and not onto
+    /// the body, also one that is worn now.
+    pub fn wield_change(&self, id: u64) -> Outcome {
+        self.instance(id)
+            .filter(|item| self.hp > 0 && item.position.is_none())
+            .map_or(Outcome::Blocked, |item| self.gear_change_of(item, true))
+    }
+
+    /// Whether the shortcut puts this kind on although hands can hold it.
+    pub fn goes_on_body(&self, kind: Item) -> bool {
+        self.weapon_stats(kind).is_none()
+            && (self.armor_stats(kind).is_some() || self.splint_kind(kind).is_some())
+    }
+
+    fn gear_change_of(&self, item: ItemInstance, hold: bool) -> Outcome {
+        let ItemInstance { id, kind, .. } = item;
+        let garment = self.goes_on_body(kind);
+        let wieldable = self.weapon_instance() == Some(id)
+            || self.can_wield_instance(id, kind) && (hold || !garment);
+        if wieldable && garment && self.weapon_instance() != Some(id) {
+            return self.garment_in_hand(item);
+        }
         // Cuffs on the wrists stay, and nothing else can be taken in hand.
         if self
             .cuffs_locked()
@@ -1886,13 +1925,71 @@ impl World<'_> {
         }
     }
 
+    /// Whether a garment of the bag or of the body can go into the hands.
+    fn garment_in_hand(&self, item: ItemInstance) -> Outcome {
+        let ItemInstance { id, kind, .. } = item;
+        if self.cuffs_locked().is_some()
+            || self.implant_weapon().is_some()
+            || self.mech_weapon().is_some()
+        {
+            return Outcome::HandsBusy;
+        }
+        if item.equipped && self.wear_denial(id).is_some() {
+            return Outcome::Blocked;
+        }
+        // The shield that goes into the hands no longer hinders them.
+        let hindered = self.shield_instance() != Some(id) && self.hands_restricted();
+        if hindered && self.is_two_handed(id) {
+            return Outcome::HandsBusy;
+        }
+        let worn = self.items.worn.without(id);
+        if self.limited_inventory() && !self.fits_equipment(Some(id), &worn, None) {
+            return Outcome::NoStorage;
+        }
+        Outcome::Wielded(kind)
+    }
+
+    /// Moves of `Character::item_handling_cost` for a change of what the hands
+    /// hold: what they put away, and then what they take. None in older games,
+    /// where each change is one second.
+    pub(super) fn hand_moves(&self, id: u64, outcome: Outcome) -> Option<u32> {
+        if !self.in_wave(crate::world::gates::ITEMS_WIELD_ANY) {
+            return None;
+        }
+        let old = self.weapon_instance().and_then(|old| self.instance(old));
+        let stowed = old.map_or(0, |old| self.handling_moves(old));
+        match outcome {
+            Outcome::Stowed(_) => Some(stowed),
+            Outcome::Wielded(_) => Some(stowed + self.wield_moves(self.instance(id)?)),
+            _ => None,
+        }
+    }
+
     pub(super) fn toggle_instance(&mut self, id: u64) -> Outcome {
-        let outcome = self.gear_change(id);
+        self.change_gear(id, self.gear_change(id))
+    }
+
+    /// Take a carried or worn thing in hand, or put the one there away.
+    pub(super) fn wield_any(&mut self, id: u64) -> Outcome {
+        self.change_gear(id, self.wield_change(id))
+    }
+
+    fn change_gear(&mut self, id: u64, outcome: Outcome) -> Outcome {
         let held = self.weapon_instance();
         match outcome {
             Outcome::Wielded(_) => {
                 #[cfg(feature = "lua")]
                 let old_weapon = self.weapon_instance();
+                if self.items.worn.ids().any(|worn| worn == id) {
+                    #[cfg(feature = "lua")]
+                    if !self.lua_try_takeoff(id) {
+                        return Outcome::Blocked;
+                    }
+                    self.items.worn.remove(id);
+                    self.took_off(id);
+                    #[cfg(feature = "lua")]
+                    self.lua_on_item_takeoff(id);
+                }
                 self.items.isolate(id);
                 self.items.equip_weapon(Some(id));
                 #[cfg(feature = "lua")]
@@ -2020,11 +2117,43 @@ impl World<'_> {
         self.armor_instance().map(|id| self.items.batches[&id].kind)
     }
 
-    fn can_wield_instance(&self, id: u64, kind: Item) -> bool {
+    /// Whether this copy is a weapon, or the tool that the profession holds.
+    fn is_weapon_instance(&self, id: u64, kind: Item) -> bool {
         match self.items.profession_tool {
             Some((issued, tool)) if tool == kind => id == issued,
             _ => self.weapon_stats(kind).is_some(),
         }
+    }
+
+    /// Whether the hands can hold it.
+    fn can_wield_instance(&self, id: u64, kind: Item) -> bool {
+        self.is_weapon_instance(id, kind) || self.any_grip(kind).is_some()
+    }
+
+    /// BN `Character::can_wield` keeps only liquids out of the hands. A thing
+    /// that never leaves the body has its own rules.
+    pub(super) fn any_grip(&self, kind: Item) -> Option<(WeaponStats, crate::DurabilityStats)> {
+        (self.in_wave(crate::world::gates::ITEMS_WIELD_ANY) && !self.needs_container(kind))
+            .then(|| self.map.catalog().any_grip(kind))?
+    }
+
+    /// The figures of a blow with this kind in the hands, weapon or not.
+    /// [`World::weapon_stats`] answers only for what counts as a weapon.
+    pub fn grip_stats(&self, kind: Item) -> Option<WeaponStats> {
+        self.weapon_stats(kind)
+            .or_else(|| self.any_grip(kind).map(|grip| grip.0))
+    }
+
+    /// Whether this is in the hands of a game where they give what they hold
+    /// like the bag does.
+    pub(in crate::world) fn uses_held(&self, id: u64) -> bool {
+        self.items.weapon == Some(id) && self.in_wave(crate::world::gates::ITEMS_WIELD_ANY)
+    }
+
+    /// Whether the survivor can use this up or give it away: it is in the bag
+    /// or in the hands. BN searches both.
+    pub(in crate::world) fn in_bag_or_hand(&self, it: &ItemInstance) -> bool {
+        it.position.is_none() && (!it.equipped || self.uses_held(it.id))
     }
 
     fn held_tool_stats(&self, item: Item) -> Option<WeaponStats> {
@@ -2168,8 +2297,8 @@ impl World<'_> {
     }
 
     fn equipped_weapon_stats(&self) -> Option<WeaponStats> {
-        // Holding a garment during pickup gives it no weapon profile.
-        self.weapon().and_then(|item| self.weapon_stats(item))
+        // In older games a garment that the hands hold has no figures.
+        self.weapon().and_then(|item| self.grip_stats(item))
     }
 
     /// Damage per strike before limiting the hit to the target's remaining HP.

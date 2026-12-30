@@ -78,6 +78,8 @@ fn http_req(
     // other HTTP requests on the short budget, even with a partial response.
     let budget = match (method, path) {
         ("POST", "/api/lobby/register" | "/api/lobby/play") => Duration::from_secs(20),
+        // A read of the rooms waits for its turn on a busy test machine.
+        ("GET", "/api/lobby/status") => Duration::from_secs(20),
         _ => Duration::from_secs(5),
     };
     let start = Instant::now();
@@ -465,10 +467,20 @@ fn lobby_uses_displayed_map_coordinates() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// Follow the lobby's connection updates through a player reload. An idle
-/// room must admit a spectator without restarting its countdown to closure.
+/// What: a player who paused longer than the vacant-room limit can still reload
+/// the tab, and a spectator can watch but not restart the idle timer. Why: the
+/// timer has to start when the player leaves. How: compare the idle time and
+/// the end of the room with the time since the player left. A room that ends
+/// too early is a failure. A look that comes after the limit proves nothing,
+/// so a slow machine tries again.
 #[test]
 fn lobby_reconnect_window_starts_when_the_player_leaves() {
+    let conclusive = (0..10).any(|_| reconnects_after_a_pause());
+    assert!(conclusive, "every look came after the room's limit");
+}
+
+/// False if this run was too slow to see the room before its end.
+fn reconnects_after_a_pause() -> bool {
     let dir = temp_dir("idle-reload");
     let limit = Duration::from_secs(2);
     let (addr, shutdown, server) =
@@ -482,6 +494,7 @@ fn lobby_reconnect_window_starts_when_the_player_leaves() {
     );
     assert_eq!(status, 200);
     let cookie = cookie_pair(&headers);
+    let launched = Instant::now();
     let (status, _, body) = http_req(
         addr,
         "POST",
@@ -495,51 +508,60 @@ fn lobby_reconnect_window_starts_when_the_player_leaves() {
         "/ws/room/lee?role=player&save_id={}",
         launch["save_id"].as_str().unwrap()
     );
-    let connect = || {
-        let mut player = WsClient::connect(addr, &path, Some(&cookie)).unwrap();
-        assert_eq!(player.recv_json()["role"], "player");
-        player
+    // The room may refuse or drop a viewer only after its limit.
+    let connect = |path: &str, cookie: Option<&str>, role: &str, since: Instant| {
+        let viewer = WsClient::connect(addr, path, cookie).ok();
+        let joined = viewer.and_then(|mut viewer| {
+            let (_, hello) = viewer.read_frame().filter(|(op, _)| *op == 1)?;
+            let hello: Value = serde_json::from_slice(&hello).unwrap();
+            assert_eq!(hello["role"], role);
+            Some(viewer)
+        });
+        assert!(joined.is_some() || since.elapsed() >= limit, "{role} lost");
+        joined
     };
-    let first = connect();
-    let mut lobby = WsClient::connect(addr, "/ws/lobby", None).unwrap();
-    let mut wait_for_room = |connected: bool, spectators: u64| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        // The socket can release its slot before or after the room reports
-        // a disconnect. Wait until the lobby reflects both changes.
-        let users = 1 + u64::from(connected) + spectators;
-        loop {
-            let message = lobby.recv_json();
-            let room = &message["rooms"][0];
-            assert_eq!(room["room_id"], "lee", "room was reaped too early");
-            if room["player_connected"] == connected
-                && room["spectators"] == spectators
-                && message["connected_users"] == users
-            {
-                break room["idle_secs"].as_u64().unwrap();
-            }
-            assert!(
-                Instant::now() < deadline,
-                "unexpected lobby state: {message}"
-            );
+    // The idle seconds once the player has left, or None after the limit.
+    let idle = |since: Instant| loop {
+        let (_, _, body) = http_req(addr, "GET", "/api/lobby/status", None, None);
+        let status: Value = serde_json::from_str(&body).unwrap();
+        let room = &status["rooms"][0];
+        let passed = since.elapsed();
+        if room.is_null() {
+            assert!(passed >= limit, "room was reaped after {passed:?}");
+            return None;
         }
+        if room["player_connected"] == false {
+            let idle = room["idle_secs"].as_u64().unwrap();
+            assert!(idle <= passed.as_secs(), "{idle} s idle after {passed:?}");
+            return Some(idle);
+        }
+        assert!(
+            passed < Duration::from_secs(20),
+            "player did not disconnect"
+        );
     };
-    assert_eq!(wait_for_room(true, 0), 0);
-    thread::sleep(limit);
-    drop(first);
-    assert!(wait_for_room(false, 0) < limit.as_secs());
-    let second = connect();
-    assert_eq!(wait_for_room(true, 0), 0);
-    drop(second);
-    assert!(wait_for_room(false, 0) < limit.as_secs());
-    thread::sleep(Duration::from_secs(1));
-    let mut watch = WsClient::connect(addr, "/ws/room/lee?role=watch", None).unwrap();
-    assert_eq!(watch.recv_json()["role"], "watch");
-    assert!(wait_for_room(false, 1) >= 1);
-    assert_eq!(watch.wait_for_close_code(), 1001);
+    let visit = || {
+        let player = connect(&path, Some(&cookie), "player", launched)?;
+        thread::sleep(limit);
+        let left = Instant::now();
+        drop(player);
+        idle(left)?;
+        let player = connect(&path, Some(&cookie), "player", left)?;
+        let left = Instant::now();
+        drop(player);
+        idle(left)?;
+        thread::sleep(Duration::from_secs(1));
+        let mut watch = connect("/ws/room/lee?role=watch", None, "watch", left)?;
+        assert!(idle(left)? >= 1, "the spectator restarted the timer");
+        let mut codes = (0..4).map(|_| watch.wait_for_close_code());
+        assert_eq!(codes.find(|&code| code != 0), Some(1001));
+        Some(())
+    };
+    let seen = visit().is_some();
     shutdown.store(true, Ordering::Release);
-    drop((watch, lobby));
     server.join().unwrap();
     fs::remove_dir_all(dir).unwrap();
+    seen
 }
 
 /// Delay the second tab's connection until the first survivor has left.

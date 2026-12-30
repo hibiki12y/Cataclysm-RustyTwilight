@@ -26,11 +26,11 @@ import {
   resolveLobbyKeyAction,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cg9';
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg9';
-import { creationError } from './creation-model.js?v=cg9';
-import { horizon } from './horizon.js?v=cg9';
-import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg9';
+} from './lobby-protocol.js?v=cg10';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg10';
+import { creationError } from './creation-model.js?v=cg10';
+import { horizon } from './horizon.js?v=cg10';
+import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg10';
 
 const LANG_KEY = 'crt_lobby_lang';
 
@@ -696,7 +696,7 @@ function renderMorgue() {
     const outClass =
       entry.outcome === 'dead'
         ? 'morgue-outcome-dead'
-        : entry.outcome === 'victory'
+        : ['victory', 'sacrificed'].includes(entry.outcome)
           ? 'morgue-outcome-victory'
           : 'morgue-outcome-saved';
     right.className = `mono ${outClass}`;

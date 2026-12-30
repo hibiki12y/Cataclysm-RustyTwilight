@@ -4,6 +4,7 @@
 //! lines.
 
 pub(in crate::world) mod alien;
+mod bars;
 pub(in crate::world) mod dig;
 mod examine;
 mod forage;
@@ -15,6 +16,7 @@ mod logging;
 pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
+pub(in crate::world) mod portal;
 mod pry;
 mod temple;
 
@@ -68,6 +70,7 @@ pub(super) const JOBS: &[&Job] = &[
     &payment::GAS_PUMP,
     &alien::NERVES,
     &alien::SPORES,
+    &bars::SLIP,
     &marloss::HARVEST,
     &ledge::LEAP,
     &ledge::CLIMB_DOWN,
@@ -106,4 +109,6 @@ pub(super) const JOBS: &[&Job] = &[
     &hacking::PRESS_MASK,
     &hacking::LOCK_DOORS,
     &interior::EXTINGUISH,
+    &portal::CLOSE,
+    &portal::SACRIFICE,
 ];

@@ -1003,6 +1003,17 @@ impl World<'_> {
         self.reset_aim();
     }
 
+    /// Every body part at once, as the portal takes them.
+    pub(super) fn give_up_life(&mut self) {
+        if let Some(health) = &mut self.injuries {
+            for (id, part) in BodyPart::MAIN.into_iter().zip(&mut health.parts) {
+                part.hp = 0;
+                part.fractured = !id.is_vital();
+            }
+        }
+        self.die_from_needs();
+    }
+
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
@@ -1537,7 +1548,11 @@ impl crate::MutationModifiers {
         part: BodyPart,
         strength: u8,
     ) -> u16 {
-        let hp = rules.max_hp(part, strength);
+        self.vitality(rules.max_hp(part, strength))
+    }
+
+    /// The health of a part that has `hp` without these mutations.
+    pub(in crate::world) fn vitality(self, hp: u16) -> u16 {
         ((f32::from(hp) + f32::from(self.hp_adjustment))
             * (1. + self.hp_modifier + self.hp_modifier_secondary))
             .clamp(1., f32::from(u16::MAX)) as u16

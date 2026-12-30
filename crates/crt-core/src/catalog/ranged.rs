@@ -18,7 +18,7 @@ pub use modifications::{AuxiliaryGun, GunModError, GunModStats, GunModWear};
 pub(crate) use payloads::{flash_rows, FlashRow, FLASH_RANGE};
 pub use payloads::{Flash, GasCloud, Payload, PayloadTool};
 pub use pulses::{PulseRadii, PulseTool};
-pub(crate) use traits::{BlastTraits, Burst, Cookoff};
+pub(crate) use traits::{bursts_at, BlastTraits, Burst, Cookoff};
 
 use std::collections::{BTreeMap, BTreeSet};
 

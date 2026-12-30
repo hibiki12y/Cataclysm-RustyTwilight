@@ -121,6 +121,37 @@ fn yes_runs_the_only_use() {
     assert_eq!(tile(&replayed(&game), at).0, "t_pit");
 }
 
+/// What: a body without a shape is asked before it slips between bars. Why: BN
+/// asks the same, and nobody else gets a choice. How: examine the bars with and
+/// without the mutation, answer yes and stand between them.
+#[test]
+fn only_a_shapeless_body_is_asked_to_slip_through_bars() {
+    for amorphous in [false, true] {
+        let mut game = room();
+        let at = HOME.neighbor(Direction::East).unwrap();
+        let world = &mut game.mission.world;
+        if amorphous {
+            world.enable_mutations(&["AMORPHOUS"]).unwrap();
+        }
+        put(world, at, "t_bars");
+        examine(&mut game, '6');
+        if !amorphous {
+            assert_eq!(game.mode, Mode::Move);
+            continue;
+        }
+        assert_eq!(title(&game, Language::En), "Slip through the metal bars?");
+        assert_eq!(title(&game, Language::Ko), "쇠창살을(를) 빠져나갑니까?");
+        game.key('y').unwrap();
+        assert_eq!(game.mission.world.player(), at);
+        let said = |language, words: &str| {
+            let mut log = game.visible_messages();
+            log.any(|(_, m)| m.message.text(language).contains(words))
+        };
+        assert!(said(Language::Ko, "미끄러지듯이"));
+        assert!(said(Language::En, "slide right between"));
+    }
+}
+
 /// What: an object that cannot be used says why, without a menu and for free.
 /// Why: a disabled row read only "No". How: examine each object without the
 /// tool that it needs. A pit without a plank only gets its name, as in BN.

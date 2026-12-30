@@ -311,7 +311,7 @@ fn check_remains(
     };
     let rots = before.age_seconds.is_some() && saved.decay_rules.is_some();
     let elapsed = world.elapsed_moves;
-    let options = world.world_options();
+    let options = world.fastest_rot_options();
     let hottest =
         u128::from(options.rot_rate(crate::FoodStorage::Ambient.at(41., false).rot_per_hour));
     ensure!(

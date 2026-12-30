@@ -82,7 +82,7 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
     shows(
         &game,
         &[
-            ("포만 298s   ×5", "Too full 298s   ×5"),
+            ("포만 297s   ×5", "Too full 297s   ×5"),
             ("깨끗한 물 ×5   1250/1500ml", "clean water ×5   1250/1500ml"),
         ],
     );

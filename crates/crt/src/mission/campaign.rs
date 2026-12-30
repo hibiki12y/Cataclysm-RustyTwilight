@@ -808,6 +808,22 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// Whether a step to `dir` would leave held furniture on a passage that
+    /// the earlier campaigns need. BN lets it stand anywhere.
+    pub(crate) fn furniture_would_block(&self, dir: Direction) -> bool {
+        if self.campaign.is_none() || self.scenario_world() {
+            return false;
+        }
+        let Some((to, furniture)) = self.world.furniture_destination(dir) else {
+            return false;
+        };
+        self.world.map().at(to).is_some_and(|mut cell| {
+            cell.furniture = Some(furniture);
+            self.check_access(cell.move_cost().is_some(), cell, to)
+                .is_err()
+        })
+    }
+
     pub fn one_way_ascent(&self) -> bool {
         self.campaign
             .as_ref()

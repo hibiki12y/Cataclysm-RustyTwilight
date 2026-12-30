@@ -338,6 +338,7 @@ fn anvils<'a>(data: &'a Catalog, release: Option<&str>, traits: &[&str], count: 
     w.enable_mutations(traits).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
     w.enable_needs().unwrap();
     w.enable_environment(crt_core::Calendar::default(), 42)
         .unwrap();
@@ -450,4 +451,51 @@ fn too_much_weight_strains_the_body_up_to_a_bound() {
     assert!(numb.0 > 0 && numb.1 == 0, "{numb:?}");
     let old = walk(Some("0.210.0"), &["BADBACK"], 2, 100);
     assert_eq!((old.0, old.1), (0, 0));
+}
+
+/// What: a survivor with an anvil, over the plain capacity, fills a carried bag,
+/// a magazine, a gun and a bottle from the floor. What comes out of a gun falls
+/// down. Why: BN puts things in and reloads without a look at the weight, and
+/// `i_add_or_drop` keeps no more than the capacity. How: do each once now and in
+/// a game of release 0.211.0, which refused the first and kept the second.
+#[test]
+fn only_what_comes_out_of_a_thing_is_weighed() {
+    let data = real_data();
+    for (release, unweighed) in [(None, true), (Some("0.211.0"), false)] {
+        let mut w = anvils(&data, release, &[], 1);
+        let anvil = floor_ids(&w)[0];
+        let gives = ["bag_canvas", "glock_19", "glockmag", "bottle_plastic"];
+        let [bag, gun, empty, bottle] = gives.map(|id| {
+            let id = w.place_single_by_id(p(1), id).unwrap();
+            let taken = w.apply(Pickup(id));
+            assert!(matches!(taken, Outcome::PickedUp(_)), "{taken:?}");
+            id
+        });
+        assert!(matches!(w.apply(Pickup(anvil)), Outcome::PickedUp(_)));
+        assert!(w.load().weight_mg > w.load().capacity_mg);
+
+        let [rock, magazine, rounds, full] = ["rock", "glockmag", "9mm", "bottle_plastic"]
+            .map(|id| w.place_single_by_id(p(1), id).unwrap());
+        let water = data.item_kind("water_clean").unwrap();
+        w.place_liquid(full, water, 2).unwrap();
+        let put = w.put_in(rock, bag);
+        assert_eq!(put.is_ok(), unweighed, "{put:?}");
+        let filled = w.reload_selected(empty, rounds, None);
+        assert_eq!(filled.is_ok(), unweighed, "{filled:?}");
+        let loaded = w.reload_selected(gun, magazine, None);
+        assert_eq!(loaded.is_ok(), unweighed, "{loaded:?}");
+        let pour = w.apply(crt_core::Action::Pour {
+            from: full,
+            to: bottle,
+        });
+        let poured = matches!(pour, Outcome::Poured(_));
+        assert_eq!(poured, unweighed, "{pour:?}");
+        if !unweighed {
+            w.reload_selected(gun, empty, None).unwrap();
+        }
+        w.unload_selected(gun).unwrap();
+        let out = if unweighed { magazine } else { empty };
+        let place = w.instance(out).unwrap().position;
+        assert_eq!(place, unweighed.then_some(p(0)), "{release:?}");
+    }
 }

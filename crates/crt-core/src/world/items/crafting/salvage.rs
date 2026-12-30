@@ -693,7 +693,7 @@ impl World<'_> {
             }
             let def = self.item_definition(part.batch.kind).context("gun part")?;
             let position = self
-                .return_location(def.volume_for(1))
+                .return_location(def.weight_for(1), def.volume_for(1))
                 .unwrap_or(Some(square));
             let part_kind = part.batch.kind;
             part.batch.position = position;
@@ -714,7 +714,7 @@ impl World<'_> {
         if let Some(load) = self.items.ammo.loads.remove(&id) {
             let round = self.item_definition(load.ammo).context("round")?;
             let position = self
-                .return_location(round.volume_for(load.rounds))
+                .return_location(round.weight_for(load.rounds), round.volume_for(load.rounds))
                 .unwrap_or(Some(square));
             let pack = self.insert_items(load.ammo, 1, position)?;
             self.items.portions.insert(pack, load.rounds);

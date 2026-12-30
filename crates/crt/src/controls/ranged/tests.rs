@@ -111,7 +111,8 @@ fn pets_are_manual_targets_only() {
                 game.aim.unwrap(),
                 AimCursor {
                     target: enemy,
-                    thrown
+                    thrown,
+                    reach: false,
                 }
             );
         }
@@ -483,6 +484,7 @@ fn a_neutral_throw_requires_consent_outside_scenarios() {
     let cursor = AimCursor {
         target,
         thrown: Some(rock),
+        reach: false,
     };
     game.aim = Some(cursor);
     let moves = game.mission.world.elapsed_moves();
@@ -635,4 +637,132 @@ fn old_cursor_routes_and_throwing_keep_their_own_controls() {
     assert_eq!(game.aim.unwrap().target, game.mission.world.player());
     assert_eq!(game.commands(), commands);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// A shelter with this long weapon in the hands and a zombie on a square that
+/// is on none of the eight straight lines.
+fn long_weapon(kind: &str) -> (Session<'static>, Point) {
+    let mut game = equipped(&[kind]).0;
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let at = (0..25)
+        .map(|n| Point {
+            x: here.x + n % 5 - 2,
+            y: here.y + n / 5 - 2,
+        })
+        .find(|&at| {
+            let (dx, dy) = (at.x.abs_diff(here.x), at.y.abs_diff(here.y));
+            dx.min(dy) == 1
+                && dx.max(dy) == 2
+                && world.can_see(at)
+                && world.reach_line(at).stop.is_none()
+                && world.reach_line(at).meets.is_none()
+                && world.spawn_monster(at, "mon_zombie").is_ok()
+        })
+        .unwrap();
+    (game, at)
+}
+
+/// What: `/`, the fire key and Tab strike a zombie a knight's move away.
+/// Why: BN aims a long weapon with the cursor of the guns, and CRT asked for
+/// one of eight directions.
+/// How: open the cursor, look at both screens and strike.
+/// The replay and Tab give the same game.
+#[test]
+fn a_long_weapon_aims_at_any_square() {
+    let (mut game, at) = long_weapon("pike");
+    for key in ['/', '*'] {
+        game.key(key).unwrap();
+        let cursor = AimCursor {
+            target: at,
+            thrown: None,
+            reach: true,
+        };
+        assert_eq!(game.aim, Some(cursor));
+        assert!(game.commands().is_empty());
+        // There is nothing to aim, to load or to switch.
+        for key in ['m', 'o', '+', ':', 'z'] {
+            assert!(game.key(key).is_err(), "{key}");
+        }
+        check_frames(&game, |language| {
+            vec![language.text("공격 · 일시 정지", "REACH · PAUSED").into()]
+        });
+        let seen = Snapshot::new(&game, Default::default(), Language::En);
+        let aim = serde_json::to_value(&seen).unwrap()["aim"].clone();
+        assert_eq!(aim["distance"], 2, "{aim}");
+        assert!(aim.get("recoil").is_none() && aim.get("ammo").is_none());
+        if key == '/' {
+            game.key('*').unwrap();
+            assert_eq!(game.mode, Mode::Move);
+        }
+    }
+    game.key('.').unwrap();
+    let (outcome, cost) = game.mission.last.unwrap();
+    assert!(
+        matches!(outcome, Outcome::Hit | Outcome::Missed),
+        "{outcome:?}"
+    );
+    assert!(cost > 0);
+
+    let mut replay = long_weapon("pike").0;
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "the replay finds the square");
+    let mut tab = long_weapon("pike").0;
+    Table::new(&tab).done(
+        Command::Action {
+            id: "autoattack".into(),
+        },
+        &mut tab,
+    );
+    assert_same(&game, &tab, "Tab strikes the nearest enemy");
+}
+
+/// What: a long weapon asks before it strikes a peaceful resident, and tells
+/// that a square is too far away.
+/// Why: BN asks "Really attack %s?" for the chosen target of a reach attack.
+/// How: point at the broker beside the survivor, save and open the game, say
+/// no and then yes. Point four squares away with a pike of reach three.
+#[test]
+fn a_long_weapon_asks_before_it_strikes_a_resident() {
+    let mut game = equipped(&["pike"]).0;
+    let mut table = Table::new(&game);
+    let here = game.mission.world.player();
+    let target = here.neighbor(Direction::NorthWest).unwrap();
+    let id = game.mission.world.npc_at(target).unwrap().id;
+    table.press(Input::Char('*'), &mut game);
+    let start = game.aim.unwrap().target;
+    assert_eq!(start, here, "no enemy to begin with");
+    table.done(
+        Command::Click {
+            x: target.x,
+            y: target.y,
+            button: Button::Primary,
+        },
+        &mut game,
+    );
+    let mut game = reload(&game);
+    assert_eq!(game.aim.unwrap().target, target);
+    assert!(game.aim.unwrap().reach);
+    for (answer, agreed) in [(Input::Enter, false), (Input::Char('Y'), true)] {
+        let moves = game.mission.world.elapsed_moves();
+        table.press(Input::Enter, &mut game);
+        assert!(game.question.is_some());
+        table.press(answer, &mut game);
+        assert_eq!(game.mission.world.elapsed_moves() > moves, agreed);
+        assert_eq!(game.mission.world.npc(id).unwrap().hostile, agreed);
+    }
+    let mut replay = equipped(&["pike"]).0;
+    replay.replay(game.commands()).unwrap();
+    assert_same(&game, &replay, "the agreed blow");
+    assert_same(&game, &reload(&game), "saved after the blow");
+
+    let mut game = equipped(&["pike"]).0;
+    let far = Point {
+        x: here.x + 4,
+        ..here
+    };
+    game.key('/').unwrap();
+    game.aim.as_mut().unwrap().target = far;
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::OutOfRange, 0)));
 }

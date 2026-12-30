@@ -2053,6 +2053,7 @@ impl Loaded {
             "shape",
             "explode_in_fire",
             "stackable",
+            "properties",
         ] {
             if let Some(value) = record.get(key) {
                 Arc::make_mut(&mut self.slot)[key] = value.clone();
@@ -2089,6 +2090,7 @@ fn blast_traits(
         breakable: (!def.count_by_charges || slot["stackable"] == true)
             && damage_range != Some((0, 0)),
         cookoff,
+        bursts_at: ranged::bursts_at(slot),
     }
 }
 

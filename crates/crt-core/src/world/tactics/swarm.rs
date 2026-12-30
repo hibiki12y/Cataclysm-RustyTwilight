@@ -20,8 +20,13 @@ use crate::{
     BodyPart, Map, MonsterDefinition, Point, SpawnKind,
 };
 
-/// Maximum living monsters allowed in one zone before swarm spawns stop.
-pub(in crate::world) const ZONE_MONSTER_CAP: usize = 64;
+/// Living monsters of a zone at which special attacks make no more. BN has no
+/// such limit, but its monsters leave the save with the area. With this many
+/// a turn takes about 30 ms, the save grows by 0.5 MB and the reply to the
+/// browser by 30 KB. With twice as many the turn takes three times as long.
+const ZONE_MONSTER_CAP: usize = 512;
+/// The limit of games before `COMBAT_CROWDS`, which a street can fill itself.
+const OLD_ZONE_MONSTER_CAP: usize = 64;
 /// BN `leech_spawner`: stops spawning when more than 30 mobile leech plants exist.
 const LEECH_MOBILE_CAP: usize = 30;
 
@@ -151,12 +156,17 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn living_monsters(&self) -> usize {
-        self.zombies.iter().filter(|m| m.hp > 0).count()
+    fn zone_monster_cap(&self) -> usize {
+        if self.in_wave(gates::COMBAT_CROWDS) {
+            ZONE_MONSTER_CAP
+        } else {
+            OLD_ZONE_MONSTER_CAP
+        }
     }
 
-    fn under_zone_cap(&self) -> bool {
-        self.living_monsters() < ZONE_MONSTER_CAP
+    /// Whether a special attack can bring one more creature into the zone.
+    pub(super) fn under_zone_cap(&self) -> bool {
+        self.zombies.iter().filter(|m| m.hp > 0).count() < self.zone_monster_cap()
     }
 
     fn free_neighbors_radius(&self, center: Point, radius: i32) -> Vec<Point> {
@@ -853,6 +863,10 @@ mod tests {
     };
 
     fn arena(width: u16, height: u16) -> World<'static> {
+        arena_of(Wave::CURRENT, width, height)
+    }
+
+    fn arena_of(wave: Wave, width: u16, height: u16) -> World<'static> {
         let data = crate::catalog::checkout::data();
         let cell = Cell {
             terrain: data.terrain("t_dirt").unwrap(),
@@ -864,7 +878,7 @@ mod tests {
         )
         .unwrap();
         w.set_survivor(crate::Survivor::new(data)).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_wave(wave).unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
         w.enable_settlement(Calendar::default()).unwrap();
@@ -1035,8 +1049,8 @@ mod tests {
     }
 
     /// Checks: `SLIMESPRING`, `ABSORB_MEAT`, `ANTQUEEN`, `DERMATIK`, `RATKING`,
-    /// `MON_LEECH_EVOLUTION`, and `LEECH_SPAWNER` (incl. `LEECH_MOBILE_CAP` and
-    /// `ZONE_MONSTER_CAP`) all execute cleanly and survive snapshot/restore.
+    /// `MON_LEECH_EVOLUTION`, and `LEECH_SPAWNER` (incl. `LEECH_MOBILE_CAP`)
+    /// all execute cleanly and survive snapshot/restore.
     #[test]
     fn remaining_swarm_attacks_and_caps() {
         // SLIMESPRING, DERMATIK, RATKING
@@ -1124,7 +1138,7 @@ mod tests {
         let st_copy = restore_from(make_stalk(), &st);
         assert_eq!(st_copy.zombies[0].kind.id(), LEECH_BLOSSOM);
 
-        // LEECH_SPAWNER respects LEECH_MOBILE_CAP (30) and ZONE_MONSTER_CAP (64).
+        // LEECH_SPAWNER respects LEECH_MOBILE_CAP (30).
         let mut cap = arena(16, 16);
         cap.spawn_monster(Point { x: 8, y: 8 }, LEECH_BLOSSOM)
             .unwrap();
@@ -1140,26 +1154,47 @@ mod tests {
             run_attack(&mut cap, &LEECH_SPAWNER, blossom_slot, None),
             Performed::No
         );
+    }
 
-        let mut zcap = arena(20, 20);
-        zcap.spawn_monster(Point { x: 10, y: 10 }, "mon_ant_queen")
+    /// A queen beside `ants` ants of her nest and one egg.
+    fn nest(wave: Wave, ants: usize) -> (World<'static>, usize) {
+        let mut w = arena_of(wave, 40, 40);
+        let queen = Point { x: 20, y: 20 };
+        w.spawn_monster(queen, "mon_ant_queen").unwrap();
+        w.place_item_by_id(Point { x: 21, y: 20 }, "ant_egg", 1)
             .unwrap();
-        let zq_slot = zcap.zombies[0].slot();
-        for n in 0..ZONE_MONSTER_CAP {
-            let p = Point {
-                x: (n % 18) as u16 + 1,
-                y: (n / 18) as u16 + 1,
-            };
-            if p != (Point { x: 10, y: 10 }) {
-                let _ = zcap.spawn_monster(p, "mon_ant");
-            }
+        let free = (0..40 * 40)
+            .map(|n| Point {
+                x: n % 40,
+                y: n / 40,
+            })
+            .filter(|p| p.x.abs_diff(queen.x) > 1 || p.y.abs_diff(queen.y) > 1)
+            .filter(|&p| p != Point { x: 0, y: 0 })
+            .take(ants);
+        for p in free {
+            w.spawn_monster(p, "mon_ant").unwrap();
         }
-        assert!(!zcap.under_zone_cap());
-        zcap.place_item_by_id(Point { x: 11, y: 10 }, "ant_egg", 1)
-            .unwrap();
-        assert_eq!(
-            run_attack(&mut zcap, &ANTQUEEN, zq_slot, None),
-            Performed::No
-        );
+        let slot = w.zombies[0].slot();
+        (w, slot)
+    }
+
+    /// What: a queen hatches an egg in a full nest. Why: BN has no limit on
+    /// the creatures of an area, and 64 of them can stand in one street before
+    /// the first birth. How: the same egg beside 100 ants now, at the new
+    /// limit and in a game of an older release.
+    #[test]
+    fn a_crowd_does_not_stop_births() {
+        let old = Wave::of_release("0.211.0").unwrap();
+        for (wave, ants, hatches) in [
+            (Wave::CURRENT, 100, true),
+            (Wave::CURRENT, ZONE_MONSTER_CAP - 1, false),
+            (old, OLD_ZONE_MONSTER_CAP - 2, true),
+            (old, OLD_ZONE_MONSTER_CAP - 1, false),
+        ] {
+            let (mut w, queen) = nest(wave, ants);
+            let done = run_attack(&mut w, &ANTQUEEN, queen, None);
+            assert_eq!(done != Performed::No, hatches, "{ants}");
+            assert_eq!(w.monsters().len(), 1 + ants + usize::from(hatches));
+        }
     }
 }

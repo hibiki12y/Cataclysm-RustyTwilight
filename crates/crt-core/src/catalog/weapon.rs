@@ -146,6 +146,22 @@ impl WeaponStats {
         Self::profiled(item, dimensionless)
     }
 
+    /// Anything in the hands. Some things of BN weigh nothing, and wreckage
+    /// is heavier than any weapon.
+    pub(crate) fn held(item: &ItemDefinition) -> Self {
+        Self::melee(item, false).unwrap_or_else(|_| {
+            let size = |n: i64| u64::try_from(n).unwrap_or(0);
+            Self {
+                bashing: u16::try_from(item.bashing).unwrap_or(0),
+                attack_cost: 0,
+                reach: 1,
+                weight_mg: 0,
+                always_two_handed: item.flags.contains("ALWAYS_TWOHAND"),
+            }
+            .with_dimensions(size(item.weight_mg), size(item.volume_ml))
+        })
+    }
+
     pub(super) fn profiled(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
         let bashing = u16::try_from(item.bashing).context("bashing exceeds 65535")?;
         let (attack_cost, weight_mg) = if dimensionless {

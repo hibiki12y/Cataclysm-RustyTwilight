@@ -521,7 +521,7 @@ test('Esc exposes rule managers before saving and never runs game commands for a
   const handlers = { onPanel: id => chosen.push(id), onActions: () => chosen.push('actions') };
   const menu = role => buildPauseMenuItems({ role, snapshot }, handlers);
   const items = menu('player');
-  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '9', 'a', 'S']);
+  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '1', '2', '3', '5', '7', '9', 'a']);
   for (const key of ['3', '5', '9']) items.find(row => row.key === key).run();
   assert.deepEqual(chosen, ['pickup-rules', 'safe_mode', 'actions']);
   const watch = menu('watch');

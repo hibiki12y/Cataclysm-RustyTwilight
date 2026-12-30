@@ -1,7 +1,7 @@
 //! One lab.lua room in a real terrain column. The neighboring rooms control
 //! the open walls and the terrain immediately above supplies the up stairs.
 use super::{
-    entry, floors, nested, paint, Catalog, Cell, GeneratedMap, MapLibrary, Point, Random,
+    effects, entry, floors, nested, paint, Catalog, Cell, GeneratedMap, MapLibrary, Point, Random,
     SECTOR_SIZE,
 };
 use crate::mapgen::Neighbors;
@@ -12,13 +12,19 @@ pub(crate) fn scenario_lab<'a>(
     maps: &MapLibrary,
     id: &str,
     around: &Neighbors,
-    seed: u64,
-    z: i32,
+    (seed, z): (u64, i32),
+    full: bool,
 ) -> Result<Option<GeneratedMap<'a>>> {
     let room = id.strip_prefix("ice_").unwrap_or(id);
     if !matches!(
         room,
-        "lab" | "lab_core" | "lab_filler" | "lab_stairs" | "lab_finale"
+        "lab"
+            | "lab_core"
+            | "lab_filler"
+            | "lab_stairs"
+            | "lab_finale"
+            | "central_lab_core"
+            | "central_lab_stairs"
     ) {
         return Ok(None);
     }
@@ -41,7 +47,11 @@ pub(crate) fn scenario_lab<'a>(
         }
         result = underground_room(data, maps, id, around, rolls.next());
     }
-    result.map(Some)
+    let mut drawn = result?;
+    if full {
+        effects::apply(&mut drawn, id, seed)?;
+    }
+    Ok(Some(drawn))
 }
 
 fn underground_room<'a>(
@@ -95,7 +105,7 @@ fn underground_room<'a>(
     drawn.map.initial_traps.retain(|s| !edge(s.position));
     let stair = if around.toward(8).is_some_and(|s| s.contains("stairs")) {
         Some("t_stairs_up")
-    } else if room == "lab_stairs" {
+    } else if room.ends_with("lab_stairs") {
         Some("t_stairs_down")
     } else {
         None
@@ -128,7 +138,7 @@ fn underground_room<'a>(
             },
         );
     }
-    floors::lamps(&mut drawn.map, seed)?;
+    floors::lamps(&mut drawn.map, seed, room.starts_with("central_lab"))?;
     Ok(drawn)
 }
 
@@ -168,7 +178,7 @@ mod tests {
                         around.set("above", "lab_stairs");
                     }
                     let tile = maps
-                        .scenario_tile(data, id, &around, seed, z)
+                        .scenario_tile(data, id, &around, (seed, z), true)
                         .with_context(|| format!("{id} {side} {seed}"))?;
                     let spot = paint::points((SECTOR_SIZE, SECTOR_SIZE))
                         .find(|&p| dir.available(tile.map.at(p).unwrap()))

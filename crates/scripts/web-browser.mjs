@@ -81,10 +81,16 @@ export async function withBrowsers(exercise) {
   }
 }
 
+/// Read one socket message. The trace of Playwright's Firefox gives the raw
+/// UTF-8 bytes as Latin-1, so `…` would arrive as three other letters.
+export const received = (page, payload) => JSON.parse(
+  page.context().browser().browserType().name() === 'firefox'
+    ? Buffer.from(payload, 'latin1').toString() : payload);
+
 /// A tileset without overmap sprites keeps the letters and the buttons beside
 /// the chart. Choose which of the two forms of the world map to draw next.
 export const chartSprites = (page, enabled) => page.evaluate(async on => {
-  const { MapRenderer } = await import('/renderer.js?v=cg9');
+  const { MapRenderer } = await import('/renderer.js?v=cg10');
   const own = window.chartSprites ??= Object.getOwnPropertyDescriptor(MapRenderer.prototype, 'chartSprites');
   Object.defineProperty(MapRenderer.prototype, 'chartSprites', on ? own : { ...own, get: () => false });
 }, enabled);

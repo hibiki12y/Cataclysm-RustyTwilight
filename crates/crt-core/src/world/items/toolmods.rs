@@ -477,8 +477,10 @@ impl<'a> World<'a> {
         for entry in parts {
             let data = self.map.catalog();
             let kind = data.item_kind(&entry.id).context("unknown toolmod")?;
-            let volume = self.item_definition(kind).map_or(0, |d| d.volume_for(1));
-            let place = self.return_location(volume).unwrap_or(Some(square));
+            let def = self.item_definition(kind).context("toolmod")?;
+            let place = self
+                .return_location(def.weight_for(1), def.volume_for(1))
+                .unwrap_or(Some(square));
             self.release_part(kind, &entry, place)?;
         }
         Ok(())

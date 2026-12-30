@@ -336,7 +336,7 @@ impl<'a> World<'a> {
         let cell = self.work_square(p)?;
         let item = self
             .instance(id)
-            .filter(|it| it.position.is_none() && !it.equipped)
+            .filter(|it| self.in_bag_or_hand(it))
             .context("expected a carried seed")?;
         if self.hp == 0 || !self.work_site_clear(p) {
             return Ok(false);
@@ -416,7 +416,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let item = self
             .instance(id)
-            .filter(|it| it.position.is_none() && !it.equipped)
+            .filter(|it| self.in_bag_or_hand(it))
             .context("expected a carried seed")?;
         let def = data
             .definition_for_item(item.kind)

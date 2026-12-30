@@ -256,6 +256,7 @@ impl Session<'_> {
                     edge: None,
                     dz: 0,
                     fast: false,
+                    other_lines: false,
                 });
                 Ok(None)
             }

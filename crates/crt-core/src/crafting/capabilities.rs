@@ -25,13 +25,14 @@ pub(super) struct Tools {
 }
 
 /// Members of a book that older records keep outside of "book_data".
-const BOOK: [&str; 6] = [
+const BOOK: [&str; 7] = [
     "time",
     "skill",
     "max_level",
     "required_level",
     "intelligence",
     "martial_art",
+    "fun",
 ];
 
 /// Decode only what `project` looks at. Of an item without any of these

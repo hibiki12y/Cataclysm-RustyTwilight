@@ -402,7 +402,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `Character::item_handling_cost` with a base of its own.
-    fn gear_handling(&self, it: ItemInstance, base: u32, penalties: bool) -> u32 {
+    pub(super) fn gear_handling(&self, it: ItemInstance, base: u32, penalties: bool) -> u32 {
         let (weight, volume) = self.dimensions(it);
         let left = self.hand_encumbrance(Side::Left);
         let right = self.hand_encumbrance(Side::Right);
@@ -516,10 +516,10 @@ impl<'a> World<'a> {
             (UNWORN_DRAW_COST, true)
         };
         moves += self.gear_practised(inst, self.gear_handling(inst, base, penalties));
-        if next.weapon_stats(kind).is_some() {
-            match next.gear_change(item) {
+        if next.grip_stats(kind).is_some() {
+            match next.wield_change(item) {
                 Outcome::Wielded(_) => {
-                    next.toggle_instance(item);
+                    next.wield_any(item);
                 }
                 Outcome::NoStorage => return Err(GearDenial::NoRoom.into()),
                 _ => return Err(GearDenial::HandsBusy.into()),
@@ -622,7 +622,7 @@ impl<'a> World<'a> {
         if inst.position.is_some_and(|at| !self.can_pick_up_at(at)) {
             return Err(GearDenial::NotCarried);
         }
-        if self.items.equipped(ammo) {
+        if inst.position.is_none() && !self.in_bag_or_hand(&inst) {
             return Err(GearDenial::Worn);
         }
         let stats = self

@@ -8,7 +8,7 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
-        items::{Batch, ItemDrop},
+        items::{standing_vessel, Batch, ItemDrop},
         World,
     },
     DurabilityStats, Item, Outcome, WeaponStats,
@@ -186,12 +186,18 @@ impl World<'_> {
         }
     }
 
-    /// Stats of a part that only a broken weapon can put into the hand.
+    /// Stats of a thing without a weapon profile that can be in the hand: a
+    /// part that a broken weapon puts there, and an open vessel, which takes a
+    /// liquid there. BN wields any item.
     pub(in crate::world) fn held_part(&self, kind: Item) -> Option<(WeaponStats, DurabilityStats)> {
-        if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
-            return None;
+        let data = self.map().catalog();
+        let vessel = self.in_wave(gates::ITEMS_FILL_BUCKETS)
+            && data.definition_for_item(kind).is_some_and(standing_vessel);
+        if vessel {
+            return data.plain_grip(kind);
         }
-        self.map().catalog().held_part(kind)
+        self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS)
+            .then(|| data.held_part(kind))?
     }
 
     fn fragile(&self, kind: Item) -> bool {

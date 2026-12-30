@@ -91,6 +91,9 @@ impl Session<'_> {
             'Z' if self.overmap_zoom == 4 => self.overmap_zoom = 64,
             'Z' => self.overmap_zoom /= 2,
             'f' => self.overmap_fast = !self.overmap_fast,
+            'O' | 'A' | 'C' | 'T' => {
+                self.scenario_controls.map_view.toggle(key);
+            }
             '<' => self.overmap_cursor = Some([x, y, (z + 1).min(10)]),
             '>' => self.overmap_cursor = Some([x, y, (z - 1).max(-10)]),
             _ => {
@@ -440,7 +443,7 @@ mod tests {
             location: Some("sloc_shelter".into()),
             ..Default::default()
         };
-        let mission = Start {
+        let mut mission = Start {
             campaign: true,
             scenario_world: true,
             frontier_spawns: Some(false),
@@ -454,12 +457,21 @@ mod tests {
         }
         .build(data, Some(maps))
         .unwrap();
+        // Nothing to grab stands around the survivor.
+        let (zone, here) = (
+            mission.world.active_zone().to_owned(),
+            mission.world.player(),
+        );
+        for at in Direction::ALL.into_iter().filter_map(|d| here.neighbor(d)) {
+            let world = &mut mission.world;
+            world.place_test_terrain(&zone, at, "t_floor").unwrap();
+        }
         let mut game = Session::new(mission.clone());
         let mut table = Table::new(&game);
-        // The starting square has no stair or reachable vehicle. Web and
+        // The starting square has no stair and nothing to grab. Web and
         // direct bindings must explain the missing action without a turn.
         for (key, reason) in [
-            ('G', Refused::NoVehicleToGrab),
+            ('G', Refused::NothingToGrab),
             ('>', Refused::NoWayDown),
             ('[', Refused::NoWayDown),
             ('<', Refused::NoWayUp),

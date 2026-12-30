@@ -142,6 +142,17 @@ impl World<'_> {
         self.invalidate_visibility();
     }
 
+    /// Exchange everything that lies on two squares of the ground.
+    pub(in crate::world) fn swap_ground_items(&mut self, a: Point, b: Point) {
+        let [first, second] = [a, b].map(|p| self.ground_batches_at(p).collect::<Vec<_>>());
+        for (ids, to) in [(first, b), (second, a)] {
+            for id in ids {
+                self.items.move_batch_to(id, Some(to));
+            }
+        }
+        self.invalidate_visibility();
+    }
+
     fn move_on_ground(&mut self, id: u64, to: Point) -> Option<u64> {
         self.items.isolate(id);
         let from = self.items.move_batch_to(id, Some(to));

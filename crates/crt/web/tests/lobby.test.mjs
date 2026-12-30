@@ -43,6 +43,9 @@ test('lobby-protocol exposes 32-user default and BN character choices with bilin
   assert.equal(formatIdle(95, false, 'en'), 'idle 1m 35s');
   assert.equal(formatPhase('dead', 'ko'), '사망');
   assert.equal(formatPhase('saved_exit', 'en'), 'Saved exit');
+  // A closed portal, see `outcome` in `view/creation.rs`.
+  assert.equal(formatPhase('victory', 'ko'), '승리');
+  assert.equal(formatPhase('sacrificed', 'en'), 'Won by sacrifice');
   for (const { ko, en, hintKo, hintEn } of NEW_GAME_ITEMS) {
     assert(ko && en && hintKo && hintEn);
   }
