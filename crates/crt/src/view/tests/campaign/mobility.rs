@@ -355,3 +355,36 @@ fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
         replay.mission.world.elapsed_moves()
     );
 }
+
+/// The valley campaign has one gate for each neighbor, and a dresser on it
+/// would lock the survivor in. So the dresser bumps there and stays, while a
+/// chair, which can be climbed over, may stand on the gate. Lead both from the
+/// square north of the east gate onto it.
+#[test]
+fn held_furniture_cannot_block_a_gate_of_the_valley() {
+    use crt_core::Direction::{East, North, West};
+    let mut game = campaign(None);
+    game.replay("aeddvag>>>>>>>>").unwrap();
+    let gate = game.mission.region_exit(East).unwrap();
+    assert_eq!(game.mission.world.player(), gate);
+    let [north, west] = [North, West].map(|dir| gate.neighbor(dir).unwrap());
+    for at in [north, west] {
+        let world = &mut game.mission.world;
+        world.place_test_terrain("valley", at, "t_floor").unwrap();
+    }
+    game.key('a').unwrap();
+    assert_eq!(game.mission.world.player(), west);
+    for (furniture, enters) in [("f_dresser", false), ("f_chair", true)] {
+        let mut game = Session::new(game.mission.clone());
+        let world = &mut game.mission.world;
+        world.place_test_furniture(north, furniture).unwrap();
+        world.grab_furniture(north).unwrap();
+        let before = world.elapsed_moves();
+        game.key('s').unwrap();
+        let world = &game.mission.world;
+        assert_eq!(world.player(), west);
+        assert!(world.elapsed_moves() > before);
+        let held = world.furniture_grab().unwrap().0;
+        assert_eq!(held, if enters { gate } else { north }, "{furniture}");
+    }
+}

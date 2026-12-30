@@ -308,4 +308,27 @@ mod tests {
             resumed(&game);
         }
     }
+
+    /// Somebody of the shelter stands north-west. A pull of the dresser that way would change
+    /// places with them, which needs free hands. Nothing moves and no time
+    /// passes.
+    #[test]
+    fn nobody_changes_places_with_furniture_in_hand() {
+        let mut game = floor(&[(1, 1, "f_dresser")]);
+        let here = game.mission.world.player();
+        let friend = here.neighbor(Direction::NorthWest).unwrap();
+        assert!(game.mission.world.npc_at(friend).is_some());
+        for key in ['G', '.'] {
+            game.key(key).unwrap();
+        }
+        let action = Action::Step(Direction::NorthWest);
+        assert!(ally_warning(&game.mission.world, action).is_some());
+        game.act('7', action);
+        let world = &game.mission.world;
+        assert_eq!((world.player(), world.elapsed_moves()), (here, 0));
+        assert_eq!(held(&game), here.neighbor(Direction::SouthEast));
+        let report = game.report.clone().unwrap();
+        let said = "You cannot swap places while grabbing something.";
+        assert_eq!(report.text(Language::En), said);
+    }
 }
