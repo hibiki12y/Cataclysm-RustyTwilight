@@ -8,6 +8,10 @@
 //! One line for each package, because Git keeps the lines of both branches in
 //! this file. The comment names its items in `todo.md`.
 
+// Whoever raises OPEN names the last commit of the release before it, whose
+// saves crates/scripts/upgrade-history.sh opens with the new client.
+// Release 0.210.0 ended at a1e60dc856c31b5abaf6ea331820ebaecf8e172e.
+
 /// The wave that the next release opens.
 pub const OPEN: u16 = 4;
 
