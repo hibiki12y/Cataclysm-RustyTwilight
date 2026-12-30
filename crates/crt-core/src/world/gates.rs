@@ -66,6 +66,7 @@ pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
 pub const COMBAT_BARB_SHOTS: u16 = 5; // ranged_mutation
 pub const COMBAT_BARS: u16 = 5; // iexamine::bars
+pub const COMBAT_AUTO_TECHNIQUES: u16 = OPEN; // manual_combat_mode is off
 pub const COMBAT_BLAST_BREACH: u16 = 3; // C22
 pub const COMBAT_BLAST_FLING: u16 = 3; // C22
 pub const COMBAT_BOSS_POWERS: u16 = 3; // C03, C10
