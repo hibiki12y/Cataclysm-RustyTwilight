@@ -491,7 +491,7 @@ impl World<'_> {
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
             robot: self.items.robot_items.get(&id).cloned(),
-            native: self.items.native.get(id).cloned(),
+            native: self.items.native.record(id).cloned(),
             born_at: batch.born_at.min(clock),
             freshness_bonus_moves: (batch.born_at - clock).max(0),
             rot_delta: batch.rot_delta
@@ -778,6 +778,7 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && (!state.carries_import_state()
                         || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
+                    && (state.dropped.is_none() || self.in_wave(gates::BAG_GROUPS))
                     && (state.owner.is_none() && state.old_owner.is_none()
                         || self.ownership_enabled())
                     && (!state.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))

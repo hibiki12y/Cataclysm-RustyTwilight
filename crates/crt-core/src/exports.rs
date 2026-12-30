@@ -198,6 +198,7 @@ pub use crate::world::AttackText;
 pub use crate::world::AutodocStation;
 pub use crate::world::Backlog;
 pub use crate::world::BacklogEntry;
+pub use crate::world::BagDrop;
 pub use crate::world::BatteryState;
 pub use crate::world::Beside;
 pub use crate::world::Binding;

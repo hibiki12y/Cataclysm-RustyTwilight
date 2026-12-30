@@ -1317,6 +1317,10 @@ impl Session<'_> {
         }
         // The reports of the campaign go with the world: a wheel contact
         // without its drive report could not be loaded.
+        let earlier = match super::transfer::bags::joins_drop(&self.mission.world, &deed) {
+            Some(at) => self.earlier_drop(at),
+            None => None,
+        };
         let before = (self.mission.clone(), self.report.take(), self.notice.take());
         self.mission.last = None;
         // A choice that takes no time must not show the wounds or the wheel
@@ -1333,6 +1337,7 @@ impl Session<'_> {
             }
             return step;
         }
+        self.join_drop(earlier);
         // Work that goes on after a question has told of itself.
         let told =
             def.id == super::interrupt::PANEL.id && !self.mission.same_work_reports(&before.0);

@@ -73,7 +73,7 @@ pub(in crate::world) use resident_guns::CargoSupply;
 mod quickdraw;
 pub use quickdraw::QuickDraw;
 mod shedding;
-pub use shedding::{DropPlan, PlannedDrop};
+pub use shedding::{BagDrop, DropPlan, PlannedDrop};
 pub(super) mod snapshot;
 mod sums;
 use sums::{Sums, Tracked};

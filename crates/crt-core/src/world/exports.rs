@@ -119,6 +119,7 @@ pub use super::items::uses::RobotLine;
 pub use super::items::uses::RobotTarget;
 pub use super::items::uses::ToolUse;
 pub use super::items::uses::TOOL_ACTIONS;
+pub use super::items::BagDrop;
 pub use super::items::BatteryState;
 pub use super::items::CellRecharge;
 pub use super::items::DeviceNote;

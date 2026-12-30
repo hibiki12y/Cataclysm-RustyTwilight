@@ -60,7 +60,7 @@ impl World<'_> {
             .and_then(|it| it.position)
             .context("missing material")?;
         let group = self
-            .place_groups(TransferPlace::Ground(at))
+            .pickup_groups(TransferPlace::Ground(at))
             .into_iter()
             .find(|ids| ids.first() == Some(&first))
             .context("missing material stack")?;

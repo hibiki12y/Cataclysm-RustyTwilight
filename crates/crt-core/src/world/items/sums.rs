@@ -293,6 +293,9 @@ impl World<'_> {
         let went = self.leaving(id);
         self.items.isolate(id);
         self.items.move_batch_to(id, to);
+        if to.is_none() {
+            self.items.native.set_dropped(id, None);
+        }
         self.arrived(&went, Some(to.into()));
     }
 }

@@ -453,7 +453,8 @@ impl View {
     /// The same question and physical choices feed both the terminal and
     /// the browser. No selection key depends on a translated item name.
     pub(super) fn pickup_question(&self, session: &Session) -> Option<String> {
-        let choice = session.menu.pickup.as_ref()?.overflow?;
+        let list = session.menu.pickup.as_ref()?;
+        let choice = list.overflow?;
         let world = &session.mission.world;
         let id = if choice.disposing {
             choice.held?
@@ -467,7 +468,7 @@ impl View {
         } else {
             choice.target_name(name)
         };
-        let problem = choice.problem(world, session.menu.id?);
+        let problem = choice.problem(world, session.menu.id?, list);
         Some(match (choice.disposing, self.language.korean()) {
             (false, false) => match problem {
                 Some(PickupProblem::TooHeavy) => format!("The {name} is too heavy!"),
