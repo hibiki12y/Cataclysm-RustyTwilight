@@ -209,6 +209,7 @@ fn a_driver_upstairs_crosses_borders_and_ramps() {
     assert_eq!(w.active_zone(), w.vehicle(2).unwrap().zone);
     assert_eq!(w.vehicle(2).unwrap().mount_at(w.player), mount);
     assert!(!w.passenger_only());
+    reload(&w);
 
     let mut w = at_the_wheel();
     let top = START.x + 8;
@@ -231,6 +232,7 @@ fn a_driver_upstairs_crosses_borders_and_ramps() {
     }));
     assert_eq!(w.active_zone(), w.vehicle(2).unwrap().zone);
     assert_eq!(w.vehicle(2).unwrap().mount_at(w.player), mount);
+    reload(&w);
 }
 
 /// What: cruise control and auto-drive work from upstairs. Why: both steer the

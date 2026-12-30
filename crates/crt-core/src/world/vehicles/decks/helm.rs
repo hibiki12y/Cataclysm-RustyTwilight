@@ -5,19 +5,43 @@
 use super::super::{Vehicle, VehicleCatalog, World};
 use crate::{MapLibrary, Point};
 use anyhow::{Context, Result};
+use std::sync::Arc;
 
 /// The controls on an upper deck while a drive runs on the lowest one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::world::vehicles) struct Helm {
     deck: u32,
     mount: [i16; 2],
+    from: String,
+    ground_paused_at: u64,
+    ground_field_at: Option<u64>,
+    crossed: bool,
 }
 
 impl World<'_> {
     /// The deck with the controls, while a drive from upstairs runs.
     fn helm(&self) -> Option<(&Vehicle, [i16; 2])> {
-        let helm = self.fleet.as_ref()?.helm?;
+        let helm = self.fleet.as_ref()?.helm.as_ref()?;
         Some((self.vehicle(helm.deck)?, helm.mount))
+    }
+
+    /// Before `transition` switches senses from the wheels floor `old` to the
+    /// destination floor, park the upper deck's live senses under its own name
+    /// and pull `old`'s parked senses into `here`.
+    pub(in crate::world) fn sync_helm_senses(&mut self, old: &str) {
+        let Some(from) = self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.helm.as_mut())
+            .filter(|h| !h.crossed)
+            .map(|h| {
+                h.crossed = true;
+                h.from.clone()
+            })
+        else {
+            return;
+        };
+        self.swap_parked_senses(old, &from);
     }
 
     /// Whether the driver of `v` still has working controls: those upstairs
@@ -68,16 +92,34 @@ impl World<'_> {
         else {
             return Ok(None);
         };
+        let from = self.active_zone().to_owned();
         let mount = own.mount_at(self.player).context("driver seat lost")?;
         let deck = own.id;
         let base = self.lowest_deck(deck).context("missing lowest deck")?;
         let (id, zone) = (base.id, base.zone.clone());
         let at = self.footing_at_wheels(base).context("driver seat lost")?;
+        let ground_paused_at = self
+            .zones
+            .parked
+            .get(&zone)
+            .map_or(self.elapsed_moves, |z| z.paused_at);
+        let ground_field_at = self.parked_field_time(&zone);
         self.exchange_floor(&zone).context("driver seat lost")?;
+        if let Some(parked) = self.zones.parked.get_mut(&from) {
+            Arc::make_mut(parked).paused_at = self.elapsed_moves;
+        }
+        self.note_parked_zone(&from, self.elapsed_moves);
         self.player = at;
         let fleet = self.fleet.as_mut().expect("aboard");
         fleet.state.boarded = Some(id);
-        fleet.helm = Some(Helm { deck, mount });
+        fleet.helm = Some(Helm {
+            deck,
+            mount,
+            from,
+            ground_paused_at,
+            ground_field_at,
+            crossed: false,
+        });
         self.refresh_vehicle_sight();
         Ok(Some(id))
     }
@@ -110,7 +152,15 @@ impl World<'_> {
         maps: Option<&MapLibrary>,
     ) -> Result<()> {
         let fleet = self.fleet.as_mut();
-        let Some(Helm { deck, mount }) = fleet.and_then(|fleet| fleet.helm.take()) else {
+        let Some(Helm {
+            deck,
+            mount,
+            from,
+            ground_paused_at,
+            ground_field_at,
+            crossed,
+        }) = fleet.and_then(|fleet| fleet.helm.take())
+        else {
             return Ok(());
         };
         let v = self.vehicle(deck).context("missing upper deck")?;
@@ -123,13 +173,39 @@ impl World<'_> {
         // The visit can give the floor its name.
         self.sync_decks();
         let zone = self.vehicle(deck).expect("a deck").zone.clone();
+        let parked_ground = self.active_zone().to_owned();
         self.exchange_floor(&zone).context("driver seat lost")?;
+        if crossed {
+            if let Some(parked) = self.zones.parked.get_mut(&parked_ground) {
+                Arc::make_mut(parked).paused_at = self.elapsed_moves;
+            }
+            self.note_parked_zone(&parked_ground, self.elapsed_moves);
+            if zone != from {
+                if let Some(parked) = self.zones.parked.get_mut(&from) {
+                    Arc::make_mut(parked).paused_at = self.elapsed_moves;
+                }
+                self.note_parked_zone(&from, self.elapsed_moves);
+            }
+            self.swap_parked_senses(&zone, &parked_ground);
+        } else {
+            if let Some(parked) = self.zones.parked.get_mut(&parked_ground) {
+                Arc::make_mut(parked).paused_at = ground_paused_at;
+            }
+            match ground_field_at {
+                Some(t) => self.note_parked_zone(&parked_ground, t),
+                None => self.clear_parked_timestamp(&parked_ground),
+            }
+        }
         self.player = at;
         let state = &mut self.fleet.as_mut().expect("aboard").state;
         if state.boarded.is_some() {
             state.boarded = Some(deck);
         }
         self.refresh_vehicle_sight();
+        if crossed {
+            self.rebuild_senses();
+            self.observe();
+        }
         Ok(())
     }
 }

@@ -392,6 +392,7 @@ impl<'a> World<'a> {
         self.enter_traps();
         self.enter_settlement(next.paused_at);
         self.refresh_vehicle_sight();
+        self.sync_helm_senses(&old);
         self.change_senses_zone(&old, id);
         let stayed = self.monster_slots();
         self.advance_lifecycle(next.paused_at, true);

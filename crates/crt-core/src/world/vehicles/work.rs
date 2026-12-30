@@ -310,8 +310,8 @@ impl World<'_> {
             *next.vehicle_mut(id) = v;
             id
         };
-        if let Some(zone) = bared {
-            next.let_fall(&zone, &[at]);
+        if let Some(ref zone) = bared {
+            next.let_fall(zone, &[at]);
         }
         if let Some(removed) = removed_part {
             next.shift_rack_parts(id, removed);
@@ -341,6 +341,9 @@ impl World<'_> {
                         &mut report.produced,
                     )?;
                 }
+            }
+            if let Some(zone) = bared.filter(|z| z == next.active_zone()) {
+                next.let_fall(&zone, &[self.player]);
             }
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
