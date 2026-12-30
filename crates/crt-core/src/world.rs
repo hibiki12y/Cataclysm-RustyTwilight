@@ -301,6 +301,8 @@ pub enum Outcome<I = Item> {
     EmptyContainer,
     ContainerFull,
     IncompatibleLiquid,
+    /// An open vessel takes a liquid only in the hand or off the body.
+    OpenVessel,
     Charged(u32),
     Discharged(u32),
     BatteryFull,
@@ -377,6 +379,7 @@ impl<I> Outcome<I> {
             Self::EmptyContainer => Outcome::EmptyContainer,
             Self::ContainerFull => Outcome::ContainerFull,
             Self::IncompatibleLiquid => Outcome::IncompatibleLiquid,
+            Self::OpenVessel => Outcome::OpenVessel,
             Self::Charged(value) => Outcome::Charged(value),
             Self::Discharged(value) => Outcome::Discharged(value),
             Self::BatteryFull => Outcome::BatteryFull,

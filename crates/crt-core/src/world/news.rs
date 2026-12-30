@@ -39,6 +39,9 @@ pub enum WorldNews {
     FishingGrade(u8),
     /// BN `npc::stow_weapon`: somebody in sight put this open vessel away.
     PutAway { who: String, item: Item },
+    /// A thrown vessel broke where it landed, in sight: glass shatters and a
+    /// full balloon bursts.
+    Broke { item: Item, burst: bool },
     /// More than the survivor can carry well, since this pickup.
     Overburdened,
     /// A step with too much weight, without breath or with a bad back.

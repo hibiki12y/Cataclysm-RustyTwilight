@@ -829,13 +829,18 @@ fn pump(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
     machine(w, worker, target, "gaspump")
 }
 
-/// The carried vessels with room for what the pump holds.
+/// The carried vessels with room for what the pump holds, and as in BN those
+/// that stand in reach.
 fn vessels(w: &World<'_>, at: Point) -> Vec<(u64, String)> {
     let Some(&(_, kind, _)) = w.loose_liquid_at(at).first() else {
         return Vec::new();
     };
     w.instances()
-        .filter(|it| it.position.is_none() && w.remaining_charges(it.id, kind) > 0)
+        .filter(|it| {
+            it.position.map_or(true, |p| {
+                w.in_wave(gates::ITEMS_FILL_BUCKETS) && w.can_access_items(p)
+            }) && w.remaining_charges(it.id, kind) > 0
+        })
         .filter_map(|it| Some((it.id, w.item_definition(it.kind)?.name.clone())))
         .collect()
 }

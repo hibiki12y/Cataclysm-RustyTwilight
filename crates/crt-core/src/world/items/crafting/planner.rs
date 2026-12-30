@@ -25,6 +25,8 @@ struct Source<'a> {
     cells: Option<&'a BTreeSet<String>>,
     /// The tool around this cell, which only that tool can use.
     inside: Option<u64>,
+    /// BN `item::get_quality`: a vessel that holds something boils nothing.
+    full: bool,
 }
 
 impl Source<'_> {
@@ -240,7 +242,7 @@ impl Plan {
         &mut self,
         stock: &[Source<'_>],
         count: u32,
-        matches: impl Fn(&str) -> bool,
+        matches: impl Fn(&Source<'_>) -> bool,
     ) -> bool {
         let need = count as usize;
         if need == 0 {
@@ -248,7 +250,7 @@ impl Plan {
         }
         let mut found = Vec::with_capacity(need);
         for s in stock {
-            if !matches(s.name) {
+            if !matches(s) {
                 continue;
             }
             let (first, avail) = self.supplied_range(s);
@@ -420,7 +422,7 @@ impl Planner<'_> {
                     plan.reusable(
                         &self.stock,
                         u32::from(q.amount).saturating_sub(count),
-                        qualifies,
+                        |s| !(s.full && q.id == "BOIL") && qualifies(s.name),
                     )
                 }) {
                     return Ok(None);
@@ -524,6 +526,16 @@ impl World<'_> {
         )
     }
 
+    /// Whether the contents of this vessel keep it from boiling. The cells in a
+    /// tool do not.
+    fn boils_nothing(&self, id: u64, placed: Batch) -> bool {
+        self.in_wave(gates::ITEMS_FILL_BUCKETS)
+            && self
+                .item_definition(placed.kind)
+                .is_some_and(|d| d.container.is_some())
+            && (placed.contents.is_some() || self.holds_solids(id))
+    }
+
     /// The item with this id as a material and a tool, with its contents.
     fn push_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
         let name = self.item_id(placed.kind);
@@ -564,6 +576,7 @@ impl World<'_> {
             tool: true,
             cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
             inside: None,
+            full: self.boils_nothing(id, placed),
         });
         for (child, fuel) in self.inner_cells(id) {
             let Some(batch) = self.items.nested.get(child) else {
@@ -580,6 +593,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: Some(id),
+                full: false,
             });
         }
         if let Some(liquid) = placed.contents {
@@ -594,6 +608,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
         if self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
@@ -636,6 +651,7 @@ impl World<'_> {
             tool: true,
             cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
             inside: None,
+            full: self.boils_nothing(id, placed),
         });
         for (cell_id, cell_fuel) in self.inner_cells(id) {
             let Some(batch) = self.items.nested.get(cell_id) else {
@@ -652,6 +668,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: Some(id),
+                full: false,
             });
         }
         if let Some(liquid) = placed.contents {
@@ -666,6 +683,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
     }
@@ -967,6 +985,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
         let held = self.items.weapon;
@@ -1102,6 +1121,7 @@ mod tests {
             tool,
             cells: None,
             inside,
+            full: false,
         };
         let compressed = vec![
             make(10, 3, "rag", 2, 0, true, true, None),

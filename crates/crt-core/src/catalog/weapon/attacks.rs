@@ -282,7 +282,14 @@ impl Catalog {
     /// Stats of a part that the survivor can hold after a weapon broke apart,
     /// although it has no weapon profile. BN wields any such item.
     pub(crate) fn held_part(&self, item: Item) -> Option<(WeaponStats, DurabilityStats)> {
-        if !self.held_parts().contains(&item) || self.profiled_weapon_stats(item).is_some() {
+        self.held_parts()
+            .contains(&item)
+            .then(|| self.plain_grip(item))?
+    }
+
+    /// Stats of a thing without a weapon profile in the hand.
+    pub(crate) fn plain_grip(&self, item: Item) -> Option<(WeaponStats, DurabilityStats)> {
+        if self.profiled_weapon_stats(item).is_some() {
             return None;
         }
         let def = self.definition_for_item(item)?;
