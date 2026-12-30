@@ -65,6 +65,7 @@ impl ScenarioMap {
                 bordered,
                 seed,
                 extra: None,
+                full_labs: false,
                 ownership: super::unique::Ownership::from_start(&grid),
                 grids: BTreeMap::from([(grid.om, grid)]),
                 destinations: BTreeMap::new(),

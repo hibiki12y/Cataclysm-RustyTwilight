@@ -3661,7 +3661,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 .inventory-measures { white-space: pre-wrap; }
 .inventory-description { line-height: 1.6; color: var(--text); margin: 16px 0; white-space: pre-line; }
 .inventory-stat { padding: 6px 0; border-top: 1px solid #333; white-space: pre-wrap; }
-.inventory-stat .help-text, .examine-dialog .help-text { margin: 0; }
+.inventory-stat .help-text, .passage-box .help-text { margin: 0; }
 .inventory-sheet .inventory-primary {
   display: flex;
   justify-content: center;

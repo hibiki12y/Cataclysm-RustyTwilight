@@ -2,6 +2,7 @@ mod fireplace;
 mod forage;
 mod ledge;
 mod liquid;
+mod portal;
 
 use super::*;
 use crate::{

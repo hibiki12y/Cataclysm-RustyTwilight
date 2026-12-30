@@ -658,7 +658,14 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn turn_around(&mut self, center: Point, from: &str, to: &str, radius: u32) -> Result<()> {
+    /// BN `map::translate_radius` within the overmap square of `center`.
+    pub(in crate::world) fn turn_around(
+        &mut self,
+        center: Point,
+        from: &str,
+        to: &str,
+        radius: u32,
+    ) -> Result<()> {
         let squares: Vec<_> = self
             .ground_squares(from, center, radius as u16)
             .into_iter()
