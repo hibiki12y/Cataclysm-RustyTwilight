@@ -2470,6 +2470,19 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     padding: 4px;
   }
   .bn-hint-links, .bn-hint-meta { gap: 3px; }
+  /* The pane shows a part of the sidebar. The latest results stand below the
+     action button, in both cases before the first swipe. */
+  .app-shell .sidebar .bn-log-section {
+    order: 0;
+    flex: none;
+    height: 56px;
+    min-height: 0;
+    position: relative;
+    border-top: 0;
+    border-bottom: 1px solid var(--bn-dgray);
+  }
+  .app-shell .sidebar .message-log { line-height: 17px; padding-right: 58px; }
+  .bn-log-head { position: absolute; top: 0; right: 0; min-height: 0; padding: 0 2px 4px 8px; background: var(--bn-black); }
   /* Reserve the toolbar's space in the scrollable HUD. Opening it must
      not move the camera or cover the tiles north of the survivor. */
   .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip {
