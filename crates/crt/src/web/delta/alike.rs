@@ -29,9 +29,15 @@ pub(super) enum Shown {
     },
 }
 
-/// What a square was, if the survivor knows more than its letter. It ends the
-/// entry as `terrain, furniture`.
-type Was = (WireSprite, Option<WireSprite>);
+/// What the survivor remembers of a square besides its letter. It ends the
+/// entry: nothing, `0` or `terrain, furniture`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Was {
+    Unknown,
+    /// The ground and the furniture that the browser has for this square.
+    Kept,
+    Kind(WireSprite, Option<WireSprite>),
+}
 
 /// One entry of `mem`: `[x, y, glyph]` or `[glyph, squares]`, then `Was`.
 #[derive(Serialize)]
@@ -39,6 +45,8 @@ type Was = (WireSprite, Option<WireSprite>);
 pub(super) enum Remembered {
     One(u16, u16, char),
     Alike(char, Vec<i64>),
+    OneKept(u16, u16, char, u8),
+    AlikeKept(char, Vec<i64>, u8),
     OneKind(u16, u16, char, WireSprite, Option<WireSprite>),
     AlikeKind(char, Vec<i64>, WireSprite, Option<WireSprite>),
 }
@@ -113,14 +121,16 @@ pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
 }
 
 /// The entries of the remembered squares, alike ones together if `group` is on.
-pub(super) fn group_memory(mem: Vec<WireCell>, width: u16, group: bool) -> Vec<Remembered> {
-    let one = |Point { x, y }, glyph, was: Option<Was>| match was {
-        None => Remembered::One(x, y, glyph),
-        Some((terrain, furniture)) => Remembered::OneKind(x, y, glyph, terrain, furniture),
+/// A square comes with whether the browser has its ground and furniture.
+pub(super) fn group_memory(mem: Vec<(WireCell, bool)>, width: u16, group: bool) -> Vec<Remembered> {
+    let one = |Point { x, y }, glyph, was| match was {
+        Was::Unknown => Remembered::One(x, y, glyph),
+        Was::Kept => Remembered::OneKept(x, y, glyph, 0),
+        Was::Kind(terrain, furniture) => Remembered::OneKind(x, y, glyph, terrain, furniture),
     };
-    let mut alike: BTreeMap<(char, Option<Was>), Vec<Point>> = BTreeMap::new();
+    let mut alike: BTreeMap<(char, Was), Vec<Point>> = BTreeMap::new();
     let mut out = Vec::new();
-    for cell in mem {
+    for (cell, kept) in mem {
         let WireCell::Memory {
             at,
             glyph,
@@ -130,7 +140,11 @@ pub(super) fn group_memory(mem: Vec<WireCell>, width: u16, group: bool) -> Vec<R
         else {
             continue;
         };
-        let was = terrain.map(|terrain| (terrain, furniture));
+        let was = match terrain {
+            None => Was::Unknown,
+            Some(_) if kept => Was::Kept,
+            Some(terrain) => Was::Kind(terrain, furniture),
+        };
         if group {
             alike.entry((glyph, was)).or_default().push(at);
         } else {
@@ -142,8 +156,9 @@ pub(super) fn group_memory(mem: Vec<WireCell>, width: u16, group: bool) -> Vec<R
             .into_iter()
             .map(|((glyph, was), mut at)| match (&at[..], was) {
                 (&[at], was) => one(at, glyph, was),
-                (_, None) => Remembered::Alike(glyph, squares(&mut at, width)),
-                (_, Some((terrain, furniture))) => {
+                (_, Was::Unknown) => Remembered::Alike(glyph, squares(&mut at, width)),
+                (_, Was::Kept) => Remembered::AlikeKept(glyph, squares(&mut at, width), 0),
+                (_, Was::Kind(terrain, furniture)) => {
                     Remembered::AlikeKind(glyph, squares(&mut at, width), terrain, furniture)
                 }
             }),

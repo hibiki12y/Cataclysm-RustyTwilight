@@ -1109,7 +1109,21 @@ fn shown_entries(cells: Vec<WireCell>, scene: &Scene) -> Vec<Shown> {
     }
 }
 
-fn memory_entries(mem: Vec<WireCell>, scene: &Scene) -> Vec<Remembered> {
+impl WireCell {
+    /// The ground and the furniture, as far as this cell names them.
+    fn kind(&self) -> (Option<WireSprite>, Option<WireSprite>) {
+        match *self {
+            Self::Memory {
+                terrain, furniture, ..
+            } => (terrain, furniture),
+            Self::Shown {
+                terrain, furniture, ..
+            } => (Some(terrain), furniture),
+        }
+    }
+}
+
+fn memory_entries(mem: Vec<(WireCell, bool)>, scene: &Scene) -> Vec<Remembered> {
     alike::group_memory(mem, scene.width, scene.window.is_some())
 }
 
@@ -1293,9 +1307,12 @@ impl SceneEncoder {
         let mut changed_shown = Vec::new();
         let mut changed_mem = Vec::new();
         for (idx, wire_cell) in changed {
-            self.cells[idx] = Some(wire_cell.clone());
+            let old = self.cells[idx].replace(wire_cell.clone());
             match wire_cell {
-                memory @ WireCell::Memory { .. } => changed_mem.push(memory),
+                memory @ WireCell::Memory { .. } => {
+                    let kept = old.is_some_and(|old| old.kind() == memory.kind());
+                    changed_mem.push((memory, kept));
+                }
                 shown => changed_shown.push(shown),
             }
         }
@@ -1396,7 +1413,7 @@ impl SceneEncoder {
             looks: tile_styles(scene, &scene.ids),
             ids_append: Vec::new(),
             cells: shown_entries(cells, scene),
-            mem: memory_entries(mem, scene),
+            mem: memory_entries(mem.into_iter().map(|cell| (cell, false)).collect(), scene),
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),

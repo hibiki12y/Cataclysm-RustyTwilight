@@ -1696,7 +1696,17 @@ impl TestSceneState {
                 let tup = entry.as_array().unwrap();
                 let x = tup[0].as_i64().unwrap();
                 let y = tup[1].as_i64().unwrap();
-                self.cells.insert((y, x), memory(entry));
+                let mut cell = memory(entry);
+                if tup.get(3) == Some(&json!(0)) {
+                    let old = &self.cells[&(y, x)];
+                    for name in ["terrain", "furniture"] {
+                        cell.as_object_mut().unwrap().remove(name);
+                        if let Some(sprite) = old.get(name) {
+                            cell[name] = sprite.clone();
+                        }
+                    }
+                }
+                self.cells.insert((y, x), cell);
             }
         }
         for cell in scene["cells"].as_array().unwrap() {
@@ -1867,6 +1877,43 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
     assert_eq!(next["scene"]["mem"], json!([[0, 0, "木"]]));
     assert_eq!(next["scene"]["removed"], json!([[239, 239]]));
     assert_eq!(next["scene"]["cells"], json!([]));
+
+    // Ground that stays as it was sent comes as a 0, and a change in full.
+    let forget = |cell: &mut Cell, links: u8, more: bool| {
+        let (Cell::Shown { at, .. } | Cell::Memory { at, .. }) = *cell;
+        *cell = Cell::Memory {
+            at,
+            glyph: '.',
+            terrain: Some(crate::view::scene::Sprite { links, ..floor }),
+            furniture: more.then_some(floor),
+        };
+    };
+    let row = 120 * 240 + 100;
+    let index = json!(row);
+    let mut step = |snapshot: &Snapshot| {
+        serde_json::to_value(encoder.encode(snapshot)).unwrap()["scene"]["mem"].clone()
+    };
+    let cells = |snapshot: &mut Snapshot, links, more| {
+        for cell in &mut snapshot.scene.cells[row..row + 3] {
+            forget(cell, links, more);
+        }
+    };
+    let ground = |links: u8| {
+        let mut sprite = json!({"id": floor.id, "glyph": floor.glyph});
+        if links != 0 {
+            sprite["links"] = json!(links);
+        }
+        sprite
+    };
+    cells(&mut snapshot, floor.links, true);
+    assert_eq!(step(&snapshot), json!([[".", [index, -2], 0]]));
+    assert_eq!(step(&snapshot), Value::Null);
+    let turned = floor.links ^ 1;
+    cells(&mut snapshot, turned, false);
+    assert_eq!(
+        step(&snapshot),
+        json!([[".", [index, -2], ground(turned), null]])
+    );
 }
 
 /// Verifies that `SceneEncoder` produces full snapshots byte-equivalent to

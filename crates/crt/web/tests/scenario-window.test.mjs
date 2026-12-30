@@ -332,6 +332,23 @@ test('remembered squares bring their ground and furniture', () => {
   assert.equal(at(5).vehicle, null);
 });
 
+/// The server sends a 0 for ground that the page has. Let a square with an oven
+/// and two of plain floor fall out of view, and expect their ground and
+/// furniture back, but nothing for a square that the page never had.
+test('a remembered square keeps the ground that was sent before', () => {
+  const reader = new SceneReconstructor();
+  const base = { ...edge('bn/start', 0, 0, [0, 0]), width: 9, ids: ['t_floor', 'f_oven'] };
+  const floor = { id: 0, glyph: '.', links: 5 };
+  const oven = { id: 1, glyph: 'O' };
+  const shown = (x, furniture) => ({ seen: 'shown', at: { x, y: 0 }, terrain: floor, ...furniture, contents: {}, dim: true });
+  reader.apply({ ...base, cells: [shown(1, { furniture: oven }), shown(2), shown(3)] });
+  const { changedCells } = reader.apply({ ...base, delta: true, ids: undefined, cells: [],
+    mem: [[1, 0, 'O', 0], ['.', [2, -1], 0], [7, 0, '#', 0]] });
+  const past = (x, glyph, kind) => ({ seen: 'memory', at: { x, y: 0 }, glyph, ...kind });
+  assert.deepEqual(changedCells, [past(1, 'O', { terrain: floor, furniture: oven }),
+    past(2, '.', { terrain: floor }), past(3, '.', { terrain: floor }), past(7, '#')]);
+});
+
 /// In weak light a wall comes into view square by square, and each square joins
 /// only what is in view with it. Such a wall stayed in pieces until the page was
 /// loaded again. Show a square alone, let it fall out of sight with the joints
