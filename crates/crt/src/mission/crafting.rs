@@ -152,6 +152,22 @@ impl<'a> Mission<'a> {
         }
     }
 
+    pub(crate) fn same_work_reports(&self, other: &Self) -> bool {
+        match (&self.campaign, &other.campaign) {
+            (Some(a), Some(b)) => {
+                a.craft_report == b.craft_report
+                    && a.work_report == b.work_report
+                    && a.homestead_report == b.homestead_report
+                    && a.community_report == b.community_report
+                    && a.cat_report == b.cat_report
+                    && a.vehicle_report == b.vehicle_report
+                    && a.tactics_report == b.tactics_report
+                    && a.powers_report == b.powers_report
+            }
+            _ => true,
+        }
+    }
+
     pub(crate) fn cat_report(&self) -> Option<crt_core::community::CatReport> {
         self.campaign.as_ref()?.cat_report
     }

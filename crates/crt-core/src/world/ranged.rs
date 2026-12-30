@@ -691,10 +691,8 @@ impl World<'_> {
     }
 
     fn thrown_dimensions(&self, item: ItemInstance) -> (u64, u64) {
-        if self.map.catalog().ammo_stats(item.kind).is_some() {
-            let def = self
-                .item_definition(item.kind)
-                .expect("ammunition definition");
+        if self.map.catalog().ammo_stats(item.kind).is_some() || self.throws_one_charge(item.id) {
+            let def = self.item_definition(item.kind).expect("counted definition");
             (def.weight_for(1), def.volume_for(1))
         } else {
             self.dimensions(item)

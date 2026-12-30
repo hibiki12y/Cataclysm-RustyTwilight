@@ -7,6 +7,7 @@ mod actors;
 pub(super) use activities::omitted;
 pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask, MultiTask};
 pub(super) use actors::{ContainedAnimal, ContainedCat, UNPLACED};
+mod bags;
 mod boarding;
 mod consoles;
 mod crops;
@@ -565,12 +566,14 @@ impl Nearby {
                             }
                         }
                     }
+                    let tokens = bags::tokens(&raw_items, inventory);
                     let stack = raw_items
                         .iter()
+                        .zip(tokens)
                         .enumerate()
-                        .map(|(item_index, it)| {
+                        .map(|(item_index, (it, token))| {
                             let start = inventory.carried.len();
-                            let item =
+                            let mut item =
                                 inventory.in_ground_slot(0, stack_index, item_index, |inv| {
                                     inv.item(it, None, 0)
                                 })?;
@@ -584,6 +587,10 @@ impl Nearby {
                                     path,
                                     animal: entry.animal,
                                 });
+                            }
+                            if token.is_some() {
+                                let state = item.native.get_or_insert_with(Default::default);
+                                state.dropped = token;
                             }
                             Ok(item)
                         })
@@ -802,6 +809,9 @@ impl BnSave {
             runs_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_FERMENTERS_MILL)),
+            bags_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::BAG_GROUPS)),
             ownership: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_OWNERSHIP)),

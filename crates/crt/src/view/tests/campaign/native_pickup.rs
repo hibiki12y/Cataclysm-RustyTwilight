@@ -186,3 +186,45 @@ fn an_imported_survivor_marks_things_in_the_pickup_window() {
     assert_eq!(floor.count(), 1);
     replays(&game, start("backpack", ground()));
 }
+
+/// What: `w` on a line of the pickup window takes the whole pile of dried
+/// meat in hand, also when the bag has no room for the old weapon. A marked
+/// part of a pile that no bag holds asks the same question about that part.
+/// Why: BN keeps the pieces in one item, so its hands never take only one.
+/// How: lay two packs down, hold them with free hands, with a knife that
+/// goes into a backpack and with one that has no pocket, answer, load and replay.
+#[test]
+fn w_in_the_pickup_window_takes_the_whole_pile() {
+    let ground = || json!([{"typeid":"jerky","charges":3},{"typeid":"jerky","charges":2}]);
+    for (gear, keys, units) in [
+        (json!({"worn":[{"typeid":"backpack"}]}), "gw", 5),
+        (
+            json!({"weapon":{"typeid":"pockknife"},"worn":[{"typeid":"backpack"}]}),
+            "gw",
+            5,
+        ),
+        (json!({"weapon":{"typeid":"pockknife"}}), "gw2", 5),
+        (json!({}), "g4l\nw", 4),
+    ] {
+        let start = || survivor(gear.clone(), ground());
+        let mut game = start();
+        let mut keys = keys.chars().peekable();
+        while let Some(key) = keys.next() {
+            if keys.peek().is_none() {
+                game = reloaded(&game);
+            }
+            press(&mut game, &key.to_string());
+        }
+        let world = &game.mission.world;
+        let meat = held(&game).unwrap_or_else(|| panic!("{}", frame(&game, Language::En)));
+        assert_eq!(world.item_id(world.instance(meat).unwrap().kind), "jerky");
+        assert_eq!(world.item_units(meat), units, "{gear}");
+        let all = world
+            .instances()
+            .filter(|it| it.kind == world.instance(meat).unwrap().kind);
+        let all: u32 = all.map(|it| world.item_units(it.id)).sum();
+        assert_eq!(all, 5);
+        reloaded(&game);
+        replays(&game, start());
+    }
+}

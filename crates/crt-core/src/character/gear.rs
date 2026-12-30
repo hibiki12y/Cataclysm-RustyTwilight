@@ -267,6 +267,30 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub bonuses: Option<ItemBonuses>,
+    /// What an item on the ground was put down with. The pack never has one.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dropped: Option<DropToken>,
+}
+
+/// BN `item_drop_token`: an item that was put down with a bag names its number.
+/// The bag names its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropToken {
+    /// Together with a number it is unique, also after an import.
+    pub turn: u64,
+    pub number: u64,
+    pub bag: u64,
+}
+
+impl DropToken {
+    fn valid(&self) -> bool {
+        self.number > 0 && self.bag > 0
+    }
 }
 
 /// One crafting component recorded on an imported item.
@@ -408,6 +432,16 @@ impl NativeItemState {
         (self != Self::default()).then_some(self)
     }
 
+    /// The state without the mark of a drop, which tells no two items apart.
+    pub(crate) fn unmarked(&self) -> Option<Self> {
+        let state = self.clone();
+        Self {
+            dropped: None,
+            ..state
+        }
+        .nonempty()
+    }
+
     /// The name that somebody gave this item, as BN wrote it.
     pub fn label(&self) -> Option<&str> {
         self.vars.get("item_label").map(String::as_str)
@@ -422,6 +456,7 @@ impl NativeItemState {
     pub fn valid(&self) -> bool {
         *self != Self::default()
             && (!self.loaded_cell || self.running.is_some())
+            && self.dropped.map_or(true, |token| token.valid())
             && self.fuse != Some(0)
             && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)

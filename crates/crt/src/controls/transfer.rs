@@ -2,6 +2,7 @@
 //! reach, moved to another of these places, and the switch for hauling. The
 //! rules are `world::items::transfer` and `world::items::haul` of the core.
 pub(crate) mod advanced;
+pub(super) mod bags;
 pub(crate) mod moves;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -76,8 +77,9 @@ pub(crate) fn item_row(first: u64) -> Option<u64> {
     first.checked_mul(2)
 }
 
-/// The source of a row and, for an item row, its group of items.
-fn source(world: &World, row: u64) -> Result<(Place, Option<Vec<u64>>)> {
+/// The source of a row and, for an item row, its group of items. The list of a
+/// pickup keeps the things of a bag apart from others.
+fn source(world: &World, row: u64, picks: bool) -> Result<(Place, Option<Vec<u64>>)> {
     let places = world.transfer_places();
     let target = if row % 2 == 1 {
         let place = places.iter().find(|&&p| place_row(world, p) == row);
@@ -90,8 +92,11 @@ fn source(world: &World, row: u64) -> Result<(Place, Option<Vec<u64>>)> {
         Target::Item(first) => places
             .into_iter()
             .find_map(|place| {
-                let mut groups = world.place_groups(place).into_iter();
-                let group = groups.find(|group| group[0] == first);
+                let groups = match picks {
+                    true => world.pickup_groups(place),
+                    false => world.place_groups(place),
+                };
+                let group = groups.into_iter().find(|group| group[0] == first);
                 group.map(|group| (place, Some(group)))
             })
             .context("those items are gone"),
@@ -189,6 +194,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if let Some(result) = advanced::perform(game, row, deed) {
         return result;
     }
+    if let Some(result) = bags::perform(game, row, deed) {
+        return result;
+    }
     let asks = game.asks_about_transfers();
     let world = &mut game.mission.world;
     if *deed == Deed::Act('h') {
@@ -216,7 +224,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             return Ok(tell_piece(game, &mut report));
         }
     }
-    let (from, group) = source(world, row)?;
+    let picks = matches!(deed, Deed::Text { field, .. }
+        if [MATERIAL_WIELD, MATERIAL_PICKUP, LIST_PICKUP].contains(&field.as_str()));
+    let (from, group) = source(world, row, picks)?;
     let (count, to) = match deed {
         Deed::Text { field, text } if field == MATERIAL_WIELD => {
             ensure!(

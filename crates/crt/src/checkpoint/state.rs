@@ -330,6 +330,7 @@ impl MissionState {
                     && (report.input.transfer() || report.transferred == 0)
                     && report.valid_cable(&game.world)
                     && report.valid_tank(&game.world, v)
+                    && (!report.interrupted || report.input.work() && report.produced == 0)
                     && (report.ignition.is_none()
                         || report.input == VehicleInput::Drive
                             && game.world.in_wave(crt_core::gates::VEH_IGNITION))
