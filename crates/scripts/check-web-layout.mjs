@@ -156,7 +156,31 @@ async function languageInQuestion(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts];
+/// What: a refusal of the lobby follows the language of the page. Why: it kept
+/// the words of the moment it appeared, and the server only knows English.
+/// How: have the page and then the server refuse, and change the language.
+async function lobbyRefusal(browser, dir) {
+  const args = ['--lobby', '127.0.0.1:0', '--lobby-dir', dir, '--lang', 'ko'];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.locator('[data-menu=account]').click();
+    await page.locator('#input-username').fill('walker');
+    const refused = async (password, ko, en) => {
+      await page.locator('#input-password').fill(password);
+      await page.locator('#btn-auth-submit').click();
+      for (const text of [ko, en, ko]) {
+        await page.locator('#auth-error').filter({ hasText: text }).waitFor({ timeout: 5000 });
+        await page.locator('#lang-toggle').click();
+      }
+      await page.locator('#lang-toggle').click();
+    };
+    await refused('12', '비밀번호는 4자 이상', 'Password must be');
+    await refused('correct horse', '아이디 또는 비밀번호가', 'Invalid username or password.');
+  });
+}
+
+const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyRefusal];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
