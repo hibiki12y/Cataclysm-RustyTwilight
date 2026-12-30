@@ -144,7 +144,8 @@ impl World<'_> {
             "workshop rules require a fresh world"
         );
         let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
-        let rules = self.map().catalog().recipe_catalog()?.rules(learning);
+        let recipes = self.map().catalog().recipe_catalog()?;
+        let rules = recipes.of_wave(self.wave).rules(learning);
         self.items.workshop = Some(Workshop {
             seed,
             rules,

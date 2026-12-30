@@ -82,7 +82,7 @@ fn a_crafted_starter_waits_from_completion() {
 #[test]
 fn real_recipes_resolve_to_checked_bn_values() {
     let (data, recipes) = data();
-    assert_eq!(recipes.recipes.len(), 3235);
+    assert_eq!(recipes.recipes.len(), 3238);
     assert_eq!(recipes.known_at_start(&BTreeMap::new()).len(), 314);
     assert!(recipes.recipes.values().all(|r| r.output(data, 1).is_ok()));
     let water = recipes.get("water_clean").unwrap();

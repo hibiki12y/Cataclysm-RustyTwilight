@@ -109,10 +109,11 @@ impl Catalog {
     }
 
     /// Extend the site rules by what a blast reads of items and bodies.
-    pub(crate) fn blast_hash(&self, rules: u64) -> Result<u64> {
+    pub(crate) fn blast_hash(&self, rules: u64, wave: Option<crate::Wave>) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&("blast", rules))?;
-        for (name, &item) in &self.items.kinds {
+        let known = |name: &str| !crate::catalog::additions::is_newer(name, wave);
+        for (name, &item) in self.items.kinds.iter().filter(|(name, _)| known(name)) {
             let Some(traits) = self.items.blast.get(&item) else {
                 continue;
             };

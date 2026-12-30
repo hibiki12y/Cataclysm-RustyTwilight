@@ -526,7 +526,8 @@ impl World<'_> {
             .collect();
         let mut fingerprint = crate::fingerprint::Fingerprint::new();
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
-        for item in self.map.catalog().item_definitions() {
+        let items = self.map.catalog().item_definitions();
+        for item in items.filter(|d| !crate::catalog::additions::is_newer(&d.id, self.wave)) {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
         // What a resident dodges with is not part of the class record. A
