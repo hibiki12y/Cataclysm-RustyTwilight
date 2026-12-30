@@ -98,12 +98,11 @@ impl Sum {
     /// None if a sum that reached its limit cannot tell what is left.
     fn without(self, other: Self) -> Option<Self> {
         let known = self.weight_mg < u64::MAX && self.volume_ml < u64::MAX;
-        Some(Self {
+        known.then_some(Self {
             weight_mg: self.weight_mg.checked_sub(other.weight_mg)?,
             volume_ml: self.volume_ml.checked_sub(other.volume_ml)?,
             units: self.units.checked_sub(other.units)?,
         })
-        .filter(|_| known)
     }
 }
 
