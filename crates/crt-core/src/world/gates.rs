@@ -274,6 +274,7 @@ pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quali
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
+pub const SM_REBREATHER: u16 = OPEN; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
 pub const SM_SENSES: u16 = 3; // S15, S20
 pub const SM_SLEEP: u16 = 3; // S11, S18

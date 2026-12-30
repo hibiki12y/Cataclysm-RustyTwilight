@@ -2,7 +2,7 @@
 //! (`S14`, `src/iuse.cpp: iuse::dive_tank, iuse::oxygen_bottle`).
 
 use super::World;
-use crate::world::gates;
+use crate::world::{gates, items::active::is_rebreather};
 use crate::{ArmorLayer, ArmorStats, Item, Outcome, MOVES_PER_TURN};
 
 /// Summary of what an `OXYGEN_BOTTLE` breath did (BN `iuse::oxygen_bottle`).
@@ -143,21 +143,48 @@ impl World<'_> {
     /// lasts adds 20 oxygen when fewer than 10 are left (BN). Returns the turns
     /// still to take from the oxygen.
     pub(in crate::world) fn breathe_from_tank(&mut self, turns: u64) -> u64 {
-        let Some(tank) = self.active_dive_tank() else {
-            return turns;
-        };
-        let Some(mut oxygen) = self.oxygen() else {
-            return turns;
-        };
-        let supplied = self.tool_seconds(tank).map_or(turns, |air| turns.min(air));
         let max = self.max_oxygen();
-        for _ in 0..supplied {
-            if oxygen < 10 {
-                oxygen = oxygen.saturating_add(20).min(max);
+        self.breathe_from(self.active_dive_tank(), turns, |oxygen| {
+            let filled = if oxygen < 10 {
+                oxygen.saturating_add(20).min(max)
+            } else {
+                oxygen
+            };
+            filled.saturating_sub(1)
+        })
+    }
+
+    /// Breathe `turns` underwater through a worn rebreather that runs: each turn
+    /// that the filter lasts adds 12 oxygen when fewer than 12 are left (BN
+    /// `Character::suffer_while_underwater`). Returns the turns still to take.
+    pub(in crate::world) fn breathe_from_mask(&mut self, turns: u64) -> u64 {
+        let mask = self.worn_armor_ids().find(|&id| {
+            self.tool_running(id)
+                && self
+                    .instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(is_rebreather)
+        });
+        self.breathe_from(mask, turns, |oxygen| {
+            let left = oxygen.saturating_sub(1);
+            if left < 12 {
+                left + 12
+            } else {
+                left
             }
-            oxygen = oxygen.saturating_sub(1);
-        }
-        self.mobility.as_mut().expect("enabled").oxygen = Some(oxygen);
+        })
+    }
+
+    /// Let `turn` change the oxygen for each turn that the tool `source` lasts.
+    fn breathe_from(&mut self, source: Option<u64>, turns: u64, turn: impl Fn(u8) -> u8) -> u64 {
+        let (Some(source), Some(oxygen)) = (source, self.oxygen()) else {
+            return turns;
+        };
+        let supplied = self
+            .tool_seconds(source)
+            .map_or(turns, |air| turns.min(air));
+        let left = (0..supplied).fold(oxygen, |oxygen, _| turn(oxygen));
+        self.mobility.as_mut().expect("enabled").oxygen = Some(left);
         turns - supplied
     }
 
@@ -350,6 +377,61 @@ mod tests {
         }
         assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
         id
+    }
+
+    /// Checks that a real rebreather turns on, keeps a diver alive while its
+    /// filter lasts, survives a save and turns itself off when the filter is
+    /// used up. A game of release 0.211.0 still refuses to turn it on.
+    #[test]
+    fn a_rebreather_recycles_the_breath_while_its_filter_lasts() {
+        let water = vec![".....", ".....", "..~..", ".....", "....."];
+        // A survivor wears masks with the rules of fungal infections.
+        let start = || {
+            let mut w = setup_on(real(), Wave::CURRENT, water.clone());
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.enable_environment(crate::Calendar::new(45, 12, 30).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_fungal_monsters().unwrap();
+            w.enable_fungal_infections().unwrap();
+            w
+        };
+        let mut w = start();
+        let mask = put_on(&mut w, "rebreather");
+        assert_eq!(w.tool_charges(mask), Some(60));
+        w.use_item(mask, 0).unwrap();
+        assert!(w.tool_running(mask));
+        assert_eq!(w.tool_charges(mask), Some(59), "the start takes one charge");
+
+        w.restore_underwater(12);
+        w.use_oxygen(1);
+        assert_eq!(w.oxygen(), Some(23));
+        // Far past one breath. A charge lasts 30 seconds and the tenth is not
+        // yet used up.
+        let hp = w.hp();
+        w.advance_time(300 * MOVES_PER_TURN).unwrap();
+        assert_eq!((w.hp(), w.tool_charges(mask)), (hp, Some(50)));
+
+        let snap = w.snapshot().unwrap();
+        let mut restored = start();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert!(restored.tool_running(mask));
+        restored.advance_time(1_520 * MOVES_PER_TURN).unwrap();
+        assert!(!restored.tool_running(mask));
+        let kind = restored.instance(mask).unwrap().kind;
+        assert_eq!(restored.item_id(kind), "rebreather");
+        restored.snapshot().unwrap();
+
+        let mut old = setup(real(), Wave::of_release("0.211.0").unwrap());
+        let mask = old.place_single_by_id(at(2, 3), "rebreather").unwrap();
+        old.apply(Action::Pickup(mask));
+        assert!(old.use_item(mask, 0).is_err());
     }
 
     /// Checks what fins and webbed hands do to swimming and walking. Their

@@ -310,6 +310,9 @@ impl World<'_> {
         if self.diving_enabled() {
             turns = self.breathe_from_tank(turns);
         }
+        if self.in_wave(gates::SM_REBREATHER) {
+            turns = self.breathe_from_mask(turns);
+        }
         let Some(oxygen) = self.oxygen() else {
             return;
         };
