@@ -8,7 +8,7 @@ const DST = { x: 0, y: 0, w: 32, h: 32 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A pack of four sheets on a server whose pictures arrive when a test says so. */
-async function pack(t, onPicture) {
+async function pack(t, onPicture, versions = {}) {
   const names = ['large', 'middle', 'small', 'huge'];
   const sheets = names.map((id, fg) => ({ file: `${id}.png`, tiles: [{ id, fg }] }));
   const answers = {
@@ -19,6 +19,7 @@ async function pack(t, onPicture) {
     'mod_tilesets.json': [],
     'sheet_sizes.json': { 'small.png': [32, 32], 'middle.png': [32, 63], 'large.png': [63, 63], 'huge.png': [63, 64] },
   };
+  for (const [file, names] of Object.entries(versions)) answers['sheet_sizes.json'][file].push(...names);
   const { fetch, Image } = globalThis;
   t.after(() => Object.assign(globalThis, { fetch, Image }));
   globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => answers[url.split('/').pop()] });
@@ -26,7 +27,7 @@ async function pack(t, onPicture) {
   globalThis.Image = class {
     set src(url) {
       const [file, again] = url.split('/').pop().split('?');
-      [this.naturalWidth, this.naturalHeight] = answers['sheet_sizes.json'][file];
+      [this.naturalWidth, this.naturalHeight] = answers['sheet_sizes.json'][file.replace('.webp', '.png')];
       requests.push({ file, again, arrive: () => this.onload(), fail: () => this.onerror() });
     }
   };
@@ -90,6 +91,7 @@ test('at most three pictures load at once', async (t) => {
   requests[0].arrive();
   await settle();
   assert.deepEqual(requests.map((it) => it.file), ['large.png', 'middle.png', 'small.png', 'huge.png']);
+  assert.deepEqual([atlas.pictures.here, atlas.pictures.wanted], [1, 4]);
 });
 
 // What: a picture that fails is asked for again, and after three failures its
@@ -109,6 +111,27 @@ test('a lost picture is asked for three times and then given up', async (t) => {
   assert.deepEqual(requests.map((it) => it.again), [undefined, 'r=1', 'r=2'], 'past a broken answer in a cache');
   assert.match(told[0][1].message, /small\.png/);
   assert.equal(atlas.draw({}, 'small', DST), false, 'the letter of the tile may take its place');
+});
+
+// What: the address of a picture has the version of its content, and the small
+// WebP goes before the PNG. Why: a cache in front of the server then keeps the
+// picture over many releases (#197), and a browser that cannot read the WebP
+// still gets its tiles. How: give one sheet both versions and one only that of
+// the PNG, look at the requests, and let the WebP fail.
+test('pictures come by version, as WebP first and then as PNG', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { atlas, requests } = await pack(t, undefined, { 'small.png': ['a1', 'b2'], 'huge.png': ['c3'] });
+  for (const id of ['small', 'huge', 'large']) atlas.draw({}, id, DST);
+  const asked = () => requests.map(({ file, again }) => [file, again]);
+  assert.deepEqual(asked(), [['small.webp', 'v=b2'], ['huge.png', 'v=c3'], ['large.png', undefined]]);
+  requests[0].fail();
+  await settle();
+  t.mock.timers.tick(500);
+  await settle();
+  assert.deepEqual(asked().at(-1), ['small.png', 'v=a1&r=1']);
+  requests.at(-1).arrive();
+  await settle();
+  assert.equal(atlas.pictures.left.has('small.png'), false);
 });
 
 // What: the canvas never shows a frame with missing tiles. Why: a hole can hide
