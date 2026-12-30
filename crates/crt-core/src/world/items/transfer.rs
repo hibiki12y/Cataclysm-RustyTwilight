@@ -7,18 +7,19 @@ mod materials;
 mod nearby;
 mod neighbor;
 
-pub use nearby::NearbyPlace;
+pub use nearby::{NearbyPlace, TransferRun};
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{has_flag, overflow::MAX_ITEMS_IN_SQUARE, World};
 use crate::{world::gates, Item, ItemInstance, Point};
 
 /// The load of a pane of the advanced inventory. Only a survivor has a limit
 /// of the weight.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct PlaceLoad {
     pub weight_mg: u64,
     pub volume_ml: u64,
@@ -27,7 +28,8 @@ pub struct PlaceLoad {
 }
 
 /// One end of a transfer. All places are within one square of the survivor.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TransferPlace {
     Bag,
     Ground(Point),
@@ -47,10 +49,17 @@ pub enum TransferWhat<'a> {
         ids: &'a [u64],
         amount: Option<u32>,
     },
+    /// What an interruption left of an earlier transfer. Items that are gone
+    /// since then are no error.
+    Rest {
+        ids: &'a [u64],
+        amount: u32,
+    },
 }
 
 /// Why something stayed. The first reason met is reported.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TransferStays {
     NoRoom,
     TooHeavy,
@@ -780,7 +789,25 @@ impl World<'_> {
         what: TransferWhat<'_>,
         to: TransferPlace,
     ) -> Result<TransferReport> {
-        self.transfer_sites(from.into(), what, to.into(), false)
+        let run = self.transfer_run(from.into(), what, to.into())?;
+        let mut report = run.report;
+        if run.interrupted && report.left > 0 {
+            // Legacy single-place reports keep the first refusal, if any.
+            report.reason = report.reason.or(Some(TransferStays::Interrupted));
+        }
+        Ok(report)
+    }
+
+    /// The items of [`TransferWhat::Everything`], ascending.
+    pub fn loose_items(&self, place: TransferPlace) -> Vec<u64> {
+        let mut ids = self.place_items(place);
+        if let TransferPlace::Ground(p) = place {
+            ids.retain(|&id| {
+                self.instance(id)
+                    .is_some_and(|it| !self.stays_on_floor(it.kind, p))
+            });
+        }
+        ids
     }
 
     /// Validate all requested ids before separating or moving any of them.
@@ -791,16 +818,7 @@ impl World<'_> {
     ) -> Result<(Vec<u64>, u32)> {
         let candidates = self.place_items(from);
         let (mut ids, amount) = match what {
-            TransferWhat::Everything => {
-                let mut ids = candidates;
-                if let TransferPlace::Ground(p) = from {
-                    ids.retain(|&id| {
-                        self.instance(id)
-                            .is_some_and(|it| !self.stays_on_floor(it.kind, p))
-                    });
-                }
-                (ids, u32::MAX)
-            }
+            TransferWhat::Everything => (self.loose_items(from), u32::MAX),
             TransferWhat::Items { ids, amount } => {
                 let mut ids = ids.to_vec();
                 ids.sort_unstable();
@@ -816,6 +834,11 @@ impl World<'_> {
                 let amount = amount.unwrap_or(units);
                 ensure!((1..=units).contains(&amount), "invalid amount");
                 (ids, amount)
+            }
+            TransferWhat::Rest { ids, amount } => {
+                let there: BTreeSet<u64> = candidates.into_iter().collect();
+                let wanted: BTreeSet<u64> = ids.iter().copied().collect();
+                (wanted.intersection(&there).copied().collect(), amount)
             }
         };
         if from == TransferPlace::Bag {

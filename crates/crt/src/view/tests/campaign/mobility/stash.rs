@@ -191,8 +191,21 @@ fn cancelled_and_invalid_selections_never_replace_the_original_bag_menu() {
 }
 
 fn pending(name: &str, credit: i32, full: bool) -> Session<'static> {
+    pending_beside(name, credit, full, None)
+}
+
+/// The same with a zombie on that square.
+fn pending_beside(
+    name: &str,
+    credit: i32,
+    full: bool,
+    zombie: Option<[i32; 3]>,
+) -> Session<'static> {
     pen_with(name, Start::default(), |save| {
-        save["active_monsters"].as_array_mut().unwrap().truncate(1);
+        let monsters = save["active_monsters"].as_array_mut().unwrap();
+        monsters.truncate(1);
+        monsters
+            .extend(zombie.map(|at| json!({"typeid":"mon_zombie","pos_abs":at,"hp":80,"speed":1})));
         let dog = &mut save["active_monsters"][0];
         dog["storage_item"] = json!({"typeid":"fanny"});
         dog["effects"]["ai_waiting"] =
@@ -336,4 +349,56 @@ fn a_full_bag_drops_the_next_item_without_charging_the_same_turn_twice() {
             && item.position == Some(w.monsters()[0].position)));
     s.replay("_.").unwrap();
     assert_eq!(s.mission.world.elapsed_moves(), 200);
+}
+
+/// What: an enemy that disturbs an imported transfer brings up the question,
+/// and the queue waits for the answer, also in a save. Why: the first enemy in
+/// sight used to throw the whole queue away. How: put a zombie across the room,
+/// answer No and Yes, and compare No with a replay.
+#[test]
+fn a_disturbed_transfer_waits_for_an_answer() {
+    let title = |s: &Session, language| {
+        let list = crate::view::panels::current(s, language).expect("a question");
+        assert_eq!(list.id, "interrupted");
+        list.title
+    };
+    let mut s = pending_beside("ask-stash", -8, false, Some([2, 4, 0]));
+    let initial = s.mission.clone();
+    s.replay("_.").unwrap();
+    s.ask_interrupted();
+    assert!(title(&s, Language::En).ends_with(" Stop stashing?"));
+    assert!(title(&s, Language::Ko).ends_with(" 숨기기(을)를 멈춥니까?"));
+    let left = s
+        .mission
+        .world
+        .pet_stash_activity()
+        .unwrap()
+        .remaining_moves;
+    assert!(left < 331, "{left}");
+
+    let mut stopped = reload(&s);
+    title(&stopped, Language::En);
+    stopped.replay("{interrupted:1:.}").unwrap();
+    assert!(stopped.mission.world.pet_stash_activity().is_none());
+
+    for _ in 0..3 {
+        if s.mission.world.pet_stash_activity().is_some() {
+            s = reload(&s);
+            title(&s, Language::En);
+            s.replay("{interrupted:2:.}").unwrap();
+            s.ask_interrupted();
+        }
+    }
+    let world = &s.mission.world;
+    assert!(world.pet_stash_activity().is_none());
+    let mut bags = world.monsters().iter().filter_map(|m| world.pet_bag(m));
+    let bag = bags.next().expect("the bag of the dog");
+    assert_eq!(bag.contents.len(), 3);
+    let mut direct = Session::new(initial);
+    direct.replay(s.commands()).unwrap();
+    let (data, _) = populated_catalog();
+    assert_eq!(
+        checkpoint::encode(data, &s).unwrap(),
+        checkpoint::encode(data, &direct).unwrap()
+    );
 }

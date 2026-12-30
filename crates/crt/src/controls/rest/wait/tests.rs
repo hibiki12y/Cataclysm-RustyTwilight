@@ -1,16 +1,16 @@
 use super::*;
-use crt_core::{character::CharacterOptions, Point, Survivor};
+use crt_core::Point;
 
 use crate::{
     client::{
-        tests::{assert_same, campaign, checkout, shelter, Table},
+        tests::{assert_same, campaign, shelter, Table},
         Command, Input,
     },
     controls::{
+        gear_testing::surrounded,
         panels::tests::{frames, reload, replayed},
         Mode,
     },
-    mission::{InjuryStart, Start},
     view::panels::current,
 };
 
@@ -458,7 +458,9 @@ fn a_disturbed_wait_asks_whether_to_stop() {
     let saved = serde_json::to_string(&game.scenario_controls).unwrap();
     let saved: crate::controls::bn::ScenarioControls = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved, game.scenario_controls);
-    assert!(saved.interrupted.is_some_and(|asked| asked.valid(first)));
+    assert!(saved
+        .interrupted
+        .is_some_and(|asked| asked.valid(&game.mission.world)));
 
     let again = |game: &Session<'static>| {
         let mut copy = replayed(game);
@@ -720,7 +722,7 @@ fn disturbed_work_asks_whether_to_stop() {
 #[test]
 fn a_disturbed_craft_reopens_from_a_save() {
     use crate::controls::gear_testing::give;
-    let mut game = surrounded();
+    let mut game = surrounded(Default::default());
     for id in ["stick", "knife_folding"] {
         give(&mut game, id);
     }
@@ -759,31 +761,4 @@ fn a_disturbed_craft_reopens_from_a_save() {
         assert_ne!(worked(game), Some(paused), "it goes on");
     }
     assert_same(&back, &game, "resumed");
-}
-
-/// A new survivor in a cemetery by day, with zombies on all sides.
-fn surrounded() -> Session<'static> {
-    let (data, maps) = checkout();
-    let options = CharacterOptions {
-        name: Some("Kim".into()),
-        scenario: "surrounded".into(),
-        profession: "unemployed".into(),
-        location: Some("sloc_cemetery".into()),
-        map_start: true,
-        freeform: true,
-        ..Default::default()
-    };
-    let mission = Start {
-        campaign: true,
-        scenario_world: true,
-        frontier_spawns: Some(false),
-        seed: Some(42),
-        character: Some(&options),
-        survivor: Some(Survivor::new(data)),
-        combat: true,
-        ranged: true,
-        injury_start: Some(InjuryStart::default()),
-        ..Default::default()
-    };
-    Session::new(mission.build(data, Some(maps)).unwrap())
 }

@@ -6,7 +6,7 @@ use crate::{
         Command,
     },
     controls::Session,
-    mission::{CampaignRules, ClockStart, Start},
+    mission::{CampaignRules, ClockStart, InjuryStart, Start},
     view::{Language, View},
 };
 use crt_core::{character::CharacterOptions, Survivor};
@@ -46,6 +46,34 @@ pub(crate) fn game_as(
     let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     let ids = items.iter().map(|id| give(&mut game, id)).collect();
     (game, ids)
+}
+
+/// A new survivor in a cemetery by day, with zombies on all sides.
+pub(crate) fn surrounded(rules: CampaignRules) -> Session<'static> {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "surrounded".into(),
+        profession: "unemployed".into(),
+        location: Some("sloc_cemetery".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mission = Start {
+        campaign: true,
+        campaign_rules: rules,
+        scenario_world: true,
+        frontier_spawns: Some(false),
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        injury_start: Some(InjuryStart::default()),
+        ..Default::default()
+    };
+    Session::new(mission.build(data, Some(maps)).unwrap())
 }
 
 /// The save rebuilds the start of a campaign and compares it, so an item can

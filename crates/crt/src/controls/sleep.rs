@@ -365,6 +365,7 @@ impl Session<'_> {
         }
         if world.sleep_danger() && !self.mission.phase.finished() {
             self.scenario_controls.interrupted = Some(Interruption {
+                rest: None,
                 at: world.elapsed_moves(),
                 task: Task::Sleep,
                 kind: Distraction::HostileNear,
