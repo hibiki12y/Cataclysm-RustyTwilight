@@ -375,6 +375,9 @@ pub struct ItemDefinition {
     /// only makes a plant of an imported world, and nobody can sow it.
     #[serde(skip)]
     pub(crate) ammo_seed: Option<super::Seed>,
+    /// How many armor plates this carrier holds (`provided_slots`).
+    #[serde(skip)]
+    pub(crate) plate_slots: u8,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -1683,6 +1686,13 @@ impl Loaded {
         }
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
+        }
+        // BN knows no other slot than the one of the plates.
+        for slot in record["provided_slots"].as_array().into_iter().flatten() {
+            if slot["id"] == super::body::ARMOR_PLATE {
+                let amount = slot["amount"].as_u64().unwrap_or(1);
+                def.plate_slots = u8::try_from(amount).context("invalid plate slots")?;
+            }
         }
         if let Some(spill) = record.get("spill_field") {
             def.spills_milk = spill == "fd_milk";

@@ -2239,6 +2239,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - CRT 가져오기는 음수 손상을 버리고 보강을 지운다.
 - [x] **I12** [분할 방어구, 파워 아머와 장갑판](src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
   - v0.210.0까지 합친 부분: 부위별 값이 다른 분할 방어구와 부담 효과(`items-encumbrance-effects`), Train 7(`items-power-armor`).
+  - v0.216.0에서 새로 시작한 게임부터 방탄판을 방탄조끼에 넣어 입는다(#158).
 - [x] **I13** [건설](src/construction.cpp)의 남은 부분을 이식한다.
   - 대상: 가구·지형 537개의 해체, 다층 건설, 지붕 지지, 계단과 경사로, `done_*`·`pre_special` 특수 처리, `post_flags` 49개와 `deny_flags` 3개.
   - 함께 할 것: 건설 부산물(`byproducts` 94개), 팔 수 있는 땅 조건(`needs_diggable` 16개), 어두운 곳에서의 건설 제한(`dark_craftable` 96개).

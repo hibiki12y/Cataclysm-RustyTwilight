@@ -4,7 +4,8 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
-    Action, BodyPart, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, Wave, WearDenial, World,
+    character::CharacterOptions, Action, BodyPart, Calendar, Catalog, DamageType, MapSpec, Outcome,
+    Point, Survivor, Wave, WearDenial, World,
 };
 use serde_json::{json, Value};
 
@@ -228,4 +229,80 @@ fn changing_a_diving_tank_takes_time() {
     assert!(matches!(toggle(&mut w, tank), Outcome::Removed(_)));
     let off = w.elapsed_moves() - start - on;
     assert!(off >= 250, "{off}");
+}
+
+/// What: one armor plate goes into a worn plate carrier, and the carrier stays
+/// on while it holds the plate. Why: BN asks for a free slot, because a plate
+/// alone hangs on nothing. How: try a plate without a carrier, a second plate
+/// and the carrier, each with its reason, then resume and take both off.
+#[test]
+fn a_plate_needs_a_free_carrier() {
+    let mut w = current();
+    let plate = "ceramic_ballistic_plate";
+    assert_eq!(refused(&mut w, plate), Some(WearDenial::NoPlateCarrier));
+    let bare = w.clone();
+    let carrier = wear(&mut w, "ballistic_vest_esapi");
+    let bullet = |w: &World<'_>, id| {
+        let kind = w.instance(id).unwrap().kind;
+        w.armor_profile(kind)
+            .unwrap()
+            .resistance(DamageType::Bullet, 0)
+    };
+    let plate = wear(&mut w, plate);
+    assert!(bullet(&w, plate) > 0);
+    let mut w = resume(&w);
+    assert!(w.instance(plate).unwrap().equipped);
+    let second = refused(&mut w, "hard_ballistic_plate");
+    assert_eq!(second, Some(WearDenial::PlateCarrierFull));
+    assert_eq!(w.wear_denial(carrier), Some(WearDenial::PlatesWorn));
+    assert_eq!(toggle(&mut w, carrier), Outcome::Blocked);
+    assert!(matches!(toggle(&mut w, plate), Outcome::Removed(_)));
+    assert!(matches!(toggle(&mut w, carrier), Outcome::Removed(_)));
+    assert_eq!(w.worn_armor_ids().count(), bare.worn_armor_ids().count());
+}
+
+/// What: a game of 0.215.0 wears no plate, and its carrier comes off freely.
+/// Why: old saves must replay as they were. How: put both on in that wave.
+#[test]
+fn an_older_game_wears_no_plate() {
+    let mut w = start(Wave::of_release("0.215.0").unwrap());
+    let carrier = wear(&mut w, "ballistic_vest_esapi");
+    let plate = take(&mut w, "ceramic_ballistic_plate");
+    toggle(&mut w, plate);
+    assert!(w.worn_armor_ids().eq([carrier]));
+    assert!(matches!(toggle(&mut w, carrier), Outcome::Removed(_)));
+}
+
+/// What: a new soldier starts with the plate in the vest. Why: BN puts it on,
+/// and CRT left it in the bag. How: dress the profession now and in 0.215.0.
+#[test]
+fn a_soldier_starts_with_the_plate_on() {
+    let options = CharacterOptions {
+        scenario: "evacuee".to_owned(),
+        profession: "soldier".to_owned(),
+        freeform: true,
+        ..Default::default()
+    };
+    let characters = data().character_catalog().unwrap();
+    let profile = characters.create(data(), &options, 42).unwrap();
+    for (wave, worn) in [
+        (Wave::CURRENT, true),
+        (Wave::of_release("0.215.0").unwrap(), false),
+    ] {
+        let mut w = blank();
+        w.set_survivor(profile.survivor(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_wave(wave).unwrap();
+        w.equip_profile(&profile).unwrap();
+        let plates: Vec<_> = w
+            .instances()
+            .filter(|it| {
+                let def = data().definition_for_item(it.kind).unwrap();
+                def.flags.contains("ARMOR_PLATE")
+            })
+            .collect();
+        assert_eq!(plates.len(), 1);
+        assert_eq!(plates[0].equipped, worn);
+    }
 }

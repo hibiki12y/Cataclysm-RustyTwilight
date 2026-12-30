@@ -229,6 +229,9 @@ pub struct ArmorStats {
     portions: Option<Portions>,
 }
 
+/// The flag of an armor plate, which is also the id of the slot it needs.
+pub(crate) const ARMOR_PLATE: &str = "ARMOR_PLATE";
+
 /// BN equipment that needs rules which CRT's plain clothing does not have.
 fn modular(def: &ItemDefinition) -> bool {
     def.flags.iter().any(|flag| {
@@ -238,7 +241,7 @@ fn modular(def: &ItemDefinition) -> bool {
                 | "POWERARMOR_EXTERNAL"
                 | "POWERARMOR_PLATING"
                 | "POWERARMOR_MOD"
-                | "ARMOR_PLATE"
+                | ARMOR_PLATE
                 | "BLOCK_WHILE_WORN"
         )
     })
@@ -559,11 +562,12 @@ impl ArmorStats {
 
     /// Every other garment that BN lets a person wear: a holster on "either"
     /// leg, a belt with no coverage, a ring that covers nothing. A sided name
-    /// is the left limb, as for power armor. Armor plates, mounted pieces,
-    /// splints and pet armor keep their own rules.
+    /// is the left limb, as for power armor. An armor plate also needs a
+    /// carrier, which the world asks for. Mounted pieces, splints and pet
+    /// armor keep their own rules.
     pub(super) fn plain(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
         let special = def.flags.iter().any(|flag| {
-            matches!(flag.as_str(), "ARMOR_PLATE" | "SPLINT" | "IS_PET_ARMOR")
+            matches!(flag.as_str(), "SPLINT" | "IS_PET_ARMOR")
                 || flag.starts_with("POWERARMOR_") && flag != "POWERARMOR_COMPATIBLE"
         });
         if special

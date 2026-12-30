@@ -3,6 +3,7 @@
 //! here answers nothing before `gates::ITEMS_POWER_ARMOR`.
 
 use super::{Item, World};
+use crate::catalog::ARMOR_PLATE;
 use crate::world::gates;
 use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
 
@@ -37,6 +38,11 @@ pub enum WearDenial {
     ComponentsWorn,
     /// Shoes are on, and this would go over or under them.
     Footwear,
+    /// An armor plate goes into a worn plate carrier.
+    NoPlateCarrier,
+    PlateCarrierFull,
+    /// A plate is still in the carrier.
+    PlatesWorn,
 }
 
 /// The body parts, both hands, both feet and the mouth.
@@ -67,7 +73,7 @@ impl World<'_> {
         self.map.catalog().powered_armor(item)
     }
 
-    fn gear_flag(&self, item: Item, flag: &str) -> bool {
+    pub(super) fn gear_flag(&self, item: Item, flag: &str) -> bool {
         self.item_definition(item)
             .is_some_and(|d| d.flags.contains(flag))
     }
@@ -108,6 +114,31 @@ impl World<'_> {
             && self
                 .armor_stats(kind)
                 .is_some_and(|new| worn.iter().any(|&old| self.shoe_in_the_way(old, kind, new)))
+    }
+
+    /// The slots of BN `Character::can_wear`: each worn carrier has room for
+    /// its plates, and the worn plates use it up.
+    fn plate_refused(&self, kind: Item, worn: &[Item]) -> Option<WearDenial> {
+        if !self.in_wave(gates::ITEMS_ARMOR_PLATES) || !self.gear_flag(kind, ARMOR_PLATE) {
+            return None;
+        }
+        let definitions = worn.iter().filter_map(|&old| self.item_definition(old));
+        let room: usize = definitions.map(|def| usize::from(def.plate_slots)).sum();
+        let plates = worn.iter().filter(|&&old| self.gear_flag(old, ARMOR_PLATE));
+        match plates.count() {
+            used if used < room => None,
+            0 => Some(WearDenial::NoPlateCarrier),
+            _ => Some(WearDenial::PlateCarrierFull),
+        }
+    }
+
+    /// Whether a new survivor has no place for this plate.
+    pub(in crate::world) fn lacks_plate_room(&self, kind: Item) -> bool {
+        let worn = self.worn_armor_ids();
+        let worn: Vec<_> = worn
+            .filter_map(|id| Some(self.instance(id)?.kind))
+            .collect();
+        self.plate_refused(kind, &worn).is_some()
     }
 
     /// BN `Character::can_wear`, its part about power armor. The flags of a
@@ -161,6 +192,9 @@ impl World<'_> {
             if same >= MOST_OF_A_TYPE || same > 0 && self.gear_flag(kind, "ONLY_ONE") {
                 return Some(No::OnlyOne);
             }
+        }
+        if let Some(why) = self.plate_refused(kind, worn) {
+            return Some(why);
         }
         if !self.in_wave(gates::ITEMS_POWER_ARMOR) {
             return None;
@@ -248,23 +282,31 @@ impl World<'_> {
         }
         let others = self.worn_armor_ids().filter(|&other| other != id);
         let others = others.filter_map(|other| Some(self.instance(other)?.kind));
-        self.holds_components(it.kind, others)
-            .then_some(WearDenial::ComponentsWorn)
+        self.takeoff_denial(it.kind, others)
     }
 
-    /// Whether `kind` is an exoskeleton that some of `others` hang on.
-    pub(in crate::world) fn holds_components(
+    /// BN `Character::can_takeoff`: an exoskeleton stays while some of `others`
+    /// hang on it, and a carrier while a plate is worn.
+    pub(in crate::world) fn takeoff_denial(
         &self,
         kind: Item,
         mut others: impl Iterator<Item = Item>,
-    ) -> bool {
-        self.in_wave(gates::ITEMS_POWER_ARMOR)
-            && self.gear_flag(kind, EXO)
-            && others.any(|other| {
-                [EXTERNAL, PLATING, MOD]
-                    .iter()
-                    .any(|flag| self.gear_flag(other, flag))
-            })
+    ) -> Option<WearDenial> {
+        let carrier = self
+            .item_definition(kind)
+            .is_some_and(|def| def.plate_slots > 0);
+        if carrier && self.in_wave(gates::ITEMS_ARMOR_PLATES) {
+            return others
+                .any(|other| self.gear_flag(other, ARMOR_PLATE))
+                .then_some(WearDenial::PlatesWorn);
+        }
+        let hangs = |other| {
+            [EXTERNAL, PLATING, MOD]
+                .iter()
+                .any(|flag| self.gear_flag(other, flag))
+        };
+        (self.in_wave(gates::ITEMS_POWER_ARMOR) && self.gear_flag(kind, EXO) && others.any(hangs))
+            .then_some(WearDenial::ComponentsWorn)
     }
 
     /// Whether a running item of this type draws on the interface or a UPS

@@ -130,6 +130,7 @@ pub const F_SITE_WORK: u16 = 3; // shared code
 pub const F_SITE_WORK_CONTRACT: u16 = 3; // shared code
 pub const F_WORLD_TABLE: u16 = 3; // shared code
 pub const ITEMS_ACTIVE_TOOLS: u16 = 3; // I01
+pub const ITEMS_ARMOR_PLATES: u16 = OPEN; // the slots of Character::can_wear
 pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
 pub const ITEMS_CBM_FAULTS: u16 = 8; // a CBM has only fault_bionic_nonsterile

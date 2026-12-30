@@ -9,6 +9,7 @@ mod stacking;
 pub use powered::WearDenial;
 
 use super::{Item, ItemInstance, Outcome, World};
+use crate::catalog::ARMOR_PLATE;
 use crate::crafting::GarmentSize;
 use crate::world::gates;
 use crate::{
@@ -246,7 +247,10 @@ impl World<'_> {
 
     /// A garment that only the general rule of BN can wear.
     pub(super) fn plain_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) || !self.combat_enabled() {
+        if !self.in_wave(gates::ITEMS_HOLSTERS)
+            || !self.combat_enabled()
+            || self.gear_flag(item, ARMOR_PLATE) && !self.in_wave(gates::ITEMS_ARMOR_PLATES)
+        {
             return None;
         }
         self.map.catalog().plain_gear(item)
