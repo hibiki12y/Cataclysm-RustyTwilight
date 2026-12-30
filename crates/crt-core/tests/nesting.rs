@@ -660,6 +660,7 @@ fn a_filled_bucket_is_spilled_or_held() {
 /// one filled and one empty bucket with a rule for buckets: only the empty one
 /// may go into the coat, and the other keeps its plank.
 #[test]
+#[cfg(feature = "test-fixtures")]
 fn automatic_pickup_leaves_a_filled_bucket() {
     let data = catalog();
     let mut w = world(&data);

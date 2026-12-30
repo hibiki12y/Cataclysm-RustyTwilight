@@ -157,7 +157,7 @@ fn a_book_keeps_its_page_and_ratio() {
     assert_eq!(after.pending_item_work(), None);
     assert_eq!(snap_bytes(&after), snap_bytes(&w));
 
-    // With INT 2, CRT scales the remaining ratio (1/3 of 99,000 = 33,000).
+    // With INT 2 a minute takes 7,900 moves, as in BN, so the rest stays.
     let slow = fresh_files(|s| {
         s["player"]["int_max"] = json!(2);
         s["player"]["inv"] = json!([{"id": ID, "typeid": "manual_pistol"}]);
@@ -166,7 +166,7 @@ fn a_book_keeps_its_page_and_ratio() {
     let save = slow.load().unwrap();
     let w = start_with_work(&save);
     let book = item_id_of(&w, "manual_pistol");
-    assert_eq!(w.pending_item_work(), Some((book, ItemWork::Study, 33_000)));
+    assert_eq!(w.pending_item_work(), Some((book, ItemWork::Study, 39_500)));
 }
 
 /// Repairing resumes with the BN tool's remaining time, pays materials once,

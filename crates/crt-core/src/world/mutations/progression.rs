@@ -676,6 +676,7 @@ impl<'a> World<'a> {
         }
         state.update(data);
         self.mutations = Some(state);
+        self.recalc_health();
         self.displace_mutation_gear();
         self.invalidate_visibility();
     }

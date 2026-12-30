@@ -182,7 +182,7 @@ impl<'a> World<'a> {
             !self.studying_style(&style.id),
             "already studying this style with a teacher"
         );
-        let timed = self.rpg_traits_enabled() || self.memory_coprocessor().is_some();
+        let timed = self.reads_at_own_pace() || self.memory_coprocessor().is_some();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
             .checked_mul(self.reading_minute(0))
             .context("study time overflow")?;
@@ -678,7 +678,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut known = initial.known.clone();
         let mut spent = 0_u64;
-        let timed = self.rpg_traits_enabled();
+        let timed = self.reads_at_own_pace();
         ensure!(
             if timed {
                 saved.study_moves.keys().eq(saved.manuals.iter())

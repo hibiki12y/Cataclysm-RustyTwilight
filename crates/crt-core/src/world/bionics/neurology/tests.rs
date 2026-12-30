@@ -115,7 +115,7 @@ fn the_reader_keeps_the_time_paid_for_a_shorter_chapter() -> Result<()> {
     let mut save = serde_json::to_value(reader.snapshot()?)?;
     let (mut fresh, ..) = library()?;
     fresh.restore_snapshot(&serde_json::from_value(save.clone())?, |_| unreachable!())?;
-    save["arts"]["study_moves"]["manual_karate"] = json!(100 * u64::from(minutes));
+    save["arts"]["study_moves"]["manual_karate"] = json!(99 * u64::from(minutes));
     let (mut fresh, ..) = library()?;
     assert!(fresh
         .restore_snapshot(&serde_json::from_value(save)?, |_| unreachable!())

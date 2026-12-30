@@ -414,6 +414,7 @@ impl Progress {
         let traits: Vec<_> = save.profile.traits.iter().map(String::as_str).collect();
         world.enable_mutations(&traits)?;
         world.import_mutations(&self.mutations, &self.spell_classes)?;
+        world.recalc_imported_health(save.health);
         // Check the original power before the optional starter kit adds storage.
         Bionics::check_import(
             data,

@@ -374,6 +374,21 @@ fn an_imported_splint_and_disinfection_go_on() {
     }
 }
 
+/// The hit points of a tough survivor come over as they are. Scaling them to
+/// the pool without traits and back rounded twice, 57 of 100 to 58.
+#[test]
+fn an_imported_tough_survivor_keeps_the_hit_points() {
+    for hp in 1..=100 {
+        let mut raw = bn_character(json!({}), json!([]), hp, 100, 0);
+        raw["player"]["traits"] = json!(["TOUGH"]);
+        raw["player"]["mutations"] = json!({"TOUGH": {}});
+        let mut w = blank();
+        w.import_bn_save(&parse(&raw)).unwrap();
+        let arm = part(&w, ArmR);
+        assert_eq!((&arm["hp"], &arm["max_hp"]), (&json!(hp), &json!(100)));
+    }
+}
+
 fn save_of_import(w: &World<'_>) -> Value {
     save(w)
 }

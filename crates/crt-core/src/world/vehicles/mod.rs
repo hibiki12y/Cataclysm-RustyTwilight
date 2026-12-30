@@ -75,7 +75,7 @@ pub use security::{Disarm, Hit, Security};
 mod shove;
 pub(in crate::world) use autopilot::BnAutopilot;
 pub(in crate::world) use shove::step_offset;
-pub use shove::{ShoveRefusal, VehicleGrab};
+pub use shove::{FailedDrag, Obstacle, ShoveRefusal, VehicleGrab};
 mod stains;
 mod starting;
 mod systems;
