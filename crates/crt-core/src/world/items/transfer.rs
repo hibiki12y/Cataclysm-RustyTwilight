@@ -3,6 +3,7 @@
 //! beside them. Three BN activities price a move: a pickup into the bag, a
 //! drop out of it (Character::item_handling_cost) and a move between two
 //! places (pickup::cost_to_move_item).
+mod bags;
 mod materials;
 mod nearby;
 mod neighbor;
@@ -280,6 +281,15 @@ impl World<'_> {
     /// [`World::place_items`] in groups of items that look the same, each
     /// ascending and in the order of their first ids.
     pub fn place_groups(&self, place: TransferPlace) -> Vec<Vec<u64>> {
+        self.groups_by(place, |_| None)
+    }
+
+    /// Items with different marks never share a group.
+    fn groups_by(
+        &self,
+        place: TransferPlace,
+        mark: impl Fn(u64) -> Option<(u64, bool)>,
+    ) -> Vec<Vec<u64>> {
         let mut groups: Vec<Vec<u64>> = Vec::new();
         // Only items of one type can be alike.
         let mut of_kind: BTreeMap<Item, Vec<usize>> = BTreeMap::new();
@@ -288,9 +298,11 @@ impl World<'_> {
                 continue;
             };
             let known = of_kind.entry(item.kind).or_default();
-            let alike = known
-                .iter()
-                .find(|&&group| self.same_item_stack(groups[group][0], id));
+            let own = mark(id);
+            let alike = known.iter().find(|&&group| {
+                let first = groups[group][0];
+                mark(first) == own && self.same_item_stack(first, id)
+            });
             match alike {
                 Some(&group) => groups[group].push(id),
                 None => {

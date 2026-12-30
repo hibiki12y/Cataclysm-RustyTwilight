@@ -4,7 +4,12 @@
 mod native;
 mod spells;
 use super::{EventState, MissionDefinition, Phase, Step, World};
-use crate::{character::Training, world::STATS, MOVES_PER_TURN};
+use crate::world::gates;
+use crate::{
+    character::Training,
+    world::{disturbed::Disturbed, STATS},
+    MOVES_PER_TURN,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 pub(super) use spells::SpellTraining;
@@ -36,6 +41,9 @@ pub(in crate::world::community) struct Study {
     level: u8,
     melee: u8,
     interrupted: bool,
+    /// The student saw something and learned on. Its second counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    learned_on: bool,
     pub(super) after_report: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) after_private: bool,
@@ -280,12 +288,14 @@ impl SkillLesson {
                 && (!(work.after_report || work.after_private) || self.last_session.is_none())
                 && work.elapsed > 0
                 && work.elapsed <= limit
-                && (work.interrupted || work.elapsed == limit),
+                && (work.interrupted || work.elapsed == limit)
+                && (work.interrupted || !work.learned_on),
             "invalid training session"
         );
         // A blow, hazard or departing teacher cancels that tick. Keep
         // completed ticks and never grant XP when the last one was cut short.
-        let ticks = (work.elapsed - u32::from(work.interrupted)) / MOVES_PER_TURN;
+        let cut_short = work.interrupted && !work.learned_on;
+        let ticks = (work.elapsed - u32::from(cut_short)) / MOVES_PER_TURN;
         self.worked = (self.worked + ticks * rate).min(self.required);
         self.paused = false;
         self.last_session = Some(at);
@@ -614,6 +624,13 @@ impl World<'_> {
         self.reset_aim();
         self.running = false;
         let finished = self.advance_guided_activity(moves, |w| w.can_talk(id).is_ok())?;
+        // BN's activity loses nothing while it asks.
+        let learned_on = !finished
+            && self.in_wave(gates::LOST_WORK_ASKS)
+            && self.hp > 0
+            && self.can_talk(id).is_ok();
+        let passed = u64::from(moves) == self.elapsed_moves - at;
+        let finished = finished || learned_on && passed;
         let work = Study {
             elapsed: u32::try_from(self.elapsed_moves - at)?,
             speed,
@@ -625,6 +642,7 @@ impl World<'_> {
             },
             melee,
             interrupted: !finished,
+            learned_on: learned_on && !finished,
             after_report: enrolling && !mission.is_empty(),
             after_private: enrolling && mission.is_empty(),
             spell: match &subject {
@@ -655,6 +673,9 @@ impl World<'_> {
             .expect("lesson");
         events.study_step(&step, work, self.training.as_ref(), self.map.catalog())?;
         events.history.push(step);
+        if !finished {
+            self.pause_work(Disturbed::Lesson { teacher: id });
+        }
         if self.pending_lesson(id).is_none() {
             match subject {
                 Enrollment::Style { style } => self.finish_style_lesson(&style)?,
@@ -831,6 +852,7 @@ mod tests {
             level: 0,
             melee: 0,
             interrupted: false,
+            learned_on: false,
             after_report: false,
             after_private: false,
             spell: None,
@@ -874,6 +896,7 @@ mod tests {
                     melee,
                     level,
                     interrupted: false,
+                    learned_on: false,
                     after_report: true,
                     after_private: false,
                     spell: None,
@@ -909,6 +932,7 @@ mod tests {
             melee: 0,
             level: 0,
             interrupted: false,
+            learned_on: false,
             after_report: true,
             after_private: false,
             spell: None,

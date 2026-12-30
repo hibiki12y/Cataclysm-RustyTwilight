@@ -311,6 +311,7 @@ mod tests {
             turn: 0,
             native_world: true,
             runs_enabled: false,
+            bags_enabled: false,
             traps_enabled: false,
             cataclysm: 0,
             data: &data,
