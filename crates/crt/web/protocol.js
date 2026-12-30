@@ -1777,6 +1777,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   // A modal's BN QUIT is not the server's Quit command. The server also
   // reserves p and r for saving and restarting outside an editor.
   if (key === 'Escape') return press('esc');
+  // `help::display_help` looks for a topic before it reads q as quit.
+  const topic = mode === 'panel' && snapshot.list?.id === 'help' &&
+    snapshot.list.rows?.find(row => row.cells?.[0] === key.toLowerCase());
+  if (topic) return event.repeat ? null : command({ cmd: 'choose', panel: 'help', row: topic.id, action: '.' });
   if (['q', 'Q', ' '].includes(key)) {
     if (map || mode !== 'panel' || !examineUilist(snapshot.list)) return press('esc');
     // A treatment menu can offer a real q row when no limb would benefit.
@@ -1988,12 +1992,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       // curtain even one step from Peek selects Tear down.
       if (shortcut) return null;
     }
-    if (id === 'help') {
-      // `help::display_help` reads a topic by its letter or digit.
-      const topic = snapshot.list.rows?.find(row => row.cells?.[0] === key.toLowerCase());
-      if (topic) return event.repeat ? null : command({ cmd: 'choose', panel: id, row: topic.id, action: '.' });
-      if (/^[a-z0-9]$/i.test(key)) return null;
-    }
+    if (id === 'help' && /^[a-z0-9]$/i.test(key)) return null;
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
       const manager = actions.some(item => item.key === 'a');
