@@ -4407,6 +4407,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
+  /* The speed and the counter stand beside the tabs, which scroll in the rest of the row. */
+  .viewport-modal:has(> .recipe-categories) { --header: 44ch; }
+  .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
+  .viewport-modal > .recipe-categories { gap: 1ch; }
+  .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: var(--header); }
+  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
+    right: 4px; width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
+  }
   .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
   .recipe-categories .recipe-tab, .construction-tab {
     position: relative; overflow: visible; min-height: 24px; padding: 0 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
