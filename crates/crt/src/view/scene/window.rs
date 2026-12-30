@@ -241,6 +241,7 @@ impl Scene {
 
     /// Connect only currently shown sprites. Neither fog nor a remembered
     /// glyph may disclose a wall or join a fence to an unseen neighbor.
+    /// `connect_memory` then adds the neighbors whose kind is remembered.
     pub(in crate::view) fn connect_edges(&mut self, pad: u16, catalog: &Catalog) {
         let (width, height) = (self.width, self.height);
         let joints = Joints::new(self, catalog, false);

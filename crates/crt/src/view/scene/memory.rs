@@ -53,6 +53,8 @@ pub(super) struct Square {
     terrain: Id,
     furniture: Option<Id>,
     pub(super) field: Option<Id>,
+    /// Out of view, and only remembered.
+    past: bool,
 }
 
 /// Which squares of a scene join their pictures.
@@ -94,6 +96,7 @@ impl<'a> Joints<'a> {
                 terrain: terrain.id,
                 furniture: furniture.map(|f| f.id),
                 field,
+                past: matches!(cell, Cell::Memory { .. }),
             });
         }
         let kinds = scene.ids.iter();
@@ -155,7 +158,8 @@ impl<'a> Joints<'a> {
 }
 
 impl Scene {
-    /// Join the remembered squares to each other and to those in view.
+    /// Join the remembered squares to each other and to those in view, and
+    /// the edge of the view to what is remembered next to it.
     pub(in crate::view) fn connect_memory(&mut self, catalog: &Catalog) {
         let known = |cell: &Cell| matches!(cell, Cell::Memory { terrain, .. } if terrain.is_some());
         if !self.cells.iter().any(known) {
@@ -163,14 +167,22 @@ impl Scene {
         }
         let joints = Joints::new(self, catalog, true);
         for cell in &mut self.cells {
-            if let Cell::Memory {
-                at,
-                terrain: Some(terrain),
-                furniture,
-                ..
-            } = cell
-            {
-                joints.join(*at, terrain, furniture.as_mut());
+            match cell {
+                Cell::Memory {
+                    at,
+                    terrain: Some(terrain),
+                    furniture,
+                    ..
+                } => joints.join(*at, terrain, furniture.as_mut()),
+                Cell::Shown {
+                    at,
+                    terrain,
+                    furniture,
+                    ..
+                } if joints.sides(*at, |next| next.past) != 0 => {
+                    joints.join(*at, terrain, furniture.as_mut());
+                }
+                _ => {}
             }
         }
     }
