@@ -553,6 +553,7 @@ fn run() -> Result<()> {
     let mut max_users: Option<usize> = None;
     let mut lobby_motd: Option<String> = None;
     let mut lobby_secure_cookie = false;
+    let mut lobby_mod_sets: Option<usize> = None;
     let mut web_allow_remote = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
@@ -613,6 +614,7 @@ fn run() -> Result<()> {
                 println!(
                     "  --lobby-motd TEXT  Message of the day displayed in the --lobby header."
                 );
+                println!("  --lobby-mod-sets N  Lists of mods that players can have loaded at once beside --mods (0..={}, default {}). 0 lets nobody choose mods.", web::MAX_PACKS, web::DEFAULT_PACKS);
                 println!("  --lobby-secure-cookie  Mark --lobby session cookies Secure (use behind HTTPS/TLS).");
                 println!("  --web-allow-remote  Allow --web or --lobby on a non-loopback IP. This provides no TLS.");
                 #[cfg(feature = "graphics")]
@@ -696,6 +698,15 @@ fn run() -> Result<()> {
             }
             Some("--lobby-secure-cookie") => {
                 lobby_secure_cookie = true;
+                continue;
+            }
+            Some("--lobby-mod-sets") => {
+                let raw = args.next().context("--lobby-mod-sets requires a number")?;
+                let sets = raw.to_str().and_then(|text| text.parse().ok());
+                let sets = sets.filter(|n| *n <= web::MAX_PACKS);
+                lobby_mod_sets = Some(sets.with_context(|| {
+                    format!("--lobby-mod-sets must be between 0 and {}", web::MAX_PACKS)
+                })?);
                 continue;
             }
             Some("-V" | "--version") => {
@@ -1307,8 +1318,9 @@ fn run() -> Result<()> {
             lobby_dir.is_none()
                 && max_users.is_none()
                 && lobby_motd.is_none()
+                && lobby_mod_sets.is_none()
                 && !lobby_secure_cookie,
-            "--lobby-dir, --max-users, --lobby-motd and --lobby-secure-cookie require --lobby"
+            "--lobby-dir, --max-users, --lobby-motd, --lobby-mod-sets and --lobby-secure-cookie require --lobby"
         );
     } else {
         ensure!(
@@ -1590,6 +1602,11 @@ fn run() -> Result<()> {
         let maps = ManuallyDrop::new(maps);
         let lobby_config = web::LobbyConfig {
             compatibility: compatibility.setup(&data, plan.as_ref(), None)?,
+            mods: compatibility
+                .index(&compatibility.directory(&data_dir)?, language)
+                .ok(),
+            mod_sets: lobby_mod_sets.unwrap_or(web::DEFAULT_PACKS),
+            plan: plan.clone(),
             roots: web::StaticRoots::from_data_dir(&data_dir),
             allowed_hosts: web::AllowedHosts::from_env(),
             languages: Languages::new(&data_dir, plan.as_ref()),

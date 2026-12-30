@@ -2,7 +2,7 @@
 //! A preview has no side effects and a client cannot supply a resolved profile.
 use std::{
     net::{SocketAddr, TcpStream},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{ensure, Context, Result};
@@ -97,32 +97,59 @@ impl Draft {
     }
 }
 
-/// The whole server shares one immutable catalog and at most two localized
-/// encodings. No player draft or login information goes into this cache.
-pub(super) struct Creator<'a> {
-    data: &'a Catalog,
+/// What a character can start with in one set of game data, and at most two
+/// localized encodings of it. No player draft or login information goes into
+/// this cache. It borrows nothing, so it can lie beside its catalog.
+pub(super) struct Choices {
     characters: CharacterCatalog,
     ko: Language,
     en: Language,
-    pub fixed_seed: Option<u64>,
     korean: OnceLock<String>,
     english: OnceLock<String>,
 }
 
-impl<'a> Creator<'a> {
-    pub fn new(data: &'a Catalog, languages: &mut Languages) -> Result<Self> {
+impl Choices {
+    pub fn new(data: &Catalog, languages: &mut Languages) -> Result<Self> {
         languages.enable_survivor_names();
         let (ko, _) = languages.open(Language::Ko.locale());
         let (en, _) = languages.open(Language::En.locale());
         Ok(Self {
-            data,
             characters: data.character_catalog()?,
             ko,
             en,
-            fixed_seed: None,
             korean: OnceLock::new(),
             english: OnceLock::new(),
         })
+    }
+}
+
+/// Reads and checks drafts with the choices of one catalog.
+pub(super) struct Creator<'a> {
+    data: &'a Catalog,
+    choices: Arc<Choices>,
+    pub fixed_seed: Option<u64>,
+}
+
+impl std::ops::Deref for Creator<'_> {
+    type Target = Choices;
+    fn deref(&self) -> &Choices {
+        &self.choices
+    }
+}
+
+impl<'a> Creator<'a> {
+    pub fn new(data: &'a Catalog, languages: &mut Languages) -> Result<Self> {
+        let choices = Arc::new(Choices::new(data, languages)?);
+        Ok(Self::over(data, choices))
+    }
+
+    /// `choices` must come from `data`.
+    pub fn over(data: &'a Catalog, choices: Arc<Choices>) -> Self {
+        Self {
+            data,
+            choices,
+            fixed_seed: None,
+        }
     }
 
     fn catalog(&self, lang: Language) -> &str {
@@ -198,15 +225,17 @@ impl<'a> Creator<'a> {
         Ok(session)
     }
 
+    /// `query` is the part of the request that names the language.
     pub fn serve(
         &self,
         req: &http::Request,
+        query: &str,
         body: &[u8],
         stream: &mut TcpStream,
         local: SocketAddr,
         hosts: &AllowedHosts,
     ) {
-        let lang = match req.query.as_str() {
+        let lang = match query {
             "lang=ko" | "" => self.ko,
             "lang=en" => self.en,
             _ => return json_error(stream, &req.method, 400, "Bad Request", "invalid_language"),

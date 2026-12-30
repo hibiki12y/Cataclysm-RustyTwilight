@@ -23,6 +23,7 @@ pub(crate) use notice::{excluded_text, translate, Notice};
 use notice::{silent_scripts, Origin, Searched};
 pub(crate) use warnings::import_warning;
 use world_mods::WorldMods;
+pub(crate) use world_mods::CORE;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -79,9 +80,15 @@ impl Compatibility {
     pub fn approved_scripts(&self) -> &[String] {
         self.mods.as_ref().map_or(&[], |m| m.lua_ids.as_slice())
     }
+
+    /// The mods of the game in their load order. A game without a plan has
+    /// none, which is not the same as one that names only the core.
+    pub fn mod_ids(&self) -> Option<&[String]> {
+        self.mods.as_ref().map(|m| m.ids.as_slice())
+    }
 }
 
-fn validate_ids(ids: &[String]) -> Result<(), Notice> {
+pub(crate) fn validate_ids(ids: &[String]) -> Result<(), Notice> {
     let mut seen = BTreeSet::new();
     for id in ids {
         let valid = !id.is_empty()
@@ -152,7 +159,7 @@ impl Options {
             .join("mods"))
     }
 
-    fn index(&self, directory: &Path, language: Language) -> Result<ModIndex> {
+    pub fn index(&self, directory: &Path, language: Language) -> Result<ModIndex> {
         ModIndex::discover(directory).with_context(|| {
             let searched = self.searched(directory, Origin::Chosen);
             searched.unreadable().text(language).to_owned()

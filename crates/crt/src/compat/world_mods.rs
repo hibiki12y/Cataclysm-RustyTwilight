@@ -13,7 +13,7 @@ use crt_core::mods::{Misfit, ModIndex, ModPlan};
 
 use super::notice::Notice;
 
-pub(super) const CORE: &str = "bn";
+pub(crate) const CORE: &str = "bn";
 const LIMIT: u64 = 1024 * 1024;
 
 pub(super) struct WorldMods {

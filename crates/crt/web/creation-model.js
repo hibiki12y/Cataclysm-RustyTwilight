@@ -163,6 +163,36 @@ export function normalize(catalog, options) {
   return options;
 }
 
+/** Fit a character to the data of another world. This keeps all that is still
+ * there and returns the names of the rest, from the data `before`. */
+export function keepValid(catalog, options, before) {
+  const lost = [];
+  const lose = (type, id) => lost.push(displayName(before?.[type].get(id) ?? { name: id }, options.female));
+  if (!catalog.scenarios.has(options.scenario)) lose('scenarios', options.scenario);
+  if (!catalog.professions.has(options.profession)) lose('professions', options.profession);
+  else if (!catalog.scenarios.has(options.scenario)) {
+    // The job may only be open in a scenario other than the default one.
+    const scene = [...catalog.scenarios.values()].find((row) => row.id === 'evacuee' && row.professions.includes(options.profession)) ??
+      [...catalog.scenarios.values()].find((row) => row.professions.includes(options.profession));
+    if (scene) options.scenario = scene.id;
+  }
+  for (const type of ['traits', 'bionics']) {
+    options[type] = options[type].filter((id) => catalog[type].has(id) || void lose(type, id));
+  }
+  for (const id of Object.keys(options.skills)) {
+    if (catalog.skills.has(id)) continue;
+    lose('skills', id);
+    delete options.skills[id];
+  }
+  for (const id of Object.keys(options.styles)) if (!catalog.traits.has(id)) delete options.styles[id];
+  const pools = availablePools(catalog).map(([id]) => id);
+  if (!pools.includes(getPool(options))) setPool(options, pools[0]);
+  const job = options.profession;
+  normalize(catalog, options);
+  if (options.profession !== job && catalog.professions.has(job)) lose('professions', job);
+  return lost;
+}
+
 export function newDraft(catalog, name, seed = randomSeed()) {
   return {
     seed: catalog.fixedSeed ?? seed,

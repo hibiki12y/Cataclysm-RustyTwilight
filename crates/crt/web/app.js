@@ -203,6 +203,8 @@ let connected = false;
 let gateway = false;
 let accessEnded = false;
 let welcomed = false;
+/** The mods of the game, which bring tiles of their own. @type {string[]} */
+let worldMods = [];
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
@@ -926,14 +928,15 @@ function submitEditText(rendered, prevText, nextText) {
 /**
  * Loads a tileset asynchronously, cancelling any superseded load with AbortController.
  * @param {string} name
+ * @param {boolean} [again] load a pack once more, for a game with other mods
  */
-async function loadTileset(name) {
+async function loadTileset(name, again = false) {
   if (framed || !welcomed || gateway || accessEnded) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
-  if (tilesetLoading && loadingTilesetName === chosen) {
+  if (!again && tilesetLoading && loadingTilesetName === chosen) {
     return;
   }
-  if (!tilesetLoading && renderer.atlas?.name === chosen) {
+  if (!again && !tilesetLoading && renderer.atlas?.name === chosen) {
     return;
   }
   if (atlasAbortController) {
@@ -952,6 +955,7 @@ async function loadTileset(name) {
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
+      mods: worldMods,
       onPicture: (needed, error) => {
         if (controller.signal.aborted) return;
         if (error) return failTileset(chosen, error);
@@ -1426,6 +1430,9 @@ function handleServerMessage(msg) {
         tilesetLoading = false;
         tilesetError = null;
       }
+      const mods = Array.isArray(msg.mods) ? msg.mods.filter((id) => typeof id === 'string') : [];
+      const otherMods = mods.join() !== worldMods.join();
+      worldMods = mods;
       if (!gateway && Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
@@ -1455,8 +1462,8 @@ function handleServerMessage(msg) {
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
-      if (!gateway && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
-        loadTileset(preferredTileset);
+      if (!gateway && (otherMods || (renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset))) {
+        loadTileset(preferredTileset, otherMods);
       } else if (!tilesetLoading) {
         setStatusBanner(null);
       }

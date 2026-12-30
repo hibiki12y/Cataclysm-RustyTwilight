@@ -766,14 +766,16 @@ export function applyColorKey(img, key, file = 'sheet') {
 
 /**
  * The tiles that BN adds to a pack from `data/json/external_tileset`. A server
- * without them leaves the pack as it is.
+ * without them leaves the pack as it is. `world` is the query that names the
+ * mods of the game.
  * @param {string} prefix
- * @param {AbortSignal} [signal]
+ * @param {AbortSignal | undefined} signal
+ * @param {string} world
  * @returns {Promise<any[]>}
  */
-async function loadExtra(prefix, signal) {
+async function loadExtra(prefix, signal, world) {
   try {
-    const res = await fetch(`${prefix}/mod_tilesets.json`, signal ? { signal } : undefined);
+    const res = await fetch(`${prefix}/mod_tilesets.json${world}`, signal ? { signal } : undefined);
     const records = res.ok ? await res.json() : [];
     if (!Array.isArray(records)) return [];
     for (const page of records.flatMap(sheetsOf)) validateSheetFile(page?.file);
@@ -788,12 +790,13 @@ async function loadExtra(prefix, signal) {
  * The width and height of each sheet of the pack. With them the game starts
  * before the pictures arrive. A server without them makes it wait for all.
  * @param {string} prefix
- * @param {AbortSignal} [signal]
+ * @param {AbortSignal | undefined} signal
+ * @param {string} world
  * @returns {Promise<Map<string, { width: number, height: number }>>}
  */
-async function loadSizes(prefix, signal) {
+async function loadSizes(prefix, signal, world) {
   try {
-    const res = await fetch(`${prefix}/sheet_sizes.json`, signal ? { signal } : undefined);
+    const res = await fetch(`${prefix}/sheet_sizes.json${world}`, signal ? { signal } : undefined);
     const sizes = res.ok ? await res.json() : null;
     return new Map(Object.entries(sizes ?? {})
       .filter(([, size]) => Array.isArray(size) && size.length === 2)
@@ -1145,10 +1148,11 @@ export class TileAtlas {
     const baseUrl = options.baseUrl ?? '/gfx';
     const safeName = TILESETS.includes(tilesetName) ? tilesetName : DEFAULT_TILESET;
     const prefix = `${baseUrl}/${encodeURIComponent(safeName)}`;
+    const world = options.mods?.length ? `?mods=${options.mods.map(encodeURIComponent).join(',')}` : '';
     const [res, extra, sizes] = await Promise.all([
       fetch(`${prefix}/tile_config.json`, signal ? { signal } : undefined),
-      loadExtra(prefix, signal),
-      loadSizes(prefix, signal),
+      loadExtra(prefix, signal, world),
+      loadSizes(prefix, signal, world),
     ]);
     if (!res.ok) {
       throw new Error(`failed to load ${safeName}/tile_config.json (${res.status})`);

@@ -83,7 +83,7 @@ impl Menu<'_> {
             }
             "/api/creation" | "/api/creation/preview" => {
                 self.creator
-                    .serve(&req, &body, &mut stream, self.local, hosts);
+                    .serve(&req, &req.query, &body, &mut stream, self.local, hosts);
             }
             "/api/creation/start" => {
                 if req.method != "POST" {
@@ -143,7 +143,8 @@ impl Menu<'_> {
                 });
             }
             _ => {
-                let _ = http::serve_static(&mut stream, &req.method, &req.path, &config.roots);
+                let roots = config.roots.with_mods_of(&req.query);
+                let _ = http::serve_static(&mut stream, &req.method, &req.path, &roots);
             }
         }
     }

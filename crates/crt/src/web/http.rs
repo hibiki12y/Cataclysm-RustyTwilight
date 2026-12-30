@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, VecDeque},
     fs::{self, File},
     io::{self, BufRead, Read, Write},
@@ -78,6 +79,9 @@ pub(crate) struct StaticRoots {
     pub sound: Option<PathBuf>,
     /// The game data, for the tiles that BN adds to a tileset from there.
     pub data: Option<PathBuf>,
+    /// The mods whose tiles belong to the game. None for those that BN picks
+    /// for a new world.
+    pub mods: Option<Vec<String>>,
 }
 
 impl StaticRoots {
@@ -92,6 +96,7 @@ impl StaticRoots {
             gfx: canon(gfx),
             sound: canon(sound),
             data: None,
+            mods: None,
         }
     }
 
@@ -130,8 +135,25 @@ impl StaticRoots {
         }
     }
 
+    /// The roots for a game with other mods, which the browser names after
+    /// `mods=` with commas between them. An unknown id adds no tiles.
+    pub fn with_mods_of(&self, query: &str) -> Cow<'_, Self> {
+        let mut parts = query.split('&');
+        let Some(list) = parts.find_map(|part| part.strip_prefix("mods=")) else {
+            return Cow::Borrowed(self);
+        };
+        let ids = list
+            .split(',')
+            .take(MAX_TILE_MODS)
+            .filter_map(percent_decode);
+        Cow::Owned(Self {
+            mods: Some(ids.collect()),
+            ..self.clone()
+        })
+    }
+
     /// The `mod_tileset` records for a pack, first those of the game and then
-    /// those of the mods that BN picks for a new world.
+    /// those of its mods in their load order.
     fn mod_tilesets(&self, tileset_root: &Path) -> Vec<Value> {
         let Some(data) = self.data.as_deref() else {
             return Vec::new();
@@ -140,18 +162,29 @@ impl StaticRoots {
         let name = text.lines().find_map(|line| line.strip_prefix("NAME:"));
         let name = name.unwrap_or_default().trim();
         let mut records = tile_records(&data.join("json").join(EXTRA_TILES), name);
-        let defaults = json_rows(&data.join("mods/default.json"));
+        let defaults = || {
+            let ids = json_rows(&data.join("mods/default.json"));
+            let ids = ids.iter().filter_map(Value::as_str);
+            ids.map(str::to_owned).collect()
+        };
+        let ids = self.mods.clone().unwrap_or_else(defaults);
         let folders = fs::read_dir(data.join("mods")).into_iter().flatten();
-        let folders: Vec<_> = folders.flatten().map(|entry| entry.path()).collect();
-        for id in &defaults {
-            let folder = folders.iter().find(|folder| {
-                let info = json_rows(&folder.join("modinfo.json"));
-                info.iter()
-                    .any(|row| row["type"] == "MOD_INFO" && row["id"] == *id)
-            });
-            let Some(folder) = folder else { continue };
+        let mut places = BTreeMap::new();
+        for folder in folders.flatten().map(|entry| entry.path()) {
+            for row in json_rows(&folder.join("modinfo.json")) {
+                if row["type"] == "MOD_INFO" {
+                    let id = row["id"].as_str().unwrap_or_default();
+                    places.insert(id.to_owned(), folder.clone());
+                }
+            }
+        }
+        for id in &ids {
+            // Taken out, so that a list cannot name one mod many times.
+            let Some(folder) = places.remove(id) else {
+                continue;
+            };
             let place = folder.file_name().unwrap_or_default().to_string_lossy();
-            for mut record in tile_records(folder, name) {
+            for mut record in tile_records(&folder, name) {
                 for sheet in record["tiles-new"].as_array_mut().into_iter().flatten() {
                     let file = sheet["file"].as_str().unwrap_or_default();
                     sheet["file"] = format!("{MOD_TILES}/{place}/{file}").into();
@@ -245,6 +278,8 @@ fn tile_records(folder: &Path, tileset: &str) -> Vec<Value> {
     records
 }
 
+/// A browser names no more mods than this for their tiles.
+const MAX_TILE_MODS: usize = 128;
 /// The folder below `data`, and below each tileset in the browser.
 const MOD_TILES: &str = "mods";
 /// The folder below `data/json`, and below each tileset in the browser.

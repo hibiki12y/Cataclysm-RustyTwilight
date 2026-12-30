@@ -51,7 +51,9 @@ use delta::{SceneEncoder, WireSnapshot};
 
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub(crate) use http::{AllowedHosts, StaticRoots, DEFAULT_TILESET, TILESETS};
-pub(crate) use lobby::{serve_lobby, LobbyConfig, DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
+pub(crate) use lobby::{
+    serve_lobby, LobbyConfig, DEFAULT_MAX_USERS, DEFAULT_PACKS, MAX_LOBBY_USERS, MAX_PACKS,
+};
 
 pub(super) const MAX_CONNS: usize = 64;
 /// Separate cap on concurrent `?role=watch` spectators, reserving slots for
@@ -170,6 +172,10 @@ pub(in crate::web) enum ServerMsg<'a> {
         default_tileset: &'static str,
         tilesets: &'static [&'static str; 9],
         locales: &'a [LocaleInfo],
+        /// The mods of the world, for their tiles. None for a game without a
+        /// list.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        mods: Vec<&'a str>,
         snapshot: WireSnapshot<'a>,
     },
     Snapshot {
@@ -185,6 +191,12 @@ pub(in crate::web) enum ServerMsg<'a> {
         y: u16,
         text: &'a str,
     },
+}
+
+/// The ids of the mods that a game was started with, in their load order.
+pub(super) fn world_mods<'a>(game: &'a Session) -> Vec<&'a str> {
+    let mods = game.mission.world.map().catalog().mods();
+    mods.iter().map(|info| info.id.as_str()).collect()
 }
 
 /// Server configuration for both character creation and play.
@@ -618,7 +630,12 @@ fn handle_connection(
         }
         return;
     }
-    let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
+    let _ = http::serve_static(
+        &mut stream,
+        &req.method,
+        &req.path,
+        &roots.with_mods_of(&req.query),
+    );
 }
 
 /// Inbound WebSocket frame events emitted by [`read_ws_into`].
@@ -1215,6 +1232,7 @@ fn serve_on_with_timeouts<'a>(
                         default_tileset: DEFAULT_TILESET,
                         tilesets: &TILESETS,
                         locales: &locale_infos,
+                        mods: world_mods(game),
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };
                     let Some(welcome_frame) = encode_json_frame(&welcome) else {

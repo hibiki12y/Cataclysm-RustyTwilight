@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -550,6 +551,24 @@ fn serves_the_tiles_that_the_game_data_adds_to_a_tileset() {
             "{sheet}"
         );
     }
+
+    // A world with other mods shows their tiles and not those of the default
+    // list. Nothing that a browser names becomes a path.
+    let query = "v=1&mods=bn,MagicalNights,MagicalNights,..%2F..%2Fgfx,UDP_Redux,%zz";
+    let chosen = roots.with_mods_of(query);
+    let Asset::Made(body) = http::resolve(&chosen, &url("mod_tilesets.json")) else {
+        panic!("expected a list of records");
+    };
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.contains("mods/MagicalNights/"));
+    assert!(text.contains("/vehicle_parts.png") && !text.contains("mods/UDP_Redux/"));
+    let once: BTreeSet<_> = text.match_indices("mods/MagicalNights/").collect();
+    let twice = roots.with_mods_of("mods=MagicalNights");
+    let Asset::Made(body) = http::resolve(&twice, &url("mod_tilesets.json")) else {
+        panic!("expected a list of records");
+    };
+    let text = String::from_utf8(body).unwrap();
+    assert_eq!(text.matches("mods/MagicalNights/").count(), once.len());
 
     let Asset::Made(body) = http::resolve(&roots, "/gfx/HoderTileset/mod_tilesets.json") else {
         panic!("expected an empty list");
