@@ -171,7 +171,28 @@ impl StaticRoots {
                 records.push(record);
             }
         }
+        // One missing sheet would make the browser refuse the whole pack, and
+        // an image of the server may leave out the pictures of the game data.
+        records.retain(|record| {
+            let sheets = record["tiles-new"].as_array().into_iter().flatten();
+            sheets.into_iter().all(|sheet| {
+                let file = sheet["file"].as_str().unwrap_or_default();
+                let path = file.split_once('/').and_then(|(folder, rest)| {
+                    Some(sheet_folder(data, folder)?.join(rest)).filter(|_| !rest.is_empty())
+                });
+                path.is_some_and(|path| path.is_file())
+            })
+        });
         records
+    }
+}
+
+/// The folder on disk for a `folder` of extra sheets in the browser.
+fn sheet_folder(data: &Path, folder: &str) -> Option<PathBuf> {
+    match folder {
+        EXTRA_TILES => Some(data.join("json").join(EXTRA_TILES)),
+        MOD_TILES => Some(data.join(MOD_TILES)),
+        _ => None,
     }
 }
 
@@ -840,12 +861,10 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
                     return Asset::Made(records.to_string().into_bytes());
                 }
                 ([folder @ (EXTRA_TILES | MOD_TILES), sheet @ ..], Some(data)) => {
-                    if !sheet.last().is_some_and(|name| name.ends_with(".png")) {
+                    let folder = sheet_folder(data, folder)
+                        .filter(|_| sheet.last().is_some_and(|name| name.ends_with(".png")));
+                    let Some(folder) = folder else {
                         return Asset::Error(403, "Forbidden");
-                    }
-                    let folder = match *folder {
-                        EXTRA_TILES => data.join("json").join(EXTRA_TILES),
-                        folder => data.join(folder),
                     };
                     return canonical_contained_file(&folder, sheet, "public, max-age=300");
                 }
