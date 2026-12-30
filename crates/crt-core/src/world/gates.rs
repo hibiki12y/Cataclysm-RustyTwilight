@@ -308,6 +308,7 @@ pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_STAT_GROWTH: u16 = 3; // S12
+pub const SM_STRIDE_GEAR: u16 = OPEN; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
 pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
 pub const SM_TRAIT_MODIFIERS: u16 = 4; // recalc_hp and hearing_ability of traits
 pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
