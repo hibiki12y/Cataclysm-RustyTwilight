@@ -261,6 +261,7 @@ mod tests {
     fn catalog() -> Catalog {
         let rows = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"terrain","id":"t_water_dp","name":"deep water","symbol":"~","move_cost":8,"flags":["TRANSPARENT","SWIMMABLE","DEEP_WATER"]},
             {"type":"TOOL","id":"oxygen_tank","name":"oxygen tank","symbol":";",
              "weight":"2000 g","volume":"2 L","initial_charges":5,"max_charges":5,"charges_per_use":1,

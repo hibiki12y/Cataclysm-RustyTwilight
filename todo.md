@@ -18,11 +18,9 @@
 
 ### 현재 상태
 
-- 통합 브랜치는 `crt-port/train-10`(로컬 반영 대상 `rusty-twilight`)이다. 계획된 묶음 325/325개(Stage 1 잔여 12개 보류 묶음 + 11개 갭 클로저, Wave O1/O2 최적화, Stage 3.5A `crates/crt-kernel` + `--features asm-kernels`, Stage 3.5B `crt_core::parallel` + `CRT_THREADS`, Stage 3.6 초장기 플레이 안정화·UX 수정, 순수 Rust 웹 클라이언트 `crt --web` + 보안 강화 `sec-fix-server`/`sec-fix-client`, Stage 4 `ui-translation-apply` / `U03:apply` 325번째 묶음)가 모두 통합·검증되었다.
-- 통합 직전 `crt-port/train-10`에서 기본 전체 시험 7,769/7,769건, 전체 기능(`graphics,lua,bn-sqlite,asm-kernels`) 시험 1,764/1,764건, `crt-kernel` 기본·`asm-kernels` 12/12건, 웹 JS 단위 시험 34/34건, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 0경고가 통과했다.
-- **Stage 5 통합 담당(`@integrator`) 로컬 반영 메모**: `outputs/crt-port/packages.json`의 로컬 메모리 제한 조정(`policy.flow`: `reserve: 12, shed: 8, shed_all: 5`)을 보존한 채, 최종 로컬 반영 시 아래 13개 묶음을 `plan.py done`으로 마감하고 `plan.py check`가 `ok: 0 open items, 325 packages, 0 waves, 0 on hold`를 출력하는지 확인한다:
-  `b-old-versions b-unsaved-areas combat-offscreen-floors items-ownership items-relic-active misc-tutorial npc-distant-followers npc-direct-control npc-random ui-translation-apply w-console-actions w-mapgen-levels w-open-view`.
-- 원격 `origin`은 `hibiki12y/Cataclysm-RustyTwilight`이며 소유자 요청 없이 푸시·PR·릴리스하지 않는다. `upstream`은 BN 공식 저장소이므로 푸시하지 않는다.
+- 본줄기는 `rusty-twilight`이고 공개 버전은 0.219.0이다. `agent/next`에 다음 버전 0.220.0의 물결(`OPEN` = 13)을 열어 두었다.
+- 2026년 12월 31일에 멈춘 작업은 로컬 브랜치에 있다. 튜토리얼 `agent/tutorial`, 월드 설정 `agent/worlds`와 `agent/worlds-web`, 비행 `agent/flight-solo`, 복층 차량 `agent/decks`, 가구 끌기 `agent/furniture-zones`. `wip:` 커밋은 시험하지 않았다.
+- `upstream`은 BN 공식 저장소이므로 푸시하지 않는다.
 - `/home/deepsky/workspace/crt-port`의 `integration`은 BN 시험 프로그램을 담고 있으므로 지우지 않는다.
 
 ### 소유자가 정한 것
