@@ -83,7 +83,8 @@ export class WorldMaker {
       if (this.pages.length < 2) return this.finish(null);
       this.page = this.pages[0][0];
       this.shell();
-      if (resume) this.start();
+      // A guest comes back to change the mods, which need an account.
+      if (resume && (user || usesDefaultMods(index, this.world))) this.start();
     } catch {
       if (!this.isOpen || version !== this.opening) return;
       const error = make('p', 'cg-bad', this.tr('모드 목록을 불러오지 못했습니다.', 'Could not load the list of mods.'));
@@ -130,7 +131,7 @@ export class WorldMaker {
 
   escape() {
     if (this.busy) this.stop();
-    else if (this.query) this.find('');
+    else if (this.query) this.unfilter();
     else this.leave();
   }
 
@@ -495,6 +496,25 @@ export class WorldMaker {
     this.cursor.all = null;
     this.renderMods();
     this.lists.all.scrollTop = 0;
+  }
+
+  /** Show the whole list again around the row that the search found. */
+  unfilter() {
+    const { side, cursor } = this;
+    const found = { ...cursor };
+    const inList = document.activeElement?.closest('.wd-list');
+    const mod = found[side];
+    this.find('');
+    if (!inList) return;
+    if (this.page === 'options') {
+      const group = this.index.options.get(found.options)?.group;
+      if (group) this.unfolded.add(group.id);
+      return this.pointOption(found.options);
+    }
+    const about = this.index.mods.get(mod);
+    if (side === 'all' && about) this.tab = about.tab;
+    if (this.rows(side).some(({ id }) => id === mod)) this.point(side, mod);
+    else this.focusRow();
   }
 
   say(message, bad = false) {

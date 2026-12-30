@@ -577,7 +577,11 @@ export class CharacterCreator {
       ? t(`장점과 단점은 각각 최대 ${limit}포인트입니다.`, `Advantages and disadvantages each have a ${limit}-point limit.`)
       : t('포인트가 부족합니다. 빨간색으로 표시된 항목의 배분을 조정하세요.', 'Not enough points. Adjust the pools shown in red.');
     const failure = problem || this.error || this.launchError;
-    if (failure) message = (!problem && this.refusal && this.explain?.(this.refusal, this.lang)) || creationError(failure, this.lang);
+    if (failure === 'start_failed' && this.world?.rules?.includes('c')) {
+      // Shelters and most buildings stand beside a city, as in BN.
+      message = t('도시가 없는 월드에는 이 장소가 없을 수 있습니다. 다른 시작 위치나 시나리오를 고르세요.',
+        'A world without cities may lack this place. Choose another location or scenario.');
+    } else if (failure) message = (!problem && this.refusal && this.explain?.(this.refusal, this.lang)) || creationError(failure, this.lang);
     if (this.confirming && p) {
       const unspent = !this.o.freeform && p.points.skills > 0 ?
         t('사용하지 않은 포인트가 ' + p.points.skills + '점 있습니다. ', 'You have ' + p.points.skills + ' unspent points. ') : '';

@@ -304,7 +304,6 @@ function renderStaticText() {
   els.labelPassword.textContent = tr('비밀번호 (4자 이상)', 'Password (4+ chars)');
   els.btnAuthSubmit.textContent =
     authMode === 'login' ? tr('로그인', 'Sign in') : tr('계정 생성', 'Create account');
-  els.btnReturnDraft.textContent = tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
   els.resumeTitle.textContent = tr('이어하기', 'LOAD / RESUME');
   els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
   els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
@@ -368,9 +367,15 @@ function renderHeader() {
   els.authGuestView.hidden = Boolean(currentUser) && !needsOwner;
   els.authUserView.hidden = !els.authGuestView.hidden;
   els.btnReturnDraft.hidden = !resumable;
+  const onlyWorld = resumable && !pendingDrafts.get(accountKey()).draft;
+  els.btnReturnDraft.textContent = onlyWorld ? tr('[Esc] 월드로 돌아가기', '[Esc] Back to the world') :
+    tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
   els.authHint.textContent = needsOwner ? tr(
     '만들던 캐릭터를 이어서 편집하려면 원래 계정으로 로그인하세요.',
     'Sign in to the original account to continue editing your character.',
+  ) : onlyWorld ? tr(
+    '고른 모드를 불러오려면 계정이 필요합니다. 로그인하거나 가입하면 이어집니다.',
+    'Loading your mods needs an account. Sign in or register to go on.',
   ) : resumable ? tr(
     '로그인하거나 가입하면 만들던 캐릭터로 돌아갑니다.',
     'Sign in or register to return to your character.',

@@ -144,7 +144,8 @@ export function ageRange(job) {
 /** Keep choices that are still legal. Prefer a plain survivor, then the
  * cheapest permitted job. Changing the order of translations changes nothing. */
 export function normalize(catalog, options) {
-  const scene = catalog.scenarios.get(options.scenario) ?? catalog.scenarios.get('evacuee') ??
+  // A world without cities has no evacuees.
+  const scene = catalog.scenarios.get(options.scenario) ?? catalog.scenarios.get('evacuee') ?? catalog.scenarios.get('wilderness') ??
     catalog.scenarios.values().next().value;
   options.scenario = scene.id;
   if (!scene.professions.includes(options.profession)) {
