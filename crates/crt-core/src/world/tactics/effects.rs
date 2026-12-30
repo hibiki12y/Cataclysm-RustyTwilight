@@ -1,7 +1,7 @@
 //! Contact effects use the global campaign clock. Changing maps never freezes
 //! a wound or transfers a grapple to a different monster.
 use super::{distance, MonsterDefinition, Point, SpecialAttack, World, SECOND};
-use crate::world::gates;
+use crate::world::{gates, WorldNews};
 use crate::{
     catalog::{Affliction, AttackProfile},
     AttackReport, BodyPart, Catalog, Combatant, DamageType, Direction,
@@ -390,6 +390,9 @@ impl World<'_> {
     pub(in crate::world) fn retire_combat_conditions(&mut self) {
         // Swimming washes the goo off.
         let washed = self.swimming();
+        let down = (self.combat_effects()).is_some_and(|e| e.conditions.contains_key(&Downed));
+        // A load that is still too much renews the fall in each second.
+        let pinned = down && self.pinned_by_load();
         let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) else {
             return;
         };
@@ -400,10 +403,10 @@ impl World<'_> {
         let standing_up = effects
             .conditions
             .get(&Downed)
-            .is_some_and(|&end| end <= self.elapsed_moves);
-        effects
-            .conditions
-            .retain(|kind, v| *v > self.elapsed_moves && !(washed && *kind == Glowing));
+            .is_some_and(|&end| end <= self.elapsed_moves && !pinned);
+        effects.conditions.retain(|kind, v| {
+            *v > self.elapsed_moves && !(washed && *kind == Glowing) || pinned && *kind == Downed
+        });
         effects.inhaled_poison &= effects.conditions.contains_key(&Poisoned);
         if sight(effects) != before {
             self.invalidate_visibility();
@@ -450,6 +453,18 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
+        self.inflict_from(now, kind, now, seconds);
+    }
+
+    /// The same for a cause that began `from` this time, within an action that
+    /// ends `now`. BN `Creature::add_effect` tells only of a new fall.
+    pub(in crate::world) fn inflict_from(
+        &mut self,
+        from: u64,
+        kind: CombatCondition,
+        now: u64,
+        seconds: u16,
+    ) {
         if matches!(kind, Poisoned | BadlyPoisoned | Weakened)
             && self.has_spell_effect("adventure_cure")
         {
@@ -457,6 +472,9 @@ impl World<'_> {
         }
         if kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {
             return;
+        }
+        if kind == Downed && !self.downed_at(from) {
+            self.tell_news(WorldNews::Downed);
         }
         let state = self
             .tactics

@@ -60,6 +60,11 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             "몸이 짊어진 짐에 짓눌립니다!",
             "Your body strains under the weight!",
         ),
+        WorldNews::Downed => Message::new(
+            Tone::Danger,
+            "바닥에 쓰러졌습니다!",
+            "You're knocked to the floor!",
+        ),
         WorldNews::Barbs => Message::new(
             Tone::Plain,
             "가시를 쏘아 보냅니다.",

@@ -43,6 +43,8 @@ pub enum WorldNews {
     Overburdened,
     /// A step with too much weight, without breath or with a bad back.
     Strained,
+    /// The survivor was knocked to the floor.
+    Downed,
     /// A friend stood where the survivor wanted to go.
     Friend(FriendNews),
 }
