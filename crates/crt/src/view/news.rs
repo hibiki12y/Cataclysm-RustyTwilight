@@ -5,10 +5,15 @@ use crt_core::{
     ShotEffect, WorldNews,
 };
 
-use super::{marks::Tone, names::said_languages, Language};
+use super::{
+    marks::Tone,
+    names::{said_languages, Called},
+    Language,
+};
 use crate::messages::Message;
 
-pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
+/// `called` gives the Korean name of a resident.
+pub(crate) fn line(catalog: &Catalog, news: &WorldNews, called: Called) -> Option<Message> {
     let message = match news {
         WorldNews::Achievement(id) => {
             let name = &catalog.achievements_catalog().ok()?.get(id)?.name;
@@ -80,7 +85,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             let (tone, ko, en) = shot(*effect);
             Message::new(tone, ko, en)
         }
-        WorldNews::Field(news) => field(news),
+        WorldNews::Field(news) => field(news, called),
         WorldNews::Wail => Message::new(Tone::Danger, "찢어지는 비명 소리!", "A piercing wail!"),
         WorldNews::ColdHarm { part, frostbite } => {
             let ko_part = Language::Ko.body_part(*part);
@@ -113,10 +118,12 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         ),
         WorldNews::PutAway { who, item } => {
             let def = catalog.definition_for_item(*item)?;
+            let korean = called(who);
             let [ko, en] = said_languages().map(|language| {
                 let item = language.item_name(def);
                 let words =
                     language.text("%s(이)가 %s(을)를 다시 넣었습니다.", "%s puts away the %s.");
+                let who = language.text(&korean, who);
                 crate::translate::format_printf(words, &[who, item])
             });
             Message::new(Tone::Plain, &ko, &en)
@@ -295,7 +302,7 @@ fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {
 
 /// BN's `message` of a field for the survivor and `message_npc` for a
 /// resident.
-fn field(news: &FieldNews) -> Message {
+fn field(news: &FieldNews, called: Called) -> Message {
     use FieldLine::*;
     let substance = match news.line {
         Sap => Some(("수액", "sap")),
@@ -312,15 +319,16 @@ fn field(news: &FieldNews) -> Message {
         SoapyWater => Some(("비눗물", "soapy water")),
         _ => None,
     };
-    let who = news.who.as_deref();
+    let korean = news.who.as_deref().map(called);
+    let who = korean.as_deref().zip(news.who.as_deref());
     let (ko, en) = if let Some((ko, en)) = substance {
         match who {
             None => (
                 format!("{ko}: 몸에 달라붙습니다!"),
                 format!("The {en} sticks to you!"),
             ),
-            Some(n) => (
-                format!("{ko}: {n}의 몸에 달라붙습니다!"),
+            Some((ko_name, n)) => (
+                format!("{ko}: {ko_name}의 몸에 달라붙습니다!"),
                 format!("The {en} sticks to {n}!"),
             ),
         }
@@ -330,23 +338,23 @@ fn field(news: &FieldNews) -> Message {
                 format!("{ko}에 미끄러집니다!"),
                 format!("You slip on the {en}!"),
             ),
-            Some(n) => (
-                format!("{n}: {ko}에 미끄러집니다!"),
+            Some((ko_name, n)) => (
+                format!("{ko_name}: {ko}에 미끄러집니다!"),
                 format!("{n} slips on the {en}!"),
             ),
         }
     } else {
         match (news.line, who) {
-            (Torched, Some(n)) => (
-                format!("{n}: 불길에 닿았다!"),
+            (Torched, Some((ko_name, n))) => (
+                format!("{ko_name}: 불길에 닿았다!"),
                 format!("{n} is torched by flames!"),
             ),
-            (IncendiaryBurn, Some(n)) => (
-                format!("{n}: 소이제가 불타오르며 몸을 불태운다!"),
+            (IncendiaryBurn, Some((ko_name, n))) => (
+                format!("{ko_name}: 소이제가 불타오르며 몸을 불태운다!"),
                 format!("The incendiary burns {n}!"),
             ),
-            (IncendiaryMelt, Some(n)) => (
-                format!("{n}: 소이제가 불타오르며 피부를 녹인다!"),
+            (IncendiaryMelt, Some((ko_name, n))) => (
+                format!("{ko_name}: 소이제가 불타오르며 피부를 녹인다!"),
                 format!("The incendiary melts into {n}'s skin!"),
             ),
             (line, _) => {

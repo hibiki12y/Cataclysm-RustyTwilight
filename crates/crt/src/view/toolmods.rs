@@ -73,7 +73,7 @@ fn detail(language: Language, world: &World, offer: &ToolModOffer) -> String {
         lines.push(
             language
                 .text(
-                    &format!("먼저 충전량 {n}을 버립니다."),
+                    &format!("먼저 충전량 {n}을(를) 버립니다."),
                     &format!("Its {n} charges are lost first."),
                 )
                 .to_owned(),

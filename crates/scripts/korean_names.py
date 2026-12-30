@@ -5,7 +5,7 @@ The Korean of Bright Nights is not in this repository. Give the path of its MO f
 release of Bright Nights (not of CRT) has as lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo. A test asks the
 same lookups as the screens, once with that file and once with the built-in tables. This script
 prints what the tables lack and ends with 1 if that is not nothing. `--write` adds the official
-translations to catalog_ko.tsv, and those of conversations and written texts to dialogue_ko.tsv.
+translations to catalog_ko.tsv, and those of conversations, dreams and written texts to dialogue_ko.tsv.
 """
 
 import argparse
@@ -18,7 +18,7 @@ from pathlib import Path
 CRATES = Path(__file__).resolve().parents[1]
 TABLES = CRATES / "crt/src/view/names"
 # The table of a group. Whole sentences stand apart from the names.
-TEXTS = {"dialogue", "snippet"}
+TEXTS = {"dialogue", "dream", "snippet"}
 TEST = "view::names::gaps::no_name_with_a_korean_translation_stays_english"
 
 

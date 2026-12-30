@@ -749,7 +749,7 @@ impl World<'_> {
         let now = self.skill("fabrication");
         if now > skill {
             said.push(Words::new(
-                format!("제작 기술이 {now}이 되었습니다."),
+                format!("제작 기술이 {now}(으)로 올랐습니다."),
                 format!("Your skill in fabrication has increased to {now}!"),
             ));
         }

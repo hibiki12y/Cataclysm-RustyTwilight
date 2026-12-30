@@ -14,6 +14,7 @@ use crate::{
     view::{
         community::orders::{gear_list, gear_refusal, orders_list},
         marks::Tone,
+        names::resident_names,
     },
 };
 
@@ -188,18 +189,21 @@ fn handle_command(game: &mut Session, who: Who, name: Option<String>, deed: &Dee
         }
     }
     let world = &mut game.mission.world;
+    let name = name.map(|name| resident_names(world, &name));
     match world.command(who, order) {
         Ok(report) => {
             let (mut ko, mut en) = match (&name, order) {
-                (Some(n), Order::Go(_)) => {
-                    (format!("{n}, 저기로 가!"), format!("Move there, {n}!"))
+                (Some([n_ko, n]), Order::Go(_)) => {
+                    (format!("{n_ko}, 저기로 가!"), format!("Move there, {n}!"))
                 }
                 (None, Order::Go(_)) => ("모두 저기로 가!".into(), "Everyone move there!".into()),
-                (Some(n), Order::Guard) => {
-                    (format!("{n}, 여기를 지켜!"), format!("Guard here, {n}!"))
+                (Some([n_ko, n]), Order::Guard) => {
+                    (format!("{n_ko}, 여기를 지켜!"), format!("Guard here, {n}!"))
                 }
                 (None, Order::Guard) => ("모두 여기를 지켜!".into(), "Everyone guard here!".into()),
-                (Some(n), Order::Follow) => (format!("{n}, 따라와!"), format!("Follow me, {n}!")),
+                (Some([n_ko, n]), Order::Follow) => {
+                    (format!("{n_ko}, 따라와!"), format!("Follow me, {n}!"))
+                }
                 (None, Order::Follow) => ("모두 따라와!".into(), "Everyone follow me!".into()),
                 (_, Order::Danger) => (
                     "위험해! 깨어 있고, 곁에 있고, 문을 열지 마!".into(),
@@ -235,10 +239,8 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if !world.obeys_player(npc_id) {
         bail!("no such companion");
     }
-    let name = world
-        .npc(npc_id)
-        .map(|n| n.name.clone())
-        .unwrap_or_default();
+    let name = world.npc(npc_id).map_or("", |n| &n.name);
+    let [name_ko, name] = resident_names(world, name);
     let carried_by_npc = world
         .npc(npc_id)
         .and_then(|n| n.gear.as_ref())
@@ -279,7 +281,7 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     game.tell(Message::new(
         Tone::Good,
-        &format!("{name}: {item_ko} {ko_verb}"),
+        &format!("{name_ko}: {item_ko} {ko_verb}"),
         &format!("{name} {en_verb} {item_en}"),
     ));
     Ok(Step::Changed)

@@ -1943,7 +1943,7 @@ fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyE
         };
         NearbyEntity {
             kind: "npc",
-            name: view.language.resident_name(&npc.name).to_owned(),
+            name: view.language.resident_name(world, &npc.name).to_owned(),
             glyph: '@',
             tone,
             attitude,
@@ -2126,7 +2126,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         (Some(name.to_owned()), Some(monster.hp))
     } else if let Some(npc) = world.npc_at(target).filter(|_| world.can_see(target)) {
         (
-            Some(view.language.resident_name(&npc.name).to_owned()),
+            Some(view.language.resident_name(world, &npc.name).to_owned()),
             Some(npc.hp),
         )
     } else if target == here {

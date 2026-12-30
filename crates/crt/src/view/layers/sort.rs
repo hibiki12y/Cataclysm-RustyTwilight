@@ -139,7 +139,7 @@ pub(crate) fn garments(
         tr("안쪽부터", "Innermost first")
     );
     if let Some(npc) = owner.and_then(|id| world.npc(id)) {
-        title = format!("{}  ·  {title}", lang.resident_name(&npc.name));
+        title = format!("{}  ·  {title}", lang.resident_name(world, &npc.name));
     }
     let mut list = ListPanel::new(id, title);
     let player;
@@ -255,7 +255,7 @@ pub(crate) fn dialog(
     };
     let mut list = ListPanel::new(id, title);
     if let Some(npc) = companion.and_then(|owner| world.npc(owner)) {
-        list.title = format!("{}  ·  {title}", lang.resident_name(&npc.name));
+        list.title = format!("{}  ·  {title}", lang.resident_name(world, &npc.name));
     }
     if dialog == Dialog::Help {
         let help = [

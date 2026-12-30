@@ -224,7 +224,7 @@ fn new_world_news_variants_render_ko_and_en_at_both_sizes() {
     let messages: Vec<_> = samples
         .iter()
         .map(|news| {
-            let msg = crate::view::news::line(catalog, news)
+            let msg = crate::view::news::line(catalog, news, &str::to_owned)
                 .unwrap_or_else(|| panic!("missing line for {news:?}"));
             assert!(!msg.text(Language::Ko).is_empty(), "{news:?}");
             assert!(!msg.text(Language::En).is_empty(), "{news:?}");

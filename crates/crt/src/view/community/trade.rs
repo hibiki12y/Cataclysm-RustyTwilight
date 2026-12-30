@@ -69,7 +69,7 @@ impl View {
                 MINT,
                 line(&format!(
                     "{}   {} {balance}¢",
-                    lang.resident_name(&npc.name),
+                    lang.resident_name(world, &npc.name),
                     tr("잔액", "Credit")
                 )),
             ),
@@ -134,7 +134,7 @@ impl View {
                     lang.text(
                         &format!(
                             "{}은(는) 그만큼 들 수 없습니다.",
-                            lang.resident_name(&npc.name)
+                            lang.resident_name(world, &npc.name)
                         ),
                         &format!("{} can't carry all that.", npc.name),
                     )
