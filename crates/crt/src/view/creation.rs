@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 
 use crt_core::{
-    character::{Attributes, CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules},
+    character::{
+        Attributes, CharacterCatalog, CharacterOptions, CharacterPreview, CreationRules,
+        StartingItem,
+    },
     Catalog, Named, Newcomer,
 };
 use serde::{Deserialize, Serialize};
@@ -508,14 +511,7 @@ pub(crate) fn preview(
         .sum::<u64>();
     let mut items: Vec<(String, u32)> = Vec::new();
     for item in &profile.items {
-        let inner = lang.item_name_by_id(data, &item.id);
-        let mut name = match item.container.as_deref() {
-            Some(id) => format!("{} ({inner})", lang.item_name_by_id(data, id)),
-            None => inner.to_owned(),
-        };
-        if let Some(charges) = item.charges.filter(|&n| n > 1) {
-            name.push_str(&format!(" ({charges})"));
-        }
+        let name = gear_name(data, lang, item);
         if let Some(entry) = items.iter_mut().find(|(label, _)| *label == name) {
             entry.1 = entry.1.saturating_add(item.count);
         } else {
@@ -533,4 +529,33 @@ pub(crate) fn preview(
         "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),
     })
+}
+
+/// The name of an item with its amount, its parts and all that lies inside.
+fn gear_name(data: &Catalog, lang: Language, item: &StartingItem) -> String {
+    let mut name = lang.item_name_by_id(data, &item.id).to_owned();
+    let def = data.item_definition(&item.id);
+    let stack = def.filter(|def| def.count_by_charges);
+    let amount = item
+        .charges
+        .or_else(|| stack.map(|def| def.default_charges.into()));
+    if let Some(charges) = amount.filter(|&n| n > 1) {
+        name.push_str(&format!(" ({charges})"));
+    }
+    let holder = item.container.as_deref();
+    let mut inside: Vec<_> = holder.map(|_| name.clone()).into_iter().collect();
+    inside.extend(item.gun_mods.iter().chain(&item.contents).map(|inner| {
+        let inner_name = gear_name(data, lang, inner);
+        match inner.count {
+            1 => inner_name,
+            n => format!("{inner_name} ×{n}"),
+        }
+    }));
+    if let Some(id) = holder {
+        name = lang.item_name_by_id(data, id).to_owned();
+    }
+    if !inside.is_empty() {
+        name.push_str(&format!(" ({})", inside.join(", ")));
+    }
+    name
 }

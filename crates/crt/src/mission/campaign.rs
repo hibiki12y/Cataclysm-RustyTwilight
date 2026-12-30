@@ -307,8 +307,8 @@ pub struct Campaign<'a> {
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
-    /// Initial servings per bottle, independent of subsequent consumption.
-    pub(crate) starting_water: Option<u16>,
+    /// The profession started with everything inside that BN puts there.
+    pub(crate) packed_start: bool,
     pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
@@ -349,7 +349,7 @@ impl<'a> Campaign<'a> {
             rules,
             hazard: None,
             character: None,
-            starting_water: None,
+            packed_start: false,
             quest_giver: None,
             quest_id: None,
             field_route: BTreeMap::new(),
@@ -1043,6 +1043,10 @@ impl Mission<'_> {
 
     pub(crate) fn starting_cells(&self) -> &[(u64, u64)] {
         self.campaign.as_ref().map_or(&[], |c| &c.starting_cells)
+    }
+
+    pub(crate) fn packed_start(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.packed_start)
     }
 
     pub(crate) fn capped_loads(&self) -> &[(u64, u16)] {

@@ -299,6 +299,8 @@ pub struct ScenarioOutfit {
     pub loose_magazines: bool,
     /// Earlier starts issued the batteries outside the devices they power.
     pub loose_cells: bool,
+    /// The items of the profile hold everything that BN puts inside them.
+    pub packed: bool,
     /// Earlier starts issued the whole load loose if it exceeded a fixed magazine.
     pub reject_overfilled_guns: bool,
     /// Carry overflow to the actual starting floor before dropping it.

@@ -1,5 +1,5 @@
 //! Materialize character creation choices through the normal inventory indexes.
-use std::cmp::Reverse;
+use std::{borrow::Cow, cmp::Reverse};
 
 use anyhow::{ensure, Context, Result};
 
@@ -15,6 +15,8 @@ use crate::{
     },
     Direction, Point,
 };
+
+mod packed;
 
 struct Candidate {
     item: ItemInstance,
@@ -66,17 +68,6 @@ impl World<'_> {
         profile: &CharacterProfile,
     ) -> Result<StartingEquipment> {
         self.equip_scenario_outfit(profile, ScenarioOutfit::default())
-    }
-
-    /// A multi-floor start is provisionally dressed on the surface. Carry
-    /// excess gear through the initial transfer so it cannot block the stairs
-    /// or be left on the wrong floor. No time or pickup action is charged.
-    pub fn equip_for_starting_floor(&mut self, profile: &CharacterProfile) -> Result<Vec<u64>> {
-        let outfit = ScenarioOutfit {
-            transfer_overflow: true,
-            ..Default::default()
-        };
-        Ok(self.equip_scenario_outfit(profile, outfit)?.ground)
     }
 
     /// Return the original outer and nested ids even when the survivor
@@ -199,10 +190,19 @@ impl World<'_> {
         };
         for (index, item) in profile.items.iter().enumerate() {
             let first = outfit.candidates.len();
+            let mut beside = Vec::new();
+            let item = if outfit.packed() {
+                Cow::Owned(packed::lay_out(self.map.catalog(), item, 1, &mut beside))
+            } else {
+                Cow::Borrowed(item)
+            };
             outfit.carrier_path.push(index);
-            let placed = outfit.place(&mut next, item, 0, None);
+            let placed = outfit.place(&mut next, &item, 0, None);
             outfit.carrier_path.pop();
             placed?;
+            for food in &beside {
+                outfit.place(&mut next, food, 0, None)?;
+            }
             let row = outfit
                 .candidates
                 .get(first)
@@ -367,7 +367,12 @@ impl World<'_> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
         let gun = self.fitted_gun_stats(id);
-        let Some(round) = data.ammo_for_holder(ammo, gun.as_deref()) else {
+        // Before packed outfits a water gun started beside its water. Existing
+        // saves rebuild that start, so it must not fill the reservoir.
+        let reservoir = gun
+            .as_deref()
+            .filter(|_| outfit.packed() || self.items.native_inventory);
+        let Some(round) = data.ammo_for_holder(ammo, reservoir) else {
             return Ok(None);
         };
         if quantity == Some(0) {
@@ -466,6 +471,10 @@ fn issue_state(world: &mut World<'_>, id: u64, state: Option<&NativeItemState>) 
 }
 
 impl Outfit {
+    fn packed(&self) -> bool {
+        self.scenario.is_some_and(|o| o.packed)
+    }
+
     fn insert(
         &mut self,
         world: &mut World<'_>,
@@ -718,14 +727,19 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = world.assembled(kind, &parts);
+        let configured = if self.packed() {
+            world.assembled_by(kind, &parts, crate::catalog::GunModRules::Auxiliary)
+        } else {
+            world.assembled(kind, &parts)
+        };
         if !parts.is_empty() {
             ensure!(
-                world.gun_mods_enabled()
+                (world.gun_mods_enabled() || self.packed())
                     && gear.count == 1
                     && gear.container.is_none()
                     && configured.is_ok(),
-                "invalid starting gun modifications"
+                "invalid starting gun modifications: {:?}",
+                configured.as_ref().err()
             );
         }
         if let Some(state) = gear.gun_condition {
@@ -1157,12 +1171,14 @@ impl Outfit {
                     // only this outer item's id to its own direct children.
                     let pouch = (depth == 0
                         && outer.is_none()
-                        && self.scenario.is_some_and(|o| !o.loose_magazines))
+                        && self
+                            .scenario
+                            .is_some_and(|o| !o.loose_magazines && !o.packed))
                     .then_some(id);
                     let placed = self.place(world, child, depth + 1, pouch);
                     self.carrier_path.pop();
                     placed?;
-                    self.keep_inside(world, id, def, child, first)?;
+                    self.keep_inside(world, id, def, child, first, depth)?;
                 }
             }
             // A container-item names this copy's holder. Place the charged
@@ -1209,6 +1225,7 @@ impl Outfit {
         def: &crate::ItemDefinition,
         row: &StartingItem,
         first: usize,
+        depth: u8,
     ) -> Result<()> {
         let data = world.map.catalog();
         let inner = data
@@ -1216,6 +1233,7 @@ impl Outfit {
             .context("missing nested item")?;
         let sealed_can = self.seal_solids && super::found::seals_solids(def);
         if ((world.items.native_inventory && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT))
+            || self.packed()
             || sealed_can)
             && super::nesting::stays_inside(def, inner, row)
         {
@@ -1228,6 +1246,9 @@ impl Outfit {
                     // breaks (`thaw_batch` adds `elapsed_moves` on unsealing).
                     if sealed_can && row.rot_seconds.is_none() {
                         world.items.isolate(own.item.id).born_at = 0;
+                    }
+                    if self.packed() && depth == 0 {
+                        self.record_pair(world, holder, own.item);
                     }
                     world.nest_starting_item(holder, own.item.id)?;
                 }

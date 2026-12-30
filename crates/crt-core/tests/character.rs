@@ -477,6 +477,14 @@ fn fresh() -> World<'static> {
     world
 }
 
+/// A new start, whose profile already has everything inside its holder.
+fn packed() -> crt_core::character::ScenarioOutfit {
+    crt_core::character::ScenarioOutfit {
+        packed: true,
+        ..Default::default()
+    }
+}
+
 fn gear_id(w: &World<'_>, name: &str) -> u64 {
     w.instances()
         .find(|it| w.item_id(it.kind) == name)
@@ -550,7 +558,7 @@ fn sniper_starts_with_a_loaded_rifle_and_one_spare_pack() {
     .unwrap();
     let mut w = fresh();
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
-    w.equip_scenario_profile(&profile).unwrap();
+    w.equip_scenario_outfit(&profile, packed()).unwrap();
     let rounds = |holster| {
         let id = gear_id(&w, holster);
         w.quick_draws()
@@ -589,7 +597,7 @@ fn sniper_holsters_follow_their_layers_after_restore() {
     for _ in 0..2 {
         let mut w = fresh();
         w.enable_wave(crt_core::Wave::CURRENT).unwrap();
-        let issued = w.equip_scenario_profile(&profile).unwrap();
+        let issued = w.equip_scenario_outfit(&profile, packed()).unwrap();
         let hip = gear_id(&w, "holster");
         let back = gear_id(&w, "back_holster");
         let worn = |w: &World<'_>| {
@@ -615,6 +623,39 @@ fn sniper_holsters_follow_their_layers_after_restore() {
         );
         profile.items.reverse();
     }
+}
+
+/// What: a harness with two pistols and a hip holster are both worn, each
+/// once. Why: each gun names its holster, so the harness came up twice and
+/// took the place of the holster. How: give a pirate the holster of the
+/// Police Sniper, which lies under the harness.
+#[test]
+fn a_harness_with_two_guns_keeps_the_other_holster() {
+    let of = |job| {
+        let options = CharacterOptions {
+            map_start: true,
+            freeform: true,
+            ..options("evacuee", job)
+        };
+        start(options).unwrap()
+    };
+    let mut profile = of("prof_pirate");
+    let harness = profile.items.iter_mut();
+    let harness = harness.filter(|item| item.id == "baldric_holster");
+    let pistols = &mut harness.last().unwrap().contents;
+    assert_eq!(pistols.len(), 1);
+    pistols[0].count = 2;
+    let mut other = of("sniper_police").items;
+    other.retain(|item| item.id == "holster");
+    profile.items.retain(|item| item.id == "baldric_holster");
+    profile.items.extend(other);
+    let mut w = fresh();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let kit = w.equip_scenario_outfit(&profile, packed()).unwrap();
+    assert_eq!(kit.holstered.len(), 3);
+    let worn: Vec<_> = w.worn_armor_ids().collect();
+    let [harness, hip] = ["baldric_holster", "holster"].map(|name| gear_id(&w, name));
+    assert_eq!(worn, [hip, harness]);
 }
 
 /// A valley start uses a different placement path. Check the loose M24
@@ -937,6 +978,31 @@ fn scenario_outfits_keep_unmarked_weapons_in_inventory() {
     }
 }
 
+/// A save rebuilds the start and compares its items. Dress the only
+/// profession with a water gun and check that its water is still in vessels,
+/// as in every save made before imports could fill such a gun.
+#[test]
+fn a_profession_keeps_its_water_beside_the_water_gun() {
+    let profile = start(options("evacuee", "jdelinquent")).unwrap();
+    for scenario in [false, true] {
+        let mut w = fresh();
+        if scenario {
+            w.equip_scenario_profile(&profile).unwrap();
+        } else {
+            w.equip_profile(&profile).unwrap();
+        }
+        let gun = gear_id(&w, "super_soaker");
+        assert_eq!(w.ranged_weapon(gun).unwrap().rounds, 0);
+        let water: u16 = w
+            .instances()
+            .filter_map(|it| w.contents(it.id))
+            .filter(|stack| w.item_id(stack.kind) == "water")
+            .map(|stack| stack.charges)
+            .sum();
+        assert_eq!(water, 8);
+    }
+}
+
 /// Give two identical holstered pistols, a loose one and an incompatible
 /// package. Only the declared pairs move inside. Compare every gun and
 /// magazine id with the old placement, including overflow on another floor.
@@ -1223,7 +1289,14 @@ fn scenario_overflow_keeps_the_loaded_rifle_on_the_starting_floor() {
     .unwrap();
     profile.items.retain(|item| item.id == "m4a1");
     let mut w = fresh();
-    let overflow = w.equip_for_starting_floor(&profile).unwrap();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let outfit = crt_core::character::ScenarioOutfit {
+        packed: true,
+        transfer_overflow: true,
+        ..Default::default()
+    };
+    let overflow = w.equip_scenario_outfit(&profile, outfit).unwrap().ground;
+    w.prepare_gun_mods().unwrap();
     let rifle = gear_id(&w, "m4a1");
     assert!(overflow.contains(&rifle));
     assert_eq!(w.weapon_instance(), None);
