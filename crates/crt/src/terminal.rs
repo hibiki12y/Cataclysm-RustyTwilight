@@ -1,3 +1,4 @@
+mod chart;
 mod travel;
 
 use std::io::{self, IsTerminal, Write};
@@ -20,13 +21,17 @@ use crate::controls::{Mode, Session};
 use crate::translate::{Languages, Locale};
 use crate::view::{
     actions::{has_twin, ActionItem},
-    Language, View, MIN_COLS, MIN_ROWS,
+    fit_name, Language, View, MIN_COLS, MIN_ROWS,
 };
 
 /// What selecting a row in a local overlay does.
 #[derive(Clone, Debug, PartialEq)]
 enum Pick {
     Cmd(Command),
+    /// A key of the overmap that opens a line or a list here.
+    Chart(char),
+    /// A map note at this square.
+    Note([i32; 3]),
     Actions,
     Language,
 }
@@ -108,6 +113,14 @@ impl Actions {
                 .collect(),
             index: 0,
         }
+        .on_chart(language, session)
+    }
+
+    fn on_chart(mut self, language: Language, session: &Session) -> Self {
+        if travel::preview(session).is_some() {
+            self.entries.splice(1..1, chart::entries(session, language));
+        }
+        self
     }
 
     /// The menu that BN opens with Esc on the map, with the entries that exist
@@ -151,11 +164,17 @@ impl Actions {
             .any(|entry| matches!(entry.pick, Pick::Actions))
     }
 
+    fn is_notes(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.pick, Pick::Note(_)))
+    }
+
     fn page(rows: u16) -> usize {
         usize::from(rows.saturating_sub(6)).max(1)
     }
 
-    fn frame(&self, language: Language, rows: u16) -> String {
+    fn frame(&self, language: Language, (cols, rows): (u16, u16)) -> String {
         let page = Self::page(rows);
         let start = self.index / page * page;
         let mut lines = vec![
@@ -175,14 +194,17 @@ impl Actions {
                 item.label
             ));
         }
+        let (ko, en) = if self.is_notes() {
+            chart::LIST_KEYS
+        } else {
+            (
+                "  ↑↓ 선택  ←→ 페이지  Enter 실행  F2 언어  Esc 닫기",
+                "  ↑↓ Select  ←→ Page  Enter Choose  F2 Lang  Esc Back",
+            )
+        };
         lines.extend([
             String::new(),
-            language
-                .text(
-                    "  ↑↓ 선택  ←→ 페이지  Enter 실행  F2 언어  Esc 닫기",
-                    "  ↑↓ Select  ←→ Page  Enter Choose  F2 Lang  Esc Back",
-                )
-                .into(),
+            language.text(ko, en).into(),
             language
                 .text(
                     "  목록을 보는 동안 게임 시간은 멈춥니다.",
@@ -190,7 +212,8 @@ impl Actions {
                 )
                 .into(),
         ]);
-        lines.join("\n")
+        let fitted = lines.iter().map(|line| fit_name(line, usize::from(cols)));
+        fitted.collect::<Vec<_>>().join("\n")
     }
     fn navigate(&mut self, code: KeyCode, rows: u16) {
         let n = self.entries.len();
@@ -272,7 +295,7 @@ fn request(
                     *actions = Actions::list(language, session);
                     None
                 }
-                Pick::Language => None,
+                Pick::Language | Pick::Chart(_) | Pick::Note(_) => None,
             },
             KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
@@ -360,6 +383,8 @@ impl Answered {
 struct Keyboard {
     actions: Option<Actions>,
     walk: Option<client::walk::Walk>,
+    /// A line or a question of the open overmap.
+    ask: Option<chart::Ask>,
     /// The highlighted travel answer. No is always selected at first.
     travel_yes: bool,
     answered: Option<Answered>,
@@ -423,6 +448,9 @@ impl Keyboard {
         }
         if let Some(question) = self.travel_question(session) {
             return Ok(self.travel_answer(question, key, size));
+        }
+        if let Some(cmd) = self.chart_key(key, session, language, size) {
+            return Ok(cmd);
         }
         if key.code == KeyCode::Char('W') && self.actions.is_none() && !too_small(size) {
             if let Some(cmd) = travel::preview(session) {
@@ -626,6 +654,8 @@ fn flip_language(
         let main = menu.is_main();
         *actions = if main {
             Some(Actions::main(view.language))
+        } else if menu.is_notes() {
+            chart::notes(session, view.language)
         } else {
             Actions::list(view.language, session)
         };
@@ -657,7 +687,7 @@ fn interact<'a>(
                 view.language.text("터미널 최소 크기", "Minimum size")
             )
         } else if let Some(menu) = &keyboard.actions {
-            menu.frame(view.language, rows)
+            menu.frame(view.language, size)
         } else {
             keyboard.play_frame(&view, session, cols, rows)
         };
@@ -908,7 +938,7 @@ mod tests {
                 (vec![KeyCode::F(1)], None),
             ] {
                 let mut menu = Some(Actions::main(language));
-                let frame = menu.as_ref().unwrap().frame(language, MIN_ROWS);
+                let frame = menu.as_ref().unwrap().frame(language, (MIN_COLS, MIN_ROWS));
                 assert!(frame.lines().count() <= usize::from(MIN_ROWS));
                 let wide = |line: &str| line.width() > usize::from(MIN_COLS);
                 assert!(!frame.lines().any(wide), "{frame}");
@@ -1225,7 +1255,7 @@ mod tests {
             assert_eq!(actions.index, 0);
             for code in [KeyCode::PageDown, KeyCode::Home, KeyCode::End] {
                 actions.navigate(code, MIN_ROWS);
-                let frame = actions.frame(language, MIN_ROWS);
+                let frame = actions.frame(language, (MIN_COLS, MIN_ROWS));
                 assert!(frame.lines().count() <= usize::from(MIN_ROWS));
                 assert!(frame
                     .lines()
@@ -1265,7 +1295,10 @@ mod tests {
         assert_eq!(view.language, Language::En);
         assert_eq!(game.export_language(), Language::En);
         assert!(menu.as_ref().unwrap().is_main());
-        let frame = menu.as_ref().unwrap().frame(view.language, MIN_ROWS);
+        let frame = menu
+            .as_ref()
+            .unwrap()
+            .frame(view.language, (MIN_COLS, MIN_ROWS));
         assert!(frame.contains("Language (KO/EN)"));
         assert!(frame.lines().all(|l| l.width() <= usize::from(MIN_COLS)));
         menu.as_mut().unwrap().index = 2;

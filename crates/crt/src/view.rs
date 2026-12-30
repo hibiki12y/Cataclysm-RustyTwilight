@@ -360,7 +360,7 @@ fn battery_level(game: &Mission, id: u64) -> Option<String> {
 /// Reserve space for shortcuts and quantities even with wide or long BN names.
 /// The width of a text is not the sum of its letters: a variation selector
 /// (U+FE0F) has none of its own and makes the sign before it wider.
-fn fit_name(name: &str, width: usize) -> String {
+pub(crate) fn fit_name(name: &str, width: usize) -> String {
     if name.width() <= width {
         return name.into();
     }

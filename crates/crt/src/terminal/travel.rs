@@ -9,15 +9,18 @@ use crate::{
     view::{panels::wrap, screen::Span},
 };
 
-/// An F1 choice records the same cursor and preview revision as a typed W.
-pub(super) fn preview(game: &Session) -> Option<Command> {
-    (game.scenario_chart_open()
-        && game.overmap_search.is_none()
+/// Whether the chart is in sight and no question covers it.
+pub(super) fn chart_open(game: &Session) -> bool {
+    game.scenario_chart_open()
         && !game.map_travel.confirm
         && game.question.is_none()
         && game.lessons.is_empty()
-        && !game.start_menu_visible())
-    .then(|| Command::MapNote {
+        && !game.start_menu_visible()
+}
+
+/// An F1 choice records the same cursor and preview revision as a typed W.
+pub(super) fn preview(game: &Session) -> Option<Command> {
+    (chart_open(game) && game.overmap_search.is_none()).then(|| Command::MapNote {
         at: game.overmap_center(),
         action: NoteAction::Travel {
             serial: game.map_travel.serial,
@@ -179,12 +182,17 @@ impl Keyboard {
             }
             return screen.render(view.color);
         }
+        if chart_open(game) && (self.ask.is_some() || game.overmap_search.is_some()) {
+            let mut screen = view.screen(game, cols, rows);
+            self.draw_ask(&mut screen, game, lang);
+            return screen.render(view.color);
+        }
         view.frame(game, cols, rows)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::client::{
         status::Status,
@@ -199,14 +207,14 @@ mod tests {
     const Y: KeyCode = KeyCode::Char('Y');
     const N: KeyCode = KeyCode::Char('N');
 
-    struct Play {
-        game: Session<'static>,
-        table: Table,
-        keyboard: Keyboard,
+    pub(in crate::terminal) struct Play {
+        pub game: Session<'static>,
+        pub table: Table,
+        pub keyboard: Keyboard,
     }
 
     impl Play {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let game = shelter();
             Self {
                 table: Table::new(&game),
@@ -215,7 +223,7 @@ mod tests {
             }
         }
 
-        fn apply(&mut self, cmd: Command) -> Reply {
+        pub fn apply(&mut self, cmd: Command) -> Reply {
             self.table.with_storage(|slots, _, storage| {
                 client::apply(
                     cmd,
@@ -229,7 +237,7 @@ mod tests {
             })
         }
 
-        fn command(&mut self, event: KeyEvent, size: (u16, u16)) -> Option<Command> {
+        pub fn command(&mut self, event: KeyEvent, size: (u16, u16)) -> Option<Command> {
             self.keyboard
                 .command(
                     event,
@@ -242,7 +250,7 @@ mod tests {
                 .unwrap()
         }
 
-        fn press(&mut self, code: KeyCode) {
+        pub fn press(&mut self, code: KeyCode) {
             let key = KeyEvent::new(code, KeyModifiers::NONE);
             if let Some(cmd) = self.command(key, SIZE) {
                 let reply = self.apply(cmd);
@@ -250,18 +258,18 @@ mod tests {
             }
         }
 
-        fn keys(&mut self, keys: &[KeyCode]) {
+        pub fn keys(&mut self, keys: &[KeyCode]) {
             for &key in keys {
                 self.press(key)
             }
         }
 
-        fn wait(&self, now: Instant) -> Option<Duration> {
+        pub fn wait(&self, now: Instant) -> Option<Duration> {
             self.keyboard
                 .stride_delay(&self.game, &self.table.slots, SIZE, now)
         }
 
-        fn frame(&self, language: Language, size: (u16, u16)) -> String {
+        pub fn frame(&self, language: Language, size: (u16, u16)) -> String {
             let frame = self.keyboard.play_frame(
                 &View {
                     language,
