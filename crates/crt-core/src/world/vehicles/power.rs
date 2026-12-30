@@ -395,7 +395,7 @@ impl World<'_> {
             // after the driving action paid for its own engine work.
             if fleet.state.refrigeration {
                 for v in &mut fleet.state.vehicles {
-                    if v.speed != 0 && v.source(&fleet.data, 2).is_none() {
+                    if v.speed != 0 && !v.is_upper_deck() && v.source(&fleet.data, 2).is_none() {
                         v.speed = 0;
                         v.engine_on = false;
                     }
@@ -408,6 +408,7 @@ impl World<'_> {
             self.fleet = Some(fleet);
         }
         self.pass_vehicle_systems(start);
+        self.sync_decks();
         if self.has_bionic("bio_remote") {
             self.settle_implant_remote();
         }

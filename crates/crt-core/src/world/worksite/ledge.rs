@@ -57,11 +57,13 @@ impl World<'_> {
 
     /// Air with no floor under it. On the ground level BN keeps it solid.
     fn open_air(&self, zone: &str, p: Point) -> bool {
-        self.zone_map(zone).is_some_and(|m| {
-            LevelCoord::on_map(zone, m).map_or(m.elevation(), |c| c.z) != 0
-                && m.at(p)
-                    .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
-        })
+        // BN: a square with any part of an upper deck lets nobody fall.
+        !self.deck_holds(zone, p)
+            && self.zone_map(zone).is_some_and(|m| {
+                LevelCoord::on_map(zone, m).map_or(m.elevation(), |c| c.z) != 0
+                    && m.at(p)
+                        .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
+            })
     }
 
     fn footing(&self, p: Point) -> Result<Footing, Words> {

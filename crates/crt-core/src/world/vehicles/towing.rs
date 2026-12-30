@@ -243,10 +243,13 @@ impl World<'_> {
         power as u64
     }
 
-    /// Parts, tank contents, cargo, and any racked vehicles, as BN
+    /// Parts, tank contents and cargo of all decks, and any racked vehicles, as BN
     /// `calc_mass_center` adds them.
     pub(super) fn vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
         let mut mass = self.own_vehicle_mass_mg(v, data);
+        for deck in self.decks(v.id).filter(|deck| deck.id != v.id) {
+            mass = mass.saturating_add(self.own_vehicle_mass_mg(deck, data));
+        }
         if self.in_wave(crate::world::gates::VEH_RACK) {
             if let Some(fleet) = &self.fleet {
                 for other in &fleet.state.vehicles {
@@ -264,7 +267,7 @@ impl World<'_> {
         mass
     }
 
-    fn own_vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
+    pub(super) fn own_vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
         let items = self.map.catalog();
         let percent = |def: &super::PartDefinition, name| -> u64 {
             def.extra.get(name).ok().flatten().unwrap_or(100)
@@ -409,7 +412,8 @@ impl World<'_> {
             next.facing = FACINGS[turned];
             next.origin = towed.origin.neighbor(FACINGS[travel])?;
             self.map.at(next.origin)?;
-            self.tow_path_open(&towed, &next).then_some(next)
+            (self.tow_path_open(&towed, &next) && self.high_obstacle(&next).is_none())
+                .then_some(next)
         };
         // BN `selfdrive` cannot turn a vehicle without working steering, which
         // then rolls straight on.
@@ -449,6 +453,7 @@ impl World<'_> {
         let Some(next) = next else {
             return false;
         };
+        self.carry_decks(&next);
         *self.vehicle_mut(id) = next;
         self.refresh_vehicle_sight();
         true

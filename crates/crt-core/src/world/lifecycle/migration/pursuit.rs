@@ -36,6 +36,15 @@ pub(in crate::world::lifecycle) struct Pursuit {
 }
 
 impl Pursuit {
+    /// It goes straight up or down, as vehicle stairs do. A vehicle can leave
+    /// or break after the last step of a pursuer.
+    fn climbs(&self, from: &str, src: &Map<'_>, dst: &Map<'_>) -> bool {
+        self.exit == self.entry
+            && LevelCoord::on_map(from, src)
+                .zip(LevelCoord::on_map(&self.to, dst))
+                .is_some_and(|(a, b)| a.region == b.region && a.z.abs_diff(b.z) == 1)
+    }
+
     fn connects(&self, world: &World<'_>, from: &str, src: &Map<'_>, dst: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
             LevelCoord::on_map(from, src),
@@ -46,6 +55,9 @@ impl Pursuit {
         let (Some(exit), Some(entry)) = (src.at(self.exit), dst.at(self.entry)) else {
             return false;
         };
+        if self.exit == self.entry && world.deck_joins(from, self.exit, &self.to) {
+            return true;
+        }
         if src.standing_cost(self.exit).is_none() || dst.standing_cost(self.entry).is_none() {
             return false;
         }
@@ -271,7 +283,8 @@ impl<'a> World<'a> {
                     && (chase.heard_at.is_none()
                         || self.has_stairway(from, chase.exit, &chase.to, chase.entry))
                     && self.advanced_tactics_enabled()
-                    && chase.connects(self, from, &src.map, dst)
+                    && (chase.connects(self, from, &src.map, dst)
+                        || self.in_wave(gates::VEH_DECKS) && chase.climbs(from, &src.map, dst))
                     && chase.ticked >= started
                     && chase.ticked <= self.elapsed_moves
                     && (chase.ticked - started) % SECOND == 0
@@ -444,9 +457,11 @@ impl<'a> World<'a> {
             return false;
         };
         player != p
-            && habitat(map, actor, p)
+            && match self.vehicle_in_zone(to, p) {
+                Some(v) => self.deck_foothold(map, v, p).is_some(),
+                None => habitat(map, actor, p),
+            }
             && self.npc_in_zone(to, p).is_none()
-            && self.vehicle_in_zone(to, p).is_none()
             && !actors.iter().any(|m| m.position == p)
     }
 
@@ -488,7 +503,16 @@ impl<'a> World<'a> {
                 let Some(q) = p.neighbor(d) else {
                     continue;
                 };
-                let Some(step) = src.map.step_cost(p, q, self.distance) else {
+                let step = match self.vehicle_in_zone(id, q) {
+                    Some(v) => self
+                        .deck_foothold(&src.map, v, q)
+                        .map(|cost| u32::from(cost) * MOVES_PER_TURN / 2),
+                    None => src
+                        .map
+                        .step_cost(p, q, self.distance)
+                        .filter(|_| habitat(&src.map, actor, q)),
+                };
+                let Some(step) = step else {
                     continue;
                 };
                 let Some(price) = cost.checked_add(step) else {
@@ -497,9 +521,7 @@ impl<'a> World<'a> {
                 if gap(q, exit) > range
                     || best.get(&q).is_some_and(|&v| v <= price)
                     || (q == src.player && q != exit)
-                    || !habitat(&src.map, actor, q)
                     || self.npc_in_zone(id, q).is_some()
-                    || self.vehicle_in_zone(id, q).is_some()
                     || src.monsters.iter().any(|m| m.position == q)
                 {
                     continue;

@@ -691,6 +691,18 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Draw an area that BN never saved, whatever leads there.
+    pub(in crate::world) fn draw_native_area(
+        &mut self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> Result<()> {
+        match self.undrawn_area(origin) {
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin),
+            None => Ok(()),
+        }
+    }
+
     /// Draw the floor that the stairs under the survivor lead to, if BN never saved it.
     pub fn draw_native_floor(&mut self, maps: &MapLibrary, dir: Vertical) -> Result<()> {
         match self.undrawn_floor(dir) {

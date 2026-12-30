@@ -76,6 +76,9 @@ pub(super) struct Cables {
     /// topology until a cable is attached, removed or dropped on departure.
     #[serde(skip)]
     index: OnceLock<Arc<CableIndex>>,
+    /// The decks of one vehicle share their power without a cable.
+    #[serde(skip)]
+    joins: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Default)]
@@ -86,18 +89,19 @@ struct CableIndex {
 }
 
 impl CableIndex {
-    fn build(links: &[VehicleCable]) -> Self {
+    fn build(joins: &[[u32; 2]], links: &[VehicleCable]) -> Self {
         let mut index = Self::default();
-        for link in links {
-            let last = link.a.max(link.b) as usize;
-            if last > MAX_VEHICLES || link.a == 0 || link.b == 0 {
+        let cables = links.iter().map(|link| [link.a, link.b]);
+        for [a, b] in joins.iter().copied().chain(cables) {
+            let last = a.max(b) as usize;
+            if last > MAX_VEHICLES || a == 0 || b == 0 {
                 continue;
             }
             if index.neighbors.len() <= last {
                 index.neighbors.resize_with(last + 1, Vec::new);
             }
-            index.neighbors[link.a as usize].push(link.b);
-            index.neighbors[link.b as usize].push(link.a);
+            index.neighbors[a as usize].push(b);
+            index.neighbors[b as usize].push(a);
         }
         let mut seen = vec![false; index.neighbors.len()];
         index.group.resize(seen.len(), usize::MAX);
@@ -139,11 +143,11 @@ impl CableIndex {
 impl Cables {
     fn index(&self) -> &CableIndex {
         self.index
-            .get_or_init(|| Arc::new(CableIndex::build(&self.links)))
+            .get_or_init(|| Arc::new(CableIndex::build(&self.joins, &self.links)))
     }
 
     pub(super) fn members(&self, id: u32) -> Option<&[u32]> {
-        if self.links.is_empty() {
+        if self.links.is_empty() && self.joins.is_empty() {
             return None;
         }
         let index = self.index();
@@ -152,7 +156,7 @@ impl Cables {
     }
 
     pub(super) fn components(&self) -> &[Vec<u32>] {
-        if self.links.is_empty() {
+        if self.links.is_empty() && self.joins.is_empty() {
             &[]
         } else {
             &self.index().components
@@ -202,6 +206,15 @@ impl VehicleCable {
 }
 
 impl State {
+    /// Call after the decks of a vehicle change.
+    pub(super) fn join_decks(&mut self) {
+        let joins = self.joined_decks();
+        if let Some(cables) = self.cables.as_mut().filter(|c| c.joins != joins) {
+            cables.joins = joins;
+            cables.index.take();
+        }
+    }
+
     pub(super) fn tows(&self) -> &[TowLine] {
         self.cables.as_ref().map_or(&[], |c| &c.tows)
     }
@@ -285,6 +298,7 @@ impl World<'_> {
             grid: vec![],
             entries: vec![],
             index: OnceLock::new(),
+            joins: vec![],
         });
         Ok(())
     }

@@ -177,6 +177,9 @@ impl World<'_> {
                         .is_some_and(|p| p.locked && p.vehicle == id),
                     "saved vehicle controls are locked"
                 );
+                // The controls of BN work on any deck. Here the lowest one
+                // has the engine and the wheels.
+                ensure!(!v.is_upper_deck(), "no working driver's seat");
                 ensure!(!self.is_riding(), "dismount first");
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
@@ -299,7 +302,7 @@ impl World<'_> {
                 self.ensure_nobody_stands_in(&v)?;
                 let push = if remote {
                     let limit = if self.vehicle_hazards_enabled() {
-                        v.rolling_limit(&data, self.map.catalog())
+                        self.rolling_limit(&v, &data)
                     } else {
                         4
                     };
@@ -438,7 +441,8 @@ impl World<'_> {
     /// return what broke.
     pub(super) fn commit_ride(&mut self, v: Vehicle) -> Vec<BrokenPart> {
         let id = v.id;
-        if self.boarded_vehicle().map(|b| b.id) == Some(id) {
+        self.carry_decks(&v);
+        if self.is_aboard(id) {
             self.move_passengers(&v);
             if self.vehicle_hazards_enabled() {
                 self.release_dead_riders();
@@ -484,7 +488,10 @@ impl World<'_> {
             Push::Cruise { steer, .. } | Push::Autopilot { steer, .. } => (steer, 0),
             Push::Brake | Push::Coast { .. } | Push::RemoteBrake { .. } => (0, 0),
         };
-        let unattended = matches!(push, Push::Autopilot { .. } | Push::RemoteBrake { .. });
+        // Who rides on an upper deck goes along with it, see `carry_decks`.
+        let upstairs = self.is_aboard(v.id) && self.boarded_vehicle().map(|b| b.id) != Some(v.id);
+        let unattended =
+            upstairs || matches!(push, Push::Autopilot { .. } | Push::RemoteBrake { .. });
         let powered_move = matches!(
             push,
             Push::Pedals { .. } | Push::Cruise { .. } | Push::Autopilot { .. }
@@ -500,7 +507,7 @@ impl World<'_> {
         let limit = if watercraft || !hazards {
             4
         } else {
-            v.rolling_limit(data, self.map.catalog())
+            self.rolling_limit(v, data)
         };
         ensure!(limit > 0, "vehicle has insufficient wheel support");
         let speed = match push {
@@ -564,7 +571,7 @@ impl World<'_> {
                         "rails do not allow that turn"
                     );
                 }
-                impact = self.obstruction(v, &candidate, &mut cost);
+                impact = self.bump(v, &candidate, &mut cost);
                 if impact.is_some() {
                     break;
                 }
@@ -605,7 +612,7 @@ impl World<'_> {
                 break;
             }
             candidate.origin = v.origin.neighbor(direction).expect("inside map");
-            impact = self.obstruction(v, &candidate, &mut cost);
+            impact = self.bump(v, &candidate, &mut cost);
             if impact.is_some() {
                 break;
             }
@@ -635,7 +642,8 @@ impl World<'_> {
                         v.speed = 0;
                         break;
                     }
-                    if self.transfer_vehicle_ramp(v, data, &dest, &mut cost, report)? {
+                    let maps = route.and_then(super::travel::Route::maps);
+                    if self.transfer_vehicle_ramp(v, data, &dest, maps, &mut cost, report)? {
                         systems.step(self, v, &mut Ride { data, report }, Step::Crossing)?;
                         break;
                     }
@@ -667,10 +675,15 @@ impl World<'_> {
         if !unattended && !self.wheel_hit().is_some_and(|hit| hit.exploded) {
             self.player = self.crew_square(v, data).context("driver seat lost")?;
         }
-        if let Some((i, point)) = impact {
-            let severity = u16::from(speed.unsigned_abs()).pow(2);
+        if let Some(bump) = impact {
+            let mut severity = u16::from(speed.unsigned_abs()).pow(2);
             let damage = severity * 10;
-            if let Some(at) = point {
+            if bump.deck.is_some() {
+                self.settle_drive(v, data)?;
+                if !self.crash_deck(bump, data, damage) {
+                    severity = 0;
+                }
+            } else if let Some(at) = bump.at {
                 if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
                     // Older games resolve the death around the place that
                     // the vehicle left.
@@ -695,10 +708,12 @@ impl World<'_> {
                     *self.vehicle_mut(id) = other;
                 }
             }
-            if !unattended {
-                let belt = v.working(data).any(|(p, d)| {
-                    d.has_flag("SEATBELT") && v.position(p.offset) == Some(self.player)
-                });
+            if !unattended || upstairs {
+                let own = self.boarded_vehicle().filter(|_| upstairs).unwrap_or(v);
+                let at = self.rider_square();
+                let belt = own
+                    .working(data)
+                    .any(|(p, d)| d.has_flag("SEATBELT") && own.position(p.offset) == Some(at));
                 let seats = self
                     .fleet
                     .as_ref()
@@ -712,14 +727,16 @@ impl World<'_> {
                         .any(|(part, d)| part.offset == offset && d.has_flag("SEATBELT"));
                     self.hurt_npc(id, if buckled { severity } else { severity * 2 });
                 }
-                self.crash_vehicle(v, data, i, damage);
-                self.receive_damage(
-                    BodyPart::Torso,
-                    if belt { severity } else { severity * 2 },
-                    InjuryKind::Bash,
-                );
+                self.crash_lowest(v, data, bump, damage);
+                if severity > 0 {
+                    self.receive_damage(
+                        BodyPart::Torso,
+                        if belt { severity } else { severity * 2 },
+                        InjuryKind::Bash,
+                    );
+                }
             } else {
-                self.crash_vehicle(v, data, i, damage);
+                self.crash_lowest(v, data, bump, damage);
             }
             report.collision = true;
         } else if v.source(data, 2).is_none() {
@@ -736,8 +753,11 @@ impl World<'_> {
     /// A drive moves a copy of the vehicle. Put that copy and its riders into
     /// the world before an event that asks what stands on a square.
     pub(super) fn settle_drive(&mut self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
+        self.carry_decks(v);
         if self.boarded_vehicle().map(|b| b.id) == Some(v.id) {
             self.player = self.crew_square(v, data).context("lost driver's seat")?;
+        }
+        if self.is_aboard(v.id) {
             self.move_passengers(v);
         }
         self.carry_stowaways(v);

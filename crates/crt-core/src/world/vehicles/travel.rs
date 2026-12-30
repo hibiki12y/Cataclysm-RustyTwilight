@@ -29,6 +29,16 @@ pub(super) enum Route<'a> {
     Native(Option<&'a MapLibrary>),
 }
 
+impl<'a> Route<'a> {
+    /// The maps from which a floor beyond the vehicle can be drawn.
+    pub(super) fn maps(self) -> Option<&'a MapLibrary> {
+        match self {
+            Self::Native(maps) => maps,
+            Self::Roads(roads) => Some(roads.maps),
+        }
+    }
+}
+
 impl Roads<'_> {
     fn gate(&self, at: RegionCoord, map: &crate::Map, dir: Direction) -> Option<Point> {
         if let Some(gates) = (self.gates)(at) {
@@ -132,6 +142,7 @@ impl World<'_> {
     pub(super) fn crosses_edge(&self, v: &Vehicle, direction: Direction) -> bool {
         std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|p| v.position(p.offset)))
+            .chain(self.high_squares(v))
             .any(|at| {
                 at.neighbor(direction)
                     .and_then(|p| self.map.at(p))
@@ -168,6 +179,7 @@ impl World<'_> {
         let towed_mounts = towed.as_ref().map(mounts).unwrap_or_default();
         let mut fresh = None;
         let mut population = None;
+        let maps = route.maps();
         let (id, gate, entrance) = match route {
             Route::Native(maps) => {
                 if let Some(maps) = maps {
@@ -237,6 +249,7 @@ impl World<'_> {
         };
         let extent = std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|part| v.position(part.offset)))
+            .chain(self.high_squares(v))
             .chain(towed_mounts.iter().copied())
             .chain(towed.as_ref().map(|towed| towed.origin))
             .map(|p| along(p).abs_diff(along(gate)))
@@ -319,6 +332,8 @@ impl World<'_> {
                 }
             }
         }
+        next.zone.clone_from(&id);
+        self.ensure_decks_fit(&next, false)?;
         // Sweep the source half too. A narrow trailer must not drag an
         // offset load through a wall just because its nose is at the gate.
         for leaving in std::iter::once(&*v).chain(&towed) {
@@ -359,7 +374,6 @@ impl World<'_> {
             .crew_square(&next, data)
             .context("missing arrival seat")?;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;
-        next.zone.clone_from(&id);
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
         self.move_racked_with(v.id, &id, next.origin);
@@ -378,11 +392,16 @@ impl World<'_> {
             Some(arrival),
             Some(crate::world::zones::Crossing {
                 driver: Some(v.id),
+                deck: None,
                 from: gate,
                 to: entrance,
             }),
         )?;
         self.carry_harnessed_crossing(&old_zone, &mut next)?;
+        // The place is known now, and so are its upper floors.
+        self.ensure_decks_fit(&next, false)?;
+        self.raise_ride_floors(&next, maps)?;
+        self.carry_decks(&next);
         *self.vehicle_mut(v.id) = next.clone();
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
@@ -417,6 +436,7 @@ impl World<'_> {
         v: &mut Vehicle,
         data: &VehicleCatalog,
         dest_zone: &str,
+        maps: Option<&MapLibrary>,
         cost: &mut u16,
         report: &mut VehicleReport,
     ) -> Result<bool> {
@@ -448,9 +468,14 @@ impl World<'_> {
                     .position(part.offset)
                     .context("vehicle outside destination floor")?;
                 let square = self.rolling_cost(arriving, map, p);
+                // Its own next deck makes room.
+                let other = self.vehicle_in_zone(dest_zone, p);
+                let own = other.is_some_and(|o| o.base() == arriving.id);
                 let taken = if square.is_none() {
                     Some("terrain")
-                } else if self.vehicle_in_zone(dest_zone, p).is_some() {
+                } else if own {
+                    None
+                } else if other.is_some() {
                     Some("vehicle")
                 } else if self.npc_in_zone(dest_zone, p).is_some() {
                     Some("NPC")
@@ -465,6 +490,9 @@ impl World<'_> {
                 *cost = square.map_or(*cost, |sq| sq.max(*cost));
             }
         }
+        self.ensure_decks_fit(&next, true)?;
+        self.raise_ride_floors(&next, maps)?;
+        self.carry_decks(&next);
         let old_zone = self.active_zone().to_owned();
         let old_origin = v.origin;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;
@@ -487,6 +515,7 @@ impl World<'_> {
             Some(arrival),
             Some(crate::world::zones::Crossing {
                 driver: Some(v.id),
+                deck: None,
                 from: old_origin,
                 to: next.origin,
             }),

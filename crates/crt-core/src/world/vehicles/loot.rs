@@ -151,22 +151,30 @@ impl World<'_> {
         if !self.in_wave(crate::world::gates::VEH_LOOT) || ids.is_empty() {
             return Ok(());
         }
+        ensure!(
+            ids.iter().all(|&id| self.vehicle(id).is_some()),
+            "missing generated vehicle"
+        );
         let mut next = self.clone();
-        next.stock_turrets(ids, seed)?;
-        for &id in ids {
-            let v = next
-                .vehicle(id)
-                .context("missing generated vehicle")?
-                .clone();
-            let (cargo, parts) = next.load_vehicle(&v, seed, None)?.into_iter().unzip();
-            let refrigeration = next.vehicle_refrigeration_enabled();
-            let v = next.vehicle_mut(id);
-            v.cargo = cargo;
-            if refrigeration {
-                v.cargo_parts = parts;
-            }
+        let ids: Vec<u32> = ids.iter().flat_map(|&id| self.deck_ids(id)).collect();
+        next.stock_turrets(&ids, seed)?;
+        for id in ids {
+            next.fill_deck(id, seed)?;
         }
         *self = next;
+        Ok(())
+    }
+
+    /// Fill the cargo of one deck, which has none yet.
+    pub(super) fn fill_deck(&mut self, id: u32, seed: u64) -> Result<()> {
+        let v = self.vehicle(id).context("missing vehicle")?.clone();
+        let (cargo, parts) = self.load_vehicle(&v, seed, None)?.into_iter().unzip();
+        let refrigeration = self.vehicle_refrigeration_enabled();
+        let v = self.vehicle_mut(id);
+        v.cargo = cargo;
+        if refrigeration {
+            v.cargo_parts = parts;
+        }
         Ok(())
     }
 
@@ -204,7 +212,7 @@ impl World<'_> {
                 continue;
             }
             let cargo = v.parts.iter().enumerate().find(|(_, p)| {
-                entry.z == i16::from(prototype.lowest)
+                entry.z == i16::from(prototype.lowest) + i16::from(v.level())
                     && p.offset == entry.offset
                     && data.parts()[&p.part].flags.contains("CARGO")
             });

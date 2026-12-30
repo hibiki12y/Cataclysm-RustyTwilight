@@ -107,7 +107,10 @@ impl<'a> World<'a> {
         let mut found = Vec::new();
         for p in square(&self.map, from, limit.min(VIEW)) {
             let mut depth = 0;
-            while depth + 1 < maps.len() && open(maps[depth], maps.get(depth + 1).copied(), p) {
+            while depth + 1 < maps.len()
+                && open(maps[depth], maps.get(depth + 1).copied(), p)
+                && !self.deck_floor_at(&floors[depth], p)
+            {
                 depth += 1;
             }
             // Down to the first floor. Air over an unvisited floor stays air.

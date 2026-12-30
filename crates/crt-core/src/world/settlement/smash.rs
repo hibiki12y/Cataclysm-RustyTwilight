@@ -1331,6 +1331,7 @@ impl<'a> World<'a> {
     pub(super) fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
         let (mut spot, mut storeys) = (lower.clone(), 1);
         while self.level_of(&spot.zone) != 0
+            && !self.deck_floor_at(&spot.zone, spot.at)
             && self
                 .cell_at(&spot)
                 .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
@@ -1397,32 +1398,23 @@ impl<'a> World<'a> {
         hurts: &mut Vec<Hurt>,
     ) -> Option<()> {
         let now = self.clock(&lower.zone);
-        let parked = self.zones.parked.get_mut(&upper.zone)?;
-        let mut actor = Arc::make_mut(parked).monsters.remove(i);
-        self.collapsed();
-        let defense = self.monster_defenses(&actor);
+        let actor = self.zones.parked.get(&upper.zone)?.monsters.get(i)?;
+        let defense = self.monster_defenses(actor);
         let armor = defense
             .as_ref()
             .map_or(0, |d| d.resistance(DamageType::Bash));
         let scale = fall_scale(defense.as_ref().map(|d| d.size_penalty));
         let turns = rolls.below(u64::from(3 * scale / 10 + 2));
         let prior = actor.spawn_index;
-        self.lifecycle
-            .as_mut()?
-            .migrate(&upper.zone, &lower.zone, &mut actor);
-        self.follow_sampled_body((&upper.zone, prior), (&lower.zone, actor.spawn_index));
-        self.move_drop_state(&upper.zone, prior, &lower.zone, actor.spawn_index);
-        actor.position = lower.at;
+        self.collapsed();
+        let slot = self.rehouse_monster(&upper.zone, prior, (&lower.zone, lower.at))?;
+        let actor = self
+            .actors_mut(&lower.zone)?
+            .iter_mut()
+            .find(|m| m.spawn_index == slot)?;
         actor.credit = 0;
         let down = &mut actor.timers.down_until;
         *down = (*down).max(now + turns * u64::from(MOVES_PER_TURN));
-        let slot = actor.spawn_index;
-        let floor = if lower.zone == self.active_zone() {
-            &mut self.zombies
-        } else {
-            &mut Arc::make_mut(self.zones.parked.get_mut(&lower.zone)?).monsters
-        };
-        floor.insert(floor.partition_point(|m| m.spawn_index < slot), actor);
         // What already struck the creature follows it down.
         for hurt in hurts.iter_mut() {
             if hurt.zone == upper.zone
@@ -1438,6 +1430,38 @@ impl<'a> World<'a> {
             damage: (6 * scale * storeys).saturating_sub(armor / 2) as u16,
         });
         Some(())
+    }
+
+    fn actors_mut(&mut self, zone: &str) -> Option<&mut Vec<Monster<'a>>> {
+        if zone == self.active_zone() {
+            return Some(&mut self.zombies);
+        }
+        let floor = self.zones.parked.get_mut(zone)?;
+        Some(&mut Arc::make_mut(floor).monsters)
+    }
+
+    /// Put a creature on another visited floor. It keeps its origin and its
+    /// clocks, and gets the slot of a visitor there.
+    pub(in crate::world) fn rehouse_monster(
+        &mut self,
+        from: &str,
+        prior: usize,
+        (to, at): (&str, Point),
+    ) -> Option<usize> {
+        self.lifecycle.as_ref()?;
+        self.zone_map(to)?;
+        let source = self.actors_mut(from)?;
+        let i = source.iter().position(|m| m.spawn_index == prior)?;
+        let mut actor = source.remove(i);
+        let life = self.lifecycle.as_mut().expect("checked above");
+        life.migrate(from, to, &mut actor);
+        let slot = actor.spawn_index;
+        self.follow_sampled_body((from, prior), (to, slot));
+        self.move_drop_state(from, prior, to, slot);
+        actor.position = at;
+        let floor = self.actors_mut(to).expect("checked above");
+        floor.insert(floor.partition_point(|m| m.spawn_index < slot), actor);
+        Some(slot)
     }
 
     pub(super) fn deal(&mut self, hurts: Vec<Hurt>) {

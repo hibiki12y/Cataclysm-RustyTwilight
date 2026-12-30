@@ -1241,7 +1241,7 @@ impl World<'_> {
     /// Pure read-only exit-square check matching `release_hostile_riders` when
     /// `newly_hostile` turns hostile, avoiding a full `World::clone()`.
     fn can_release_hostile_riders(&self, newly_hostile: u32) -> bool {
-        let Some(v) = self.boarded_vehicle() else {
+        let Some(v) = self.boarded_vehicle().filter(|v| !v.is_upper_deck()) else {
             return true;
         };
         let angers_new = self

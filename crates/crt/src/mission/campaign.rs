@@ -845,6 +845,11 @@ impl Mission<'_> {
         if c.tutorial.is_some() {
             return self.tutorial_can_climb(dir);
         }
+        if let Some(stairs) = self.world.vehicle_stairs(dir) {
+            return stairs.is_ok()
+                && !self.phase.finished()
+                && self.world.active_explosives().is_empty();
+        }
         if c.imported {
             return c.rules >= CampaignRules::NativeFloors
                 && !self.phase.finished()
@@ -949,7 +954,8 @@ impl Mission<'_> {
     pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
         let world = &self.world;
         let here = world.map().at(world.player());
-        !world.active_explosives().is_empty() && here.is_some_and(|cell| dir.available(cell))
+        !world.active_explosives().is_empty()
+            && (here.is_some_and(|cell| dir.available(cell)) || world.vehicle_stairs(dir).is_some())
     }
 
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
@@ -985,6 +991,8 @@ impl Mission<'_> {
         });
         if c.tutorial.is_some() {
             self.tutorial_stairs()?;
+        } else if self.world.vehicle_stairs(dir).is_some() {
+            self.climb_vehicle(dir)?;
         } else if c.imported {
             self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
@@ -1001,6 +1009,30 @@ impl Mission<'_> {
             self.name_surface()?;
         }
         self.finish_floor_change(before)
+    }
+
+    /// Go to the next deck of the vehicle. A map can describe the floor on
+    /// which that deck lies.
+    fn climb_vehicle(&mut self, dir: Vertical) -> Result<()> {
+        let c = self.campaign.as_ref().context("no campaign")?;
+        let described = self
+            .world
+            .described_deck_floor()
+            .filter(|_| dir == Vertical::Up);
+        let fresh = match described {
+            None => None,
+            Some(at) if at.region == RegionCoord::VALLEY => {
+                anyhow::bail!("the floor of the upper deck cannot be visited")
+            }
+            Some(at) => Some(match c.building_at(at.region) {
+                Some(building) => building.unvisited(&mut self.world, at.z)?,
+                None => {
+                    let data = self.world.map().catalog();
+                    c.plan.generate_level(data, c.maps, at)?.world
+                }
+            }),
+        };
+        self.world.climb_vehicle(dir, Some(c.maps), fresh)
     }
 
     /// The floors on the panel of the lift whose controls are at `at`.

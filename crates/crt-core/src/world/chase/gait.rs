@@ -272,12 +272,13 @@ impl<'a> World<'a> {
         let tile = |id| has_flag(cell, id);
         let fly = flag("FLIES");
         let tiny = self.size_of(actor) == 30;
+        let air = tile("NO_FLOOR") && !self.deck_holds(self.active_zone(), to);
         let complex = flag("PATH_AVOID_DANGER_2");
         let simple = complex || flag("PATH_AVOID_DANGER_1");
         (simple || flag("PATH_AVOID_FIRE")) && cell.terrain.id == "t_lava"
             || (simple || flag("PATH_AVOID_FALL"))
                 && !fly
-                && (tile("NO_FLOOR")
+                && (air
                     || !tiny
                         && !flag("CLIMBS")
                         && matches!(

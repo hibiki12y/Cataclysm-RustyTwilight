@@ -57,6 +57,8 @@ impl Zone<'_> {
 #[derive(Clone, Copy)]
 pub(super) struct Crossing {
     pub(super) driver: Option<u32>,
+    /// The deck of a vehicle on which the stairs of the vehicle end.
+    pub(super) deck: Option<u32>,
     pub(super) from: Point,
     pub(super) to: Point,
 }
@@ -205,6 +207,7 @@ impl<'a> World<'a> {
             Some(arrival),
             Some(Crossing {
                 driver: None,
+                deck: None,
                 from,
                 to,
             }),
@@ -269,7 +272,8 @@ impl<'a> World<'a> {
         );
         ensure!(
             self.boarded_vehicle().map(|v| v.id) == driver
-                && self.vehicle_in_zone(id, landing).map(|v| v.id) == driver,
+                && self.vehicle_in_zone(id, landing).map(|v| v.id)
+                    == crossing.and_then(|c| c.deck).or(driver),
             "vehicle blocking transition"
         );
         // On foot one does not leave the map from a vehicle square. A drive

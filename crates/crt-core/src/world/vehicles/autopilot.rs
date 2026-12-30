@@ -382,7 +382,7 @@ fn path_clear(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, steer: i8, 
         for _ in 0..2 {
             heading = (heading + 8).wrapping_add_signed(isize::from(steer)) % 8;
             candidate.facing = FACINGS[heading];
-            if world.obstruction(v, &candidate, &mut cost).is_some() {
+            if world.bump(v, &candidate, &mut cost).is_some() {
                 return false;
             }
             candidate.origin = v.origin;
@@ -400,7 +400,7 @@ fn path_clear(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, steer: i8, 
         };
         candidate.origin = next_origin;
         candidate.facing = prev.facing;
-        if world.obstruction(&prev, &candidate, &mut cost).is_some() {
+        if world.bump(&prev, &candidate, &mut cost).is_some() {
             return false;
         }
         prev.origin = next_origin;
@@ -541,7 +541,7 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
         };
 
         let limit = if world.vehicle_hazards_enabled() {
-            v.rolling_limit(&data, world.map.catalog())
+            world.rolling_limit(&v, &data)
         } else {
             4
         };
@@ -616,7 +616,7 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
     let limit = if !world.vehicle_hazards_enabled() || (a.remote && v.has_drone_rotors(&data)) {
         4
     } else {
-        v.rolling_limit(&data, world.map.catalog())
+        world.rolling_limit(&v, &data)
     };
     if limit == 0 {
         v.speed = 0;

@@ -179,6 +179,7 @@ impl<'a> FootprintCache<'a> {
         for n in world.npcs() {
             if !n.alive()
                 || (aboard && world.is_vehicle_passenger(n.id))
+                || vehicle.has_decks() && n.zone != vehicle.zone
                 || n.position.x >= width
                 || n.position.y >= height
             {
@@ -238,7 +239,15 @@ impl<'a> FootprintCache<'a> {
                 return false;
             }
         }
-        true
+        if !self.vehicle.has_decks() {
+            return true;
+        }
+        let pose = Vehicle {
+            origin,
+            facing,
+            ..self.vehicle.clone()
+        };
+        self.world.high_obstacle(&pose).is_none()
     }
 }
 

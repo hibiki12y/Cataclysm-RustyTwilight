@@ -146,8 +146,10 @@ impl World<'_> {
         wear: u16,
     ) -> Result<u32> {
         let id = self.spawn_vehicle(model, origin, facing, fuel)?;
-        for part in &mut self.vehicle_mut(id).parts {
-            part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+        for deck in self.deck_ids(id) {
+            for part in &mut self.vehicle_mut(deck).parts {
+                part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+            }
         }
         Ok(id)
     }
@@ -355,8 +357,9 @@ impl World<'_> {
             }
             requests.push((tile.clone(), wanted));
         }
+        let mut tall = vec![];
         if collide {
-            self.place_noted_vehicles(&requests, seed, &mut ids)?;
+            tall = self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
         self.lock_vehicles(&pending_locks, seed);
         if self.door_fittings_enabled() && !pending_locks.is_empty() {
@@ -380,7 +383,8 @@ impl World<'_> {
             self.furnish_stocked_vehicles(&ids, seed)
         } else {
             self.furnish_vehicles(&ids, seed)
-        };
+        }
+        .and_then(|()| self.finish_decks(&tall, seed));
         if let Err(error) = furnished {
             if let Some(before) = before {
                 *self = before;

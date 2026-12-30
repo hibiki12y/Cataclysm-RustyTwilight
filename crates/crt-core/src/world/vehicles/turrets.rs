@@ -607,7 +607,7 @@ impl<'a> World<'a> {
             let Some(prototype) = data.prototypes().get(&v.prototype) else {
                 continue;
             };
-            for mount in &prototype.parts {
+            for mount in prototype.deck(v.level()) {
                 let chance = mount.extra.get::<u64>("ammo")?.unwrap_or(0);
                 if chance == 0 {
                     continue;

@@ -47,6 +47,7 @@ const SYSTEMS: &[System] = &[
     super::links::CREW,
     super::propulsion::ROW,
     super::farming::ROW,
+    super::decks::DECK,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -164,6 +165,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) autodrive: Option<super::autodrive::Autodrive>,
+    /// The place among the decks of a vehicle that has several.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) deck: Option<super::decks::Deck>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,

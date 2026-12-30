@@ -48,6 +48,8 @@ impl Session<'_> {
             }
             if let Some(blocked) = error.downcast_ref::<crt_core::LiftBlocked>() {
                 self.announce(Notice::Kept(blocked_lift(blocked)));
+            } else if let Some(Err(why)) = self.mission.world.vehicle_stairs(direction) {
+                self.announce(Notice::Kept(blocked_deck(why)));
             } else if self.mission.scenario_world() {
                 let world = &self.mission.world;
                 // Distinguish a missing stair from a blocked landing or a lit fuse.
@@ -94,6 +96,30 @@ impl Session<'_> {
         self.commit_commands();
         self.count_elapsed();
     }
+}
+
+/// BN does nothing here. The survivor learns what is wrong with the stairs.
+fn blocked_deck(why: crt_core::StairBlock) -> crate::messages::Message {
+    use crt_core::StairBlock::*;
+    let (ko, en) = match why {
+        Unpaired => (
+            "차량의 계단이 다른 층으로 이어져 있지 않다.",
+            "The vehicle's stairs do not connect to another deck.",
+        ),
+        Broken => (
+            "차량의 계단이 부서져 쓸 수 없다.",
+            "The vehicle's stairs are broken.",
+        ),
+        Blocked => (
+            "차량의 계단이 막혀 있다.",
+            "The vehicle's stairs are blocked.",
+        ),
+        Occupied => (
+            "누군가 계단 반대쪽을 막고 있다.",
+            "Someone is in the way at the other end of the stairs.",
+        ),
+    };
+    crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en)
 }
 
 /// BN `warn_blocking`.

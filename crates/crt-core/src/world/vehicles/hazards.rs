@@ -133,7 +133,8 @@ impl World<'_> {
     pub fn vehicle_speed_limit(&self, id: u32) -> Option<i8> {
         let v = self.vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;
-        Some(v.rolling_limit(data, self.map.catalog()))
+        let v = self.vehicle(v.base())?;
+        Some(self.rolling_limit(v, data))
     }
 
     /// Clear assignments as soon as an occupant dies. The NPC and its
@@ -246,7 +247,7 @@ impl World<'_> {
         stats: ExplosionStats,
     ) {
         let extent = stats.radius.max(stats.fragment_range);
-        let driven = self.boarded_vehicle().expect("driver").id;
+        let driven = self.boarded_vehicle().expect("driver").base();
         // Only the final pose is parked in the world. Translate each moving
         // mount back to the instant its tire crossed this particular tile.
         let contact = Contact {

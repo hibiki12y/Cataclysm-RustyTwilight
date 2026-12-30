@@ -493,7 +493,7 @@ impl Area {
         // The event corroborates the site edit on restore. Navigation copies
         // deliberately omit statistics and only need the verified tile.
         ensure!(
-            initial.map.standing_cost(self.player).is_some()
+            world.stands_or_rides(&initial.map, self.player)
                 || world.on_exhumed_grave(&self.id, &initial.map, self.player)
                     && world.statistics().is_some_and(|stats| {
                         stats.rows().any(|(event, count)| {

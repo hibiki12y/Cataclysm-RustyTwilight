@@ -155,7 +155,7 @@ pub(in crate::world) enum RiderStep {
 
 impl Vehicle {
     /// A person can be carried here: working BOARDABLE, nothing in the way.
-    fn carries(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
+    pub(super) fn carries(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
         self.working(data)
             .any(|(p, d)| p.offset == mount && d.has_flag("BOARDABLE"))
             && self.barrier(data, mount).is_none()
@@ -293,7 +293,7 @@ impl World<'_> {
             return Refused(None);
         }
         let own = v.occupies(target).then(|| v.mount_at(target)).flatten();
-        let powered = v.speed != 0 || v.engine_on;
+        let powered = self.under_way(v);
         if own.is_none() && powered {
             return Refused(Some(if self.vehicle_at(target).is_some() {
                 OtherVehicle
@@ -429,11 +429,12 @@ impl World<'_> {
                     stop = true;
                 }
             }
-            if let Some(live) = trial
-                .fleet
-                .as_mut()
-                .and_then(|f| f.state.vehicles.iter_mut().find(|other| other.id == v.id))
-            {
+            if let Some(live) = trial.fleet.as_mut().and_then(|f| {
+                f.state
+                    .vehicles
+                    .iter_mut()
+                    .find(|other| other.id == v.base())
+            }) {
                 live.systems.coast = None;
                 live.systems.autodrive = None;
                 if stop {
@@ -490,7 +491,7 @@ impl World<'_> {
         };
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let limit = if self.vehicle_hazards_enabled() {
-            v.rolling_limit(&data, self.map.catalog())
+            self.rolling_limit(&v, &data)
         } else {
             4
         };
@@ -541,10 +542,12 @@ impl World<'_> {
 
     fn strand(&mut self, id: u32, data: &VehicleCatalog) {
         let player = self.player;
+        let upstairs = self.boarded_vehicle().map(|b| b.id) != Some(id);
         let v = self.vehicle_mut(id);
         v.speed = 0;
         v.systems.coast = None;
-        if v.seat(data).is_none() || !v.mount_at(player).is_some_and(|m| v.carries(data, m)) {
+        let carried = || v.mount_at(player).is_some_and(|m| v.carries(data, m));
+        if v.seat(data).is_none() || !upstairs && !carried() {
             v.engine_on = false;
         }
         self.note_rolled(id).stopped = true;
@@ -574,28 +577,41 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
         return;
     };
     // Whatever stopped it, or gave it a driver, ends the coasting.
-    if v.speed == 0 || !world.rider() || world.boarded_vehicle().map(|v| v.id) != Some(id) {
+    if v.speed == 0 || !world.rider() || !world.is_aboard(id) {
         world.vehicle_mut(id).systems.coast = None;
         return;
     }
+    let zone = v.zone.clone();
     let turn = u64::from(MOVES_PER_TURN);
-    for _ in 0..(world.elapsed_moves / turn).saturating_sub(start / turn) {
-        if !world.coast_turn(id) {
-            break;
+    let turns = (world.elapsed_moves / turn).saturating_sub(start / turn);
+    world.swap_floor(&zone, |world| {
+        for _ in 0..turns {
+            if !world.coast_turn(id) {
+                break;
+            }
         }
-    }
+    });
 }
 
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let v = case.vehicle;
-    let riding = case.saved.boarded == Some(v.id) && case.saved.passenger_only && v.speed != 0;
+    if v.is_upper_deck() {
+        ensure!(v.systems.coast.is_none(), "invalid coasting vehicle");
+        return Ok(());
+    }
+    let aboard = case.saved.boarded.and_then(|id| case.saved.get(id));
+    let aboard = aboard.is_some_and(|own| own.base() == v.id);
+    let riding = aboard && case.saved.passenger_only && v.speed != 0;
     let Some(coast) = v.systems.coast else {
         ensure!(!riding, "a vehicle that moves needs a driver");
         return Ok(());
     };
     let limit = v.rolling_limit(case.data, case.world.map.catalog());
     ensure!(
-        riding && coast.fits(v.speed, limit),
+        riding
+            && (coast.fits(v.speed, limit)
+                // A high load can hold it below what the wheels bear.
+                || v.has_decks() && (v.speed.signum()..=limit).any(|n| coast.fits(v.speed, n))),
         "invalid coasting vehicle"
     );
     Ok(())

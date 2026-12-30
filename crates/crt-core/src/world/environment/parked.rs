@@ -467,6 +467,17 @@ impl World<'_> {
         std::sync::Arc::make_mut(e.parked.get_mut(zone).expect("inserted")).refresh_fire();
     }
 
+    /// The floor of the survivor and `zone` have changed places for a while:
+    /// keep the fields in front under the name of the floor they belong to.
+    pub(in crate::world) fn rename_parked_fields(&mut self, zone: &str, home: &str) {
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        if let Some(fields) = e.parked.remove(zone) {
+            e.parked.insert(home.into(), fields);
+        }
+    }
+
     /// Read-only accessor for tests and snapshot validation.
     pub fn parked_field_time(&self, zone: &str) -> Option<u64> {
         self.environment.as_ref()?.parked_at.get(zone).copied()

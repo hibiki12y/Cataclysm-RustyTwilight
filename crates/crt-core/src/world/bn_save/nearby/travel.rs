@@ -277,6 +277,12 @@ impl Nearby {
 }
 
 impl World<'_> {
+    /// The name of an area of the save, which need not have been read.
+    pub(in crate::world) fn native_floor_name(&self, origin: Abs) -> Option<String> {
+        let start = self.zone_map(self.initial_zone_id())?;
+        Some(self.native_zone_name(origin, start.native.as_ref()?.origin))
+    }
+
     pub(super) fn native_zone_name(&self, origin: Abs, start: Abs) -> String {
         if origin == start {
             self.initial_zone_id().into()
@@ -315,9 +321,10 @@ impl World<'_> {
                 } else {
                     mask
                 };
+                let deck = side < 2 && self.floor_for_decks(origin[2].max(to[2]));
                 if maps
                     .get(&to)
-                    .is_some_and(|links| mask & links[side ^ 1] != 0)
+                    .is_some_and(|links| deck || mask & links[side ^ 1] != 0)
                     && seen.insert(to)
                 {
                     pending.push(to);

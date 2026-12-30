@@ -162,6 +162,7 @@ impl VehicleSight {
 
 impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
+        self.sync_decks();
         let Some(fleet) = &self.fleet else { return };
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
         let optics = self.optics();
