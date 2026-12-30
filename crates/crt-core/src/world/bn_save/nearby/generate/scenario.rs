@@ -5,9 +5,8 @@ mod central_lab;
 
 use super::{Abs, Atlas, Nearby, Unsaved};
 use crate::{
-    mapgen::{open_ground, MapExtra, Neighbors, Surroundings},
+    mapgen::{open_ground, LabRules, MapExtra, Neighbors, Surroundings},
     overmap::{geography::ScenarioMap, ScenarioStart, SiteSection, SECTOR_SIZE},
-    world::gates,
     Catalog, GeneratedMap, MapLibrary, Point, StartSite, World,
 };
 use anyhow::{ensure, Context, Result};
@@ -22,7 +21,7 @@ pub(super) fn section<'a>(
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
     let id = plan.label(at).context("outside the generated overmap")?;
     let seed = plan.section_seed(at);
-    let drawn = maps.scenario_tile(data, id, around, (seed, at[2]), plan.full_labs);
+    let drawn = maps.scenario_tile(data, id, around, (seed, at[2]), plan.labs);
     let mut tile = match drawn {
         Ok(tile) => tile,
         Err(why) if at == plan.start => {
@@ -75,7 +74,7 @@ impl<'a> World<'a> {
         let seed = start.seed;
         let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
-        plan.full_labs = start.wave.reaches(gates::W_CENTRAL_LAB);
+        plan.labs = LabRules::of(start.wave);
         let [x, y, z] = plan.start;
         let area = Nearby::blank([(x - 2) * 24, (y - 2) * 24, z]);
         let mut map = area.map(data, true)?;

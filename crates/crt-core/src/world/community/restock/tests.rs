@@ -24,6 +24,11 @@ fn catalog(option: Option<f64>) -> Catalog {
         item("jerky", 1, "1 ml"),
         json!({"type":"COMESTIBLE","comestible_type":"DRINK","id":"water","name":"water",
             "phase":"liquid","volume":"250 ml","weight":"1 g","price":5}),
+        json!({"type":"CONTAINER","id":"flask","name":"flask","volume":"1 L","weight":"10 g","price":20,
+            "contains":"1 L","watertight":true,"rigid":true}),
+        json!({"type":"COMESTIBLE","comestible_type":"DRINK","id":"spirit","name":"spirit",
+            "phase":"liquid","volume":"250 ml","weight":"1 g","price":25,"container":"flask"}),
+        group("spirits", "distribution", one("spirit")),
         group("rations", "distribution", one("ration")),
         group("bricks", "distribution", one("brick")),
         group("tanks", "distribution", one("tank")),
@@ -77,6 +82,7 @@ fn people() -> CommunityCatalog {
         ("tycoon", "vast", "rations"),
         ("general", "vast", "mixed"),
         ("barkeep", "modest", "wet"),
+        ("distiller", "modest", "spirits"),
         ("cook", "modest", "half_wet"),
         ("pauper", "no_faction", "rations"),
     ] {
@@ -259,6 +265,23 @@ fn goods_that_cannot_be_sold_are_drawn_again() {
     wait(&mut w, PERIOD, PERIOD);
     assert_eq!(stock(&w), [("brick", 1)]);
     assert_eq!(state(&w), (2 * PERIOD, 1));
+}
+
+/// What: a shop buys liquids in their default container. Why: BN fills it to
+/// the brim and counts both prices. How: a flask of 20 cents holds four
+/// spirits of 25 cents, so 300 cents buy three of them. Games of release
+/// 0.215.0 draw liquids again, until the shop stays without goods.
+#[test]
+fn a_liquid_comes_in_its_container() {
+    let w = shop("distiller");
+    let bottle = w.bottle("spirit").unwrap();
+    assert_eq!((bottle.vessel.id.as_str(), bottle.charges), ("flask", 4));
+    assert_eq!(bottle.size(), (1_000, 14_000));
+    assert_eq!(stock(&w), [("spirit", 3)]);
+    assert!(w.bottle("water").is_none() && w.bottle("flask").is_none());
+    let mut old = town(Some(Wave::of_release("0.215.0").unwrap()));
+    old.spawn_npc("distiller", Point { x: 2, y: 0 }).unwrap();
+    assert_eq!(stock(&old), []);
 }
 
 /// Acceptance: after three days the goods are new. One second before, the
