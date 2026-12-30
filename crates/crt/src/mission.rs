@@ -1063,6 +1063,11 @@ impl Start<'_> {
                 if !game.world.senses_enabled() {
                     game.world.enable_senses(calendar)?;
                 }
+                if (self.tutorial || game.scenario_world() || game.imported_world())
+                    && game.world.in_wave(crt_core::gates::B_OWN_LIGHT)
+                {
+                    game.world.withhold_lamp()?;
+                }
                 if self.campaign_rules >= CampaignRules::NativeSpellStudy {
                     game.world.enable_passive_lights()?;
                 }

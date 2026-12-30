@@ -176,6 +176,25 @@ impl Session<'_> {
         self.back_to_map(result)
     }
 
+    /// The light key of a survivor without the lamp of the valley. The
+    /// brightest carried light goes out, else the brightest that works goes on.
+    pub(super) fn switch_light(&mut self) -> Result<()> {
+        let uses = self.mission.world.item_uses();
+        let lights = uses.iter().filter_map(|it| {
+            let [now, then] = self.mission.world.switched_light(it)?;
+            Some((now > then, it.denial.is_none(), now.max(then), row(it)?))
+        });
+        let Some((.., light)) = lights.max() else {
+            let message = Message::new(
+                Tone::Warn,
+                "켤 수 있는 조명이 없습니다.",
+                "You have no light to switch on.",
+            );
+            return self.back_to_map(Err(Said(message).into()));
+        };
+        self.apply_once(light)
+    }
+
     /// Use an item with one action from another screen. The list of all uses
     /// does not stay behind it.
     fn apply_once(&mut self, row: u64) -> Result<()> {

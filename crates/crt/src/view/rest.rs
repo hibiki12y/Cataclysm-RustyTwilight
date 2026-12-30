@@ -328,7 +328,7 @@ impl View {
         }
         rows.extend([
             line(
-                if session.sleeping && game.world.sleep_rules() && game.world.light_on() {
+                if session.sleeping && game.world.sleep_rules() && game.world.carries_light() {
                     tr(
                         "등불을 켜 두면 잠에서 깰 수 있습니다.",
                         "The lamp can wake you.",

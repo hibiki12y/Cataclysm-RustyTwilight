@@ -66,7 +66,7 @@ impl Session<'_> {
         };
         let mut found = vec![&text::INTRO, &text::MOVE, &text::LOOK];
 
-        if mission.in_basement() && !world.light_on() {
+        if mission.in_basement() && !world.carries_light() {
             found.push(
                 if world.instances().any(|it| {
                     it.position.is_none() && data.item_id(it.kind).starts_with("flashlight")

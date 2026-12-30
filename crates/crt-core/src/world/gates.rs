@@ -45,6 +45,7 @@ pub const B_MONSTER_PURSUIT: u16 = 3; // B07
 pub const B_OLD_VERSIONS: u16 = 3; // B16
 pub const B_OPEN_VESSELS: u16 = 4; // BN drinks standing on the ground
 pub const B_OVERMAP_HORDES: u16 = 3; // B12
+pub const B_OWN_LIGHT: u16 = OPEN; // Character::active_light has carried lights only
 pub const B_PARTIAL_CONSTRUCTION: u16 = 3; // B10
 pub const B_PLANTED_CROPS: u16 = 3; // B19
 pub const B_SEALED_CANS: u16 = 3; // B06

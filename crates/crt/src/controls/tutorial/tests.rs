@@ -571,7 +571,8 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
     assert!(!ground.contains("North exit"), "{ground}");
     assert!(!ground.contains("M map"), "{ground}");
 
-    // Walk to the stairs, turn on the built-in lamp, and descend: no dark lesson.
+    // Take the flashlight, turn it on at the stairs and descend: no dark lesson.
+    take_flashlight(&mut game);
     let down = crate::view::actions::STAIR_KEYS[0];
     while game.mission.world.player() != crate::mission::tutorial::STAIRS {
         let here = game.mission.world.player();
@@ -589,10 +590,8 @@ fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
         }
         game.replay(&step.to_string()).unwrap();
     }
-    if !game.mission.world.light_on() {
-        game.key('^').unwrap();
-    }
-    assert!(game.mission.world.light_on());
+    game.key('^').unwrap();
+    assert!(game.mission.world.carries_light());
     game.replay(&down.to_string()).unwrap();
     assert!(game.mission.in_basement());
     let found = game.observed();
@@ -746,4 +745,60 @@ fn the_empty_bottle_takes_water_in_the_basement() {
     game.lessons.clear();
     game.replay("|8f.").unwrap();
     assert!(game.mission.world.contents(bottle).is_some());
+}
+
+/// Wear the backpack of the house, then take the flashlight and its cell.
+fn take_flashlight(game: &mut Session) -> u64 {
+    let pack = thing(game, "backpack");
+    walk(game, pack.position.unwrap());
+    game.replay(&format!(",{0}.;{0}e", pack.id)).unwrap();
+    let lamp = thing(game, "flashlight");
+    let cell = thing(game, "light_disposable_cell");
+    walk(game, lamp.position.unwrap());
+    game.replay(&format!(",{}.,{}.", lamp.id, cell.id)).unwrap();
+    game.lessons.clear();
+    lamp.id
+}
+
+/// Checks: the light key switches the flashlight of the house, not a lamp that
+/// nobody owns. A tutorial of 0.211.0 keeps its lamp.
+/// Why: `Character::active_light` counts what a survivor carries, and the
+/// lesson of the dark basement sends the player back for the flashlight.
+/// How: press the key without a light, then with the flashlight and its cell,
+/// twice. Load and replay the game.
+#[test]
+fn the_light_key_needs_the_flashlight_of_the_house() {
+    let kind = |game: &Session, id: u64| {
+        let world = &game.mission.world;
+        world.item_id(world.instance(id).unwrap().kind).to_owned()
+    };
+    let mut game = new_tutorial();
+    let before = game.mission.world.elapsed_moves();
+    game.key('^').unwrap();
+    assert!(!game.mission.world.light_on());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+
+    let lamp = take_flashlight(&mut game);
+    game.key('^').unwrap();
+    assert_eq!(kind(&game, lamp), "flashlight_on");
+    let shown = game.observed();
+    let (data, maps) = crate::client::tests::checkout();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let loaded = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(kind(&loaded, lamp), "flashlight_on");
+    assert_eq!(loaded.observed().len(), shown.len());
+    game.key('^').unwrap();
+    assert_eq!(kind(&game, lamp), "flashlight");
+
+    let mut replayed = new_tutorial();
+    replayed.replay(game.commands()).unwrap();
+    assert_eq!(kind(&replayed, lamp), "flashlight");
+    assert_eq!(
+        replayed.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+
+    let mut old = old_tutorial("0.211.0");
+    old.key('^').unwrap();
+    assert!(old.mission.world.light_on());
 }
