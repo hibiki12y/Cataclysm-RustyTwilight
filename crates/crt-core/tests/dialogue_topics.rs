@@ -1856,3 +1856,33 @@ fn a_chat_takes_ten_minutes_and_lifts_the_mood() {
     let chat = mood.iter().find(|row| row.kind == "morale_chat").unwrap();
     assert!((3..=10).contains(&chat.points), "{}", chat.points);
 }
+
+/// What: the class of a hub mercenary has the trait Tough, which gives 20%
+/// more health. Why: a resident had the health of somebody without traits.
+/// How: compare the limit with BN's formula, load the save, refuse a save with
+/// another limit, and start a game of an older release.
+#[test]
+fn a_tough_resident_has_more_health() {
+    let setup = Setup::new(residents(), "robofac_merc_1");
+    let w = setup.start();
+    let merc = w.npc(ID).unwrap();
+    assert!(w.resident_traits(merc).contains("TOUGH"));
+    let plain = 60 + 3 * merc.strength;
+    let tough = (f32::from(plain) * 1.2) as u16;
+    assert_eq!((merc.hp, merc.max_hp()), (tough, tough));
+    setup.resume(&w);
+
+    let mut forged = state(&w);
+    let row = &mut forged["community"]["npcs"][0]["features"]["build"];
+    assert_eq!(*row, tough);
+    *row = json!(tough + 1);
+    assert!(setup.load(&forged).is_err());
+
+    let old = Setup {
+        wave: Wave::of_release("0.211.0"),
+        ..setup
+    };
+    let w = old.start();
+    assert_eq!(w.npc(ID).unwrap().max_hp(), plain);
+    old.resume(&w);
+}
