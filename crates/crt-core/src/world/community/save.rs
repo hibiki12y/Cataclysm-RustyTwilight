@@ -56,7 +56,7 @@ fn sorted(gear: Option<NpcGear>) -> Option<NpcGear> {
 }
 
 impl World<'_> {
-    /// Before 0.217.0 a stolen thing left the pockets of a resident and no
+    /// Before 0.218.0 a stolen thing left the pockets of a resident and no
     /// record said so. Add the record, else such a game does not open.
     fn explain_stolen_gear(&self, mut saved: State) -> State {
         let old = self.ownership_enabled() && !self.in_wave(super::super::gates::NPC_THEFT_RECORDS);

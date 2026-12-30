@@ -269,7 +269,7 @@ fn new_labor_orders_render_and_assign_from_the_screen() {
 /// What: a game opens again after a talk with a hallucination. Why: the talk
 /// left a report without any time in it, and the save check refused the game
 /// for good. How: ask an imagined person about work and load the game, then do
-/// the same with the report that releases before 0.217.0 have written.
+/// the same with the report that releases before 0.218.0 have written.
 #[test]
 fn a_talk_with_a_hallucination_leaves_no_report() {
     let mut game = shelter();

@@ -14,6 +14,9 @@ use crate::{
 };
 use crt_core::TransferPlace as Place;
 
+mod books;
+mod vehicles;
+
 const RAGS: usize = 30;
 
 /// A survivor with rags in the bag, which take many turns to move.

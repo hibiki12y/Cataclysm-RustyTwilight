@@ -644,7 +644,7 @@ impl Area {
                 "duplicate or unsorted creature in a carrier"
             );
             previous = Some(actor.slot);
-            // Before 0.217.0 a hallucination could be caught. It is gone now.
+            // Before 0.218.0 a hallucination could be caught. It is gone now.
             if actor.hallucination.is_some() {
                 continue;
             }

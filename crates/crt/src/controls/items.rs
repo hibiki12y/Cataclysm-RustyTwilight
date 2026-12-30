@@ -14,7 +14,7 @@ mod multidrop;
 pub(crate) use multidrop::DropRest;
 pub(super) mod pickup;
 pub(crate) use pickup::PickupRest;
-pub(crate) use pickup::{GearChoice, PickupRow, PAGE as PICKUP_PAGE};
+pub(crate) use pickup::{Answer, GearChoice, PickupRow, Tie, PAGE as PICKUP_PAGE};
 pub(super) mod selector;
 pub(crate) use selector::Rating;
 pub(crate) mod stacks;

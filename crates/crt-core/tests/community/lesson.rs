@@ -302,3 +302,28 @@ fn tuition_foodperson_respects_the_loyalty_card_hand_in_after_reload() {
         assert_eq!(restored.teachable_skills(1), w.teachable_skills(1));
     }
 }
+
+/// What: a disturbed lesson can go on at once, and one that only reached the
+/// end of its half minute leaves no question.
+/// Why: the client asks as BN does, but only when something came.
+/// How: study beside an enemy that never moves, and in peace.
+#[test]
+fn a_disturbed_lesson_asks_and_goes_on() {
+    use crt_core::{Disturbed, Wave};
+    let mut calm = opening(reply(), 5, 0);
+    calm.enable_wave(Wave::CURRENT).unwrap();
+    let mut w = calm.clone();
+    hand_in(&mut calm);
+    assert!(!calm.disturbed());
+
+    w.spawn_monster(p(4), "debug_mon").unwrap();
+    hand_in(&mut w);
+    let worked = |w: &World<'_>| w.pending_lesson(1).map(|lesson| lesson.worked);
+    let first = worked(&w).unwrap();
+    assert!(first < 3000);
+    let rest = w.take_disturbed().unwrap();
+    assert_eq!(rest, Disturbed::Lesson { teacher: 1 });
+    assert!(w.can_go_on(&rest));
+    w.interact_npc(1, NpcAction::ResumeLesson).unwrap();
+    assert!(worked(&w).unwrap() > first);
+}
