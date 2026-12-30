@@ -71,7 +71,7 @@ fn rain_smoke_and_shadows_change_the_light_of_a_game() {
 /// shadow field on the road leave the light of the flashlight as it was.
 #[test]
 fn earlier_games_keep_their_light() {
-    for release in ["0.212.0", "0.213.0", "0.214.0", "0.215.0"] {
+    for release in ["0.212.0", "0.213.0", "0.214.0", "0.215.0", "0.216.0"] {
         let game = || road(Wave::of_release(release).unwrap());
         let clear = game();
         let mut rain = game();
