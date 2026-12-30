@@ -290,7 +290,7 @@ fn a_manual_teaches_its_style_from_both_menus() {
     assert!(game.mission.world.knows_style("style_boxing"));
     check_news(&game, |language| {
         language
-            .text("Boxing을(를) 익혔습니다.", "You learn Boxing.")
+            .text("복싱을(를) 익혔습니다.", "You learn Boxing.")
             .into()
     });
     let uses = game.mission.world.item_uses();

@@ -12,7 +12,7 @@ use crate::{
     controls::Session,
     messages::Message,
     mission::Mission,
-    view::{marks::Tone, Language},
+    view::{marks::Tone, names::said_languages, Language},
 };
 
 fn square(v: &Vehicle, part: usize) -> Option<Point> {
@@ -162,7 +162,7 @@ fn obstacle(world: &World<'_>, at: Point) -> Option<[String; 2]> {
         if !world.can_see_monster(monster) {
             return None;
         }
-        return the(LANGUAGES.map(|l| l.creature_name(world, monster)));
+        return the(said_languages().map(|l| l.creature_name(world, monster)));
     }
     let cell = world.map().at(at)?;
     let def = cell.furniture.unwrap_or(cell.terrain);

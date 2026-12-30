@@ -4,7 +4,7 @@ use crt_core::{
     Catalog, FieldLine, FieldNews, FriendMove, FriendNews, HalluNews, ShotEffect, WorldNews,
 };
 
-use super::{marks::Tone, Language};
+use super::{marks::Tone, names::said_languages, Language};
 use crate::messages::Message;
 
 pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
@@ -23,8 +23,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         }
         WorldNews::PhantomHit(id) => {
             let def = catalog.monster_definition(id)?;
-            let ko_name = Language::Ko.monster_name(def);
-            let en_name = Language::En.monster_name(def);
+            let [ko_name, en_name] = said_languages().map(|language| language.monster_name(def));
             Message::new(
                 Tone::Danger,
                 &format!("{ko_name}에게 맞았습니다!"),
@@ -103,7 +102,7 @@ pub(crate) fn immovable(ko: &str, en: &str) -> Message {
 
 /// BN `game::place_player` about a friend on the square.
 fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
-    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+    let [ko, en] = said_languages().map(|language| {
         called(
             language.monster_name_by_id(catalog, &news.id),
             news.name.as_deref(),

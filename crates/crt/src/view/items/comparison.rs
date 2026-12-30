@@ -34,7 +34,7 @@ impl View {
         let [a, b] = session.compared_pair()?;
         let game = &session.mission;
         let item = |it: ItemInstance, other| {
-            let name = self.line_name(game, it);
+            let name = self.listed_name(game, it).to_string();
             let kind = self.item(game, it.kind).1.to_owned();
             let details = self.inventory_details(session, game, it);
             ComparedItem {

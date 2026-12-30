@@ -26,7 +26,7 @@ use crate::{
     messages::Message,
     mission::Phase,
     safe_mode::Threat,
-    view::{marks::Tone, seconds, Language},
+    view::{marks::Tone, names::said_languages, seconds, Language},
 };
 
 /// BN offers these two waits as `w` and `W`. An arrow key means `w` here,
@@ -99,7 +99,9 @@ impl Halt {
             let nearest = monsters.chain(residents).min_by_key(|(far, _)| *far);
             nearest.map(|(_, name)| name)
         };
-        let (ko, en) = match (self, name(Language::Ko).zip(name(Language::En))) {
+        let [ko, en] = said_languages().map(name);
+        let names = ko.zip(en);
+        let (ko, en) = match (self, names) {
             (Self::Close { .. }, Some((ko, en))) => return too_close(&ko, &en),
             (Self::Fight, Some((ko, en))) => (
                 format!("{ko}에게 공격받았다!"),
@@ -192,7 +194,7 @@ pub(crate) fn close_threat(game: &Session) -> Option<Message> {
                 EdgeSubject::Resident(npc) => npc.hostile,
             };
             hostile.then(|| {
-                let names = [Language::Ko, Language::En].map(|tongue| name(tongue).to_owned());
+                let names = said_languages().map(|tongue| name(tongue).to_owned());
                 (enemy.distance, names)
             })
         })

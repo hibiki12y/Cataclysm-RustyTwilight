@@ -3,7 +3,7 @@
 
 use crt_core::{
     crafting::{GunRepairDenial, GunRepairStep, ItemWork},
-    Item, ItemInstance, Outcome, PickupProblem, MOVES_PER_TURN,
+    Item, ItemInstance, Outcome, PickupProblem, World, MOVES_PER_TURN,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -39,7 +39,7 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
 }
 
 /// The drink and its servings in a vessel, also in one of a cargo hold.
-fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
+pub(super) fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
     let drink = world.contents(id).or_else(|| world.cargo_contents(id))?;
     Some((drink.kind, drink.charges))
 }
@@ -210,6 +210,20 @@ impl View {
             name.fill(&self.language.counted_item(world, drink, servings.into()));
         }
         name
+    }
+
+    /// BN `item::tname` for so many equal items. `kind` names an item that is
+    /// gone, and the caller has checked that the item is within reach.
+    pub(super) fn counted_name(&self, world: &World, id: u64, kind: Item, units: u32) -> String {
+        let plain = self.language.counted_item(world, kind, units.into());
+        if !world.instance(id).is_some_and(|it| it.kind == kind) {
+            return plain;
+        }
+        let mut name = self.own_name(world, id, &plain);
+        if let Some((drink, servings)) = vessel_drink(world, id) {
+            name.fill(&self.language.counted_item(world, drink, servings.into()));
+        }
+        name.to_string()
     }
 
     /// BN `item::display_name`: the servings in a vessel and how many fit.

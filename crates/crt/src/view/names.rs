@@ -20,7 +20,11 @@ use super::{
     screen::{turns, unprintable},
     Language, View,
 };
-use crate::{messages::Message, mission::Mission, translate::Text};
+use crate::{
+    messages::Message,
+    mission::Mission,
+    translate::{Text, Tongue},
+};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -123,6 +127,11 @@ pub(crate) fn said_name<'a>(language: Language, world: &'a World, kind: Item) ->
     } else {
         language.item_name_of(world, kind)
     }
+}
+
+/// The languages of a message, with the Korean names that are built in.
+pub(crate) fn said_languages() -> [Language; 2] {
+    [Tongue::bundled_korean(), Language::En]
 }
 
 /// BN has a sentence for this end of a tool. The message log says it.
@@ -360,6 +369,12 @@ impl Language {
             }
         }
         self.catalog_name_fallback("monster", &def.name, def.name_context.as_deref())
+    }
+
+    /// The name of a species that a report holds in English.
+    pub(super) fn species_name(self, raw: &str) -> &str {
+        self.lookup_inline(raw, None, Some(1))
+            .unwrap_or_else(|| self.catalog_name_fallback("monster", raw, None))
     }
 
     /// Localized monster name from a BN monster id (for corpses, safe mode, etc.).

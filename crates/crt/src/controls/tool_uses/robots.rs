@@ -10,7 +10,7 @@ use crate::{
         Session,
     },
     messages::Message,
-    view::{marks::Tone, Language},
+    view::{marks::Tone, names::said_languages, Language},
 };
 
 pub(super) const SCREEN: Screen = Screen {
@@ -122,7 +122,8 @@ fn choose(game: &mut Session, pick: &Pick) -> Result<Step> {
     };
     let world = &game.mission.world;
     let told = |language| said(world, &lines, language);
-    let message = Message::new(Tone::Plain, &told(Language::Ko), &told(Language::En));
+    let [ko, en] = said_languages().map(told);
+    let message = Message::new(Tone::Plain, &ko, &en);
     game.tell(message);
     Ok(Step::Then(After::Map))
 }

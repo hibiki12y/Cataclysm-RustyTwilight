@@ -493,3 +493,85 @@ fn only_cartridges_are_counted_in_rounds() {
     desk.press(Input::Enter, &mut run);
     check_frames(&run, |_| vec!["×100".into()]);
 }
+
+/// The lines of the log in both languages with their counts, newest first.
+fn log(run: &Session) -> Vec<(u32, [String; 2])> {
+    let lines = run.visible_messages().map(|(_, entry)| {
+        let text = |language| entry.message.text(language).to_owned();
+        (entry.count, [Language::En, Language::Ko].map(text))
+    });
+    lines.collect()
+}
+
+/// What: items that leave the hands in one turn give one line in the log.
+/// Why: BN `drop_on_map` says "several items", or the plural for one type,
+/// about all items of a turn. A wielded item costs no moves there, so the next
+/// one goes with it. CRT wrote a line for each of them.
+/// How: drop a wielded hammer with another one, then the hammer with a rag,
+/// and then two rocks, which take a turn each and stay single. A replay gives
+/// the same log, and a history without the stars, as older versions wrote it,
+/// still has all its lines.
+#[test]
+fn items_dropped_in_one_turn_share_a_line() {
+    let start = || {
+        let mut run = shelter();
+        let ids = ["hammer", "hammer", "rag", "rock", "rock"].map(|id| give(&mut run, id));
+        run.mission.world.apply(Action::ToggleInstance(ids[0]));
+        assert_eq!(run.mission.world.weapon_instance(), Some(ids[0]));
+        (run, ids)
+    };
+    let drop_marked = |run: &mut Session<'static>, ids: &[u64]| {
+        let mut desk = Table::new(run);
+        act(&mut desk, run, "drop");
+        for &id in ids {
+            run.menu.drop.as_mut().unwrap().marks.insert(id, 1);
+            assert!(carried(run, id), "{id}");
+        }
+        desk.press(Input::Enter, run);
+        for &id in ids {
+            assert!(!carried(run, id), "{id}");
+        }
+    };
+    let (mut run, [first, second, rag, rock, other]) = start();
+    drop_marked(&mut run, &[first, second]);
+    let hammers = log(&run);
+    let [(1, [en, ko])] = hammers.as_slice() else {
+        panic!("{hammers:?}");
+    };
+    assert_eq!(en, "You drop your hammers on the wooden floor.");
+    assert!(ko.starts_with("망치(을)를 "), "{ko}");
+    let (mut replayed, _) = start();
+    replayed.replay(run.commands()).unwrap();
+    assert_same(&run, &replayed, "hammers dropped together");
+
+    let (mut run, _) = start();
+    drop_marked(&mut run, &[first, rag]);
+    let several = log(&run);
+    let [(1, [en, ko])] = several.as_slice() else {
+        panic!("{several:?}");
+    };
+    assert_eq!(en, "You drop several items on the wooden floor.");
+    assert!(ko.ends_with("에 몇 가지 물품을 버렸습니다."), "{ko}");
+    assert_same(&run, &reload(&run), "a line for several items");
+    drop_marked(&mut run, &[rock, other]);
+    let lines = log(&run);
+    let rocks = "You drop your rock on the wooden floor.";
+    assert_eq!((lines[0].0, lines[0].1[0].as_str()), (2, rocks));
+    assert_eq!(lines[1..], several);
+    let (mut replayed, _) = start();
+    replayed.replay(run.commands()).unwrap();
+    assert_same(&run, &replayed, "several items dropped together");
+
+    let old = run.commands().replace("*;", ";");
+    assert_ne!(old, run.commands());
+    let (mut replayed, _) = start();
+    replayed.replay(&old).unwrap();
+    let lines: Vec<_> = log(&replayed).into_iter().map(|(_, [en, _])| en).collect();
+    let line = |name| format!("You drop your {name} on the wooden floor.");
+    assert_eq!(lines, ["rock", "rag", "hammer"].map(line));
+}
+
+fn carried(run: &Session, id: u64) -> bool {
+    let it = run.mission.world.instance(id).unwrap();
+    it.position.is_none()
+}

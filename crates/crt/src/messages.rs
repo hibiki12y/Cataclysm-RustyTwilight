@@ -230,6 +230,15 @@ impl History {
         }
     }
 
+    /// Remove one count of the last line, which a longer one replaces.
+    fn take_back(&mut self, line: &Message) {
+        match self.entries.back_mut() {
+            Some(last) if last.message == *line && last.count > 1 => last.count -= 1,
+            Some(last) if last.message == *line => drop(self.entries.pop_back()),
+            _ => {}
+        }
+    }
+
     /// Forget all messages. A later one gets a new row id.
     pub fn clear(&mut self) {
         self.gone += self.entries.len() as u64;
@@ -310,6 +319,9 @@ impl Session<'_> {
             self.history.entries.pop_back();
         }
         self.history.observation = false;
+        if let Some(line) = self.continued.take() {
+            self.history.take_back(&line);
+        }
         for message in news {
             if matches!(told, Told::Pace { .. }) {
                 // Never counted, so that the next change can replace it.

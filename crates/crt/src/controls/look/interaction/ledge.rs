@@ -7,7 +7,7 @@ use crt_core::{
 };
 
 use super::{examine, stations::option, Language, ListPanel, Page, PanelMenu, Session, EXAMINE};
-use crate::view::panels::PanelRow;
+use crate::view::{names::said_languages, panels::PanelRow};
 
 /// The second page, which asks before a climb without a way back.
 const DROP: u64 = examine::TAKE + 80;
@@ -150,8 +150,7 @@ impl Session<'_> {
             if mount.is_mech() {
                 return Ok(false);
             }
-            let [ko, en] =
-                [Language::Ko, Language::En].map(|l| l.creature_name(world, mount).to_owned());
+            let [ko, en] = said_languages().map(|l| l.creature_name(world, mount).to_owned());
             self.decline_interaction(
                 &format!("{ko}(이)가 낭떠러지로 움직이길 거부합니다!"),
                 &format!("Your {en} refuses to move over that ledge!"),

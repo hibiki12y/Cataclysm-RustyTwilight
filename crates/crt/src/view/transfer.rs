@@ -8,7 +8,8 @@ use crt_core::{
 };
 
 use super::{
-    marks::Tone, messages::picked_up, panels::ListPanel, panels::PanelRow, Language, View,
+    items::vessel_drink, marks::Tone, messages::picked_up, panels::ListPanel, panels::PanelRow,
+    Language, View,
 };
 use crate::{
     controls::{
@@ -134,15 +135,16 @@ fn name(view: &View, game: &Mission, id: u64) -> String {
 fn name_on(view: &View, game: &Mission, world: &World, id: u64) -> String {
     match world.instance(id).or_else(|| world.cargo_item(id)) {
         Some(item) => {
-            let name = view
-                .own_name(world, id, view.item(game, item.kind).1)
-                .to_string();
+            let mut name = view.own_name(world, id, view.item(game, item.kind).1);
+            if let Some((drink, servings)) = vessel_drink(world, id) {
+                name.fill(&view.language.counted_item(world, drink, servings.into()));
+            }
             // Magazines of one type differ by their rounds.
             let magazine = world.map().catalog().magazine_stats(item.kind).is_some();
             match world.magazine_load(id) {
                 Some((_, rounds)) => format!("{name} ({rounds})"),
                 None if magazine => format!("{name} (0)"),
-                None => name,
+                None => name.to_string(),
             }
         }
         None => String::new(),

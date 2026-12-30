@@ -1687,7 +1687,7 @@ impl View {
                 "Shield moved to the right arm.",
             ),
             Outcome::Dropped(item) => {
-                description = self.dropped(game, item);
+                description = self.dropped(game, item, game.world.last_drop());
                 &description
             }
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),

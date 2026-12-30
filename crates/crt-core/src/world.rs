@@ -22,6 +22,7 @@ mod console;
 mod console_despawn;
 mod consumption;
 pub use items::relics::ArtifactNote;
+pub use items::DropNote;
 mod core_scripts;
 mod death;
 mod devices;
@@ -561,6 +562,7 @@ pub struct World<'a> {
     items: items::Items,
     last_pickups: Vec<(Item, u32)>,
     last_pickup_blocked: bool,
+    last_drop: Option<DropNote>,
     /// See [`World::haul_report`].
     haul_report: Option<HaulReport>,
     /// See [`World::own_pickups`].
@@ -712,6 +714,7 @@ impl<'a> World<'a> {
             items: items::Items::default(),
             last_pickups: Vec::new(),
             last_pickup_blocked: false,
+            last_drop: None,
             haul_report: None,
             own_pickups: Vec::new(),
             healed: 0,
@@ -1006,6 +1009,7 @@ impl<'a> World<'a> {
             items: self.items.clone(),
             last_pickups: self.last_pickups.clone(),
             last_pickup_blocked: self.last_pickup_blocked,
+            last_drop: self.last_drop,
             haul_report: self.haul_report,
             own_pickups: self.own_pickups.clone(),
             healed: self.healed,
@@ -1149,6 +1153,7 @@ impl<'a> World<'a> {
         self.last_hit = None;
         self.last_pickups.clear();
         self.last_pickup_blocked = false;
+        self.last_drop = None;
         self.haul_report = None;
         self.own_pickups.clear();
         self.healed = 0;
@@ -1345,7 +1350,7 @@ impl<'a> World<'a> {
                     Ok(moves) => moves,
                     Err(reason) => return reason,
                 };
-                self.drop_item(id, count, position)
+                self.drop_on_purpose(id, count, position)
             }
             Action::DropCharges {
                 id,
@@ -1359,7 +1364,7 @@ impl<'a> World<'a> {
                 let Ok(part) = self.divide_pack(id, u32::from(count)) else {
                     return Outcome::Blocked;
                 };
-                let outcome = self.drop_item(part, 1, position);
+                let outcome = self.drop_on_purpose(part, 1, position);
                 if matches!(outcome, Outcome::Dropped(_)) {
                     // As in advanced inventory, merge matching loose rounds on the square.
                     self.settle_overflowing(position, &[part], false);
