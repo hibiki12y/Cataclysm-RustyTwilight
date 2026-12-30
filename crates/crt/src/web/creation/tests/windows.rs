@@ -313,6 +313,36 @@ fn the_scenario_opens_the_log_without_entering_the_save() {
     round_trip(&mut game);
 }
 
+/// What: a survivor whose pockets are too small is told what fell down.
+/// Why: the gear lies on the ground without a word otherwise, and BN says so.
+/// How: start one with and one without room, read the first message in both
+/// languages, then load the game and compare the saves.
+#[test]
+fn gear_without_room_is_named_at_the_start() {
+    let told = |game: &Session| {
+        let words = |language| {
+            let first = game.visible_messages().next();
+            first.map(|(_, entry)| entry.message.text(language).to_owned())
+        };
+        (words(Language::Ko), words(Language::En))
+    };
+    assert_eq!(told(&play("evacuee", "unemployed")), (None, None));
+    let (ko, en) = told(&play("evacuee", "rancher"));
+    assert_eq!(ko.unwrap(), "몇몇 물품이 바닥(으)로 굴러떨어졌습니다.");
+    assert_eq!(en.unwrap(), "Some items tumble to the wooden floor.");
+    let mut game = play("evacuee", "gunslinger");
+    let world = &game.mission.world;
+    let ground = game.mission.tumbled();
+    assert!(!ground.is_empty());
+    for &id in ground {
+        assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
+    }
+    let (ko, en) = told(&game);
+    assert_eq!(ko.unwrap(), "마구(이)가 바닥(으)로 굴러떨어졌습니다.");
+    assert_eq!(en.unwrap(), "Your horse tack tumbles to the wooden floor.");
+    round_trip(&mut game);
+}
+
 /// Start the shelter survivor's first sleep attempt through the two bedtime prompts.
 fn try_sleep(game: &mut Session<'static>, alarm_row: u64) -> Table {
     let mut table = Table::new(game);

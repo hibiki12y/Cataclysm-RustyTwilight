@@ -893,7 +893,10 @@ fn take(want: &Thing, got: &mut Vec<Thing>) -> bool {
 /// What: the world gives the survivor each outfit as the profession packs it.
 /// Why: a gun without its parts, a cell beside its lamp or a lost stack would
 /// not show in the list of the profession. How: equip every profession and
-/// compare all objects, their holders and amounts with the records.
+/// compare all objects, their holders and amounts with the records. The guns
+/// come to hand in the order of their holsters in BN, which wears the outfit
+/// from the inner layer to the outer one. Only a lack of room leaves gear
+/// behind, because BN never weighs it.
 #[test]
 fn every_outfit_reaches_the_survivor_as_it_is_packed() {
     let data = &checkout().data;
@@ -903,6 +906,7 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
     empty.set_manual_pickup(true);
     empty.enable_wave(crt_core::Wave::CURRENT).unwrap();
     let mut wrong = Vec::new();
+    let mut many = 0;
     for options in jobs() {
         let profile = issue(&options, 42);
         let mut world = empty.clone();
@@ -911,14 +915,54 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
             transfer_overflow: true,
             ..Default::default()
         };
-        if let Err(e) = world.equip_scenario_outfit(&profile, outfit) {
-            wrong.push(format!("{}: {e:#}", options.profession));
-            continue;
+        let issued = match world.equip_scenario_outfit(&profile, outfit) {
+            Ok(issued) => issued,
+            Err(e) => {
+                wrong.push(format!("{}: {e:#}", options.profession));
+                continue;
+            }
+        };
+        // The gear without room is still with the survivor here.
+        let load = world.load();
+        if !issued.ground.is_empty() && load.volume_ml <= load.storage_ml {
+            wrong.push(format!("{}: too heavy to start with", options.profession));
         }
         let worn: Vec<_> = world.worn_armor_ids().collect();
         let once: BTreeSet<_> = worn.iter().collect();
         if once.len() != worn.len() {
             wrong.push(format!("{}: worn twice {worn:?}", options.profession));
+        }
+        let holsters = profile.items.iter().filter(|item| {
+            let kind = data.item_kind(&item.id).unwrap();
+            let held = item
+                .contents
+                .first()
+                .and_then(|gun| data.item_kind(&gun.id));
+            let slow = data.definition_for_item(kind).unwrap();
+            world.armor_profile(kind).is_some()
+                && !slow.flags.contains("NO_QUICKDRAW")
+                && held.is_some_and(|gun| data.gun_stats(gun).is_some())
+        });
+        let mut draws: Vec<_> = holsters
+            .map(|item| (data.item_kind(&item.id).unwrap(), &item.contents[0].id))
+            .collect();
+        draws.sort_by_key(|&(kind, _)| world.armor_profile(kind).unwrap().layer);
+        many += usize::from(draws.len() > 1);
+        let menu = world.quick_draws().into_iter();
+        let menu: Vec<_> = menu
+            .map(|row| {
+                let kind = world.instance(row.holster).unwrap().kind;
+                let mut held = world.packed_gear().into_iter();
+                let gun = held.find(|gear| gear.id == row.gun).unwrap().kind;
+                (kind, data.item_id(gun).to_owned())
+            })
+            .collect();
+        let same = |((a, gun), (b, want)): (&(_, String), &(_, &String))| a == b && gun == *want;
+        if menu.len() != draws.len() || !menu.iter().zip(&draws).all(same) {
+            wrong.push(format!(
+                "{}: draws {menu:?}, not {draws:?}",
+                options.profession
+            ));
         }
         let mut want = Vec::new();
         for node in nodes(&profile.items) {
@@ -945,4 +989,5 @@ fn every_outfit_reaches_the_survivor_as_it_is_packed() {
         wrong.len(),
         wrong.join("\n")
     );
+    assert!(many > 0, "no profession has two holsters");
 }

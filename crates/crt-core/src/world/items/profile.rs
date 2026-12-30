@@ -1280,6 +1280,9 @@ impl Outfit {
                 def.storage_ml,
             ))
         });
+        // BN never weighs what a profession brings, so a new start may be as
+        // heavy as anything else that the survivor picks up.
+        let heavy = self.packed() && world.lifts_overload();
         let mut load = world.load();
         // Splints are no armor. Each limb takes one.
         for c in self.candidates.iter().filter(|c| c.wear) {
@@ -1295,7 +1298,7 @@ impl Outfit {
                 (false, crate::Side::Right) => crate::BodyPart::LegR,
             };
             let weight = world.dimensions(c.item).0;
-            if !world.splinted(limb) && load.can_lift(weight, false) {
+            if !world.splinted(limb) && load.can_lift(weight, heavy) {
                 world.collect(c.item);
                 world.items.worn = world.items.worn.splinted_with(c.item.id, limb);
                 load.weight_mg += weight;
@@ -1306,7 +1309,7 @@ impl Outfit {
             if world.free_armor_slot(it.kind, stats)
                 && !world.needs_container(it.kind)
                 && !world.incompatible_gear(it)
-                && load.can_lift(weight, false)
+                && load.can_lift(weight, heavy)
             {
                 world.collect(it);
                 world.items.worn = world.wearing(it.id, stats);
@@ -1329,7 +1332,7 @@ impl Outfit {
                         || self.scenario.is_some() && world.held_tool_stats(c.item.kind).is_some())
                     && !world.needs_container(c.item.kind)
                     && !world.incompatible_gear(c.item)
-                    && load.can_lift(world.dimensions(c.item).0, false)
+                    && load.can_lift(world.dimensions(c.item).0, heavy)
             });
         let weapon = match self.scenario {
             Some(_) => weapons.next(),
@@ -1364,7 +1367,7 @@ impl Outfit {
             // A full vessel that the hands cannot hold here stands on the floor.
             if !world.needs_container(item.kind)
                 && !world.holds_standing_drink(item.id)
-                && load.can_store(weight, volume, false)
+                && load.can_store(weight, volume, heavy)
             {
                 world.collect(item);
                 load.weight_mg += weight;

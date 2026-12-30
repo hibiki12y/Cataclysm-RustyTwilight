@@ -296,6 +296,9 @@ pub struct Campaign<'a> {
     pub(crate) protect_start: bool,
     /// Excess profession equipment travels only as far as the starting floor.
     pub(super) starting_gear: Vec<u64>,
+    /// What a packed start left on the ground for want of room. The first
+    /// message names it.
+    pub(super) tumbled: Vec<u64>,
     /// The original pairs stay fixed when a gun is drawn or dropped.
     pub(crate) starting_holsters: Vec<(u64, u64)>,
     /// Loading a spare into a gun does not change the original pouch pairs.
@@ -368,6 +371,7 @@ impl<'a> Campaign<'a> {
             start_site: None,
             protect_start: false,
             starting_gear: Vec::new(),
+            tumbled: Vec::new(),
             starting_holsters: Vec::new(),
             starting_pouches: Vec::new(),
             starting_cells: Vec::new(),
@@ -1031,6 +1035,10 @@ impl Mission<'_> {
 
     pub fn character(&self) -> Option<&crt_core::character::CharacterProfile> {
         self.campaign.as_ref()?.character.as_deref()
+    }
+
+    pub(crate) fn tumbled(&self) -> &[u64] {
+        self.campaign.as_ref().map_or(&[], |c| &c.tumbled)
     }
 
     pub(crate) fn starting_holsters(&self) -> &[(u64, u64)] {
