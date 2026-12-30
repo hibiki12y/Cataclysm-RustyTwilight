@@ -38,6 +38,28 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
     format!("{weight} {volume}")
 }
 
+/// The name of one attack of a weapon. BN has only an id for it, such as
+/// `CUT` or `BASH_REACH`.
+fn attack_name(language: super::Language, id: &str) -> String {
+    if !language.korean() {
+        return id.to_owned();
+    }
+    let (kind, range) = match id.rsplit_once('_') {
+        Some((kind, "REACH")) => (kind, " (긴 거리)"),
+        Some((kind, "NEAR")) => (kind, " (가까이)"),
+        _ => (id, ""),
+    };
+    let name = match kind {
+        "BASH" | "STRIKE" => "타격",
+        "CUT" => "절단",
+        "SLASH" => "베기",
+        "STAB" => "관통",
+        "THRUST" => "찌르기",
+        _ => return id.to_owned(),
+    };
+    format!("{name}{range}")
+}
+
 /// The drink and its servings in a vessel, also in one of a cargo hold.
 pub(super) fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u16)> {
     let drink = world.contents(id).or_else(|| world.cargo_contents(id))?;
@@ -1156,10 +1178,7 @@ impl View {
                         let def = world.item_definition(it.kind)?;
                         let condition = world.weapon_condition(it.id)?;
                         if let Some(a) = world.instance_weapon_attack(it.id) {
-                            let attack = self
-                                .language
-                                .lookup_inline(&a.id, None, None)
-                                .unwrap_or(&a.id);
+                            let attack = attack_name(self.language, &a.id);
                             let mut stats =
                                 format!("{attack}   {} {:+}", tr("명중", "Hit"), a.to_hit);
                             for unit in &a.damage {
@@ -1815,7 +1834,24 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use super::compact_measurements;
+    use super::{attack_name, compact_measurements};
+    use crate::view::Language;
+
+    /// BN has only an id for each attack of a weapon. A Korean screen must not
+    /// show it, also with the word for the range, and an attack of a mod
+    /// that nobody knows keeps its id.
+    #[test]
+    fn an_attack_of_a_weapon_has_a_korean_name() {
+        for (id, ko) in [
+            ("CUT", "절단"),
+            ("BASH_REACH", "타격 (긴 거리)"),
+            ("BASH_NEAR", "타격 (가까이)"),
+            ("MOD_REACH", "MOD_REACH"),
+        ] {
+            assert_eq!(attack_name(Language::Ko, id), ko);
+            assert_eq!(attack_name(Language::En, id), id);
+        }
+    }
 
     /// Exact large units save room. A partial unit must retain every
     /// milligram and millilitre, including the contents of a container.

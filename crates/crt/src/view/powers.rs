@@ -1295,7 +1295,7 @@ impl View {
                 if unit == 1000 && !w.has_bionic("bio_batteries") {
                     let bat_sys = self.language.bionic_name(data, "bio_batteries");
                     details.push(if self.language.korean() {
-                        format!("{bat_sys}이 필요합니다.")
+                        format!("{bat_sys}이(가) 필요합니다.")
                     } else {
                         format!("Install {bat_sys} first.")
                     });

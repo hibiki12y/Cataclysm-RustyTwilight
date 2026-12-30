@@ -14,6 +14,7 @@ use crate::{
     messages::Message,
     view::{
         community::health,
+        effects,
         marks::Tone,
         panels::{ListPanel, PanelRow},
         Language,
@@ -338,13 +339,17 @@ fn effect_label(effect: &ResidentEffect, lang: Language) -> Option<String> {
         "infected" => lang.text("감염", raw),
         "bandaged" => lang.text("붕대 감음", raw),
         "disinfected" => lang.text("소독됨", raw),
-        _ => raw,
+        _ => "",
     };
-    let name = lang.lookup_inline(raw, None, None).unwrap_or(fallback);
+    let name = match lang.lookup_inline(raw, None, None) {
+        Some(found) => found.to_owned(),
+        None if fallback.is_empty() => effects::data_name(lang, raw),
+        None => fallback.to_owned(),
+    };
     Some(if effect.single_name && effect.level > 1 {
         format!("{name} [{}]", effect.level)
     } else {
-        name.to_owned()
+        name
     })
 }
 
