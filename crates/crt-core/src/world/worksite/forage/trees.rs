@@ -371,7 +371,7 @@ impl World<'_> {
                 i.position != Some(tree)
                     && self.usable_here(i.id, i.position)
                     && !self.worn_armor_ids().any(|worn| worn == i.id)
-                    && self.remaining_charges(i.id, sap) > 0
+                    && self.room_when_set_down(i.id, sap) > 0
             })
             .collect();
         found.sort_by_key(|i| (i.position.is_some(), i.id));
@@ -407,7 +407,7 @@ impl World<'_> {
         let usable = self
             .instance(id)
             .is_some_and(|i| i.position.map_or(true, |p| self.can_access_items(p)))
-            && self.remaining_charges(id, sap) > 0;
+            && self.room_when_set_down(id, sap) > 0;
         usable.then_some((at, id)).ok_or_else(none)
     }
 

@@ -186,6 +186,31 @@ fn utilities_rain_is_finite_and_reproducible() {
     reload(&resumed, base);
 }
 
+/// What: rain through a funnel fills a bucket on its square.
+/// Why: BN `item::add_rain_to_container` asks for no lid, and the bucket
+/// stands on the ground. A game of 0.210.0 leaves it dry.
+/// How: put a bucket under a funnel and let it rain hard.
+#[test]
+fn utilities_rain_fills_a_bucket() {
+    for (release, wet) in [(None, true), (Some("0.210.0"), false)] {
+        let wave = release.map_or(crate::Wave::CURRENT, |r| {
+            crate::Wave::of_release(r).unwrap()
+        });
+        let mut w = world(catalog(), "t_dirt", &[], 7);
+        w.enable_wave(wave).unwrap();
+        let bucket = w.place_single_by_id(EAST, "bucket").unwrap();
+        deploy(&mut w, EAST, "metal_funnel");
+        let weather = w.environment.as_mut().unwrap().current.as_mut().unwrap();
+        weather.rain = true;
+        weather.acidic = false;
+        weather.precipitation = 4;
+        for _ in 0..250 {
+            w.collect_rain();
+        }
+        assert_eq!(w.contents(bucket).is_some(), wet);
+    }
+}
+
 #[cfg(feature = "lua")]
 mod callbacks {
     use super::*;

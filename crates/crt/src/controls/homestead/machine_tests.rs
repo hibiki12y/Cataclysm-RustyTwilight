@@ -133,6 +133,10 @@ fn furniture<'a>(game: &'a Session, at: Point) -> &'a str {
 #[test]
 fn money_is_spent_with_keys() {
     let mut game = room();
+    let floor = Point { x: 3, y: 2 };
+    let world = &mut game.mission.world;
+    let bucket = world.place_single_by_id(floor, "bucket").unwrap();
+    game.initial = game.mission.clone();
     work(&mut game, "atm", ATM, "purchase");
     close(&mut game);
     work(&mut game, "atm", ATM, "withdraw_card");
@@ -177,6 +181,14 @@ fn money_is_spent_with_keys() {
     work(&mut game, "gas_pump", PUMP, &can.order.pick);
     close(&mut game);
     assert!(fuel(&game) < held);
+
+    // BN `handle_liquid` with a radius of 1 lists the bucket on the floor
+    // too, with no lid.
+    let held = fuel(&game);
+    work(&mut game, "gas_pump", PUMP, &bucket.to_string());
+    close(&mut game);
+    assert!(fuel(&game) < held);
+    assert!(game.mission.world.contents(bucket).is_some());
 
     work(&mut game, "slot_machine", SLOTS, "");
     close(&mut game);

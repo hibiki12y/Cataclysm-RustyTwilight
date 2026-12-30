@@ -580,6 +580,11 @@ fn water_from_a_body() {
         resumed.water_in(resumed.corpses().next().unwrap()),
         400 - drawn
     );
+    // BN `consume_liquid` also offers a vessel at the feet, an open one too.
+    let bucket = w.place_single_by_id(w.player(), "bucket").unwrap();
+    let more = w.extract_water(slot).unwrap();
+    assert_eq!(w.contents(bucket).unwrap().charges, more);
+    let w = resumed;
     for left in [0, 400] {
         let mut bad = saved(&w);
         assert!(set_water(&mut bad, left), "no record to alter");

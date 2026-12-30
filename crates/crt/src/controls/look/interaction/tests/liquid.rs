@@ -261,3 +261,50 @@ fn underfoot_water_fills_a_real_bottle() {
     assert_eq!(game.mission.world.elapsed_moves(), cost);
     assert_eq!(state(&replayed(&game)), state(&game));
 }
+
+/// What: a survivor of a new game fills a glass at a toilet, and is asked
+/// about the water before the glass goes into the bag.
+/// Why: BN fills an open vessel in the hand, and then `Character::dispose_item`
+/// asks. A glass in the bag is not in the list.
+/// How: examine the toilet with the glass in the bag, take it into the hand,
+/// fill it, load the save, press `=`, load the question too, and pour the
+/// water on the ground.
+#[test]
+fn a_glass_in_the_hand_is_filled_and_asks_before_it_is_stowed() {
+    let (mut game, at) = super::question::beside("f_toilet");
+    let id = super::question::give(&mut game, "glass");
+    let world = &mut game.mission.world;
+    world.place_item_by_id(at, "water", 3).unwrap();
+    game.initial = game.mission.clone();
+    let here = game.mission.world.player();
+    let list = |game: &Session| current(game, Language::En).unwrap().rows;
+    examine(&mut game, '6');
+    game.key('c').unwrap();
+    assert!(!list(&game).iter().any(|r| r.cells[0].contains("glass")));
+    while game.mode != Mode::Move {
+        game.cancel();
+    }
+    game.replay(&format!(";{id}e")).unwrap();
+    assert_eq!(game.mission.world.weapon_instance(), Some(id));
+    examine(&mut game, '6');
+    game.key('c').unwrap();
+    let rows = list(&game);
+    let row = rows.iter().find(|r| r.cells[0].contains("glass")).unwrap();
+    assert!(row.cells[0].contains("(0/2)"), "{:?}", row.cells);
+    game.key(row.shortcut.unwrap()).unwrap();
+    assert_eq!(game.mission.world.contents(id).unwrap().charges, 2);
+
+    let mut game = reload(&game);
+    Table::new(&game).press(Input::Char('='), &mut game);
+    assert!(game.panel().is_some(), "BN asks first");
+    assert_eq!(game.mission.world.contents(id).unwrap().charges, 2);
+    let mut game = reload(&game);
+    let mut table = Table::new(&game);
+    for key in ['1', 'g', '5'] {
+        table.press(Input::Char(key), &mut game);
+    }
+    let w = &game.mission.world;
+    assert_eq!((w.weapon_instance(), w.contents(id)), (None, None));
+    assert_eq!(loose(&game, here, "water"), 2);
+    assert_eq!(state(&replayed(&game)), state(&game));
+}

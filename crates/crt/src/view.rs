@@ -1665,6 +1665,10 @@ impl View {
             Outcome::IncompatibleLiquid => {
                 tr("다른 액체와 섞을 수 없습니다.", "Cannot mix these liquids.")
             }
+            Outcome::OpenVessel => tr(
+                "내용물을 담으려면 바닥에 놓거나 손에 들고 있어야 합니다!",
+                "That must be on the ground or held to hold contents!",
+            ),
             Outcome::TooHeavy => tr("운반 무게 한도를 초과합니다.", "Over the weight limit."),
             Outcome::NeedsContainer => tr(
                 "용기 없이는 주울 수 없습니다.",
