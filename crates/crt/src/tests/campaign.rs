@@ -652,7 +652,8 @@ fn an_older_campaign_keeps_the_gear_on_its_stairs() {
         ..Default::default()
     };
     let old = crt_core::Wave::of_release("0.218.0").unwrap();
-    let beside = [old, crt_core::Wave::CURRENT].map(|wave| {
+    let released = crt_core::Wave::of_release("0.219.0").unwrap();
+    let beside = [old, released].map(|wave| {
         let start = Start {
             campaign: true,
             campaign_rules: crate::mission::CampaignRules::Wave(wave),
