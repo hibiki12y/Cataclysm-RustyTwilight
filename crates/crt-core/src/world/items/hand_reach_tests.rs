@@ -76,6 +76,7 @@ fn timed(w: &mut World<'_>, action: Action) -> (Outcome, u64) {
 fn reload(w: &World<'_>) -> World<'static> {
     let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
     let mut copy = start(Wave::CURRENT);
+    copy.set_manual_pickup(w.manual_pickup);
     let parsed: WorldSnapshot = serde_json::from_slice(&saved).unwrap();
     copy.restore_snapshot(&parsed, |_| Ok(room())).unwrap();
     let again = serde_json::to_vec(&copy.snapshot().unwrap()).unwrap();
@@ -281,6 +282,52 @@ fn older_games_pick_up_first() {
     ] {
         let refused = timed(&mut w, Action::EquipPickup(id, gear));
         assert_eq!(refused, (Outcome::Blocked, 0), "{gear:?}");
+    }
+}
+
+/// What: a worn bag goes into the hands although the other pockets cannot
+/// hold its load. What does not fit falls, and nothing is lost. An old game
+/// refuses.
+/// Why: BN `avatar::wield` never asks for this room, and
+/// `drop_invalid_inventory` lets the rest tumble.
+/// How: wear a duffel bag, fill it with stones, take it in hand and count
+/// the stones in the bag and on the floor.
+#[test]
+fn the_load_of_a_bag_falls_when_the_hands_take_it() {
+    for (wave, falls) in [
+        (Wave::CURRENT, true),
+        (Wave::of_release("0.213.0").unwrap(), false),
+    ] {
+        let mut w = start(wave);
+        w.set_manual_pickup(true);
+        let bag = carry(&mut w, "duffelbag");
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(bag)),
+            Outcome::Worn(_)
+        ));
+        for _ in 0..12 {
+            let stone = w.place_single_by_id(SOUTH, "rock").unwrap();
+            let stone = w.instance(stone).unwrap();
+            w.collect(stone);
+        }
+        let weight = w.load().weight_mg;
+        let (outcome, _) = timed(&mut w, Action::Wield(bag));
+        if !falls {
+            assert_eq!(outcome, Outcome::NoStorage);
+            assert_eq!(w.weapon_instance(), None);
+            continue;
+        }
+        assert!(matches!(outcome, Outcome::Wielded(_)), "{outcome:?}");
+        let load = w.load();
+        assert!(load.volume_ml <= load.storage_ml, "{load:?}");
+        assert!(load.weight_mg < weight, "{load:?}");
+        let lying = w.ground_instances_at(HERE).count();
+        assert!(lying > 0);
+        let stones = w.instances().filter(|it| it.kind == kind("rock")).count();
+        assert_eq!(stones, 12);
+        assert!(w.has_news(&crate::WorldNews::Tumbled));
+        w.take_news();
+        reload(&w);
     }
 }
 

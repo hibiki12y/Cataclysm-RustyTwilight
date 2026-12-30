@@ -1973,7 +1973,16 @@ impl World<'_> {
         }
         let worn = self.items.worn.without(id);
         if self.limited_inventory() && !self.fits_equipment(Some(id), &worn, None) {
-            return Outcome::NoStorage;
+            // BN puts the old weapon away first. What the pockets of the
+            // garment held falls to the ground after it comes off.
+            let falls = item.equipped
+                && self.in_wave(gates::ITEMS_UNDRESS_TUMBLE)
+                && self.can_drop_at(self.player)
+                && (self.weapon_instance().is_none()
+                    || self.fits_equipment(Some(id), &self.items.worn, None));
+            if !falls {
+                return Outcome::NoStorage;
+            }
         }
         Outcome::Wielded(kind)
     }
@@ -2005,11 +2014,13 @@ impl World<'_> {
 
     fn change_gear(&mut self, id: u64, outcome: Outcome) -> Outcome {
         let held = self.weapon_instance();
+        let mut undressed = false;
         match outcome {
             Outcome::Wielded(_) => {
                 #[cfg(feature = "lua")]
                 let old_weapon = self.weapon_instance();
-                if self.items.worn.ids().any(|worn| worn == id) {
+                undressed = self.items.worn.ids().any(|worn| worn == id);
+                if undressed {
                     #[cfg(feature = "lua")]
                     if !self.lua_try_takeoff(id) {
                         return Outcome::Blocked;
@@ -2071,6 +2082,9 @@ impl World<'_> {
         }
         if let Some(old) = held {
             self.put_away_drink(old);
+        }
+        if undressed && self.in_wave(gates::ITEMS_UNDRESS_TUMBLE) {
+            self.let_tumble();
         }
         outcome
     }
