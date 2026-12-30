@@ -122,7 +122,7 @@ async function checkDiscardDraft(page, lang) {
   await page.locator('#cg-next:enabled').click();
   await page.locator('.cg-feedback').filter({ hasText: /unspent points|사용하지 않은 포인트/ }).waitFor();
   await page.keyboard.press('Escape');
-  assert(!await page.locator('.cg-feedback').isVisible());
+  assert(!await page.locator('.cg-feedback:visible').count());
   await page.keyboard.press('4');
   await page.setViewportSize(lang === 'ko' ? { width: 320, height: 568 } : { width: 568, height: 300 });
   for (const cancel of ['N', 'Enter', 'Escape']) {
