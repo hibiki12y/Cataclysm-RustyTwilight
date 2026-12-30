@@ -40,7 +40,7 @@ impl Monster<'_> {
         !self.is_passing() && self.leash_pet_in_save()
     }
 
-    /// Before 0.216.0 the survivor could tame a hallucination and tie it up.
+    /// Before 0.217.0 the survivor could tame a hallucination and tie it up.
     /// Such a game must still open.
     pub(in crate::world) fn leash_pet_in_save(&self) -> bool {
         self.summon.is_none()
