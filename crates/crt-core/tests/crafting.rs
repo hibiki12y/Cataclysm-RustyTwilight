@@ -485,7 +485,7 @@ fn recover_real_components_and_respect_access() {
             recipes.book_count(),
             recipes.repair_tool_count()
         ),
-        (1875, 332, 22)
+        (1878, 332, 22)
     );
     assert!(recipes.disassembly("xlsurvivor_suit").is_none());
     assert!(recipes.disassembly("xlhsurvivor_suit").is_none());

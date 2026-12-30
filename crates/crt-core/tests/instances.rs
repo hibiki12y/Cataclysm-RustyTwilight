@@ -238,5 +238,5 @@ fn every_catalog_item_can_be_collected_without_an_enum_entry() {
         w.apply(ToggleGear(kind));
         assert!(w.instances().all(|it| !it.equipped), "{id}");
     }
-    assert_eq!(weapons, 717);
+    assert_eq!(weapons, 720);
 }

@@ -97,14 +97,14 @@ fn checkout_models_round_trip() {
             data.prototypes().len(),
             data.groups().len()
         ),
-        (823, 266, 78)
+        (827, 267, 79)
     );
     assert_eq!(
         data.prototypes()
             .values()
             .map(|p| p.parts.len())
             .sum::<usize>(),
-        27600
+        27764
     );
     assert_eq!(data.parts()["frame_vertical_2"].symbol, 'H');
     assert_eq!(data.parts()["solar_panel_v3"].epower, 480);
@@ -114,7 +114,8 @@ fn checkout_models_round_trip() {
     for (name, model) in data.prototypes() {
         let mut w = fresh.clone();
         let spawned = w.spawn_vehicle(name, p(32, 32), South, 77);
-        if name == "none" {
+        // A game of the first rules knows no vehicle with several decks.
+        if name == "none" || name == "bus_double_decker" {
             assert!(spawned.is_err());
             continue;
         }

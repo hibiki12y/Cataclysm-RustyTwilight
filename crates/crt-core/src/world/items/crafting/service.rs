@@ -30,6 +30,8 @@ impl World<'_> {
             self.hp > 0 && budget > 0,
             "work requires a living survivor and positive time"
         );
+        // The workshop is bound to the recipes that this game began with.
+        let recipes = recipes.of_wave(self.wave);
         let it = self.instance(item).context("missing work item")?;
         ensure!(
             !self.holds_animal(item),

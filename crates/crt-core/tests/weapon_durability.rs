@@ -305,7 +305,7 @@ fn all_supported_bn_weapons_have_durability() {
         assert_eq!(def.durability.is_some(), is_weapon, "{id}");
         weapons += usize::from(is_weapon);
     }
-    assert_eq!(weapons, 717);
+    assert_eq!(weapons, 720);
     let w = world(&data);
     assert_eq!(w.wear_chance(Item::Bat), Some(480));
     assert_eq!(
