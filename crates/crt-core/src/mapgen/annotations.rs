@@ -67,6 +67,27 @@ pub(crate) fn without_colors(text: &str) -> String {
     plain.replace("</color>", "")
 }
 
+/// The name of a town in English and in Korean, from the same roll.
+pub(crate) fn town_names(roll: u64) -> [&'static str; 2] {
+    static KOREAN: OnceLock<Vec<String>> = OnceLock::new();
+    let korean = KOREAN.get_or_init(|| {
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/names/ko.json"
+        ));
+        let rows: Vec<NameRow> = serde_json::from_str(source).expect("BN name records");
+        let towns = rows.into_iter().filter(|row| row.usage == "city");
+        towns.map(|row| row.name).collect()
+    });
+    [&Names::get().town, korean].map(|list| list[(roll % list.len() as u64) as usize].as_str())
+}
+
+#[derive(Deserialize)]
+struct NameRow {
+    usage: String,
+    name: String,
+}
+
 /// The name lists behind the tags of a text, always the English ones.
 #[derive(Default)]
 struct Names {
@@ -79,19 +100,14 @@ struct Names {
 impl Names {
     fn get() -> &'static Self {
         static NAMES: OnceLock<Names> = OnceLock::new();
-        #[derive(Deserialize)]
-        struct Row {
-            usage: String,
-            name: String,
-        }
         NAMES.get_or_init(|| {
             let source = include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../data/names/en.json"
             ));
-            let rows: Vec<Row> = serde_json::from_str(source).expect("BN name records");
+            let rows: Vec<NameRow> = serde_json::from_str(source).expect("BN name records");
             let mut names = Self::default();
-            for Row { usage, name } in rows {
+            for NameRow { usage, name } in rows {
                 match usage.as_str() {
                     "backer" => names.full.push(name),
                     "family" => names.family.push(name),

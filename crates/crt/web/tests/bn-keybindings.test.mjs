@@ -197,6 +197,18 @@ test('the BN score screen changes tabs, pages through results and closes without
   assert.deepEqual(input('h', { ...menu, editing: true }), char('h'));
 });
 
+/// Tab turns the pages of the options as in BN. An arrow must not, because it
+/// changes a value there. Press both on the General page.
+test('Tab turns the pages of the game options and the arrows do not', () => {
+  const menu = { mode: 'panel', map: false, list: { id: 'options', actions: [{ key: 'b' }, { key: 't' }] } };
+  assert.deepEqual(input('Tab', menu), char('t'));
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, menu), char('b'));
+  for (const key of ['ArrowRight', 'ArrowLeft']) {
+    assert.notDeepEqual(input(key, menu), char('t'));
+    assert.notDeepEqual(input(key, menu), char('b'));
+  }
+});
+
 // Use the context-specific bindings. NPC_TRADE gives keypad 6 a different
 // meaning from both the ordinary inventory and the top-row quantity keys.
 test('trading keeps the BN filter and paging controls local to a draft', () => {

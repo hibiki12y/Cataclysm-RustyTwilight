@@ -6,7 +6,7 @@
 
 use super::super::World;
 use crate::character::NativeItemState;
-use crate::world::gates;
+use crate::{world::gates, Point};
 use anyhow::{ensure, Result};
 
 const INVLET_VAR: &str = "invlet";
@@ -93,6 +93,23 @@ impl World<'_> {
                 .item_state(id)
                 .and_then(|s| s.vars.get(FAVORITE_VAR))
                 .is_some_and(|v| v == "1")
+    }
+
+    /// Every favourite of this area, with the square that it lies on. One that
+    /// the survivor carries has none. What is inside another item counts too.
+    pub fn favorite_items(&self) -> Vec<(u64, Option<Point>)> {
+        if !self.in_wave(gates::UI_PICKUP_RULES) {
+            return Vec::new();
+        }
+        self.items
+            .native
+            .iter()
+            .filter(|(_, state)| state.vars.get(FAVORITE_VAR).is_some_and(|v| v == "1"))
+            .filter_map(|(&id, _)| {
+                let root = self.items.nested.root(id);
+                Some((id, self.items.batch(root)?.1.position))
+            })
+            .collect()
     }
 
     /// Mark or unmark physical item `id` as a favourite.

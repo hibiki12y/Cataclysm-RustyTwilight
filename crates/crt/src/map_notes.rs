@@ -7,8 +7,9 @@ use crt_core::overmap::RegionCoord;
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
-use crate::controls::panels::TEXT_LIMIT;
+use crate::{controls::panels::TEXT_LIMIT, view::Language};
 
+pub(crate) mod auto;
 mod search;
 pub(crate) use search::MapSearch;
 
@@ -344,6 +345,9 @@ pub(crate) struct MapNote {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub danger_radius: Option<u8>,
+    /// Written by the game, so a screen may translate the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl MapNote {
@@ -475,6 +479,7 @@ impl MapNotes {
         player: [i32; 3],
         size: [u16; 2],
         waypoint: Option<[i32; 3]>,
+        language: Language,
     ) -> Box<NoteSheet> {
         let entries = self
             .iter()
@@ -488,6 +493,11 @@ impl MapNotes {
                     value.to_owned()
                 };
                 let display = parse_note(&n.text);
+                let shown = if n.auto {
+                    auto::words(display.text, language)
+                } else {
+                    display.text.to_owned()
+                };
                 NoteEntry {
                     note: MapNote {
                         text: title(&n.text),
@@ -497,7 +507,7 @@ impl MapNotes {
                             .unwrap_or('N'),
                         ..*n
                     },
-                    display: title(display.text),
+                    display: title(&shown),
                     color: display.color,
                     sprite: display.sprite.map(title),
                     label: note_label(&n.text).map(title),
@@ -553,6 +563,7 @@ impl MapNotes {
         {
             existing.symbol = symbol;
             existing.text = text;
+            existing.auto = false;
             return Ok(());
         }
         ensure!(self.entries.len() < MAX_NOTES, "too many map notes");
@@ -567,6 +578,7 @@ impl MapNotes {
                 symbol,
                 text,
                 danger_radius: None,
+                auto: false,
             },
         );
         Ok(())
@@ -641,7 +653,7 @@ mod tests {
         };
         let grid = [5, 5];
         let sheet = MapNotes::default()
-            .sheet([0, 0, -1], [0, 0, 1], grid, None)
+            .sheet([0, 0, -1], [0, 0, 1], grid, None, Language::En)
             .with_travel(&travel)
             .with_mark_cells(grid, |[x, y, z]| {
                 assert_eq!([y, z], [0, -1]);
@@ -710,7 +722,7 @@ mod tests {
         let notes: MapNotes = serde_json::from_value(original.clone()).unwrap();
         notes.validate().unwrap();
         assert_eq!(serde_json::to_value(&notes).unwrap(), original);
-        let nearby = notes.sheet([0; 3], [0; 3], [63, 29], None);
+        let nearby = notes.sheet([0; 3], [0; 3], [63, 29], None, Language::En);
         assert_eq!(nearby.entries[0].note.symbol, '!');
         assert_eq!(nearby.entries[0].note.text.chars().count(), 81);
         assert_eq!(
@@ -718,7 +730,7 @@ mod tests {
             81
         );
         assert_eq!(nearby.entries[1].note.symbol, 'N');
-        let selected = notes.sheet([-1, 0, 0], [0; 3], [63, 29], None);
+        let selected = notes.sheet([-1, 0, 0], [0; 3], [63, 29], None, Language::En);
         assert_eq!(selected.entries[0].note.text, raw);
         assert_eq!(selected.entries[0].label.as_ref().unwrap(), &label);
     }
@@ -742,7 +754,7 @@ mod tests {
         assert!(notes.is_dangerous(corner));
         assert!(!notes.is_dangerous([corner[0] - 1, corner[1], -2]));
         assert!(!notes.is_dangerous([corner[0], corner[1], -1]));
-        let sheet = notes.sheet(corner, at, [63, 29], None);
+        let sheet = notes.sheet(corner, at, [63, 29], None, Language::En);
         assert!(sheet.dangerous);
         assert!(sheet.entries[1].dangerous);
         assert_eq!(sheet.entries[1].note.danger_radius, None);
@@ -784,7 +796,7 @@ mod tests {
             notes.toggle_path(at);
         }
         notes.validate().unwrap();
-        let sheet = notes.sheet(center, center, [15, 7], None);
+        let sheet = notes.sheet(center, center, [15, 7], None, Language::En);
         assert_eq!(sheet.explored, [center, edge]);
         assert_eq!(sheet.path, [center, edge]);
         for op in ["toggle_explored", "toggle_path", "toggle_waypoint"] {

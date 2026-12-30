@@ -270,6 +270,7 @@ pub use super::senses::Opening;
 pub use super::senses::OpeningResident;
 pub use super::senses::{HearingProtection, OvermapNote, Visibility};
 pub use super::settlement::drag::FurnitureHandle;
+pub use super::senses::{HearingProtection, OvermapNote, SoundLevel, Visibility};
 pub use super::settlement::processing::smoker::FoodStation;
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildSite;

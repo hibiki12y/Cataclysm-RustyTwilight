@@ -91,6 +91,9 @@ pub struct Job {
     pub finish: fn(&mut World<'_>, &mut Work) -> Result<Finish>,
     /// Refuse a saved record that this job cannot have written.
     pub check: fn(&World<'_>, &Work) -> Result<()>,
+    /// The vehicle that a choice is about. Only the client can name it: the
+    /// player may have given it a name, and models have translations.
+    pub vehicle: fn(&Order) -> Option<u32>,
 }
 
 impl Job {
@@ -114,6 +117,7 @@ impl Job {
             ensure!(work.notes.is_null(), "unexpected notes of {}", work.job);
             Ok(())
         },
+        vehicle: |_| None,
     };
 
     /// The entry that a save or a command names.

@@ -522,6 +522,17 @@ impl ScenarioMap {
             })
     }
 
+    /// The middle of every city on these overmaps, with a number of its own.
+    pub(crate) fn cities(&self) -> impl Iterator<Item = (Pos, u64)> + '_ {
+        self.grids.values().flat_map(move |grid| {
+            let middles = grid.cities.iter().map(|city| grid.abs(city.at));
+            middles.map(|at @ [x, y]| {
+                let roll = rng::rng_seed(self.seed, 0, "", [x, y, 0], 3);
+                (at, u64::from(roll))
+            })
+        })
+    }
+
     pub(crate) fn section_seed(&self, mut at: Tile) -> u64 {
         // Every submerged shore follows the waterline drawn at the surface.
         if self.label(at) == Some("lake_underwater_shore") {

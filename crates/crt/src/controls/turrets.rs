@@ -331,13 +331,15 @@ impl Session<'_> {
     /// Set while the player chooses the square for a turret.
     pub(crate) fn turret_aim(&self) -> Option<TurretAim> {
         let menu = self.panel().filter(|menu| menu.id == PANEL.id)?;
-        let target = menu.cursor?.at;
+        let cursor = menu.cursor?;
         let (turrets, group) = match picked(self, menu.row?)? {
             Pick::One(at) => (vec![at], false),
             Pick::All(vehicle) => (self.mission.world.group_turrets(vehicle).ok()?, true),
         };
         Some(TurretAim {
-            target,
+            target: cursor.at,
+            // BN shows the line of a single turret at first.
+            lines: (turrets.len() == 1) != cursor.other_lines,
             turrets,
             group,
         })

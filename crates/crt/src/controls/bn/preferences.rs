@@ -1,7 +1,7 @@
 //! BN keeps these input modes with the survivor. Record the chosen action,
 //! not the search or the local travel heuristic, in the command history.
 use anyhow::{ensure, Context, Result};
-use crt_core::{Direction, StepWarning};
+use crt_core::{gates, Direction, StepWarning};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -11,8 +11,10 @@ use crate::{
     controls::{
         direction_for_key,
         interrupt::{Distraction, Interruption, Task},
+        options::SoundDisplay,
         CraftMenu,
     },
+    map_notes::auto::AutoNotes,
     mission::Mission,
 };
 
@@ -45,9 +47,56 @@ pub(crate) struct ScenarioControls {
     /// The distractions that the manager turned off.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) ignored_distractions: BTreeSet<Distraction>,
+    /// SOUND_DISPLAY_TYPE of the options window.
+    #[serde(skip_serializing_if = "SoundDisplay::is_default")]
+    pub(crate) sound_display: SoundDisplay,
+    /// AUTO_NOTES and the options below it.
+    #[serde(skip_serializing_if = "AutoNotes::is_default")]
+    pub(crate) auto_notes: AutoNotes,
+    /// The switches of the overmap.
+    #[serde(skip_serializing_if = "MapView::is_default")]
+    pub(crate) map_view: MapView,
+    /// The BN ids of the texts on items that the survivor has read.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) lore: BTreeSet<String>,
     /// The question of the last wait that something stopped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) interrupted: Option<Interruption>,
+}
+
+/// What the overmap shows (`uistate.overmap_show_*`). Each starts as in BN.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct MapView {
+    /// No mission, route or note over the terrain.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) bare: bool,
+    /// The signs for the use of the land in place of the terrain.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) land_use: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) no_cities: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) no_trails: bool,
+}
+
+impl MapView {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Turn over the switch of this BN key. False when it is no switch.
+    pub(crate) fn toggle(&mut self, key: char) -> bool {
+        let switch = match key {
+            'O' => &mut self.bare,
+            'A' => &mut self.land_use,
+            'C' => &mut self.no_cities,
+            'T' => &mut self.no_trails,
+            _ => return false,
+        };
+        *switch = !*switch;
+        true
+    }
 }
 
 impl ScenarioControls {
@@ -75,6 +124,7 @@ impl ScenarioControls {
                         q.kind == Distraction::Alert || q.timed_danger() || q.task == Task::Stash
                     })
                     .cloned(),
+                sound_display: self.sound_display,
                 ..Self::default()
             };
             ensure!(
@@ -85,6 +135,26 @@ impl ScenarioControls {
         ensure!(
             !self.ignored_distractions.contains(&Distraction::Alert),
             "alarms cannot be disabled in the distractions manager"
+        );
+        ensure!(
+            self.sound_display.is_default() && self.auto_notes.is_default()
+                || mission.world.in_wave(gates::UI_WORLD_OPTIONS),
+            "the options window needs newer rules"
+        );
+        ensure!(
+            self.auto_notes.switched.iter().all(|id| mission
+                .world
+                .map()
+                .catalog()
+                .extra_label(id)
+                .is_some()),
+            "unknown map extra in the automatic notes"
+        );
+        ensure!(
+            self.lore
+                .iter()
+                .all(|id| mission.world.map().catalog().snippet(id).is_some()),
+            "unknown text among the lore"
         );
         ensure!(
             !self.manual_combat || mission.world.martial_selection_enabled(),
