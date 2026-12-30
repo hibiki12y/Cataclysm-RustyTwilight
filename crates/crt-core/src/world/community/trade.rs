@@ -1,7 +1,7 @@
 //! Trade several goods at once, with the prices and limits of BN
 //! (npctrade.cpp, npc::value and skill.cpp). The first half needs no world.
 use super::{events::tuition::Instructor, Npc, NpcAction, NpcReport, World, MAX_STOCK};
-use crate::{gates, random::Random, FoodDetails, Item};
+use crate::{gates, random::Random, FoodDetails, Item, ItemDefinition};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,12 +185,13 @@ impl World<'_> {
             return true;
         }
         let def = self.map.catalog().item_definition(name);
-        self.barters() && def.is_some_and(|d| !d.liquid && !d.flags.contains("NO_DROP"))
+        self.bottle(name).is_some()
+            || self.barters() && def.is_some_and(|d| !d.liquid && !d.flags.contains("NO_DROP"))
     }
 
     /// item::price. Goods counted by charges are priced for the `units`
     /// of their stack, all others per piece.
-    fn market_price(&self, name: &str, units: u32) -> i32 {
+    pub(super) fn market_price(&self, name: &str, units: u32) -> i32 {
         self.cents(name, units).clamp(0.0, f64::from(i32::MAX)) as i32
     }
 
@@ -205,6 +206,11 @@ impl World<'_> {
     }
 
     fn cents(&self, name: &str, units: u32) -> f64 {
+        if let Some(b) = self.bottle(name) {
+            let price = b.liquid.price_postapoc.unwrap_or(b.liquid.price);
+            return self.cents(&b.vessel.id, 1)
+                + charge_price(price, b.charges.into(), b.liquid.stack_size);
+        }
         let catalog = self.map.catalog();
         let Some(def) = catalog.item_definition(name) else {
             return 0.0;
@@ -232,17 +238,21 @@ impl World<'_> {
     }
 
     /// The units of one pack that are priced one by one.
-    fn pack_units(&self, name: &str) -> u16 {
-        let def = self.map.catalog().item_definition(name);
-        def.filter(|d| d.count_by_charges)
-            .map_or(1, |d| d.default_charges.max(1))
+    pub(super) fn pack_units(&self, name: &str) -> u16 {
+        self.merged(name).map_or(1, |d| d.default_charges.max(1))
+    }
+
+    /// Goods whose charges BN merges into one item. A full container is a
+    /// piece of its own.
+    fn merged(&self, name: &str) -> Option<&ItemDefinition> {
+        let def = self.map.catalog().item_definition(name)?;
+        (def.count_by_charges && self.bottle(name).is_none()).then_some(def)
     }
 
     /// The units of one stack of BN: all the charges of equal goods that are
     /// counted by charges, which BN merges into one item, or one piece.
     fn stack_units(&self, name: &str, packs: u32) -> u32 {
-        let def = self.map.catalog().item_definition(name);
-        if def.is_some_and(|d| d.count_by_charges) {
+        if self.merged(name).is_some() {
             u32::from(self.pack_units(name)).saturating_mul(packs)
         } else {
             1
@@ -314,6 +324,9 @@ impl World<'_> {
 
     /// npc::value of goods with this market price.
     fn value_at(&self, npc: &Npc, name: &str, market: i32) -> i32 {
+        // BN asks for the outer item only.
+        let bottle = self.bottle(name);
+        let name = bottle.map_or(name, |b| &b.vessel.id);
         let catalog = self.map.catalog();
         let (Some(def), Some(kind)) = (catalog.item_definition(name), self.kind_named(name)) else {
             return 0;
@@ -546,6 +559,9 @@ impl World<'_> {
     fn room_after(&self, npc: &Npc, deal: &Deal) -> (bool, i64, i64) {
         let catalog = self.map.catalog();
         let pack = |name: &str, packs: i64| {
+            if let Some((ml, mg)) = self.bottle(name).map(|b| b.size()) {
+                return (ml.saturating_mul(packs), mg.saturating_mul(packs));
+            }
             catalog.item_definition(name).map_or((0, 0), |d| {
                 let units = self.pack_units(name);
                 let ml = i64::try_from(d.volume_for(units)).unwrap_or(i64::MAX);
@@ -794,13 +810,8 @@ impl World<'_> {
             if *held == 0 {
                 stock.remove(name);
             }
-            let gift = super::Gift {
-                item: name.clone(),
-                count: self.pack_units(name),
-                container: None,
-            };
             for _ in 0..count {
-                self.pay_gifts(std::slice::from_ref(&gift), report)?;
+                self.hand_pack(name, report)?;
             }
         }
         if self.in_wave(gates::ITEMS_UNWEIGHED) {
@@ -873,11 +884,7 @@ impl World<'_> {
         let before = npc.balance() + *change;
         *change += (before as f64 - f64::from(price)) as i64 - before;
         // A piece leaves alone, merged charges leave together.
-        let merged = self
-            .map
-            .catalog()
-            .item_definition(&name)
-            .is_some_and(|d| d.count_by_charges);
+        let merged = self.merged(&name).is_some();
         let stock = &mut self.npc_mut(id).stock;
         let held = stock.get_mut(&name).context("not in stock")?;
         let packs = if merged { *held } else { 1 };
@@ -885,13 +892,8 @@ impl World<'_> {
         if *held == 0 {
             stock.remove(&name);
         }
-        let gift = super::Gift {
-            count: self.pack_units(&name),
-            item: name,
-            container: None,
-        };
         for _ in 0..packs {
-            self.pay_gifts(std::slice::from_ref(&gift), report)?;
+            self.hand_pack(&name, report)?;
         }
         Ok(())
     }

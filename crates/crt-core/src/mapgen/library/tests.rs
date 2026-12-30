@@ -2,7 +2,11 @@ use serde_json::{json, Value};
 
 use super::MapLibrary;
 use crate::Catalog;
-use crate::{catalog::checkout::checkout, mapgen::paint, Neighbors, Point};
+use crate::{
+    catalog::checkout::checkout,
+    mapgen::{paint, LabRules},
+    Neighbors, Point,
+};
 
 /// Load a catalog and its maps from a directory with these records.
 fn load(name: &str, records: &[Value]) -> (Catalog, MapLibrary) {
@@ -132,7 +136,13 @@ fn scenario_repairs_preserve_the_legacy_map_lists() {
         assert_eq!(weights, vec![weight; variants], "{id}");
         let name = format!("{id}_east");
         let tile = maps
-            .scenario_tile(data, &name, &Neighbors::default(), (42, -1), true)
+            .scenario_tile(
+                data,
+                &name,
+                &Neighbors::default(),
+                (42, -1),
+                LabRules::Beside,
+            )
             .unwrap();
         assert_eq!((tile.map.width(), tile.map.height()), (24, 24));
         assert!(tile
@@ -167,7 +177,13 @@ fn scenario_escape_entrance_keeps_its_neighbor_rules() {
             .with("above", above);
         for seed in 0..12 {
             let tile = maps
-                .scenario_tile(data, "lab_escape_entrance", &around, (seed, -1), true)
+                .scenario_tile(
+                    data,
+                    "lab_escape_entrance",
+                    &around,
+                    (seed, -1),
+                    LabRules::Beside,
+                )
                 .unwrap();
             let has_stairs = paint::points((24, 24))
                 .any(|p| tile.map.at(p).unwrap().terrain.id == "t_stairs_up");
@@ -187,7 +203,7 @@ fn scenario_tower_crops_damaged_siblings_before_rotation() {
     for section in &floor.sections {
         let name = format!("{}_south", section.map);
         let tile = maps
-            .scenario_tile(data, &name, &neighbors, (42, 0), true)
+            .scenario_tile(data, &name, &neighbors, (42, 0), LabRules::Beside)
             .unwrap();
         for p in paint::points((24, 24)) {
             let absolute = section.translate(p).unwrap();
@@ -206,7 +222,7 @@ fn scenario_tower_crops_damaged_siblings_before_rotation() {
             "office_tower_collapse_b_a0",
             &neighbors,
             (42, -1),
-            true,
+            LabRules::Beside,
         )
         .unwrap();
     assert!(!basement.spawns.iter().any(|s| s.id == "template_photonics"));

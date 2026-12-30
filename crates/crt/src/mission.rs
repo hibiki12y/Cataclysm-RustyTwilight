@@ -1098,6 +1098,8 @@ impl Start<'_> {
                     game.world.populate_vehicle_sections(Some(&[]), seed)?;
                 }
             }
+            let companions = nearby.is_some()
+                || !self.tutorial && game.world.in_wave(crt_core::gates::ROBOT_NEW_GAMES);
             if self.campaign_rules >= CampaignRules::Community && !self.tutorial {
                 if let Some(save) = nearby {
                     match maps.filter(|maps| maps.has_rules()) {
@@ -1227,6 +1229,8 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativeCatCapture {
                         game.world.enable_native_cat_capture(seed)?;
                     }
+                }
+                if companions {
                     if self.campaign_rules >= CampaignRules::NativeAnimalFollowers {
                         game.world.enable_native_animal_followers()?;
                     }
@@ -1307,20 +1311,19 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::MountedTravel {
                         game.world.enable_mounted_travel()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountFear {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountFear {
                         game.world.enable_native_mount_fear()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountStairs {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountStairs {
                         game.world.enable_native_mount_stairs()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountedCombat
-                    {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountedCombat {
                         game.world.enable_native_mounted_combat()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativePetPush {
+                    if companions && self.campaign_rules >= CampaignRules::NativePetPush {
                         game.world.enable_native_pet_push()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeCompanions {
+                    if companions && self.campaign_rules >= CampaignRules::NativeCompanions {
                         game.world.enable_native_companions()?;
                         if self.campaign_rules >= CampaignRules::NativeCompanionActions {
                             game.world.enable_native_companion_actions()?;
