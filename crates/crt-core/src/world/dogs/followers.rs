@@ -36,7 +36,7 @@ impl World<'_> {
         animal: &Monster<'_>,
         now: u64,
     ) -> Option<bool> {
-        if !self.animal_followers || animal.summon.is_some() {
+        if !self.animal_followers || animal.is_passing() {
             return None;
         }
         let def = animal.definition?;

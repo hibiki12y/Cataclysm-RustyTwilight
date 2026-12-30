@@ -507,12 +507,14 @@ impl Area {
             self.charger == initial.charger && self.unplaced == initial.unplaced_monsters,
             "zone setup changed"
         );
+        let real = |a: &&Actor| a.summon.is_none() && a.hallucination.is_none();
+        let caught = self.contained.iter().map(|c| &c.actor);
         ensure!(
             self.monsters
                 .iter()
-                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
+                .chain(caught.clone())
+                .filter(real)
                 .count()
-                + self.contained.len()
                 <= initial.zombies.len(),
             "too many monsters"
         );
@@ -522,8 +524,8 @@ impl Area {
             self.paused_at,
             self.monsters
                 .iter()
-                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
-                .chain(self.contained.iter().map(|c| &c.actor))
+                .chain(caught)
+                .filter(real)
                 .map(|a| a.slot),
         )?;
         let mut previous = None;
@@ -642,10 +644,13 @@ impl Area {
                 "duplicate or unsorted creature in a carrier"
             );
             previous = Some(actor.slot);
+            // Before 0.216.0 a hallucination could be caught. It is gone now.
+            if actor.hallucination.is_some() {
+                continue;
+            }
             ensure!(
                 saved.caught_at <= self.paused_at
                     && actor.summon.is_none()
-                    && actor.hallucination.is_none()
                     && actor.timers.webbed <= 3
                     && (actor.timers.webbed == 0 || world.web_fields_enabled())
                     && (actor.timers.foam_slow == 0 || world.combat_tools_enabled()),

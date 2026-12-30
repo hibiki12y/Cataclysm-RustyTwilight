@@ -243,6 +243,7 @@ pub const NPC_ORDERS: u16 = 3; // N09
 pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_SURVIVAL: u16 = 3; // N08
+pub const NPC_THEFT_RECORDS: u16 = OPEN; // Older games lack the record of a stolen thing and are not refused
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
 pub const NPC_TRADE_LIQUIDS: u16 = OPEN; // item::in_its_container of npc::shop_restock
 pub const NPC_TRADE_OFFER: u16 = 7; // talk_function::start_trade alone opens a trade

@@ -1072,3 +1072,61 @@ fn chat_distinguishes_the_travelling_party_from_the_whole_team() {
         Some(&true)
     );
 }
+
+/// What: a game opens again after the survivor has stolen something. Why: the
+/// thing left the pockets of the resident without a record, and the save check
+/// then refused the game for good. How: steal the mug of a resident of the
+/// start and load the game, also without the record as releases before 0.216.0
+/// have written it.
+#[test]
+fn a_game_opens_after_a_theft() {
+    let start = |wave| {
+        let (mut w, id) = camp(wave);
+        let npc = w.npc_mut(id);
+        npc.duty = Duty::Guard;
+        npc.position = at(1, 1);
+        give_stored(&mut w, id, "bat", "weapon");
+        let mug = give_stored(&mut w, id, "mug", "carried");
+        (w, id, mug)
+    };
+    let stolen = |wave| {
+        (0..200)
+            .map(|turns| {
+                let (mut w, id, mug) = start(wave);
+                (0..turns).for_each(|_| {
+                    w.combat_state().rolls.below(2);
+                });
+                let outcome = w.steal_from_resident(id, 0).unwrap();
+                (w, id, (outcome == crate::Steal::Taken).then_some(mug))
+            })
+            .find_map(|(w, id, mug)| Some((w, id, mug?)))
+            .unwrap()
+    };
+    let save = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (wave, forgiven) in [
+        (Wave::CURRENT, false),
+        (Wave::of_release("0.215.0").unwrap(), true),
+    ] {
+        let (w, id, mug) = stolen(wave);
+        let open = |saved: &Value| {
+            let saved: WorldSnapshot = serde_json::from_value(saved.clone()).unwrap();
+            let mut opened = start(wave).0;
+            opened.restore_snapshot(&saved, |_| unreachable!())?;
+            anyhow::Ok(opened)
+        };
+        let kept = save(&w);
+        let opened = open(&kept).unwrap();
+        assert!(opened.instance(mug).is_some());
+        let gear = opened.npc(id).unwrap().gear.as_ref().unwrap();
+        assert!(!gear.carried.contains(&mug));
+        assert_eq!(save(&opened), kept);
+
+        let mut old = kept.clone();
+        let features = old
+            .pointer_mut("/community/npcs/0/features")
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        assert!(features.remove("kit").is_some());
+        assert_eq!(open(&old).is_ok_and(|w| save(&w) == kept), forgiven);
+    }
+}

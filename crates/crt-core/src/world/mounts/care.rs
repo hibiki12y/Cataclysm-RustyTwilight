@@ -13,7 +13,7 @@ const DAY: u64 = 86_400 * MOVES_PER_TURN as u64;
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Care {
     // A past deadline still records permanent friendship after feeding.
-    fed_until: u64,
+    pub(in crate::world) fed_until: u64,
     pub(in crate::world) tack: Option<u64>,
     pub(in crate::world) tack_removed: bool,
 }
@@ -58,7 +58,7 @@ impl Monster<'_> {
     }
 
     pub(super) fn can_tame(&self) -> bool {
-        self.summon.is_none()
+        !self.is_passing()
             && self
                 .definition
                 .is_some_and(|def| def.animal_mount() && !def.petfood.food.is_empty())

@@ -157,7 +157,7 @@ impl<'a> World<'a> {
             let Some(m) = self
                 .zombies
                 .iter()
-                .find(|m| m.position == at && self.can_see_monster(m))
+                .find(|m| m.position == at && self.catchable(m))
             else {
                 continue;
             };
