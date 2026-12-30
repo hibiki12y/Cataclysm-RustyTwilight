@@ -187,7 +187,7 @@ fn goals(
                 (Comparison::Le, true) if count == 0 => {
                     format!("{many}을(를) 한 마리도 죽이지 않기")
                 }
-                (Comparison::Le, _) if count == 0 => format!("Don't kill even a single {many}"),
+                (Comparison::Le, _) if count == 0 => format!("Don't kill even a single {kind}"),
                 (Comparison::Le, true) => {
                     format!("{many}을(를) {count}마리 넘게 죽이지 않기{progress}")
                 }
