@@ -11,15 +11,15 @@ use crate::{
 use crt_core::Direction;
 use serde_json::Value;
 
-fn action(id: &str) -> Command {
+pub(super) fn action(id: &str) -> Command {
     Command::Action { id: id.into() }
 }
 
-fn key(ch: char) -> Command {
+pub(super) fn key(ch: char) -> Command {
     action(&format!("pickup/key/{ch}"))
 }
 
-fn empty_tiles(game: &Session) -> Vec<Point> {
+pub(super) fn empty_tiles(game: &Session) -> Vec<Point> {
     let world = &game.mission.world;
     Direction::ALL
         .into_iter()
@@ -32,7 +32,7 @@ fn empty_tiles(game: &Session) -> Vec<Point> {
         .collect()
 }
 
-fn sheet(game: &Session<'static>, desk: &Table, language: Language) -> Value {
+pub(super) fn sheet(game: &Session<'static>, desk: &Table, language: Language) -> Value {
     let snap = Snapshot::for_web(game, status(&desk.slots, None, None), language);
     serde_json::to_value(snap.inventory.expect("web pickup menu")).unwrap()
 }
@@ -319,8 +319,13 @@ fn partial_pack_predicts_actual_load() {
 }
 
 fn cart() -> (Session<'static>, Point, u64, u64) {
+    cart_with("rock")
+}
+
+/// A cart beside the survivor with this thing in it and a rag under it.
+pub(super) fn cart_with(name: &str) -> (Session<'static>, Point, u64, u64) {
     let mut game = shelter();
-    let cargo = give(&mut game, "rock");
+    let cargo = give(&mut game, name);
     let at = empty_tiles(&game)
         .into_iter()
         .find(|&at| {
@@ -498,18 +503,21 @@ fn unmatched_filter_preserves_quantity_and_selection() {
     assert!(copy.commands().is_empty());
 }
 
-/// Direct equipment checks the chosen copy first. A wrong key leaves it on
-/// the ground, and the committed ground and gear commands replay together.
+/// Direct equipment checks the chosen copy first. A gun that cannot be worn
+/// stays on the ground, and the committed command replays. The hands take
+/// anything, so a holster has no wrong key.
 #[test]
 fn direct_wear_and_wield_check_the_item_before_taking_it() {
-    for (name, right, wrong) in [("bholster", 'W', 'w'), ("glock_19", 'w', 'W')] {
+    for (name, right, wrong) in [("bholster", 'W', None), ("glock_19", 'w', Some('W'))] {
         let mut game = shelter();
         let at = empty_tiles(&game)[0];
         let id = game.mission.world.place_single_by_id(at, name).unwrap();
         let mut desk = Table::new(&game);
         let before = game.mission.world.elapsed_moves();
         desk.done(action("pickup"), &mut game);
-        desk.done(key(wrong), &mut game);
+        if let Some(wrong) = wrong {
+            desk.done(key(wrong), &mut game);
+        }
         assert_eq!(game.mode, Mode::Nearby);
         assert_eq!(game.mission.world.instance(id).unwrap().position, Some(at));
         assert_eq!(game.mission.world.elapsed_moves(), before);
