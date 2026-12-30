@@ -188,13 +188,13 @@ fn empty_and_hostile_dialogue_positions_are_checked() {
 }
 
 /// Read three real job types through the standard mission panel. The
-/// translated verb and the target id must fit both supported terminal sizes.
+/// translated verb and the target must fit both supported terminal sizes.
 #[test]
 fn group_visit_and_named_contacts_use_concrete_goals() {
     for (giver, ko, en, target) in [
         ("isherwood_carlos", "한 종류", "One type", "anvil"),
         ("isherwood_barry", "방문", "Visit", "dairy farm"),
-        ("isherwood_chris", "대화", "Talk to", "isherwood_barry"),
+        ("isherwood_chris", "대화", "Talk to", "Barry Isherwood"),
         ("old_guard_rep", "처치", "Eliminate", "cabin"),
     ] {
         let mut s = neighbors(&[giver]);

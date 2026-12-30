@@ -68,9 +68,19 @@ pub(crate) fn gear_row(world: &World, id: u64) -> Option<u64> {
     }
 }
 
+/// BN asks for light whenever a book is opened, also to go on with it.
+pub(super) fn ensure_reading_light(world: &World) -> Result<()> {
+    if world.too_dark_to_read() {
+        let (ko, en) = ("너무 어두워서 읽을 수 없습니다!", "It's too dark to read!");
+        return Err(Said(Message::new(Tone::Warn, ko, en)).into());
+    }
+    Ok(())
+}
+
 impl Session<'_> {
     /// Read one chapter of a martial arts manual, which teaches its style.
     pub(super) fn read_manual(&mut self, id: u64) -> Result<()> {
+        ensure_reading_light(&self.mission.world)?;
         let world = &self.mission.world;
         let style = world.martial_manual(id).context("not a manual")?;
         if world.knows_style(&style.id) {

@@ -151,7 +151,8 @@ struct WsClient {
 
 impl WsClient {
     fn connect(addr: std::net::SocketAddr, path_and_query: &str) -> Result<Self, String> {
-        Self::connect_with_timeout(addr, path_and_query, Duration::from_secs(5))
+        // No test waits for this limit. A busy computer needs more than 5 s.
+        Self::connect_with_timeout(addr, path_and_query, Duration::from_secs(30))
     }
 
     fn connect_with_timeout(

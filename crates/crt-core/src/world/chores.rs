@@ -407,7 +407,7 @@ pub(in crate::world) fn told(world: &World<'_>, worker: Worker, words: Words) ->
         Worker::Survivor => words,
         Worker::Resident(id) => match world.npc(id) {
             Some(npc) => Words::new(
-                format!("{}: {}", npc.name, words.ko),
+                format!("{}: {}", world.korean_resident_name(&npc.name), words.ko),
                 format!("{}: {}", npc.name, words.en),
             ),
             None => words,

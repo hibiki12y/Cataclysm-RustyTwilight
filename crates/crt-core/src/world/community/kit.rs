@@ -612,8 +612,8 @@ impl World<'_> {
             .copied()
             .filter(|&id| id != item)
             .filter_map(|id| Some(self.cargo_item(id)?.kind));
-        if self.holds_components(kind, others) {
-            return Err(KitRefusal::CannotWear(WearDenial::ComponentsWorn));
+        if let Some(why) = self.takeoff_denial(kind, others) {
+            return Err(KitRefusal::CannotWear(why));
         }
         if !self.armor_order_enabled()
             || self

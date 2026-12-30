@@ -658,7 +658,9 @@ fn edge_examine_addresses_the_visible_resident_before_the_ground() {
     assert_eq!(game.panel().unwrap().examined_npc(), Some(npc));
     for lang in [Language::Ko, Language::En] {
         let list = current(&game, lang).unwrap();
-        assert!(list.title.contains(lang.resident_name(&name)));
+        assert!(list
+            .title
+            .contains(lang.resident_name(&game.mission.world, &name)));
         for row in list.rows {
             assert_eq!(row.enabled, row.shortcut == Some('w'));
             if !row.enabled {

@@ -87,7 +87,7 @@ impl Language {
                 notes.push(format!(
                     "{}  {}",
                     tr("의뢰인", "For"),
-                    self.resident_name(&npc.name)
+                    self.resident_name(world, &npc.name)
                 ));
                 if active {
                     if let Some(deadline) = q.deadline {
@@ -118,7 +118,7 @@ impl Language {
                 }
             }
         }
-        let mut summary = self.speech(data, &world.mission_speech(&def.description));
+        let mut summary = self.speech(world, &world.mission_speech(&def.description));
         for gift in &def.rewards {
             summary = summary.replace(
                 &format!("<reward_count:{}>", gift.item),

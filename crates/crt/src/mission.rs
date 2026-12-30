@@ -1037,6 +1037,11 @@ impl Start<'_> {
                     game.world.enable_martial_techniques()?;
                     if self.campaign_rules >= CampaignRules::MartialSelection {
                         game.world.enable_martial_selection()?;
+                        // The player of such a save starts with plain attacks and
+                        // picks the moves, as `manual_combat_mode` of BN wants.
+                        if self.bn_import.is_some_and(crt_core::BnSave::manual_combat) {
+                            game.world.set_technique(None)?;
+                        }
                         if self.campaign_rules >= CampaignRules::ShieldBlocks {
                             game.world.enable_equipment_blocks()?;
                             if self.campaign_rules >= CampaignRules::MartialConditions {

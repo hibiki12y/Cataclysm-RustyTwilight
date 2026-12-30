@@ -153,10 +153,10 @@ fn a_chapter_given_up_is_taken_up_again() {
 
 /// What: a game of an earlier release loses the chapter as before.
 /// Why: its rules stay.
-/// How: read beside the same enemy with the rules of 0.211.0.
+/// How: read beside the same enemy with the rules of 0.215.0.
 #[test]
 fn an_older_game_keeps_no_rest_of_a_chapter() {
-    let (mut w, book) = reader(Wave::of_release("0.211.0").unwrap(), true);
+    let (mut w, book) = reader(Wave::of_release("0.215.0").unwrap(), true);
     assert!(!w.study_martial_manual(book).unwrap());
     assert!(w.take_disturbed().is_none());
 }

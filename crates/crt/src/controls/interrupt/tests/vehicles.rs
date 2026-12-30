@@ -114,13 +114,13 @@ fn work_on_a_part_asks_and_waits() {
     assert!(!game.mission.vehicle_report().unwrap().interrupted);
 }
 
-/// What: a game of 0.211.0 starts the scooter without a question.
+/// What: a game of 0.215.0 starts the scooter without a question.
 /// Why: a started game keeps its rules.
 /// How: turn the same key under those rules.
 #[test]
 fn an_older_game_starts_without_a_question() {
     use crt_core::vehicles::VehicleAction;
-    let rules = CampaignRules::Wave(Wave::of_release("0.211.0").unwrap());
+    let rules = CampaignRules::Wave(Wave::of_release("0.215.0").unwrap());
     let (mut game, id, ()) = parked(rules, "scooter", |world, id| {
         world
             .vehicle_action(id, VehicleAction::Board)

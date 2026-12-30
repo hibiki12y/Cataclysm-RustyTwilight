@@ -592,8 +592,8 @@ fn every_line_about_a_creature_has_its_korean_name() {
         moves: 100,
     };
     let lines = [
-        crate::view::news::line(data, &WorldNews::PhantomHit(id.clone())),
-        crate::view::news::line(data, &WorldNews::Friend(friend)),
+        crate::view::news::line(data, &WorldNews::PhantomHit(id.clone()), &str::to_owned),
+        crate::view::news::line(data, &WorldNews::Friend(friend), &str::to_owned),
         crate::view::devices::acted(world, &[DeviceLine::GooTakes(id.clone())]),
         Some(crate::view::uses::carried(world, &caught)),
     ];

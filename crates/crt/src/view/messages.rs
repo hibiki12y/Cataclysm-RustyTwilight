@@ -587,7 +587,14 @@ impl View {
     /// What BN prints when a resident the survivor sees looks after itself.
     pub(crate) fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
         let korean = self.language.korean();
-        let name = |id: u32| game.world.npc(id).map(|npc| npc.name.clone());
+        let name = |id: u32| {
+            let npc = game.world.npc(id)?;
+            Some(
+                self.language
+                    .resident_name(&game.world, &npc.name)
+                    .to_owned(),
+            )
+        };
         let item = |kind| self.item(game, kind).1;
         let who = name(deed.who)?;
         Some(match &deed.act {

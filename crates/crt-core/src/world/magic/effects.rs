@@ -187,6 +187,28 @@ impl World<'_> {
         })
     }
 
+    /// avatar::get_str_base and its like: `start` with the lasting part, which
+    /// is the mutations and the upgrades. BN colors a value against this one.
+    pub fn base_attributes(
+        &self,
+        start: crate::character::Attributes,
+    ) -> crate::character::Attributes {
+        use crate::character::GrowableStat as Stat;
+        let mods = self.mutation_modifiers();
+        let base = |stat, value: u8, change: crate::catalog::StatModifier| {
+            let value = change.apply(value, self.stat_limit(40));
+            u16::from(value)
+                .saturating_add(self.stat_growth_bonus(stat))
+                .min(self.stat_limit(40).into()) as u8
+        };
+        crate::character::Attributes {
+            strength: base(Stat::Strength, start.strength, mods.strength),
+            dexterity: base(Stat::Dexterity, start.dexterity, mods.dexterity),
+            intelligence: base(Stat::Intelligence, start.intelligence, mods.intelligence),
+            perception: base(Stat::Perception, start.perception, mods.perception),
+        }
+    }
+
     pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
         let mut s = self.survivor?;
         let limit = i32::from(self.stat_limit(20));

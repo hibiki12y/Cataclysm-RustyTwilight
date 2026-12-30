@@ -1976,7 +1976,7 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         // The shield that goes into the hands no longer hinders them.
-        let hindered = self.shield_instance() != Some(id) && self.hands_restricted();
+        let hindered = self.hinders_hands_without(Some(id));
         if hindered && self.is_two_handed(id) {
             return Outcome::HandsBusy;
         }
