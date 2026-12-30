@@ -37,7 +37,7 @@ fn pilot(rules: CampaignRules) -> Session<'static> {
 
 /// Checks that a mech pilot can use the mech of the profession: put the cell
 /// from the pack into it and climb in, also after a save. BN gives a starting
-/// pet the `pet` effect, so its menu offers both. A game of release 0.211.0
+/// pet the `pet` effect, so its menu offers both. A game of release 0.214.0
 /// keeps the mech without a menu.
 #[test]
 fn a_mech_pilot_powers_and_boards_the_starting_mech() {
@@ -55,7 +55,7 @@ fn a_mech_pilot_powers_and_boards_the_starting_mech() {
     assert!(game.mission.world.piloting_mech());
     assert!(reload(&game).mission.world.piloting_mech());
 
-    let old = CampaignRules::Wave(Wave::of_release("0.211.0").unwrap());
+    let old = CampaignRules::Wave(Wave::of_release("0.214.0").unwrap());
     assert!(status(&pilot(old)).is_none());
 }
 

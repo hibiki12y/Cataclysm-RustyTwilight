@@ -16,7 +16,7 @@ use anyhow::{ensure, Context, Result};
 const BASE_MOVES: [u32; 5] = [15_000, 30_000, 45_000, 60_000, 180_000];
 /// The CBM must be sterilized before it can be installed.
 pub(in crate::world) const FAULT_NONSTERILE: &str = "fault_bionic_nonsterile";
-/// Obsolete in BN and never cleared. Games of release 0.211.0 still add it.
+/// Obsolete in BN and never cleared. Games of release 0.214.0 still add it.
 pub(in crate::world) const FAULT_SALVAGED: &str = "fault_bionic_salvaged";
 
 const DISSECT_ACTIVITY: Activity = Activity {

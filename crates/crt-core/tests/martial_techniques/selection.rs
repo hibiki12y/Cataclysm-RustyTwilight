@@ -15,7 +15,7 @@ fn auto(style: &str, seed: u64) -> World<'static> {
 
 /// Checks that a new game picks techniques by itself, as BN does without
 /// `manual_combat_mode`, and that another style keeps the choice of the
-/// player. A fixed move ends with its style. A game of release 0.211.0 starts
+/// player. A fixed move ends with its style. A game of release 0.214.0 starts
 /// with plain attacks and returns to them with each style.
 #[test]
 fn a_new_game_picks_techniques_by_itself() {
@@ -37,7 +37,7 @@ fn a_new_game_picks_techniques_by_itself() {
     restyle(&mut w);
     assert!(w.automatic_techniques() && w.selected_technique().is_none());
 
-    let mut old = start(Wave::of_release("0.211.0").unwrap());
+    let mut old = start(Wave::of_release("0.214.0").unwrap());
     assert!(!old.automatic_techniques());
     old.select_automatic_techniques().unwrap();
     restyle(&mut old);

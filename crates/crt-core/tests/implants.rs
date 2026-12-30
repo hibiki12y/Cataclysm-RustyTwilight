@@ -263,7 +263,7 @@ fn reuse_one_recovered_cbm() {
 
 /// Checks that a new game installs a recovered CBM again after sterilizing it.
 /// One comes from an operation and one carries the fault of a dissection. A
-/// save must keep both ready. In a game of release 0.211.0 the obsolete
+/// save must keep both ready. In a game of release 0.214.0 the obsolete
 /// `fault_bionic_salvaged` keeps the first one out for good.
 #[test]
 fn a_sterilized_cbm_can_be_installed_again() {
@@ -302,7 +302,7 @@ fn a_sterilized_cbm_can_be_installed_again() {
         assert!(!again.nonsterile_cbm(id) && again.implant_item(id).is_some());
     }
 
-    let mut old = clinic_in(Some(Wave::of_release("0.211.0").unwrap()));
+    let mut old = clinic_in(Some(Wave::of_release("0.214.0").unwrap()));
     let id = recover(&mut old);
     assert!(old.sterilize_cbm(id).unwrap());
     assert!(old.faults_of(id).contains("fault_bionic_salvaged"));

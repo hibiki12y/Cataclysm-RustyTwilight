@@ -160,7 +160,7 @@ fn attack_interrupts_operation_without_spending_supplies() {
 /// Checks that a zombie in sight does not break off an operation: the patient
 /// sleeps and the anesthetic is spent before the first cut, as in BN. The
 /// zombie stands behind glass that it cannot break. In a game of release
-/// 0.211.0 the sight of it still ends the work and spends nothing.
+/// 0.214.0 the sight of it still ends the work and spends nothing.
 #[test]
 fn an_operation_goes_on_while_a_zombie_looks_in() {
     let theatre = |wave| {
@@ -193,7 +193,7 @@ fn an_operation_goes_on_while_a_zombie_looks_in() {
     assert_eq!(w.elapsed_moves() - start, 240_000);
     assert_eq!((left(&w), w.monsters().len()), (Some(3000 - 84), 1));
 
-    let (mut old, id) = theatre(Wave::of_release("0.211.0").unwrap());
+    let (mut old, id) = theatre(Wave::of_release("0.214.0").unwrap());
     assert!(!old.install_bionic(id).unwrap());
     assert_eq!(left(&old), Some(3000));
 }
