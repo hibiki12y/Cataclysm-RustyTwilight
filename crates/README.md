@@ -1934,6 +1934,8 @@ cargo run --quiet --locked -- --load tower-v120.json --replay ''
 
 [규칙](crt-core/src/world/worksite/portal.rs)은 BN `iexamine::dimensional_portal`과 `game::win`을 따릅니다. [통로 검사](crt-core/src/world/bn_save/nearby/generate/scenario/central_lab.rs)는 세 시드에서 주차장부터 차원문까지 걸어갈 수 있는지 확인합니다. 0.211.0 이하에서 시작한 게임에는 메뉴가 없고, 연구소 가운데 구역도 예전처럼 빈 땅으로 남습니다.
 
+연구소 옆이 하수도, 점균 구덩이나 개미굴이면 BN `lab.lua`처럼 그쪽 방에 하수가 흐르거나, 점균이 스며들거나, 개미굴이 뚫려 있습니다. [방 검사](crt-core/src/mapgen/sites/lab/beside.rs)는 세 종류를 모두 확인합니다. 예전 규칙의 게임은 평범한 방을 그대로 씁니다.
+
 ## 물리 연구소 지하 10층에 가기
 
 인터폰에서 네 번째 의뢰를 받으면 동쪽 지하철역을 통해 연구소로 갈 수 있습니다.

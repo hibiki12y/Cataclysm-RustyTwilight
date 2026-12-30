@@ -339,6 +339,7 @@ pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_INTERIOR: u16 = 3; // W02
+pub const W_LAB_NEIGHBORS: u16 = OPEN; // lab.lua, the rooms beside a sewer, slime pit or ant hill
 pub const W_LEDGES: u16 = 3; // W17
 pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
