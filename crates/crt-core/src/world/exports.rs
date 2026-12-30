@@ -347,3 +347,4 @@ pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;
 pub use super::worksite::alien::Nerves;
 pub use super::worksite::locks::DoorNudge;
+pub use super::worksite::portal::Victory;

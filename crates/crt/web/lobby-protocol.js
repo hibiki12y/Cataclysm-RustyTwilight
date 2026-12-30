@@ -289,6 +289,10 @@ export function formatPhase(phase, lang = 'ko') {
   switch (phase) {
     case 'exploring':
       return lang === 'ko' ? '탐험' : 'Exploring';
+    case 'victory':
+      return lang === 'ko' ? '승리' : 'Victory';
+    case 'sacrificed':
+      return lang === 'ko' ? '희생으로 승리' : 'Won by sacrifice';
     case 'dead':
       return lang === 'ko' ? '사망' : 'Dead';
     case 'saved_exit':

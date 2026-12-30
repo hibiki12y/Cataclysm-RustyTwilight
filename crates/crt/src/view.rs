@@ -80,6 +80,7 @@ pub(crate) mod unfinished;
 pub(crate) mod uses;
 pub(crate) mod valley;
 mod vehicles;
+pub(crate) mod victory;
 mod weather;
 pub(crate) mod zones;
 
@@ -721,6 +722,13 @@ impl View {
                 tr(
                     "시간 초과. 중계기의 전원이 꺼졌습니다.",
                     "Time expired. The relay went dark.",
+                ),
+            ),
+            Phase::Dead if game.world.victory().is_some_and(|v| v.sacrificed) => (
+                MINT,
+                tr(
+                    "목숨을 희생해 포탈을 닫았습니다. R 재시작",
+                    "You gave your life to close the portal. R to restart.",
                 ),
             ),
             Phase::Dead => (
