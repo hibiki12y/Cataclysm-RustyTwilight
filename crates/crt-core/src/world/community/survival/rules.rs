@@ -28,7 +28,16 @@ const PAINKILLERS: [(&str, u64, u16, u16); 4] = [
 /// The HP that `Character::regen` gives every part in five minutes.
 /// Negative is rot.
 pub(super) fn natural(rate: f32, slept: bool, body: MutationModifiers, health: i32) -> f32 {
-    let rest = if slept { REST } else { 0.0 };
+    healing_rate(rate, if slept { REST } else { 0.0 }, body, health) * 300.0
+}
+
+/// `Character::healing_rate` in HP per second, for `rest` from 0 to 1.
+pub(in crate::world) fn healing_rate(
+    rate: f32,
+    rest: f32,
+    body: MutationModifiers,
+    health: i32,
+) -> f32 {
     let awake = rate * body.healing_awake;
     let mut total = if awake > 0.0 {
         awake
@@ -44,7 +53,7 @@ pub(super) fn natural(rate: f32, slept: bool, body: MutationModifiers, health: i
     if total.abs() < 0.000007 {
         return 0.0;
     }
-    total * (1.0 + body.hp_modifier.min(0.0)) * 300.0
+    total * (1.0 + body.hp_modifier.min(0.0))
 }
 
 /// What `healing_rate_medicine` multiplies the dressing rate with.

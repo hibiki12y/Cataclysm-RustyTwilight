@@ -17,6 +17,7 @@ use crate::{
     MonsterAttitude, MutationModifiers, Point, UseRule, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
+pub(in crate::world) use rules::healing_rate;
 use rules::CARE_ORDER;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
