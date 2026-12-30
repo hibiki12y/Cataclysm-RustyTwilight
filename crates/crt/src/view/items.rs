@@ -44,6 +44,15 @@ pub(super) fn vessel_drink(world: &crt_core::World, id: u64) -> Option<(Item, u1
     Some((drink.kind, drink.charges))
 }
 
+/// BN `item::tname` tells nothing of what is inside a gun, a tool or a
+/// magazine: their mods and rounds stand elsewhere.
+fn holds_openly(world: &World, kind: Item) -> bool {
+    world.item_definition(kind).is_some_and(|def| {
+        let closed = ["GUN", "TOOL", "TOOL_ARMOR", "TOOLMOD", "MAGAZINE"];
+        !closed.contains(&def.kind.as_str()) && !def.flags.contains("MC_ENCRYPTED")
+    })
+}
+
 fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> bool {
     world.instances().any(|it| {
         let Some(pos) = it.position else {
@@ -197,17 +206,33 @@ impl View {
             if let Some(charges) = world.tool_charges(it.id) {
                 return format!("{charges}/{}", world.tool_capacity(it.id));
             }
+            if let Some((charges, capacity)) = world.installed_charge(it.id) {
+                return format!("{charges}/{capacity}");
+            }
         }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
     }
 
-    /// BN `item::tname` puts the drink in front of its vessel. Only lists of
-    /// items within reach say so: a look from afar must not tell the drink.
+    /// BN `item::tname` puts the drink or the only thing inside in front of
+    /// its vessel, and counts several things behind it. Only lists of items
+    /// within reach say so: a look from afar must not tell what is inside.
     pub(super) fn listed_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         let world = &game.world;
         let mut name = self.instance_name(game, it);
         if let Some((drink, servings)) = vessel_drink(world, it.id) {
             name.fill(&self.language.counted_item(world, drink, servings.into()));
+        } else if holds_openly(world, it.kind) {
+            let inside: Vec<_> = world.nested(it.id).filter(|n| n.depth == 1).collect();
+            match *inside.as_slice() {
+                [] => {}
+                [only] => {
+                    let kind = self
+                        .language
+                        .counted_item(world, only.kind, only.count.into());
+                    name.fill(&self.own_name(world, only.id, &kind).to_string());
+                }
+                _ => name.hold(self.language, inside.len()),
+            }
         }
         name
     }
