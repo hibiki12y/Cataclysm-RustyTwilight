@@ -15,6 +15,7 @@ mod logging;
 pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
+pub(in crate::world) mod portal;
 mod pry;
 mod temple;
 
@@ -106,4 +107,6 @@ pub(super) const JOBS: &[&Job] = &[
     &hacking::PRESS_MASK,
     &hacking::LOCK_DOORS,
     &interior::EXTINGUISH,
+    &portal::CLOSE,
+    &portal::SACRIFICE,
 ];

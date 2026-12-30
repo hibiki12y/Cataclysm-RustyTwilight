@@ -1003,6 +1003,17 @@ impl World<'_> {
         self.reset_aim();
     }
 
+    /// Every body part at once, as the portal takes them.
+    pub(super) fn give_up_life(&mut self) {
+        if let Some(health) = &mut self.injuries {
+            for (id, part) in BodyPart::MAIN.into_iter().zip(&mut health.parts) {
+                part.hp = 0;
+                part.fractured = !id.is_vital();
+            }
+        }
+        self.die_from_needs();
+    }
+
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {

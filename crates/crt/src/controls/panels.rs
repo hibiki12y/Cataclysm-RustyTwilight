@@ -10,7 +10,7 @@ pub(crate) mod tests;
 use std::fmt;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::Point;
+use crt_core::{Point, Victory};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, look::Priority, Mode, Notice, Session, PANELS};
@@ -1141,7 +1141,11 @@ impl Session<'_> {
         let exchange = (panel == super::community::TALK.id)
             .then(|| self.pending_exchange(row))
             .flatten();
+        let won = self.mission.world.victory();
         let step = self.perform(def, row, deed)?;
+        if self.show_victory(won) {
+            return Ok(());
+        }
         if step == Step::Changed {
             if let Some(exchange) = exchange {
                 // A reply filter belongs to the previous topic only.
@@ -1184,7 +1188,9 @@ impl Session<'_> {
             id: def.id.into(),
             ..Default::default()
         };
+        let won = self.mission.world.victory();
         match self.perform(def, row, deed) {
+            Ok(_) if self.show_victory(won) => Ok(()),
             Ok(step) => {
                 self.settle_step(panel, row, step);
                 Ok(())
@@ -1194,6 +1200,13 @@ impl Session<'_> {
                 Err(error)
             }
         }
+    }
+
+    /// Whether the choice ended the invasion. The window about it then takes
+    /// the place of every other screen, also after a sacrifice.
+    fn show_victory(&mut self, before: Option<Victory>) -> bool {
+        self.mission.world.victory() != before
+            && self.open_panel(crate::view::victory::PANEL.id).is_ok()
     }
 
     /// What the list does after a choice that was performed.
@@ -1438,6 +1451,7 @@ impl Session<'_> {
             '\u{1b}' if self.panel.edge_vehicle_page().is_some() => self.cancel(),
             '\u{1b}' if self.cancel_interior_menu() => return Ok(()),
             '\u{1b}' if self.cancel_fireplace_menu() => return Ok(()),
+            '\u{1b}' if self.cancel_portal_menu() => return Ok(()),
             '\u{1b}' => match self.panel.pages.pop() {
                 Some(page)
                     if matches!(

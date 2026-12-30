@@ -331,6 +331,7 @@ pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
+pub const W_PORTAL: u16 = OPEN; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21

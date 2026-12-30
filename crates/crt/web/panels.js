@@ -2217,7 +2217,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   if (list.passage && Array.isArray(list.passage.paragraphs) && list.passage.paragraphs.length > 0) {
     const passage = el('div', 'passage-box');
-    for (const para of list.passage.paragraphs) passage.appendChild(el('div', '', para));
+    for (const para of list.passage.marked ?? list.passage.paragraphs) passage.appendChild(markedText(para || '\u00a0'));
     listModal.appendChild(passage);
   }
 
@@ -2226,7 +2226,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   const rowsWrap = el('div', 'list-scroll-wrap');
   const rows = Array.isArray(list.rows) ? list.rows : [];
   // The text of one thing, a line per row. No row has more to tell.
-  if (['look', 'listitems'].includes(list.id) && rows.length && rows.every(row => !row.detail && row.cells?.length === 1)) {
+  if (['look', 'listitems', 'victory'].includes(list.id) && rows.length && rows.every(row => !row.detail && row.cells?.length === 1)) {
     split.className += ' is-text';
   }
   const editor = handlers.keymap === 'bn' && nearbyEditor(snapshot);

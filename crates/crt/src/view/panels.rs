@@ -1,6 +1,6 @@
 //! A list as data and the one painter that turns it into text rows. A list
 //! has no Mode, text panel or drawing branch of its own.
-use std::{collections::BTreeSet, ops::Range};
+use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
 use serde::Serialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -20,7 +20,7 @@ use crate::{
         MapCursor, Mode, PanelDef, PanelMenu, Session,
     },
     mission::Mission,
-    translate::Tongue,
+    translate::{strip_markup, Tongue},
 };
 use crt_core::Point;
 
@@ -115,6 +115,26 @@ pub(crate) struct Passage {
     pub height: usize,
     /// The largest useful value of `read`.
     pub last: u16,
+}
+
+impl Passage {
+    /// Each line is a paragraph, because the screens drop line breaks. An
+    /// empty line stays, as in the text of a `uilist`.
+    /// The text may hold the marks of BN for colours, which only the browser
+    /// draws.
+    pub(crate) fn marked(language: Language, text: &str) -> Self {
+        let plain = strip_markup(text);
+        let marked = matches!(plain, Cow::Owned(_));
+        Self {
+            paragraphs: plain.lines().map(str::to_owned).collect(),
+            marked: text.lines().filter(|_| marked).map(str::to_owned).collect(),
+            words: [
+                language.text("줄", "line").to_owned(),
+                language.text("쪽", "page").to_owned(),
+            ],
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

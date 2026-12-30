@@ -68,4 +68,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &crate::view::achievements::PANEL,
     &crate::view::help::PANEL,
     &crate::view::world_mods::PANEL,
+    &crate::view::victory::PANEL,
 ];
