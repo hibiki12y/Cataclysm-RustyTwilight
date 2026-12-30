@@ -176,7 +176,9 @@ impl World<'_> {
     /// The caller has checked the range for its own kind of conversation.
     pub(super) fn speaker_topic(&self, id: u32) -> Result<&str> {
         let n = self.npc(id).context("unknown NPC")?;
-        let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
+        let templates = self.community.as_ref().expect("enabled").data.templates();
+        // Somebody whom the survivor only imagines has no template.
+        let topic = &templates.get(&n.template).context("nobody is there")?.chat;
         if n.template == "refugee_beggar2"
             && n.completed.contains(super::roof_permission::JOB)
             && self
