@@ -75,7 +75,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 7. PR: [template](./.github/pull_request_template.md), no fluff, **SHOULD** use ASD-STE100 Simplified Technical English. `git push && gh pr create --web --fill`. Track `gh pr checks` until done; fix branch-owned failures, rerun or report transient ones with the failing job.
 8. Deployment, a decision of the owner on 2026-12-30 while the game is an alpha: deploy and push each finished fix at once, so that testing goes on with the newest game.
    - Do not ask again, wait for a quiet hour or collect fixes for a release. Guest worlds may start anew.
-   - First the change compiles, its tests and the tests of the code around it pass, and the image starts and plays in a trial container. The whole suite runs beside the deployment; repair or roll back what it finds.
+   - First the change compiles, its tests and the tests of the code around it pass, a new game starts with each bundled mod (`crates/scripts/mod-starts.py CRT`), and the image starts and plays in a trial container. The whole suite runs beside the deployment; repair or roll back what it finds.
    - Keep the image that ran before as `rollback-*`, look at the public site after the swap, then push and close the issues.
    - Saves of older releases must still open. Ask the owner first about secrets, access, paid services, deleting saved data that is not a guest world, and pull requests of strangers.
 

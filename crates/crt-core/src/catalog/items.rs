@@ -42,7 +42,9 @@ pub(crate) struct RobotUse {
     /// Resolved from the placement item's flags, never from the action JSON.
     #[serde(skip_deserializing)]
     pub remote: bool,
+    #[serde(default = "place_monster_moves")]
     pub moves: u32,
+    #[serde(default)]
     pub difficulty: u16,
     #[serde(default)]
     pub skills: Vec<String>,
@@ -50,6 +52,11 @@ pub(crate) struct RobotUse {
     pub is_pet: bool,
     #[serde(default)]
     pub place_randomly: bool,
+}
+
+/// The moves of a BN `place_monster_iuse` that names none.
+fn place_monster_moves() -> u32 {
+    100
 }
 
 /// A discrete BN magazine that accepts battery charges. Some vehicle and
@@ -2147,4 +2154,60 @@ pub(super) fn tags(record: &impl Row, key: &str, output: &mut BTreeSet<String>) 
 pub(crate) struct SmartShot {
     pub health: i32,
     pub stimulant: i32,
+}
+
+#[cfg(test)]
+mod robot_tests {
+    use super::RobotUse;
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+
+    fn files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// What: every `place_monster` action of the core and of each bundled mod
+    /// can be read, and one that names no moves and no difficulty has those of
+    /// BN. Why: a new game reads all of them, so a single one that fails keeps
+    /// every game with its mod from starting (Arcana, release 0.215.0). How:
+    /// read the actions straight from the JSON files, without the mod loader.
+    #[test]
+    fn every_bundled_robot_can_be_read() {
+        let bare = json!({"type": "place_monster", "monster_id": "mon_manhack"});
+        let bare = RobotUse::deserialize(&bare).unwrap();
+        assert_eq!((bare.moves, bare.difficulty), (100, 0));
+
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut paths = vec![];
+        files(&data.join("json"), &mut paths);
+        files(&data.join("mods"), &mut paths);
+        let mut read = 0;
+        for path in paths {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if !text.contains("place_monster") {
+                continue;
+            }
+            let rows: Value = serde_json::from_str(&text).unwrap();
+            for row in rows.as_array().into_iter().flatten() {
+                let action = &row["use_action"];
+                let actions = action
+                    .as_array()
+                    .map_or(std::slice::from_ref(action), Vec::as_slice);
+                for action in actions.iter().filter(|a| a["type"] == "place_monster") {
+                    let robot = RobotUse::deserialize(action);
+                    assert!(robot.is_ok(), "{}: {robot:?}", row["id"]);
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 90, "{read}");
+    }
 }

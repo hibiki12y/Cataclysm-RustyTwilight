@@ -2,7 +2,7 @@
 use super::{section, Abs};
 use crate::{
     catalog::checkout::checkout,
-    mapgen::{late_section, Neighbors},
+    mapgen::{late_section, LabRules, Neighbors},
     overmap::{geography::ScenarioMap, Vertical},
     Cell, GeneratedMap, Point,
 };
@@ -37,12 +37,12 @@ fn around(plan: &ScenarioMap, [x, y, z]: Abs) -> Neighbors {
 type Tile = (String, GeneratedMap<'static>, bool);
 
 /// Every section of the lab, from the roofs to the basement 10.
-fn lab(seed: u64, full: bool) -> Result<BTreeMap<Abs, Tile>> {
+fn lab(seed: u64, labs: LabRules) -> Result<BTreeMap<Abs, Tile>> {
     let (data, maps) = checkout();
     let characters = data.character_catalog()?;
     let location = characters.start_location("sloc_shelter").context("start")?;
     let mut plan = ScenarioMap::find(data, seed, location, false)?;
-    plan.full_labs = full;
+    plan.labs = labs;
     plan.cover(data, [90, -90, 0], 60)?;
     let mut tiles = BTreeMap::new();
     for z in -10..=1 {
@@ -159,13 +159,16 @@ fn a_new_game_draws_the_whole_central_lab() -> Result<()> {
         let bare = tiles.into_values().filter(|(_, _, bare)| *bare);
         bare.map(|(id, ..)| id).collect()
     };
-    assert_eq!(bare(lab(42, true)?), BTreeSet::new());
+    assert_eq!(bare(lab(42, LabRules::Beside)?), BTreeSet::new());
     let sides = ["_north", "_east", "_south", "_west"];
     let base = |id: String| {
         let side = sides.iter().find_map(|side| id.strip_suffix(side));
         side.unwrap_or(&id).to_owned()
     };
-    let old: BTreeSet<_> = bare(lab(42, false)?).into_iter().map(base).collect();
+    let old: BTreeSet<_> = bare(lab(42, LabRules::Plain)?)
+        .into_iter()
+        .map(base)
+        .collect();
     assert_eq!(old.len(), 6, "{old:?}");
     assert!(old.iter().all(|id| late_section(id)), "{old:?}");
     Ok(())
@@ -178,7 +181,7 @@ fn a_new_game_draws_the_whole_central_lab() -> Result<()> {
 #[test]
 fn the_portal_can_be_reached_on_foot() -> Result<()> {
     for seed in [42, 104, 161] {
-        let tiles = lab(seed, true)?;
+        let tiles = lab(seed, LabRules::Beside)?;
         let mut walk = Walk {
             tiles: &tiles,
             seen: BTreeSet::new(),
