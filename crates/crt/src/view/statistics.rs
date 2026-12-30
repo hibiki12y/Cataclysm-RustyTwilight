@@ -96,8 +96,11 @@ fn kills(game: &Session, language: Language) -> ListPanel {
         next += 1;
     }
     for (name, n) in stats.people() {
-        list.rows
-            .push(row(next, &format!("@ {name}"), n.to_string()));
+        list.rows.push(row(
+            next,
+            &format!("@ {}", language.resident_name(world, name)),
+            n.to_string(),
+        ));
         next += 1;
     }
     list
@@ -202,6 +205,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         at += 1;
     }
     for (name, n) in stats.people() {
+        let name = language.resident_name(world, name);
         let label = format!("{name} ({})", tr("사람", "person"));
         list.rows.push(row(at, &label, n.to_string()));
         at += 1;

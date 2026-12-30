@@ -238,6 +238,7 @@ pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
+pub const NPC_KOREAN_NAMES: u16 = OPEN; // data/names/ko.json for the residents with a rolled name
 pub const NPC_MISSION_COLLAPSE: u16 = 3; // N03
 pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = 3; // N09

@@ -193,7 +193,7 @@ fn followers(list: &mut ListPanel, game: &Session, menu: &PanelMenu, lang: Langu
         };
         let mut row = PanelRow::new(
             DISTANT_ROW_BASE + u64::from(npc.id as u32),
-            [lang.resident_name(&npc.name), state],
+            [lang.resident_name(world, &npc.name), state],
         );
         let [x, y, z] = npc.abs;
         row.detail = format!("({x}, {y}) Z{z:+}");
@@ -355,7 +355,8 @@ mod tests {
         client::tests::{assert_same, checkout},
         controls::panels::{tests::reload, SELECT},
         mission::Start,
-        view::{panels::current, View},
+        safe_mode::{RuleAttitude, SafeMode},
+        view::{names::resident_names, panels::current, View},
     };
     use crt_core::{character::CharacterOptions, community::NpcAction, Direction, Survivor};
     use unicode_width::UnicodeWidthStr;
@@ -468,6 +469,59 @@ mod tests {
         assert!(list.rows[0].detail.contains("Valued"));
         assert!(list.rows[0].detail.contains("100"));
         assert!(!list.rows[0].detail.contains("free_merchants"));
+    }
+
+    /// BN rolls the name of a teammate in the language of the player. A world
+    /// here has one English name for all, and a Korean one that only Korean
+    /// screens and Korean lines of the log show. Start with teammates, and look
+    /// for one name and not the other in the list and in the whole window.
+    /// A rule of safe mode finds the person by either.
+    #[test]
+    fn korean_screens_show_the_korean_names_of_teammates() {
+        let mut game = session("evacuee", "frat");
+        let world = &game.mission.world;
+        let npc = world
+            .npcs()
+            .find(|npc| world.is_player_ally(npc.id))
+            .unwrap();
+        let (id, en) = (npc.id, npc.name.clone());
+        let ko = world.korean_resident_name(&en).to_owned();
+        assert!(en.is_ascii() && !ko.is_ascii(), "{en} {ko}");
+        assert_eq!(resident_names(world, &en), [ko.clone(), en.clone()]);
+
+        game.open_panel(FACTIONS.id).unwrap();
+        for (language, name, other) in [(Language::Ko, &ko, &en), (Language::En, &en, &ko)] {
+            let list = current(&game, language).unwrap();
+            let row = list
+                .rows
+                .iter()
+                .find(|row| row.id == u64::from(id))
+                .unwrap();
+            assert!(
+                row.cells.iter().any(|cell| cell.contains(name)),
+                "{:?}",
+                row.cells
+            );
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(&game, 120, 40);
+            assert!(frame.contains(name) && !frame.contains(other), "{frame}");
+        }
+
+        // A rule of safe mode names the person as the own screen does.
+        for name in [&ko, &en] {
+            let mut mode = SafeMode::default();
+            assert!(!mode
+                .visible_threats(&game.mission)
+                .any(|threat| threat.resident));
+            mode.add_rule(name, RuleAttitude::Any, 0, false).unwrap();
+            let seen: Vec<_> = mode.visible_threats(&game.mission).collect();
+            assert!(seen
+                .iter()
+                .any(|threat| threat.name == [ko.clone(), en.clone()]));
+        }
     }
 
     /// Clicking a follower selects them for free. Confirming that person uses

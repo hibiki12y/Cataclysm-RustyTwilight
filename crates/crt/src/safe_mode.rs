@@ -377,13 +377,13 @@ impl SafeMode {
         attitude: MonsterAttitude,
         distance: u16,
     ) -> RuleState {
-        self.check_creature(name, None, attitude, distance)
+        self.check_creature(name, &[], attitude, distance)
     }
 
     fn check_creature(
         &self,
         name: &str,
-        resident_name: Option<&str>,
+        person_names: &[&str],
         attitude: MonsterAttitude,
         distance: u16,
     ) -> RuleState {
@@ -397,7 +397,7 @@ impl SafeMode {
         let mut state = RuleState::None;
         for rule in &self.rules {
             if rule.matches(name, attitude, distance)
-                || resident_name.is_some_and(|person| rule.matches(person, attitude, distance))
+                || (person_names.iter()).any(|person| rule.matches(person, attitude, distance))
             {
                 state = if rule.whitelist {
                     RuleState::Whitelisted
@@ -519,10 +519,10 @@ impl SafeMode {
                 MonsterAttitude::Ignore
             };
             // Keep old per-resident rules and ignored identities. A new
-            // "human" rule also applies to neutral and friendly residents.
-            if self.check_creature(HUMAN, Some(&npc.name), attitude, distance)
-                != RuleState::Blacklisted
-            {
+            // "human" rule also applies to neutral and friendly residents. A
+            // player writes the name that the own screen shows.
+            let names = [npc.name.as_str(), world.korean_resident_name(&npc.name)];
+            if self.check_creature(HUMAN, &names, attitude, distance) != RuleState::Blacklisted {
                 return None;
             }
             let key = IgnoredMonster {
@@ -533,7 +533,7 @@ impl SafeMode {
             (!self.ignored.contains(&key)).then(|| Threat {
                 key,
                 name: [Language::Ko, Language::En]
-                    .map(|lang| lang.resident_name(&npc.name).to_owned()),
+                    .map(|lang| lang.resident_name(world, &npc.name).to_owned()),
                 resident: true,
             })
         };

@@ -1498,7 +1498,7 @@ impl View {
                     } else if !w.can_see(p) {
                         tr("미확인", "Unseen")
                     } else if let Some(n) = w.npc_at(p).filter(|_| w.arcana_enabled()) {
-                        n.name.as_str()
+                        self.language.resident_name(w, &n.name)
                     } else {
                         w.monsters()
                             .iter()

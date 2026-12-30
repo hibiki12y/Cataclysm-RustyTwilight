@@ -200,7 +200,7 @@ pub(super) const CREW: Device = Device {
             name: lang.text("승무원 자리", "Crew seat").to_owned(),
             state: held.map_or_else(
                 || lang.text("지정 없음", "nobody").to_owned(),
-                |n| n.name.clone(),
+                |n| lang.resident_name(&game.world, &n.name).to_owned(),
             ),
             detail: lang
                 .text("누를 때마다 다음 동료를 고릅니다", "Picks the next ally")

@@ -537,7 +537,7 @@ impl Language {
         let people = data.community_catalog().ok();
         match people.and_then(|people| people.templates().get(id)) {
             // The rules put the id in the place of a missing name.
-            Some(person) if person.name != id => self.resident_name(&person.name),
+            Some(person) if person.name != id => self.occupation(&person.name),
             Some(person) => self.named(data, crt_core::Named::NpcClass, &person.class),
             None => self.named(data, crt_core::Named::NpcClass, id),
         }
@@ -693,7 +693,7 @@ fn localized_dialogue(
 ) -> Vec<String> {
     let mut rows = Vec::new();
     for paragraph in menu.dialogue_paragraphs(game, npc) {
-        let translated = lang.speech(game.world.map().catalog(), &paragraph);
+        let translated = lang.speech(&game.world, &paragraph);
         wrap_dialogue(&translated, width, &mut rows);
     }
     rows
@@ -1110,9 +1110,9 @@ impl View {
             format!("{} {}", lang.text("수령", "Received"), report.received)
         } else if !report.message.is_empty() {
             let said = game.world.mission_speech(&report.message);
-            lang.speech(game.world.map().catalog(), &said)
+            lang.speech(&game.world, &said)
         } else {
-            lang.resident_name(&npc.name).to_owned()
+            lang.resident_name(&game.world, &npc.name).to_owned()
         };
         Some(fit_name(
             &format!(
@@ -1234,7 +1234,7 @@ impl View {
             if let Some((class, locked)) = menu.lockout(world, npc) {
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                 ];
                 let question = [
@@ -1277,7 +1277,7 @@ impl View {
             {
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                 ];
                 let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
@@ -1645,7 +1645,7 @@ impl View {
                     "[ ] {}/{}   {}",
                     menu.npc + 1,
                     count,
-                    lang.resident_name(&npc.name)
+                    lang.resident_name(world, &npc.name)
                 )),
                 line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
             ];
@@ -1686,7 +1686,7 @@ impl View {
             }
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 rule,
                 self.paint(
                     AMBER,
@@ -1735,7 +1735,7 @@ impl View {
             };
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 rule,
             ];
             lines.extend(self.training_request(world, npc, offer, line));
@@ -1761,7 +1761,7 @@ impl View {
                 };
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(lang.resident_name(&npc.name))),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                     line(&format!(
                         "{}  {subject_label}",
@@ -1822,7 +1822,7 @@ impl View {
             let list = menu.lessons(world, npc);
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(lang.resident_name(&npc.name))),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 line(if !list.spells.is_empty() {
                     tr(
                         "    나   교사   주문·무술·기술",
@@ -2066,7 +2066,10 @@ impl View {
                 title,
                 self.paint(
                     MINT,
-                    line(&format!("{stage}   {}", lang.resident_name(&npc.name))),
+                    line(&format!(
+                        "{stage}   {}",
+                        lang.resident_name(world, &npc.name)
+                    )),
                 ),
                 rule,
             ];

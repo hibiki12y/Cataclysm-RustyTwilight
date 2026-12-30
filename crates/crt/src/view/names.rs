@@ -144,6 +144,14 @@ pub(crate) fn said_languages() -> [Language; 2] {
     [Tongue::bundled_korean(), Language::En]
 }
 
+/// What the reader of a text calls a resident.
+pub(crate) type Called<'a> = &'a dyn Fn(&str) -> String;
+
+/// The name of a resident for the Korean and the English line of a message.
+pub(crate) fn resident_names(world: &World, name: &str) -> [String; 2] {
+    [Language::Ko, Language::En].map(|language| language.resident_name(world, name).to_owned())
+}
+
 /// BN has a sentence for this end of a tool. The message log says it.
 fn worded(game: &Mission, stop: &StoppedTool) -> bool {
     let data = game.world.map().catalog();
@@ -451,9 +459,10 @@ impl Language {
     /// translate a survivor's personal name or a role renamed by a mod.
     pub(crate) fn scenario_resident_name<'a>(
         self,
-        data: &Catalog,
+        world: &'a World,
         npc: &'a crt_core::community::Npc,
     ) -> &'a str {
+        let data = world.map().catalog();
         if self.korean()
             && data
                 .community_catalog()
@@ -466,7 +475,10 @@ impl Language {
                 .or_else(|| korean::creation("npc", &npc.name, false))
                 .unwrap_or(&npc.name);
         }
-        &npc.name
+        match world.korean_resident_name(&npc.name) {
+            korean if self.korean() => korean,
+            _ => &npc.name,
+        }
     }
 
     /// What a vehicle is called on every screen and in every message: the
@@ -775,9 +787,18 @@ impl Language {
             .unwrap_or_else(|| self.creation_fallback("buff", raw, false))
     }
 
+    /// A Korean screen shows the Korean name that a resident of this world
+    /// has beside the English one, see [`World::korean_resident_name`].
+    pub(crate) fn resident_name<'a>(self, world: &'a World, raw: &'a str) -> &'a str {
+        match world.korean_resident_name(raw) {
+            korean if self.korean() && korean != raw => korean,
+            _ => self.occupation(raw),
+        }
+    }
+
     /// A starting resident can have a generic occupation as its name.
     /// Leave personal names alone, even if an installed catalog contains them.
-    pub(crate) fn resident_name(self, raw: &str) -> &str {
+    pub(super) fn occupation(self, raw: &str) -> &str {
         let fallback = self.creation_fallback("npc", raw, false);
         if fallback == raw {
             raw
@@ -829,7 +850,11 @@ impl Language {
             return from_catalog.to_owned();
         }
         let raw = world.faction_name(faction_id);
-        self.translate_inline_owned(&raw, None, None, None)
+        // A resident without a group has one of their own with their name.
+        match self.resident_name(world, &raw) {
+            name if name != raw => name.to_owned(),
+            _ => self.translate_inline_owned(&raw, None, None, None),
+        }
     }
 
     /// What a survivor dreams of.
@@ -878,11 +903,16 @@ impl Language {
     /// What a resident says or the player answers. The rules keep it in
     /// English, and each text of the data and each word in it has its own
     /// translation.
-    pub(crate) fn speech(self, data: &Catalog, speech: &Speech) -> String {
+    pub(crate) fn speech(self, world: &World, speech: &Speech) -> String {
+        let name = |name: &str| self.resident_name(world, name).to_owned();
+        self.speech_with(world.map().catalog(), &name, speech)
+    }
+
+    pub(crate) fn speech_with(self, data: &Catalog, called: Called, speech: &Speech) -> String {
         speech.put(&|piece| match piece {
             Piece::Text(text) => self.spoken(text, speech.woman),
             Piece::Item(id) => self.item_name_by_id(data, id).to_owned(),
-            Piece::Name(name) => self.resident_name(name).to_owned(),
+            Piece::Name(name) => called(name),
         })
     }
 }

@@ -364,7 +364,7 @@ fn a_resident_who_puts_a_mug_away_is_named() {
         who: "Lin".into(),
         item: data.item_kind("ceramic_mug").unwrap(),
     };
-    let line = crate::view::news::line(data, &news).unwrap();
+    let line = crate::view::news::line(data, &news, &str::to_owned).unwrap();
     assert!(line.text(Language::En).starts_with("Lin puts away the "));
     let ko = crate::translate::Tongue::bundled_korean();
     let mug = ko.item_name_by_id(data, "ceramic_mug");
@@ -386,7 +386,7 @@ fn a_thrown_vessel_that_breaks_is_named() {
     ] {
         let item = data.item_kind(id).unwrap();
         let news = crt_core::WorldNews::Broke { item, burst };
-        let line = crate::view::news::line(data, &news).unwrap();
+        let line = crate::view::news::line(data, &news, &str::to_owned).unwrap();
         assert!(line.text(Language::En).ends_with(en));
         let korean = crate::translate::Tongue::bundled_korean();
         let name = korean.item_name_by_id(data, id);

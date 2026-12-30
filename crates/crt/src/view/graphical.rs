@@ -24,9 +24,9 @@ impl View {
     }
 
     /// Older shelter survivors can have an occupation in place of a name.
-    pub(super) fn inspected_resident<'a>(&self, mission: &Mission, name: &'a str) -> &'a str {
+    pub(super) fn inspected_resident<'a>(&self, mission: &'a Mission, name: &'a str) -> &'a str {
         if mission.scenario_world() {
-            self.language.resident_name(name)
+            self.language.resident_name(&mission.world, name)
         } else {
             name
         }

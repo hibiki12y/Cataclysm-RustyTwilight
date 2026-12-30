@@ -1223,10 +1223,11 @@ impl View {
             rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));
             rows.push(format!("HP {}", monster.hp));
         } else if let Some(npc) = world.npc_at(target).filter(|_| world.can_see(target)) {
+            let name = self.language.resident_name(world, &npc.name);
             let (tint, name) = if npc.hostile {
-                (DANGER, npc.name.clone())
+                (DANGER, name.to_owned())
             } else {
-                (AMBER, format!("! {}", npc.name))
+                (AMBER, format!("! {name}"))
             };
             rows.push(self.paint(tint, label(&name)));
             rows.push(format!("HP {}", npc.hp));

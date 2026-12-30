@@ -93,7 +93,7 @@ impl Halt {
                 n.alive() && n.hostile && n.zone == world.active_zone() && world.can_see(n.position)
             });
             let residents = residents.map(|n| {
-                let name = language.resident_name(&n.name);
+                let name = language.resident_name(world, &n.name);
                 (far(n.position), name.to_owned())
             });
             let nearest = monsters.chain(residents).min_by_key(|(far, _)| *far);
@@ -203,7 +203,7 @@ pub(crate) fn close_threat(game: &Session) -> Option<Message> {
         .filter_map(|enemy| {
             let name = |language: Language| match enemy.subject {
                 EdgeSubject::Monster { monster, .. } => language.creature_name(world, monster),
-                EdgeSubject::Resident(npc) => language.resident_name(&npc.name),
+                EdgeSubject::Resident(npc) => language.resident_name(world, &npc.name),
             };
             let hostile = match enemy.subject {
                 EdgeSubject::Monster { attitude, .. } => attitude == MonsterAttitude::Attack,

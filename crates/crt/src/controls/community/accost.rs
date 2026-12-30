@@ -5,7 +5,7 @@ use crt_core::{Disarm, Steal, World};
 use serde::{Deserialize, Serialize};
 
 use super::Session;
-use crate::{messages::Message, mission::Phase, view::marks::Tone};
+use crate::{messages::Message, mission::Phase, view::marks::Tone, view::names::resident_names};
 
 pub(crate) const ATTACK: char = '*';
 pub(crate) const DISARM: char = '/';
@@ -113,7 +113,7 @@ impl Session<'_> {
             .community
             .selected(world)
             .context("no adjacent survivor")?;
-        let (id, name) = (npc.id, npc.name.clone());
+        let (id, name) = (npc.id, resident_names(world, &npc.name));
         // The item is chosen with J after the key.
         let chosen = match accost {
             Accost::Steal(choice) => usize::from(choice),
@@ -155,47 +155,47 @@ impl Session<'_> {
     }
 }
 
-pub(super) fn disarm_message(result: Disarm, name: &str) -> Message {
+pub(super) fn disarm_message(result: Disarm, [name_ko, name]: &[String; 2]) -> Message {
     let (tone, ko, en) = match result {
         Disarm::Missed => (
             Tone::Warn,
-            format!("{name}의 무기를 노렸지만 빗나갔다!"),
+            format!("{name_ko}의 무기를 노렸지만 빗나갔다!"),
             format!("You lunge for {name}'s weapon, but miss!"),
         ),
         Disarm::Taken => (
             Tone::Good,
-            format!("{name}에게서 무기를 빼앗았다!"),
+            format!("{name_ko}에게서 무기를 빼앗았다!"),
             format!("You take the weapon from {name}!"),
         ),
         Disarm::Dropped => (
             Tone::Good,
-            format!("{name}의 무기가 근처에 떨어졌다!"),
+            format!("{name_ko}의 무기가 근처에 떨어졌다!"),
             format!("{name}'s weapon drops nearby!"),
         ),
         Disarm::Held => (
             Tone::Warn,
-            format!("{name}은(는) 무기를 놓지 않았다."),
+            format!("{name_ko}은(는) 무기를 놓지 않았다."),
             format!("{name} keeps hold of the weapon."),
         ),
     };
     Message::new(tone, &ko, &en)
 }
 
-pub(super) fn steal_message(result: Steal, name: &str) -> Message {
+pub(super) fn steal_message(result: Steal, [name_ko, name]: &[String; 2]) -> Message {
     let (tone, ko, en) = match result {
         Steal::Taken => (
             Tone::Good,
-            format!("{name}에게서 몰래 훔쳤다!"),
+            format!("{name_ko}에게서 몰래 훔쳤다!"),
             format!("You sneakily steal from {name}!"),
         ),
         Steal::Missed => (
             Tone::Warn,
-            format!("{name}에게서 못 훔쳤지만 들키지 않았다."),
+            format!("{name_ko}에게서 못 훔쳤지만 들키지 않았다."),
             format!("You failed to steal from {name}, unnoticed."),
         ),
         Steal::Caught => (
             Tone::Warn,
-            format!("{name}에게서 훔치다 들켰다!"),
+            format!("{name_ko}에게서 훔치다 들켰다!"),
             format!("You failed to steal from {name}!"),
         ),
     };
