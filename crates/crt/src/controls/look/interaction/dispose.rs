@@ -36,6 +36,7 @@ const SQUARE: u64 = STORE + 10;
 const KEG: u64 = STORE + 20;
 /// The number of a vehicle or of a container follows.
 const VEHICLE: u64 = (1 << 51) + (1 << 50);
+const TANKS: u64 = VEHICLE + (1 << 40);
 const VESSEL: u64 = 1 << 52;
 
 /// The text field for a part of the drink.
@@ -91,6 +92,8 @@ enum Stage {
     /// The meal has a warning.
     Warning,
     Containers,
+    /// The tank of this vehicle, when more than one takes the drink.
+    Tanks(u32),
     /// The square, for this many charges or for all.
     Squares(Option<u16>),
 }
@@ -132,14 +135,20 @@ fn vessel_name(game: &Session, id: u64, lang: Language) -> String {
     it.map_or_else(String::new, |it| view.line_name(&game.mission, it))
 }
 
+/// The parts of this vehicle that take the drink.
+fn tanks(world: &World, vehicle: u32, vessel: u64) -> Vec<usize> {
+    let options = world.vehicle_tank_options(vehicle).into_iter();
+    options
+        .filter(|o| !o.drain && o.item == vessel)
+        .map(|o| o.part)
+        .collect()
+}
+
 /// The vehicles in reach with a tank for the drink.
-fn tanks(world: &World, vessel: u64) -> Vec<u32> {
-    let takes = |id| {
-        let options = world.vehicle_tank_options(id);
-        options.iter().any(|o| !o.drain && o.item == vessel)
-    };
+fn tankers(world: &World, vessel: u64) -> Vec<u32> {
     let near = VehicleMenu::nearby(world).into_iter().map(|v| v.id);
-    near.filter(|&id| takes(id)).collect()
+    near.filter(|&id| !tanks(world, id, vessel).is_empty())
+        .collect()
 }
 
 fn menu_words(words: (&str, &str), names: impl Fn(Language) -> Vec<String>) -> Message {
@@ -164,6 +173,7 @@ impl Disposal {
             id == self.vessel
                 && match self.stage {
                     Stage::Squares(Some(n)) => (1..=stack.charges).contains(&n),
+                    Stage::Tanks(id) => tanks(world, id, self.vessel).len() > 1,
                     _ => true,
                 }
         }) && menu.edit.as_ref().map_or(true, |edit| {
@@ -219,7 +229,7 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
             }
             let container = tr("보관용기에 따르기", "Pour into a container");
             option(&mut list, CONTAINER, 'c', container);
-            for id in tanks(world, vessel) {
+            for id in tankers(world, vessel) {
                 let name = world
                     .vehicle(id)
                     .map_or("", |v| lang.vehicle_name(world, v));
@@ -267,6 +277,31 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
                 let room = full.saturating_add(world.remaining_charges(id, stack.kind));
                 let name = vessel_name(game, id, lang);
                 numbered(&mut list, VESSEL + id, &format!("{name} ({full}/{room})"));
+            }
+        }
+        Stage::Tanks(id) => {
+            let def = world.item_definition(stack.kind);
+            let litres = def.map_or(0.0, |def| {
+                let ml = f64::from(stack.charges) * def.volume_ml as f64;
+                (ml / f64::from(def.stack_size) / 100.0).ceil() / 10.0
+            });
+            let words = tr(
+                "%1$sL %2$s 대상 탱크 선택",
+                "Select target tank for %1$sL %2$s",
+            );
+            let name = kind_name(lang, world, stack.kind);
+            list.title = format_printf(words, &[&format!("{litres:.1}"), name]);
+            let parts = world.vehicle(id).map_or(&[][..], |v| &v.parts);
+            for part in tanks(world, id, vessel) {
+                let tank = &parts[part];
+                let name = lang.vehicle_part_name(world, &tank.part);
+                auto(&mut list, TANKS + part as u64, name);
+                let held = tank.fuel.as_deref().filter(|_| tank.charges > 0);
+                let held = held.and_then(|fuel| world.map().catalog().item_kind(fuel));
+                if let (Some(kind), Some(row)) = (held, list.rows.last_mut()) {
+                    let held = kind_name(lang, world, kind);
+                    row.cells.push(format!("{held} ({})", tank.charges));
+                }
             }
         }
         Stage::Squares(amount) => {
@@ -346,11 +381,16 @@ fn pour(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             (at_place(&game.mission.world, words, at, Some(stack)), rest)
         }
         TANK => {
-            let id: u32 = text.parse()?;
-            let near = tanks(world, vessel).contains(&id);
+            // The part is only named when there was a choice.
+            let mut words = text.split(' ');
+            let id: u32 = words.next().unwrap_or_default().parse()?;
+            let chosen: Option<usize> = words.next().map(str::parse).transpose()?;
+            ensure!(words.next().is_none(), "invalid pour");
+            let near = tankers(world, vessel).contains(&id);
             let options = world.vehicle_tank_options(id).into_iter();
             let fill = options
                 .filter(|_| near)
+                .filter(|o| chosen.map_or(true, |part| o.part == part))
                 .find(|o| !o.drain && o.item == vessel)
                 .context("no tank")?;
             let (part, amount) = (fill.part, fill.available);
@@ -575,8 +615,19 @@ impl Session<'_> {
             _ if row >= VESSEL => {
                 return self.dispose_pour(vessel, INTO, (row - VESSEL).to_string());
             }
+            _ if row >= TANKS => {
+                let Stage::Tanks(id) = disposal.stage else {
+                    bail!("no tank to choose");
+                };
+                return self.dispose_pour(vessel, TANK, format!("{id} {}", row - TANKS));
+            }
             _ if row >= VEHICLE => {
-                return self.dispose_pour(vessel, TANK, (row - VEHICLE).to_string());
+                let id = u32::try_from(row - VEHICLE)?;
+                if tanks(world, id, vessel).len() > 1 {
+                    self.dispose_stage(Stage::Tanks(id));
+                    return Ok(());
+                }
+                return self.dispose_pour(vessel, TANK, id.to_string());
             }
             _ => bail!("no such choice"),
         }
