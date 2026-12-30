@@ -136,6 +136,15 @@ impl<'a> World<'a> {
             !self.may_hover(&self.map, self.player) || self.vehicle_at(self.player).is_some(),
             "nothing holds the survivor in the air"
         );
+        for n in self.npcs().filter(|n| n.alive()) {
+            let hangs = self
+                .zone_map(&n.zone)
+                .is_some_and(|map| self.may_hover(map, n.position));
+            ensure!(
+                !hangs || self.vehicle_in_zone(&n.zone, n.position).is_some(),
+                "nothing holds a resident in the air"
+            );
+        }
         Ok(())
     }
 

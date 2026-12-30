@@ -348,6 +348,15 @@ impl World<'_> {
             .map(|m| (m.spawn_index, m.position))
             .filter(|(slot, _)| !v.parts.iter().any(|p| p.systems.harness == Some(*slot)))
             .collect();
+        // So does everybody who stands between the seats.
+        let standing: Vec<_> = self
+            .npcs()
+            .filter(|n| n.alive() && n.zone == old && v.occupies(n.position))
+            .map(|n| n.id)
+            .collect();
+        for id in standing {
+            self.npc_mut(id).zone = dest.to_owned();
+        }
         report.produced.extend(self.shed_vehicle_cables(v.id));
         let mut next = v.clone();
         next.zone = dest.to_owned();

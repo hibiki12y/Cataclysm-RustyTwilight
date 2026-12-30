@@ -676,6 +676,16 @@ impl World<'_> {
                 .at(p)
                 .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
     }
+    /// Whether an import can put a passenger of an aircraft here. The fleet
+    /// arrives after the people.
+    fn imported_aloft(&self, zone: &str, p: Point) -> bool {
+        self.elapsed_moves == 0
+            && zone == self.active_zone()
+            && p != self.player
+            && self.may_hover(&self.map, p)
+            && self.npc_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+    }
     /// Where a resident can walk, which includes a parked vehicle. Nobody is
     /// put there: that is [`Self::npc_square_free`].
     fn npc_can_enter(&self, p: Point) -> bool {
@@ -715,7 +725,8 @@ impl World<'_> {
     ) -> Result<u32> {
         let c = self.community.as_ref().context("community disabled")?;
         ensure!(
-            c.state.npcs.len() < MAX_NPCS && self.spawn_square_free(&zone, at),
+            c.state.npcs.len() < MAX_NPCS
+                && (self.spawn_square_free(&zone, at) || self.imported_aloft(&zone, at)),
             "blocked NPC position"
         );
         let rule = c

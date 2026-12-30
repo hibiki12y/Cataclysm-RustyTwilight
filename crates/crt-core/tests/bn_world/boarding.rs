@@ -538,7 +538,8 @@ fn a_native_resident_keeps_their_saved_dexterity() {
 }
 
 /// A small electric helicopter two floors above a field. For a pilot the
-/// floor between is missing, as BN does not save plain air.
+/// floor between is missing, as BN does not save plain air. A follower sits
+/// behind the first seat.
 fn helicopter(control: bool) -> Files {
     let part =
         |id: &str, item: &str, x| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":0});
@@ -550,13 +551,23 @@ fn helicopter(control: bool) -> Files {
         part("engine_electric_large", "motor_large", -1),
         part("small_civilian_rotors", "small_helicopter_rotor", -1),
         part("storage_battery", "storage_battery", -1),
+        part("frame_cross", "frame", -2),
+        part("seat", "seat", -2),
     ];
-    parts[1]["passenger_id"] = json!(1);
-    parts[1]["flags"] = json!(1);
+    for (seat, person) in [(1, 1), (8, 2)] {
+        parts[seat]["passenger_id"] = json!(person);
+        parts[seat]["flags"] = json!(1);
+    }
     parts[6]["base"]["charges"] = json!(50_000);
     let craft = json!({"type":"SmallFlier1","name":"Wasp","posx":5,"posy":5,
         "faceDir":0,"velocity":1788,"engine_on":true,"flying":true,"parts":parts});
-    let f = source(vehicle(), control, false);
+    let f = source(vehicle(), control, true);
+    let people = f.0.join("o.-1.-1");
+    let text = fs::read_to_string(&people).unwrap();
+    let (header, body) = text.split_at(text.find('{').unwrap());
+    let mut people_there: Value = serde_json::from_str(body).unwrap();
+    people_there["npcs"][0]["abs_pos"] = json!([-9, -7, 2]);
+    fs::write(&people, format!("{header}{people_there}")).unwrap();
     for z in (0..=2).filter(|&z| z != 1 || !control) {
         let ground = if z == 0 { "t_grass" } else { "t_open_air" };
         for (x, y) in (-2_i32..=1).flat_map(|x| (-2..=1).map(move |y: i32| (x, y))) {
@@ -605,6 +616,7 @@ fn start_aloft(save: &BnSave) -> World<'static> {
 /// save. A passenger whose autopilot steers keeps the engine too. The saved
 /// ground below must come along although no stair joins it: the logs that do
 /// not fit into the pockets fell there, and the pilot can land beside them.
+/// The follower keeps the seat all the way down.
 #[test]
 fn a_save_from_the_air_opens_in_the_air() {
     for control in [true, false] {
@@ -618,6 +630,12 @@ fn a_save_from_the_air_opens_in_the_air() {
         let report = w.flight_report(1).unwrap();
         assert!(report.flying && report.lift > report.weight, "{report:?}");
         assert_eq!(w.passenger_only(), !control);
+        let river = |w: &World| {
+            let n = w.npcs().find(|n| n.name == "River").unwrap();
+            let gap = (n.position.x + 2, n.position.y) == (w.player().x, w.player().y);
+            (n.zone == w.active_zone(), gap, w.is_vehicle_passenger(n.id))
+        };
+        assert_eq!(river(&w), (true, true, true));
         let below = w.player();
         assert!(w.items_at(below).is_empty());
         if control {
@@ -636,6 +654,7 @@ fn a_save_from_the_air_opens_in_the_air() {
             for z in [1, 0] {
                 w.drive_native_vehicle(Climb { up: false }).unwrap();
                 assert_eq!(w.map().elevation(), z);
+                assert_eq!(river(&w), (true, true, true));
             }
             assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_grass");
             assert!(w
