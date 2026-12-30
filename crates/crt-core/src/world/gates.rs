@@ -17,9 +17,10 @@
 // Release 0.214.0 ended at 85a329d65010578c47af3bd5b57de713cbf655b6.
 // Release 0.215.0 ended at f2372f9df381776b193c25f25f4400452d001a88.
 // Release 0.216.0 ended at 02e60bd9c9d9b8961d0172c2a152963083d054e7.
+// Release 0.217.0 ended at e6cbdc7ed3cb4f6664b9263d4b0e24055688c484.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 10;
+pub const OPEN: u16 = 11;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -262,8 +263,8 @@ pub const ROBOT_MENU_HOOKS: u16 = 3; // A03
 pub const ROBOT_NEW_GAMES: u16 = 8; // mechs and pets of a start without BN import
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
-pub const SENSES_KINDS: u16 = OPEN; // avatar::memorize_tile
-pub const SENSES_LIGHT: u16 = OPEN; // map::generate_lightmap, shadowcasting.cpp
+pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
+pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
