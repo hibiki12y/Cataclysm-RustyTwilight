@@ -597,6 +597,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             if game.mode == Mode::Move {
                 game.ask_interrupted();
             }
+            game.remember_lore();
             reply
         }
         Err(refusal) => {

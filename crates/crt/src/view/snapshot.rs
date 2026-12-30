@@ -235,7 +235,7 @@ pub(crate) struct Hud {
     pub safe_mode: Option<SafeModeHud>,
     /// Current tile sound level (`None` when deaf).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sound: Option<u8>,
+    pub sound: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deaf: Option<bool>,
     /// How well the survivor sees fine work: 1 (bright) to 5 (very dark).
@@ -905,7 +905,7 @@ impl Hud {
         let (sound, deaf, light, scent) = if world.senses_enabled() {
             let is_deaf = world.is_deaf();
             (
-                (!is_deaf).then(|| world.sound_at(here)),
+                (!is_deaf).then(|| sound_shown(game)),
                 is_deaf.then_some(true),
                 Some(world.light_step()),
                 Some(world.scent_at(here)),
@@ -1537,6 +1537,17 @@ fn mini_waypoint([x, y, z]: [i32; 3], [tx, ty, tz]: [i32; 3], center: u8) -> (u8
         std::cmp::Ordering::Less => 'v',
     };
     (project(dx), project(dy), glyph)
+}
+
+/// The number behind "Sound" in the sidebar, as the options window chooses it.
+pub(super) fn sound_shown(game: &Session) -> i32 {
+    let world = &game.mission.world;
+    if game.mission.asks_at_pickup() && world.in_wave(crt_core::gates::UI_WORLD_OPTIONS) {
+        let level = world.sound_level(game.action_start());
+        game.scenario_controls.sound_display.value(level)
+    } else {
+        world.sound_at(world.player()).into()
+    }
 }
 
 fn build_overmap_mini(
@@ -2691,7 +2702,7 @@ impl Snapshot {
                                 size.0,
                                 size.1,
                                 game.spectator_overmap_center(),
-                                &[],
+                                None,
                             )
                         } else {
                             view.campaign_map_with_notes(game, size.0, size.1, &notes)
@@ -2757,6 +2768,7 @@ impl Snapshot {
                         game.overmap_player(),
                         grid,
                         game.overmap_waypoint,
+                        language,
                     )
                     .with_travel(&game.map_travel)
                     .with_mark_cells(grid, |at| {

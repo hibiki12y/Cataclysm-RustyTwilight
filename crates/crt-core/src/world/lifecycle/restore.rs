@@ -385,7 +385,7 @@ impl World<'_> {
                     self.elapsed_moves,
                     rots,
                     self.food_temperature_enabled(),
-                    self.world_options(),
+                    self.fastest_rot_options(),
                     f.rots_from,
                 )?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));

@@ -55,7 +55,7 @@ impl NativeOptions {
         *self == Self::default()
     }
 
-    pub(super) fn valid(self) -> bool {
+    pub(in crate::world) fn valid(self) -> bool {
         self.rot <= 10_000
             && self.construction <= 1000
             && self.crafting <= 1000

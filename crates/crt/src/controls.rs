@@ -1,9 +1,10 @@
 pub(crate) mod alarm;
 mod arrest;
 mod artifacts;
+mod auto_notes;
 mod bionic_powers;
 mod bn;
-pub(crate) use bn::ScenarioControls;
+pub(crate) use bn::{MapView, ScenarioControls};
 mod body;
 pub(crate) mod campaign;
 mod care;
@@ -42,6 +43,7 @@ pub(crate) mod messages;
 mod minirose;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
+pub(crate) mod options;
 mod panel_list;
 pub(crate) mod pickup_rules;
 mod powers;
@@ -437,8 +439,9 @@ pub struct Session<'a> {
     export_language: crate::view::Language,
     /// Player-written overmap notes saved in the checkpoint when non-empty.
     pub(crate) map_notes: crate::map_notes::MapNotes,
+    pub(crate) note_watch: crate::map_notes::auto::NoteWatch,
     /// Inspection starts at the survivor each time the overmap is opened.
-    overmap_cursor: Option<[i32; 3]>,
+    pub(crate) overmap_cursor: Option<[i32; 3]>,
     /// Transient browsing state, never a part of a checkpoint or replay.
     pub(crate) overmap_search: Option<Box<crate::map_notes::MapSearch>>,
     /// Private travel previews are discarded on exit and are never saved.
@@ -513,6 +516,7 @@ impl<'a> Session<'a> {
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
+            note_watch: Default::default(),
             overmap_cursor: None,
             overmap_search: None,
             map_travel: Default::default(),
@@ -524,6 +528,8 @@ impl<'a> Session<'a> {
             overmap_route: None,
         };
         session.observe_scenario_edges();
+        session.note_watch = crate::map_notes::auto::NoteWatch::new(&session.mission);
+        session.note_start();
         let opened = session.resume_sleep_question();
         debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
@@ -678,6 +684,7 @@ impl<'a> Session<'a> {
 
     fn commit(&mut self, told: Told) {
         self.observe_scenario_edges();
+        self.write_auto_notes();
         // Construction or destruction can remove the selected stair.
         if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
             self.guide_stair = None;

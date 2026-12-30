@@ -140,6 +140,33 @@ export const BN_COLORS = Object.freeze({
   WHITE: '#ffffff',
 });
 
+/** The colours of text in BN's color manager, by the name of our CSS variable. */
+export const TEXT_COLORS = Object.freeze({
+  white: 'c_white', gray: 'c_light_gray', dgray: 'c_dark_gray', red: 'c_red', green: 'c_green', blue: 'c_blue',
+  cyan: 'c_cyan', magenta: 'c_magenta', brown: 'c_brown', lred: 'c_light_red', lgreen: 'c_light_green',
+  lblue: 'c_light_blue', lcyan: 'c_light_cyan', lmagenta: 'c_pink', yellow: 'c_yellow',
+});
+
+/** The colours that the player shows in place of others. */
+function cleanColors(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const known = id => typeof id === 'string' && Object.hasOwn(TEXT_COLORS, id);
+  const entries = Object.entries(raw).filter(([from, to]) => known(from) && known(to) && from !== to);
+  return entries.length ? Object.fromEntries(entries) : null;
+}
+
+const shownColors = {};
+
+/** Applies the player's colours to the text of the page and of its canvases. */
+export function showColors(colors, style) {
+  for (const id of Object.keys(TEXT_COLORS)) {
+    const custom = colors?.[id];
+    if (custom) style.setProperty(`--bn-${id}`, BN_COLORS[custom.toUpperCase()]);
+    else style.removeProperty(`--bn-${id}`);
+    shownColors[BN_COLORS[id.toUpperCase()]] = custom && BN_COLORS[custom.toUpperCase()];
+  }
+}
+
 /**
  * Normalizes a sidebar style name to one of SIDEBAR_STYLES.
  * @param {unknown} raw
@@ -1589,6 +1616,11 @@ function overmapKey(key, snapshot, event) {
   const mark = overmapMarkCommand(snapshot.map_notes, key);
   if (mark) return event.repeat ? null : command(mark);
   if (snapshot.map_notes && ['N', 'L', 'D', 'G', '/'].includes(key)) return local('note_' + key);
+  // An older server knows none of these switches.
+  if (snapshot.chart_tiles?.view) {
+    if (key === 'B' && snapshot.map_notes) return local('note_B');
+    if (['O', 'A', 'C', 'T'].includes(key)) return event.repeat ? local('noop') : character(key);
+  }
   if (key === 'PageUp') return character('<');
   if (key === 'PageDown') return character('>');
   if (['0', '.', '<', '>', 'f', 'm', 'M', 'z', 'Z'].includes(key)) return character(key);
@@ -1847,9 +1879,11 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     if (key === '8' || key === '2') return press(LIST_DIRECTIONS.get(key));
   }
   if (mode === 'panel' && snapshot.list?.id === 'listitems') return nearbyKey(key, event, snapshot.list);
-  if (mode === 'panel' && ['factions', 'perks', 'scoreboard'].includes(snapshot.list?.id)) {
+  if (mode === 'panel' && ['factions', 'perks', 'scoreboard', 'options'].includes(snapshot.list?.id)) {
     const keys = snapshot.list?.actions?.map(a => a.key);
-    if (key === 'Tab' || ['[', ']', 'ArrowLeft', 'ArrowRight'].includes(key)) {
+    // In the options of BN the arrows belong to the value of a row.
+    const arrows = snapshot.list.id === 'options' ? [] : ['ArrowLeft', 'ArrowRight'];
+    if (['Tab', '[', ']', ...arrows].includes(key)) {
       const previous = key === '[' || key === 'ArrowLeft' || (key === 'Tab' && event.shiftKey);
       const tab = previous ? 'b' : 't';
       if (!keys || keys.includes(tab)) return character(tab);
@@ -2392,6 +2426,8 @@ export function sanitizePreferences(raw) {
   if (hidden) prefs.hidden_panels = hidden;
   const letters = cleanPowerLetters(raw.power_letters);
   if (letters) prefs.power_letters = letters;
+  const colors = cleanColors(raw.colors);
+  if (colors) prefs.colors = colors;
   return prefs;
 }
 
@@ -2477,7 +2513,7 @@ export function xtermColor(index) {
     return null;
   }
   if (index < 16) {
-    return ANSI_16[index];
+    return shownColors[ANSI_16[index]] ?? ANSI_16[index];
   }
   if (index < 232) {
     const i = index - 16;

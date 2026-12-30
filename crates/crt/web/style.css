@@ -29,7 +29,7 @@
   --bn-lcyan: #00f0ff;
   --bn-white: #ffffff;
   --bn-hilite: #222222;
-  --bn-select: var(--bn-blue);
+  --bn-select: #0a0adc;
   --bg: var(--bn-black);
   --surface: #0a0a0a;
   --surface-hi: #181818;
@@ -2792,35 +2792,35 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 /* Static xterm-256 classes for CSP style-src 'self' (zero element.style.*) */
 .xt-fg-0 { color: #000000; }
 .xt-bg-0 { background-color: #000000; }
-.xt-fg-1 { color: #ff0000; }
+.xt-fg-1 { color: var(--bn-red); }
 .xt-bg-1 { background-color: #ff0000; }
-.xt-fg-2 { color: #006e00; }
+.xt-fg-2 { color: var(--bn-green); }
 .xt-bg-2 { background-color: #006e00; }
-.xt-fg-3 { color: #61381c; }
+.xt-fg-3 { color: var(--bn-brown); }
 .xt-bg-3 { background-color: #61381c; }
-.xt-fg-4 { color: #0a0adc; }
+.xt-fg-4 { color: var(--bn-blue); }
 .xt-bg-4 { background-color: #0a0adc; }
-.xt-fg-5 { color: #8b3a62; }
+.xt-fg-5 { color: var(--bn-magenta); }
 .xt-bg-5 { background-color: #8b3a62; }
-.xt-fg-6 { color: #0096b4; }
+.xt-fg-6 { color: var(--bn-cyan); }
 .xt-bg-6 { background-color: #0096b4; }
-.xt-fg-7 { color: #969696; }
+.xt-fg-7 { color: var(--bn-gray); }
 .xt-bg-7 { background-color: #969696; }
-.xt-fg-8 { color: #636363; }
+.xt-fg-8 { color: var(--bn-dgray); }
 .xt-bg-8 { background-color: #636363; }
-.xt-fg-9 { color: #ff9696; }
+.xt-fg-9 { color: var(--bn-lred); }
 .xt-bg-9 { background-color: #ff9696; }
-.xt-fg-10 { color: #00ff00; }
+.xt-fg-10 { color: var(--bn-lgreen); }
 .xt-bg-10 { background-color: #00ff00; }
-.xt-fg-11 { color: #ffff00; }
+.xt-fg-11 { color: var(--bn-yellow); }
 .xt-bg-11 { background-color: #ffff00; }
-.xt-fg-12 { color: #6464ff; }
+.xt-fg-12 { color: var(--bn-lblue); }
 .xt-bg-12 { background-color: #6464ff; }
-.xt-fg-13 { color: #fe00fe; }
+.xt-fg-13 { color: var(--bn-lmagenta); }
 .xt-bg-13 { background-color: #fe00fe; }
-.xt-fg-14 { color: #00f0ff; }
+.xt-fg-14 { color: var(--bn-lcyan); }
 .xt-bg-14 { background-color: #00f0ff; }
-.xt-fg-15 { color: #ffffff; }
+.xt-fg-15 { color: var(--bn-white); }
 .xt-bg-15 { background-color: #ffffff; }
 .xt-fg-16 { color: #000000; }
 .xt-bg-16 { background-color: #000000; }

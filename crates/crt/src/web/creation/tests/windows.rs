@@ -1019,3 +1019,92 @@ fn sleep_danger_does_not_outlive_its_attempt() {
         checkpoint::decode_with_maps(&saved, data, maps).unwrap();
     }
 }
+
+/// What: the options window changes this game, and the change is in the save.
+/// Why: a window that only shows its values would mislead, and a change of a
+/// world option must not make an older body or a rusty skill unreadable. How:
+/// type a rate of spoilage beyond the limit, turn skill rust off after it
+/// lowered a skill, choose the decibels, and load the game after each step.
+#[test]
+fn the_options_window_changes_the_running_game() {
+    let (data, maps) = checkout();
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let cells = |game: &Session| -> Vec<(String, String)> {
+        let list = &wires(game).0["list"];
+        assert_eq!(list["id"], "options");
+        let rows = list["rows"].as_array().unwrap().iter();
+        let cell = |row: &Value, at: usize| row["cells"][at].as_str().unwrap().to_owned();
+        rows.map(|row| (cell(row, 0), cell(row, 1))).collect()
+    };
+    let value = |game: &Session, name: &str| {
+        let row = cells(game).into_iter().find(|(label, _)| label == name);
+        row.unwrap_or_else(|| panic!("no {name}")).1
+    };
+    let load = |game: &Session| {
+        let bytes = checkpoint::encode(data, game).unwrap();
+        checkpoint::decode_with_maps(&bytes, data, maps).unwrap()
+    };
+    let choose = |row| Command::Choose {
+        panel: "options".into(),
+        row,
+        action: '.',
+    };
+    table.done(panel("options"), &mut game);
+    assert_eq!(value(&game, "Sound Display Type"), "Rough Tiles");
+    let quiet = wires(&game).0["hud"]["sound"].as_i64().unwrap();
+    table.done(choose(7), &mut game);
+    assert_eq!(value(&game, "Sound Display Type"), "Decibels");
+    assert!(wires(&game).0["hud"]["sound"].as_i64().unwrap() > quiet);
+    table.done(choose(4), &mut game);
+    assert_eq!(value(&game, "Auto notes (stairs)"), "True");
+
+    table.press(Input::Char('t'), &mut game);
+    assert_eq!(value(&game, "Food spoilage rate scaling factor"), "1.00");
+    table.done(choose(8), &mut game);
+    // The field opens with the value of now, which is erased first.
+    let write = |table: &mut Table, game: &mut Session<'static>, text: &str| {
+        while !game.text_field().unwrap().text.is_empty() {
+            table.press(Input::Backspace, game);
+        }
+        table.done(Command::Text { text: text.into() }, game);
+        table.press(Input::Enter, game);
+    };
+    write(&mut table, &mut game, "0.5");
+    assert_eq!(value(&game, "Food spoilage rate scaling factor"), "0.50");
+    table.done(choose(10), &mut game);
+    write(&mut table, &mut game, "99999");
+    assert_eq!(value(&game, "Crafting speed percentage"), "1000%");
+
+    table.press(Input::Char('t'), &mut game);
+    let first = value(&game, "Skill rust");
+    for _ in 0..5 {
+        let copy = load(&game);
+        assert_eq!(copy.commands(), game.commands());
+        table.done(choose(11), &mut game);
+    }
+    assert_eq!(value(&game, "Skill rust"), first);
+    table.press(Input::Esc, &mut game);
+    let mut copy = play("evacuee", "unemployed");
+    copy.replay(game.commands()).unwrap();
+    // The preferences of the player are saved beside the commands.
+    copy.scenario_controls = game.scenario_controls.clone();
+    assert!(checkpoint::encode(data, &copy).unwrap() == checkpoint::encode(data, &game).unwrap());
+}
+
+/// What: a wait to the end of its time closes with BN's sentence. Why: the log
+/// said "57600.00 s" after a wait until midnight. How: wait in the shelter for
+/// the first time on the list and read the log.
+#[test]
+fn a_wait_ends_with_a_sentence() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.done(panel("wait"), &mut game);
+    let start = game.mission.world.elapsed_moves();
+    // A survivor with a clock first chooses between a wait and an alarm.
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Enter, &mut game);
+    assert!(game.mission.world.elapsed_moves() > start);
+    let log = wires(&game).0["messages"].to_string();
+    assert!(log.contains("You finish waiting"), "{log}");
+}

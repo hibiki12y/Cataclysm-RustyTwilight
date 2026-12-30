@@ -473,11 +473,14 @@ impl PanelMenu {
         self.id == super::bn::FACTIONS.id
             || self.id == super::bn::PERKS.id
             || self.id == super::statistics::SCOREBOARD.id
+            || self.id == super::options::PANEL.id
     }
 
     fn tab_count(&self, game: &Session) -> usize {
         if self.id == super::statistics::SCOREBOARD.id {
             crate::view::statistics::SCORE_TABS.len()
+        } else if self.id == super::options::PANEL.id {
+            super::options::TABS.len()
         } else {
             self.social_tab_count(game)
         }
