@@ -377,7 +377,7 @@ impl World<'_> {
             ensure!(
                 (self.pet_bags || m.timers.thrall)
                     && m.summon.is_none()
-                    && (m.leash_pet() || converted || self.lapsed_pay_bot(m))
+                    && (m.leash_pet_in_save() || converted || self.lapsed_pay_bot(m))
                     && change != &BagChange::default()
                     && (!change.removed || original)
                     && (!change.unflagged || self.lapsed_pay_bot(m) && m.bag_attached()),

@@ -56,8 +56,8 @@ pub(in crate::world) const DISAPPEAR: NamedAttack = NamedAttack {
     prepare: |world, turn| {
         world.lifecycle.as_ref()?;
         let idx = world.monster_index(turn.slot)?;
-        // Summoned creatures (`mon_mirror_image`) expire via `Summon::until`.
-        if world.zombies[idx].summon.is_some() {
+        // Summons (`mon_mirror_image`) and hallucinations end by themselves.
+        if world.zombies[idx].is_passing() {
             return None;
         }
         Some(Plan {

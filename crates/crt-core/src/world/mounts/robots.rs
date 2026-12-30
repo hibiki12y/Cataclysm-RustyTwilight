@@ -231,7 +231,7 @@ impl World<'_> {
     fn robot_target(&self, dir: Direction) -> Option<usize> {
         let index = self.examined_robot(dir)?;
         let m = &self.zombies[index];
-        (m.summon.is_none() && m.robot_controls()).then_some(index)
+        (!m.is_passing() && m.robot_controls()).then_some(index)
     }
 
     fn security_card(&self, id: &str) -> Option<u64> {
