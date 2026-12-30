@@ -4,7 +4,7 @@ use super::{
     nested, scenario_section, sites::lab::scenario_lab, GeneratedMap, MapLibrary, Neighbors,
     SiteSection,
 };
-use crate::{overmap::SECTOR_SIZE, Catalog, Point};
+use crate::{gates, overmap::SECTOR_SIZE, Catalog, Point, Wave};
 use anyhow::{ensure, Result};
 
 fn orientation(id: &str) -> (&str, u16) {
@@ -13,6 +13,29 @@ fn orientation(id: &str) -> (&str, u16) {
         .zip(0..)
         .find_map(|(suffix, turns)| Some((id.strip_suffix(suffix)?, turns)))
         .unwrap_or((id, 0))
+}
+
+/// The rooms that the laboratories of a game have. Earlier games keep the
+/// ground that they had, and each rule has all rooms of the one before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd)]
+pub(crate) enum LabRules {
+    Plain,
+    /// The whole Central Lab, and the accidents of every laboratory.
+    Whole,
+    /// The rooms beside a sewer, a slime pit or an ant hill too.
+    Beside,
+}
+
+impl LabRules {
+    pub(crate) fn of(wave: Wave) -> Self {
+        if wave.reaches(gates::W_LAB_NEIGHBORS) {
+            Self::Beside
+        } else if wave.reaches(gates::W_CENTRAL_LAB) {
+            Self::Whole
+        } else {
+            Self::Plain
+        }
+    }
 }
 
 /// The sections that the games before `W_CENTRAL_LAB` left as bare earth.
@@ -29,22 +52,23 @@ pub(crate) fn late_section(id: &str) -> bool {
 }
 
 impl MapLibrary {
-    /// `full_labs` draws the whole Central Lab and the accidents of every
-    /// laboratory. Earlier games keep the ground that they had.
     pub(crate) fn scenario_tile<'a>(
         &self,
         data: &'a Catalog,
         terrain: &str,
         around: &Neighbors,
         (seed, z): (u64, i32),
-        full_labs: bool,
+        labs: LabRules,
     ) -> Result<GeneratedMap<'a>> {
         let (id, facing) = if data.geography()?.is_linear(terrain) {
             (terrain, 0)
         } else {
             orientation(terrain)
         };
-        ensure!(full_labs || !late_section(id), "{id} is new to this game");
+        ensure!(
+            labs >= LabRules::Whole || !late_section(id),
+            "{id} is new to this game"
+        );
         // JSON spans draw a river_shore predecessor. Supply its wet sides
         // here so adjacent rotated spans keep the river running underneath.
         let shore = matches!(
@@ -61,7 +85,7 @@ impl MapLibrary {
         let full =
             |g: &GeneratedMap<'_>| (g.map.width(), g.map.height()) == (SECTOR_SIZE, SECTOR_SIZE);
         let (mut placed, turns) =
-            if let Some(mut lab) = scenario_lab(data, self, id, around, (seed, z), full_labs)? {
+            if let Some(mut lab) = scenario_lab(data, self, id, around, (seed, z), labs)? {
                 let turns = if z == 0 { facing } else { 0 };
                 nested::rotate_section(&mut lab, turns)?;
                 (lab, turns)
@@ -106,7 +130,8 @@ mod tests {
             ("church_steeple_end_south", "church_steeple_end", 2, 5),
             ("road_end_south", "road_end_south", 0, 0),
         ] {
-            let tile = maps.scenario_tile(data, name, &Neighbors::default(), (42, z), true)?;
+            let tile =
+                maps.scenario_tile(data, name, &Neighbors::default(), (42, z), LabRules::Beside)?;
             let part = tile.map.section.as_ref().unwrap();
             assert_eq!(part.map, id);
             assert_eq!(part.turns, turns);

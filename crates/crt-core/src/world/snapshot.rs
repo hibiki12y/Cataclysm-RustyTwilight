@@ -584,6 +584,9 @@ impl<'a> World<'a> {
         next.carriers = Default::default();
         next.drop_states = Default::default();
         next.features = s.features.clone();
+        if let Some(breeding) = &mut next.features.breeding {
+            breeding.forget_hallucinations();
+        }
         next.check_feature_waves()?;
         // The rules below compare the save with the body as it was handed over.
         next.control_baseline()?;
@@ -741,11 +744,7 @@ impl<'a> World<'a> {
                         && next.rescued_slot(&area.id) != Some(m.spawn_index)),
                 "a deactivated turret is still present"
             );
-            alive += zone
-                .monsters
-                .iter()
-                .filter(|m| m.summon.is_none() && !m.is_hallucination())
-                .count();
+            alive += zone.monsters.iter().filter(|m| !m.is_passing()).count();
             if active {
                 next.zones.active = Some(area.id.clone());
                 next.map = zone.map;

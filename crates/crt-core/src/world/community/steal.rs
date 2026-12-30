@@ -1,7 +1,7 @@
 //! The survivor picks a pocket, the "Steal" entry of BN `game::npc_menu` and
 //! `avatar_funcs::try_steal_from_npc`. The caller asks "You may be attacked!"
 //! first.
-use super::World;
+use super::{NpcReport, World};
 use crate::{random::Random, Item};
 use anyhow::{ensure, Context, Result};
 
@@ -58,7 +58,9 @@ impl World<'_> {
         let stock = npc.stock.iter().filter_map(|(name, &count)| {
             let def = catalog.item_definition(name)?;
             Some(Pocketed {
-                kind: catalog.item_kind(name).filter(|_| !def.liquid)?,
+                kind: catalog
+                    .item_kind(name)
+                    .filter(|_| !def.liquid || self.bottle(name).is_some())?,
                 count: count.min(1),
                 source: Source::Stock(name.clone()),
             })
@@ -127,9 +129,15 @@ impl World<'_> {
                 if *held == 0 {
                     stock.remove(name);
                 }
-                let mut made = Vec::new();
-                self.make_product(name, 1, self.player, None, &mut made)?;
-                made
+                if self.bottle(name).is_some() {
+                    let mut report = NpcReport::default();
+                    self.hand_pack(name, &mut report)?;
+                    report.received
+                } else {
+                    let mut made = Vec::new();
+                    self.make_product(name, 1, self.player, None, &mut made)?;
+                    made
+                }
             }
         };
         for item in taken {

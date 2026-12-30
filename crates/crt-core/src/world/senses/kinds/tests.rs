@@ -65,7 +65,7 @@ fn a_reload_keeps_the_kinds_of_remembered_squares() -> Result<()> {
 /// before this one.
 #[test]
 fn earlier_games_keep_only_letters() -> Result<()> {
-    for release in ["0.212.0", "0.213.0"] {
+    for release in ["0.212.0", "0.213.0", "0.214.0", "0.215.0"] {
         let world = shelter(Wave::of_release(release).unwrap())?;
         assert!(world.remembered(world.player()).is_some());
         assert_eq!(world.remembered_kind(world.player()), 0);
