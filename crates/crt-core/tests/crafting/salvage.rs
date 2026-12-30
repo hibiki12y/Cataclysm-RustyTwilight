@@ -155,10 +155,10 @@ fn skill_and_a_workbench_speed_the_work() {
 
 /// Why: each material needs a tool of one of BN's qualities, and counted
 /// products come as charges. How: a sword needs a saw, gives 28.5 scrap minus
-/// the loss, and a knife alone is refused. With a hammer only the wood can
-/// be recovered with a knife, and only the steel with a metal saw.
+/// the loss, and a knife alone is refused. A tool for the wood or for the
+/// steel of a hammer is enough, and BN then gives both.
 #[test]
-fn a_cut_recovers_only_materials_the_tools_can_handle() {
+fn a_tool_for_one_material_cuts_the_whole_item() {
     let mut w = shop(0, 12);
     give(&mut w, "knife_butcher");
     let sword = lay(&mut w, 1, "sword_metal");
@@ -168,33 +168,36 @@ fn a_cut_recovers_only_materials_the_tools_can_handle() {
     assert_eq!((report.moves, report.end), (4500, WorkEnd::Finished));
     assert_eq!(charges(&w, 0, "scrap"), 28);
 
-    for (knife, saw, expected) in [
-        (true, false, (0, 1)),
-        (false, true, (5, 0)),
-        (true, true, (5, 1)),
+    for tools in [
+        &["knife_butcher"][..],
+        &["hacksaw"],
+        &["knife_butcher", "hacksaw"],
     ] {
         let mut w = shop(0, 12);
-        if knife {
-            give(&mut w, "knife_butcher");
-        }
-        if saw {
-            give(&mut w, "hacksaw");
+        for tool in tools {
+            give(&mut w, tool);
         }
         let hammer = lay(&mut w, 1, "hammer");
         cut(&mut w, hammer, 9000);
         assert_eq!(
             (charges(&w, 0, "scrap"), charges(&w, 0, "splinter")),
-            expected
+            (5, 1),
+            "{tools:?}"
         );
     }
 }
 
-/// Each half of a dryer weighs 340 g even when only one half is recoverable.
-/// Check the menu in both languages, the cost and drops for all four tool sets.
+/// What: a dryer gives its plastic and its scrap with a tool for either of
+/// them. Why: BN's `complete_salvage` never asks for the tools, although its
+/// question warns of the material without one. How: for all four tool sets
+/// compare the menu in both languages with the drops. The warning names the
+/// material and may not say that it is lost. A save in the middle holds no
+/// yield, so a build with another rule can have written it.
 #[test]
-fn a_dryer_keeps_each_materials_share() {
+fn a_dryer_gives_both_materials_with_a_tool_for_one() {
     for (knife, saw) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut w = shop(0, 12);
+        let fresh = w.clone();
         if knife {
             give(&mut w, "pockknife");
         }
@@ -218,16 +221,33 @@ fn a_dryer_keeps_each_materials_share() {
             .unwrap();
         let note = offer.plan.unwrap().note.unwrap();
         for text in [&note.ko, &note.en] {
-            assert_eq!(text.contains("6 plastic chunk"), knife, "{text}");
-            assert_eq!(text.contains("6 scrap metal"), saw, "{text}");
+            assert!(text.contains("6 plastic chunk"), "{text}");
+            assert!(text.contains("6 scrap metal"), "{text}");
         }
-        assert_eq!(note.en.contains("tools"), !knife || !saw, "{}", note.en);
-        assert_eq!(note.ko.contains("도구"), !knife || !saw, "{}", note.ko);
-        let report = cut(&mut w, dryer, 9000);
-        assert_eq!((report.moves, report.end), (1292, WorkEnd::Finished));
-        assert!(w.instance(dryer).is_none());
-        assert_eq!(charges(&w, 0, "plastic_chunk"), if knife { 6 } else { 0 });
-        assert_eq!(charges(&w, 0, "scrap"), if saw { 6 } else { 0 });
+        let (ko, en) = match (knife, saw) {
+            (true, false) => (
+                " Steel(을)를 해체하는데 필요한 적절한 도구가 없습니다.",
+                " You lack proper tools to salvage Steel.",
+            ),
+            (false, true) => (
+                " Plastic(을)를 해체하는데 필요한 적절한 도구가 없습니다.",
+                " You lack proper tools to salvage Plastic.",
+            ),
+            _ => ("", ""),
+        };
+        let list = "6 plastic chunk, 6 scrap metal";
+        assert_eq!(note.ko, format!("재료: {list}.{ko} 분해할 수도 있습니다."));
+        assert_eq!(
+            note.en,
+            format!("Yields up to {list}.{en} It could be disassembled instead.")
+        );
+        assert_eq!(cut(&mut w, dryer, 1000).end, WorkEnd::Spent);
+        let mut saved = reload(&fresh, &w);
+        let report = saved.continue_work(9000).unwrap();
+        assert_eq!((report.moves, report.end), (292, WorkEnd::Finished));
+        assert!(saved.instance(dryer).is_none());
+        assert_eq!(charges(&saved, 0, "plastic_chunk"), 6);
+        assert_eq!(charges(&saved, 0, "scrap"), 6);
     }
 }
 
@@ -494,9 +514,11 @@ fn a_batch_uses_only_tools_that_survive_earlier_cuts() {
     }
 }
 
-/// Cutting the only edge before two dryers should cost their plastic alone.
-/// Reverse the order or keep a spare knife, and compare the batch preview
-/// with the products after a save. Round each dryer before adding its yield.
+/// What: a pile gives every material too, and warns when an earlier cut
+/// takes the only edge for the plastic of two dryers. Why: BN asks again
+/// before each cut. How: reverse the order or keep a spare knife, and compare
+/// the batch preview with the products after a save. Round each dryer before
+/// adding its yield.
 #[test]
 fn mixed_materials_follow_the_batch_tool_order_across_a_save() {
     for (first, spare) in [(true, false), (false, false), (true, true)] {
@@ -528,20 +550,18 @@ fn mixed_materials_follow_the_batch_tool_order_across_a_save() {
             .unwrap();
         let can_cut_plastic = !first || spare;
         for text in [&note.ko, &note.en] {
-            assert_eq!(text.contains("12 plastic chunk"), can_cut_plastic, "{text}");
+            assert!(text.contains("12 plastic chunk"), "{text}");
             assert!(text.contains("scrap metal"), "{text}");
         }
-        assert_eq!(note.en.contains("tools"), !can_cut_plastic, "{}", note.en);
+        let warned = note.en.contains("tools to salvage Plastic.");
+        assert_eq!(warned, !can_cut_plastic, "{}", note.en);
         assert_eq!(cut_all(&mut w, 100).end, WorkEnd::Spent);
         let mut saved = reload(&fresh, &w);
         let rest = saved.continue_work(9000).unwrap();
         assert_eq!((rest.moves, &rest.end), (cost - 100, &WorkEnd::Finished));
         assert_eq!(w.continue_work(9000).unwrap(), rest);
         assert_eq!(bytes(&w), bytes(&saved));
-        assert_eq!(
-            charges(&w, 1, "plastic_chunk"),
-            if can_cut_plastic { 12 } else { 0 }
-        );
+        assert_eq!(charges(&w, 1, "plastic_chunk"), 12);
         for kind in ["scrap", "plastic_chunk"] {
             assert_eq!(charges(&w, 1, kind), charges(&single, 1, kind));
         }

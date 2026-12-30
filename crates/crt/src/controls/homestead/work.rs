@@ -208,7 +208,7 @@ impl Session<'_> {
                     if let Err(words) = &offer.plan {
                         line.plan = Err(words.clone());
                     } else if matches!(job.id, "cut_up" | "cut_up_all") {
-                        // The offer rechecks what the remaining tools can recover.
+                        // The offer names the materials without a tool again.
                         line.plan = offer.plan.clone().map(|plan| Plan {
                             moves: work.remaining(),
                             note: plan.note,
@@ -694,8 +694,7 @@ mod tests {
         work
     }
 
-    /// A paused cut must still warn about materials beyond the tools in
-    /// reach. Check the selected row for a single item and a remaining pile.
+    /// A paused cut must still name the materials without a tool in reach. Check the selected row for a single item and a remaining pile.
     #[test]
     fn paused_salvage_shows_the_updated_yield() {
         let game = game();
