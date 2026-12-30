@@ -5,7 +5,6 @@
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     character::{MoraleGain, MoraleSubject},
-    crafting::ItemWork,
     world::{UseNote, MOVES_PER_TURN},
 };
 
@@ -49,8 +48,7 @@ impl<'a> World<'a> {
                 if self.is_riding() {
                     return Some(UseDenial::Mounted);
                 }
-                let ready = self.work_remaining(id, ItemWork::Dismantle).is_some();
-                (!ready).then_some(UseDenial::CannotDismantle)
+                (!self.can_dismantle(id)).then_some(UseDenial::CannotDismantle)
             }
             "DOLLCHAT" => {
                 let kind = self.instance(id)?.kind;

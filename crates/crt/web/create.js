@@ -1,9 +1,9 @@
 /** Single-player startup. Spectators wait here without opening a draft. */
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg12';
-import { creationError } from './creation-model.js?v=cg12';
-import { horizon } from './horizon.js?v=cg12';
-import { BN_TITLE_ART_TOP, BN_TITLE_ART_SUB, NEW_GAME_ITEMS, resolveLobbyKeyAction } from './lobby-protocol.js?v=cg12';
-import { accessEndedMessage, getSafeStorage, loadPreferences, parseRole, resolveInitialLanguage, savePreferences } from './protocol.js?v=cg12';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg13';
+import { creationError } from './creation-model.js?v=cg13';
+import { horizon } from './horizon.js?v=cg13';
+import { BN_TITLE_ART_TOP, BN_TITLE_ART_SUB, NEW_GAME_ITEMS, resolveLobbyKeyAction } from './lobby-protocol.js?v=cg13';
+import { accessEndedMessage, getSafeStorage, loadPreferences, parseRole, resolveInitialLanguage, savePreferences } from './protocol.js?v=cg13';
 
 const storage = getSafeStorage(window);
 const role = parseRole(location.search);

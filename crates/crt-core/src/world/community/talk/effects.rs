@@ -60,6 +60,7 @@ pub(super) enum Effect {
     Reward,
     Fail,
     Follow,
+    StopGuard,
     Guard,
     Hostile,
     /// BN `drop_stolen_item`.
@@ -91,7 +92,7 @@ impl Effect {
                 "start_trade" => vec![Self::Trade],
                 "follow" => vec![Self::Follow],
                 "assign_guard" => vec![Self::Guard],
-                "stop_guard" => vec![Self::Follow],
+                "stop_guard" => vec![Self::StopGuard],
                 "hostile" => vec![Self::Hostile],
                 "drop_stolen_item" => vec![Self::DropStolen],
                 "remove_stolen_status" => vec![Self::KeepStolen],
@@ -194,6 +195,7 @@ impl Effect {
                 | Self::Reward
                 | Self::Fail
                 | Self::Follow
+                | Self::StopGuard
                 | Self::Guard
         )
     }
@@ -325,10 +327,10 @@ impl World<'_> {
             Effect::Equipment if !self.keeps_accounts() => {
                 Some(TalkLock::Unsupported("give_equipment".to_owned()))
             }
-            Effect::Follow | Effect::Guard if self.is_vehicle_passenger(id) => {
+            Effect::Follow | Effect::StopGuard | Effect::Guard if self.is_vehicle_passenger(id) => {
                 Some(TalkLock::Unsupported("leave the vehicle first".to_owned()))
             }
-            Effect::Follow => self
+            Effect::Follow | Effect::StopGuard => self
                 .reputation(&npc.faction)
                 .map_or(true, |r| r.likes < 0)
                 .then_some(TalkLock::Distrust),
@@ -570,7 +572,8 @@ impl World<'_> {
                 }
             }
             Effect::Fail => self.for_mission(id, NpcAction::Abandon, report)?,
-            Effect::Follow => self.perform_npc(id, NpcAction::Follow, report)?,
+            Effect::Follow => self.recruit_follow(id)?,
+            Effect::StopGuard => self.perform_npc(id, NpcAction::Follow, report)?,
             Effect::Guard => self.perform_npc(id, NpcAction::Guard, report)?,
             Effect::Hostile => {
                 self.npc_mut(id).hostile = true;

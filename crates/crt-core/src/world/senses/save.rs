@@ -244,8 +244,10 @@ impl World<'_> {
                 && (!saved.light_on || saved.battery_moves > 0),
             "invalid lamp charge"
         );
-        s.battery_moves = saved.battery_moves;
-        s.light_on = saved.light_on;
+        if s.lamp {
+            s.battery_moves = saved.battery_moves;
+            s.light_on = saved.light_on;
+        }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(s);
         self.observe();

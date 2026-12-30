@@ -1,7 +1,8 @@
 //! A garment is one physical item even when it covers several body parts.
 
 use crt_core::{
-    Action, BodyPart, Catalog, Direction, Item, MapSpec, Outcome, Point, Side, Survivor, World,
+    character::CharacterOptions, Action, BodyPart, Calendar, Catalog, Direction, Item, MapSpec,
+    Outcome, Point, Side, Survivor, Wave, WearDenial, World,
 };
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
@@ -196,4 +197,125 @@ fn a_pure_stabbing_weapon_tracks_its_own_wear() {
     );
     assert_eq!(w.weapon_instance(), Some(1));
     assert_eq!(w.weapon_condition(2).unwrap().damage, 1);
+}
+
+/// What: a survivor of a new game layers gloves across starting gear, manual
+/// wearing, reordering and snapshot restore, while released waves keep the
+/// single glove slot. Why: `layered_gloves` previously required an imported
+/// inventory, leaving new soldiers with unworn tactical gloves and displacing
+/// liners when worn. How: dress a `soldier` with thermoregulation enabled in
+/// `Wave::CURRENT`, `0.210.0` and `0.213.0`, toggle and reorder the gloves, verify
+/// `MAX_WORN_PER_TYPE`, and round-trip a snapshot.
+#[test]
+fn new_games_layer_gloves_while_released_waves_keep_the_single_slot() {
+    let data = catalog();
+    let characters = data.character_catalog().unwrap();
+    let options = CharacterOptions {
+        scenario: "evacuee".to_owned(),
+        profession: "soldier".to_owned(),
+        freeform: true,
+        ..Default::default()
+    };
+    let profile = characters.create(data, &options, 42).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+    let setup = |wave: Wave| {
+        let mut w = World::new(spec.build(data).unwrap(), START).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_manual_pickup(true);
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.equip_profile(&profile).unwrap();
+        w
+    };
+    let find = |w: &World<'_>, name: &str| {
+        w.instances()
+            .find(|it| w.item_id(it.kind) == name)
+            .unwrap()
+            .id
+    };
+
+    let mut w = setup(Wave::CURRENT);
+    let liner = find(&w, "gloves_liner");
+    let outer = find(&w, "gloves_tactical");
+    assert!(w.instance(liner).unwrap().equipped);
+    assert!(w.instance(outer).unwrap().equipped);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    let both_burden = w.hand_encumbrance(Side::Left);
+    assert!(both_burden > 0);
+
+    // Removing and re-wearing the outer pair keeps the liner worn.
+    let outer_kind = w.instance(outer).unwrap().kind;
+    assert_eq!(
+        w.apply(Action::ToggleInstance(outer)),
+        Outcome::Removed(outer_kind)
+    );
+    assert!(w.instance(liner).unwrap().equipped);
+    assert!(!w.instance(outer).unwrap().equipped);
+    assert_eq!(w.gloves_instance(), Some(liner));
+    assert!(w.hand_encumbrance(Side::Left) < both_burden);
+    assert_eq!(
+        w.apply(Action::ToggleInstance(outer)),
+        Outcome::Worn(outer_kind)
+    );
+    assert!(w.instance(liner).unwrap().equipped);
+    assert!(w.instance(outer).unwrap().equipped);
+    assert_eq!(w.gloves_instance(), Some(outer));
+    assert_eq!(w.hand_encumbrance(Side::Left), both_burden);
+
+    // Reordering and snapshot restore keep both pairs and the chosen order.
+    let liner_pos = w.armor_order().iter().position(|&id| id == liner).unwrap();
+    let outer_pos = w.armor_order().iter().position(|&id| id == outer).unwrap();
+    assert!(liner_pos < outer_pos);
+    while w.gloves_instance() != Some(liner) {
+        assert!(w.move_armor(liner, true));
+    }
+    let mut restored = setup(Wave::CURRENT);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
+        serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
+    );
+    assert_eq!(restored.gloves_instance(), Some(liner));
+    assert!(restored.instance(outer).unwrap().equipped);
+
+    // BN allows two pairs of the same glove type, and refuses a third.
+    let extra1 = w.place_single_by_id(SUPPLIES, "gloves_tactical").unwrap();
+    let extra2 = w.place_single_by_id(SUPPLIES, "gloves_tactical").unwrap();
+    assert_eq!(
+        w.apply(Action::Pickup(extra1)),
+        Outcome::PickedUp(outer_kind)
+    );
+    assert_eq!(
+        w.apply(Action::Pickup(extra2)),
+        Outcome::PickedUp(outer_kind)
+    );
+    assert_eq!(
+        w.apply(Action::ToggleInstance(extra1)),
+        Outcome::Worn(outer_kind)
+    );
+    assert_eq!(w.wear_denial(extra2), Some(WearDenial::OnlyOne));
+    assert_eq!(w.apply(Action::ToggleInstance(extra2)), Outcome::Blocked);
+
+    // Released waves keep the single glove slot for games that are no import.
+    for release in ["0.210.0", "0.213.0"] {
+        let mut old = setup(Wave::of_release(release).unwrap());
+        let old_liner = find(&old, "gloves_liner");
+        let old_outer = find(&old, "gloves_tactical");
+        assert!(old.instance(old_liner).unwrap().equipped);
+        assert!(!old.instance(old_outer).unwrap().equipped);
+        assert_eq!(old.gloves_instance(), Some(old_liner));
+        assert_eq!(
+            old.apply(Action::ToggleInstance(old_outer)),
+            Outcome::Worn(outer_kind)
+        );
+        assert!(!old.instance(old_liner).unwrap().equipped);
+        assert!(old.instance(old_outer).unwrap().equipped);
+        assert_eq!(old.gloves_instance(), Some(old_outer));
+    }
 }

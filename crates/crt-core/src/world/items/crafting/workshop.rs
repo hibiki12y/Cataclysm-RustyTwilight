@@ -757,6 +757,12 @@ impl World<'_> {
         })
     }
 
+    /// Whether the item can be taken apart here and now.
+    pub(in crate::world::items) fn can_dismantle(&self, id: u64) -> bool {
+        let recipes = self.map().catalog().recipe_catalog();
+        self.repair_outcomes() && recipes.is_ok_and(|r| self.recovery_plan(r, id).is_ok())
+    }
+
     fn study_plan(&self, recipes: &RecipeCatalog, id: u64) -> Result<Plan> {
         let it = self.instance(id).context("missing work item")?;
         let kind = self.item_id(it.kind);
