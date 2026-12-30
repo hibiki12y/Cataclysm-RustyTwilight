@@ -720,3 +720,29 @@ fn one_dose_brings_its_lesson() {
         assert!(game.lessons.iter().any(|(card, _)| card.id == lesson));
     }
 }
+
+/// Checks: the water stands in a plastic bottle, which stays when it is empty
+/// and takes water from the pool in the basement.
+/// Why: the water lay on the floor without a vessel, so the lessons about the
+/// empty bottle and the pool had nothing to fill.
+/// How: drink both portions, go down and fill the bottle at the pool.
+#[test]
+fn the_empty_bottle_takes_water_in_the_basement() {
+    let mut game = new_tutorial();
+    let bottle = take_and_use(&mut game, "bottle_plastic");
+    game.replay(".").unwrap();
+    let seen = |game: &Session, id: &str| game.mission.tutorial().unwrap().seen.contains(id);
+    assert!(seen(&game, "DRANK_WATER"));
+    game.lessons.clear();
+    game.replay(&format!(";{bottle}!.")).unwrap();
+    assert!(game.mission.world.contents(bottle).is_none());
+
+    walk(&mut game, crate::mission::tutorial::STAIRS);
+    game.key(crate::view::actions::STAIR_KEYS[0]).unwrap();
+    game.lessons.clear();
+    walk(&mut game, Point { x: 3, y: 4 });
+    assert!(seen(&game, "PICKUP_WATER"));
+    game.lessons.clear();
+    game.replay("|8f.").unwrap();
+    assert!(game.mission.world.contents(bottle).is_some());
+}

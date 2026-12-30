@@ -194,12 +194,12 @@ impl World<'_> {
     }
 
     /// BN `map::spawn_item`: one new item with the charges and the fit that the
-    /// dice give it.
+    /// dice give it, in its own container.
     pub fn spawn_item(&mut self, at: Point, id: &str, seed: u64) -> Result<()> {
         let data = self.map.catalog();
         ensure!(data.has_item(id), "unknown item {id}");
         let mut rng = Random(seed);
-        let piece = data.new_piece(id, &mut rng);
+        let piece = data.new_piece(id, &mut rng).packed(data);
         let placed = self.put_piece(at, &piece);
         ensure!(!placed.is_empty(), "no place for {id} at {at:?}");
         for id in placed.into_iter().flatten() {
