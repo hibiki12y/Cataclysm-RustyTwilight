@@ -209,6 +209,18 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The charges that BN draws for this new tool, if its definition has a
+    /// choice of them.
+    pub fn draw_tool_charges(&mut self, id: u64, seed: u64) -> Result<()> {
+        let data = self.map.catalog();
+        let kind = self.instance(id).context("missing tool")?.kind;
+        let piece = data.new_piece(data.item_id(kind), &mut Random(seed));
+        if let Some(charges) = piece.charges {
+            self.items.isolate(id).stored_charges = Some(charges);
+        }
+        Ok(())
+    }
+
     /// BN gives one in three of the group items of a variable size the fit.
     fn fit_loot(&mut self, id: u64, kind: Item, rng: &mut Random) {
         let variable = self

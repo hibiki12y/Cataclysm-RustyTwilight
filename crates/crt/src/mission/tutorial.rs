@@ -141,8 +141,8 @@ pub(crate) fn stock(world: &mut World) -> Result<()> {
                 .spawn_item(square, id, seed)
                 .with_context(|| format!("placing {id}"))?;
         }
-        world.give_starting_item(lighter)?;
-        return Ok(());
+        let lighter = world.give_starting_item(lighter)?;
+        return world.draw_tool_charges(lighter, SEED);
     }
     for (square, id) in things {
         let count = data

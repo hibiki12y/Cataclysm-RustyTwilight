@@ -637,3 +637,67 @@ fn the_house_holds_each_thing_once() {
     assert_eq!(count(&old, "9mm"), 50);
     assert_eq!(old.mission.world.instances().count(), 117);
 }
+
+/// The first thing of this kind.
+fn thing(game: &Session, id: &str) -> crt_core::ItemInstance {
+    let world = &game.mission.world;
+    let data = world.map().catalog();
+    let mut all = world.instances();
+    all.find(|it| data.item_id(it.kind) == id)
+        .unwrap_or_else(|| panic!("no {id}"))
+}
+
+/// Walk to the square, through closed doors.
+fn walk(game: &mut Session, to: Point) {
+    while game.mission.world.player() != to {
+        let world = &game.mission.world;
+        let next = world.walking_route(to).expect("route").steps[0];
+        let step = crate::controls::step_key(next);
+        let dest = world.player().neighbor(next).unwrap();
+        let door = world.map().at(dest).unwrap().terrain.id == "t_door_c";
+        let keys = if door {
+            format!("o{step}{step}")
+        } else {
+            step.to_string()
+        };
+        game.replay(&keys).unwrap();
+        game.lessons.clear();
+    }
+}
+
+/// Put on the backpack, then take the thing at its place and consume one of
+/// it.
+fn take_and_use(game: &mut Session, id: &str) -> u64 {
+    if thing(game, "backpack").position.is_some() {
+        let pack = thing(game, "backpack");
+        walk(game, pack.position.unwrap());
+        game.replay(&format!(",{0}.;{0}e", pack.id)).unwrap();
+    }
+    let it = thing(game, id);
+    if let Some(at) = it.position {
+        walk(game, at);
+        game.replay(&format!(",{}.", it.id)).unwrap();
+    }
+    game.lessons.clear();
+    game.replay(&format!(";{}!", it.id)).unwrap();
+    it.id
+}
+
+/// Checks: the lighter of the start has the charges that BN draws, 1 to 25,
+/// and lights a cigarette.
+/// Why: it was empty, and the house has no other source of fire.
+/// How: smoke in a new game. A game of 0.211.0 keeps its empty lighter.
+#[test]
+fn the_lighter_of_the_start_lights_a_cigarette() {
+    let mut game = new_tutorial();
+    let charges = |game: &Session| {
+        let id = thing(game, "lighter").id;
+        game.mission.world.tool_charges(id).unwrap()
+    };
+    let before = charges(&game);
+    assert!((1..=25).contains(&before), "{before}");
+    let pack = take_and_use(&mut game, "cig");
+    assert_eq!(charges(&game), before - 1);
+    assert_eq!(game.mission.world.pack_charges(pack), Some(19));
+    assert_eq!(charges(&old_tutorial("0.211.0")), 0);
+}
