@@ -16,9 +16,9 @@ use crate::{ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, Split
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
     /// Clothing and shield in dressing order for ties on a blocking layer.
-    /// Native imports can include several pairs of gloves among these layers.
+    /// Layered gloves also live here in current worlds and BN imports.
     layers: Vec<u64>,
-    /// The single glove slot for games without imported glove layers.
+    /// The single glove slot for games before layered gloves.
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
     /// Splints and their limbs. They are no armor.
@@ -321,10 +321,12 @@ impl World<'_> {
             + self.implant_encumbrance(part.id())
     }
 
-    /// A BN import can dress the survivor before thermoregulation recognizes
-    /// gloves. Keep them in the same layers when restoring the dressed body.
+    /// Keep gloves in the clothing layers instead of the legacy single slot:
+    /// since wave 3 for BN imports, and for all worlds from
+    /// [`gates::ITEMS_LAYERED_GLOVES`].
     fn layered_gloves(&self) -> bool {
-        self.items.native_inventory && self.layer_penalties_enabled()
+        self.layer_penalties_enabled()
+            && (self.items.native_inventory || self.in_wave(gates::ITEMS_LAYERED_GLOVES))
     }
 
     /// The outermost pair, including a layer order chosen by the survivor.
