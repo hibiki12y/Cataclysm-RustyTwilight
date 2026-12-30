@@ -658,6 +658,9 @@ impl CommunityMenu {
                 return false;
             }
         }
+        if self.input == CommunityInput::Follow && !world.can_order_follow(npc.id) {
+            return false;
+        }
         if self.input == CommunityInput::Teach && !self.can_browse_skills(world, npc) {
             return false;
         }
@@ -1210,6 +1213,10 @@ impl Session<'_> {
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    input != Follow || world.can_order_follow(npc.id),
+                    "recruit this survivor first"
+                );
                 ensure!(
                     !input.changes_mission() || !menu.read_only_mission(world, npc),
                     "this assignment is read-only"

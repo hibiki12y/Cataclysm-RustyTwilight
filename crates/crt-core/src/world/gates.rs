@@ -225,6 +225,7 @@ pub const NPC_DIALOGUE_PROGRESS: u16 = 3; // N01
 pub const NPC_DIALOGUE_UI: u16 = 3; // N01
 pub const NPC_DIRECT_CONTROL: u16 = 3; // N09
 pub const NPC_DISTANT_FOLLOWERS: u16 = 3; // N06
+pub const NPC_FOLLOW_ALLY: u16 = OPEN; // talk_function::follow, stop_guard, assign_guard
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04

@@ -204,7 +204,8 @@ fn native_packs_claire_can_witness_an_uncaged_cat() {
     let mut w = start.clone();
     let cage = w.interact_npc(1, NpcAction::Accept).unwrap().received[0];
     assert_eq!(w.item_id(w.instance(cage).unwrap().kind), "chicken_cage");
-    w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.recruit_follow(1).unwrap();
+    w.advance_time(100).unwrap();
     visit(&mut w, "mon_cat");
     let count = w.monsters().len();
     assert!((3..=6).contains(&count));
