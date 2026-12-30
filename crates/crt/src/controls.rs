@@ -1242,9 +1242,14 @@ impl<'a> Session<'a> {
     }
 
     fn key_from(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
+        let hauls = self.mission.world.hauling() && self.asks_about_transfers();
+        let look = hauls.then(|| rest::Look::new(&self.mission.world));
         let result = self.dispatch_key(key, origin);
         self.replay_stops_wait = false;
         result?;
+        if let Some(look) = look {
+            self.ask_about_haul(look, Default::default());
+        }
         self.settle()?;
         Ok(())
     }

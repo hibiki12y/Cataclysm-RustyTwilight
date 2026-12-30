@@ -2,6 +2,7 @@
 //! Resolve each end from the survivor's position. Only the item itself crosses
 //! an area boundary, never the survivor, the elapsed time or a return square.
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{
     move_cost, time_for, Moving, TransferPlace as Place, TransferReport, TransferStays,
@@ -11,8 +12,10 @@ use crate::{Direction, Point, World};
 
 /// A place on the current floor or the single square reached across an edge.
 /// The bag is always on the current floor.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NearbyPlace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge: Option<Direction>,
     pub place: Place,
 }
@@ -21,6 +24,20 @@ impl From<Place> for NearbyPlace {
     fn from(place: Place) -> Self {
         Self { edge: None, place }
     }
+}
+
+/// A transfer that something may have disturbed. An interruption is no reason
+/// in the report, which only tells what refused to move.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TransferRun {
+    pub report: TransferReport,
+    /// Something disturbed the survivor, even if it was at the last item.
+    pub interrupted: bool,
+    /// The items that nobody tried to move after that. The report counts their
+    /// units as left.
+    pub rest: Vec<u64>,
+    /// How many units of the rest were to move.
+    pub pending: u32,
 }
 
 /// A resolved end stays on the same map throughout a batch. Never substitute
@@ -196,25 +213,31 @@ impl World<'_> {
         what: TransferWhat<'_>,
         to: NearbyPlace,
     ) -> Result<TransferReport> {
-        self.transfer_sites(from, what, to, true)
+        let run = self.transfer_run(from, what, to)?;
+        let mut report = run.report;
+        if run.interrupted {
+            report.reason = Some(TransferStays::Interrupted);
+        }
+        Ok(report)
     }
 
-    pub(super) fn transfer_sites(
+    /// [`World::transfer_nearby`] for a caller that can go on with the rest of
+    /// a disturbed transfer, as [`TransferWhat::Rest`].
+    pub fn transfer_run(
         &mut self,
         from: NearbyPlace,
         what: TransferWhat<'_>,
         to: NearbyPlace,
-        report_interruption: bool,
-    ) -> Result<TransferReport> {
+    ) -> Result<TransferRun> {
         self.check_transfer_nearby(from, to)?;
         let across = from.edge.is_some() || to.edge.is_some();
         let (source, target) = (Site::resolve(self, from)?, Site::resolve(self, to)?);
         let (ids, mut amount) =
             self.at_site(&source, |w| w.transfer_selection(from.place, what))?;
         self.clear_action_feedback();
-        let mut report = TransferReport::default();
+        let mut run = TransferRun::default();
+        let report = &mut run.report;
         let mut credit = 0;
-        let mut interrupted = false;
         let start = self.player;
         for id in ids {
             if amount == 0 {
@@ -228,16 +251,20 @@ impl World<'_> {
             };
             let want = units.min(amount);
             amount -= want;
-            if interrupted {
+            if across
+                && !run.interrupted
+                && (self.player != start || self.transfer_ready().is_err())
+            {
+                run.interrupted = true;
+            }
+            if run.interrupted {
                 report.left += want;
+                run.rest.push(id);
+                run.pending += want;
                 continue;
             }
             let fixed = self.at_site(&source, |w| Ok(w.fixed_item_to(id, from.place, to)))?;
-            let (n, reason) = if across && (self.player != start || self.transfer_ready().is_err())
-            {
-                interrupted = true;
-                (0, Some(TransferStays::Interrupted))
-            } else if fixed {
+            let (n, reason) = if fixed {
                 (0, Some(TransferStays::Fixed))
             } else {
                 // Recheck both ends after the previous item's turn and hooks.
@@ -294,13 +321,7 @@ impl World<'_> {
             self.invalidate_visibility();
             report.count(n, kind);
             let time = time_for(cost, speed, &mut credit);
-            interrupted = !self.pay_moved(time, |w| w.player == start);
-        }
-        if interrupted && report_interruption {
-            report.reason = Some(TransferStays::Interrupted);
-        } else if interrupted && report.left > 0 {
-            // Legacy single-place reports keep the first refusal, if any.
-            report.reason = report.reason.or(Some(TransferStays::Interrupted));
+            run.interrupted = !self.pay_moved(time, |w| w.player == start);
         }
         if report.moved > 0 {
             self.reset_aim();
@@ -314,6 +335,6 @@ impl World<'_> {
         {
             self.stop_haul();
         }
-        Ok(report)
+        Ok(run)
     }
 }

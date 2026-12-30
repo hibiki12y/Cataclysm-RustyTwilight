@@ -682,7 +682,8 @@ impl Session<'_> {
         let world = &self.mission.world;
         ensure!(!self.start_menu_visible(), "answer the question first");
         ensure!(
-            world.animal_work().is_none() && world.pet_stash_activity().is_none(),
+            world.animal_work().is_none()
+                && (world.pet_stash_activity().is_none() || id == super::interrupt::PANEL.id),
             "finish or cancel the current work first"
         );
         let def = registered(id).ok_or(Gone("no such list"))?;
@@ -1288,6 +1289,11 @@ impl Session<'_> {
                 map.at(a).is_some() && map.at(b).is_some(),
                 "outside the map"
             );
+        }
+        if def.id == super::interrupt::PANEL.id {
+            if let Some(answered) = self.answer_list(row, &deed) {
+                return answered;
+            }
         }
         // The reports of the campaign go with the world: a wheel contact
         // without its drive report could not be loaded.

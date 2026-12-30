@@ -93,7 +93,7 @@ pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
 pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
-pub use haul::{HaulBlock, HaulReport};
+pub use haul::{HaulBlock, HaulReport, HaulRest};
 pub use liquids::LiquidStack;
 pub(in crate::world) use liquids::{fits_liquid, standing_vessel};
 pub use pour_out::PouredOut;
@@ -113,7 +113,7 @@ pub use reach::WieldDenial;
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{
-    NearbyPlace, PlaceLoad, TransferPlace, TransferReport, TransferStays, TransferWhat,
+    NearbyPlace, PlaceLoad, TransferPlace, TransferReport, TransferRun, TransferStays, TransferWhat,
 };
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;

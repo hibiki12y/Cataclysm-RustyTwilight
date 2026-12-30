@@ -13,7 +13,10 @@ use crate::{
 use crt_core::{gates, ItemInstance, NearbyPlace, PickupRule};
 use serde::{Deserialize, Serialize};
 
-use super::*;
+use super::{
+    moves::{Moves, Source},
+    *,
+};
 
 mod nearby;
 pub(crate) use nearby::Nearby;
@@ -522,6 +525,7 @@ fn toggle(game: &mut Session, row: u64, key: char) -> Result<Step> {
 /// survivor's current position and require this same stack on that square.
 fn nearby_move(game: &mut Session, row: u64, text: &str) -> Result<Step> {
     ensure!(game.mission.scenario_world(), "not a scenario");
+    let asks = game.asks_about_transfers();
     let world = &mut game.mission.world;
     let mut fields = text.split(' ');
     let area = Area::from_key(fields.next().context("missing source")?)?;
@@ -556,6 +560,13 @@ fn nearby_move(game: &mut Session, row: u64, text: &str) -> Result<Step> {
     world
         .check_transfer_nearby(from, to)
         .map_err(|_| said(cannot_put()))?;
+    if asks {
+        let What::Items { ids, amount } = what else {
+            bail!("no such items");
+        };
+        let source = Source::new(nearby.view(from), from, ids.to_vec(), amount)?;
+        return moves::go_on(game, Moves::new(to, [source]), Default::default());
+    }
     let report = world.transfer_nearby(from, what, to)?;
     finish(game, to, report)
 }
@@ -580,6 +591,7 @@ fn finish(game: &mut Session, to: NearbyPlace, report: TransferReport) -> Result
 
 fn batch(game: &mut Session, row: u64, text: &str, include_edges: bool) -> Result<Step> {
     ensure!(game.mission.scenario_world(), "not a scenario");
+    let asks = game.asks_about_transfers();
     let world = &mut game.mission.world;
     let mut fields = text.splitn(3, ' ');
     let area = Area::from_key(fields.next().context("missing source")?)?;
@@ -625,6 +637,17 @@ fn batch(game: &mut Session, row: u64, text: &str, include_edges: bool) -> Resul
             pending = pending.saturating_add(units);
             moves.push((place, ids, units));
         }
+    }
+    if asks {
+        let sources = moves.into_iter().map(|(from, mut ids, _)| {
+            let view = nearby.view(from);
+            if from.place != Place::Bag && filter.trim().is_empty() {
+                ids = view.loose_items(from.place);
+            }
+            Source::new(view, from, ids, None)
+        });
+        let sources = sources.collect::<Result<Vec<_>>>()?;
+        return moves::go_on(game, Moves::new(to, sources), Default::default());
     }
     let mut total = TransferReport::default();
     let here = world.player();

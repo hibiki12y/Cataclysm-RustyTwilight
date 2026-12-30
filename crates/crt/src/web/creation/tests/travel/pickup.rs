@@ -36,6 +36,18 @@ fn add_visible_attacker(game: &mut Session<'_>) {
     w.spawn_tutorial_zombie(at).unwrap();
 }
 
+/// BN asks whether to stop. Yes leaves the rest where it is.
+fn stop_picking_up(table: &mut Table, game: &mut Session<'static>) {
+    let list = crate::view::panels::current(game, Language::En).expect("a question");
+    assert!(list.title.ends_with(" Stop picking up?"), "{}", list.title);
+    // The answer is not recorded, so a replay lacks its message.
+    let history = game.history.clone();
+    table.press(Input::Char('y'), game);
+    let last = game.history.rows().next().unwrap().1.message.clone();
+    assert!(last.text(Language::En).starts_with("Left "), "{last:?}");
+    game.history = history;
+}
+
 /// Hover the nails on the previous map. Only the visible stack name
 /// crosses the seam, and a remembered cell loses its contents completely.
 #[test]
@@ -230,6 +242,7 @@ fn a_neighbor_stack_stops_after_the_first_interrupted_pickup() {
     assert_eq!(game.mode, Mode::Nearby);
     table.done(action(&format!("pickup/toggle/{}", ids[0])), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(ids[0]).unwrap().position, None);
@@ -259,6 +272,7 @@ fn a_local_stack_stops_after_the_first_interrupted_pickup() {
     table.done(Command::Key { key: '5' }, &mut game);
     table.done(action(&format!("pickup/toggle/{first}")), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(first).unwrap().position, None);
@@ -296,6 +310,7 @@ fn an_interrupted_split_leaves_the_next_pickup_across_the_edge() {
     table.done(action(&format!("pickup/toggle/{local}")), &mut game);
     table.done(action(&format!("pickup/toggle/{far}")), &mut game);
     table.press(Input::Enter, &mut game);
+    stop_picking_up(&mut table, &mut game);
     let w = &game.mission.world;
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(w.instance(local).unwrap().position, Some(w.player()));

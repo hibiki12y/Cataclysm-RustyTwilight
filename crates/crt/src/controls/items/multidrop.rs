@@ -3,14 +3,22 @@
 //! one ordinary drop for each item that leaves the survivor. A star before a
 //! drop says that it goes with the one before it, so that the log has one line
 //! for each turn, as in BN.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Direction, DropPlan, Outcome, World};
 use serde::{Deserialize, Serialize};
 
-use super::{selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
-use crate::{controls::Notice, messages::Message, view::marks::Tone};
+use super::{direction_for_key, selector, stacks::ItemStack, step_key, ItemMenu, Mode, Session};
+use crate::{
+    controls::{
+        interrupt::{Distraction, Heed, Rest, Task},
+        rest::Look,
+        Notice,
+    },
+    messages::Message,
+    view::{marks::Tone, transfer::left_behind},
+};
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +37,28 @@ pub(crate) struct DropMenu {
     /// The neighboring square. Without it everything lands underfoot.
     #[serde(skip_serializing_if = "Option::is_none")]
     to: Option<Direction>,
+}
+
+/// The items of a drop list that something came before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DropRest {
+    /// Ids and how many of each, in the order of the list.
+    items: VecDeque<(u64, u16)>,
+    /// The key of the direction, or a full stop for the square underfoot.
+    key: char,
+}
+
+impl DropRest {
+    pub(in crate::controls) fn valid(&self) -> bool {
+        !self.items.is_empty()
+            && self.items.iter().all(|&(_, count)| count > 0)
+            && (self.key == '.' || direction_for_key(self.key).is_some())
+    }
+
+    pub(in crate::controls) fn count(&self) -> u32 {
+        self.items.iter().map(|&(_, count)| u32::from(count)).sum()
+    }
 }
 
 impl DropMenu {
@@ -255,28 +285,38 @@ impl Session<'_> {
             return Ok(());
         }
         let world = &self.mission.world;
-        let plan = drop.plan(world);
-        let to = drop.to;
+        let items = drop.plan(world).drops.into_iter();
+        let rest = DropRest {
+            items: items.map(|entry| (entry.id, entry.count)).collect(),
+            key: drop.to.map_or('.', step_key),
+        };
+        self.cancel();
+        self.drop_rest(rest, &BTreeSet::new())
+    }
+
+    pub(in crate::controls) fn drop_rest(
+        &mut self,
+        mut rest: DropRest,
+        ignored: &BTreeSet<Distraction>,
+    ) -> Result<()> {
+        let world = &self.mission.world;
+        let key = rest.key;
         let here = world.player();
         let zone = world.active_zone().to_owned();
-        let key = to.map_or('.', step_key);
-        let start = world.elapsed_moves();
-        self.cancel();
-        let last = plan.drops.len().saturating_sub(1);
-        for (index, entry) in plan.drops.into_iter().enumerate() {
+        let mut first = true;
+        while let Some((id, count)) = rest.items.pop_front() {
             let world = &self.mission.world;
-            let Some(it) = world.instance(entry.id) else {
+            let Some(it) = world.instance(id) else {
                 return Ok(());
             };
+            let (look, start) = (Look::new(world), world.elapsed_moves());
             let units = world.drop_units(it);
             // An earlier drop can hurt, move or stop the survivor.
             if world.hp() == 0
                 || world.player() != here
                 || world.active_zone() != zone
-                || entry.count > units
-                || world
-                    .drop_cost(entry.id, entry.count.min(it.count))
-                    .is_err()
+                || count > units
+                || world.drop_cost(id, count.min(it.count)).is_err()
                 || self.mission.phase.finished()
                 || self.mode != Mode::Move
                 || !self.lessons.is_empty()
@@ -284,27 +324,37 @@ impl Session<'_> {
                 return Ok(());
             }
             self.mode = Mode::Carried;
-            self.menu.id = Some(entry.id);
-            self.menu.count = Some(if entry.count == units {
-                it.count
-            } else {
-                entry.count
-            });
-            self.menu.split_drop = entry.count < units && it.count < units;
-            self.menu.aiming = to.is_some() || self.menu.split_drop;
+            self.menu.id = Some(id);
+            self.menu.count = Some(if count == units { it.count } else { count });
+            self.menu.split_drop = count < units && it.count < units;
+            self.menu.aiming = key != '.' || self.menu.split_drop;
             let action = self
                 .menu
                 .drop_action(world, it, key)
                 .context("outside map")?;
-            self.together = index > 0;
+            self.together = !std::mem::take(&mut first);
             self.request_item(key, action)?;
             self.together = false;
             if self.settle()?
                 || self.mode != Mode::Move
                 || !matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
-                || index < last && self.mission.world.pickup_interrupted(start)
+                || rest.items.is_empty()
             {
                 return Ok(());
+            }
+            match self.heed(&look, start, ignored) {
+                Heed::Calm | Heed::Ignored => {}
+                Heed::Ask(kind, reason) => {
+                    let rest = Rest::Drops(rest);
+                    self.ask_about_rest((kind, reason), Task::Drop, ignored.clone(), rest);
+                    return Ok(());
+                }
+                Heed::Stop => {
+                    if self.asks_about_transfers() {
+                        self.observe_message(left_behind(rest.count(), None));
+                    }
+                    return Ok(());
+                }
             }
         }
         Ok(())
