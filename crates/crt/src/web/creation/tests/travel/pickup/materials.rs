@@ -508,17 +508,15 @@ fn a_material_swap_rechecks_the_owner_and_state_of_every_charge() {
         .unwrap();
     }
     let before = w.elapsed_moves();
-    for (id, count) in [
-        (ids[0], 11),
-        (ids[1], 10),
-        (ids[10], 4),
-        (ids[14], 4),
-        (ids[0], 9),
-    ] {
+    for (id, count) in [(ids[0], 11), (ids[1], 10), (ids[10], 4), (ids[14], 4)] {
         assert!(w
             .wield_materials(id, count, crt_core::PickupGear::DropAndWield)
             .is_err());
     }
+    // Nine fit into the bag as well. The hands may still take them.
+    w.clone()
+        .wield_materials(ids[0], 9, crt_core::PickupGear::DropAndWield)
+        .unwrap();
     assert_eq!(w.elapsed_moves(), before);
     assert_eq!(materials_at(w, Some(here)), [20, 50]);
     let mut desk = Table::new(&game);

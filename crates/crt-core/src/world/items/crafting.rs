@@ -553,7 +553,7 @@ impl World<'_> {
 
     /// BN `drop_invalid_inventory`: while the pack is too full, random loose
     /// things fall, the large ones more often.
-    fn let_tumble(&mut self) {
+    pub(in crate::world) fn let_tumble(&mut self) {
         if !self.limited_inventory() || !self.can_drop_at(self.player) {
             return;
         }

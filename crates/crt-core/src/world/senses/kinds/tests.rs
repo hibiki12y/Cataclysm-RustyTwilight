@@ -61,8 +61,8 @@ fn a_reload_keeps_the_kinds_of_remembered_squares() -> Result<()> {
 }
 
 /// What: a game of an earlier wave keeps only letters. Why: its saves must
-/// stay as they were. How: the same shelter under the rules of both releases
-/// before this one.
+/// stay as they were. How: the same shelter under the rules of each public
+/// release that remembers letters.
 #[test]
 fn earlier_games_keep_only_letters() -> Result<()> {
     for release in ["0.212.0", "0.213.0", "0.214.0", "0.215.0", "0.216.0"] {

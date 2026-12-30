@@ -890,7 +890,8 @@ fn handle_request<'env>(
             }
         }
         _ => {
-            let _ = http::serve_static(&mut stream, &req.method, &req.path, ctx.roots);
+            let _ =
+                http::serve_static(&mut stream, &req.method, (&req.path, &req.query), ctx.roots);
         }
     }
 }

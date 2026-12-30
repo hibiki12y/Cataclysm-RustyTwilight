@@ -526,3 +526,73 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
     w.toggle_animal_tack(direction).unwrap();
     assert_eq!(reload(&w).instance(tack).unwrap().position, None);
 }
+
+/// The same campaign with the rules of a new game and free hands.
+fn start_with_hands(id: &str) -> World<'static> {
+    let mut w = start(id);
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w
+}
+
+/// Put a pile next to the survivor and take all of it in hand.
+fn hold_pile(w: &mut World<'static>, item: &str, count: u32) -> u64 {
+    let at = Point { x: 1, y: 1 };
+    w.place_item_by_id(at, item, count).unwrap();
+    let id = w.ground_instances_at(at).next().unwrap().id;
+    assert!(matches!(
+        w.apply(Action::EquipPickup(id, crate::PickupGear::Hold)),
+        Outcome::Wielded(_)
+    ));
+    assert_eq!(w.item_units(id), count);
+    id
+}
+
+/// What: a report takes the loose bones first and then as many as it still
+/// needs from the pile in the hands, and the rest stays held.
+/// Why: BN `inventory::use_charges` counts the weapon too, and only
+/// the charges of the pile that the mission asks for may go.
+/// How: hold seven of the eight bones, lay three beside, report, and compare
+/// what is left and the weight before and after a load of the save.
+#[test]
+fn a_report_takes_a_part_of_the_pile_in_the_hands() {
+    let initial = start_with_hands("MISSION_SEER_GATHER_BONE");
+    let mut w = initial.clone();
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    let held = hold_pile(&mut w, "bone", 7);
+    let weight = w.load().weight_mg;
+    let before = bytes(&w);
+    assert!(w.interact_npc(1, report()).is_err());
+    assert_eq!(bytes(&w), before);
+    turn_in(&mut w, "bone", 3);
+    assert_eq!(w.weapon_instance(), Some(held));
+    assert_eq!(w.item_units(held), 2);
+    assert_eq!(w.load().weight_mg, weight * 2 / 7);
+    let left = w
+        .instances()
+        .filter(|it| it.kind == w.instance(held).unwrap().kind);
+    assert_eq!(left.count(), 1);
+    resume(&w, &initial);
+}
+
+/// What: a donation takes one piece of the pile in the hands, and the last
+/// piece leaves them empty.
+/// Why: a donation eats a portion, so the pile must stay held until it
+/// is used up, and nothing may point at an item that is gone.
+/// How: hold two pieces of jerky, give both, and save after each.
+#[test]
+fn donations_empty_the_hands_piece_by_piece() {
+    let initial = start_with_hands("MISSION_SEER_GATHER_BONE");
+    let mut w = initial.clone();
+    let held = hold_pile(&mut w, "jerky", 2);
+    w.interact_npc(1, NpcAction::Donate(held)).unwrap();
+    assert_eq!(w.weapon_instance(), Some(held));
+    assert_eq!(w.item_units(held), 1);
+    let mut w = resume(&w, &initial);
+    w.interact_npc(1, NpcAction::Donate(held)).unwrap();
+    assert_eq!(w.weapon_instance(), None);
+    assert!(w.instance(held).is_none());
+    assert_eq!(w.load().weight_mg, 0);
+    resume(&w, &initial);
+}

@@ -15,7 +15,7 @@ use crt_core::{
 use serde::{Deserialize, Serialize};
 
 use super::{CommunityInput, CommunityMenu, CommunityReport, TradeRow};
-use crate::controls::Session;
+use crate::controls::{rest::Look, Session};
 use crate::mission::{Mission, Phase};
 
 /// What the player has chosen so far.
@@ -379,6 +379,7 @@ impl Session<'_> {
                         return Ok(());
                     }
                 }
+                let look = Look::new(world);
                 match self.mission.trade_draft(&mut self.community) {
                     Err(error) => {
                         self.community.blocked = true;
@@ -391,6 +392,7 @@ impl Session<'_> {
                         self.commands.truncate(self.committed);
                         self.commands.push_str(&keys);
                         self.commit_commands();
+                        self.follow_work(look, Default::default());
                     }
                 }
             }

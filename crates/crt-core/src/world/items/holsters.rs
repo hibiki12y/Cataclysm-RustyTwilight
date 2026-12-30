@@ -481,11 +481,37 @@ impl<'a> World<'a> {
         Ok(moves)
     }
 
+    /// What BN `avatar_action::wield` offers to draw when the hands take this
+    /// holster: the first thing in it. The holster of another owner is none of
+    /// it, since the hands need an answer about the theft first.
+    pub fn offered_draw(&self, holster: u64) -> Option<super::NestedItem> {
+        self.draw_host(holster).ok()?;
+        let near = self.reach_square(holster).is_some();
+        let claimed = self.foreign_item(holster).is_some() || self.cargo_claim(holster).is_some();
+        if near && claimed || self.holster_spec(holster).is_none() {
+            return None;
+        }
+        let first = self.nested(holster).find(|inside| inside.depth == 1);
+        first
+    }
+
+    /// BN draws from a holster in reach as from one that is carried.
+    fn draw_host(&self, holster: u64) -> Result<(), GearDenial> {
+        let near = self.in_wave(gates::ITEMS_HAND_REACH)
+            && self.in_wave(gates::ITEMS_HOLSTERS)
+            && self.hp > 0
+            && self.reach_square(holster).is_some();
+        match near {
+            true => Ok(()),
+            false => self.gear_host(holster).map(|_| ()),
+        }
+    }
+
     /// BN `character_funcs::try_wield_contents`: draw `item` out of `holster`
     /// into the hands. The weapon that was there goes to the bag first.
     /// Returns BN's move cost.
     pub fn draw_holstered(&mut self, holster: u64, item: u64) -> Result<u32> {
-        self.gear_host(holster)?;
+        self.draw_host(holster)?;
         if self.items.nested.parent(item) != Some(holster) {
             return Err(GearDenial::Gone.into());
         }

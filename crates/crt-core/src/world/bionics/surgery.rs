@@ -478,11 +478,17 @@ impl<'a> World<'a> {
                 })
         })
     }
+    /// Whether the lack of sterility keeps the CBM out of this survivor.
+    fn too_dirty(&self, id: u64) -> bool {
+        self.nonsterile_cbm(id)
+            && !(self.in_wave(gates::ITEMS_CBM_INFRESIST) && self.has_mutation("INFRESIST"))
+    }
+
     /// Why a CBM cannot go to the operation, before its chance is shown.
     pub(in crate::world) fn implant_denial(&self, id: u64) -> Option<UseDenial> {
         if self.is_riding() {
             Some(UseDenial::Mounted)
-        } else if self.nonsterile_cbm(id) {
+        } else if self.too_dirty(id) {
             Some(UseDenial::NotSterile)
         } else if !self.mutations_enabled() || self.implant_item(id).is_none() {
             Some(UseDenial::NoImplant)
@@ -497,7 +503,7 @@ impl<'a> World<'a> {
         if it.position.is_some()
             || it.equipped
             || def.kind != "BIONIC_ITEM"
-            || self.nonsterile_cbm(id)
+            || self.too_dirty(id)
             || !self.in_wave(gates::ITEMS_CBM_FAULTS)
                 && self.in_wave(gates::ITEMS_DISSECTION)
                 && self.has_bionic_fault(id)

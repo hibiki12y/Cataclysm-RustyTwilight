@@ -171,7 +171,7 @@ impl World<'_> {
         let card = ["RIDEABLE_MECH", "CARD_OVERRIDE", "PAY_BOT"]
             .iter()
             .any(|f| def.flags.contains(*f));
-        (m.summon.is_none()
+        (!m.is_passing()
             && def.reloadable_ammo()
             && !def.flags.contains("INTERIOR_AMMO")
             && (def.revert_to_itype.is_some()

@@ -203,6 +203,10 @@ impl Record {
         self.periods.iter().map(|p| p.intelligence)
     }
 
+    pub(super) fn disturbed(&self) -> bool {
+        self.end == End::Interrupted
+    }
+
     pub(super) fn complete(&self) -> bool {
         self.end == End::Finished
     }
@@ -239,22 +243,36 @@ impl World<'_> {
         practice: &mut Practice,
         skill_id: &str,
     ) -> Result<Record> {
-        let at = self.elapsed_moves;
-        let skill = practice.skill;
-        let mut record = Record {
+        let record = Record {
             elapsed: 0,
             periods: Vec::new(),
             end: End::Interrupted,
-            skill,
+            skill: practice.skill,
             exercise: 0,
         };
+        self.go_on_practicing(practice, skill_id, record)
+    }
+
+    /// Go on with a record that something disturbed, or that is still empty.
+    /// The rest of the turn in which it stopped comes first.
+    pub(super) fn go_on_practicing(
+        &mut self,
+        practice: &mut Practice,
+        skill_id: &str,
+        mut record: Record,
+    ) -> Result<Record> {
+        let at = self.elapsed_moves - record.elapsed;
+        let read: u64 = record.periods.iter().map(|p| u64::from(p.turns)).sum();
+        let spent = u32::try_from(record.elapsed - read * u64::from(MOVES_PER_TURN))?;
+        let mut turn = MOVES_PER_TURN.saturating_sub(spent);
         self.reset_aim();
         self.running = false;
         loop {
             let light = self.can_read_spellbook();
             let units = practice.work(self.speed());
             let intelligence = self.spell_intelligence();
-            let uninterrupted = self.restful(|w| w.advance_tending(MOVES_PER_TURN, |_| true))?;
+            let uninterrupted = self.restful(|w| w.advance_tending(turn, |_| true))?;
+            turn = MOVES_PER_TURN;
             if !uninterrupted {
                 break;
             }

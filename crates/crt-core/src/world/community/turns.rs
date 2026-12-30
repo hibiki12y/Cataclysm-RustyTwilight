@@ -834,7 +834,7 @@ impl World<'_> {
                 MOVES_PER_TURN,
                 self.occupied_mounts().filter(|_| !doors).chain(extra),
                 self.in_wave(crate::world::gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
