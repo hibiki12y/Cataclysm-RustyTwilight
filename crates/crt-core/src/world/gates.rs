@@ -15,9 +15,10 @@
 // Release 0.212.0 ended at 650b0d121451304d51902f7507d22348c685c3ef.
 // Release 0.213.0 ended at bcd1ab9439ca2d3a59a59f481226f3c8b2daa18e.
 // Release 0.214.0 ended at 85a329d65010578c47af3bd5b57de713cbf655b6.
+// Release 0.215.0 ended at f2372f9df381776b193c25f25f4400452d001a88.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 8;
+pub const OPEN: u16 = 9;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -68,7 +69,7 @@ pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
 pub const COMBAT_BARB_SHOTS: u16 = 5; // ranged_mutation
 pub const COMBAT_BARS: u16 = 5; // iexamine::bars
-pub const COMBAT_AUTO_TECHNIQUES: u16 = OPEN; // manual_combat_mode is off
+pub const COMBAT_AUTO_TECHNIQUES: u16 = 8; // manual_combat_mode is off
 pub const COMBAT_BLAST_BREACH: u16 = 3; // C22
 pub const COMBAT_BLAST_FLING: u16 = 3; // C22
 pub const COMBAT_BOSS_POWERS: u16 = 3; // C03, C10
@@ -131,7 +132,7 @@ pub const F_WORLD_TABLE: u16 = 3; // shared code
 pub const ITEMS_ACTIVE_TOOLS: u16 = 3; // I01
 pub const ITEMS_BUTCHERY_METHODS: u16 = 3; // I18, I19
 pub const ITEMS_BUTCHERY_YIELDS: u16 = 3; // I18, I19
-pub const ITEMS_CBM_FAULTS: u16 = OPEN; // a CBM has only fault_bionic_nonsterile
+pub const ITEMS_CBM_FAULTS: u16 = 8; // a CBM has only fault_bionic_nonsterile
 pub const ITEMS_CLOTHING_MODS: u16 = 3; // I11
 pub const ITEMS_CONSTRUCTION_LEVELS_RAMPS: u16 = 3; // I13
 pub const ITEMS_CONSTRUCTION_LEVELS_STAIRS: u16 = 3; // I13
@@ -255,7 +256,7 @@ pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
 pub const ROBOT_LAW: u16 = 3; // A01
 pub const ROBOT_MENU_HOOKS: u16 = 3; // A03
-pub const ROBOT_NEW_GAMES: u16 = OPEN; // mechs and pets of a start without BN import
+pub const ROBOT_NEW_GAMES: u16 = 8; // mechs and pets of a start without BN import
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SM_ABLAZE: u16 = 3; // S21
@@ -283,19 +284,19 @@ pub const SM_MUTATION_BODY_POWERS: u16 = 3; // M07
 pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
 pub const SM_NATURAL_BODY: u16 = 3; // M06
 pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quality
-pub const SM_OPERATIONS: u16 = OPEN; // ACT_OPERATION cannot be suspended
+pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
-pub const SM_REBREATHER: u16 = OPEN; // REBREATHER of Character::suffer_while_underwater
+pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
 pub const SM_SENSES: u16 = 3; // S15, S20
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_STAT_GROWTH: u16 = 3; // S12
-pub const SM_SWIM_GEAR: u16 = OPEN; // fins, paws and webs of Character::swim_speed, run_cost
+pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
 pub const SM_TRAIT_MODIFIERS: u16 = 4; // recalc_hp and hearing_ability of traits
 pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
