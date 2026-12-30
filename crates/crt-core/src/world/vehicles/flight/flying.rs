@@ -658,7 +658,7 @@ fn a_falling_machine_hits_what_is_below() -> Result<()> {
 #[test]
 fn older_games_stay_on_the_ground() -> Result<()> {
     for release in [
-        "0.209.0", "0.211.0", "0.213.0", "0.216.0", "0.218.0", "0.219.0",
+        "0.209.0", "0.211.0", "0.213.0", "0.216.0", "0.218.0", "0.219.0", "0.220.0",
     ] {
         let mut w = field_of(Wave::of_release(release).context("release")?);
         assert!(!w.flight_enabled(), "{release}");
@@ -798,7 +798,7 @@ fn the_ground_shows_across_a_border() -> Result<()> {
 /// Why: `fuel_bunker` is a `MAGAZINE` part whose solid fuel is gated on
 /// `V_FLIGHT`. How: fly `airship` and `airboat` via `Pilot` (which saves and
 /// reloads after every action), top up from a ground coal stack, empty a bunker
-/// and load charcoal, then verify the same flow stays gated off on `0.219.0`.
+/// and load charcoal, then verify the same flow stays gated off on `0.220.0`.
 #[test]
 fn airship_and_airboat_fly_burn_coal_and_refuel_with_solid_fuel() -> Result<()> {
     let data = &checkout().0;
@@ -984,8 +984,8 @@ fn airship_and_airboat_fly_burn_coal_and_refuel_with_solid_fuel() -> Result<()> 
         u64::from(ch_qty)
     );
 
-    // Pre-flight wave (`0.219.0`) leaves bunkers empty and refuses solid refueling.
-    let mut old = field_of(Wave::of_release("0.219.0").context("0.219.0")?);
+    // Pre-flight wave (`0.220.0`) leaves bunkers empty and refuses solid refueling.
+    let mut old = field_of(Wave::of_release("0.220.0").context("0.220.0")?);
     let oid = old.spawn_vehicle("airboat", AT, Direction::North, 100)?;
     assert_eq!(
         old.vehicle(oid).context("old airboat")?.fuel("coal_lump"),
@@ -1038,5 +1038,38 @@ fn airship_and_airboat_fly_burn_coal_and_refuel_with_solid_fuel() -> Result<()> 
             },
         )
         .is_err());
+    Ok(())
+}
+
+/// Checks: `open_air_beside` leaves visited zones and drawn areas unchanged when
+/// `ensure_floor` fails after `ground_beside` has already drawn the neighboring
+/// ground. Why: without atomic staging, a mid-climb failure leaks partial ground
+/// or lower air floors into the live world. How: climb two floors up, prove on a
+/// clone that `ground_beside` succeeds, drop `settlement` so `ensure_floor` fails,
+/// call `open_air_beside`, and assert zones and `unsaved_state` match exactly.
+#[test]
+fn open_air_beside_rolls_back_on_error() -> Result<()> {
+    let (_, mut world, _, maps) = new_world()?;
+    world.drive_scenario_vehicle(maps, UP)?;
+    world.drive_scenario_vehicle(maps, UP)?;
+    world.settlement = None;
+    let mut probe = world.clone();
+    let drawn = probe.ground_beside(Some(maps), Direction::East)?;
+    assert!(
+        drawn.is_some(),
+        "ground_beside must succeed to exercise rollback"
+    );
+    assert!(probe.visited_zones().count() > world.visited_zones().count());
+
+    let zones_before: Vec<String> = world.visited_zones().map(str::to_owned).collect();
+    let unsaved_before = serde_json::to_vec(&world.unsaved_state())?;
+    let err = world
+        .open_air_beside(Some(maps), Direction::East)
+        .unwrap_err();
+    assert!(err.to_string().contains("no settlement"), "{err}");
+    let zones_after: Vec<String> = world.visited_zones().map(str::to_owned).collect();
+    let unsaved_after = serde_json::to_vec(&world.unsaved_state())?;
+    assert_eq!(zones_after, zones_before);
+    assert_eq!(unsaved_after, unsaved_before);
     Ok(())
 }

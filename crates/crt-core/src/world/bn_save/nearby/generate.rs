@@ -606,7 +606,7 @@ impl<'a> World<'a> {
             && (-10..=10).contains(&target[2])
             && self.zone_map(&id).is_none()
             && self.visited_zones().count() < self.most_areas())
-            .then_some((id, target))
+        .then_some((id, target))
     }
 
     /// Draw the area and keep it as one that the survivor has not entered.
@@ -969,5 +969,119 @@ fn border(dir: Direction) -> Option<usize> {
 impl World<'_> {
     pub(super) fn draws_native_ground(&self) -> bool {
         self.wave.is_some_and(|w| w.reaches(gates::B_UNSAVED_AREAS)) && self.unsaved.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Wave, WorldSnapshot};
+    use serde_json::json;
+
+    fn test_world(wave: Wave) -> (World<'static>, &'static MapLibrary) {
+        let (world, maps) = crate::world::settlement::construction::aloft::tests::shelter(wave)
+            .expect("shelter world");
+        (world, maps)
+    }
+
+    fn insert_parked_zones(world: &mut World<'static>, total: usize) {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["."],
+            "fill_ter": "t_dirt",
+        }))
+        .expect("tiny map spec");
+        let base_map = spec.build(data).expect("tiny map");
+        let template = Arc::new(Zone {
+            map: base_map,
+            player: Point { x: 0, y: 0 },
+            ground: crate::world::items::Ground::empty(),
+            monsters: Vec::new(),
+            unplaced: 0,
+            charger: None,
+            paused_at: 0,
+        });
+        let have = world.visited_zones().count();
+        for i in have..total {
+            world
+                .zones
+                .parked
+                .insert(format!("pad_{i}"), Arc::clone(&template));
+        }
+    }
+
+    /// Checks: `FLIGHT_MOST_AREAS` (2,048) raises the native area budget for
+    /// `V_FLIGHT` worlds so 1,000+ traversed areas remain drawable while keeping
+    /// pre-flight (`0.220.0`) worlds at `MOST_AREAS` (256) and enforcing the
+    /// cap at 2,048 and on `redraw_native_areas`. Why: flying crosses far more
+    /// areas than walking, yet pre-flight saves and `MAX_ZONES` limits must stay
+    /// intact. How: check constants and `most_areas_for`, fill parked zones to
+    /// 256 / 1,001 / 2,048 and probe `undrawn_area`, then verify
+    /// `redraw_native_areas` rejects 256 areas pre-flight and 2,048 in flight.
+    #[test]
+    fn flight_area_budget_allows_over_1000_areas_and_caps_safely() -> Result<()> {
+        let pre = Wave::of_release("0.220.0").context("0.220.0")?;
+        assert_eq!(most_areas_for(None), MOST_AREAS);
+        assert_eq!(most_areas_for(Some(pre)), MOST_AREAS);
+        assert_eq!(most_areas_for(Some(Wave::CURRENT)), FLIGHT_MOST_AREAS);
+        assert_eq!(FLIGHT_MOST_AREAS, 2048);
+        const _: () = assert!(FLIGHT_MOST_AREAS < WorldSnapshot::MAX_ZONES);
+
+        let (mut old, _maps) = test_world(pre);
+        let origin = old.map.native.as_ref().context("native")?.origin;
+        let east = [origin[0] + i32::from(SIDE), origin[1], origin[2]];
+        insert_parked_zones(&mut old, MOST_AREAS);
+        assert!(
+            old.undrawn_area(east).is_none(),
+            "pre-flight world stops at MOST_AREAS"
+        );
+
+        let (mut flying, maps) = test_world(Wave::CURRENT);
+        let f_origin = flying.map.native.as_ref().context("native")?.origin;
+        let f_east = [f_origin[0] + i32::from(SIDE), f_origin[1], f_origin[2]];
+        insert_parked_zones(&mut flying, MOST_AREAS);
+        assert!(
+            flying.undrawn_area(f_east).is_some(),
+            "V_FLIGHT world draws past MOST_AREAS"
+        );
+        insert_parked_zones(&mut flying, 1001);
+        assert!(
+            flying.undrawn_area(f_east).is_some(),
+            "V_FLIGHT world draws past 1,000 traversed areas"
+        );
+        insert_parked_zones(&mut flying, FLIGHT_MOST_AREAS);
+        assert!(
+            flying.undrawn_area(f_east).is_none(),
+            "V_FLIGHT world stops at FLIGHT_MOST_AREAS"
+        );
+
+        let with_areas = |snap: &WorldSnapshot, areas: BTreeSet<Abs>| -> Result<WorldSnapshot> {
+            let mut val = serde_json::to_value(snap)?;
+            val["unsaved"] = serde_json::to_value(UnsavedState {
+                areas,
+                told: BTreeSet::new(),
+            })?;
+            Ok(serde_json::from_value(val)?)
+        };
+
+        // Pre-flight snapshot with MOST_AREAS drawn entries is rejected even
+        // when restored into a V_FLIGHT world (min of both wave budgets).
+        let (mut fresh_pre, _) = test_world(pre);
+        let pre_areas: BTreeSet<Abs> = (1..=MOST_AREAS as i32)
+            .map(|i| [origin[0] + i * i32::from(SIDE), origin[1], origin[2]])
+            .collect();
+        let snap_pre = with_areas(&fresh_pre.snapshot()?, pre_areas)?;
+        assert!(fresh_pre.redraw_native_areas(&snap_pre, maps).is_err());
+
+        let (mut fresh_flight, _) = test_world(Wave::CURRENT);
+        assert!(fresh_flight.redraw_native_areas(&snap_pre, maps).is_err());
+
+        // V_FLIGHT snapshot with FLIGHT_MOST_AREAS entries is rejected.
+        let over_areas: BTreeSet<Abs> = (1..=FLIGHT_MOST_AREAS as i32)
+            .map(|i| [f_origin[0] + i * i32::from(SIDE), f_origin[1], f_origin[2]])
+            .collect();
+        let snap_over = with_areas(&fresh_flight.snapshot()?, over_areas)?;
+        assert!(fresh_flight.redraw_native_areas(&snap_over, maps).is_err());
+        Ok(())
     }
 }

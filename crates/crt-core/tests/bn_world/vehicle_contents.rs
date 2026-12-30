@@ -397,11 +397,11 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
 /// Checks: a BN save containing a `fuel_bunker` holding `coal_lump` imports the
 /// coal directly into `part.fuel`/`part.charges` with zero unsupported-content
 /// warning under `Wave::CURRENT` and round-trips through snapshot save/load,
-/// while pre-flight `0.219.0` preserves the legacy `part.contents` fallback.
+/// while pre-flight `0.220.0` preserves the legacy `part.contents` fallback.
 /// Why: steam engines and airships in BN saves store solid fuel inside a
 /// `MAGAZINE` `fuel_bunker` base item. How: build a minimal steam vehicle save
 /// with 1,500 `coal_lump` in `fuel_bunker`, import at `Wave::CURRENT` and at
-/// `0.219.0`, and compare fuel charges, warnings, and snapshot reload.
+/// `0.220.0`, and compare fuel charges, warnings, and snapshot reload.
 #[test]
 fn solid_fuel_bunker_imports_as_fuel_under_flight_wave() {
     let steam_cart = json!({
@@ -480,10 +480,10 @@ fn solid_fuel_bunker_imports_as_fuel_under_flight_wave() {
     let rv = restored.vehicles().next().expect("restored steam cart");
     assert_eq!(rv.fuel("coal_lump"), 1500);
 
-    // On 0.219.0 (before V_FLIGHT), a snapshot with coal in fuel_bunker is
+    // On 0.220.0 (before V_FLIGHT), a snapshot with coal in fuel_bunker is
     // rejected while a legacy `contents` save still loads cleanly.
     let mut raw = serde_json::to_value(&save).unwrap();
-    rewind(&mut raw, "0.219.0");
+    rewind(&mut raw, "0.220.0");
     fn bunker_to_legacy(v: &mut Value) {
         match v {
             Value::Object(map) => {
@@ -525,7 +525,7 @@ fn solid_fuel_bunker_imports_as_fuel_under_flight_wave() {
             charges: 1500
         }]
     );
-    let mut bad_snap = serde_json::to_value(&old_w.snapshot().unwrap()).unwrap();
+    let mut bad_snap = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
     fn inject_bunker_fuel(v: &mut Value) {
         match v {
             Value::Object(map) => {
