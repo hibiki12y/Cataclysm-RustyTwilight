@@ -74,6 +74,16 @@ pub(in crate::world) struct State {
     returned: Option<String>,
 }
 
+impl State {
+    /// Games up to 0.212.0 also kept dates for hallucinations, and then
+    /// refused to open their own save.
+    pub(in crate::world) fn forget_hallucinations(&mut self) {
+        for dates in self.next.values_mut() {
+            dates.retain(|&slot, _| super::SlotRange::of(slot) != super::SlotRange::Summons);
+        }
+    }
+}
+
 /// One living creature with a date.
 struct Parent {
     slot: usize,
@@ -194,9 +204,7 @@ impl World<'_> {
         self.zombies
             .iter()
             .filter(|m| {
-                m.hp > 0
-                    && m.summon.is_none()
-                    && m.definition.is_some_and(|d| d.life.breeding.dated())
+                m.hp > 0 && !m.is_passing() && m.definition.is_some_and(|d| d.life.breeding.dated())
             })
             .filter_map(|m| {
                 let slot = m.spawn_index;

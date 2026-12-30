@@ -3,6 +3,8 @@
 mod action_list;
 #[cfg(test)]
 mod sample;
+#[cfg(test)]
+mod start_tests;
 mod thrall;
 
 use super::{

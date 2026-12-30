@@ -108,7 +108,7 @@ const HELP: &str =
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
-                   In a BN world, use > to push a friendly creature one tile away.
+                   Use > to push a friendly creature one tile away.
                    The attempt costs 30 moves even if the destination is blocked.
                    Select livestock with _ and a direction. Use , to milk or X to shear,
                    [ ] to select a container, X for 10 seconds or . to finish.
@@ -123,10 +123,10 @@ const HELP: &str =
                    On a friendly robot, - and . deactivate it into its item (a pet
                    mech lists the battery first; press ] to reach it). Press ] past
                    deactivation to reload or unload its gun with . (100 moves).
-                   In a new BN world import, select an inactive robot with , or ;
-                   and press A to deploy. Choose a free adjacent square. Drones
-                   place themselves. Robots take compatible loose ammo even if
-                   they turn hostile. Blocked placements cost nothing.
+                   Select an inactive robot with , or ; and press A to deploy.
+                   Choose a free adjacent square. Drones place themselves.
+                   Robots take compatible loose ammo even if they turn hostile.
+                   Blocked placements cost nothing.
                    Press ) for the zone manager: loot and work zones.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'

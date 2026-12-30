@@ -13,6 +13,37 @@ fn auto(style: &str, seed: u64) -> World<'static> {
     w
 }
 
+/// Checks that a new game picks techniques by itself, as BN does without
+/// `manual_combat_mode`, and that another style keeps the choice of the
+/// player. A fixed move ends with its style. A game of release 0.214.0 starts
+/// with plain attacks and returns to them with each style.
+#[test]
+fn a_new_game_picks_techniques_by_itself() {
+    let start = |wave| {
+        let mut w = world(catalog(), "style_boxing", 1, true);
+        w.enable_wave(wave).unwrap();
+        w.enable_martial_selection().unwrap();
+        w
+    };
+    let restyle = |w: &mut World| w.set_martial_style(Some("style_boxing")).unwrap();
+    let mut w = start(Wave::CURRENT);
+    assert!(w.automatic_techniques());
+    restyle(&mut w);
+    assert!(w.automatic_techniques());
+    w.set_technique(None).unwrap();
+    restyle(&mut w);
+    assert!(!w.automatic_techniques(), "the player chose plain attacks");
+    w.set_technique(Some("tec_boxing_rapid")).unwrap();
+    restyle(&mut w);
+    assert!(w.automatic_techniques() && w.selected_technique().is_none());
+
+    let mut old = start(Wave::of_release("0.214.0").unwrap());
+    assert!(!old.automatic_techniques());
+    old.select_automatic_techniques().unwrap();
+    restyle(&mut old);
+    assert!(!old.automatic_techniques());
+}
+
 /// Validate a newly priced critical and an ordinary attack against the same
 /// rolls. An invalid manual choice must fall back to the unchanged basic hit.
 #[test]

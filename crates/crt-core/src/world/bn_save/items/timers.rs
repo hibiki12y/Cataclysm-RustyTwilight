@@ -2,6 +2,7 @@
 use super::{Inventory, Row, Vars};
 use crate::{
     character::{NativeItemState, StartingItem},
+    world::items::active,
     GasMask,
 };
 use anyhow::{ensure, Context, Result};
@@ -157,10 +158,11 @@ impl Inventory<'_> {
                     .insert("Active tools and non-food item timers are not resumed.".into());
             } else {
                 let def = row.def;
-                let can_run = crate::world::items::active::is_tool(def)
-                    && (crate::world::items::active::cannot_run(def, &def.tool_cells).is_none()
-                        || self.suits_enabled && crate::world::items::active::suit_runs(def))
-                    && crate::world::items::active::left_running(data, row.id);
+                let can_run = active::is_tool(def)
+                    && (active::cannot_run(def, &def.tool_cells).is_none()
+                        || self.suits_enabled && active::suit_runs(def)
+                        || self.rebreathers_run && active::is_rebreather(def))
+                    && active::left_running(data, row.id);
                 if counter > 0 {
                     let state = gear.native.get_or_insert_with(Default::default);
                     state.counter = Some(counter as u32);
