@@ -98,6 +98,10 @@ pub struct BnSave {
     /// The initial setting belongs to the imported world. Earlier CRT imports omitted it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     safe_mode: bool,
+    /// BN `manual_combat_mode`: the player chooses each technique. Imports before
+    /// 0.219.0 did not keep it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_combat: bool,
     /// BN's counters and times. Imports before their wave have none.
     #[serde(
         default,
@@ -760,6 +764,7 @@ impl BnSave {
             // `game::unserialize` turns OFF (0) on when the option SAFEMODE is
             // on, as it is by default. A world has no copy of that option.
             safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(0..=2)),
+            manual_combat: root["manual_combat_mode"].as_bool().unwrap_or(false),
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
@@ -1552,6 +1557,10 @@ impl BnSave {
     /// Whether the imported world started with safe mode enabled.
     pub fn safe_mode_enabled(&self) -> bool {
         self.safe_mode
+    }
+    /// Whether BN let the player choose the technique of each attack.
+    pub fn manual_combat(&self) -> bool {
+        self.manual_combat
     }
     /// Older CRT imports lack both the initial dose and map readings.
     pub fn radiation(&self) -> Option<u16> {
