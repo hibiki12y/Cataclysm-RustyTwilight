@@ -104,6 +104,18 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             });
             Message::new(Tone::Plain, &ko, &en)
         }
+        WorldNews::Broke { item, burst } => {
+            let def = catalog.definition_for_item(*item)?;
+            let [ko, en] = [Language::Ko, Language::En].map(|language| {
+                let words = if *burst {
+                    language.text("%s(이)가 터졌습니다!", "The %s bursts!")
+                } else {
+                    language.text("%s(이)가 산산조각 났습니다!", "The %s shatters!")
+                };
+                crate::translate::format_printf(words, &[&language.item_name(def)])
+            });
+            Message::new(Tone::Warn, &ko, &en)
+        }
         WorldNews::FishingGrade(grade) => {
             let words = crt_core::fishing_grade_words(*grade);
             Message::new(Tone::Plain, &words.ko, &words.en)

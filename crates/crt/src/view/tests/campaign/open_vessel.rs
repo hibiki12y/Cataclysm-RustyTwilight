@@ -367,3 +367,20 @@ fn a_resident_who_puts_a_mug_away_is_named() {
     assert!(line.text(Language::En).starts_with("Lin puts away the "));
     assert!(line.text(Language::Ko).starts_with("Lin(이)가 "));
 }
+
+/// The lines of BN `drop_or_embed_projectile` for a vessel that breaks name
+/// it, in both languages.
+#[test]
+fn a_thrown_vessel_that_breaks_is_named() {
+    let (data, _) = populated_catalog();
+    for (id, burst, en, ko) in [
+        ("glass", false, "shatters!", "산산조각 났습니다!"),
+        ("balloon", true, "bursts!", "터졌습니다!"),
+    ] {
+        let item = data.item_kind(id).unwrap();
+        let news = crt_core::WorldNews::Broke { item, burst };
+        let line = crate::view::news::line(data, &news).unwrap();
+        assert!(line.text(Language::En).ends_with(en));
+        assert!(line.text(Language::Ko).ends_with(ko));
+    }
+}

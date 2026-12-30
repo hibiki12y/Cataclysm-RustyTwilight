@@ -234,3 +234,106 @@ fn a_full_bucket_is_refused_as_cargo() {
         assert_eq!(charges(&w, bucket), n);
     }
 }
+
+/// What: a thrown glass shatters where it lands, most of the time, and leaves
+/// its water there.
+/// Why: BN `ranged::throw_item` breaks glass when `rng( 0, 2000 - ml )` is
+/// below 100 for each point of strength; CRT threw it like a stone.
+/// How: throw a full glass in games with different rolls. Broken or not, the
+/// water is on the square of the landing, in the glass or loose. A game of
+/// 0.210.0 throws an empty glass and never breaks it.
+#[test]
+fn a_thrown_glass_shatters_and_spills() {
+    let old = Wave::of_release("0.210.0").unwrap();
+    let mut broken = 0;
+    for seed in 0..24 {
+        for wave in [Wave::CURRENT, old] {
+            let mut w = start(wave);
+            w.ranged_state().rolls = crate::random::Random(seed);
+            let glass = carry(&mut w, "glass");
+            w.wield_starting_item(glass).unwrap();
+            if wave != old {
+                w.add_liquid(glass, kind("water_clean"), 1).unwrap();
+            }
+            let target = Point { x: 4, y: 1 };
+            let said = w.apply(Action::Throw { id: glass, target });
+            assert_eq!(said, Outcome::Thrown);
+            let at = w.ranged_report().unwrap().impact;
+            let whole = w.instance(glass).is_some();
+            let news = w.has_news(&crate::WorldNews::Broke {
+                item: kind("glass"),
+                burst: false,
+            });
+            assert_eq!(news, !whole);
+            if wave == old {
+                assert!(whole);
+            } else if whole {
+                assert_eq!(charges(&w, glass), 1);
+            } else {
+                broken += 1;
+                assert_eq!(loose(&w, at), 1);
+            }
+            reload(&w, wave);
+        }
+    }
+    // Strength 8 breaks a glass of 250 ml in 800 of 1751 throws.
+    assert!((4..=20).contains(&broken), "{broken}");
+}
+
+/// What: a balloon bursts when it was thrown more than 75 percent full.
+/// Why: the BN property `burst_when_filled`, which CRT did not read.
+/// How: throw one balloon with a little water and one that is full.
+#[test]
+fn a_full_balloon_bursts() {
+    let water = kind("water_clean");
+    for full in [false, true] {
+        let mut w = start(Wave::CURRENT);
+        let balloon = carry(&mut w, "balloon");
+        let room = w.remaining_charges(balloon, water);
+        let n = if full { room } else { room / 2 };
+        w.add_liquid(balloon, water, n).unwrap();
+        w.apply(Action::Throw {
+            id: balloon,
+            target: EAST,
+        });
+        let at = w.ranged_report().unwrap().impact;
+        assert_eq!(w.instance(balloon).is_none(), full);
+        assert_eq!(loose(&w, at), if full { u32::from(n) } else { 0 });
+        reload(&w, Wave::CURRENT);
+    }
+}
+
+/// What: glass in the hand may break on a wall, spills at the feet and cuts.
+/// Why: BN `handle_action.cpp` `smash`; CRT broke glass only on creatures.
+/// How: hit a wall with a full glass in games with different rolls. A
+/// game of 0.210.0 never breaks it.
+#[test]
+fn glass_breaks_on_a_wall() {
+    let old = Wave::of_release("0.210.0").unwrap();
+    let mut broken = 0;
+    for seed in 0..24 {
+        for wave in [Wave::CURRENT, old] {
+            let mut w = start_beside(wave, "t_wall");
+            w.seed_combat(seed);
+            let glass = carry(&mut w, "glass");
+            w.wield_starting_item(glass).unwrap();
+            if wave == old {
+                w.bash_at(EAST).unwrap();
+                assert_eq!(w.weapon_instance(), Some(glass));
+                continue;
+            }
+            w.add_liquid(glass, kind("water_clean"), 1).unwrap();
+            w.bash_at(EAST).unwrap();
+            if w.weapon_instance().is_some() {
+                assert_eq!((charges(&w, glass), puddle(&w)), (1, 0));
+                continue;
+            }
+            broken += 1;
+            assert!(w.instance(glass).is_none());
+            assert_eq!(puddle(&w), 1);
+            assert!(w.last_weapon_wear().unwrap().destroyed);
+        }
+    }
+    // `rng( 0, 1 + 3 ) < 1` for a glass of 250 ml.
+    assert!((1..=12).contains(&broken), "{broken}");
+}
