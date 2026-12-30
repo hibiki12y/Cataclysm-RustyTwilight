@@ -2626,6 +2626,7 @@ impl Snapshot {
         if web {
             let highlights = game.edge_targets(&edges);
             scene.extend_for_web(&seen, &mut status, edges);
+            scene.connect_memory(seen.mission().world.map().catalog());
             if let Some(window) = scene.window {
                 scene.marks.extend(
                     highlights

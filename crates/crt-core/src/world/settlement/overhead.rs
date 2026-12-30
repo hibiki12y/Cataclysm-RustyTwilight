@@ -27,23 +27,38 @@ pub(super) enum Overhead {
     Roof(String),
 }
 
-/// Change whether a square of an imported map is open to the sky, and return
-/// what it was. `None` for a map without a mask.
-fn expose(map: &mut Map<'_>, i: u32, open: bool) -> Option<bool> {
+/// The bits of a square in the two masks of an imported map: whether it is
+/// outside, and whether nothing at all is above it, see `NativeFloor::bare`.
+pub(super) type Ceiling = (bool, Option<bool>);
+
+/// Change the ceiling of a square on an imported map, and return what it was.
+/// `None` for a map without a mask.
+fn expose(map: &mut Map<'_>, i: u32, (outside, bare): Ceiling) -> Option<Ceiling> {
     let p = point(map, i);
     let native = Arc::make_mut(map.native.as_mut()?);
-    let row = &mut native.sky.get_mut(&(p.x / 12, p.y / 12))?[usize::from(p.y % 12)];
-    let bit = 1 << (p.x % 12);
-    let was = *row & bit != 0;
-    *row = if open { *row | bit } else { *row & !bit };
-    Some(was)
+    let (area, row, bit) = ((p.x / 12, p.y / 12), usize::from(p.y % 12), 1 << (p.x % 12));
+    let set = |rows: &mut [u16; 12], open| {
+        let was = rows[row] & bit != 0;
+        rows[row] = if open {
+            rows[row] | bit
+        } else {
+            rows[row] & !bit
+        };
+        was
+    };
+    let was = set(native.sky.get_mut(&area)?, outside);
+    let above = native.bare.get_mut(&area);
+    let above = above.zip(bare).map(|(rows, open)| set(rows, open));
+    map.touch();
+    Some((was, above))
 }
 
 impl Site {
     /// Generated maps read their ceilings from the terrain, so only the mask
     /// of an imported one has to follow.
     fn set_overhead(&mut self, map: &mut Map<'_>, i: u32, overhead: Overhead) {
-        if let Some(was) = expose(map, i, overhead == Overhead::Open) {
+        let open = overhead == Overhead::Open;
+        if let Some(was) = expose(map, i, (open, Some(open))) {
             self.ceilings.entry(i).or_insert(was);
         }
         self.overhead.insert(i, overhead);

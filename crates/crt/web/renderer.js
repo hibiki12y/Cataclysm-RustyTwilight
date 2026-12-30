@@ -11,9 +11,9 @@
  *   -> hover/focus reticle.
  */
 
-import { connection, variant, vehicleRotation } from './atlas.js?v=cg13';
-import { hpBar } from './sidebar.js?v=cg13';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg13';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg14';
+import { hpBar } from './sidebar.js?v=cg14';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg14';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -1328,33 +1328,35 @@ export class MapRenderer {
     if (!source) {
       return;
     }
+    const named = (sprite) => sprite
+      ? { name: this.idName(scene, sprite.id), links: sprite.links ?? 0, glyph: sprite.glyph ?? '' }
+      : null;
     for (const cell of source) {
-      if (!cell || cell.seen !== 'shown' || !cell.at || !cell.terrain) {
+      if (!cell?.at || !cell.terrain) {
         continue;
       }
       const key = packTileKey(cell.at.x, cell.at.y);
       if (key === null) {
         continue;
       }
-      if (!mem.has(key) && mem.size >= MAX_ZONE_MEMORY_CELLS) {
+      const past = mem.get(key);
+      if (!past && mem.size >= MAX_ZONE_MEMORY_CELLS) {
         continue;
       }
-      const terrainName = this.idName(scene, cell.terrain.id);
-      const furn = cell.furniture
-        ? {
-            name: this.idName(scene, cell.furniture.id),
-            links: cell.furniture.links ?? 0,
-            glyph: cell.furniture.glyph ?? '',
-          }
-        : null;
-      mem.set(key, {
-        terrain: {
-          name: terrainName,
-          links: cell.terrain.links ?? 0,
-          glyph: cell.terrain.glyph ?? '',
-        },
-        ...this.rememberedTop(scene, cell, furn),
-      });
+      const terrain = named(cell.terrain);
+      const furniture = named(cell.furniture);
+      if (cell.seen === 'shown') {
+        mem.set(key, { terrain, ...this.rememberedTop(scene, cell, furniture) });
+      } else if (past?.terrain.name === terrain.name &&
+          (past.vehicle || past.furniture?.name === furniture?.name)) {
+        // In view it joined only the neighbors in view. Now it joins all that
+        // the survivor remembers.
+        mem.set(key, { ...past, terrain, furniture: past.vehicle ? past.furniture : furniture });
+      } else {
+        // This page never saw the square as the survivor remembers it. A car
+        // or a trap may stand there, so steps ahead do not cross it.
+        mem.set(key, { terrain, furniture, marks: null, vehicle: null, told: true });
+      }
     }
     if (scene.isFull && scene.cellMap instanceof Map) this.guessed = guessMemory(scene.cellMap, mem);
   }
@@ -1967,7 +1969,7 @@ export class MapRenderer {
     const free = (cell, key) => {
       if (cell?.seen === 'memory') {
         const seen = past.get(key);
-        return Boolean(seen) && walk(seen.terrain.name) && (!seen.furniture || walk(seen.furniture.name)) && !seen.vehicle;
+        return Boolean(seen) && !seen.told && walk(seen.terrain.name) && (!seen.furniture || walk(seen.furniture.name)) && !seen.vehicle;
       }
       return cell?.seen === 'shown' && open(cell.terrain) && (!cell.furniture || open(cell.furniture)) &&
         !cell.contents?.vehicle && !cell.contents?.trap && !cell.contents?.field;
