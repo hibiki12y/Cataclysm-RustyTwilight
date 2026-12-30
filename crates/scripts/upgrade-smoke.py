@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Open a previous CRT binary's checkpoints with the current client.
 
-Run with two release binaries and the same BN data directory. The old binary
-creates a checkpoint and plays through each decision. The new binary upgrades
+Run with two release binaries and the BN data directory. Give the old binary the
+data of its own release with --previous-data-dir, because it need not read what
+came later. The old binary creates a checkpoint and plays through each decision. The new binary upgrades
 a copy, reopens it, and must reach the same result as the old client.
 Pass --jobs N (-j N) to check N examples at once; output keeps the example
 order, and --jobs 1 checks them one after another.
@@ -971,9 +972,10 @@ def flushed(line):
     print(line, flush=True)
 
 
+# `data` gives the BN data directory of each binary.
 def verify(folder, data, old, new, case, options, first, second, log=flushed):
     def replay(app, args, keys, save=None):
-        command = [app, "--data-dir", data, *args, "--replay", keys]
+        command = [app, "--data-dir", data[app], *args, "--replay", keys]
         if save:
             command.extend(["--save", save])
         result = subprocess.run(
@@ -991,7 +993,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
 
     def refuse(app, slot, keys, output, reason):
         before = {path: path.read_bytes() for path in {slot, output}}
-        cmd = [app, "--data-dir", data, "--load", slot, "--replay", keys, "--save", output]
+        cmd = [app, "--data-dir", data[app], "--load", slot, "--replay", keys, "--save", output]
         result = subprocess.run(
             cmd, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=180
         )
@@ -1252,6 +1254,11 @@ def main():
     parser.add_argument("current", type=Path, help="new CRT binary")
     parser.add_argument("--data-dir", type=Path, default=Path("data/json"))
     parser.add_argument(
+        "--previous-data-dir",
+        type=Path,
+        help="data for the previous binary (default: the same as --data-dir)",
+    )
+    parser.add_argument(
         "--case", action="append", help="limit to a named example, repeatable"
     )
     parser.add_argument(
@@ -1264,10 +1271,16 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
-    old, new, data = (
+    old, new, data, old_data = (
         path.resolve(strict=True)
-        for path in (args.previous, args.current, args.data_dir)
+        for path in (
+            args.previous,
+            args.current,
+            args.data_dir,
+            args.previous_data_dir or args.data_dir,
+        )
     )
+    data = {old: old_data, new: data}
     before, after = version(old), version(new)
     if before < 81 or before >= after:
         parser.error("choose a previous release from 0.81.0 onwards and a newer client")

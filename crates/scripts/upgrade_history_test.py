@@ -36,7 +36,8 @@ class UpgradeHistory(unittest.TestCase):
         self.repo = self.root / "repo"
         for name in ("crates/crt/lib.rs", "crates/crt-core/lib.rs", "Cargo.lock"):
             self.write(self.repo / name, "")
-        self.write(self.repo / "data/names/en.json", "[]")
+        for name in ("names/en.json", "json/core.json", "mods/default.json"):
+            self.write(self.repo / "data" / name, "[]")
         self.write(self.root / "bin/cargo", CARGO)
         self.write(self.root / "bin/python3", PYTHON)
         self.write(self.root / "crt", CLIENT)
@@ -92,7 +93,11 @@ class UpgradeHistory(unittest.TestCase):
         arguments = (self.root / "arguments").read_text().splitlines()
         self.assertEqual(arguments[2], str(self.root / "crt"))
         self.assertEqual(arguments[3:5], ["--data-dir", "data/json"])
-        return arguments[5:]
+        self.assertEqual(arguments[5], "--previous-data-dir")
+        # The old client reads the data of its own release, from the exported tree.
+        self.assertTrue(arguments[6].endswith("/data/json"))
+        self.assertNotEqual(arguments[6], arguments[4])
+        return arguments[7:]
 
     def test_builds_the_last_commit_before_the_bump(self):
         """A fix after the bump to 0.100.0 belongs to that release, so its manifest is built."""

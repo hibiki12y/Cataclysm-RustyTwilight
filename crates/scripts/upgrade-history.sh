@@ -94,11 +94,12 @@ for commit in $commits; do
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)
     trap 'rm -rf -- "$tree"' EXIT
-    # The city name table is embedded at compile time. Runtime data
-    # comes from the current checkout for both clients.
-    git archive "$commit" Cargo.toml Cargo.lock crates data/names/en.json | tar -x -C "$tree"
+    # Players upgrade the client and its data together, and an old client need
+    # not read newer data. The city name table is embedded at compile time.
+    git archive "$commit" Cargo.toml Cargo.lock crates data/names/en.json data/json data/mods | tar -x -C "$tree"
     cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
     python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json \
+        --previous-data-dir "$tree/data/json" \
         ${jobs[@]+"${jobs[@]}"}
     exit 0
 done
