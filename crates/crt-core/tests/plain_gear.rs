@@ -261,11 +261,11 @@ fn a_plate_needs_a_free_carrier() {
     assert_eq!(w.worn_armor_ids().count(), bare.worn_armor_ids().count());
 }
 
-/// What: a game of 0.218.0 wears no plate, and its carrier comes off freely.
+/// What: a game of 0.219.0 wears no plate, and its carrier comes off freely.
 /// Why: old saves must replay as they were. How: put both on in that wave.
 #[test]
 fn an_older_game_wears_no_plate() {
-    let mut w = start(Wave::of_release("0.218.0").unwrap());
+    let mut w = start(Wave::of_release("0.219.0").unwrap());
     let carrier = wear(&mut w, "ballistic_vest_esapi");
     let plate = take(&mut w, "ceramic_ballistic_plate");
     toggle(&mut w, plate);
@@ -274,7 +274,7 @@ fn an_older_game_wears_no_plate() {
 }
 
 /// What: a new soldier starts with the plate in the vest. Why: BN puts it on,
-/// and CRT left it in the bag. How: dress the profession now and in 0.218.0.
+/// and CRT left it in the bag. How: dress the profession now and in 0.219.0.
 #[test]
 fn a_soldier_starts_with_the_plate_on() {
     let options = CharacterOptions {
@@ -287,7 +287,7 @@ fn a_soldier_starts_with_the_plate_on() {
     let profile = characters.create(data(), &options, 42).unwrap();
     for (wave, worn) in [
         (Wave::CURRENT, true),
-        (Wave::of_release("0.218.0").unwrap(), false),
+        (Wave::of_release("0.219.0").unwrap(), false),
     ] {
         let mut w = blank();
         w.set_survivor(profile.survivor(data())).unwrap();
@@ -380,7 +380,7 @@ fn a_child_overrides_single_members_of_armor_data() {
 /// What: a new camper starts with the canteen on the leg and drinks from it
 /// there. Why: BN wears it at the start (`newcharacter.cpp`), and a worn vessel
 /// must stay as useful as one of the bag. How: dress the profession now and in
-/// 0.218.0, fill the canteen, resume and drink.
+/// 0.219.0, fill the canteen, resume and drink.
 #[test]
 fn a_camper_starts_with_the_canteen_on() {
     let options = CharacterOptions {
@@ -394,7 +394,7 @@ fn a_camper_starts_with_the_canteen_on() {
     let kind = data().item_kind("canteen").unwrap();
     for (wave, worn) in [
         (Wave::CURRENT, true),
-        (Wave::of_release("0.218.0").unwrap(), false),
+        (Wave::of_release("0.219.0").unwrap(), false),
     ] {
         let mut w = blank();
         w.set_survivor(profile.survivor(data())).unwrap();
@@ -420,12 +420,12 @@ fn a_camper_starts_with_the_canteen_on() {
     assert!(w.instance(canteen).unwrap().equipped);
 }
 
-/// What: a game of 0.218.0 wears none of them, and its saves open. Why: old
+/// What: a game of 0.219.0 wears none of them, and its saves open. Why: old
 /// saves must replay as they were. How: try a canteen, a bow and a water pack
 /// there, and resume.
 #[test]
 fn an_older_game_wears_no_supplies() {
-    let mut w = start(Wave::of_release("0.218.0").unwrap());
+    let mut w = start(Wave::of_release("0.219.0").unwrap());
     for id in ["canteen", "camelbak", "longbow", "rope_6"] {
         let item = take(&mut w, id);
         assert!(w.armor_instance_stats(item).is_none(), "{id}");

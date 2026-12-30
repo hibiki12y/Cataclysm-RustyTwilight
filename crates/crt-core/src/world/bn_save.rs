@@ -99,7 +99,7 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     safe_mode: bool,
     /// BN `manual_combat_mode`: the player chooses each technique. Imports before
-    /// 0.219.0 did not keep it.
+    /// 0.220.0 did not keep it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_combat: bool,
     /// BN's counters and times. Imports before their wave have none.

@@ -898,7 +898,7 @@ fn a_book_needs_light() {
     let study = |w: &mut World<'_>, id, budget| {
         w.item_work_for(recipes, id, ItemWork::Study, budget, &Default::default())
     };
-    let old = Wave::of_release("0.215.0").unwrap();
+    let old = Wave::of_release("0.219.0").unwrap();
     let noon = 60_000;
     for (wave, hour) in [(old, 12), (old, 0), (Wave::CURRENT, 12)] {
         let (mut w, id) = reader(wave, hour);
