@@ -3,6 +3,40 @@
 use super::{Cell, Connection, Facing, Land, Plan, Resolved, DIRECTIONS, LINES};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::overmap::geography) struct LandscapeRules {
+    pub(in crate::overmap::geography) default_oter: String,
+    pub(in crate::overmap::geography) river_scale: f64,
+    pub(in crate::overmap::geography) noise_threshold_lake: f32,
+    pub(in crate::overmap::geography) lake_size_min: i32,
+    pub(in crate::overmap::geography) lake_depth: i32,
+    pub(in crate::overmap::geography) noise_threshold_forest: f32,
+    pub(in crate::overmap::geography) noise_threshold_forest_thick: f32,
+    pub(in crate::overmap::geography) noise_threshold_swamp_adjacent_water: f32,
+    pub(in crate::overmap::geography) noise_threshold_swamp_isolated: f32,
+    pub(in crate::overmap::geography) floodplain_min: i32,
+    pub(in crate::overmap::geography) floodplain_max: i32,
+}
+
+impl Default for LandscapeRules {
+    fn default() -> Self {
+        Self {
+            default_oter: "field".to_owned(),
+            river_scale: 1.0,
+            noise_threshold_lake: 0.25,
+            lake_size_min: 20,
+            lake_depth: -5,
+            noise_threshold_forest: 0.2,
+            noise_threshold_forest_thick: 0.25,
+            noise_threshold_swamp_adjacent_water: 0.3,
+            noise_threshold_swamp_isolated: 0.6,
+            floodplain_min: 3,
+            floodplain_max: 15,
+        }
+    }
+}
 
 type Rows = BTreeMap<String, Value>;
 
@@ -27,6 +61,7 @@ pub(super) struct Source {
     blacklist: BTreeSet<String>,
     whitelist: BTreeSet<String>,
     limit_to_whitelist: bool,
+    landscape: LandscapeRules,
 }
 
 fn values(v: &Value) -> impl Iterator<Item = &Value> {
@@ -152,6 +187,81 @@ impl Source {
     }
 
     fn region(&mut self, row: &Value) {
+        if let Some(oter) = row["default_oter"].as_str().filter(|s| !s.is_empty()) {
+            self.landscape.default_oter = oter.to_owned();
+        }
+        if let Some(scale) = row["river_scale"]
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0)
+        {
+            self.landscape.river_scale = scale;
+        }
+        let non_neg_f32 = |obj: &serde_json::Map<String, Value>, key: &str, dst: &mut f32| {
+            if let Some(n) = obj
+                .get(key)
+                .and_then(Value::as_f64)
+                .filter(|n| n.is_finite() && *n >= 0.0)
+            {
+                *dst = n as f32;
+            }
+        };
+        if let Some(lake) = row["overmap_lake_settings"].as_object() {
+            non_neg_f32(
+                lake,
+                "noise_threshold_lake",
+                &mut self.landscape.noise_threshold_lake,
+            );
+            if let Some(n) = lake
+                .get("lake_size_min")
+                .and_then(number)
+                .filter(|n| *n >= 0)
+            {
+                self.landscape.lake_size_min = n;
+            }
+            if let Some(n) = lake
+                .get("lake_depth")
+                .and_then(number)
+                .filter(|n| (-10..=-1).contains(n))
+            {
+                self.landscape.lake_depth = n;
+            }
+        }
+        if let Some(forest) = row["overmap_forest_settings"].as_object() {
+            non_neg_f32(
+                forest,
+                "noise_threshold_forest",
+                &mut self.landscape.noise_threshold_forest,
+            );
+            non_neg_f32(
+                forest,
+                "noise_threshold_forest_thick",
+                &mut self.landscape.noise_threshold_forest_thick,
+            );
+            non_neg_f32(
+                forest,
+                "noise_threshold_swamp_adjacent_water",
+                &mut self.landscape.noise_threshold_swamp_adjacent_water,
+            );
+            non_neg_f32(
+                forest,
+                "noise_threshold_swamp_isolated",
+                &mut self.landscape.noise_threshold_swamp_isolated,
+            );
+            if let Some(n) = forest
+                .get("river_floodplain_buffer_distance_min")
+                .and_then(number)
+                .filter(|n| *n >= 0)
+            {
+                self.landscape.floodplain_min = n;
+            }
+            if let Some(n) = forest
+                .get("river_floodplain_buffer_distance_max")
+                .and_then(number)
+                .filter(|n| *n >= 0)
+            {
+                self.landscape.floodplain_max = n;
+            }
+        }
         if let Some(settings) = row["isolated_city"].as_object() {
             for (key, value) in settings {
                 self.isolated[key] = value.clone();
@@ -205,7 +315,10 @@ impl Source {
     }
 
     pub(super) fn resolve(&self) -> Resolved {
-        let mut out = Resolved::default();
+        let mut out = Resolved {
+            landscape: Arc::new(self.landscape.clone()),
+            ..Resolved::default()
+        };
         let flags = self
             .terrains
             .keys()
@@ -225,12 +338,9 @@ impl Source {
                 (id.as_str(), flags)
             })
             .collect::<BTreeMap<_, _>>();
-        for id in self.locations.keys().filter(|id| !id.starts_with('\0')) {
-            let rows = lineage(&self.locations, id);
-            let allowed = names(&rows, "terrains");
-            let wanted = names(&rows, "flags");
+        let resolve_locations = |field_oter: &str| {
             let terrain = [
-                (Land::Field, "field"),
+                (Land::Field, field_oter),
                 (Land::Forest, "forest"),
                 (Land::Thick, "forest_thick"),
                 (Land::Swamp, "forest_water"),
@@ -242,15 +352,26 @@ impl Source {
                 (Land::Road, "road"),
                 (Land::Trail, "forest_trail"),
             ];
-            let lands = terrain
-                .into_iter()
-                .filter_map(|(land, name)| {
-                    (allowed.contains(name)
-                        || flags.get(name).is_some_and(|f| !wanted.is_disjoint(f)))
-                    .then_some(land)
-                })
-                .collect();
-            out.locations.insert(id.clone(), lands);
+            let mut map = BTreeMap::new();
+            for id in self.locations.keys().filter(|id| !id.starts_with('\0')) {
+                let rows = lineage(&self.locations, id);
+                let allowed = names(&rows, "terrains");
+                let wanted = names(&rows, "flags");
+                let lands = terrain
+                    .into_iter()
+                    .filter_map(|(land, name)| {
+                        (allowed.contains(name)
+                            || flags.get(name).is_some_and(|f| !wanted.is_disjoint(f)))
+                        .then_some(land)
+                    })
+                    .collect();
+                map.insert(id.clone(), lands);
+            }
+            map
+        };
+        out.locations = resolve_locations(self.landscape.default_oter.as_str());
+        if self.landscape.default_oter != "field" {
+            out.legacy_locations = Some(resolve_locations("field"));
         }
         for id in &self.order {
             let rows = lineage(&self.buildings, id);

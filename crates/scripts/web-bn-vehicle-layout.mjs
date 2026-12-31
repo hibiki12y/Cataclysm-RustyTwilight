@@ -9,7 +9,7 @@ const playwright = createRequire(import.meta.url)(process.env.CRT_PLAYWRIGHT_DIR
 const web = process.argv[2] || fileURLToPath(new URL('../crt/web/', import.meta.url));
 const engines = process.argv.length > 3 ? process.argv.slice(3) : ['chromium'];
 const screens = [[1280, 800], [320, 568], [568, 300]];
-const assets = new Set(['index.html', 'style.css', 'atlas.js', 'app.js', 'renderer.js', 'audio.js', 'panels.js', 'protocol.js',
+const assets = new Set(['index.html', 'style.css', 'mobile.css', 'mobile.js', 'atlas.js', 'app.js', 'renderer.js', 'audio.js', 'panels.js', 'protocol.js',
   'sidebar.js', 'fonts/terminus.woff2', 'fonts/unifont-ko.woff2']);
 const origin = 'https://vehicle.invalid';
 const panel = 'vehicle-inspection';

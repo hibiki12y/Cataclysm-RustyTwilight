@@ -38,13 +38,13 @@ func (g *gateway) reject(w http.ResponseWriter, status int) {
 }
 
 // Match the cache key used by the private creation and play pages.
-const browserAssetQuery = "v=cg26"
+const browserAssetQuery = "v=cg27"
 
 // Only reviewed browser modules, styles and their fonts may use the cache version.
 // The audio module is application code. Media files stay private.
 func browserAsset(path string) bool {
 	switch path {
-	case "/app.js", "/style.css", "/atlas.js", "/audio.js", "/panels.js", "/renderer.js", "/protocol.js", "/sidebar.js",
+	case "/app.js", "/style.css", "/mobile.css", "/mobile.js", "/atlas.js", "/audio.js", "/panels.js", "/renderer.js", "/protocol.js", "/sidebar.js",
 		"/create.js", "/creation.js", "/creation-model.js", "/horizon.js", "/lobby-protocol.js", "/lobby.css", "/creation.css",
 		"/fonts/terminus.woff2", "/fonts/unifont-ko.woff2":
 		return true

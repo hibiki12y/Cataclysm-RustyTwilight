@@ -6,9 +6,10 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg26';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg26';
-import { GoalClock, LIT, renderGoals } from './goals.js?v=cg26';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg27';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg27';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg27';
+import { createMobileController } from './mobile.js?v=cg27';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +38,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg26';
+} from './panels.js?v=cg27';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -100,9 +101,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg26';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg26';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg26';
+} from './protocol.js?v=cg27';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg27';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg27';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -122,11 +123,18 @@ const els = {
   volumeSlider: /** @type {HTMLInputElement | null} */ (document.getElementById('volume-slider')),
   btnStripMenu: document.getElementById('btn-strip-menu'),
   btnStripHelp: document.getElementById('btn-strip-help'),
+  btnStripMobilePad: document.getElementById('btn-strip-mobile-pad'),
   btnLobby: document.getElementById('btn-lobby'),
   btnLogout: /** @type {HTMLButtonElement | null} */ (document.getElementById('btn-logout')),
   viewportPane: document.getElementById('viewport-pane'),
   mapCanvas: /** @type {HTMLCanvasElement} */ (document.getElementById('map-canvas')),
   cursorBanner: document.getElementById('cursor-banner'),
+  mobileDpad: document.getElementById('mobile-dpad'),
+  mobileDpadMin: document.getElementById('mobile-dpad-min'),
+  mobileDock: document.getElementById('mobile-dock'),
+  mobileActionBar: document.getElementById('mobile-action-bar'),
+  mobileKbBar: document.getElementById('mobile-kb-bar'),
+  mobileKbInput: /** @type {HTMLInputElement | null} */ (document.getElementById('mobile-kb-input')),
   screenModal: document.getElementById('screen-modal'),
   listModal: document.getElementById('list-modal'),
   statusBanner: document.getElementById('status-banner'),
@@ -138,6 +146,7 @@ const els = {
   btnStop: document.getElementById('btn-stop'),
   bnSidebar: document.getElementById('bn-sidebar'),
   bnHintRow: document.getElementById('bn-hint-row'),
+  btnMobilePad: document.getElementById('btn-mobile-pad'),
   hintHelp: document.getElementById('hint-help'),
   hintLayout: document.getElementById('hint-layout'),
   hintMenu: document.getElementById('hint-menu'),
@@ -198,6 +207,17 @@ const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 const unanswered = new Unanswered();
 const goalClock = new GoalClock();
+const mobileController = createMobileController({
+  win: window,
+  doc: document,
+  els,
+  onVirtualKey: (spec) => dispatchVirtualKey(spec),
+  onLocalAction: (action) => dispatchLocalAction(action),
+  onPrefsChange: (patch) => updateMobilePrefs(patch),
+  canRepeat: () => unanswered.count < MAX_UNANSWERED_REPEATS,
+});
+els.btnMobilePad?.addEventListener('click', () => mobileController.toggleMode(prefs));
+els.btnStripMobilePad?.addEventListener('click', () => mobileController.toggleMode(prefs));
 let goalTimer = null;
 let goalLevel = 0;
 // Wide pages have room for the finished goals.
@@ -1235,6 +1255,17 @@ function updateUI() {
     onCommand: localQuestion ? answerLocalQuestion : sendCommand,
   });
 
+  mobileController.update({
+    prefs,
+    role,
+    lang: activeLang,
+    snapshot,
+    localOverlayOpen: hasLocalOverlay(),
+    localQuestion,
+    framed,
+    accessEnded,
+  });
+
   const nextMapState = captureMapRenderState();
   if (mapRenderForced || mapRenderStateChanged(lastMapRenderState, nextMapState)) {
     mapRenderForced = false;
@@ -1928,6 +1959,8 @@ function endAccess(message) {
   if (inTutorial) message = isKorean(activeLang) ? '튜토리얼 연결이 끊겼습니다. 로비에서 이어서 할 수 있습니다.'
     : 'The tutorial was disconnected. You can go on from the lobby.';
   accessEnded = true;
+  mobileController.stopRepeat();
+  mobileController.update({ prefs, role, lang: activeLang, snapshot: null, framed, accessEnded: true });
   stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
@@ -2006,6 +2039,7 @@ async function performLogout() {
 // History navigation detaches the socket before its close handler can run.
 // Keep the editor and its draft, but retire input tied to this connection.
 function pauseInput() {
+  mobileController.stopRepeat();
   resetEdgeInput();
   connected = false;
   welcomed = false;
@@ -2903,8 +2937,56 @@ function liveRecipeKey(event) {
     (event.key === 'Backspace' || /^[ -~]$/.test(event.key));
 }
 
+function updateMobilePrefs(patch) {
+  if (!patch || typeof patch !== 'object') return;
+  if ('mobile_controls' in patch) {
+    if (patch.mobile_controls === 'on' || patch.mobile_controls === 'off') {
+      prefs.mobile_controls = patch.mobile_controls;
+    } else {
+      delete prefs.mobile_controls;
+    }
+  }
+  if ('mobile_dock' in patch) {
+    if (patch.mobile_dock === 'left') prefs.mobile_dock = 'left';
+    else delete prefs.mobile_dock;
+  }
+  if ('mobile_minimized' in patch) {
+    if (patch.mobile_minimized === true) prefs.mobile_minimized = true;
+    else delete prefs.mobile_minimized;
+  }
+  storePreferences();
+  updateUI();
+  scheduleRender();
+}
+
+/**
+ * Feeds virtual touch-pad, quick-action, and virtual-keyboard keys through
+ * the exact same dispatch path as physical `keydown` events.
+ * @param {{ key: string, code?: string, location?: number, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, shiftKey?: boolean, repeat?: boolean }} spec
+ */
+function dispatchVirtualKey(spec) {
+  if (!spec || typeof spec.key !== 'string' || !spec.key) return;
+  const synthetic = {
+    key: spec.key,
+    code: spec.code ?? '',
+    location: spec.location ?? 0,
+    ctrlKey: Boolean(spec.ctrlKey),
+    altKey: Boolean(spec.altKey),
+    metaKey: Boolean(spec.metaKey),
+    shiftKey: Boolean(spec.shiftKey),
+    repeat: Boolean(spec.repeat),
+    isComposing: false,
+    defaultPrevented: false,
+    target: document.body,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+  handleKeyCommand(synthetic);
+}
+
 // Keyboard handling with strict Snapshot.question repeat suppression.
-window.addEventListener('keydown', (ev) => {
+function handleKeyCommand(ev) {
   stopEdgeScroll();
   if (framed || accessEnded || ev.defaultPrevented) return;
   // While Apply awaits a reply, all controls are disabled and the browser
@@ -3022,10 +3104,22 @@ window.addEventListener('keydown', (ev) => {
   else if (!ev.repeat || unanswered.count < MAX_UNANSWERED_REPEATS) {
     if (sendCommand(mapped.command)) optimisticMoveSelection(ev, mapped.command);
   }
-});
+}
+
+window.addEventListener('keydown', handleKeyCommand);
 
 window.addEventListener('resize', () => {
   stopEdgeScroll();
+  mobileController.update({
+    prefs,
+    role,
+    lang: activeLang,
+    snapshot,
+    localOverlayOpen: hasLocalOverlay(),
+    localQuestion,
+    framed,
+    accessEnded,
+  });
   scheduleRender();
   // Switching to taller touch rows can push the current choice below the list.
   const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;

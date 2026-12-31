@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg26';
+} from './protocol.js?v=cg27';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg26';
+} from './sidebar.js?v=cg27';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -3364,7 +3364,7 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   const shell = el('div', 'char-sheet' + (scenario ? ' is-scenario' : ''));
   const top = el('div', 'char-sheet-top');
   const charTitle = scenario
-    ? `${cs.name} | ${cs.sex} | ${cs.profession}`
+    ? [cs.name, cs.sex, cs.profession].filter(Boolean).join(' | ')
     : cs.profession && cs.profession !== cs.name && !cs.profession.startsWith(`${cs.name} (`)
       ? `${cs.name} (${cs.profession})`
       : cs.profession || cs.name;
@@ -4422,6 +4422,22 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
   ]) hints.appendChild(el('div', 'om-bn-hint', text));
   const here = at => at.every((v, i) => v === tiles.center[i]);
   const state = mapNotes.get(modal);
+  const travel = overmapTravelCommand(sheet);
+  if (travel) {
+    const repeat = atTravelDestination(sheet);
+    const label = repeat
+      ? t('이동 확인', 'Confirm travel')
+      : t('경로 미리보기', 'Preview route');
+    const row = el('button', 'om-bn-key om-bn-travel' + (repeat ? ' om-bn-on' : ''), `W - ${label}`);
+    row.type = 'button';
+    row.tabIndex = -1;
+    row.disabled = Boolean(handlers.travelPending?.());
+    row.setAttribute('aria-keyshortcuts', 'Shift+W');
+    row.addEventListener('click', () => {
+      if (!row.disabled && !state?.dialog && handlers.onCommand(travel) !== false) row.disabled = true;
+    });
+    hints.appendChild(row);
+  }
   const press = key => () => handlers.onCommand({ cmd: 'key', key });
   // Stay in step with a note tool that is missing or disabled.
   const tool = key => {

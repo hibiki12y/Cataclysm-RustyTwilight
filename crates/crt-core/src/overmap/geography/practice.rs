@@ -94,6 +94,7 @@ impl ScenarioMap {
             seed,
             extra: None,
             labs: LabRules::Plain,
+            region_rules: false,
             ownership: Ownership::from_start(&grid),
             grids: BTreeMap::from([([0, 0], Arc::new(grid))]),
             destinations: BTreeMap::new(),

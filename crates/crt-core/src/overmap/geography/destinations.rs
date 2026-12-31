@@ -195,7 +195,13 @@ impl ScenarioMap {
         }
         // Walk outwards, retaining only matching overmaps. A missing modded
         // terrain must not cause the generation of hundreds of empty maps.
+        let default_oter = if self.region_rules {
+            source.sites.landscape().default_oter.clone()
+        } else {
+            "field".to_owned()
+        };
         if search.terrain.name != "field"
+            && search.terrain.name != default_oter
             && !source.sites.start_plans().any(|p| {
                 p.cells
                     .iter()

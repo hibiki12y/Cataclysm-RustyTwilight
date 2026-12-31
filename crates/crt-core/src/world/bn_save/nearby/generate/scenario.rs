@@ -102,7 +102,8 @@ impl<'a> World<'a> {
         single_layers: bool,
     ) -> Result<(Self, StartSite)> {
         let seed = start.seed;
-        let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered)?;
+        let region_rules = start.wave.reaches(crate::world::gates::OM_REGION_SETTINGS);
+        let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered, region_rules)?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
         plan.labs = LabRules::of(start.wave);
         let settings = Settings {

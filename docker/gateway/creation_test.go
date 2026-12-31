@@ -165,7 +165,7 @@ func TestLiveCreation(t *testing.T) {
 	}
 	for _, asset := range []string{"/create.js", "/creation.js", "/creation-model.js", "/creation.css",
 		"/horizon.js", "/lobby-protocol.js", "/lobby.css", "/protocol.js", "/atlas.js",
-		"/app.js", "/style.css", "/audio.js", "/panels.js", "/renderer.js", "/sidebar.js",
+		"/app.js", "/style.css", "/mobile.css", "/mobile.js", "/audio.js", "/panels.js", "/renderer.js", "/sidebar.js",
 		"/fonts/terminus.woff2", "/fonts/unifont-ko.woff2"} {
 		viewer.http(t, "GET", asset, 200)
 		viewer.http(t, "GET", asset+"?"+browserAssetQuery, 200)

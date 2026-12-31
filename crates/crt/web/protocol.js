@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg26';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg27';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -2536,6 +2536,15 @@ export function sanitizePreferences(raw) {
   if (letters) prefs.power_letters = letters;
   const colors = cleanColors(raw.colors);
   if (colors) prefs.colors = colors;
+  if (raw.mobile_controls === 'on' || raw.mobile_controls === 'off') {
+    prefs.mobile_controls = raw.mobile_controls;
+  }
+  if (raw.mobile_dock === 'left') {
+    prefs.mobile_dock = 'left';
+  }
+  if (raw.mobile_minimized === true) {
+    prefs.mobile_minimized = true;
+  }
   return prefs;
 }
 

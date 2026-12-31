@@ -929,18 +929,57 @@ impl World<'_> {
         Ok(())
     }
 
-    /// The move cost of a square on this map that nobody stands in, or `None`
-    /// if the vehicle would hit something there.
-    pub(super) fn open_square(&self, v: &Vehicle, at: Point) -> Option<u16> {
-        let taken = self
-            .npc_at(at)
+    fn square_taken(&self, v: &Vehicle, at: Point) -> bool {
+        self.npc_at(at)
             .is_some_and(|n| !self.is_vehicle_passenger(n.id))
             || self
                 .zombies
                 .iter()
                 .any(|z| z.position == at && !self.is_stowaway(z.spawn_index))
-            || self.vehicle_at(at).is_some_and(|other| other.id != v.id);
-        self.rolling_cost(v, &self.map, at).filter(|_| !taken)
+            || self.vehicle_at(at).is_some_and(|other| other.id != v.id)
+    }
+
+    fn dry_watercraft_squares(&self, v: &Vehicle) -> usize {
+        let mut dry = std::collections::BTreeSet::new();
+        for p in &v.parts {
+            if let Some(at) = v.position(p.offset) {
+                if !super::propulsion::is_swimmable(&self.map, at)
+                    && !super::propulsion::is_deep_water(&self.map, at)
+                {
+                    dry.insert((at.x, at.y));
+                }
+            }
+        }
+        dry.len()
+    }
+
+    /// Allow a floating boat-only hull that partially overlaps dry shore to
+    /// slide off squares it already occupies when moving toward more water.
+    fn boat_unbeach_cost(&self, from: &Vehicle, to: &Vehicle, at: Point) -> Option<u16> {
+        if !self.in_wave(crate::world::gates::VEH_BOAT_UNBEACH)
+            || !self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+            || !from.occupies(at)
+            || self.square_taken(to, at)
+            || !super::road(&self.map, at)
+        {
+            return None;
+        }
+        let data = &self.fleet.as_ref()?.data;
+        if !from.is_boat_only(data)
+            || !self.is_watercraft_ready(from, data)
+            || !self.is_watercraft_ready(to, data)
+            || self.dry_watercraft_squares(to) >= self.dry_watercraft_squares(from)
+        {
+            return None;
+        }
+        Some(super::propulsion::WATER_MOVE_COST)
+    }
+
+    /// The move cost of a square on this map that nobody stands in, or `None`
+    /// if the vehicle would hit something there.
+    pub(super) fn open_square(&self, v: &Vehicle, at: Point) -> Option<u16> {
+        self.rolling_cost(v, &self.map, at)
+            .filter(|_| !self.square_taken(v, at))
     }
     pub(super) fn obstruction(
         &self,
@@ -967,18 +1006,115 @@ impl World<'_> {
                             y: previous.y,
                         },
                     ] {
-                        if self.open_square(to, side).is_none() {
+                        if self.open_square(to, side).is_none()
+                            && self.boat_unbeach_cost(from, to, side).is_none()
+                        {
                             return Some((index, Some(side)));
                         }
                     }
                 }
                 previous = at;
-                let Some(square) = self.open_square(to, at) else {
+                let square = self
+                    .open_square(to, at)
+                    .or_else(|| self.boat_unbeach_cost(from, to, at));
+                let Some(square) = square else {
                     return Some((index, Some(at)));
                 };
                 *cost = (*cost).max(square);
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::checkout, Calendar, Cell, Map, Survivor, Wave};
+
+    /// What: a partially grounded boat-only hull may reverse off shore tiles
+    /// it already occupies when moving strictly toward more water, cannot drive
+    /// deeper onto dry shore, and keeps pre-gate (`0.234.0`) blocking behavior.
+    /// Why: reversing a half-beached `pirate_ship` west crashed in place and
+    /// shut off the sail engine (`#289`).
+    /// How: build a `32x24` map with `t_water_dp` on `x <= 16` and `t_grass` on
+    /// `x >= 17`, spawn `CG_patrol_boat` facing east at `(15, 12)` (`bow`
+    /// extends 3 tiles onto grass), then test reverse (`throttle = -1`) and
+    /// forward (`throttle = 1`) on `Wave::CURRENT` and `0.234.0`.
+    #[test]
+    fn half_grounded_boat_can_reverse_into_water_but_not_deeper_ashore() {
+        let (data, _) = checkout();
+        let make = |wave| {
+            let cells: Vec<Cell<'static>> = (0..24)
+                .flat_map(|_| {
+                    (0..32).map(|x| Cell {
+                        terrain: data
+                            .terrain(if x <= 16 { "t_water_dp" } else { "t_grass" })
+                            .unwrap(),
+                        furniture: None,
+                    })
+                })
+                .collect();
+            let map = Map::from_cells(data, 32, 24, cells);
+            let mut w = World::new(map, Point { x: 4, y: 4 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            w.spawn_vehicle(
+                "CG_patrol_boat",
+                Point { x: 15, y: 12 },
+                Direction::East,
+                100,
+            )
+            .unwrap();
+            w.player = Point { x: 15, y: 12 };
+            w.vehicle_action(1, VehicleAction::Board).unwrap();
+            w.vehicle_action(1, VehicleAction::Start).unwrap();
+            w
+        };
+
+        let mut fwd = make(Wave::CURRENT);
+        assert!(fwd.dry_watercraft_squares(fwd.vehicle(1).unwrap()) >= 2);
+        let crash = fwd
+            .vehicle_action(
+                1,
+                VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )
+            .unwrap();
+        assert!(crash.collision);
+        assert_eq!(fwd.vehicle(1).unwrap().origin, Point { x: 15, y: 12 });
+
+        let mut rev = make(Wave::CURRENT);
+        let before_dry = rev.dry_watercraft_squares(rev.vehicle(1).unwrap());
+        let ok = rev
+            .vehicle_action(
+                1,
+                VehicleAction::Drive {
+                    steer: 0,
+                    throttle: -1,
+                },
+            )
+            .unwrap();
+        assert!(!ok.collision);
+        assert_eq!(ok.moved, 1);
+        assert_eq!(rev.vehicle(1).unwrap().origin, Point { x: 14, y: 12 });
+        assert!(rev.dry_watercraft_squares(rev.vehicle(1).unwrap()) < before_dry);
+
+        let mut old = make(Wave::of_release("0.234.0").unwrap());
+        let blocked = old
+            .vehicle_action(
+                1,
+                VehicleAction::Drive {
+                    steer: 0,
+                    throttle: -1,
+                },
+            )
+            .unwrap();
+        assert!(blocked.collision);
+        assert_eq!(blocked.moved, 0);
     }
 }

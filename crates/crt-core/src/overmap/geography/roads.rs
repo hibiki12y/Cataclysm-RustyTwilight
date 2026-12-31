@@ -5,7 +5,7 @@ use super::{
     add, index, inside, landscape,
     rng::{rng_seed, Rng},
     sites::Sites,
-    Grid, Land, Pos, DIRS, SIZE,
+    Grid, Land, LandscapeRules, Pos, DIRS, SIZE,
 };
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -189,7 +189,7 @@ fn approach(p: Pos, side: usize) -> impl DoubleEndedIterator<Item = Pos> {
 
 /// Each side has a shared owner for its coordinate roll. An exit requested
 /// by either map is inherited by both, independent of exploration order.
-fn exit(seed: u64, om: Pos, side: usize) -> Option<Pos> {
+fn exit(seed: u64, om: Pos, side: usize, rules: &LandscapeRules) -> Option<Pos> {
     let other = add(om, DIRS[side]);
     let requested = |at: Pos, edge: usize| {
         let mut rng = Rng::new(rng_seed(seed, 0, "road_exits", [at[0], at[1], 0], 0));
@@ -217,7 +217,7 @@ fn exit(seed: u64, om: Pos, side: usize) -> Option<Pos> {
                 (offset - 1..=offset + 1)
                     .map(|n| point(edge, n))
                     .chain(approach(point(edge, offset), edge))
-                    .all(|p| !landscape::water_at_border(seed, map, p))
+                    .all(|p| !landscape::water_at_border(seed, map, p, rules))
             });
         if clear {
             return Some(point(side, offset));
@@ -240,7 +240,7 @@ pub(super) fn reserved_approach(grid: &Grid, [x, y]: Pos) -> bool {
     } else {
         return false;
     };
-    exit(grid.seed, grid.om, side) == Some(edge)
+    exit(grid.seed, grid.om, side, &grid.landscape) == Some(edge)
 }
 
 /// BN connects each point to the nearest later point. This yields one
@@ -254,7 +254,7 @@ fn links(points: &[Pos]) -> impl Iterator<Item = (Pos, Pos)> + '_ {
 
 pub(super) fn highways(grid: &mut Grid, rng: &mut Rng) {
     let exits: Vec<_> = (0..4)
-        .filter_map(|side| Some((side, exit(grid.seed, grid.om, side)?)))
+        .filter_map(|side| Some((side, exit(grid.seed, grid.om, side, &grid.landscape)?)))
         .collect();
     let mut nodes: Vec<_> = exits.iter().map(|&(_, p)| p).collect();
     rng.shuffle(&mut nodes);
@@ -387,7 +387,12 @@ pub(super) fn trailheads(grid: &mut Grid, rng: &mut Rng, sites: &Sites) {
                     let [i, j] = cell.pos(at, dir);
                     interior([i, j])
                         && !grid.tiles.contains_key(&[i, j, cell.at[2]])
-                        && (cell.at[2] != 0 || sites.matches(&cell.locations, grid.get([i, j])))
+                        && (cell.at[2] != 0
+                            || sites.matches_for(
+                                &cell.locations,
+                                grid.get([i, j]),
+                                grid.legacy_region,
+                            ))
                 })
             {
                 continue;
@@ -429,11 +434,12 @@ mod tests {
     /// crossing the origin. Check its offset and both river buffers.
     #[test]
     fn shared_exits() {
+        let rules = LandscapeRules::default();
         for om in [[0, 0], [-1, 0], [-3, -7], [4, 7]] {
             for (side, delta) in DIRS.into_iter().enumerate() {
                 let other = add(om, delta);
-                let reverse = exit(42, other, (side + 2) % 4);
-                let here = exit(42, om, side);
+                let reverse = exit(42, other, (side + 2) % 4, &rules);
+                let here = exit(42, om, side, &rules);
                 let axis = side % 2;
                 assert_eq!(here.map(|p| p[axis]), reverse.map(|p| p[axis]));
                 if let Some(mut p) = here {
@@ -442,7 +448,7 @@ mod tests {
                     let offset = p[axis];
                     for n in offset - 1..=offset + 1 {
                         p[axis] = n;
-                        assert!(!landscape::water_at_border(42, om, p));
+                        assert!(!landscape::water_at_border(42, om, p, &rules));
                     }
                 }
             }
@@ -458,7 +464,7 @@ mod tests {
         for seed in [11, 13, 15, 20, 48] {
             let grid = source.grid(data, seed, [0, 0]);
             for (side, step) in DIRS.into_iter().enumerate() {
-                let expected = exit(seed, grid.om, side);
+                let expected = exit(seed, grid.om, side, &grid.landscape);
                 for n in 0..SIZE {
                     let at = match side {
                         0 => [n, 0],
@@ -500,9 +506,9 @@ mod tests {
         let mut grid = Grid::new(47, [0, 0]);
         let mut rng = Rng::overmap(47, 0, 0);
         landscape::generate(&mut grid, &mut rng);
-        let from = exit(47, grid.om, 0).unwrap();
+        let from = exit(47, grid.om, 0, &grid.landscape).unwrap();
         assert_eq!(from, [103, 0]);
-        assert_eq!(exit(47, [0, -1], 2), Some([103, SIZE - 1]));
+        assert_eq!(exit(47, [0, -1], 2, &grid.landscape), Some([103, SIZE - 1]));
         assert_eq!(grid.get([103, 1]), Land::River);
         let original = grid.land.clone();
         highways(&mut grid, &mut rng);
