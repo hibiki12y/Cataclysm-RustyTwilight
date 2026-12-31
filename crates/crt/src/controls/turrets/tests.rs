@@ -272,3 +272,61 @@ fn turret_aim_skips_hidden_camouflage_monster() {
     table.done(aim(row), &mut game);
     assert_eq!(game.map_cursor().unwrap().at, visible);
 }
+
+/// What: turret list details and fire-mode notices display localized mode
+/// names instead of raw internal tokens like `DEFAULT` or `AUTO`. Why: #409
+/// showed `DEFAULT ×1` on vehicle turret rows. How: inspect `mode_label`
+/// across modes/languages and check the humvee M240 row detail.
+#[test]
+fn turret_fire_modes_use_localized_labels() {
+    assert_eq!(mode_label(Language::Ko, "DEFAULT", 1), "단발");
+    assert_eq!(mode_label(Language::En, "DEFAULT", 1), "Single");
+    assert_eq!(mode_label(Language::Ko, "DEFAULT", 4), "점사");
+    assert_eq!(mode_label(Language::En, "DEFAULT", 4), "Burst");
+    assert_eq!(mode_label(Language::Ko, "AUTO", 5), "연사");
+    assert_eq!(mode_label(Language::En, "AUTO", 5), "Auto");
+    assert_eq!(
+        mode_label(Language::En, "custom_mod_mode", 2),
+        "custom_mod_mode"
+    );
+
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        ranged: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut initial = start.build(data, Some(maps)).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(40);40],"fill_ter":"t_pavement"}))
+            .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_training(initial.character().unwrap()).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    world.prepare_gun_mods().unwrap();
+    world.prepare_advanced_gun_mods().unwrap();
+    world.prepare_burst_fire().unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), initial.calendar().unwrap())
+        .unwrap();
+    let id = world
+        .spawn_vehicle("aapc-gl", Point { x: 10, y: 13 }, Direction::East, 100)
+        .unwrap();
+    world.vehicle_action(id, VehicleAction::Board).unwrap();
+    initial.world = world;
+    let mut game = Session::new(initial);
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let ko = &rows(&game, Language::Ko)[0].detail;
+    let en = &rows(&game, Language::En)[0].detail;
+    assert!(!ko.contains("DEFAULT") && !ko.contains("AUTO"), "{ko}");
+    assert!(!en.contains("DEFAULT") && !en.contains("AUTO"), "{en}");
+    assert!(ko.contains("단발 ×1"), "{ko}");
+    assert!(en.contains("Single ×1"), "{en}");
+}

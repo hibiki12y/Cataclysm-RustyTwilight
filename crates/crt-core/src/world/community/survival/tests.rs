@@ -572,3 +572,74 @@ fn late_resident_spends_handed_over_medicine_once() {
     assert_eq!(state(&w, id)["dressings"]["0"]["bandage_wounds"], 44);
     assert_eq!(bytes(&load(start().0, &bytes(&w)).unwrap()), bytes(&w));
 }
+
+/// What: companions cannot drink from a canteen separated by a closed door or
+/// solid concrete wall on `W_COMPANION_WATER_REACH`, while open paths still
+/// quench thirst and pre-gate waves keep legacy behavior. Why: #356 drained
+/// unreachable canteens across walls and closed doors. How: build 14x5 rooms
+/// with open floor, a closed door, and a walled pocket containing a canteen.
+#[test]
+fn companion_water_requires_open_path_on_current_wave() {
+    let catalog = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_concrete_wall","name":"concrete wall","symbol":"#","move_cost":0},
+            {"type":"terrain","id":"t_door_c","name":"closed door","symbol":"+","move_cost":0,"open":"t_floor"},
+            {"type":"CONTAINER","id":"canteen","name":"canteen","weight":"100 g","volume":"1500 ml","contains":"1500 ml","watertight":true},
+            {"type":"COMESTIBLE","comestible_type":"DRINK","id":"water_clean","name":"clean water","phase":"liquid","volume":"250 ml","weight":"250 g","quench":50,"charges":1}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let run = |wave: Wave, rows: [&str; 5], npc_at: Point, bottle_at: Point| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": rows,
+            "fill_ter": "t_floor",
+            "terrain": { "#": "t_concrete_wall", "+": "t_door_c" }
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&catalog).unwrap(), at(0, 0)).unwrap();
+        w.enable_community(&data().1).unwrap();
+        w.enable_wave(wave).unwrap();
+        let cars = VehicleCatalog::from_json("[]").unwrap();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        let id = w.spawn_npc("cook", npc_at).unwrap();
+        w.npc_mut(id).duty = Duty::Follow;
+        w.npc_mut(id).needs.thirst = 152;
+        let bottle = w.place_single_by_id(bottle_at, "canteen").unwrap();
+        let clean = catalog.item_kind("water_clean").unwrap();
+        let _ = w.place_liquid(bottle, clean, 6).unwrap();
+        pass(&mut w, 300);
+        let left = w.contents(bottle).map_or(0, |l| l.charges);
+        (w.npc(id).unwrap().needs.thirst, left)
+    };
+    let open = [
+        "..............",
+        "..............",
+        "..............",
+        "..............",
+        "..............",
+    ];
+    let door = [
+        "....#.........",
+        "....#.........",
+        "....+.........",
+        "....#.........",
+        "....#.........",
+    ];
+    let sealed = [
+        "....#####.....",
+        "....#...#.....",
+        "....#...#.....",
+        "....#...#.....",
+        "....#####.....",
+    ];
+    let legacy = Wave::of_release("0.243.0").unwrap();
+    // Open floor works on both current and legacy waves.
+    assert_eq!(run(Wave::CURRENT, open, at(2, 2), at(6, 2)), (102, 5));
+    // Closed door and sealed room block drinking on current wave.
+    assert_eq!(run(Wave::CURRENT, door, at(2, 2), at(6, 2)), (152, 6));
+    assert_eq!(run(Wave::CURRENT, sealed, at(2, 2), at(6, 2)), (152, 6));
+    // Legacy waves keep the pre-gate behavior intact.
+    assert_eq!(run(legacy, sealed, at(2, 2), at(6, 2)), (102, 5));
+}

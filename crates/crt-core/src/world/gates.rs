@@ -47,9 +47,10 @@
 // Release 0.244.0 ended at 699f181d4aede2ac2cc5cec5c47c74133455093c.
 // Release 0.245.0 ended at 5520d53f3c4c4da0177d4c12b6d502ed1becb5df.
 // Release 0.246.0 ended at 2b4aad3538724189784f518685bf9782be1158e0.
+// Release 0.247.0 ended at 005f140ee36fdc1344ebbc1bbdb072ba9b67a605.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 40;
+pub const OPEN: u16 = 41;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -314,7 +315,7 @@ pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
 pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
-pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = OPEN; // #407 remaining 4 pathfinding_stockfish options
+pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = 40; // #407 remaining 4 pathfinding_stockfish options
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
@@ -413,6 +414,7 @@ pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_BOAT_DECK_DRY: u16 = 36; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
+pub const VEH_SAFE_EXIT: u16 = OPEN; // riders.rs: exit_square requires reachable interior path without crossing hostiles and prefers clear exits (#414)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
@@ -454,13 +456,14 @@ pub const W_EMIT: u16 = 3; // W19
 pub const W_EXTRAS_CORE: u16 = 3; // W11
 pub const W_EXTRAS_NATURE: u16 = 3; // W11
 pub const W_EXTRAS_WRECKS: u16 = 3; // W11
+pub const W_COMPANION_WATER_REACH: u16 = OPEN; // require open walkable path for companion water (#356)
 pub const W_FIRE_FUEL: u16 = 3; // W12
 pub const W_FLOATING_CARGO_SHIP: u16 = 32; // 3x1 multi-deck floating cargo ship vehicle and lake special
 pub const W_FLUID_FIXTURES: u16 = 3; // W15
 pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
-pub const W_HOSTILE_STAIRS_ON_FOOT: u16 = OPEN; // push past hostile NPC/monster blocking stairs on foot (#386)
+pub const W_HOSTILE_STAIRS_ON_FOOT: u16 = 40; // push past hostile NPC/monster blocking stairs on foot (#386)
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
@@ -488,6 +491,7 @@ pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
+pub const W_SPAWN_NO_FLOOR: u16 = OPEN; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06

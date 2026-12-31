@@ -1,6 +1,8 @@
 //! Seat assignments last for the whole drive and refer to the same live NPCs.
+use std::collections::{BTreeMap, VecDeque};
+
 use super::{Vehicle, VehicleCatalog, World};
-use crate::{community::Duty, Direction, Point};
+use crate::{catalog::flags::PartFlags, community::Duty, world::gates, Direction, Point};
 use anyhow::{Context, Result};
 
 fn distance(a: Point, b: Point) -> u16 {
@@ -219,24 +221,147 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn exit_square(&self, v: &Vehicle, from: Point) -> Result<Point> {
-        v.parts
+    fn hostile_at(&self, at: Point) -> bool {
+        self.zombies
             .iter()
-            .filter_map(|p| v.position(p.offset))
-            .flat_map(|at| {
-                Direction::ALL
-                    .into_iter()
-                    .filter_map(move |dir| at.neighbor(dir))
-            })
-            .filter(|&p| self.vacant(p))
-            .min_by_key(|&p| {
+            .any(|m| m.position == at && !self.befriended(m))
+            || self
+                .npcs()
+                .any(|n| n.alive() && n.hostile && n.zone == self.active_zone() && n.position == at)
+    }
+
+    fn hostile_near(&self, at: Point) -> bool {
+        Direction::ALL
+            .into_iter()
+            .filter_map(|dir| at.neighbor(dir))
+            .any(|p| self.hostile_at(p))
+    }
+
+    /// Passability cost across an interior mount: `Some(0)` if open/clear,
+    /// `Some(1)` for an unlocked closed door, and `None` for walls or locks.
+    fn exit_pass_cost(v: &Vehicle, data: &VehicleCatalog, at: Point) -> Option<u16> {
+        let offset = v.mount_at(at)?;
+        match v.barrier(data, offset) {
+            None => Some(0),
+            Some(i)
+                if data
+                    .part_def(&v.parts[i])
+                    .flag_bits
+                    .has(PartFlags::OPENABLE)
+                    && !v.parts[i].systems.is_locked() =>
+            {
+                Some(1)
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn exit_corner_blocked(
+        &self,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+        cur: Point,
+        next: Point,
+    ) -> bool {
+        if cur.x == next.x || cur.y == next.y {
+            return false;
+        }
+        [
+            Point {
+                x: cur.x,
+                y: next.y,
+            },
+            Point {
+                x: next.x,
+                y: cur.y,
+            },
+        ]
+        .into_iter()
+        .all(|c| {
+            self.hostile_at(c) || (v.occupies(c) && Self::exit_pass_cost(v, data, c).is_none())
+        })
+    }
+
+    pub(super) fn exit_square(&self, v: &Vehicle, from: Point) -> Result<Point> {
+        if !self.in_wave(gates::VEH_SAFE_EXIT) {
+            return v
+                .parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .flat_map(|at| {
+                    Direction::ALL
+                        .into_iter()
+                        .filter_map(move |dir| at.neighbor(dir))
+                })
+                .filter(|&p| self.vacant(p))
+                .min_by_key(|&p| {
+                    (
+                        distance(from, p),
+                        u32::from(from.x.abs_diff(p.x)) + u32::from(from.y.abs_diff(p.y)),
+                        p.y,
+                        p.x,
+                    )
+                })
+                .context("all vehicle exits blocked");
+        }
+        let data = &self.fleet.as_ref().context("vehicles disabled")?.data;
+        let mut seen: BTreeMap<Point, (u16, u16)> = BTreeMap::new();
+        let mut exits: BTreeMap<Point, (u16, u16)> = BTreeMap::new();
+        let mut queue = VecDeque::new();
+        seen.insert(from, (0, 0));
+        queue.push_back(from);
+        while let Some(cur) = queue.pop_front() {
+            let cost = seen[&cur];
+            for dir in Direction::ALL {
+                let Some(next) = cur.neighbor(dir) else {
+                    continue;
+                };
+                if self.exit_corner_blocked(v, data, cur, next) || self.hostile_at(next) {
+                    continue;
+                }
+                if v.occupies(next) {
+                    let Some(door) = Self::exit_pass_cost(v, data, next) else {
+                        continue;
+                    };
+                    let cand = (cost.0.saturating_add(door), cost.1.saturating_add(1));
+                    let better = match seen.get(&next) {
+                        Some(&old) => cand < old,
+                        None => true,
+                    };
+                    if better {
+                        seen.insert(next, cand);
+                        if door == 0 {
+                            queue.push_front(next);
+                        } else {
+                            queue.push_back(next);
+                        }
+                    }
+                } else if self.vacant(next) {
+                    let cand = (cost.0, cost.1.saturating_add(1));
+                    let better = match exits.get(&next) {
+                        Some(&old) => cand < old,
+                        None => true,
+                    };
+                    if better {
+                        exits.insert(next, cand);
+                    }
+                }
+            }
+        }
+        exits
+            .into_iter()
+            .min_by_key(|&(p, (doors, steps))| {
                 (
+                    self.hostile_near(p),
+                    doors,
+                    steps,
                     distance(from, p),
                     u32::from(from.x.abs_diff(p.x)) + u32::from(from.y.abs_diff(p.y)),
                     p.y,
                     p.x,
                 )
             })
+            .map(|(p, _)| p)
             .context("all vehicle exits blocked")
     }
 

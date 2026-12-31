@@ -1729,3 +1729,32 @@ fn a_greeting_alone_offers_nothing_to_confirm() {
         assert!(after.contains(answer), "{after}");
     }
 }
+
+/// What: a field hunt assignment shows its localized title, remaining target
+/// count, and no unusable field-action shortcut in both English and Korean.
+/// Why: #362 printed raw `MISSION_ISHERWOOD_JESSE_1`, `×5`, and `E field action`
+/// even though `perform_field` rejects hunts. How: start Jesse's hunt via
+/// `field_assignment`, travel to the field site, and inspect the `"` panel.
+#[test]
+fn jesse_hunt_panel_shows_title_and_omits_field_action() {
+    let mut s = field_assignment("MISSION_ISHERWOOD_JESSE_1");
+    let info = s.mission.world.field_site_info().unwrap();
+    assert!(!info.actionable);
+    let (remaining, total, ready) = info.hunt.unwrap();
+    assert_eq!(remaining, total);
+    assert!(!ready);
+    s.replay("\"e").unwrap();
+    for (language, forbidden) in [
+        (Language::En, "E field action"),
+        (Language::Ko, "E 현장 행동"),
+    ] {
+        let screen = View {
+            language,
+            color: false,
+        }
+        .frame(&s, 80, 24);
+        assert!(!screen.contains("MISSION_ISHERWOOD_JESSE_1"), "{screen}");
+        assert!(!screen.contains(forbidden), "{screen}");
+        assert!(screen.contains(&format!("{remaining}/{total}")), "{screen}");
+    }
+}

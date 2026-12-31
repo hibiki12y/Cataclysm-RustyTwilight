@@ -219,6 +219,54 @@ impl Npc {
     }
 }
 
+/// Bounded BFS over open walkable tiles so companions cannot drink across
+/// closed doors or solid walls (#356). Diagonal steps require at least one
+/// passable orthogonal neighbor to avoid squeezing through wall corners.
+fn water_reachable(map: &crate::Map<'_>, from: Point, to: Point, reach: u16) -> bool {
+    if from == to {
+        return true;
+    }
+    let open = |p: Point| {
+        map.at(p).is_some_and(|cell| {
+            cell.move_cost().is_some() && !super::super::items::has_flag(cell, "SEALED")
+        })
+    };
+    let mut seen = BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    seen.insert(from);
+    queue.push_back(from);
+    while let Some(cur) = queue.pop_front() {
+        for dir in crate::Direction::ALL {
+            let Some(next) = cur.neighbor(dir) else {
+                continue;
+            };
+            if distance(from, next) > reach {
+                continue;
+            }
+            if next.x != cur.x && next.y != cur.y {
+                let side_a = Point {
+                    x: cur.x,
+                    y: next.y,
+                };
+                let side_b = Point {
+                    x: next.x,
+                    y: cur.y,
+                };
+                if !open(side_a) && !open(side_b) {
+                    continue;
+                }
+            }
+            if next == to {
+                return true;
+            }
+            if seen.insert(next) && open(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    false
+}
+
 impl World<'_> {
     /// Remove an item picked up by survival if present. Returns whether it was found there.
     pub(super) fn take_survival_found(&mut self, id: u32, item: u64) -> bool {
@@ -1691,6 +1739,11 @@ impl World<'_> {
             };
             let dist = distance(npc.position, pos);
             if dist > REACH {
+                continue;
+            }
+            if self.in_wave(gates::W_COMPANION_WATER_REACH)
+                && !water_reachable(map, npc.position, pos, REACH)
+            {
                 continue;
             }
             if map.faction_owner(pos).is_some_and(|f| f != npc.faction)

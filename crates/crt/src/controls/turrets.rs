@@ -121,7 +121,11 @@ fn list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             detail.extend(ammo);
             detail.push(format!("{} {}", lang.text("사거리", "range"), view.range));
             if view.modes > 1 || view.shots > 1 {
-                detail.push(format!("{} ×{}", view.mode, view.shots));
+                detail.push(format!(
+                    "{} ×{}",
+                    mode_label(lang, &view.mode, view.shots),
+                    view.shots
+                ));
             }
             if view.hand_only {
                 detail.push(lang.text("수동", "manual").into());
@@ -254,7 +258,7 @@ fn tell_setting(session: &mut Session, at: TurretRef, key: char) {
             'm' => format!(
                 "{}: {} ×{}",
                 lang.text("사격 모드", "Fire mode"),
-                view.mode,
+                mode_label(lang, &view.mode, view.shots),
                 view.shots
             ),
             't' if game.world.turret_auto_fire(at) => lang
@@ -267,6 +271,17 @@ fn tell_setting(session: &mut Session, at: TurretRef, key: char) {
         }
     });
     session.tell(Message::new(Tone::Good, &ko, &en));
+}
+
+/// Localized display name for a vehicle turret fire mode (`#409`).
+fn mode_label(lang: Language, mode: &str, shots: u16) -> &str {
+    match mode {
+        "DEFAULT" if shots > 1 => lang.text("점사", "Burst"),
+        "DEFAULT" | "SINGLE" | "semi" => lang.text("단발", "Single"),
+        "BURST" => lang.text("점사", "Burst"),
+        "AUTO" => lang.text("연사", "Auto"),
+        other => other,
+    }
 }
 
 fn fire(session: &mut Session, pick: Pick, target: Point) -> Result<Step> {
