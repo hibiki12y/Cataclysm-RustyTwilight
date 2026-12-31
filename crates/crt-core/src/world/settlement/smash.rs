@@ -450,7 +450,9 @@ impl<'a> World<'a> {
     }
 
     /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn
-    /// from all of them, against its armor and resistance.
+    /// from all of them, against its armor and resistance. From
+    /// `MONSTER_SHIPBOARD`, underbody/flotation/floor parts are spared while a
+    /// working blocking superstructure part (or any non-hull part) stands.
     pub(in crate::world) fn batter_vehicle(
         &mut self,
         p: Point,
@@ -460,10 +462,17 @@ impl<'a> World<'a> {
         let Some(vehicle) = self.vehicle_at(p) else {
             return false;
         };
-        let parts: Vec<usize> = (0..vehicle.parts.len())
-            .filter(|&i| vehicle.position(vehicle.parts[i].offset) == Some(p))
-            .collect();
         let id = vehicle.id;
+        let parts: Vec<usize> = if self.in_wave(super::gates::MONSTER_SHIPBOARD) {
+            self.vehicle_bash_parts(id, p, false)
+        } else {
+            (0..vehicle.parts.len())
+                .filter(|&i| vehicle.position(vehicle.parts[i].offset) == Some(p))
+                .collect()
+        };
+        if parts.is_empty() {
+            return false;
+        }
         let part = parts[rolls.below(parts.len() as u64) as usize];
         self.damage_vehicle_part(id, part, DamageType::Bash, force)
             .expect("a part of a vehicle on the square");

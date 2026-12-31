@@ -257,6 +257,7 @@ pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
+pub const MONSTER_SHIPBOARD: u16 = OPEN; // onboard creature hull acoustics, dormancy, and anti-scuttling
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05
 pub const NPC_CLASS_LESSON: u16 = 3; // N05
