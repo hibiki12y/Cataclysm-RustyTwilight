@@ -481,6 +481,7 @@ pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behi
 pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
+pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = OPEN; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
