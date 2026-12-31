@@ -163,6 +163,18 @@ impl World<'_> {
         }
     }
 
+    /// Drop any pending breeding date for a creature removed by the debug menu.
+    pub(in crate::world) fn forget_breeding_slot(&mut self, zone: &str, slot: usize) {
+        if let (Some(state), Some(life)) = (&mut self.features.breeding, &self.lifecycle) {
+            let (home, original, _) = life.zones.get(zone).map_or((zone, slot, 0), |pop| {
+                migration::origin(&pop.visitors, zone, slot, 0)
+            });
+            if let Some(dates) = state.next.get_mut(home) {
+                dates.remove(&original);
+            }
+        }
+    }
+
     /// Drop the dates of the creatures that died on this map.
     fn forget_dead_parents(&mut self) {
         let zone = self.zones.active.as_deref().unwrap_or("valley");
@@ -500,7 +512,8 @@ impl Subsystem for State {
             let births = super::SlotRange::Births.start();
             ensure!(
                 dates.iter().all(|(&slot, &next)| {
-                    slot < super::SlotRange::Summons.start()
+                    let debug_slot = world.debug_spawned_slot(home, slot).is_some();
+                    (slot < super::SlotRange::Summons.start() || debug_slot)
                         && (super::SlotRange::of(slot) != super::SlotRange::Births
                             || slot - births < population.births.len())
                         && (first(slot)..=latest).contains(&next)

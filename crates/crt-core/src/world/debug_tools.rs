@@ -115,10 +115,12 @@ impl Subsystem for DebugMode {
                 "unknown debug weather override"
             );
         }
+        let mut seen_slots = BTreeSet::new();
         ensure!(
             self.spawned_monsters.len() <= MAX_DEBUG_MONSTERS
                 && self.spawned_monsters.iter().all(|m| {
                     m.slot >= DEBUG_SLOT_BASE
+                        && seen_slots.insert((m.zone.as_str(), m.slot))
                         && world.map.catalog().monster_definition(&m.id).is_some()
                 }),
             "invalid debug spawned monster"
@@ -534,6 +536,7 @@ impl<'a> World<'a> {
             self.enter_water();
             self.sight_epoch = self.sight_epoch.wrapping_add(1);
             self.refresh_vehicle_sight();
+            self.rebuild_senses();
             self.observe();
         } else {
             self.debug_switch_zone(&id, landing)?;
@@ -678,6 +681,7 @@ impl<'a> World<'a> {
         self.enter_water();
         self.sight_epoch = self.sight_epoch.wrapping_add(1);
         self.refresh_vehicle_sight();
+        self.rebuild_senses();
         self.observe();
         Ok(())
     }
@@ -812,7 +816,15 @@ impl<'a> World<'a> {
                 && self.npc_at(p).is_none()
                 && !self.zombies.iter().any(|m| m.position == p)
         };
-        let mut fallback = None;
+        let can_fly = self.in_wave(gates::COMBAT_MONSTER_GAIT) && def.flags.contains("FLIES");
+        let can_place = |p: Point| {
+            if can_fly {
+                self.map.at(p).is_some_and(|c| c.move_cost().is_some())
+            } else {
+                self.map.standing_cost(p).is_some()
+                    && self.map.at(p).is_some_and(|c| def.allows_water_depth(c))
+            }
+        };
         let mut chosen = None;
         'search: for radius in 1i32..=8 {
             for dy in -radius..=radius {
@@ -832,21 +844,14 @@ impl<'a> World<'a> {
                     if !is_free(p) {
                         continue;
                     }
-                    if fallback.is_none() {
-                        fallback = Some(p);
-                    }
-                    if self.map.standing_cost(p).is_some()
-                        && self.map.at(p).is_some_and(|c| def.allows_water_depth(c))
-                    {
+                    if can_place(p) {
                         chosen = Some(p);
                         break 'search;
                     }
                 }
             }
         }
-        let at = chosen
-            .or(fallback)
-            .with_context(|| format!("no free square near player for {id}"))?;
+        let at = chosen.with_context(|| format!("no valid square near player for {id}"))?;
         let seed = debug_seed(
             self.elapsed_moves,
             self.debug_state()
@@ -892,6 +897,7 @@ impl<'a> World<'a> {
             .filter(|d| d.unlocked)
             .context("debug menu is locked")?;
         let mut kept = Vec::with_capacity(self.zombies.len());
+        let mut removed_slots = Vec::new();
         let mut count = 0usize;
         let mut blocked = 0usize;
         for actor in self.zombies.drain(..) {
@@ -909,13 +915,16 @@ impl<'a> World<'a> {
                 .position(|m| m.zone == zone && m.slot == slot)
             {
                 state.spawned_monsters.remove(pos);
+                removed_slots.push(slot);
                 count += 1;
             } else {
                 let key = (zone.clone(), slot);
                 if state.cleared_monsters.contains(&key) {
+                    removed_slots.push(slot);
                     count += 1;
                 } else if state.cleared_monsters.len() < MAX_CLEARED_MONSTERS {
                     state.cleared_monsters.insert(key);
+                    removed_slots.push(slot);
                     count += 1;
                 } else {
                     blocked += 1;
@@ -924,6 +933,9 @@ impl<'a> World<'a> {
             }
         }
         self.zombies = kept;
+        for slot in removed_slots {
+            self.forget_breeding_slot(&zone, slot);
+        }
         ensure!(
             count > 0 || blocked == 0,
             "cleared monster record limit reached ({MAX_CLEARED_MONSTERS})"
@@ -1616,5 +1628,283 @@ mod tests {
         assert_eq!(cleared, 1);
         assert_eq!(w.zombies.len(), 1);
         assert_eq!(w.zombies[0].spawn_index, 2);
+    }
+
+    fn debug_life_world() -> World<'static> {
+        let mut w = test_world_with_vehicle();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w
+    }
+
+    /// Regression (#491): killing a debug-spawned monster (`0xE0000000+` slot)
+    /// must reload with the creature dead and 1 kill recorded, clearing a
+    /// living debug monster must reload with 0 kills, and unknown/mismatched
+    /// dead debug slots or live-marked-dead tampering must still be rejected.
+    #[test]
+    fn killed_debug_monster_restores_with_kill_and_rejects_tampering() {
+        let mut w = debug_life_world();
+        w.debug_spawn_monster("mon_creeper_vine", false).unwrap();
+        let vine_slot = w.zombies[0].spawn_index;
+        assert!(vine_slot >= DEBUG_SLOT_BASE);
+        assert!(w.kill_monster(0));
+        assert_eq!(w.kills(), 1);
+        assert!(w.zombies.is_empty());
+
+        let vine_snap = w.snapshot().unwrap();
+        let mut vine_resumed = debug_life_world();
+        vine_resumed
+            .restore_snapshot(&vine_snap, |_| unreachable!())
+            .expect("killed debug vine snapshot must restore");
+        assert_eq!(vine_resumed.kills(), 1);
+        assert!(vine_resumed.zombies.is_empty());
+        assert!(vine_resumed.corpses().next().is_none());
+
+        // Also verify a corpse-leaving debug kill (`mon_zombie`).
+        let mut zw = debug_life_world();
+        zw.debug_spawn_monster("mon_zombie", false).unwrap();
+        let slot = zw.zombies[0].spawn_index;
+        assert!(slot >= DEBUG_SLOT_BASE);
+        assert!(zw.kill_monster(0));
+        assert_eq!(zw.kills(), 1);
+        assert!(zw.zombies.is_empty());
+
+        let snap = zw.snapshot().unwrap();
+        let mut resumed = debug_life_world();
+        resumed
+            .restore_snapshot(&snap, |_| unreachable!())
+            .expect("killed debug zombie snapshot must restore");
+        assert_eq!(resumed.kills(), 1);
+        assert!(resumed.zombies.is_empty());
+        assert_eq!(
+            resumed.corpses().next().map(|c| c.monster.as_str()),
+            Some("mon_zombie")
+        );
+
+        // Tamper 1: dead slot not recorded in debug_mode.spawned_monsters.
+        let mut unknown: serde_json::Value = serde_json::to_value(&snap).unwrap();
+        let zone = zw.active_zone().to_owned();
+        let dead_entry = unknown["lifecycle"]["zones"][&zone]["changed"][slot.to_string()].clone();
+        unknown["lifecycle"]["zones"][&zone]["changed"]
+            .as_object_mut()
+            .unwrap()
+            .insert((DEBUG_SLOT_BASE + 99).to_string(), dead_entry);
+        let unknown: crate::WorldSnapshot = serde_json::from_value(unknown).unwrap();
+        let err = debug_life_world()
+            .restore_snapshot(&unknown, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("unknown dead monster slot"),
+            "{err:#}"
+        );
+
+        // Tamper 2: corpse species does not match recorded DebugMonster.id.
+        let mut bad_corpse: serde_json::Value = serde_json::to_value(&snap).unwrap();
+        bad_corpse["lifecycle"]["zones"][&zone]["changed"][slot.to_string()]["remains"]
+            ["monster"] = json!("mon_creeper_vine");
+        let bad_corpse: crate::WorldSnapshot = serde_json::from_value(bad_corpse).unwrap();
+        let err = debug_life_world()
+            .restore_snapshot(&bad_corpse, |_| unreachable!())
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("invalid corpse"), "{err:#}");
+
+        // Tamper 3: living debug monster marked dead in lifecycle.changed.
+        let mut alive = debug_life_world();
+        alive.debug_spawn_monster("mon_zombie", false).unwrap();
+        let mut bad_live: serde_json::Value =
+            serde_json::to_value(alive.snapshot().unwrap()).unwrap();
+        bad_live["lifecycle"]["zones"][&zone]["changed"] =
+            serde_json::to_value(&snap).unwrap()["lifecycle"]["zones"][&zone]["changed"].clone();
+        let bad_live: crate::WorldSnapshot = serde_json::from_value(bad_live).unwrap();
+        let err = debug_life_world()
+            .restore_snapshot(&bad_live, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("inconsistent mortality"),
+            "{err:#}"
+        );
+
+        // Control: clearing a living debug monster leaves 0 kills and reloads.
+        assert_eq!(alive.debug_clear_area_monsters().unwrap(), 1);
+        let cleared_snap = alive.snapshot().unwrap();
+        let mut cleared_resumed = debug_life_world();
+        cleared_resumed
+            .restore_snapshot(&cleared_snap, |_| unreachable!())
+            .expect("cleared debug monster must restore");
+        assert_eq!(cleared_resumed.kills(), 0);
+        assert!(cleared_resumed.zombies.is_empty());
+    }
+
+    /// Regression (#495): waiting a turn after spawning a living `mon_dog`
+    /// records a breeding date for the `0xE0000000+` debug slot; snapshots
+    /// must restore both newly created and already-affected checkpoints while
+    /// still rejecting unrecorded debug slots, `SlotRange::Summons` slots,
+    /// and out-of-range dates.
+    #[test]
+    fn debug_spawned_animal_breeding_round_trips_and_rejects_tampering() {
+        let mut w = debug_life_world();
+        w.debug_spawn_monster("mon_dog", true).unwrap();
+        let slot = w.zombies[0].spawn_index;
+        assert!(slot >= DEBUG_SLOT_BASE);
+        w.advance_time(MOVES_PER_TURN).unwrap();
+
+        let snap = w.snapshot().unwrap();
+        let zone = w.active_zone().to_owned();
+        let val: serde_json::Value = serde_json::to_value(&snap).unwrap();
+        let due = val["features"]["breeding"]["next"][&zone][slot.to_string()]
+            .as_u64()
+            .expect("breeding date recorded for debug dog");
+
+        let mut resumed = debug_life_world();
+        resumed
+            .restore_snapshot(&snap, |_| unreachable!())
+            .expect("debug dog breeding snapshot must restore");
+        assert_eq!(resumed.zombies.len(), 1);
+        assert_eq!(resumed.zombies[0].spawn_index, slot);
+
+        // Tamper 1: unrecorded debug slot in breeding.next.
+        let mut bad_debug = val.clone();
+        bad_debug["features"]["breeding"]["next"][&zone]
+            .as_object_mut()
+            .unwrap()
+            .insert((DEBUG_SLOT_BASE + 77).to_string(), json!(due));
+        let bad_debug: crate::WorldSnapshot = serde_json::from_value(bad_debug).unwrap();
+        let err = debug_life_world()
+            .restore_snapshot(&bad_debug, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("impossible date of offspring"),
+            "{err:#}"
+        );
+
+        // Tamper 2: SlotRange::Summons slot is stripped on restore for legacy
+        // <= 0.212.0 saves (forget_hallucinations) and rejected by validate().
+        let mut bad_summon = val.clone();
+        bad_summon["features"]["breeding"]["next"][&zone]
+            .as_object_mut()
+            .unwrap()
+            .insert((1usize << 30).to_string(), json!(due));
+        let bad_summon_state: super::super::lifecycle::Breeding =
+            serde_json::from_value(bad_summon["features"]["breeding"].clone()).unwrap();
+        let initial_check = debug_life_world();
+        let err = bad_summon_state
+            .validate(&resumed, &initial_check)
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("impossible date of offspring"),
+            "{err:#}"
+        );
+        let bad_summon: crate::WorldSnapshot = serde_json::from_value(bad_summon).unwrap();
+        let mut stripped = debug_life_world();
+        stripped
+            .restore_snapshot(&bad_summon, |_| unreachable!())
+            .expect("legacy summon date stripped by forget_hallucinations");
+        let stripped_val: serde_json::Value =
+            serde_json::to_value(stripped.snapshot().unwrap()).unwrap();
+        assert!(stripped_val["features"]["breeding"]["next"][&zone]
+            .get((1usize << 30).to_string())
+            .is_none());
+
+        // Tamper 3: out-of-range date on a recorded debug slot.
+        let mut bad_date = val;
+        bad_date["features"]["breeding"]["next"][&zone][slot.to_string()] = json!(0);
+        let bad_date: crate::WorldSnapshot = serde_json::from_value(bad_date).unwrap();
+        let err = debug_life_world()
+            .restore_snapshot(&bad_date, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("impossible date of offspring"),
+            "{err:#}"
+        );
+
+        // Clearing a debug-spawned breeding animal drops its scheduled date too.
+        w.forget_breeding_slot(&zone, slot);
+        let cleared_val: serde_json::Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(cleared_val["features"]["breeding"]["next"][&zone]
+            .get(slot.to_string())
+            .is_none());
+    }
+
+    /// Regression (#450): local debug teleport must rebuild scent immediately
+    /// so `scent_at(player)` matches a reloaded snapshot. Same-zone
+    /// `debug_teleport_omt` is covered in `debug_menu::tests` with a scenario
+    /// overmap.
+    #[test]
+    fn debug_local_and_same_zone_teleport_update_scent_immediately() {
+        let mut w = debug_life_world();
+        w.enable_needs().unwrap();
+        let target = Point { x: 8, y: 8 };
+        w.debug_teleport_local(target).unwrap();
+        let live_scent = w.scent_at(target);
+        assert!(live_scent > 0, "expected live scent after local teleport");
+        let snap = w.snapshot().unwrap();
+        let mut resumed = debug_life_world();
+        resumed.enable_needs().unwrap();
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(live_scent, resumed.scent_at(target));
+    }
+
+    /// Regression (#496): `debug_spawn_monster` must refuse to spawn a
+    /// non-flying creature inside `t_wall_metal` or over `t_open_air` when no
+    /// supported standable tile is available, leaving monsters and slot cursor
+    /// untouched, while still allowing a `FLIES` creature over open air.
+    #[test]
+    fn debug_spawn_monster_refuses_wall_and_open_air_for_ground_creature() {
+        let cat = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_wall_metal","name":"metal wall","symbol":"#","move_cost":0,"flags":["NOITEM"]},
+                {"type":"terrain","id":"t_open_air","name":"open air","symbol":" ","move_cost":2,"flags":["TRANSPARENT","NO_FLOOR","NO_MEMORY"]},
+                {"type":"MONSTER","id":"mon_zombie","name":"zombie","default_faction":"zombie","aggression":100,"morale":100,"hp":80,"speed":100,"symbol":"Z","color":"green","vision_day":40,"vision_night":3,"melee_dice":1,"melee_dice_sides":4,"attack_cost":100,"flags":["SEES"]},
+                {"type":"MONSTER","id":"mon_crow","name":"crow","default_faction":"small_animal","aggression":-30,"morale":5,"hp":10,"speed":100,"symbol":"c","color":"black","vision_day":40,"vision_night":3,"melee_dice":1,"melee_dice_sides":1,"attack_cost":100,"flags":["SEES","FLIES"]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |rows: &[&str]| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": rows,
+                "terrain": { "#": "t_wall_metal", ".": "t_floor", " ": "t_open_air" }
+            }))
+            .unwrap();
+            let mut m = spec.build(&cat).unwrap();
+            m.set_elevation(1);
+            let mut w = World::new(m, Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&cat)).unwrap();
+            assert!(w.unlock_debug_menu());
+            w
+        };
+
+        // Metal-walled pillar with the sole floor tile occupied by the player.
+        let mut walled = make(&["###", "#.#", "###"]);
+        let err = walled.debug_spawn_monster("mon_zombie", false).unwrap_err();
+        assert!(err.to_string().contains("no valid square"), "{err}");
+        assert!(walled.zombies.is_empty());
+        assert!(walled
+            .features
+            .debug_mode
+            .as_deref()
+            .unwrap()
+            .spawned_monsters
+            .is_empty());
+        assert_eq!(
+            walled.features.debug_mode.as_deref().unwrap().next_slot,
+            None
+        );
+
+        // Open-air ledge at Z=1 with the sole floor tile occupied by the player.
+        let mut airy = make(&["   ", " . ", "   "]);
+        let err = airy.debug_spawn_monster("mon_zombie", false).unwrap_err();
+        assert!(err.to_string().contains("no valid square"), "{err}");
+        assert!(airy.zombies.is_empty());
+        assert_eq!(airy.features.debug_mode.as_deref().unwrap().next_slot, None);
+
+        // Flying creature can still spawn over open air (but not inside walls).
+        let at = airy.debug_spawn_monster("mon_crow", false).unwrap();
+        assert_eq!(airy.map.at(at).unwrap().terrain.id, "t_open_air");
+        assert!(walled.debug_spawn_monster("mon_crow", false).is_err());
     }
 }
