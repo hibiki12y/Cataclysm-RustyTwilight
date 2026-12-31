@@ -451,8 +451,11 @@ fn auto_walk_opens_a_trunk_and_arrives() {
     assert_eq!(game.mission.world.vehicle_door(south(2)), Some(true));
 }
 
-/// The map data marks an open door that is seen and says nothing of one out
-/// of sight. Why: a hidden vehicle must not be told to the player.
+/// The map data marks an open door as live (`Cell::Shown`) only while seen.
+/// On Wave 18+ (`SENSES_VEHICLES`), a stationary door already seen open stays
+/// in `Cell::Memory` (BN `draw_vpart`) without updating while out of sight;
+/// older saves emit no `"open":true` after walking away. Why: a hidden vehicle
+/// must never leak live state to the player.
 #[test]
 fn only_a_seen_open_door_is_in_the_snapshot() {
     let snapshot = |game: &Session| {
@@ -461,14 +464,32 @@ fn only_a_seen_open_door_is_in_the_snapshot() {
             crate::client::status::Status::default(),
             Language::En,
         );
-        serde_json::to_string(&view).unwrap()
+        serde_json::to_value(&view).unwrap()
+    };
+    let open_cells = |snap: &serde_json::Value, seen: &str| -> usize {
+        snap["scene"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|cell| cell["seen"] == seen && cell.to_string().contains("\"open\":true"))
+            .count()
     };
     // Midnight: what is more than a few squares away is dark.
     let mut game = at_a_trunk(CampaignRules::default(), 0);
     game.replay("o2").unwrap();
-    assert!(snapshot(&game).contains("\"open\":true"));
+    let seen = snapshot(&game);
+    assert!(open_cells(&seen, "shown") > 0);
     game.replay("888888888888").unwrap();
-    assert!(!snapshot(&game).contains("\"open\":true"));
+    let away = snapshot(&game);
+    assert_eq!(open_cells(&away, "shown"), 0, "live open door leaked");
+    assert!(open_cells(&away, "memory") > 0, "seen open door forgotten");
+
+    let old_rules = CampaignRules::Wave(crt_core::Wave::of_release("0.224.0").unwrap());
+    let mut old = at_a_trunk(old_rules, 0);
+    old.replay("o2").unwrap();
+    assert!(snapshot(&old).to_string().contains("\"open\":true"));
+    old.replay("888888888888").unwrap();
+    assert!(!snapshot(&old).to_string().contains("\"open\":true"));
 }
 
 /// A campaign of 0.209.0 keeps the vehicle shut and says nothing new about

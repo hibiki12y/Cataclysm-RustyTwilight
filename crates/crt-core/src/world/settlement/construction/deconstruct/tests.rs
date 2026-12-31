@@ -764,9 +764,11 @@ fn a_door_that_closes_above_moves_the_parked_survivor() {
 
 /// A stack of rounds above the pack size is saved and loaded without ranged
 /// combat, and a stack of anything else above its pack is refused before
-/// 0.218.0. Why: taking a tile apart makes the first and never the second; since
-/// 0.218.0 the hands hold a whole pile, so such a stack is right. How: 200 pebbles
-/// of a planter, then a large number written for a plank, under both rules.
+/// 0.218.0 and again from 0.227.0 (`ITEMS_WIELD_STACK_CHECK`) when not wielded.
+/// Why: taking a tile apart makes the first and never the second; waves
+/// 0.218.0..=0.226.0 accepted any oversized non-stackable pile, while 0.227.0+
+/// restricts it to the hands. How: 200 pebbles of a planter, then a large
+/// number written for a ground plank, across all three contracts.
 #[test]
 fn only_rounds_may_exceed_a_pack_in_a_save() {
     let cell = tile("t_dirt", Some("f_planter"));
@@ -797,16 +799,17 @@ fn only_rounds_may_exceed_a_pack_in_a_save() {
         }
     }
     let old = Wave::of_release("0.217.0").unwrap();
-    for wave in [old, Wave::CURRENT] {
+    let loose = Wave::of_release("0.226.0").unwrap();
+    for wave in [old, loose, Wave::CURRENT] {
         let mut stack = saved(wave);
         load(&stack, wave).unwrap();
         assert!(stretch(&mut stack, 65535), "no plank record");
         match load(&stack, wave) {
-            Ok(()) => assert_eq!(wave, Wave::CURRENT),
+            Ok(()) => assert_eq!(wave, loose),
             Err(error) => {
                 let error = format!("{error:#}");
                 assert!(error.contains("invalid remaining charges"), "{error}");
-                assert_eq!(wave, old);
+                assert!(wave == old || wave == Wave::CURRENT, "{wave:?}");
             }
         }
     }

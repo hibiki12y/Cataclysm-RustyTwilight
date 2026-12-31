@@ -317,17 +317,53 @@ fn hidden_things_are_absent_from_the_scene() {
             world.place_item_by_id(at, "cattail_stalk", 3).unwrap();
         },
     );
-    vanishes(
-        "saddle_pedal",
-        5,
-        |scene, at| contents(scene, at, |c| c.vehicle.clone()).is_some(),
-        |game, at| {
-            let world = &mut game.mission.world;
-            world
-                .spawn_vehicle("bicycle", at, Direction::East, 0)
-                .unwrap();
-        },
-    );
+    // A parked bicycle seen before smoke stays in map memory (BN `draw_vpart`),
+    // without live `Cell::Shown` contents; an unseen or moving bicycle vanishes.
+    {
+        let mut game = floor();
+        let Point { x, y } = game.mission.world.player();
+        let at = Point { x: x + 5, y };
+        let named = |s: &Scene| s.ids.iter().any(|name| name == "saddle_pedal");
+        let shown = |s: &Scene| contents(s, at, |c| c.vehicle.clone()).is_some();
+        assert!(!named(&scene(&game)) && !shown(&scene(&game)));
+        game.mission
+            .world
+            .spawn_vehicle("bicycle", at, Direction::East, 0)
+            .unwrap();
+        let clear = honest(&game);
+        assert!(shown(&clear) && named(&clear));
+        smoke(&mut game);
+        assert!(!game.mission.world.can_see(at));
+        let foggy = honest(&game);
+        assert!(!shown(&foggy), "live bicycle contents leaked");
+        assert!(
+            matches!(
+                foggy.cell(at),
+                Some(Cell::Memory {
+                    vehicle: Some(_),
+                    ..
+                })
+            ),
+            "seen parked bicycle missing from map memory"
+        );
+        assert!(game.mission.world.remembered_vehicle(at).is_some());
+
+        // Spawned only behind smoke: never seen, must not appear or leak its name.
+        let mut unseen = floor();
+        let Point { x, y } = unseen.mission.world.player();
+        let hidden_at = Point { x: x + 5, y };
+        smoke(&mut unseen);
+        assert!(!unseen.mission.world.can_see(hidden_at));
+        unseen
+            .mission
+            .world
+            .spawn_vehicle("bicycle", hidden_at, Direction::East, 0)
+            .unwrap();
+        let unseen_scene = honest(&unseen);
+        assert!(contents(&unseen_scene, hidden_at, |c| c.vehicle.clone()).is_none());
+        assert!(!named(&unseen_scene), "unseen saddle_pedal leaks its name");
+        assert!(unseen.mission.world.remembered_vehicle(hidden_at).is_none());
+    }
     vanishes(
         "fd_fire",
         4,

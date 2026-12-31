@@ -75,6 +75,7 @@ fn yard(items: &[&str]) -> Mission<'static> {
     world.set_survivor(crt_core::Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
     world.enable_settlement(calendar).unwrap();
     world.enable_monster_tactics().unwrap();
     world.enable_advanced_tactics().unwrap();
@@ -225,6 +226,7 @@ fn with_carts(mut mission: Mission<'static>) -> Mission<'static> {
     world.set_survivor(crt_core::Survivor::new(data)).unwrap();
     world.enable_injuries().unwrap();
     world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
     world.enable_monster_tactics().unwrap();
     world.enable_advanced_tactics().unwrap();
     world.enable_lifecycle(42).unwrap();
