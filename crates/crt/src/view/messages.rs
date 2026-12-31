@@ -26,7 +26,7 @@ const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 /// The same text in both languages, or nothing. The Korean one has the names
 /// of BN, as the windows do.
 pub(crate) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
-    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|language| {
+    let [ko, en] = [Tongue::message_korean(), Language::En].map(|language| {
         text(&View {
             language,
             color: false,
@@ -228,7 +228,7 @@ fn struck(game: &Mission) -> Vec<Message> {
         }
         .struck(game)
     };
-    let pairs = lines(Tongue::bundled_korean())
+    let pairs = lines(Tongue::message_korean())
         .into_iter()
         .zip(lines(Language::En));
     pairs
@@ -753,7 +753,7 @@ impl View {
         // The status line of a player without language files says what the log
         // keeps.
         if matches!(self.language, Language::Ko) {
-            let language = Tongue::bundled_korean();
+            let language = Tongue::message_korean();
             return Self { language, ..*self }.dropped(game, item, note);
         }
         let world = &game.world;

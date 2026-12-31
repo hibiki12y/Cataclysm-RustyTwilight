@@ -20,6 +20,10 @@ use crate::{compat::Notice, mission::Mission, view::Language};
 /// Larger files are no translation.
 const MAX_FILE: u64 = 128 << 20;
 
+thread_local! {
+    static MESSAGE_KOREAN: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
 /// One record of data/raw/languages.json.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Locale {
@@ -100,6 +104,36 @@ impl Tongue {
             library: Library::new(Vec::new()),
             survivor_names: true,
         }))
+    }
+
+    /// Run `f` with `language`'s loaded Korean mod catalogs available to
+    /// bilingual log/notice formatting (#440).
+    pub(crate) fn with_message_korean<R>(language: Language, f: impl FnOnce() -> R) -> R {
+        struct Reset(Option<Language>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                MESSAGE_KOREAN.with(|slot| slot.set(self.0));
+            }
+        }
+        let next = match language {
+            Language::Loaded(tongue) if tongue.locale.korean() => Some(language),
+            _ => None,
+        };
+        let prev = MESSAGE_KOREAN.with(|slot| {
+            let prev = slot.get();
+            slot.set(next);
+            prev
+        });
+        let _reset = Reset(prev);
+        f()
+    }
+
+    /// Active Korean catalog for bilingual log/notice formatting, falling back
+    /// to bundled Korean when no mod-loaded Korean catalog is scoped (#440).
+    pub(crate) fn message_korean() -> Language {
+        MESSAGE_KOREAN
+            .with(|slot| slot.get())
+            .unwrap_or_else(Self::bundled_korean)
     }
 
     #[cfg(any(test, feature = "graphics"))]
