@@ -3023,8 +3023,9 @@ window.addEventListener('resize', () => {
   // Switching to taller touch rows can push the current choice below the list.
   const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
   const selected = menu?.querySelector('button[aria-current="true"]') ??
-    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected');
-  selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected') ??
+    (!els.screenModal?.hidden ? els.screenModal?.querySelector('.cs-box.cs-focused [aria-current="true"]') : null);
+  selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 });
 
 if (typeof ResizeObserver === 'function') {

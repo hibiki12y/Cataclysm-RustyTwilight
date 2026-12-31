@@ -15,6 +15,56 @@ fn definition<'a>(world: &'a World<'_>, entry: &MissionEntry<'_>) -> Option<&'a 
     }
 }
 
+/// Format an exact remaining mission duration with readable units (BN `to_string`).
+fn format_remaining(moves: u64, language: Language) -> String {
+    let total_s = moves / u64::from(crt_core::MOVES_PER_TURN);
+    if total_s == 0 {
+        return format!("{}s", seconds(moves));
+    }
+    let [days, hours, minutes, secs] = [
+        total_s / 86_400,
+        total_s / 3_600 % 24,
+        total_s / 60 % 60,
+        total_s % 60,
+    ];
+    let mut parts = Vec::new();
+    for (value, ko, en) in [
+        (days, "일", "d"),
+        (hours, "시간", "h"),
+        (minutes, "분", "m"),
+        (secs, "초", "s"),
+    ] {
+        if value > 0 {
+            parts.push(format!("{value}{}", language.text(ko, en)));
+        }
+    }
+    parts.join(" ")
+}
+
+/// Approximate remaining mission duration when the survivor lacks a watch
+/// (BN `to_string_approx`).
+fn format_remaining_approx(moves: u64, language: Language) -> String {
+    let total_s = moves / u64::from(crt_core::MOVES_PER_TURN);
+    let (divider, vicinity, ko, en) = if total_s > 86_400 {
+        (86_400, 7_200, "일", "d")
+    } else if total_s > 3_600 {
+        (3_600, 300, "시간", "h")
+    } else {
+        return format_remaining(moves, language);
+    };
+    let rem = total_s % divider;
+    let unit = language.text(ko, en);
+    if rem >= divider - vicinity {
+        format!("{}{unit}", total_s / divider + 1)
+    } else if rem > vicinity && rem < divider / 2 {
+        format!(">{}{unit}", total_s / divider)
+    } else if rem > vicinity {
+        format!("<{}{unit}", total_s / divider + 1)
+    } else {
+        format!("{}{unit}", total_s / divider)
+    }
+}
+
 impl Language {
     fn journal_name(self, world: &World<'_>, entry: &MissionEntry<'_>) -> String {
         if matches!(entry, MissionEntry::Refuge(_)) {
@@ -91,10 +141,26 @@ impl Language {
                 ));
                 if active {
                     if let Some(deadline) = q.deadline {
+                        let exact = world.shows_exact_time();
+                        if let Some(calendar) = game.calendar() {
+                            let due = if exact {
+                                self.full_date(calendar, deadline)
+                            } else {
+                                self.full_date_approx(calendar, deadline)
+                            };
+                            notes.push(format!("{}  {due}", tr("기한", "Deadline")));
+                        }
+                        let left = deadline.saturating_sub(world.elapsed_moves());
+                        let remaining = if left == 0 {
+                            tr("없음!", "None!").to_owned()
+                        } else if exact {
+                            format_remaining(left, self)
+                        } else {
+                            format_remaining_approx(left, self)
+                        };
                         notes.push(format!(
-                            "{}  {}s",
-                            tr("남은 시간", "Time remaining"),
-                            seconds(deadline.saturating_sub(world.elapsed_moves()))
+                            "{}  {remaining}",
+                            tr("남은 시간", "Time remaining")
                         ));
                     }
                     let goal = if let Some(hint) = session.native_mission_hint(npc, q) {
@@ -377,5 +443,50 @@ mod tests {
             assert!(page.iter().any(|line| line.contains(text)));
             assert!(page.iter().all(|line| !line.starts_with("  > ")));
         }
+    }
+
+    /// What: mission remaining time formats long durations into days, hours,
+    /// minutes and seconds when exact, and rounded day/hour bounds without a
+    /// watch (#325). Why: journal previously showed raw seconds like
+    /// `4027367.00s`. How: exercise exact, sub-second, zero-unit, and approx
+    /// boundaries in both English and Korean.
+    #[test]
+    fn remaining_time_uses_readable_units_and_watch_rounding() {
+        let mpt = u64::from(crt_core::MOVES_PER_TURN);
+        assert_eq!(
+            format_remaining(4_027_367 * mpt, Language::En),
+            "46d 14h 42m 47s"
+        );
+        assert_eq!(
+            format_remaining(4_027_367 * mpt, Language::Ko),
+            "46일 14시간 42분 47초"
+        );
+        assert_eq!(
+            format_remaining(4_027_364 * mpt, Language::En),
+            "46d 14h 42m 44s"
+        );
+        assert_eq!(format_remaining(86_400 * mpt, Language::En), "1d");
+        assert_eq!(format_remaining(50, Language::En), "0.50s");
+        assert_eq!(
+            format_remaining_approx(4_027_367 * mpt, Language::En),
+            "<47d"
+        );
+        assert_eq!(
+            format_remaining_approx(4_027_367 * mpt, Language::Ko),
+            "<47일"
+        );
+        assert_eq!(
+            format_remaining_approx((2 * 86_400 + 3 * 3_600) * mpt, Language::En),
+            ">2d"
+        );
+        assert_eq!(
+            format_remaining_approx((86_400 + 23 * 3_600) * mpt, Language::En),
+            "2d"
+        );
+        assert_eq!(
+            format_remaining_approx((2 * 3_600 + 10 * 60) * mpt, Language::Ko),
+            ">2시간"
+        );
+        assert_eq!(format_remaining_approx(125 * mpt, Language::En), "2m 5s");
     }
 }

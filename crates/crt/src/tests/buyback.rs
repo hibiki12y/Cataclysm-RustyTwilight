@@ -55,7 +55,16 @@ fn choose(game: &mut Session<'static>, id: u64) {
     let menu = &game.community;
     let npc = menu.selected(&game.mission.world).unwrap();
     let rows = menu.goods(&game.mission.world, npc);
-    let row = rows.iter().position(|r| r.physical == Some(id)).unwrap();
+    let row = rows
+        .iter()
+        .position(|r| r.physical == Some(id))
+        .unwrap_or_else(|| {
+            let summary: Vec<_> = rows
+                .iter()
+                .map(|r| (&r.name, r.physical, r.price))
+                .collect();
+            panic!("item {id} missing from {:?} rows: {summary:?}", menu.input)
+        });
     for _ in 0..menu.index {
         game.key('k').unwrap();
     }
@@ -110,4 +119,104 @@ fn a_sold_bag_is_bought_back_with_its_contents() {
     let (mut again, _, _) = at_the_broker();
     again.replay(game.commands()).unwrap();
     assert_same(&again, &game, "replay");
+}
+
+/// What: trade lists show the localized liquid name and remaining servings on
+/// physical bottles when selling and when buying back (#324). Why:
+/// `ware_name` skips `world.bottle` for physical ids and `nested_mark` counts
+/// only solids. How: place a full plastic bottle (2/2) and a partially filled
+/// plastic jug (3/15) of clean water in player inventory (both >= 80c for
+/// `NPC_homeless_broker`), inspect the sell rows in EN and KO, sell the
+/// partially filled jug, and inspect the buy-back row on the trader's side.
+#[test]
+fn physical_bottles_show_liquid_and_servings_on_both_trade_sides() {
+    use crate::view::{Language, View};
+
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::default(),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let at = game.mission.world.player();
+    let npc = Direction::ALL
+        .into_iter()
+        .filter_map(|d| at.neighbor(d))
+        .find_map(|p| game.mission.world.spawn_npc("NPC_homeless_broker", p).ok())
+        .unwrap();
+    let bottle_kind = data.item_kind("bottle_plastic").unwrap();
+    let jug_kind = data.item_kind("jug_plastic").unwrap();
+    let water = data.item_kind("water_clean").unwrap();
+    let _pack = game
+        .mission
+        .world
+        .give_starting_item(data.item_kind("backpack").unwrap())
+        .unwrap();
+    let full = game.mission.world.give_starting_item(bottle_kind).unwrap();
+    let part = game.mission.world.give_starting_item(jug_kind).unwrap();
+    for (id, charges) in [(full, 2), (part, 3)] {
+        let dropped = game.mission.world.apply(crt_core::Action::Drop {
+            id,
+            count: 1,
+            position: at,
+        });
+        assert_eq!(
+            game.mission.world.instance(id).unwrap().position,
+            Some(at),
+            "drop {id}: {dropped:?}"
+        );
+        game.mission.world.place_liquid(id, water, charges).unwrap();
+        let picked = game.mission.world.apply(crt_core::Action::Pickup(id));
+        assert!(
+            game.mission.world.instance(id).unwrap().position.is_none(),
+            "pickup {id}: {picked:?}"
+        );
+    }
+
+    visit(&mut game, npc);
+    game.key(CommunityInput::Sell.key()).unwrap();
+    choose(&mut game, part);
+    for (language, expect_full, expect_part) in [
+        (Language::En, "[clean water ×2]", "[clean water ×3]"),
+        (Language::Ko, "[깨끗한 물 ×2]", "[깨끗한 물 ×3]"),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let screen = view.frame(&game, 100, 40);
+        assert!(
+            screen.contains(&format!("#{full} ")) && screen.contains(expect_full),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(&format!("#{part} ")) && screen.contains(expect_part),
+            "{screen}"
+        );
+    }
+
+    confirm(&mut game);
+    assert_eq!(game.mission.world.npc_stocked_items(npc), &[part]);
+    if game.mode != Mode::Community {
+        visit(&mut game, npc);
+    }
+    game.key(CommunityInput::Buy.key()).unwrap();
+    choose(&mut game, part);
+    for (language, expect_part) in [
+        (Language::En, "[clean water ×3]"),
+        (Language::Ko, "[깨끗한 물 ×3]"),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let screen = view.frame(&game, 100, 40);
+        assert!(
+            screen.contains(&format!("#{part} ")) && screen.contains(expect_part),
+            "{screen}"
+        );
+    }
 }

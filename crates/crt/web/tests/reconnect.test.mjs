@@ -42,7 +42,7 @@ async function client(t, prefs) {
     appendChild(child) { this.children.push(child); }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
-    setAttribute() {}
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
     setPointerCapture() {}
     getContext() {
       return {
@@ -58,6 +58,13 @@ async function client(t, prefs) {
     scrollIntoView(options) { this.scrolled = options; }
     querySelector(selector) {
       for (const child of this.children) {
+        if (selector === '.cs-box.cs-focused [aria-current="true"]' &&
+          child.className?.split(' ').includes('cs-box') &&
+          child.className?.split(' ').includes('cs-focused')) {
+          const hit = child.querySelector('[aria-current="true"]');
+          if (hit) return hit;
+        }
+        if (selector === '[aria-current="true"]' && child.attributes?.['aria-current'] === 'true') return child;
         if (selector === 'input.edit-input' && child.className === 'edit-input') return child;
         if (selector.startsWith('.') && child.className?.split(' ').includes(selector.slice(1))) return child;
         const found = child.querySelector(selector);
@@ -99,7 +106,7 @@ async function client(t, prefs) {
     return socket;
   }
   return {
-    open, elements, records, timers,
+    open, elements, records, timers, window, document,
     paint() { const next = paint; paint = null; next(0); },
     tick(delay = 30) {
       assert.equal(timers.size, 1, 'only one timer may run');
@@ -1184,4 +1191,25 @@ test('a held key leaves a bounded number of steps unanswered', async t => {
   assert.equal(socket.sent.length - before, 11);
   app.key('l');
   assert.equal(socket.sent.length - before, 12);
+});
+
+/// Rotating a phone resizes the window while the character sheet is open.
+/// The focused skill row stays visible on resize, and hidden sheets stay untouched (#326).
+test('resizing keeps the focused character sheet row in view', async t => {
+  const app = await client(t);
+  const screen = app.elements.get('screen-modal');
+  const box = app.document.createElement('section');
+  box.className = 'cs-box cs-focused';
+  const row = app.document.createElement('div');
+  row.setAttribute('aria-current', 'true');
+  box.append(row);
+  screen.append(box);
+
+  screen.hidden = true;
+  app.window.emit('resize');
+  assert.equal(row.scrolled, undefined);
+
+  screen.hidden = false;
+  app.window.emit('resize');
+  assert.deepEqual(row.scrolled, { block: 'nearest', inline: 'nearest' });
 });
