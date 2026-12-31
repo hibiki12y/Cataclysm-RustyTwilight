@@ -552,5 +552,6 @@ pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from base
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
 pub const W_NEUTRAL_STAIR_PUSH: u16 = 57; // push past neutral non-following monsters on stairs (#481)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
+pub const W_UNPAIRED_STAIR_ONE_WAY: u16 = OPEN; // confirm one-way travel across unpaired native stairs/ladders (#477)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)

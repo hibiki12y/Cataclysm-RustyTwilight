@@ -326,6 +326,14 @@ impl Language {
                 ],
             );
         }
+        if let Some((dir, _)) = game.stair_one_way {
+            let yes = if dir == crt_core::overmap::Vertical::Up {
+                tr("계속 올라가기", "Continue up")
+            } else {
+                tr("뛰어내리기", "Jump")
+            };
+            return (true, vec![('y', yes), ('n', tr("취소", "Cancel"))]);
+        }
         if game.theft.is_some() {
             return (
                 true,

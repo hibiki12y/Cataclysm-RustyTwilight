@@ -51,7 +51,10 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
             })
         }
         Button::Secondary
-            if game.mode != Mode::Move || game.stair_push.is_some() || game.theft.is_some() =>
+            if game.mode != Mode::Move
+                || game.stair_push.is_some()
+                || game.stair_one_way.is_some()
+                || game.theft.is_some() =>
         {
             Some(Act::Command(Command::Back {}))
         }
@@ -66,6 +69,7 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
         }
         Button::Primary => (on_map
             && game.stair_push.is_none()
+            && game.stair_one_way.is_none()
             && game.theft.is_none()
             && matches!(
                 game.mode,

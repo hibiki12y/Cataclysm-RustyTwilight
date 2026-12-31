@@ -536,6 +536,7 @@ impl Session<'_> {
         self.overmap_search = None;
         self.public_overmap_center = None;
         self.stair_push = None;
+        self.stair_one_way = None;
         self.theft = None;
         self.mode = Mode::Move;
         self.sleeping = false;

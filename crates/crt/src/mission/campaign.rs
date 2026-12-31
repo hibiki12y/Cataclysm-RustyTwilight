@@ -1019,6 +1019,43 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// Draw an unvisited destination floor when needed so an unpaired ladder or
+    /// stair with a walkable landing asks about one-way travel (`#477`).
+    pub(crate) fn prepare_one_way_stair(&mut self, dir: Vertical) -> Option<[i32; 3]> {
+        if self.phase.finished()
+            || !self.campaign.as_ref()?.imported
+            || self.fuse_holds_stairs(dir)
+            || self.world.mount_stair_block(dir).is_some()
+        {
+            return None;
+        }
+        if let Some(to) = self.world.native_one_way_stair(dir) {
+            return Some(to);
+        }
+        if !self.world.can_prepare_one_way_stair(dir) {
+            return None;
+        }
+        let mut next = self.clone();
+        let c = next.campaign.as_ref()?;
+        next.world.draw_native_floor(c.maps, dir).ok()?;
+        let to = next.world.native_one_way_stair(dir)?;
+        *self = next;
+        Some(to)
+    }
+
+    pub(crate) fn confirm_one_way_stair(&mut self, dir: Vertical, to: [i32; 3]) -> Result<()> {
+        ensure!(
+            !self.phase.finished() && self.campaign.as_ref().is_some_and(|c| c.imported),
+            "no active imported campaign"
+        );
+        let mut next = self.clone();
+        let before = self.world.elapsed_moves();
+        next.world.confirm_native_one_way_stair(dir, to)?;
+        next.finish_floor_change(before)?;
+        *self = next;
+        Ok(())
+    }
+
     /// The stairs are under the survivor, but a fuse burns on this floor.
     pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
         let world = &self.world;

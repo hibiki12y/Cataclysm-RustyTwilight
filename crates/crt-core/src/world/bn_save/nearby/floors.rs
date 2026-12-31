@@ -884,6 +884,88 @@ impl<'a> World<'a> {
         *self = next;
         Ok(())
     }
+
+    /// BN `find_or_make_stairs`: when no paired stair exists in the same OMT,
+    /// allow confirming one-way travel onto a walkable, unoccupied square at
+    /// the same `(x, y)` on the destination level (`#477`).
+    fn unpaired_stair_plan(&self, dir: Vertical) -> Option<(String, Point)> {
+        if !self.in_wave(gates::W_UNPAIRED_STAIR_ONE_WAY)
+            || self.map.native.is_none()
+            || self.is_riding()
+            || !self.can_start_vertical(dir)
+            || self.webbed() > 0
+            || self.grabbed()
+            || self.mutation_powered("SHELL2")
+            || self.in_water_cube_ascend()
+            || self.native_passage_plan(dir).is_some()
+        {
+            return None;
+        }
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let [x, y, _] = self.map.native.as_ref()?.origin;
+        let z = self.level_coord()?.neighbor(dir)?.z;
+        let dest_origin = [x, y, i32::from(z)];
+        let id = self.native_zone_name(dest_origin, start);
+        let zone = self.zones.parked.get(&id)?;
+        let at = self.player;
+        let cell = zone.map.at(at)?;
+        if zone.map.standing_cost(at).is_none()
+            || ["NO_FLOOR", "LAVA", "DEEP_WATER", "WATER_CUBE"]
+                .iter()
+                .any(|f| crate::world::items::has_flag(cell, f))
+            || self.vehicle_in_zone(&id, at).is_some()
+            || self.npc_in_zone(&id, at).is_some()
+            || zone.monsters.iter().any(|m| m.position == at)
+        {
+            return None;
+        }
+        Some((id, at))
+    }
+
+    /// Absolute destination coordinates for an unpaired one-way stair or ladder
+    /// crossing that needs confirmation (`#477`).
+    pub fn native_one_way_stair(&self, dir: Vertical) -> Option<[i32; 3]> {
+        let (id, at) = self.unpaired_stair_plan(dir)?;
+        self.zones.parked.get(&id)?.map.absolute_position(at)
+    }
+
+    /// Whether an unvisited destination floor may be drawn before checking for
+    /// an unpaired one-way stair or ladder landing (`#477`).
+    pub fn can_prepare_one_way_stair(&self, dir: Vertical) -> bool {
+        self.in_wave(gates::W_UNPAIRED_STAIR_ONE_WAY)
+            && !self.is_riding()
+            && self.can_draw_native_floor(dir)
+    }
+
+    /// Execute a confirmed unpaired one-way stair or ladder crossing (`#477`).
+    /// Rechecks the exact destination coordinates and leaves the world unchanged
+    /// if anything changed since the prompt.
+    pub fn confirm_native_one_way_stair(
+        &mut self,
+        dir: Vertical,
+        expected: [i32; 3],
+    ) -> Result<()> {
+        let (id, at) = self
+            .unpaired_stair_plan(dir)
+            .context("no accessible one-way landing")?;
+        let current = self
+            .zones
+            .parked
+            .get(&id)
+            .and_then(|z| z.map.absolute_position(at));
+        ensure!(current == Some(expected), "stair crossing changed");
+        let mut next = self.clone();
+        let cost = self.elapsed_cost(MOVES_PER_TURN);
+        next.enter_zone_at(&id, None, at)?;
+        next.advance_time(cost)?;
+        next.follow_trail();
+        *self = next;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1194,6 +1276,134 @@ mod tests {
         assert!(!blocked.in_water_cube_ascend());
         assert!(!blocked.can_travel_native(Vertical::Up));
         assert!(blocked.travel_native(Vertical::Up).is_err());
+        Ok(())
+    }
+
+    /// What: unpaired native ladders/stairs with a walkable, unoccupied landing
+    /// at the same `(x, y)` on the destination level expose a one-way
+    /// confirmation plan in both directions and cross in 100 moves when
+    /// confirmed, while keeping impassable landings and pre-gate `0.261.0`
+    /// saves refused.
+    /// Why: reproduces #477 vs BN `6643f8feb1:src/game.cpp:15567-15677`.
+    #[test]
+    fn unpaired_ladders_allow_confirmed_one_way_crossing() -> Result<()> {
+        use crate::overmap::PracticeGround;
+        use serde_json::json;
+
+        let text =
+            |r: Vec<Vec<char>>| -> Vec<String> { r.into_iter().map(String::from_iter).collect() };
+        let (data, maps) = checkout();
+        let make = |wave: Wave, src: &str, dest: &str| -> Result<World<'static>> {
+            let mut floor0 = vec![vec!['.'; 24]; 24];
+            floor0[12][12] = 'S';
+            let mut floor1 = vec![vec!['.'; 24]; 24];
+            floor1[12][12] = 'D';
+            let ground = PracticeGround::read(
+                &json!({
+                    "start": { "x": 12, "y": 12 },
+                    "tiles": [
+                        {
+                            "at": [0, 0, 0],
+                            "terrain": "house",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(floor0),
+                                "terrain": { "S": src }
+                            }
+                        },
+                        {
+                            "at": [0, 0, 1],
+                            "terrain": "house_second",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(floor1),
+                                "terrain": { "D": dest }
+                            }
+                        }
+                    ]
+                })
+                .to_string(),
+            )?;
+            let (mut w, _) =
+                World::new_practice(data, maps, ground, (42, Survivor::new(data), wave))?;
+            w.enable_settlement(crate::Calendar::default())?;
+            w.enable_lifecycle(42)?;
+            w.draw_native_floor(maps, Vertical::Up)?;
+            Ok(w)
+        };
+
+        // Pre-gate 0.261.0 refuses unpaired ascent.
+        let old = make(
+            Wave::of_release("0.261.0").unwrap(),
+            "t_ladder_up",
+            "t_metal_railing",
+        )?;
+        assert!(old.native_one_way_stair(Vertical::Up).is_none());
+        assert!(!old.can_prepare_one_way_stair(Vertical::Up));
+
+        // Walkable unpaired ascent (`t_ladder_up` -> `t_metal_railing`) requires confirm.
+        let mut up = make(Wave::CURRENT, "t_ladder_up", "t_metal_railing")?;
+        assert!(!up.can_travel_native(Vertical::Up));
+        let to = up
+            .native_one_way_stair(Vertical::Up)
+            .expect("one-way up plan");
+        up.confirm_native_one_way_stair(Vertical::Up, to)?;
+        assert_eq!(up.elevation(), 1);
+        assert_eq!(up.map().absolute_position(up.player), Some(to));
+        assert_eq!(
+            up.elapsed_moves(),
+            u64::from(up.elapsed_cost(MOVES_PER_TURN))
+        );
+
+        // Walkable unpaired descent (`t_ladder_down` -> `t_floor`) requires confirm.
+        let mut down_src = vec![vec!['.'; 24]; 24];
+        down_src[12][12] = 'v';
+        let ground_down = PracticeGround::read(
+            &json!({
+                "start": { "x": 12, "y": 12 },
+                "tiles": [
+                    {
+                        "at": [0, 0, 0],
+                        "terrain": "house_second",
+                        "map": {
+                            "fill_ter": "t_floor",
+                            "rows": text(down_src),
+                            "terrain": { "v": "t_ladder_down" }
+                        }
+                    },
+                    {
+                        "at": [0, 0, -1],
+                        "terrain": "house",
+                        "map": {
+                            "fill_ter": "t_floor",
+                            "rows": text(vec![vec!['.'; 24]; 24]),
+                            "terrain": {}
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )?;
+        let (mut down, _) = World::new_practice(
+            data,
+            maps,
+            ground_down,
+            (42, Survivor::new(data), Wave::CURRENT),
+        )?;
+        down.enable_settlement(crate::Calendar::default())?;
+        down.enable_lifecycle(42)?;
+        down.draw_native_floor(maps, Vertical::Down)?;
+        assert!(!down.can_travel_native(Vertical::Down));
+        let down_to = down
+            .native_one_way_stair(Vertical::Down)
+            .expect("one-way down plan");
+        down.confirm_native_one_way_stair(Vertical::Down, down_to)?;
+        assert_eq!(down.elevation(), -1);
+        assert_eq!(down.map().absolute_position(down.player), Some(down_to));
+
+        // Impassable landing (`t_wall`) stays refused.
+        let blocked = make(Wave::CURRENT, "t_ladder_up", "t_wall")?;
+        assert!(blocked.native_one_way_stair(Vertical::Up).is_none());
         Ok(())
     }
 }
