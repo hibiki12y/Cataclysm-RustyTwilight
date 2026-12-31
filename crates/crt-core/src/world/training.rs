@@ -269,6 +269,31 @@ impl World<'_> {
         self.training().map_or(0, |t| t.level(id))
     }
 
+    /// Bonus from BN `skill_boost` records (`StatsThroughSkills`).
+    pub(in crate::world) fn skill_boost_bonus(&self, stat: crate::character::GrowableStat) -> i32 {
+        if !self.in_wave(super::gates::SKILL_BOOST_MOD) || !self.map.catalog().has_skill_boosts() {
+            return 0;
+        }
+        let key = match stat {
+            crate::character::GrowableStat::Strength => "str",
+            crate::character::GrowableStat::Dexterity => "dex",
+            crate::character::GrowableStat::Intelligence => "int",
+            crate::character::GrowableStat::Perception => "per",
+        };
+        let Some(boost) = self.map.catalog().skill_boost(key) else {
+            return 0;
+        };
+        if self.training.is_none() {
+            return 0;
+        }
+        let total: i32 = boost
+            .skills
+            .iter()
+            .map(|id| i32::from(self.skill(id)))
+            .sum();
+        boost.calc_bonus(total)
+    }
+
     pub fn perception(&self) -> u8 {
         let base = self.training().map_or(8, |t| t.stats.perception);
         let base = self
@@ -284,6 +309,7 @@ impl World<'_> {
             + self.native_bonus(|e| e.perception)
             + self.addiction_stat_penalties()[2]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Perception))
+            + self.skill_boost_bonus(crate::character::GrowableStat::Perception)
             + self.spell_bonus(|r| r.perception))
         .clamp(1, self.stat_limit(20).into()) as u8
     }
@@ -495,5 +521,63 @@ mod tests {
         smoke(&mut w);
         w.advance_training(start, Outcome::Waited);
         assert_eq!(left(&w), left(&between));
+    }
+
+    /// Checks: `StatsThroughSkills` `skill_boost` records raise effective
+    /// STR/DEX/INT/PER and HP (`+3 * str_boost`) according to BN's
+    /// `floor((skill_total + offset) ^ power)` formula, and remain inactive on
+    /// pre-gate release `0.233.0`. Why: `#223` — `skill_boost` records were
+    /// completely ignored. How: load the shipped `StatsThroughSkills` mod,
+    /// raise `melee` (4) + `bashing` (3) -> total 7 -> `floor(4^0.4) = 1` STR
+    /// (`+3` HP adjustment), `dodge` 10 -> `floor(7^0.4) = 2` DEX, compare
+    /// `Wave::CURRENT` vs `0.233.0`.
+    #[test]
+    fn stats_through_skills_boosts_effective_stats_and_hp() {
+        let mods_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let data = crate::mods::ModIndex::discover(&mods_root)
+            .unwrap()
+            .resolve_existing(&["StatsThroughSkills"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap();
+        let make = |wave: crate::Wave| {
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            let mut w =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            let survivor = Survivor::new(&data);
+            w.set_survivor(survivor).unwrap();
+            let profile = CharacterProfile::valley(survivor, 0);
+            w.enable_training(&profile).unwrap();
+            let skills = &mut w.training.as_mut().unwrap().skills;
+            skills.insert("melee".into(), 4);
+            skills.insert("bashing".into(), 3);
+            skills.insert("dodge".into(), 10);
+            skills.insert("electronics".into(), 6);
+            skills.insert("gun".into(), 3);
+            w
+        };
+        let boosted = make(crate::Wave::CURRENT);
+        let eff = boosted.effective_attributes().unwrap();
+        assert_eq!(eff.strength, 9); // 8 + floor((7 - 3)^0.4) = 8 + 1
+        assert_eq!(eff.dexterity, 10); // 8 + floor((10 - 3)^0.4) = 8 + 2
+        assert_eq!(eff.intelligence, 9); // 8 + floor((6 - 3)^0.4) = 8 + 1
+        assert_eq!(eff.perception, 8); // 8 + 0 (total 3 + offset -3 == 0)
+        assert_eq!(boosted.mutation_modifiers().hp_adjustment, 3);
+
+        let old = make(crate::Wave::of_release("0.233.0").unwrap());
+        let old_eff = old.effective_attributes().unwrap();
+        assert_eq!(
+            (
+                old_eff.strength,
+                old_eff.dexterity,
+                old_eff.intelligence,
+                old_eff.perception
+            ),
+            (8, 8, 8, 8)
+        );
+        assert_eq!(old.mutation_modifiers().hp_adjustment, 0);
     }
 }

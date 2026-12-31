@@ -227,6 +227,7 @@ impl World<'_> {
             + self.native_bonus(|e| e.dexterity)
             + self.addiction_stat_penalties()[1]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Dexterity))
+            + self.skill_boost_bonus(crate::character::GrowableStat::Dexterity)
             + self.relic_stat("DEXTERITY", s.dexterity)
             - i32::from(self.fungal_infection().is_some())
             - 3 * i32::from(self.coated_in_sap()))
@@ -257,6 +258,7 @@ impl World<'_> {
             + self.native_bonus(|e| e.intelligence)
             + self.addiction_stat_penalties()[3]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Intelligence))
+            + self.skill_boost_bonus(crate::character::GrowableStat::Intelligence)
             + self.spell_bonus(|r| r.intelligence))
         .clamp(1, self.stat_limit(20).into()) as u8
     }

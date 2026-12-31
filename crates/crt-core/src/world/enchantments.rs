@@ -202,36 +202,100 @@ impl World<'_> {
         )
     }
 
-    /// The sum over everything carried, worn and wielded. Copies stack.
+    fn relic_counts_or_bionics(&self) -> bool {
+        self.relics_count() || self.bionic_enchantments_enabled()
+    }
+
+    pub(in crate::world) fn bionic_enchantments_enabled(&self) -> bool {
+        self.in_wave(gates::BIONIC_ENCHANTMENTS) && self.map.catalog().has_bionic_enchantments()
+    }
+
+    /// enchantment::is_active for an installed bionic.
+    fn bionic_applies(&self, id: &str, passive: &Passive) -> bool {
+        passive.conditions.iter().all(|condition| match condition {
+            Condition::Active => self.bionic_active(id),
+            Condition::Inactive => !self.bionic_active(id),
+            Condition::Underground => self.elevation() < 0,
+            Condition::Aboveground => self.elevation() >= 0,
+            Condition::Held | Condition::Wield | Condition::Worn | Condition::Never => false,
+        })
+    }
+
+    /// Visit active passives of installed bionics matching `keep`, skipping
+    /// `bio_carbon` because `relic_protect` already applies it directly.
+    fn visit_installed_bionic_passives(
+        &self,
+        keep: impl Fn(&Passive) -> bool,
+        mut visit: impl FnMut(&str, &Passive) -> bool,
+    ) -> bool {
+        if !self.bionic_enchantments_enabled() {
+            return false;
+        }
+        let data = self.map.catalog();
+        for (bionic, _) in self.installed_bionics() {
+            if bionic.id == "bio_carbon" {
+                continue;
+            }
+            for passive in data.bionic_passives(&bionic.id) {
+                if keep(passive)
+                    && self.bionic_applies(&bionic.id, passive)
+                    && visit(&bionic.id, passive)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The sum over everything carried, worn, wielded, and installed bionics. Copies stack.
     fn relic_values(&self) -> Values {
         let mut sum = Values::default();
-        if !self.relics_count() {
+        if !self.relic_counts_or_bionics() {
             return sum;
         }
-        self.visit_carried_relics(
-            |_| true,
-            |id| {
-                for passive in self.item_passives(id) {
-                    sum.merge(&passive.values);
-                }
+        if self.relics_count() {
+            self.visit_carried_relics(
+                |_| true,
+                |id| {
+                    for passive in self.item_passives(id) {
+                        sum.merge(&passive.values);
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.values.is_empty(),
+            |_, passive| {
+                sum.merge(&passive.values);
                 false
             },
         );
         sum
     }
 
-    /// `MANA_CAP` and `MANA_REGEN` summed across active carried relics in Wave `MAGIC_MANA_BONUSES`.
+    /// `MANA_CAP` and `MANA_REGEN` summed across active carried relics and installed bionics.
     fn relic_mana_values(&self) -> Values {
         let mut sum = Values::default();
-        if !self.relics_count() || !self.in_wave(gates::MAGIC_MANA_BONUSES) {
+        if !self.in_wave(gates::MAGIC_MANA_BONUSES) {
             return sum;
         }
-        self.visit_carried_relics(
-            |_| true,
-            |id| {
-                for passive in self.item_passives(id) {
-                    sum.merge(&passive.mana);
-                }
+        if self.relics_count() {
+            self.visit_carried_relics(
+                |_| true,
+                |id| {
+                    for passive in self.item_passives(id) {
+                        sum.merge(&passive.mana);
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.mana.is_empty(),
+            |_, passive| {
+                sum.merge(&passive.mana);
                 false
             },
         );
@@ -645,5 +709,92 @@ mod tests {
         let passives = data.relic_passives(kind);
         assert_eq!(passives.len(), 1);
         assert_eq!(passives[0].values.bonus("ARMOR_HEAT", 10.), -7.);
+    }
+
+    /// Checks: installed bionic `"enchantments"` (`MANA_CAP`, `mutations`,
+    /// `ench_effects`) apply when their condition matches (always or toggled
+    /// `ACTIVE`), vanish when deactivated, and stay inactive before
+    /// `gates::BIONIC_ENCHANTMENTS`. Why: `#230` — mod bionics such as
+    /// `bio_sneeze_beam`, `bio_temporal_stimulation`, and
+    /// `bio_life_sign_suppression` use `"enchantments"`. How: install synthetic
+    /// passive + active bionics and check mana cap, granted mutation, and
+    /// effect intensity across toggle and pre-gate release `0.233.0`.
+    #[test]
+    fn installed_bionic_enchantments_apply_mana_mutations_and_effects() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"enchantment","id":"ench_passive_mana","values":[{"value":"MANA_CAP","add":500}]},
+                {"type":"enchantment","id":"ench_active_shroud","condition":"ACTIVE",
+                 "mutations":["ARCANA_LIFE_SIGN_SUPPRESSION"],
+                 "ench_effects":[{"effect":"life_sign_suppression_debuff","intensity":2}]},
+                {"type":"mutation","id":"ARCANA_LIFE_SIGN_SUPPRESSION","name":"Suppression"},
+                {"type":"bionic","id":"bio_power_storage","capacity":"100 kJ"},
+                {"type":"bionic","id":"bio_mana_nose","capacity":"1 kJ","enchantments":["ench_passive_mana"]},
+                {"type":"bionic","id":"bio_shroud","flags":["BIONIC_TOGGLED"],
+                 "act_cost":"1 kJ","react_cost":"1 kJ","time":1,
+                 "enchantments":["ench_active_shroud"]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let floor = crate::Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            crate::Map::from_cells(&data, 3, 3, vec![floor; 9]),
+            Point { x: 1, y: 1 },
+        )
+        .unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_bionics(
+            &["bio_power_storage", "bio_mana_nose", "bio_shroud"],
+            50_000,
+        )
+        .unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_magic(8, &[]).unwrap();
+
+        assert_eq!(w.max_mana(), 1500);
+        assert!(!w.has_mutation("ARCANA_LIFE_SIGN_SUPPRESSION"));
+        assert_eq!(
+            w.relic_effect_intensity("life_sign_suppression_debuff"),
+            None
+        );
+
+        w.set_bionic("bio_shroud", true).unwrap();
+        assert!(w.bionic_active("bio_shroud"));
+        assert!(w.has_mutation("ARCANA_LIFE_SIGN_SUPPRESSION"));
+        assert_eq!(
+            w.relic_effect_intensity("life_sign_suppression_debuff"),
+            Some(2)
+        );
+
+        w.set_bionic("bio_shroud", false).unwrap();
+        assert!(!w.has_mutation("ARCANA_LIFE_SIGN_SUPPRESSION"));
+        assert_eq!(
+            w.relic_effect_intensity("life_sign_suppression_debuff"),
+            None
+        );
+
+        // Pre-gate wave neither enables enchantment-only bionics nor applies their passives.
+        let mut old = World::new(
+            crate::Map::from_cells(&data, 3, 3, vec![floor; 9]),
+            Point { x: 1, y: 1 },
+        )
+        .unwrap();
+        old.enable_wave(crate::Wave::of_release("0.233.0").unwrap())
+            .unwrap();
+        old.set_survivor(Survivor::new(&data)).unwrap();
+        assert!(old.enable_bionics(&["bio_shroud"], 50_000).is_err());
+        old.enable_bionics(&["bio_power_storage", "bio_mana_nose"], 50_000)
+            .unwrap();
+        old.enable_injuries().unwrap();
+        old.enable_combat().unwrap();
+        old.enable_magic(8, &[]).unwrap();
+        assert_eq!(old.max_mana(), 1000);
     }
 }

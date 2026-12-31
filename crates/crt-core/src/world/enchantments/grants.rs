@@ -12,65 +12,84 @@ impl World<'_> {
         self.relics_count() && self.in_wave(gates::ITEMS_RELIC_PASSIVE_GRANTS)
     }
 
-    /// Mutations granted by currently active relics (empty before
-    /// `gates::ITEMS_RELIC_PASSIVE_GRANTS`).
+    /// Mutations granted by currently active relics or installed bionics.
     pub fn relic_granted_mutations(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
-        if !self.relic_grants_enabled() {
-            return out;
+        if self.relic_grants_enabled() {
+            self.visit_carried_relics(
+                |p| !p.mutations.is_empty(),
+                |id| {
+                    for passive in self.item_passives(id) {
+                        out.extend(passive.mutations.iter().cloned());
+                    }
+                    false
+                },
+            );
         }
-        self.visit_carried_relics(
+        self.visit_installed_bionic_passives(
             |p| !p.mutations.is_empty(),
-            |id| {
-                for passive in self.item_passives(id) {
-                    out.extend(passive.mutations.iter().cloned());
-                }
+            |_, passive| {
+                out.extend(passive.mutations.iter().cloned());
                 false
             },
         );
         out
     }
 
-    /// Whether any carried item has a relic passive that can grant a mutation.
+    /// Whether any carried item or installed bionic has a passive that can grant a mutation.
     pub(in crate::world) fn has_any_carried_relic_mutation(&self) -> bool {
-        if !self.relic_grants_enabled() {
-            return false;
-        }
         let data = self.map.catalog();
-        self.items.carries_kind(|kind| {
-            data.relic_passives(kind)
-                .iter()
-                .any(|p| !p.mutations.is_empty())
-        })
+        if self.relic_grants_enabled()
+            && self.items.carries_kind(|kind| {
+                data.relic_passives(kind)
+                    .iter()
+                    .any(|p| !p.mutations.is_empty())
+            })
+        {
+            return true;
+        }
+        self.visit_installed_bionic_passives(|p| !p.mutations.is_empty(), |_, _| true)
     }
 
-    /// Whether an active relic currently grants the mutation `id`.
+    /// Whether an active relic or installed bionic currently grants the mutation `id`.
     pub fn relic_has_mutation(&self, id: &str) -> bool {
-        if !self.relic_grants_enabled() {
-            return false;
+        if self.relic_grants_enabled()
+            && self.visit_carried_relics(
+                |p| p.mutations.contains(id),
+                |item| self.item_passives(item).any(|p| p.mutations.contains(id)),
+            )
+        {
+            return true;
         }
-        self.visit_carried_relics(
-            |p| p.mutations.contains(id),
-            |item| self.item_passives(item).any(|p| p.mutations.contains(id)),
-        )
+        self.visit_installed_bionic_passives(|p| p.mutations.contains(id), |_, _| true)
     }
 
     /// Status effects (`effect` -> max `intensity`) granted by currently
-    /// active relics (empty before `gates::ITEMS_RELIC_PASSIVE_GRANTS`).
+    /// active relics or installed bionics.
     pub fn relic_granted_effects(&self) -> BTreeMap<String, i32> {
         let mut out: BTreeMap<String, i32> = BTreeMap::new();
-        if !self.relic_grants_enabled() {
-            return out;
-        }
-        self.visit_carried_relics(
-            |p| !p.effects.is_empty(),
-            |id| {
-                for passive in self.item_passives(id) {
-                    for (effect, &intensity) in &passive.effects {
-                        out.entry(effect.clone())
-                            .and_modify(|v| *v = (*v).max(intensity))
-                            .or_insert(intensity);
+        if self.relic_grants_enabled() {
+            self.visit_carried_relics(
+                |p| !p.effects.is_empty(),
+                |id| {
+                    for passive in self.item_passives(id) {
+                        for (effect, &intensity) in &passive.effects {
+                            out.entry(effect.clone())
+                                .and_modify(|v| *v = (*v).max(intensity))
+                                .or_insert(intensity);
+                        }
                     }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.effects.is_empty(),
+            |_, passive| {
+                for (effect, &intensity) in &passive.effects {
+                    out.entry(effect.clone())
+                        .and_modify(|v| *v = (*v).max(intensity))
+                        .or_insert(intensity);
                 }
                 false
             },
