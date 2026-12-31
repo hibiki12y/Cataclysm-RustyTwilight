@@ -169,15 +169,22 @@ impl Language {
             .native_modifiers()
             .filter(|e| !effects::is_hidden(e.id))
             .collect();
+        let relic_effects = effects::extra_relic_effects(&game.world);
         // Blindness has its own entry above.
-        if !effects.is_empty() {
-            let mut line = format!("E {} {}", self.text("상태 효과", "Effects"), effects.len());
+        let total = effects.len() + relic_effects.len();
+        if total > 0 {
+            let mut line = format!("E {} {total}", self.text("상태 효과", "Effects"));
             if let Some(first) = effects.iter().find(|e| e.id != "blind") {
                 line += &format!(
                     "   {} ×{} {}s",
                     effects::name(self, first.id, first.intensity),
                     first.intensity,
                     seconds(first.remaining_moves)
+                );
+            } else if let Some((id, intensity)) = relic_effects.first() {
+                line += &format!(
+                    "   {} ×{intensity}",
+                    effects::relic_name(self, game.world.map().catalog(), id, *intensity)
                 );
             }
             conditions.push(line);
@@ -490,6 +497,24 @@ impl View {
                                 .join("/");
                             details.push(format!("{} {names}", tr("발생 가능", "Possible")));
                         }
+                    }
+                }
+                let base_count = world
+                    .native_modifiers()
+                    .filter(|e| !effects::is_hidden(e.id))
+                    .count();
+                for (j, (id, intensity)) in
+                    effects::extra_relic_effects(world).into_iter().enumerate()
+                {
+                    let i = base_count + j;
+                    choices.push(format!(
+                        "{} ×{intensity}",
+                        effects::relic_name(self.language, world.map().catalog(), &id, intensity)
+                    ));
+                    if i == menu.index {
+                        details.push(
+                            tr("전신  유물 지속 효과", "Whole body  Relic effect").to_owned(),
+                        );
                     }
                 }
                 if world.grabbed() {

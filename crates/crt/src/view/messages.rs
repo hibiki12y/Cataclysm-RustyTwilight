@@ -258,9 +258,26 @@ fn events(session: &Session) -> Vec<Message> {
     let game = &session.mission;
     let world = &game.world;
     let mut news = Vec::new();
-    news.extend(both(Tone::Warn, |view| {
-        view.trap_feedback(game, Place::Log)
-    }));
+    let spotted = world.spotted_traps();
+    if spotted.is_empty() {
+        news.extend(both(Tone::Warn, |view| {
+            view.trap_feedback(game, Place::Log)
+        }));
+    } else {
+        for event in spotted {
+            news.extend(both(Tone::Warn, |view| {
+                view.trap_event_feedback(game, event, Place::Log)
+            }));
+        }
+        if world
+            .trap_event()
+            .is_some_and(|e| e.outcome != crt_core::TrapOutcome::Spotted)
+        {
+            news.extend(both(Tone::Warn, |view| {
+                view.trap_feedback(game, Place::Log)
+            }));
+        }
+    }
     news.extend(both(Tone::Danger, |view| {
         let fall = world.last_mount_fall()?;
         let text = view

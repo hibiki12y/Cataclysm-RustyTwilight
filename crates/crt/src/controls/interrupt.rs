@@ -740,6 +740,20 @@ impl Session<'_> {
     fn go_on_with(&mut self, task: Task, ignored: BTreeSet<Distraction>) -> Result<()> {
         let off = &self.scenario_controls.ignored_distractions | &ignored;
         let began = self.mission.world.elapsed_moves();
+        // Keep cumulative craft moves across Ignore/resume stretches (#368).
+        let prior_craft = (task == Task::Craft)
+            .then(|| self.mission.craft_report())
+            .flatten()
+            .filter(|r| {
+                !r.completed
+                    && self
+                        .mission
+                        .world
+                        .current_craft()
+                        .is_some_and(|job| job.recipe == r.recipe)
+            })
+            .map(|r| (r.recipe.clone(), r.moves));
+        let mut craft_moves = 0_u32;
         self.scenario_controls.interrupted = None;
         loop {
             let look = Look::new(&self.mission.world);
@@ -754,6 +768,24 @@ impl Session<'_> {
             };
             let world = &self.mission.world;
             let now = world.elapsed_moves();
+            if task == Task::Craft {
+                let delta = u32::try_from(now.saturating_sub(start)).unwrap_or(u32::MAX);
+                craft_moves = craft_moves.saturating_add(delta);
+                if let Some((recipe, prior)) = &prior_craft {
+                    let cap = (STRETCH as u32).min(u32::try_from(now).unwrap_or(u32::MAX));
+                    let total = prior.saturating_add(craft_moves).min(cap);
+                    if let Some(report) = self
+                        .mission
+                        .campaign
+                        .as_mut()
+                        .and_then(|c| c.craft_report.as_mut())
+                        .filter(|r| r.recipe == *recipe)
+                    {
+                        report.moves = total;
+                    }
+                }
+            }
+            let world = &self.mission.world;
             let limited = matches!(task, Task::Craft | Task::Build);
             if world.hp() == 0
                 || task.verb(world).is_none()

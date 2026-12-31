@@ -44,6 +44,53 @@ impl TerrainTarget {
             OterMatch::Contains => id.contains(name),
         }
     }
+
+    /// BN `is_ot_match` for `OterMatch::Type`, also accepting linear shape
+    /// suffixes such as `subway_ns`, `subway_esw`, and `sewer_nesw` (#464).
+    pub fn matches_with_linear(&self, id: &str) -> bool {
+        if self.matching != OterMatch::Type {
+            return self.matches(id);
+        }
+        id.strip_prefix(self.name.as_str()).is_some_and(|rest| {
+            matches!(
+                rest,
+                "" | "_north"
+                    | "_east"
+                    | "_south"
+                    | "_west"
+                    | "_n"
+                    | "_e"
+                    | "_s"
+                    | "_w"
+                    | "_ne"
+                    | "_ns"
+                    | "_nw"
+                    | "_wn"
+                    | "_es"
+                    | "_ew"
+                    | "_sw"
+                    | "_nes"
+                    | "_new"
+                    | "_nsw"
+                    | "_esw"
+                    | "_nesw"
+                    | "_isolated"
+                    | "_end_north"
+                    | "_end_east"
+                    | "_end_south"
+                    | "_end_west"
+                    | "_end_piece"
+                    | "_end_piece_north"
+                    | "_end_piece_east"
+                    | "_end_piece_south"
+                    | "_end_piece_west"
+                    | "_straight"
+                    | "_curved"
+                    | "_tee"
+                    | "_four_way"
+            )
+        })
+    }
 }
 
 /// Whether one of the targets names the terrain `id`.

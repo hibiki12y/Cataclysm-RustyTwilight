@@ -346,6 +346,31 @@ impl Language {
     }
 }
 
+/// Localized display name for a relic- or bionic-granted effect (#439).
+pub(crate) fn relic_name(
+    language: Language,
+    data: &crt_core::Catalog,
+    id: &str,
+    intensity: i32,
+) -> String {
+    let clamped = intensity.clamp(1, i32::from(u16::MAX)) as u16;
+    match name(language, id, clamped) {
+        known if known != id => known.to_owned(),
+        _ => data
+            .effect_display_name(id, intensity)
+            .map_or_else(|| id.to_owned(), |raw| data_name(language, raw)),
+    }
+}
+
+/// Relic-granted status effects not already listed by `native_modifiers()` (#439).
+pub(crate) fn extra_relic_effects(world: &crt_core::World) -> Vec<(String, i32)> {
+    world
+        .relic_granted_effects()
+        .into_iter()
+        .filter(|(id, _)| !is_hidden(id) && !world.native_modifiers().any(|m| m.id == id))
+        .collect()
+}
+
 /// The name of one of BN's body parts.
 pub(super) fn part(language: Language, id: &str) -> &str {
     let (ko, en) = match id {
@@ -425,5 +450,42 @@ mod tests {
         assert!(is_hidden("hallu"));
         assert!(!is_hidden("visuals"));
         assert!(!is_hidden("drunk"));
+    }
+
+    /// What: `extra_relic_effects` and `relic_name` expose wielded relic
+    /// `ench_effects` (such as `cold_ward` -> `"Ward Against Cold"`) for the
+    /// `@` Effects UI. Why: #439 UI follow-up previously read only timed
+    /// `native_modifiers()`. How: load a minimal catalog with `cold_ward` and
+    /// `moonstone_fang_on`, wield it, and assert both helpers return it.
+    #[test]
+    fn relic_granted_effect_is_exposed_with_display_name() {
+        let data = crt_core::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"white","move_cost":2},
+                {"type":"effect_type","id":"cold_ward","name":["Ward Against Cold"],
+                 "base_mods":{"temp_min":[1]}},
+                {"type":"TOOL","id":"moonstone_fang_on","name":"moonstone fang",
+                 "symbol":"!","color":"cyan","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[{"conditions":["WIELD"],"ench_effects":[{"effect":"cold_ward","intensity":1}]}]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let mut w =
+            crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 })
+                .unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.set_survivor(crt_core::Survivor::new(&data)).unwrap();
+        let item = data.item_kind("moonstone_fang_on").unwrap();
+        let id = w.give_starting_item(item).unwrap();
+        w.wield_starting_item(id).unwrap();
+        let extra = extra_relic_effects(&w);
+        assert_eq!(extra, vec![("cold_ward".to_owned(), 1)]);
+        assert_eq!(
+            relic_name(Language::En, &data, "cold_ward", 1),
+            "Ward Against Cold"
+        );
     }
 }

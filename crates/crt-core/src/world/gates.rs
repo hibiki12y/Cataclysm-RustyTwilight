@@ -55,9 +55,10 @@
 // Release 0.252.0 ended at d6a17db9622894e692cd66909bca2d45e4bfad65.
 // Release 0.253.0 ended at 4565ece052d0b433f4e411b47fa74304428d781c.
 // Release 0.254.0 ended at d8288c6d56b174425ec48e010a0f7e7d4f831770.
+// Release 0.255.0 ended at 58e60cf207aa8b08e3d16178bab8cf0ee51e364b.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 48;
+pub const OPEN: u16 = 49;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -112,7 +113,7 @@ pub const RELIC_ENCH_EFFECTS: u16 = 45; // #439 apply base_enchantments of relic
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
-pub const WORN_WEIGHT_CAPACITY_BONUS: u16 = OPEN; // #499 worn armor/belt weight_capacity_bonus in carry capacity
+pub const WORN_WEIGHT_CAPACITY_BONUS: u16 = 48; // #499 worn armor/belt weight_capacity_bonus in carry capacity
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
@@ -454,6 +455,7 @@ pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and
 pub const WAIT_ASKS: u16 = 3; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = 3; // and so does other disturbed work
 pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however far
+pub const WORN_GUN: u16 = OPEN; // firing.rs, ammunition.rs: allow firing and reloading worn WORN_GUN gear (#227)
 pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
@@ -462,7 +464,7 @@ pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.js
 pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434, #436, #448
 pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
 pub const W_CODEX_MAPGEN_W2_B1: u16 = 47; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
-pub const W_CODEX_MAPGEN_W2_B2: u16 = OPEN; // #462, #466, #475, #476, #479, #480
+pub const W_CODEX_MAPGEN_W2_B2: u16 = 48; // #462, #466, #475, #476, #479, #480
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
@@ -505,6 +507,7 @@ pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and 
 pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
+pub const W_CHART_DEPTH: u16 = OPEN; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too

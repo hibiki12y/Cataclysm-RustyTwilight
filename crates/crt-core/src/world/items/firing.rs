@@ -10,11 +10,32 @@ use anyhow::{ensure, Context, Result};
 impl<'a> World<'a> {
     /// Physical ids begin at one. Zero identifies an integrated gun only
     /// on a mech or an extended arm, without inventing an inventory item.
+    /// Under `WORN_GUN`, a worn firearm (such as `briefcase_smg`) answers
+    /// when no gun is wielded (`#227`).
     pub fn firing_weapon_id(&self) -> Option<u64> {
         self.mech_weapon()
             .map(|_| 0)
             .or_else(|| self.shotgun_arm().map(|_| 0))
-            .or_else(|| self.weapon_instance())
+            .or_else(|| {
+                self.weapon_instance().filter(|&id| {
+                    !self.in_wave(crate::world::gates::WORN_GUN) || self.firing_gun(id).is_some()
+                })
+            })
+            .or_else(|| self.worn_gun_id())
+    }
+
+    pub(in crate::world) fn worn_gun_id(&self) -> Option<u64> {
+        if !self.in_wave(crate::world::gates::WORN_GUN) {
+            return None;
+        }
+        let catalog = self.map.catalog();
+        self.worn_armor_ids().find(|&id| {
+            self.items.batch(id).is_some_and(|(_, item)| {
+                self.item_definition(item.kind)
+                    .is_some_and(|d| d.flags.contains("WORN_GUN"))
+                    && catalog.gun_stats(item.kind).is_some()
+            })
+        })
     }
 
     pub(in crate::world) fn firing_gun(

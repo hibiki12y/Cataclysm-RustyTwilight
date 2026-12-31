@@ -1072,8 +1072,10 @@ impl World<'_> {
 
     pub fn validate_resident_zones(&self) -> Result<()> {
         if let Some(c) = &self.community {
+            let pocket_ok = self.in_wave(crate::world::gates::ITEMS_POCKET_DIMENSION);
             ensure!(
                 self.visited_zones()
+                    .filter(|zone| !(pocket_ok && self.pocket_boundary(zone).is_some()))
                     .all(|zone| c.state.populated.contains(zone)),
                 "missing NPC population record"
             );
