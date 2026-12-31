@@ -119,6 +119,7 @@ impl World<'_> {
             base: top.base(),
             level,
             above: None,
+            crew_spawned: false,
         });
         Ok(deck)
     }

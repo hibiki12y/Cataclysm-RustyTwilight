@@ -342,6 +342,21 @@ impl World<'_> {
         mg as f64 / 1_000_000.0
     }
 
+    /// Snapshot-restore twin of `propulsion_mass_kg` reading `saved` instead
+    /// of `self.fleet`, which is not yet populated during `restore_vehicles`.
+    pub(super) fn saved_propulsion_mass_kg(
+        &self,
+        saved: &super::State,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+    ) -> f64 {
+        let mut mg = self.vehicle_mass_mg_in(saved, v, data);
+        if saved.boarded == Some(v.id) {
+            mg = mg.saturating_add(self.aboard_mass_mg_in(Some(saved)));
+        }
+        mg as f64 / 1_000_000.0
+    }
+
     /// True when a boat or floating vehicle can actively propel on water.
     pub(super) fn is_watercraft_ready(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
         self.is_watercraft_ready_on(v, data, &self.map)

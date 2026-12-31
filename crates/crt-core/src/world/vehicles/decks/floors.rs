@@ -90,7 +90,7 @@ impl World<'_> {
         maps: Option<&MapLibrary>,
     ) -> Result<()> {
         for level in 1..=upstairs.top() {
-            self.visit_floor_over(&next.zone, level, next.origin, maps)?;
+            self.visit_floor_over(&next.zone, level, next.origin, maps, false)?;
         }
         self.land_decks(next, upstairs);
         Ok(())
@@ -104,6 +104,7 @@ impl World<'_> {
         level: u8,
         arrival: Point,
         maps: Option<&MapLibrary>,
+        spawn_crew: bool,
     ) -> Result<()> {
         const CLOSED: &str = "the floor of the upper deck cannot be visited";
         let id = self.zone_over(zone, level).context(CLOSED)?;
@@ -127,7 +128,9 @@ impl World<'_> {
                 .context(CLOSED)?;
         }
         ensure!(self.zone_map(&id).is_some(), CLOSED);
-        self.spawn_upper_deck_monsters(&id)?;
+        if spawn_crew {
+            self.spawn_upper_deck_monsters(&id)?;
+        }
         Ok(())
     }
 
@@ -197,12 +200,14 @@ impl World<'_> {
                 base: base.id,
                 level,
                 above,
+                crew_spawned: false,
             });
         }
         base.systems.deck = decks.first().map(|deck| Deck {
             base: base.id,
             level: 0,
             above: Some(deck.id),
+            crew_spawned: false,
         });
         Ok(())
     }

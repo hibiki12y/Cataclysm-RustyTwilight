@@ -341,10 +341,26 @@ impl Nearby {
 }
 
 impl World<'_> {
+    /// Origin of the initial zone, including while `with_parked_area` swaps it out (#441).
+    fn initial_zone_origin(&self) -> Option<Abs> {
+        let init = self.initial_zone_id();
+        if let Some(origin) = self
+            .zone_map(init)
+            .and_then(|m| m.native.as_ref())
+            .map(|n| n.origin)
+        {
+            return Some(origin);
+        }
+        self.zones
+            .swapped_home
+            .as_ref()
+            .filter(|(id, _)| id == init)
+            .and_then(|(_, origin)| *origin)
+    }
+
     /// The name of an area of the save, which need not have been read.
     pub(in crate::world) fn native_floor_name(&self, origin: Abs) -> Option<String> {
-        let start = self.zone_map(self.initial_zone_id())?;
-        Some(self.native_zone_name(origin, start.native.as_ref()?.origin))
+        Some(self.native_zone_name(origin, self.initial_zone_origin()?))
     }
 
     pub(super) fn native_zone_name(&self, origin: Abs, start: Abs) -> String {
@@ -357,11 +373,7 @@ impl World<'_> {
 
     /// Where the area with this id lies. The inverse of `native_zone_name`.
     pub(in crate::world) fn native_zone_origin(&self, id: &str) -> Option<Abs> {
-        let start = self
-            .zone_map(self.initial_zone_id())?
-            .native
-            .as_ref()?
-            .origin;
+        let start = self.initial_zone_origin()?;
         let mut rest = id.strip_prefix("bn/")?.split('/').map(str::parse::<i32>);
         let first = rest.next()?.ok()?;
         let origin = match (rest.next(), rest.next()) {
@@ -731,5 +743,108 @@ impl World<'_> {
         next.stopped_running |= stopped;
         *self = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{map::NativeFloor, Catalog, Map};
+    use serde_json::json;
+    use std::sync::{Arc, OnceLock};
+
+    fn test_data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Catalog::from_json(
+                &json!([
+                    { "type": "terrain", "id": "t_pavement", "name": "pavement", "symbol": ".", "move_cost": 2, "flags": ["FLAT", "TRANSPARENT"] }
+                ])
+                .to_string(),
+            )
+            .unwrap()
+        })
+    }
+
+    fn native_map(origin: Abs) -> Map<'static> {
+        let data = test_data();
+        let tile = crate::Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let mut map = Map::from_cells(data, SIDE, SIDE, vec![tile; usize::from(SIDE * SIDE)]);
+        map.set_elevation(origin[2] as i8);
+        map.native = Some(Arc::new(NativeFloor {
+            bare: Default::default(),
+            origin,
+            saved: (1u128 << 100) - 1,
+            connections: [0; 6],
+            offsets: Default::default(),
+            sky: Default::default(),
+            sites: Default::default(),
+        }));
+        map
+    }
+
+    /// What: `native_floor_name` and `native_zone_origin` still resolve while
+    /// `with_parked_area` swaps out the initial native zone (`#441`), including
+    /// nested swaps, and clear `swapped_home` afterward.
+    /// Why: generating a `floating_cargo_ship` site directly from `bn/start`
+    /// silently dropped the ship when the upper-deck fit check queried
+    /// `native_floor_name`.
+    /// How: park two neighbor maps beside `bn/start`, nest `with_parked_area`,
+    /// and check both lookups inside and outside.
+    #[test]
+    fn with_parked_area_preserves_initial_zone_native_origin() {
+        let start = [2400, 2400, 0];
+        let mut w = World::new(native_map(start), Point { x: 10, y: 10 }).unwrap();
+        let first = "bn/2520/2400/0";
+        let second = "bn/2640/2400/0";
+        for (id, origin) in [(first, [2520, 2400, 0]), (second, [2640, 2400, 0])] {
+            w.zones.parked.insert(
+                id.to_owned(),
+                Arc::new(crate::world::zones::Zone {
+                    map: native_map(origin),
+                    player: Point { x: 10, y: 10 },
+                    ground: Default::default(),
+                    monsters: Vec::new(),
+                    unplaced: 0,
+                    charger: None,
+                    paused_at: 0,
+                }),
+            );
+        }
+        let init = w.initial_zone_id().to_owned();
+        assert_eq!(w.active_zone(), init);
+        w.with_parked_area(first, |inner| {
+            assert_eq!(
+                inner.native_floor_name([2520, 2400, 1]).as_deref(),
+                Some("bn/2520/2400/1")
+            );
+            assert_eq!(
+                inner.native_zone_origin("bn/2520/2400/1"),
+                Some([2520, 2400, 1])
+            );
+            inner.with_parked_area(second, |deep| {
+                assert_eq!(
+                    deep.native_floor_name([2640, 2400, 1]).as_deref(),
+                    Some("bn/2640/2400/1")
+                );
+                assert_eq!(
+                    deep.native_zone_origin("bn/2640/2400/1"),
+                    Some([2640, 2400, 1])
+                );
+                assert_eq!(
+                    deep.native_floor_name(start).as_deref(),
+                    Some(init.as_str())
+                );
+            });
+            assert_eq!(
+                inner.native_floor_name([2520, 2400, 2]).as_deref(),
+                Some("bn/2520/2400/2")
+            );
+        });
+        assert!(w.zones.swapped_home.is_none());
+        assert_eq!(w.native_floor_name(start).as_deref(), Some(init.as_str()));
     }
 }

@@ -157,7 +157,7 @@ impl World<'_> {
         let deck = deck.clone();
         let base = self.vehicle(deck.base()).context("no lowest deck")?.clone();
         for level in 1..=deck.level() {
-            self.visit_floor_over(&base.zone, level, at, maps)?;
+            self.visit_floor_over(&base.zone, level, at, maps, false)?;
         }
         self.ensure_decks_fit(&base, false)?;
         let map = self.zone_map(&deck.zone).context("no such floor")?;
