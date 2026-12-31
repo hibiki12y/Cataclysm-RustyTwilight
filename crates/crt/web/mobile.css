@@ -1,0 +1,385 @@
+/* DCSS WebTiles-inspired mobile touch controls & virtual keyboard helper. */
+
+/* Guarantee hidden attribute always hides mobile panels regardless of flex/grid rules. */
+.mobile-dock[hidden],
+.mobile-dpad[hidden],
+.mobile-dpad-min[hidden],
+#btn-mobile-pad[hidden],
+#btn-strip-mobile-pad[hidden] {
+  display: none !important;
+}
+
+.app-shell {
+  --mobile-dock-h: 0px;
+}
+
+.app-shell.has-mobile-controls {
+  --mobile-dock-h: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.app-shell.has-mobile-controls .main-grid {
+  height: calc(100% - var(--mobile-dock-h));
+}
+
+/* Keep modals and overlays cleanly above the bottom mobile action + keyboard dock. */
+.app-shell.has-mobile-controls .viewport-modal {
+  bottom: var(--mobile-dock-h);
+}
+
+.app-shell.has-mobile-controls ~ .overlay-backdrop {
+  bottom: var(--mobile-dock-h);
+}
+
+/* Header toggle button active state. */
+#btn-mobile-pad.is-active,
+#btn-strip-mobile-pad.is-active {
+  color: var(--bn-lcyan);
+  border-color: var(--bn-lcyan);
+}
+
+/* Bottom dock holding context-aware action bar + keyboard input helper bar. */
+.mobile-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 6px calc(3px + env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, 0.94);
+  border-top: 1px solid var(--bn-dgray);
+  box-sizing: border-box;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+/* Pillar 2: Context-aware tactical quick-action strip. */
+.mobile-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x manipulation;
+}
+
+.mobile-action-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 8px;
+  background: rgba(16, 16, 16, 0.92);
+  color: var(--bn-white);
+  border: 1px solid var(--bn-dgray);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-action-btn:active {
+  background: #243440;
+  border-color: var(--bn-lcyan);
+}
+
+.mobile-action-btn.is-highlight {
+  border-color: var(--bn-yellow);
+  color: var(--bn-yellow);
+}
+
+.mobile-action-key {
+  display: inline-block;
+  padding: 1px 4px;
+  border: 1px solid var(--bn-dgray);
+  background: var(--bn-black);
+  color: var(--bn-lcyan);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.mobile-action-btn.is-highlight .mobile-action-key {
+  border-color: var(--bn-yellow);
+  color: var(--bn-yellow);
+}
+
+.mobile-action-label {
+  color: inherit;
+}
+
+/* Pillar 1: DCSS WebTiles keyboard input helper bar. */
+.mobile-kb-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+}
+
+.mobile-kb-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  background: #0d0d0d;
+  color: var(--bn-white);
+  border: 1px solid var(--bn-dgray);
+  font-family: var(--font-mono);
+  /* 16px avoids automatic viewport zoom on mobile Safari/Chrome focus. */
+  font-size: 16px;
+  line-height: 34px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.mobile-kb-input::placeholder {
+  color: var(--bn-gray);
+  font-size: 12px;
+}
+
+.mobile-kb-input:focus {
+  border-color: var(--bn-lcyan);
+  background: #101b20;
+}
+
+.mobile-kb-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.mobile-kb-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  background: #141414;
+  color: var(--bn-white);
+  border: 1px solid var(--bn-dgray);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-kb-btn:active,
+.mobile-kb-btn.is-active {
+  background: #1b3640;
+  color: var(--bn-lcyan);
+  border-color: var(--bn-lcyan);
+}
+
+.mobile-kb-btn.is-mod {
+  min-width: 30px;
+}
+
+/* Pillar 3: Translucent 3x3 8-way roguelike numpad / D-pad. */
+.mobile-dpad {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 62;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid var(--bn-dgray);
+  touch-action: none;
+  user-select: none;
+}
+
+.mobile-dpad[data-dock="left"] {
+  right: auto;
+  left: 8px;
+}
+
+/* Lift D-pad clear of the route-bar / viewport-footer when visible. */
+.viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad,
+.viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad-min {
+  bottom: 38px;
+}
+
+.mobile-dpad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.mobile-mini-btn {
+  flex: 1 1 0;
+  height: 22px;
+  padding: 0 4px;
+  background: rgba(16, 16, 16, 0.85);
+  color: var(--bn-gray);
+  border: 1px solid var(--bn-dgray);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-mini-btn:active {
+  color: var(--bn-lcyan);
+  border-color: var(--bn-lcyan);
+}
+
+.mobile-dpad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 40px);
+  grid-template-rows: repeat(3, 40px);
+  gap: 2px;
+}
+
+.mobile-dpad-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  background: rgba(18, 18, 18, 0.76);
+  color: var(--bn-white);
+  border: 1px solid var(--bn-gray);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.mobile-dpad-btn.is-center {
+  color: var(--bn-yellow);
+  border-color: var(--bn-dgray);
+}
+
+.mobile-dpad-btn:active,
+.mobile-dpad-btn.is-pressed {
+  background: rgba(0, 240, 255, 0.25);
+  border-color: var(--bn-lcyan);
+  color: var(--bn-lcyan);
+}
+
+.mobile-dpad-glyph {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.mobile-dpad-sub {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--bn-gray);
+}
+
+/* Minimized floating D-pad restore pill. */
+.mobile-dpad-min {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 62;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--bn-lcyan);
+  border: 1px solid var(--bn-lcyan);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-dpad-min[data-dock="left"] {
+  right: auto;
+  left: 8px;
+}
+
+/* Narrow phones: hide desktop-only sidebar layout hint so header buttons stay on one row. */
+@media (max-width: 680px) {
+  #hint-layout {
+    display: none;
+  }
+
+  .mobile-action-btn {
+    padding: 0 6px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+
+  .app-shell.has-mobile-controls .main-grid {
+    grid-template-rows: minmax(0, 1fr) min(27dvh, 224px);
+  }
+
+  /* Keep the fixed utility strip above the mobile dock when expanded. */
+  .app-shell.has-mobile-controls .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip {
+    bottom: var(--mobile-dock-h);
+  }
+}
+
+/* Compact landscape phones (e.g. 844x390): shrink D-pad & dock slightly so map center stays clear. */
+@media (max-height: 460px) and (orientation: landscape) {
+  .app-shell.has-mobile-controls {
+    --mobile-dock-h: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-action-bar {
+    min-height: 34px;
+  }
+
+  .mobile-action-btn {
+    min-height: 32px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .mobile-kb-bar {
+    min-height: 32px;
+  }
+
+  .mobile-kb-input,
+  .mobile-kb-btn {
+    height: 30px;
+    line-height: 30px;
+  }
+
+  .mobile-dpad {
+    right: 6px;
+    bottom: 6px;
+    padding: 2px;
+  }
+
+  .mobile-dpad[data-dock="left"] {
+    left: 6px;
+  }
+
+  .mobile-dpad-grid {
+    grid-template-columns: repeat(3, 35px);
+    grid-template-rows: repeat(3, 35px);
+  }
+
+  .mobile-dpad-glyph {
+    font-size: 15px;
+  }
+
+  .mobile-mini-btn {
+    height: 20px;
+  }
+}
