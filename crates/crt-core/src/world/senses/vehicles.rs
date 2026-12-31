@@ -75,6 +75,79 @@ impl Trace {
     }
 }
 
+/// Pre-indexed remembered vehicles for neighboring scenario areas on one floor.
+/// Avoids scanning all parked zones and scouted areas for each visible square.
+pub struct EdgeVehicleIndex<'a> {
+    origin: [i32; 3],
+    size: [u16; 2],
+    parked: BTreeMap<[i32; 3], &'a Trace>,
+    scouted: BTreeMap<[i32; 3], &'a Trace>,
+    parked_fallback: Vec<([i32; 3], &'a Trace)>,
+    scouted_fallback: Vec<([i32; 3], &'a Trace)>,
+}
+
+impl<'a> EdgeVehicleIndex<'a> {
+    /// Remembered parked vehicle part at relative coordinate `at`, matching
+    /// [`World::remembered_edge_vehicle`] while running in constant time.
+    pub fn get(&self, at: [i16; 2]) -> Option<&'a RememberedVehicle> {
+        if (self.parked.is_empty()
+            && self.scouted.is_empty()
+            && self.parked_fallback.is_empty()
+            && self.scouted_fallback.is_empty())
+            || at[0] < -(VIEW as i16)
+            || at[1] < -(VIEW as i16)
+            || at[0] >= self.size[0] as i16 + VIEW as i16
+            || at[1] >= self.size[1] as i16 + VIEW as i16
+        {
+            return None;
+        }
+        let [w, h] = [i64::from(self.size[0]), i64::from(self.size[1])];
+        let gx = i64::from(at[0]).div_euclid(w) * w;
+        let gy = i64::from(at[1]).div_euclid(h) * h;
+        let key = i32::try_from(i64::from(self.origin[0]) + gx)
+            .ok()
+            .zip(i32::try_from(i64::from(self.origin[1]) + gy).ok())
+            .map(|(qx, qy)| [qx, qy, self.origin[2]]);
+        if let Some(q) = key {
+            if let Some(v) = self
+                .parked
+                .get(&q)
+                .and_then(|t| t.edge_vehicle(self.origin, q, self.size, at))
+            {
+                return Some(v);
+            }
+        }
+        for &(q, trace) in &self.parked_fallback {
+            if let Some(v) = trace.edge_vehicle(self.origin, q, self.size, at) {
+                return Some(v);
+            }
+        }
+        if let Some(q) = key {
+            if let Some(v) = self
+                .scouted
+                .get(&q)
+                .and_then(|t| t.edge_vehicle(self.origin, q, self.size, at))
+            {
+                return Some(v);
+            }
+        }
+        for &(q, trace) in &self.scouted_fallback {
+            if let Some(v) = trace.edge_vehicle(self.origin, q, self.size, at) {
+                return Some(v);
+            }
+        }
+        None
+    }
+}
+
+fn edge_origin_in_range(origin: [i32; 3], neighbor: [i32; 3], size: [u16; 2]) -> bool {
+    neighbor[2] == origin[2]
+        && (i64::from(neighbor[0]) - i64::from(origin[0])).abs()
+            < i64::from(size[0]) + i64::from(VIEW)
+        && (i64::from(neighbor[1]) - i64::from(origin[1])).abs()
+            < i64::from(size[1]) + i64::from(VIEW)
+}
+
 impl World<'_> {
     /// The parked vehicle part remembered on `p` in the active zone, if any.
     pub fn remembered_vehicle(&self, p: Point) -> Option<&RememberedVehicle> {
@@ -86,6 +159,77 @@ impl World<'_> {
             .here
             .vehicles
             .get(&index(&self.map, p))
+    }
+
+    /// Build a reusable lookup of remembered vehicles across neighboring
+    /// scenario areas on floor `z`. Never generates a map.
+    pub fn edge_vehicle_index(&self, z: i8) -> EdgeVehicleIndex<'_> {
+        let size = [self.map.width(), self.map.height()];
+        let origin = self
+            .map
+            .native
+            .as_ref()
+            .map_or([0, 0, i32::from(z)], |floor| {
+                [floor.origin[0], floor.origin[1], i32::from(z)]
+            });
+        let mut index = EdgeVehicleIndex {
+            origin,
+            size,
+            parked: BTreeMap::new(),
+            scouted: BTreeMap::new(),
+            parked_fallback: Vec::new(),
+            scouted_fallback: Vec::new(),
+        };
+        if !self.in_wave(gates::SENSES_VEHICLES) || size[0] == 0 || size[1] == 0 {
+            return index;
+        }
+        let (Some(senses), Some(_), Some(_)) =
+            (&self.senses, &self.map.native, self.scenario_origin())
+        else {
+            return index;
+        };
+        let [w, h] = [i64::from(size[0]), i64::from(size[1])];
+        let insert = |map: &mut BTreeMap<[i32; 3], _>,
+                      fallback: &mut Vec<([i32; 3], _)>,
+                      q: [i32; 3],
+                      trace| {
+            let aligned = (i64::from(q[0]) - i64::from(origin[0])).rem_euclid(w) == 0
+                && (i64::from(q[1]) - i64::from(origin[1])).rem_euclid(h) == 0;
+            if aligned && !map.contains_key(&q) {
+                map.insert(q, trace);
+            } else {
+                fallback.push((q, trace));
+            }
+        };
+        for (id, zone) in &self.zones.parked {
+            let Some(neighbor) = &zone.map.native else {
+                continue;
+            };
+            if size != [zone.map.width(), zone.map.height()]
+                || !edge_origin_in_range(origin, neighbor.origin, size)
+            {
+                continue;
+            }
+            if let Some(trace) = senses.parked.get(id).filter(|t| !t.vehicles.is_empty()) {
+                insert(
+                    &mut index.parked,
+                    &mut index.parked_fallback,
+                    neighbor.origin,
+                    trace.as_ref(),
+                );
+            }
+        }
+        for (&origin_n, trace) in &senses.scouted {
+            if !trace.vehicles.is_empty() && edge_origin_in_range(origin, origin_n, size) {
+                insert(
+                    &mut index.scouted,
+                    &mut index.scouted_fallback,
+                    origin_n,
+                    trace.as_ref(),
+                );
+            }
+        }
+        index
     }
 
     /// The parked vehicle part remembered on a neighboring scenario square at
@@ -110,22 +254,118 @@ impl World<'_> {
         let origin = [x, y, i32::from(z)];
         let size = [self.map.width(), self.map.height()];
         for (id, zone) in &self.zones.parked {
-            if let (Some(trace), Some(neighbor)) = (senses.parked.get(id), &zone.map.native) {
-                if size == [zone.map.width(), zone.map.height()] {
-                    if let Some(v) = trace.edge_vehicle(origin, neighbor.origin, size, at) {
-                        return Some(v);
-                    }
+            let Some(neighbor) = &zone.map.native else {
+                continue;
+            };
+            if size != [zone.map.width(), zone.map.height()]
+                || !edge_origin_in_range(origin, neighbor.origin, size)
+            {
+                continue;
+            }
+            if let Some(trace) = senses.parked.get(id) {
+                if let Some(v) = trace.edge_vehicle(origin, neighbor.origin, size, at) {
+                    return Some(v);
                 }
             }
         }
         for (&origin_n, trace) in &senses.scouted {
-            if let Some(v) = trace.edge_vehicle(origin, origin_n, size, at) {
-                return Some(v);
+            if edge_origin_in_range(origin, origin_n, size) {
+                if let Some(v) = trace.edge_vehicle(origin, origin_n, size, at) {
+                    return Some(v);
+                }
             }
         }
         None
     }
+}
 
+#[cfg(test)]
+mod edge_index_tests {
+    use super::*;
+
+    fn veh(part: &str) -> RememberedVehicle {
+        RememberedVehicle {
+            part: part.into(),
+            facing: Direction::North,
+            open: false,
+            broken: false,
+            seed: 0,
+        }
+    }
+
+    /// What: `EdgeVehicleIndex::get` resolves aligned west/east/diagonal/same-column
+    /// parked and scouted vehicle traces, handles misaligned fallback entries, keeps
+    /// parked precedence over scouted entries, and rejects out-of-range or wrong-floor
+    /// origins and coordinates.
+    /// Why: `extend_for_web` and `look_floor` replace per-square scans over all parked
+    /// zones with one `EdgeVehicleIndex` per frame (`#347`).
+    /// How: build a synthetic index over `120x120` grids and query edge, interior,
+    /// fallback, precedence, and out-of-bounds coordinates.
+    #[test]
+    fn edge_vehicle_index_matches_neighbors_precedence_and_bounds() {
+        let size = [120u16, 120u16];
+        let origin = [1104, -3336, 0];
+        let mut west = Trace::default();
+        west.remember_vehicle(50 * 120 + 119, veh("vp_west"));
+        let mut east_parked = Trace::default();
+        east_parked.remember_vehicle(10 * 120, veh("vp_east_parked"));
+        let mut east_scouted = Trace::default();
+        east_scouted.remember_vehicle(10 * 120, veh("vp_east_scouted"));
+        east_scouted.remember_vehicle(11 * 120, veh("vp_east_scouted_only"));
+        let mut diag = Trace::default();
+        diag.remember_vehicle(119 * 120 + 119, veh("vp_diag"));
+        let mut misaligned = Trace::default();
+        misaligned.remember_vehicle(0, veh("vp_misaligned"));
+
+        assert!(edge_origin_in_range(origin, [984, -3336, 0], size));
+        assert!(!edge_origin_in_range(origin, [984, -3336, 1], size));
+        assert!(!edge_origin_in_range(
+            origin,
+            [
+                origin[0] + i32::from(size[0]) + i32::from(VIEW),
+                origin[1],
+                0
+            ],
+            size
+        ));
+
+        let mut parked = BTreeMap::new();
+        parked.insert([984, -3336, 0], &west);
+        parked.insert([1224, -3336, 0], &east_parked);
+        parked.insert([984, -3456, 0], &diag);
+        let mut scouted = BTreeMap::new();
+        scouted.insert([1224, -3336, 0], &east_scouted);
+
+        let idx = EdgeVehicleIndex {
+            origin,
+            size,
+            parked,
+            scouted,
+            parked_fallback: vec![([1104 + 5, -3336 + 5, 0], &misaligned)],
+            scouted_fallback: Vec::new(),
+        };
+
+        assert_eq!(idx.get([-1, 50]).map(|v| v.part.as_str()), Some("vp_west"));
+        assert_eq!(idx.get([-1, -1]).map(|v| v.part.as_str()), Some("vp_diag"));
+        assert_eq!(
+            idx.get([120, 10]).map(|v| v.part.as_str()),
+            Some("vp_east_parked")
+        );
+        assert_eq!(
+            idx.get([120, 11]).map(|v| v.part.as_str()),
+            Some("vp_east_scouted_only")
+        );
+        assert_eq!(
+            idx.get([5, 5]).map(|v| v.part.as_str()),
+            Some("vp_misaligned")
+        );
+        assert_eq!(idx.get([-(VIEW as i16) - 1, 50]), None);
+        assert_eq!(idx.get([120 + VIEW as i16, 10]), None);
+        assert_eq!(idx.get([60, 60]), None);
+    }
+}
+
+impl World<'_> {
     /// Refresh remembered vehicles for the active zone using only visible tiles.
     /// Runs in O(#vehicle_tiles + #remembered_vehicle_tiles), never scanning the map.
     pub(super) fn update_vehicle_memory(&mut self, pass: Option<&SightPass>) {

@@ -147,6 +147,7 @@ impl Scene {
             ids.id(id);
         }
         let mut past = seen.past();
+        let edge_vehicles = seen.world().edge_vehicle_index(seen.world().elevation());
         let position = |at| window.project(at).expect("view within scene margin");
         let view = View {
             language: Language::default(),
@@ -157,9 +158,8 @@ impl Scene {
                 EdgeSquare::Memory { at, glyph, kind } => {
                     let mut cell = past.cell(position(at), glyph, kind, &mut ids);
                     if let Cell::Memory { vehicle, .. } = &mut cell {
-                        *vehicle = seen
-                            .world()
-                            .remembered_edge_vehicle(at, seen.world().elevation())
+                        *vehicle = edge_vehicles
+                            .get(at)
                             .and_then(|v| seen.remembered_vehicle_tile(v, &mut ids));
                     }
                     cell

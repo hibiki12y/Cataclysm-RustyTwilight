@@ -28,7 +28,7 @@ mod vehicles;
 pub(in crate::world) use edges::{EdgeArea, EdgeCache};
 pub use edges::{EdgeCreature, EdgeObjects, EdgeOpening, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
-pub use vehicles::RememberedVehicle;
+pub use vehicles::{EdgeVehicleIndex, RememberedVehicle};
 
 use std::{
     collections::BTreeMap,
