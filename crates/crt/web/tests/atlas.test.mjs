@@ -300,16 +300,20 @@ test('HitButton_iso captures unknownIndex and ASCIITileset parses multiple ASCII
   assert.notEqual(red, white);
 });
 
-// BN colors remembered, dark and lower squares pixel by pixel. The expected
-// numbers were worked out by hand from the functions in src/sdl_utils.cpp.
-test('pixel filters give the colors of BN', () => {
+// Shadow and memory lift dark non-black pixels cleanly above lighting_hidden
+// (~rgb(25,25,25)) so dark walls/doors/zombies stay distinguishable from unseen
+// fog while preserving monotonic contrast and dimmer/sepia grading.
+// (Previously asserted BN sdl_utils.cpp's ((avg * 5) >> 3), which crushed
+// avg=40 sprites such as t_door_metal_c down to 25.)
+test('pixel filters keep contrast above unseen fog', () => {
   const { shadow, memory, veil } = PIXEL_FILTERS;
   assert.deepEqual(shadow(0, 0, 0), [0, 0, 0]);
-  assert.deepEqual(shadow(255, 255, 255), [158, 158, 158]);
-  assert.deepEqual(shadow(1, 1, 0), [1, 1, 1], 'never quite black');
+  assert.deepEqual(shadow(255, 255, 255), [177, 177, 177]);
+  assert.deepEqual(shadow(1, 1, 0), [38, 38, 38], 'lifted above lighting_hidden');
   assert.deepEqual(memory(0, 0, 0), [0, 0, 0]);
   assert.deepEqual(memory(255, 255, 255), [241, 220, 163]);
-  assert.deepEqual(memory(128, 128, 128), [137, 119, 89]);
+  assert.deepEqual(memory(128, 128, 128), [142, 123, 92]);
+  assert.deepEqual(memory(1, 1, 0), [48, 31, 25], 'sepia floor above #191919');
   assert.deepEqual(veil(10, 20, 30), [128, 255, 255]);
 });
 
