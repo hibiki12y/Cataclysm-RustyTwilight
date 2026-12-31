@@ -773,6 +773,13 @@ impl<'a> World<'a> {
         if r.removal && r.success && b.id == "bio_remote" {
             next.settle_implant_remote();
         }
+        if r.success {
+            if r.removal {
+                next.forget_bionic_spells(&b.id);
+            } else {
+                next.learn_bionic_spells(&b.id);
+            }
+        }
         if let Some(id) = item {
             next.spend_portion(id);
         } else if r.success {

@@ -417,6 +417,75 @@ impl<'a> World<'a> {
         self.magic.as_ref()?.known.get(id).copied()
     }
 
+    /// Teach spells granted by an installed bionic (`BN src/bionics.cpp:2930`).
+    pub(in crate::world) fn learn_bionic_spells(&mut self, id: &str) {
+        if !self.in_wave(super::gates::BIONIC_LEARNED_SPELLS) || self.magic.is_none() {
+            return;
+        }
+        let entries: Vec<(String, u8)> = self
+            .map
+            .catalog()
+            .bionic_learned_spells(id)
+            .iter()
+            .filter_map(|(spell_id, level)| {
+                let spell = self.spell(spell_id)?;
+                Some((spell_id.clone(), (*level).min(spell.level_cap)))
+            })
+            .collect();
+        let Some(magic) = self.magic.as_mut() else {
+            return;
+        };
+        for (spell_id, level) in entries {
+            let slot = magic.known.entry(spell_id.clone()).or_insert(0);
+            if level > *slot {
+                *slot = level;
+            }
+            if let Some(progress) = magic.progression.as_mut() {
+                let floor = progression::threshold(*slot);
+                let xp = progress.xp.entry(spell_id).or_insert(0);
+                if floor > *xp {
+                    *xp = floor;
+                }
+            }
+        }
+    }
+
+    /// Forget spells granted by a removed bionic unless another installed
+    /// bionic still grants them (`BN src/bionics.cpp:2982-2990`).
+    pub(in crate::world) fn forget_bionic_spells(&mut self, removed_id: &str) {
+        if !self.in_wave(super::gates::BIONIC_LEARNED_SPELLS) || self.magic.is_none() {
+            return;
+        }
+        let data = self.map.catalog();
+        let removed: Vec<String> = data
+            .bionic_learned_spells(removed_id)
+            .iter()
+            .map(|(s, _)| s.clone())
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let kept: std::collections::BTreeSet<&str> = self
+            .installed_bionics()
+            .flat_map(|(b, _)| data.bionic_learned_spells(&b.id))
+            .map(|(s, _)| s.as_str())
+            .collect();
+        let Some(magic) = self.magic.as_mut() else {
+            return;
+        };
+        for spell_id in removed {
+            if kept.contains(spell_id.as_str()) {
+                continue;
+            }
+            magic.known.remove(&spell_id);
+            magic.studied.remove(&spell_id);
+            if let Some(progress) = magic.progression.as_mut() {
+                progress.xp.remove(&spell_id);
+                progress.study_moves.remove(&spell_id);
+            }
+        }
+    }
+
     pub fn known_spells(&self) -> impl Iterator<Item = (&'a Spell, u8)> + '_ {
         self.magic
             .iter()
@@ -1022,6 +1091,7 @@ impl<'a> World<'a> {
         &mut self,
         saved: Option<&Magic>,
         community: Option<&super::community::State>,
+        saved_bionics: Option<&super::bionics::Bionics>,
     ) -> Result<()> {
         let Some(s) = saved else {
             ensure!(self.magic.is_none(), "missing spell rules");
@@ -1056,6 +1126,24 @@ impl<'a> World<'a> {
                 s.progression.as_ref().map(|p| &p.xp),
                 self.elapsed_moves,
             )?;
+        }
+        if self.in_wave(super::gates::BIONIC_LEARNED_SPELLS) {
+            if let Some(bionics) = saved_bionics {
+                for id in bionics.installed_ids() {
+                    for (spell_id, level) in data.bionic_learned_spells(id) {
+                        if !s.known.contains_key(spell_id) {
+                            continue;
+                        }
+                        if let Some(spell) = data.spell(spell_id) {
+                            let capped = (*level).min(spell.level_cap);
+                            known
+                                .entry(spell_id.clone())
+                                .and_modify(|v| *v = (*v).max(capped))
+                                .or_insert(capped);
+                        }
+                    }
+                }
+            }
         }
         self.validate_progress(s, &known, community.and_then(|c| c.taught_experience()))?;
         ensure!(
@@ -1167,5 +1255,76 @@ mod tests {
         });
         assert_eq!(w.max_mana(), 2000);
         assert_eq!(w.mana(), 2000);
+    }
+
+    /// Checks: installing a bionic with `learned_spells` teaches the spell at
+    /// the declared level (clamped to `level_cap`), uninstalling forgets it
+    /// unless another installed bionic also grants it, and pre-gate `0.233.0`
+    /// leaves spells unchanged. Why: `#282` (`MagicalNights` `bio_sneeze_beam`).
+    /// How: load two bionics sharing `bionic_zap` (level 4 and 2) and verify
+    /// `learn_bionic_spells` / `forget_bionic_spells` behavior.
+    #[test]
+    fn bionic_learned_spells_teach_on_install_and_forget_on_remove() -> Result<()> {
+        let data = crate::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"SPELL","id":"bionic_zap","name":"Zap","description":"x","effect":"attack","valid_targets":["hostile"],"max_level":6,"min_damage":1,"max_damage":5,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100},
+                {"type":"bionic","id":"bio_zap_a","name":"zap a","description":"x","capacity":"1 kJ","learned_spells":[["bionic_zap",4]]},
+                {"type":"bionic","id":"bio_zap_b","name":"zap b","description":"x","capacity":"1 kJ","learned_spells":[["bionic_zap",2]]}
+            ])
+            .to_string(),
+        )?;
+        let make = |wave, installed: &[&str]| -> Result<World<'_>> {
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_dirt"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(crate::Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_bionics(installed, 0)?;
+            w.enable_magic(8, &[])?;
+            Ok(w)
+        };
+        let mut w = make(crate::Wave::CURRENT, &["bio_zap_a", "bio_zap_b"])?;
+        w.learn_bionic_spells("bio_zap_a");
+        assert_eq!(w.learned_spell_level("bionic_zap"), Some(4));
+        // Still supplied by bio_zap_b, so forgetting bio_zap_a keeps it.
+        w.forget_bionic_spells("bio_zap_a");
+        assert_eq!(w.learned_spell_level("bionic_zap"), Some(4));
+
+        let mut single = make(crate::Wave::CURRENT, &[])?;
+        single.learn_bionic_spells("bio_zap_a");
+        assert_eq!(single.learned_spell_level("bionic_zap"), Some(4));
+        single
+            .bionics
+            .as_mut()
+            .unwrap()
+            .insert_installed_for_test("bio_zap_a");
+        single.advance_time(100).unwrap();
+        let snap = single.snapshot()?;
+        let mut reloaded = make(crate::Wave::CURRENT, &[])?;
+        reloaded.restore_snapshot(&snap, |_| unreachable!())?;
+        assert_eq!(reloaded.learned_spell_level("bionic_zap"), Some(4));
+        reloaded
+            .bionics
+            .as_mut()
+            .unwrap()
+            .remove_installed_for_test("bio_zap_a");
+        reloaded.forget_bionic_spells("bio_zap_a");
+        assert_eq!(reloaded.learned_spell_level("bionic_zap"), None);
+        let removed_snap = reloaded.snapshot()?;
+        let mut reloaded_after_remove = make(crate::Wave::CURRENT, &[])?;
+        reloaded_after_remove.restore_snapshot(&removed_snap, |_| unreachable!())?;
+        assert_eq!(
+            reloaded_after_remove.learned_spell_level("bionic_zap"),
+            None
+        );
+
+        let mut old = make(crate::Wave::of_release("0.233.0").unwrap(), &[])?;
+        old.learn_bionic_spells("bio_zap_a");
+        assert_eq!(old.learned_spell_level("bionic_zap"), None);
+        Ok(())
     }
 }

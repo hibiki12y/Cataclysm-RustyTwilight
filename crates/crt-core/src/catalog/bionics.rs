@@ -20,6 +20,10 @@ pub(super) struct Implants {
     /// so released-wave `surgery_hash` fingerprints stay unchanged.
     #[serde(skip)]
     pub(super) enchantments_raw: BTreeMap<String, Vec<Value>>,
+    /// `"learned_spells"` entries keyed by bionic id; kept out of `Bionic`
+    /// so released-wave `surgery_hash` fingerprints stay unchanged.
+    #[serde(skip)]
+    learned_spells: BTreeMap<String, Vec<(String, u8)>>,
 }
 
 /// Earlier releases ignored this field. An entry that BN cannot read must not
@@ -350,6 +354,26 @@ impl Implants {
         } else {
             self.enchantments_raw.remove(&b.id);
         }
+        let mut spells = Vec::new();
+        for entry in row["learned_spells"].as_array().into_iter().flatten() {
+            if let Some(pair) = entry.as_array() {
+                if let (Some(id), Some(level)) = (
+                    pair.first().and_then(Value::as_str),
+                    pair.get(1)
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u8::try_from(n).ok()),
+                ) {
+                    if !id.is_empty() {
+                        spells.push((id.to_owned(), level));
+                    }
+                }
+            }
+        }
+        if spells.is_empty() {
+            self.learned_spells.remove(&b.id);
+        } else {
+            self.learned_spells.insert(b.id.clone(), spells);
+        }
         self.definitions.insert(b.id.clone(), b);
         Ok(())
     }
@@ -371,6 +395,12 @@ impl Catalog {
 
     pub fn bionic(&self, id: &str) -> Option<&Bionic> {
         self.implants.definitions.get(id)
+    }
+    pub fn bionic_learned_spells(&self, id: &str) -> &[(String, u8)] {
+        self.implants
+            .learned_spells
+            .get(id)
+            .map_or(&[], Vec::as_slice)
     }
     pub fn bionics(&self) -> impl ExactSizeIterator<Item = &Bionic> {
         self.implants.definitions.values()
