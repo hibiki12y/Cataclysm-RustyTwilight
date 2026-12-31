@@ -685,6 +685,46 @@ impl<'a> World<'a> {
         Some((id, at))
     }
 
+    /// Whether the swimmer can attempt to swim straight up from a `WATER_CUBE`
+    /// tile, matching BN `game::vertical_move` (`src/game.cpp:14858-14902`).
+    pub(crate) fn can_swim_up_from(&self, dir: Vertical, cell: crate::Cell<'_>) -> bool {
+        dir == Vertical::Up
+            && self.map().native.is_some()
+            && self.in_wave(gates::W_SWIM_UP_WATER_CUBE)
+            && crate::world::items::has_flag(cell, "WATER_CUBE")
+            && cell.move_cost().is_some()
+    }
+
+    /// Whether the player is currently on a `WATER_CUBE` square eligible to swim up
+    /// (excluding `t_stairs_up_underwater`, which takes priority as a staircase).
+    pub fn in_water_cube_ascend(&self) -> bool {
+        self.map.at(self.player).is_some_and(|c| {
+            self.can_swim_up_from(Vertical::Up, c) && c.terrain.id != "t_stairs_up_underwater"
+        })
+    }
+
+    /// Whether a `BOARDABLE` vehicle occupies the tile directly above the swimmer.
+    pub fn swim_up_boat_above(&self) -> bool {
+        if !self.in_water_cube_ascend() {
+            return false;
+        }
+        let Some(start) = self
+            .zone_map(self.initial_zone_id())
+            .and_then(|m| m.native.as_ref())
+            .map(|f| f.origin)
+        else {
+            return false;
+        };
+        let Some([x, y, _]) = self.map.native.as_ref().map(|f| f.origin) else {
+            return false;
+        };
+        let Some(z) = self.level_coord().and_then(|c| c.neighbor(Vertical::Up)) else {
+            return false;
+        };
+        let id = self.native_zone_name([x, y, i32::from(z.z)], start);
+        self.vehicle_in_zone_has_flag(&id, self.player, "BOARDABLE")
+    }
+
     fn native_passage_plan(&self, dir: Vertical) -> Option<(String, Point, bool)> {
         self.map.native.as_ref()?;
         if self.is_riding()
@@ -708,33 +748,53 @@ impl<'a> World<'a> {
         let dest_origin = [x, y, i32::from(z)];
         let id = self.native_zone_name(dest_origin, start);
         let zone = self.zones.parked.get(&id)?;
-        let (at, lifts_cover) =
-            if let Some(at) = closest(&zone.map, self.player, dir.opposite(), self.distance) {
+        let (at, lifts_cover) = if self
+            .map
+            .at(self.player)
+            .is_some_and(|c| self.can_swim_up_from(dir, c))
+        {
+            if let Some(at) = self
+                .map
+                .at(self.player)
+                .filter(|c| c.terrain.id == "t_stairs_up_underwater")
+                .and_then(|_| closest(&zone.map, self.player, dir.opposite(), self.distance))
+            {
                 (at, false)
-            } else if dir == Vertical::Up
-                && self.in_wave(gates::W_NATIVE_MANHOLE_LADDER)
-                && self
-                    .map
-                    .at(self.player)
-                    .is_some_and(|c| c.terrain.id == "t_ladder_up")
-                && zone
-                    .map
-                    .at(self.player)
-                    .is_some_and(|c| c.terrain.id == "t_manhole_cover")
-            {
-                (self.player, true)
-            } else if dir == Vertical::Up
-                && z == 0
-                && self.in_wave(gates::W_NATIVE_LEGACY_BASEMENT)
-                && self.legacy_house_above(dest_origin, self.player)
-            {
-                (
-                    self.closest_legacy_landing(&id, dest_origin, &zone.map)?,
-                    false,
-                )
             } else {
-                return None;
-            };
+                let above = zone.map.at(self.player)?;
+                let watery = crate::world::items::has_flag(above, "WATER_CUBE")
+                    || crate::world::items::has_flag(above, "DEEP_WATER");
+                if !watery || above.move_cost().is_none() {
+                    return None;
+                }
+                (self.player, false)
+            }
+        } else if let Some(at) = closest(&zone.map, self.player, dir.opposite(), self.distance) {
+            (at, false)
+        } else if dir == Vertical::Up
+            && self.in_wave(gates::W_NATIVE_MANHOLE_LADDER)
+            && self
+                .map
+                .at(self.player)
+                .is_some_and(|c| c.terrain.id == "t_ladder_up")
+            && zone
+                .map
+                .at(self.player)
+                .is_some_and(|c| c.terrain.id == "t_manhole_cover")
+        {
+            (self.player, true)
+        } else if dir == Vertical::Up
+            && z == 0
+            && self.in_wave(gates::W_NATIVE_LEGACY_BASEMENT)
+            && self.legacy_house_above(dest_origin, self.player)
+        {
+            (
+                self.closest_legacy_landing(&id, dest_origin, &zone.map)?,
+                false,
+            )
+        } else {
+            return None;
+        };
         if self.vehicle_in_zone(&id, at).is_some()
             || self.is_riding() && !self.can_ride_on(zone.map.at(at)?)
         {
@@ -793,6 +853,13 @@ impl<'a> World<'a> {
             return self.pass_stair_blocker(dir, None);
         };
         let mut next = self.clone();
+        if dir == Vertical::Up
+            && next.in_water_cube_ascend()
+            && next.mobility_enabled()
+            && next.oxygen().is_none()
+        {
+            next.enter_water();
+        }
         if let Some((index, dest)) = aside {
             let floor = next.zones.parked.get_mut(&id).expect("validated landing");
             std::sync::Arc::make_mut(floor).monsters[index].position = dest;
@@ -985,6 +1052,148 @@ mod tests {
         let mut stairs = ladder_under_cover("t_manhole_cover", "t_stairs_up", Wave::CURRENT)?;
         assert!(!stairs.can_travel_native(Vertical::Up));
         assert!(stairs.travel_native(Vertical::Up).is_err());
+        Ok(())
+    }
+
+    fn water_column(tiles: &[(i32, &str)], wave: Wave) -> Result<World<'static>> {
+        let data = crate::catalog::checkout::data();
+        let at = Point { x: 60, y: 60 };
+        let make_map = |z: i32, tile: &str| {
+            let mut cells = vec![
+                Cell {
+                    terrain: data.terrain("t_floor").unwrap(),
+                    furniture: None,
+                };
+                usize::from(SIDE) * usize::from(SIDE)
+            ];
+            cells[usize::from(at.y) * usize::from(SIDE) + usize::from(at.x)].terrain =
+                data.terrain(tile).unwrap();
+            let mut map = Map::from_cells(data, SIDE, SIDE, cells);
+            map.set_elevation(z as i8);
+            map.native = Some(std::sync::Arc::new(NativeFloor {
+                origin: [0, 0, z],
+                saved: (1_u128 << 100) - 1,
+                connections: [0_u128; 6],
+                offsets: Default::default(),
+                sky: Default::default(),
+                bare: Default::default(),
+                sites: Default::default(),
+            }));
+            map
+        };
+        let (start_z, start_tile) = tiles[0];
+        let mut world = World::new(make_map(start_z, start_tile), at)?;
+        world.enable_wave(wave)?;
+        world.set_survivor(Survivor::new(data))?;
+        world.enable_mobility(10)?;
+        for &(z, tile) in &tiles[1..] {
+            let id = format!("bn/{z}");
+            let upper = World::above_ground(make_map(z, tile), at)?;
+            world.change_zone(&id, Some(upper), None)?;
+        }
+        world.change_zone("valley", None, None)?;
+        Ok(world)
+    }
+
+    /// Reproduces #412: submerged swimmers in `t_lake_bed`/`t_water_cube` swim
+    /// straight up into `t_water_cube` or `t_water_dp` at `(x, y, z+1)` with
+    /// oxygen preserved until surfacing at `t_water_dp`. Solid ceilings,
+    /// `BOARDABLE` boats directly above, and pre-gate `0.249.0` waves refuse.
+    #[test]
+    fn swim_up_through_water_cube_to_deep_water() -> Result<()> {
+        let mut w = water_column(
+            &[(-2, "t_lake_bed"), (-1, "t_water_cube"), (0, "t_water_dp")],
+            Wave::CURRENT,
+        )?;
+        assert!(w.in_water_cube_ascend());
+        assert!(w.can_travel_native(Vertical::Up));
+        w.travel_native(Vertical::Up)?;
+        assert_eq!((w.elevation(), w.player()), (-1, Point { x: 60, y: 60 }));
+        assert!(w.oxygen().is_some(), "still underwater in t_water_cube");
+        assert!(w.surface().is_err(), "cannot surface inside WATER_CUBE");
+
+        assert!(w.can_travel_native(Vertical::Up));
+        w.travel_native(Vertical::Up)?;
+        assert_eq!((w.elevation(), w.player()), (0, Point { x: 60, y: 60 }));
+        assert!(w.oxygen().is_some(), "arrives submerged in t_water_dp");
+        w.surface()?;
+        assert!(w.oxygen().is_none(), "surfaces into air at t_water_dp");
+
+        // Non-water ceiling blocks vertical swimming.
+        let mut solid = water_column(&[(-1, "t_lake_bed"), (0, "t_floor")], Wave::CURRENT)?;
+        assert!(!solid.can_travel_native(Vertical::Up));
+        assert!(!solid.swim_up_boat_above());
+        assert!(solid.travel_native(Vertical::Up).is_err());
+
+        // BOARDABLE boat directly above blocks ascent.
+        let mut boat = water_column(&[(-1, "t_lake_bed"), (0, "t_water_dp")], Wave::CURRENT)?;
+        let raw = serde_json::json!([
+            {
+                "type": "vehicle_part",
+                "id": "boat_seat",
+                "name": { "str": "seat" },
+                "item": "seat",
+                "symbol": "#",
+                "location": "structure",
+                "durability": 100,
+                "flags": ["SEAT", "BOARDABLE", "FLOATS"]
+            },
+            {
+                "type": "vehicle",
+                "id": "test_boat",
+                "name": { "str": "test boat" },
+                "parts": [ { "x": 0, "y": 0, "parts": ["boat_seat"] } ]
+            }
+        ])
+        .to_string();
+        let data = crate::vehicles::VehicleCatalog::from_json(&raw)?;
+        boat.enable_vehicles(&data, crate::Calendar::default())?;
+        boat.change_zone("bn/0", None, Some(Point { x: 59, y: 60 }))?;
+        boat.spawn_vehicle(
+            "test_boat",
+            Point { x: 60, y: 60 },
+            crate::Direction::East,
+            0,
+        )?;
+        boat.change_zone("valley", None, None)?;
+        assert!(boat.swim_up_boat_above());
+        assert!(!boat.can_travel_native(Vertical::Up));
+        assert!(boat.travel_native(Vertical::Up).is_err());
+
+        // Pre-gate 0.249.0 wave keeps refusing ascent from WATER_CUBE.
+        let mut old = water_column(
+            &[(-1, "t_lake_bed"), (0, "t_water_dp")],
+            Wave::of_release("0.249.0").unwrap(),
+        )?;
+        assert!(!old.in_water_cube_ascend());
+        assert!(!old.can_travel_native(Vertical::Up));
+        assert!(old.travel_native(Vertical::Up).is_err());
+        Ok(())
+    }
+
+    /// Reproduces the review finding on #412: `t_stairs_up_underwater` carries
+    /// `WATER_CUBE`, yet must still ascend to a dry `t_stairs_down` above it
+    /// without treating the climb as open-water swimming, and must refuse a
+    /// plain non-water ceiling with no stairs.
+    #[test]
+    fn underwater_stairs_reach_dry_down_stairs() -> Result<()> {
+        let mut w = water_column(
+            &[(-1, "t_stairs_up_underwater"), (0, "t_stairs_down")],
+            Wave::CURRENT,
+        )?;
+        assert!(!w.in_water_cube_ascend());
+        assert!(w.can_travel_native(Vertical::Up));
+        w.travel_native(Vertical::Up)?;
+        assert_eq!((w.elevation(), w.player()), (0, Point { x: 60, y: 60 }));
+        assert!(w.oxygen().is_none(), "dry landing must not start drowning");
+
+        let mut blocked = water_column(
+            &[(-1, "t_stairs_up_underwater"), (0, "t_floor")],
+            Wave::CURRENT,
+        )?;
+        assert!(!blocked.in_water_cube_ascend());
+        assert!(!blocked.can_travel_native(Vertical::Up));
+        assert!(blocked.travel_native(Vertical::Up).is_err());
         Ok(())
     }
 }

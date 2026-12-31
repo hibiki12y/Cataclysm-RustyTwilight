@@ -43,6 +43,7 @@ impl Session<'_> {
             return Ok(());
         }
         let world = &self.mission.world;
+        let swimming_up = direction == Vertical::Up && world.in_water_cube_ascend();
         let aside = world
             .ally_at_landing(direction)
             .and_then(|id| Some(world.npc(id)?.name.clone()));
@@ -54,6 +55,21 @@ impl Session<'_> {
                 self.announce(Notice::Kept(blocked_lift(blocked)));
             } else if let Some(Err(why)) = self.mission.world.vehicle_stairs(direction) {
                 self.announce(Notice::Kept(blocked_deck(why)));
+            } else if swimming_up {
+                let msg = if self.mission.world.swim_up_boat_above() {
+                    crate::messages::Message::new(
+                        crate::view::marks::Tone::Plain,
+                        "배 아래에서는 배에 탈 수 없습니다.",
+                        "You can't board a boat from underneath it!",
+                    )
+                } else {
+                    crate::messages::Message::new(
+                        crate::view::marks::Tone::Plain,
+                        "이미 물속이며 위로 헤엄쳐 올라갈 물이 없습니다!",
+                        "You are already underwater and there is no water above you to swim up!",
+                    )
+                };
+                self.announce(Notice::Kept(msg));
             } else if self.mission.scenario_world() {
                 let world = &self.mission.world;
                 // Distinguish a missing stair from a blocked landing or a lit fuse.
@@ -71,6 +87,13 @@ impl Session<'_> {
             return Err(error);
         }
         self.record_crossing(key, false);
+        if swimming_up {
+            self.tell(crate::messages::Message::new(
+                crate::view::marks::Tone::Plain,
+                "수영해서 올라갑니다.",
+                "You swim up.",
+            ));
+        }
         if let Some(name) = aside {
             self.tell(crate::messages::Message::new(
                 crate::view::marks::Tone::Plain,

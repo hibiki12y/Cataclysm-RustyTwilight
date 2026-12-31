@@ -189,7 +189,7 @@ impl World<'_> {
             && self
                 .map()
                 .at(self.player())
-                .is_some_and(|cell| dir.available(cell))
+                .is_some_and(|cell| dir.available(cell) || self.can_swim_up_from(dir, cell))
     }
 
     /// Validate the vertical portion of a restored campaign's travel graph.
