@@ -309,7 +309,7 @@ pub(super) fn run(
 /// has whole squares a turn: speeding up is full throttle, holding a speed
 /// pays for its drag, slowing down is silent. BN gives a cruise control less
 /// than full throttle to back up from a standstill.
-pub(super) fn load(before: i8, after: i8, electric: bool) -> Option<u32> {
+pub(in crate::world::vehicles) fn load(before: i8, after: i8, electric: bool) -> Option<u32> {
     let (old, new) = (before.unsigned_abs(), after.unsigned_abs());
     if new > old {
         Some(if after < 0 && !electric { 600 } else { 1000 })

@@ -242,7 +242,23 @@ impl World<'_> {
         let base = self.lowest_deck(id).context("unknown vehicle")?.clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         ensure!(!base.locked(), "no key: hotwire the vehicle first");
-        ensure!(self.can_start_engine(own), "engine unavailable");
+        if !self.can_start_engine(own) {
+            let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+            let ready = self.boarded_vehicle().is_some_and(|v| {
+                let lead = self.lead_deck(v);
+                v.id == own
+                    && !lead.locked()
+                    && !lead.engine_on
+                    && self.berth(v, &data) == Some(self.player)
+            });
+            ensure!(
+                !(ready
+                    && self.whole(&base).has_working_engine(&data, animal)
+                    && self.drive_source(&base, &data, 2).is_none()),
+                super::drive::DriveRefusal::OutOfFuel
+            );
+            bail!("engine unavailable");
+        }
         self.ensure_nobody_stands_in(&base)?;
         let v = self.whole(&base).into_owned();
         let temp = self.ignition_temp_f();
@@ -493,8 +509,14 @@ mod tests {
                 {"type":"vehicle_part","id":"sail_test","item":"plate","symbol":"M","durability":150,
                     "power":4000,"energy_consumption":0,"fuel_type":"wind",
                     "flags":["ENGINE","CONTROLS","WIND_POWERED","E_STARTS_INSTANTLY"]},
+                {"type":"vehicle_part","id":"motor_test","item":"plate","symbol":"E","durability":100,
+                    "power":50000,"energy_consumption":400,"fuel_type":"battery",
+                    "flags":["ENGINE","E_STARTS_INSTANTLY"]},
                 {"type":"vehicle","id":"car","name":"car","parts":[
                     {"x":0,"y":0,"parts":["frame","desk","siren","cell","wheel"]},
+                    {"x":1,"y":0,"parts":["frame","wheel"]}]},
+                {"type":"vehicle","id":"ev_test","name":"ev","parts":[
+                    {"x":0,"y":0,"parts":["frame","desk","motor_test","cell","wheel"]},
                     {"x":1,"y":0,"parts":["frame","wheel"]}]},
                 {"type":"vehicle","id":"bike","name":"bike","parts":[
                     {"x":0,"y":0,"parts":["frame","desk","pedal","wheel"]},
@@ -617,5 +639,104 @@ mod tests {
         old.vehicle_action(old_id, VehicleAction::Board).unwrap();
         assert!(!old.can_start_engine(old_id));
         assert!(old.start_engine(old_id).is_err());
+    }
+
+    /// What: starting a working combustion/electric engine with zero fuel or
+    /// charge returns `DriveRefusal::OutOfFuel` instead of generic
+    /// `"engine unavailable"` (`#460`).
+    /// Why: players got a silent `refused/not_now` on `$ -> e` after draining
+    /// a gas tank on the highway.
+    /// How: spawn `car` in `test_world()` with `fuel_pct = 0`, board, and call
+    /// `start_engine`, asserting `DriveRefusal::OutOfFuel`.
+    #[test]
+    fn empty_working_engine_returns_out_of_fuel() {
+        let mut w = test_world();
+        let id = w
+            .spawn_vehicle("ev_test", Point { x: 4, y: 5 }, East, 0)
+            .unwrap();
+        w.vehicle_mut(id).battery_j = 0;
+        w.vehicle_action(id, VehicleAction::Board).unwrap();
+        let err = w.start_engine(id).expect_err("empty engine must refuse");
+        assert_eq!(
+            err.downcast_ref::<super::super::DriveRefusal>(),
+            Some(&super::super::DriveRefusal::OutOfFuel),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    /// What: under `VEH_FUEL_LOAD_SCALING`, cruising at speed `1` scales fuel
+    /// demand to `25%` (`acoustics::load(1, 1)` = `250`), while pre-gate waves
+    /// keep `1000` (`100%`) peak demand (`#460`).
+    /// Why: billing peak `energy_consumption` on every slow road tile drained
+    /// 28.4 L in 1.4 km at 12 km/h.
+    /// How: compare `drive_load(1, 1)` vs `(0, 1)` and `source_with_load` on
+    /// `Wave::CURRENT` vs `VEH_FUEL_LOAD_SCALING - 1`.
+    #[test]
+    fn fuel_load_scaling_reduces_slow_cruise_demand_and_respects_gate() {
+        let mut w = test_world();
+        assert_eq!(w.drive_load(0, 1), 1000);
+        assert_eq!(w.drive_load(1, 1), 250);
+        assert_eq!(w.drive_load(2, 2), 500);
+        assert_eq!(w.drive_load(3, 3), 750);
+        assert_eq!(w.drive_load(4, 4), 1000);
+
+        let id = w
+            .spawn_vehicle("ev_test", Point { x: 4, y: 5 }, East, 100)
+            .unwrap();
+        let data = w.fleet.as_ref().unwrap().data.clone();
+        w.vehicle_mut(id).battery_j = 1_000;
+        let full = w
+            .vehicle(id)
+            .unwrap()
+            .source_with_load(&data, 2, true, true, 1000);
+        let cruise = w
+            .vehicle(id)
+            .unwrap()
+            .source_with_load(&data, 2, true, true, 250);
+        let (
+            Some(super::super::power::Source::Battery(full_j)),
+            Some(super::super::power::Source::Battery(cruise_j)),
+        ) = (full, cruise)
+        else {
+            panic!("expected battery source");
+        };
+        assert_eq!(full_j, 400);
+        assert_eq!(cruise_j, 100);
+
+        w.wave = Some(Wave::try_from(gates::VEH_FUEL_LOAD_SCALING - 1).unwrap());
+        assert_eq!(w.drive_load(1, 1), 1000);
+    }
+
+    /// What: driving diagonally into a native BN zone border returns
+    /// `DriveRefusal::AlignCardinalBorder` instead of a generic error (`#455`).
+    /// Why: `native_vehicle_crossing` returns `None` for diagonal directions,
+    /// which stalled vehicles with `지금은 할 수 없습니다.`.
+    /// How: call `transfer_vehicle` with `Route::Native(None)` and
+    /// `Direction::SouthWest` and verify the typed refusal.
+    #[test]
+    fn diagonal_native_border_crossing_requests_cardinal_alignment() {
+        let mut w = test_world();
+        let id = w
+            .spawn_vehicle("ev_test", Point { x: 4, y: 5 }, East, 100)
+            .unwrap();
+        let mut v = w.vehicle(id).unwrap().clone();
+        let data = w.fleet.as_ref().unwrap().data.clone();
+        let mut cost = 0u16;
+        let mut report = VehicleReport::default();
+        let err = w
+            .transfer_vehicle(
+                &mut v,
+                &data,
+                crate::Direction::SouthWest,
+                super::super::travel::Route::Native(None),
+                &mut cost,
+                &mut report,
+            )
+            .expect_err("diagonal native border crossing must refuse");
+        assert_eq!(
+            err.downcast_ref::<super::super::DriveRefusal>(),
+            Some(&super::super::DriveRefusal::AlignCardinalBorder),
+            "unexpected error: {err:#}"
+        );
     }
 }

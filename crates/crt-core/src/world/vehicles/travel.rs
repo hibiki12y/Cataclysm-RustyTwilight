@@ -196,6 +196,9 @@ impl World<'_> {
         let maps = route.maps();
         let (id, gate, entrance) = match route {
             Route::Native(maps) => {
+                if matches!(direction, NorthWest | NorthEast | SouthWest | SouthEast) {
+                    return Err(super::drive::DriveRefusal::AlignCardinalBorder.into());
+                }
                 if let Some(maps) = maps {
                     self.draw_native_neighbor(maps, direction)?;
                 }

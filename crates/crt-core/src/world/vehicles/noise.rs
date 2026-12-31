@@ -12,7 +12,7 @@ use super::{
     BrokenPart, PartDefinition, State, Vehicle, VehicleCatalog, VehiclePart, World,
 };
 use crate::{random::Random, world::gates, FieldKind, Point, MOVES_PER_TURN};
-pub(super) use acoustics::{appetite, electric_watts, sip, skilled};
+pub(super) use acoustics::{appetite, electric_watts, load as throttle_load, sip, skilled};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
