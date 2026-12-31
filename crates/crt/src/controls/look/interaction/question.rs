@@ -315,8 +315,8 @@ pub(super) fn unusable_pit(world: &World, at: Point, jobs: &[Offer]) -> bool {
 }
 
 /// The reason that all uses share, when nothing can be done. BN prints it and
-/// opens no menu. The goods of a vending machine stay readable as soon as a
-/// card holds any money.
+/// opens no menu. The goods of a non-empty vending machine stay readable even
+/// without money on a cash card (matching BN `src/iexamine.cpp:938-940`).
 pub(super) fn refusal(
     game: &Session,
     at: Point,
@@ -328,7 +328,10 @@ pub(super) fn refusal(
     if !examine::lock_only(world, at)
         || menu.rows.iter().any(|r| r.enabled && r.id != examine::TAKE)
         || matches!(action, "fireplace" | "curtains" | "sign" | "multicooker")
-        || action == "vending" && world.cash_card_balance() > 0
+        || (action == "vending"
+            && jobs
+                .iter()
+                .any(|o| o.job.id == "vending" && !o.order.pick.is_empty()))
     {
         return None;
     }
