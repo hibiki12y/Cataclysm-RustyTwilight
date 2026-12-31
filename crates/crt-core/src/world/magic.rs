@@ -238,6 +238,10 @@ impl<'a> World<'a> {
         }
         state.mana = state.maximum();
         self.magic = Some(state);
+        if self.mana_bonuses_enabled() {
+            let full = self.max_mana();
+            self.magic.as_mut().expect("enabled").mana = full;
+        }
         Ok(())
     }
     pub(super) fn import_magic(
@@ -361,10 +365,41 @@ impl<'a> World<'a> {
         });
         Some(state)
     }
+    fn mana_bonuses_enabled(&self) -> bool {
+        self.in_wave(super::gates::MAGIC_MANA_BONUSES)
+    }
+
+    fn mana_perk_factors(&self) -> (f32, i32, f64) {
+        let mut mult = 1_f32;
+        let mut add = 0_i32;
+        let mut regen = 1_f64;
+        let mut fold = |m: &crate::Mutation| {
+            mult *= m.mana.multiplier.unwrap_or(1.);
+            add = add.saturating_add(m.mana.modifier);
+            if let Some(r) = m.mana.regen_multiplier {
+                regen *= f64::from(r);
+            }
+        };
+        #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() {
+            self.rpg_mutations().for_each(&mut fold);
+            return (mult, add, regen);
+        }
+        self.mutations().for_each(&mut fold);
+        (mult, add, regen)
+    }
+
     pub fn max_mana(&self) -> u32 {
         let Some(magic) = &self.magic else {
             return 0;
         };
+        if self.mana_bonuses_enabled() {
+            let base = f64::from(maximum_mana(self.spell_intelligence()));
+            let (mult, add, _) = self.mana_perk_factors();
+            let natural = (base * f64::from(mult) + f64::from(add)).max(0.);
+            let ench = self.relic_mana_cap(natural);
+            return (natural + ench).clamp(0., f64::from(u32::MAX)) as u32;
+        }
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() {
             let base = maximum_mana(self.spell_intelligence());
@@ -392,6 +427,15 @@ impl<'a> World<'a> {
     // promotion can change the rate without losing or inflating partial mana.
     fn mana_rate(&self, maximum: u32) -> (u64, u64) {
         let (rate, period) = self.map.catalog().mana_rate(maximum);
+        if self.mana_bonuses_enabled() {
+            let (_, _, factor) = self.mana_perk_factors();
+            let natural = (f64::from(rate) * factor).max(0.);
+            let ench = self.relic_mana_regen(natural / period as f64) * period as f64;
+            let scaled = ((natural + ench).max(0.) * 1000.)
+                .clamp(0., (u64::MAX / 2) as f64)
+                .round() as u64;
+            return (scaled, period * 1000);
+        }
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() {
             let factor: f64 = self
@@ -406,7 +450,6 @@ impl<'a> World<'a> {
         }
         (u64::from(rate), period)
     }
-    #[cfg(feature = "lua")]
     pub(super) fn clamp_mana(&mut self) {
         let maximum = self.max_mana();
         if let Some(state) = self.magic.as_mut().filter(|s| s.mana >= maximum) {
@@ -1037,5 +1080,92 @@ impl<'a> World<'a> {
             "invalid mana reserve"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Checks `MAGIC_MANA_BONUSES` (#215): mutation `mana_modifier`, `mana_multiplier`,
+    /// and `mana_regen_multiplier` plus carried/wielded `MANA_CAP` and `MANA_REGEN`
+    /// enchantments apply outside Lua RPG mode, clamp mana when lost, clear
+    /// `unsupported_relic_values`, and leave pre-wave `0.229.0` saves unchanged.
+    #[test]
+    fn mutation_and_relic_mana_bonuses_apply_only_in_wave() {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"mutation","id":"CLASS_MAGE","name":{"str":"Mage"},"points":0,
+             "mana_modifier":500,"mana_multiplier":1.5,"mana_regen_multiplier":2.0},
+            {"type":"GENERIC","id":"mana_staff","name":{"str":"mana staff"},
+             "relic_data":{"passive_effects":[{"conditions":["WIELD"],"values":[
+                 {"value":"MANA_CAP","add":100,"multiply":0.25},
+                 {"value":"MANA_REGEN","multiply":1.0}]}]}},
+            {"type":"GENERIC","id":"scaled_mana_charm","name":{"str":"scaled charm"},
+             "relic_data":{"passive_effects":[{"values":[
+                 {"value":"MANA_CAP","add":{"u_val":"spell_level"}}]}]}}
+        ]);
+        let data = Catalog::from_json(&records.to_string()).unwrap();
+
+        let make = |wave: Wave| {
+            let map: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_mutations(&["CLASS_MAGE"]).unwrap();
+            w.enable_magic(8, &[]).unwrap();
+            let staff = w
+                .give_starting_item(data.item_kind("mana_staff").unwrap())
+                .unwrap();
+            (w, staff)
+        };
+
+        // Pre-wave 0.229.0 keeps legacy behavior (ignores mutation perks and MANA_CAP/MANA_REGEN).
+        let (mut old, old_staff) = make(Wave::of_release("0.229.0").unwrap());
+        assert_eq!(old.max_mana(), 1000);
+        old.apply(crate::Action::Wield(old_staff));
+        assert_eq!(old.max_mana(), 1000);
+        assert!(old
+            .unsupported_relic_values(old_staff)
+            .contains(&"MANA_CAP"));
+        assert!(old
+            .unsupported_relic_values(old_staff)
+            .contains(&"MANA_REGEN"));
+
+        // Current wave applies base(1000) * 1.5 + 500 = 2000 from mutation.
+        let (mut w, staff) = make(Wave::CURRENT);
+        // Scaled MANA_CAP entries never populate `passive.mana`, so they stay unsupported.
+        let scaled = w
+            .give_starting_item(data.item_kind("scaled_mana_charm").unwrap())
+            .unwrap();
+        assert!(w.unsupported_relic_values(scaled).contains(&"MANA_CAP"));
+        assert_eq!(w.max_mana(), 2000);
+        assert_eq!(w.mana(), 2000);
+        assert!(w.unsupported_relic_values(staff).is_empty());
+
+        // Wielding the staff adds trunc(100 + 2000 * 0.25) = 600 -> 2600 max mana.
+        w.apply(crate::Action::Wield(staff));
+        assert_eq!(w.max_mana(), 2600);
+        let (rate, period) = w.mana_rate(2600);
+        // Base regen (2600 / (8*3600)) * 2.0 (mutation) * (1 + 1.0) (relic) = 4x base rate.
+        let (base_rate, base_period) = data.mana_rate(2600);
+        assert_eq!(period, base_period * 1000);
+        assert_eq!(rate, u64::from(base_rate) * 4 * 1000);
+
+        // Drain to 2400 then verify dropping the staff clamps mana down to 2000.
+        w.modify_energy(SpellEnergy::Mana, 400);
+        assert_eq!(w.mana(), 2400);
+        w.apply(crate::Action::Drop {
+            id: staff,
+            count: 1,
+            position: Point { x: 0, y: 0 },
+        });
+        assert_eq!(w.max_mana(), 2000);
+        assert_eq!(w.mana(), 2000);
     }
 }

@@ -240,6 +240,7 @@ pub const LUA_MECH_VISION: u16 = 3; // L03
 pub const LUA_OPTION_EFFECTS: u16 = 3; // L05
 pub const LUA_PERKS: u16 = 3; // L02
 pub const LUA_WORLD_HOOKS: u16 = 3; // L01
+pub const MAGIC_MANA_BONUSES: u16 = OPEN; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
