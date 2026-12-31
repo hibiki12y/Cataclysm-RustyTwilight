@@ -367,3 +367,20 @@ test('construction tabs, log/keybindings overlays, and mobile sidebar hint stay 
   assert.match(css, /\.overlay-log > \.log-card, \.overlay-help > \.help-card \{ max-width: calc\(100% - 16px\); \}/);
   assert.match(css, /#hint-layout \.bn-fg-lgreen \{ display: none; \}/);
 });
+
+// What: Spectator WATCH badge wraps the sidebar hint row cleanly instead of
+// clipping "Press } to open sidebar options" mid-word, and submitted wait/list
+// editors lock Escape/Enter with a waiting hint until the server responds.
+// Why: #500 clipped the hint to "opti" at 1280x800, and #357 let Escape queue
+// a map-mode Back that opened the main menu after a long wait.
+// How: assert the CSS wrap rule and panels.js bindEditor waiting guard.
+test('watch sidebar hint wraps and submitted editor consumes Escape with waiting hint', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.bn-hint-row:has\(\.badge-watch:not\(\[hidden\]\)\),\s*\.bn-hint-row:has\(#btn-mobile-pad:not\(\[hidden\]\)\)\s*\{\s*flex-wrap:\s*wrap;\s*\}/);
+  assert.match(css, /\.bn-hint-row:has\(\.badge-watch:not\(\[hidden\]\)\)\s+\.bn-hint-links,\s*\.bn-hint-row:has\(#btn-mobile-pad:not\(\[hidden\]\)\)\s+\.bn-hint-links\s*\{\s*flex-basis:\s*100%;\s*\}/);
+  const panels = readFileSync(new URL('../panels.js', import.meta.url), 'utf8');
+  assert.match(panels, /if \(snapshot\.list\?\.id === 'wait' && submittedEdits\.get\(snapshot\) === edit\)\s*\{\s*if \(\['Escape', 'Enter'\]\.includes\(ev\.key\)/);
+  assert.match(panels, /Waiting… please wait for response/);
+  assert.match(panels, /대기 중… 응답을 기다립니다/);
+  assert.match(panels, /input\.readOnly = waitLocked;/);
+});

@@ -3069,6 +3069,49 @@ fn dead_player_evicted_by_ping_keepalive_clears_409_lockout() {
     });
 }
 
+/// Checks: `shift_viewers_after_stall` advances `last_seen_ms` by a server
+/// stall duration exceeding `ws_ping_interval` and schedules an immediate ping,
+/// keeping a responsive client alive while leaving prior silence intact.
+/// Why: #360 dropped responsive players with 1006 after a >45s synchronous wait.
+/// How: simulate a 73s stall on one viewer active at 44s and one silent since 4s.
+#[test]
+fn shift_viewers_after_stall_preserves_live_and_ages_silent() {
+    let started = Instant::now();
+    let timeouts = super::ServerTimeouts::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let make_viewer = |seen_ms: u64| {
+        let sock = TcpStream::connect(addr).unwrap();
+        let _ = listener.accept().unwrap();
+        super::Viewer {
+            role: super::Role::Player,
+            language: crate::view::Language::En,
+            out_tx: None,
+            socket: sock,
+            encoder: super::SceneEncoder::new(),
+            last_seen_ms: Arc::new(std::sync::atomic::AtomicU64::new(seen_ms)),
+            last_ping: started,
+            refused_commands: 0,
+            graceful_close: false,
+        }
+    };
+    let mut viewers = std::collections::BTreeMap::new();
+    viewers.insert(1, make_viewer(44_000));
+    viewers.insert(2, make_viewer(4_000));
+    let after = started + Duration::from_secs(117);
+    super::shift_viewers_after_stall(
+        &mut viewers,
+        Duration::from_secs(73),
+        after,
+        started,
+        &timeouts,
+    );
+    assert_eq!(viewers[&1].last_seen_ms.load(Ordering::Acquire), 117_000);
+    assert_eq!(viewers[&2].last_seen_ms.load(Ordering::Acquire), 77_000);
+    assert!(after.duration_since(viewers[&1].last_ping) >= timeouts.ws_ping_interval);
+    assert!(after.duration_since(viewers[&2].last_ping) >= timeouts.ws_ping_interval);
+}
+
 /// What: Stalled `?role=watch` sockets never block the main loop, and malformed
 /// JSON, refused watcher commands, and no-op `Language` frames do NOT trigger
 /// redundant `Snapshot::new` builds.

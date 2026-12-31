@@ -314,6 +314,11 @@ const RULES: &[Rule] = &[
         label: "Open pocket dimension",
     },
     Rule {
+        action: "cast_spell",
+        wave: gates::ITEMS_CAST_SPELL,
+        label: "Cast spell",
+    },
+    Rule {
         action: "musical_instrument",
         wave: gates::SM_RECREATION,
         label: "Play music",
@@ -776,6 +781,7 @@ impl<'a> World<'a> {
                     None
                 }
             }
+            UseRule::CastSpell(_) => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -843,7 +849,10 @@ impl<'a> World<'a> {
                 let liquid = liquid.into_iter().flat_map(move |kind| {
                     let uses = self.uses_of(kind).into_iter().flatten().enumerate();
                     uses.filter(|(_, (_, a))| {
-                        matches!(a.rule, UseRule::Heal(_)) || a.action == "PETFOOD"
+                        matches!(a.rule, UseRule::Heal(_))
+                            || a.action == "PETFOOD"
+                            || (self.in_wave(gates::ITEMS_CAST_SPELL)
+                                && matches!(a.rule, UseRule::CastSpell(_)))
                     })
                     .map(move |(slot, (_, a))| (kind, LIQUID_SLOT + slot, a))
                 });
@@ -883,6 +892,8 @@ impl<'a> World<'a> {
                         } else {
                             self.fishing_rod_spot().err().map(UseDenial::Fishing)
                         }
+                    } else if action.action == "cast_spell" {
+                        self.cast_spell_item_denial(item, slot)
                     } else if matches!(
                         action.action.as_str(),
                         "PLAY_GAME"

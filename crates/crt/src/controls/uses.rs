@@ -385,6 +385,36 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
             }
         }
     }
+    if action.action == "cast_spell" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        if game.mission.world.cast_spell_needs_target(item, slot) {
+            game.tell(Message::new(
+                Tone::Plain,
+                "이 아이템의 주문은 대상을 지정해야 합니다.",
+                "This item's spell requires selecting a target.",
+            ));
+            return Ok(Step::Free);
+        }
+        let player = game.mission.world.player();
+        let report = game
+            .mission
+            .world
+            .cast_spell_from_item(item, slot, player)?;
+        if report.success {
+            game.tell(Message::new(
+                Tone::Good,
+                "아이템의 주문을 시전합니다.",
+                "You invoke the spell stored in the item.",
+            ));
+        } else {
+            game.tell(Message::new(
+                Tone::Plain,
+                "주문 시전에 실패했습니다.",
+                "The item's spell fizzles.",
+            ));
+        }
+        return Ok(Step::Changed);
+    }
     if care::handles(&action.action) {
         return care::choose(game, item, &action.action, deed);
     }

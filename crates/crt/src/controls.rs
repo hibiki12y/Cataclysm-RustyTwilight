@@ -2200,6 +2200,16 @@ fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
             "공중에 떠 있는 차량에서 내릴 수 없습니다.",
             "You cannot leave a vehicle in the air.",
         ),
+        SeatRefusal::EngineOn
+            if world
+                .boarded_vehicle()
+                .is_some_and(|v| world.vehicle_is_pedal_only(v.id)) =>
+        {
+            (
+                "페달을 멈추기 전에는 내릴 수 없습니다.",
+                "Stop pedaling before you leave.",
+            )
+        }
         SeatRefusal::EngineOn => (
             "시동을 끄기 전에는 내릴 수 없습니다.",
             "Stop the engine before you leave.",

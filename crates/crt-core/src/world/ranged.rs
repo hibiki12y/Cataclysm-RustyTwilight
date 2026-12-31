@@ -401,7 +401,8 @@ impl World<'_> {
         };
         let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
         let volume = self
-            .weapon_instance()
+            .firing_weapon_id()
+            .filter(|&id| id != 0)
             .and_then(|id| self.instance(id))
             .map_or_else(
                 || {

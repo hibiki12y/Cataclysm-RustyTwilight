@@ -995,6 +995,9 @@ impl World<'_> {
     /// exceed `LIGHT_AMBIENT_LIT` to show colors, and only the face of a wall
     /// that the survivor sees can reflect it.
     pub(in crate::world) fn dim_with(&self, pass: &SightPass, p: Point) -> bool {
+        if self.debug_clairvoyance() {
+            return false;
+        }
         let Some(s) = &self.senses else {
             return false;
         };
@@ -2658,6 +2661,46 @@ mod tests {
         let (want_lights, want_emitters) = field::lighting(map, s.optics);
         assert_eq!(*s.lights, want_lights);
         assert_eq!(*s.light_emitters, want_emitters);
+    }
+
+    /// What: debug clairvoyance must not dim dark, distant, or occluded squares
+    /// to monochrome in either float-light or legacy paths. Why: reproduces #487.
+    #[test]
+    fn debug_clairvoyance_clears_dim_in_dark_and_occluded_squares() {
+        let data = crate::catalog::checkout::data();
+        let floor = Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let wall = Cell {
+            terrain: data.terrain("t_wall").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 10];
+        let wall_at = Point { x: 2, y: 0 };
+        let behind = Point { x: 5, y: 0 };
+        cells[index_xy(10, wall_at.x, wall_at.y)] = wall;
+        let mut w = World::new(Map::from_cells(data, 10, 1, cells), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+        assert!(!w.debug_clairvoyance());
+        let pass = w.sight_pass();
+        assert!(w.dim_with(&pass, behind));
+        assert!(w.dim_with(&pass, wall_at));
+
+        w.unlock_debug_menu();
+        assert!(w.debug_toggle_clairvoyance().unwrap());
+        let cv_pass = w.sight_pass();
+        assert!(cv_pass.light.is_some());
+        assert!(!w.dim_with(&cv_pass, behind));
+        assert!(!w.dim_with(&cv_pass, wall_at));
+        let mut legacy_pass = cv_pass;
+        legacy_pass.light = None;
+        assert!(!w.dim_with(&legacy_pass, behind));
+        assert!(!w.dim_with(&legacy_pass, wall_at));
+
+        assert!(!w.debug_toggle_clairvoyance().unwrap());
+        assert!(w.dim_with(&w.sight_pass(), behind));
     }
 
     fn index_xy(width: u16, x: u16, y: u16) -> usize {

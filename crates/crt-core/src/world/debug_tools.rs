@@ -1050,9 +1050,14 @@ impl<'a> World<'a> {
             .context("clock overflow")?;
         self.debug_state_mut()?.time_jumped = true;
         self.settle_timed_events();
+        let crops_changed = self.settle_debug_crops();
         self.debug_refresh_weather();
-        self.sight_epoch = self.sight_epoch.wrapping_add(1);
-        self.invalidate_visibility();
+        if crops_changed {
+            self.rebuild_senses();
+        } else {
+            self.sight_epoch = self.sight_epoch.wrapping_add(1);
+            self.invalidate_visibility();
+        }
         self.observe();
         Ok(())
     }
@@ -1906,5 +1911,73 @@ mod tests {
         let at = airy.debug_spawn_monster("mon_crow", false).unwrap();
         assert_eq!(airy.map.at(at).unwrap().terrain.id, "t_open_air");
         assert!(walled.debug_spawn_monster("mon_crow", false).is_err());
+    }
+
+    /// Regression (#504): jumping the clock forward across zucchini growth
+    /// boundaries (114h -> 120h -> 360h) must advance both `Crop::stage` and
+    /// tile furniture immediately so the save reloads and harvest is ready.
+    #[test]
+    fn debug_time_jump_advances_planted_crops_and_reloads() {
+        let data = crate::catalog::checkout::data();
+        let make = || {
+            let mut w = test_world_with_vehicle();
+            w.enable_settlement(Calendar::new(15, 12, 30).unwrap())
+                .unwrap();
+            let plot = Point { x: 2, y: 1 };
+            let mut cell = w.map.at(plot).unwrap();
+            cell.terrain = data.terrain("t_dirtmound").unwrap();
+            cell.furniture = data.furniture("f_plant_seed");
+            w.edit_site(plot, cell);
+            w.sow_crop_at(plot, "seed_zucchini".to_owned(), Default::default());
+            w
+        };
+        let mut w = make();
+        let plot = Point { x: 2, y: 1 };
+
+        // 114 hours: still seed.
+        w.debug_advance_seconds(114 * 3600).unwrap();
+        assert_eq!(
+            w.crop_at(plot).map(|c| c.stage),
+            Some(super::super::settlement::CropStage::Seed)
+        );
+        assert_eq!(
+            w.map.at(plot).unwrap().furniture.map(|f| f.id.as_str()),
+            Some("f_plant_seed")
+        );
+        make()
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+
+        // 120 hours (5 days): advances to seedling immediately and reloads.
+        w.debug_advance_seconds(6 * 3600).unwrap();
+        assert_eq!(
+            w.crop_at(plot).map(|c| c.stage),
+            Some(super::super::settlement::CropStage::Seedling)
+        );
+        assert_eq!(
+            w.map.at(plot).unwrap().furniture.map(|f| f.id.as_str()),
+            Some("f_plant_seedling")
+        );
+        make()
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+
+        // 360 hours (15 days): advances to harvest immediately and reloads.
+        w.debug_advance_seconds(240 * 3600).unwrap();
+        assert_eq!(
+            w.crop_at(plot).map(|c| c.stage),
+            Some(super::super::settlement::CropStage::Harvest)
+        );
+        assert_eq!(
+            w.map.at(plot).unwrap().furniture.map(|f| f.id.as_str()),
+            Some("f_plant_harvest")
+        );
+        let snap = w.snapshot().unwrap();
+        let mut resumed = make();
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(
+            resumed.crop_at(plot).map(|c| c.stage),
+            Some(super::super::settlement::CropStage::Harvest)
+        );
     }
 }

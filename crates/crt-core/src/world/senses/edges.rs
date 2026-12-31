@@ -232,6 +232,7 @@ struct Window<'a> {
     lamp: u16,
     reach: super::reach::Reach,
     weather: f32,
+    clairvoyance: bool,
     squares: Vec<Square<'a>>,
     objects: BTreeMap<usize, EdgeObjects<'a>>,
     sources: Vec<([u16; 2], lighting::Source)>,
@@ -305,6 +306,7 @@ impl<'a> Window<'a> {
             },
             reach: pass.reach,
             weather: world.weather().map_or(1., |w| w.sight_penalty),
+            clairvoyance: world.debug_clairvoyance(),
             squares: vec![Square::default(); usize::from(WIDTH).pow(2)],
             objects: BTreeMap::new(),
             sources: Vec::new(),
@@ -590,6 +592,9 @@ impl<'a> Window<'a> {
 
     /// The same limit as on the active map: BN's `lit_level::LOW`.
     fn dim(&self, at: [u16; 2], cell: Cell<'_>) -> bool {
+        if self.clairvoyance {
+            return false;
+        }
         if let Some(cast) = &self.cast {
             let apparent = self.apparent(cast, at);
             return !apparent.is_some_and(|a| a > super::reach::AMBIENT_LIT);

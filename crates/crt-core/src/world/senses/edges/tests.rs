@@ -569,3 +569,37 @@ fn monsters_keep_distinct_visual_seeds_across_steps_and_zone_edges() -> Result<(
     assert_eq!(seen_seeds.get(&[123, 60]), Some(&seed_b));
     Ok(())
 }
+
+/// What: adjacent-area dark tiles shown across a map boundary must not be
+/// dimmed monochrome while debug clairvoyance is active. Why: completes #487
+/// coverage for `Window::dim`.
+#[test]
+fn debug_clairvoyance_clears_dim_on_adjacent_dark_edge() -> Result<()> {
+    let (mut world, east, maps) = rooms(Point { x: 119, y: 60 }, None)?;
+    world.enable_wave(Wave::CURRENT)?;
+    world.enable_senses(Calendar::new(15, 0, 91)?)?;
+    let entry = Point { x: 0, y: 60 };
+    let east_world = World::new(east, entry)?;
+    world.enter_zone_at("east", Some(east_world), entry)?;
+    let home = world.initial_zone_id().to_owned();
+    world.enter_zone_at(&home, None, Point { x: 119, y: 60 })?;
+
+    let edge_dim = |w: &World<'_>| {
+        w.gaze()
+            .scenario_edges(maps)
+            .into_iter()
+            .find_map(|s| match s {
+                EdgeSquare::Shown {
+                    at: [120, 60], dim, ..
+                } => Some(dim),
+                _ => None,
+            })
+    };
+    assert_eq!(edge_dim(&world), Some(true));
+    world.unlock_debug_menu();
+    assert!(world.debug_toggle_clairvoyance()?);
+    assert_eq!(edge_dim(&world), Some(false));
+    assert!(!world.debug_toggle_clairvoyance()?);
+    assert_eq!(edge_dim(&world), Some(true));
+    Ok(())
+}

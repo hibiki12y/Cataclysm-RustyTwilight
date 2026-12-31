@@ -4152,8 +4152,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   /* `draw_weightvolume_compact`: 32 columns hold one of these values in a row. */
   .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"])
     :is(.bn-carry, .bn-needs) { grid-template-columns: minmax(0, 1fr); }
-  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-row { flex-wrap: wrap; }
-  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-links { flex-basis: 100%; }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-row,
+  .bn-hint-row:has(.badge-watch:not([hidden])),
+  .bn-hint-row:has(#btn-mobile-pad:not([hidden])) { flex-wrap: wrap; }
+  .app-shell:is([data-sidebar-style="compact"], [data-sidebar-style="narrow"]) .bn-hint-links,
+  .bn-hint-row:has(.badge-watch:not([hidden])) .bn-hint-links,
+  .bn-hint-row:has(#btn-mobile-pad:not([hidden])) .bn-hint-links { flex-basis: 100%; }
   .app-shell[data-sidebar-style] .bn-loc-block { gap: 0; }
   .bn-overmap { border: 0; padding: 0; line-height: 16px; }
   .bn-overmap.om-cols-5 { grid-template-columns: repeat(5, 1ch); }

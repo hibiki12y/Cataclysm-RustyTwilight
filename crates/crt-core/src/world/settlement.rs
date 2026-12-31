@@ -820,6 +820,18 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Advance planted crop stages and furniture on the active zone after a
+    /// debug clock jump so saves and harvest actions match the new clock (`#504`).
+    pub(in crate::world) fn settle_debug_crops(&mut self) -> bool {
+        let Some(s) = &mut self.settlement else {
+            return false;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        s.zones
+            .get_mut(id)
+            .is_some_and(|site| site.grow(&mut self.map, s.calendar, self.elapsed_moves))
+    }
+
     fn tick_site(&mut self, start: u64) -> bool {
         let Some(s) = &mut self.settlement else {
             return false;
