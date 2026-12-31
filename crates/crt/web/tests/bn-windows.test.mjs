@@ -124,6 +124,29 @@ test('a watcher cannot switch a bionic', t => {
   assert.deepEqual(sent, []);
 });
 
+// What: mutations hide bionic-only [TAB]/[I]/[F]/[X]/[G] controls (#236),
+// selected power rows keep white contrast, and look-sheet/scores footers stay
+// clear of scrollable content (#237, #242). How: render mutations + check CSS.
+test('mutations omit bionic actions and footers do not overlap content', async t => {
+  const { readFileSync } = await import('node:fs');
+  const modal = withDocument(t)();
+  const mutations = { ...bionics, kind: 'mutations', power: null, parts: [] };
+  const actions = [
+    { key: 'I', label: 'Install', id: 'install', pick: { cmd: 'key', key: 'I' } },
+    { key: 'F', label: 'Fuel', id: 'fuel', pick: { cmd: 'key', key: 'F' } },
+    { key: 'X', label: 'Remove', id: 'remove', pick: { cmd: 'key', key: 'X' } },
+    { key: 'G', label: 'Grid', id: 'grid', pick: { cmd: 'key', key: 'G' } },
+    { key: 'V', label: 'Bionics', id: 'bionics', pick: { cmd: 'key', key: 'V' } },
+  ];
+  renderScreenModal(modal, { ...scenario, mode: 'powers', powers: mutations, actions }, 'player', 'en',
+    { keymap: 'bn', onCommand() {}, onBack() {} });
+  assert.doesNotMatch(modal.textContent, /Switch tabs|Install|Fuel|Remove|Grid/);
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.power-row\.selected \{ background: var\(--bn-select\); color: var\(--bn-white\); \}/);
+  assert.match(css, /\[data-frame="scores"\]\) \.frame-body \{ padding-bottom: 24px; \}/);
+  assert.doesNotMatch(css, /\.look-sheet-foot \{[^}]*position:\s*absolute/);
+});
+
 // What: an empty item list. Why: BN shows one sentence and closes on any key;
 // a search with no match must keep its window. How: both states and a key.
 test('an empty item list is a popup that any key closes', t => {
