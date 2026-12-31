@@ -517,6 +517,7 @@ const LATE: &[&str] = &[
     ARROW,
     SPLICER,
     "install_bionic",
+    "pocket_dimension",
 ];
 
 /// One line of the use menu.
