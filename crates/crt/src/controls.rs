@@ -1417,7 +1417,7 @@ impl<'a> Session<'a> {
             return self.item_key(key);
         }
         if self.menu.letter.is_some() && self.mode.item_list() {
-            return self.letter_key(key);
+            return self.letter_key(key, origin);
         }
         if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
             return self.npc_confirmation_key(action, key);

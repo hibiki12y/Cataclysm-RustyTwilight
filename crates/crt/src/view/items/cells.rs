@@ -257,12 +257,75 @@ impl View {
         } else {
             return Cells::default();
         };
+        let denial = self.disassembly_prerequisite(world, it, def).or_else(|| {
+            world
+                .dismantling_lack(recipes, &def.id)
+                .map(|need| self.lacking(session, &need))
+        });
         Cells {
             figures: vec![parts.join(", "), self.approximate(moves)],
-            denial: world
-                .dismantling_lack(recipes, &def.id)
-                .map(|need| self.lacking(session, &need)),
+            denial,
         }
+    }
+
+    /// Explain position, contents, or active-charge blocks checked by `recovery_plan`.
+    fn disassembly_prerequisite(
+        &self,
+        world: &World,
+        it: &ItemInstance,
+        def: &ItemDefinition,
+    ) -> Option<String> {
+        let lang = self.language;
+        let held = world.weapon_instance() == Some(it.id)
+            && world.in_wave(crt_core::gates::ITEMS_WIELD_ANY);
+        if it.position.is_none() && it.equipped && !held {
+            return Some(
+                lang.text(
+                    "분해하기 전에 먼저 벗어야 합니다.",
+                    "Take it off before disassembling.",
+                )
+                .to_owned(),
+            );
+        }
+        if world.holds_items(it.id) || world.carried_creature(it.id).is_some() {
+            return Some(
+                lang.text(
+                    "분해하기 전에 먼저 비워야 합니다.",
+                    "Empty it before disassembling.",
+                )
+                .to_owned(),
+            );
+        }
+        if world.tool_running(it.id) {
+            return Some(
+                lang.text(
+                    "분해하기 전에 먼저 꺼야 합니다.",
+                    "Turn it off before disassembling.",
+                )
+                .to_owned(),
+            );
+        }
+        if world.tool_charges(it.id).unwrap_or(0) > 0
+            || world.battery(it.id).is_some_and(|b| b.charges > 0)
+        {
+            return Some(
+                lang.text(
+                    "분해하기 전에 먼저 비워야 합니다.",
+                    "Unload it before disassembling.",
+                )
+                .to_owned(),
+            );
+        }
+        if def.flags.contains("NO_DISASSEMBLE") {
+            return Some(
+                lang.text(
+                    "이 물품은 분해할 수 없습니다.",
+                    "This item cannot be disassembled.",
+                )
+                .to_owned(),
+            );
+        }
+        None
     }
 
     fn lacking(&self, session: &Session, need: &Requirements) -> String {
@@ -301,5 +364,118 @@ impl View {
     /// The largest unit alone, as in BN `to_string_clipped`.
     fn approximate(&self, moves: u32) -> String {
         self.shelf_life(u64::from(moves.div_ceil(crt_core::MOVES_PER_TURN)).max(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        client::{
+            tests::{shelter, Table},
+            Command, Input,
+        },
+        controls::gear_testing::give,
+        view::{Language, View},
+    };
+
+    /// What: Disassembly rows explain why worn clothing and non-empty
+    /// containers cannot be disassembled yet in both English and Korean, and
+    /// pressing Enter surfaces that exact reason without spending time; taking
+    /// the garment off clears the denial and allows disassembly.
+    /// Why: issue #321 showed yields promised with only "That cannot be done
+    /// right now." on worn socks and a full water bottle.
+    /// How: wear socks and hold a filled plastic bottle in the shelter, inspect
+    /// `item_denial` and Enter feedback in EN/KO, then take off the socks and
+    /// confirm `item_denial` becomes `None`.
+    #[test]
+    fn disassembly_explains_worn_item_and_full_container_in_en_and_ko() {
+        let mut run = shelter();
+        let socks = give(&mut run, "socks");
+        let water = give(&mut run, "water_clean");
+        let bottle = run
+            .mission
+            .world
+            .instances()
+            .find(|it| {
+                it.position.is_none()
+                    && (run.mission.world.contents(it.id).is_some() || it.id == water)
+                    && run.mission.world.holds_items(it.id)
+            })
+            .expect("carried full bottle")
+            .id;
+
+        let mut desk = Table::new(&run);
+        desk.done(Command::Action { id: "wear".into() }, &mut run);
+        run.menu.id = Some(socks);
+        desk.press(Input::Enter, &mut run);
+        assert!(run.mission.world.worn_armor_ids().any(|id| id == socks));
+
+        let socks_inst = run.mission.world.instance(socks).unwrap();
+        let bottle_inst = run.mission.world.instance(bottle).unwrap();
+        let en = View {
+            language: Language::En,
+            color: false,
+        };
+        let ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        assert_eq!(
+            en.item_denial(&run, "disassemble", socks_inst).as_deref(),
+            Some("Take it off before disassembling.")
+        );
+        assert_eq!(
+            ko.item_denial(&run, "disassemble", socks_inst).as_deref(),
+            Some("분해하기 전에 먼저 벗어야 합니다.")
+        );
+        assert_eq!(
+            en.item_denial(&run, "disassemble", bottle_inst).as_deref(),
+            Some("Empty it before disassembling.")
+        );
+        assert_eq!(
+            ko.item_denial(&run, "disassemble", bottle_inst).as_deref(),
+            Some("분해하기 전에 먼저 비워야 합니다.")
+        );
+
+        let before = run.mission.world.elapsed_moves();
+        desk.done(
+            Command::Action {
+                id: "disassemble".into(),
+            },
+            &mut run,
+        );
+        run.menu.id = Some(socks);
+        desk.press(Input::Enter, &mut run);
+        assert_eq!(run.mission.world.elapsed_moves(), before);
+        let report = run.report.as_ref().expect("refusal report");
+        assert_eq!(
+            report.text(Language::En),
+            "Take it off before disassembling."
+        );
+        assert_eq!(
+            report.text(Language::Ko),
+            "분해하기 전에 먼저 벗어야 합니다."
+        );
+        run.menu.id = Some(bottle);
+        desk.press(Input::Enter, &mut run);
+        assert_eq!(run.mission.world.elapsed_moves(), before);
+        let report = run.report.as_ref().expect("bottle refusal report");
+        assert_eq!(report.text(Language::En), "Empty it before disassembling.");
+        assert_eq!(
+            report.text(Language::Ko),
+            "분해하기 전에 먼저 비워야 합니다."
+        );
+        desk.press(Input::Esc, &mut run);
+
+        desk.done(
+            Command::Action {
+                id: "take_off".into(),
+            },
+            &mut run,
+        );
+        run.menu.id = Some(socks);
+        desk.press(Input::Enter, &mut run);
+        let bag_socks = run.mission.world.instance(socks).unwrap();
+        assert_eq!(en.item_denial(&run, "disassemble", bag_socks), None);
     }
 }
