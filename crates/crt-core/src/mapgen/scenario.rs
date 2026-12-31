@@ -147,4 +147,27 @@ mod tests {
         }
         Ok(())
     }
+
+    /// What: all eastern ground tiles of `convention_center` draw in
+    /// scenario/ruled mode without falling back to open ground. Why: four
+    /// 19×19 gunshow nested chunks specify `x`/`y: [0, 19]`, which caused
+    /// `convention_nested_gunshow` to fail chunk validation (`#256`). How:
+    /// call `scenario_tile` across `convention_{3_0,3_1,3_2,4_0,4_1,4_2}_0_north`.
+    #[test]
+    fn convention_center_eastern_ground_tiles_draw() -> Result<()> {
+        let (data, maps) = checkout();
+        for name in [
+            "convention_3_0_0_north",
+            "convention_3_1_0_north",
+            "convention_3_2_0_north",
+            "convention_4_0_0_north",
+            "convention_4_1_0_north",
+            "convention_4_2_0_north",
+        ] {
+            let tile =
+                maps.scenario_tile(data, name, &Neighbors::default(), (42, 0), LabRules::Whole)?;
+            assert_eq!((tile.map.width(), tile.map.height()), (24, 24), "{name}");
+        }
+        Ok(())
+    }
 }

@@ -2,6 +2,7 @@
 //! checked once, when one of its ids is requested.
 
 mod scenario;
+pub(in crate::mapgen) use scenario::redirect_rooms;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
