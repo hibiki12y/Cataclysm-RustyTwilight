@@ -122,6 +122,7 @@ pub const COMBAT_FLASH_AND_GAS: u16 = 3; // C02
 pub const COMBAT_FLAT_SHOTS: u16 = 3; // C21
 pub const COMBAT_FORAGING: u16 = 3; // C07
 pub const COMBAT_FUNGAL_ATTACKS: u16 = 3; // C03, C08
+pub const FUNGUS_ADVANCED_OPTIONS: u16 = OPEN; // #376 dangerous_fungi FUNGUS_ADVANCED attack and 7 options
 pub const COMBAT_GLOWING_BILE: u16 = 5; // mattack::boomer_glow
 pub const COMBAT_GUN_PAYLOADS: u16 = 3; // C01
 pub const COMBAT_GUN_TARGETS: u16 = 3; // C01

@@ -21,6 +21,7 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::plants::TRIFFID_HEARTBEAT,
     &super::super::plants::TRIFFID_GROWTH,
     &super::super::fungi::FUNGUS,
+    &super::super::fungi::FUNGUS_ADVANCED,
     &super::super::fungi::FUNGUS_HAZE,
     &super::super::fungi::FUNGUS_BIG_BLOSSOM,
     &super::super::fungi::FUNGUS_INJECT,

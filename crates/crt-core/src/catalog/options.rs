@@ -32,11 +32,15 @@ pub fn world_default(name: &str) -> Option<OptionValue> {
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
-const APPLIED: [&str; 27] = [
+const APPLIED: [&str; 34] = [
     "BALANCED_MUTATIONS",
     "CBM_SLOTS_ENABLED",
     "DISABLE_ROBOT_RESPONSE",
     "DISPERSION_PER_GUN_DAMAGE",
+    "FUNGUS_ADVANCED_CREATURES_THRESHOLD",
+    "FUNGUS_SPORE_CHANCE",
+    "FUNGUS_SPORE_CREATURES_THRESHOLD",
+    "FUNGUS_SPREAD_ON_FLAT_TILES_ALLOWED",
     "GUN_DISPERSION_DIVIDER",
     "MAGIC_STAT_SCALING_PERCENT",
     "MANA_REGEN_FLAT",
@@ -44,6 +48,9 @@ const APPLIED: [&str; 27] = [
     "MANA_REGEN_IS_FLAT",
     "MANUAL_BIONIC_INSTALLATION",
     "MIN_MOVE_COST",
+    "MON_FUNGALOID_YOUNG_ALLOWED",
+    "MON_FUNGALOID_YOUNG_SPAWN_BASE_RATE",
+    "MON_FUNGALOID_YOUNG_SPAWN_BUBBLE_CREATURES_DIVIDER",
     "NO_NPC_FOOD",
     "NO_VITAMINS",
     "NPC_HEALING_RATE",
