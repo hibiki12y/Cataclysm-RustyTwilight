@@ -260,6 +260,7 @@ pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = 3; // N09
 pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
+pub const NPC_STRIDE_GEAR: u16 = OPEN; // Character::run_cost footwear, SLOWS_MOVEMENT, ROLLER_* for NPCs
 pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_THEFT_RECORDS: u16 = 12; // Older games lack the record of a stolen thing and are not refused
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
