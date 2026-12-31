@@ -163,7 +163,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         let fatal: Vec<_> = world.injuries().map_or_else(Vec::new, |injuries| {
             injuries
                 .parts()
-                .filter(|(_, part)| part.hp == 0)
+                .filter(|(id, part)| part.hp == 0 && matches!(id, BodyPart::Head | BodyPart::Torso))
                 .map(|(id, _)| language.body_part(id))
                 .collect()
         });
@@ -278,7 +278,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         .collect();
     section(&mut out, tr("특성", "Traits"), traits);
 
-    let pain = world.injuries().map_or(0, |injuries| injuries.pain());
+    let pain = world.perceived_pain();
     let effects = (pain > 0).then(|| format!("{} ({pain})", tr("고통", "Pain")));
     section(
         &mut out,
