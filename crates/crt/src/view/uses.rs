@@ -52,6 +52,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Arm mininuke", "소형핵 작동"),
     ("Breathe from it", "들이쉬기"),
     ("Cauterize", "지지기"),
+    ("Cast spell", "주문 시전"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
     ("Consume", "섭취하기"),
@@ -432,6 +433,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Bomb(_) => None,
         UseRule::Firestarter(_)
         | UseRule::PocketDimension(_)
+        | UseRule::CastSpell(_)
         | UseRule::Untyped
         | UseRule::Invalid(_) => None,
     }

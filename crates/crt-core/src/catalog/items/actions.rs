@@ -73,6 +73,8 @@ pub enum UseRule {
     Bomb(Box<BombActor>),
     /// `pocket_dimension`: opens or returns from a bounded pocket zone.
     PocketDimension(Box<PocketDimension>),
+    /// `cast_spell`: casts a spell directly from an item (`#502`).
+    CastSpell(Box<CastSpellActor>),
     /// `change_scent`: cover the own smell with another.
     ChangeScent(Box<ChangeScent>),
     /// The registry keeps the action, but CRT does not know its parameters.
@@ -104,6 +106,28 @@ impl PocketDimension {
             persistent: field(value, "persistent")?.unwrap_or(false),
             lifetime_hours: value.get("lifetime_hours").and_then(Value::as_f64),
             boundary_terrain: field(value, "boundary_terrain")?,
+        })
+    }
+}
+
+/// `cast_spell_actor` (`src/iuse_actor.cpp:2894-2954`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CastSpellActor {
+    pub spell_id: String,
+    pub level: i32,
+    pub no_fail: bool,
+    pub need_worn: bool,
+    pub need_wielding: bool,
+}
+
+impl CastSpellActor {
+    fn read(value: &Value) -> Result<Self> {
+        Ok(Self {
+            spell_id: required(value, "spell_id")?,
+            level: field(value, "level")?.unwrap_or(0),
+            no_fail: field(value, "no_fail")?.unwrap_or(false),
+            need_worn: field(value, "need_worn")?.unwrap_or(false),
+            need_wielding: field(value, "need_wielding")?.unwrap_or(false),
         })
     }
 }
@@ -442,6 +466,7 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
         "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
         "pocket_dimension" => UseRule::PocketDimension(Box::new(PocketDimension::read(value)?)),
+        "cast_spell" => UseRule::CastSpell(Box::new(CastSpellActor::read(value)?)),
         _ => UseRule::Untyped,
     })
 }
@@ -860,6 +885,7 @@ mod tests {
                     UseRule::Untyped
                     | UseRule::Bomb(_)
                     | UseRule::PocketDimension(_)
+                    | UseRule::CastSpell(_)
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)

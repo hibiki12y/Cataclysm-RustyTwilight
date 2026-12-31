@@ -568,16 +568,33 @@ impl<'a> World<'a> {
     pub fn preview_spell(&self, id: &str, target: Point) -> Result<SpellPreview> {
         let state = self.magic.as_ref().context("magic disabled")?;
         let &level = state.known.get(id).context("unknown spell")?;
-        let spell = self.spell(id).expect("learned");
+        self.preview_spell_inner(id, level, target, true, true)
+    }
+
+    fn preview_spell_inner(
+        &self,
+        id: &str,
+        level: u8,
+        target: Point,
+        pay_energy: bool,
+        require_learned: bool,
+    ) -> Result<SpellPreview> {
+        ensure!(self.magic.is_some(), "magic disabled");
+        let spell = self.spell(id).context("unknown spell")?;
+        let level = if require_learned {
+            level
+        } else {
+            level.min(spell.level_cap)
+        };
         let range = spell.range(level);
         ensure!(
             self.hp > 0
                 && self.map.at(target).is_some()
-                && self.distance_to(self.player, target) <= range
+                && (self.distance_to(self.player, target) <= range)
                 && self.can_see(target),
             "target out of sight or range"
         );
-        let effect = spell.effect.expect("supported spell");
+        let effect = spell.effect.context("unsupported spell effect")?;
         if spell.rules.as_ref().and_then(|r| r.field_kind()).is_some() {
             ensure!(
                 self.arcana_enabled() && self.environment.is_some(),
@@ -700,13 +717,13 @@ impl<'a> World<'a> {
         }
         let discount = (1. - scale).max(0.1);
         let moves = self.elapsed_cost(((f64::from(moves) * discount) as u32).max(1));
-        let cost = if spell.source == SpellEnergy::None {
+        let cost = if !pay_energy || spell.source == SpellEnergy::None {
             0
         } else {
             (f64::from(cost) * discount) as u32
         };
         // Pay from the healthiest affordable part, preferring a limb on ties.
-        let blood_part = if spell.source == SpellEnergy::Health {
+        let blood_part = if pay_energy && spell.source == SpellEnergy::Health {
             self.injuries()
                 .context("no health pools")?
                 .parts()
@@ -717,15 +734,16 @@ impl<'a> World<'a> {
             None
         };
         ensure!(
-            match spell.source {
-                SpellEnergy::None => true,
-                SpellEnergy::Health => blood_part.is_some(),
-                SpellEnergy::Fatigue => self.needs.as_ref().is_some_and(|n| n.fatigue < 575),
-                SpellEnergy::Pain => false,
-                SpellEnergy::Mana => self.mana() >= cost,
-                SpellEnergy::Stamina => survivor.stamina >= cost,
-                SpellEnergy::Bionic => self.bionic_power_j() >= u64::from(cost) * 1000,
-            },
+            !pay_energy
+                || match spell.source {
+                    SpellEnergy::None => true,
+                    SpellEnergy::Health => blood_part.is_some(),
+                    SpellEnergy::Fatigue => self.needs.as_ref().is_some_and(|n| n.fatigue < 575),
+                    SpellEnergy::Pain => false,
+                    SpellEnergy::Mana => self.mana() >= cost,
+                    SpellEnergy::Stamina => survivor.stamina >= cost,
+                    SpellEnergy::Bionic => self.bionic_power_j() >= u64::from(cost) * 1000,
+                },
             "insufficient spell energy"
         );
         let powers = spell.power(level);
@@ -870,6 +888,194 @@ impl<'a> World<'a> {
         }
         *self = next;
         self.lua_on_spell_cast(id, cast.target);
+        Ok(result)
+    }
+
+    /// Whether a `cast_spell` item action requires picking a target square.
+    pub fn cast_spell_needs_target(&self, item: u64, slot: usize) -> bool {
+        let Some((_, action)) = self.use_action(item, slot) else {
+            return false;
+        };
+        let crate::UseRule::CastSpell(spec) = &action.rule else {
+            return false;
+        };
+        let Some(spell) = self.spell(&spec.spell_id) else {
+            return false;
+        };
+        let level = spec.level.clamp(0, i32::from(spell.level_cap)) as u8;
+        !spell.targets.contains("self")
+            && !(spell.range(level) == 0
+                && (spell.targets.contains("none") || spell.targets.contains("ground")))
+    }
+
+    /// Reason a `cast_spell` item action cannot currently be used, if any.
+    pub fn cast_spell_item_denial(&self, item: u64, slot: usize) -> Option<crate::UseDenial> {
+        use super::injuries::remedies::LIQUID_SLOT;
+        use crate::UseDenial;
+        if !self.in_wave(super::gates::ITEMS_CAST_SPELL) || self.magic.is_none() {
+            return Some(UseDenial::Incompatible);
+        }
+        let (kind, action) = self.use_action(item, slot)?;
+        let crate::UseRule::CastSpell(spec) = &action.rule else {
+            return Some(UseDenial::Incompatible);
+        };
+        let spell = self.spell(&spec.spell_id)?;
+        if spell.effect.is_none() {
+            return Some(UseDenial::Incompatible);
+        }
+        if spec.need_worn && !self.worn_armor_ids().any(|id| id == item) {
+            return Some(UseDenial::NotWorn);
+        }
+        if spec.need_wielding && self.weapon_instance() != Some(item) {
+            return Some(UseDenial::NotWielded);
+        }
+        let def = self.item_definition(kind)?;
+        if slot >= LIQUID_SLOT {
+            if self.contents(item).map_or(true, |c| c.charges == 0) {
+                return Some(UseDenial::Empty);
+            }
+        } else if def.kind == "COMESTIBLE" {
+            if self.instance(item).map_or(true, |i| i.count == 0) {
+                return Some(UseDenial::Empty);
+            }
+        } else if def.charges_per_use > 0
+            && self
+                .power(item)
+                .map_or(true, |(_, held)| held < def.charges_per_use)
+        {
+            return Some(UseDenial::NeedsCharges(def.charges_per_use));
+        }
+        None
+    }
+
+    /// Cast a spell stored on an item (`use_action: "cast_spell"`, BN
+    /// `cast_spell_actor::use`, `src/iuse_actor.cpp:2913-2954`, `#502`).
+    pub fn cast_spell_from_item(
+        &mut self,
+        item: u64,
+        slot: usize,
+        target: Point,
+    ) -> Result<SpellReport> {
+        use super::injuries::remedies::LIQUID_SLOT;
+        ensure!(
+            self.in_wave(super::gates::ITEMS_CAST_SPELL),
+            "item spell casting disabled"
+        );
+        let inst = self.instance(item).context("no such item")?;
+        ensure!(inst.position.is_none(), "item is not carried");
+        let (kind, action) = self.use_action(item, slot).context("no such action")?;
+        let crate::UseRule::CastSpell(spec) = action.rule.clone() else {
+            anyhow::bail!("item does not cast a spell");
+        };
+        if let Some(denial) = self.cast_spell_item_denial(item, slot) {
+            anyhow::bail!("the item cannot be used now: {denial:?}");
+        }
+        let def = self.item_definition(kind).context("unknown item")?;
+        let holder_def = self.item_definition(inst.kind);
+        let pay_energy = def.flags.contains("USE_PLAYER_ENERGY")
+            || holder_def.is_some_and(|d| d.flags.contains("USE_PLAYER_ENERGY"));
+        let is_comestible = def.kind == "COMESTIBLE";
+        let charges_per_use = def.charges_per_use;
+        let spell = self.spell(&spec.spell_id).context("unknown spell")?;
+        let level = spec.level.clamp(0, i32::from(spell.level_cap)) as u8;
+        let mut cast =
+            self.preview_spell_inner(&spec.spell_id, level, target, pay_energy, false)?;
+        if !self.lua_allow_spell_cast(&spec.spell_id) {
+            anyhow::bail!("spell cast blocked by Lua hook");
+        }
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        if slot >= LIQUID_SLOT {
+            next.remove_liquid_portions(item, 1);
+        } else if is_comestible {
+            next.consume_material(item, 1);
+        } else if charges_per_use > 0 {
+            let (holder, _) = next.power(item).context("missing item charges")?;
+            ensure!(
+                next.drain(holder, charges_per_use),
+                "failed to spend item charges"
+            );
+        }
+        let chance = if spec.no_fail {
+            0.0
+        } else {
+            self.failure_chance(spell, cast.level)
+        };
+        let state = next.magic.as_mut().expect("enabled");
+        if !spec.no_fail && spell.rules.is_some() && state.rolls.uniform() < chance {
+            next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+            *self = next;
+            return Ok(SpellReport {
+                cast,
+                power: 0,
+                drawn: Vec::new(),
+                hits: Vec::new(),
+                healed: 0,
+                success: false,
+                experience: 0,
+                self_damage: 0,
+            });
+        }
+        if spell.flags.contains("RANDOM_TARGET") {
+            let candidates = self.seeker_targets(spell, cast.level);
+            cast.target = candidates[state.rolls.below(candidates.len() as u64) as usize];
+            cast.impact = self.spell_impact(cast.target);
+        }
+        let (lo, hi) = cast.power;
+        let power = if lo == hi {
+            lo
+        } else {
+            (i64::from(lo)
+                + state
+                    .rolls
+                    .below((i64::from(hi) - i64::from(lo) + 1) as u64) as i64) as i32
+        };
+        let mut result = SpellReport {
+            cast,
+            power,
+            drawn: Vec::new(),
+            hits: Vec::new(),
+            healed: 0,
+            success: true,
+            experience: 0,
+            self_damage: 0,
+        };
+        if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
+            let spent = next.plan_requirements(&RecipeCatalog::default(), req, 1, true)?;
+            next.apply_consumption(&spent);
+        }
+        if pay_energy {
+            if let Some(part) = cast.blood_part {
+                next.spend_blood(part, cast.cost as u16)
+            } else {
+                next.modify_energy(cast.energy, -i64::from(cast.cost));
+            }
+        }
+        let mut staged = chain::Staged::default();
+        next.resolve_effect(spell, cast, power, &mut result, &mut staged)?;
+        next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+        if next.in_wave(crate::world::gates::SM_SPELL_BODY) {
+            next.cap_monster_credits();
+        }
+        if next.hp > 0 {
+            for (id, cast, power) in staged.creations {
+                let effect = next.spell(&id).expect("validated creation");
+                next.cast_arcane(effect, cast, power)?;
+            }
+            for (id, level) in staged.enchantments {
+                let effect = next.spell(&id).expect("validated enchantment");
+                next.timed_spell(effect, level, None);
+            }
+            if next.map.catalog().extended_spells() {
+                next.observe();
+            }
+        }
+        for (kind, cells) in staged.fields {
+            next.place_field_area(kind, cells);
+        }
+        *self = next;
+        self.lua_on_spell_cast(&spec.spell_id, cast.target);
         Ok(result)
     }
 
@@ -1362,6 +1568,92 @@ mod tests {
         let mut old = make(crate::Wave::of_release("0.233.0").unwrap(), &[])?;
         old.learn_bionic_spells("bio_zap_a");
         assert_eq!(old.learned_spell_level("bionic_zap"), None);
+        Ok(())
+    }
+
+    /// Checks `#502`: item `use_action: "cast_spell"` lists bottled liquids and
+    /// wielded tools, casts unlearned spells with `no_fail`, spends liquid
+    /// portions / `charges_per_use`, enforces `need_wielding`, and stays disabled
+    /// on pre-gate `0.253.0`.
+    #[test]
+    fn cast_spell_item_use_action_works_and_respects_wave() -> Result<()> {
+        let data = Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"SPELL","id":"potion_mana","name":"Mana Boost","description":"x",
+                 "valid_targets":["self"],"flags":["NO_HANDS","NO_LEGS"],
+                 "min_damage":750,"max_damage":750,"effect":"recover_energy","effect_str":"MANA"},
+                {"type":"CONTAINER","id":"flask","name":"flask","weight":"100 g","volume":"250 ml",
+                 "contains":"1 L","seals":true,"watertight":true},
+                {"type":"COMESTIBLE","id":"mana_pot","name":{"str":"mana potion"},"weight":"150 g",
+                 "volume":"250 ml","phase":"liquid","container":"flask","charges":2,
+                 "use_action":{"type":"cast_spell","spell_id":"potion_mana","no_fail":true,"level":0}},
+                {"type":"TOOL","id":"mana_wand","name":{"str":"mana wand"},"weight":"200 g",
+                 "volume":"250 ml","initial_charges":10,"max_charges":10,"charges_per_use":5,
+                 "use_action":{"type":"cast_spell","spell_id":"potion_mana","no_fail":true,"need_wielding":true,"level":0}}
+            ])
+            .to_string(),
+        )?;
+        let floor = crate::Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let build = |wave| -> Result<_> {
+            let mut w = World::new(
+                crate::Map::from_cells(&data, 3, 3, vec![floor; 9]),
+                Point { x: 1, y: 1 },
+            )?;
+            w.enable_wave(wave)?;
+            w.set_survivor(Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_magic(8, &[])?;
+            Ok(w)
+        };
+
+        let mut w = build(crate::Wave::CURRENT)?;
+        let flask = w.give_starting_item(data.item_kind("flask").unwrap())?;
+        w.add_liquid(flask, data.item_kind("mana_pot").unwrap(), 2)?;
+        let wand = w.give_starting_item(data.item_kind("mana_wand").unwrap())?;
+        assert_eq!(w.power(wand), Some((wand, 10)));
+
+        // Spend mana first so mana_pot recovery is observable.
+        w.modify_energy(SpellEnergy::Mana, -800);
+        let before = w.mana();
+        let liquid_use = w
+            .item_uses()
+            .into_iter()
+            .find(|u| u.item == flask && u.action.action == "cast_spell")
+            .expect("bottled cast_spell listed");
+        assert!(liquid_use.denial.is_none());
+        let report = w.cast_spell_from_item(flask, liquid_use.slot, w.player())?;
+        assert!(report.success);
+        assert_eq!(report.experience, 0);
+        assert_eq!(w.mana(), before + 750);
+        assert_eq!(w.contents(flask).unwrap().charges, 1);
+
+        // Wand requires wielding and spends 5 charges per cast.
+        let wand_use = w
+            .item_uses()
+            .into_iter()
+            .find(|u| u.item == wand && u.action.action == "cast_spell")
+            .expect("wand cast_spell listed");
+        assert_eq!(wand_use.denial, Some(crate::UseDenial::NotWielded));
+        assert!(w
+            .cast_spell_from_item(wand, wand_use.slot, w.player())
+            .is_err());
+        w.apply(crate::Action::Wield(wand));
+        let _ = w.cast_spell_from_item(wand, wand_use.slot, w.player())?;
+        assert_eq!(w.power(wand).unwrap().1, 5);
+
+        // Pre-gate 0.253.0 keeps cast_spell disabled.
+        let mut old = build(crate::Wave::of_release("0.253.0").unwrap())?;
+        let owand = old.give_starting_item(data.item_kind("mana_wand").unwrap())?;
+        assert!(old
+            .item_uses()
+            .into_iter()
+            .all(|u| u.action.action != "cast_spell"));
+        assert!(old.cast_spell_from_item(owand, 0, old.player()).is_err());
         Ok(())
     }
 }

@@ -234,6 +234,7 @@ pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
+pub const ITEMS_CAST_SPELL: u16 = OPEN; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
