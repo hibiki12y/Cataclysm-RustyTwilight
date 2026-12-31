@@ -129,8 +129,11 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             profile.age
         ));
     }
+    let played = world
+        .seconds_played()
+        .saturating_mul(u64::from(crt_core::MOVES_PER_TURN));
     let died = mission.clock().map_or_else(
-        || format_time(world.elapsed_moves(), language),
+        || format_time(played, language),
         |now| {
             // Watchless approx_time_label already reports the time of day (#366).
             let time = if world.shows_exact_time() {
@@ -141,7 +144,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             format!(
                 "{} {time} ({})",
                 language.year_date(now),
-                format_time(world.elapsed_moves(), language)
+                format_time(played, language)
             )
         },
     );

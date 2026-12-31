@@ -368,17 +368,15 @@ impl World<'_> {
             .map
             .at(self.player)
             .is_some_and(|c| has_flag(c, "ROAD"));
-        self.map
-            .catalog()
-            .stamina_rules()
-            .adjusted_cost(
-                base,
-                diagonal,
-                running,
-                self.injuries.as_ref(),
-                &self.stride(running),
-                road,
-            )
+        let cost = self.map.catalog().stamina_rules().adjusted_cost(
+            base,
+            diagonal,
+            running,
+            self.injuries.as_ref(),
+            &self.stride(running),
+            road,
+        );
+        self.relic_move_cost(cost)
             .saturating_mul(self.posture().cost())
     }
 

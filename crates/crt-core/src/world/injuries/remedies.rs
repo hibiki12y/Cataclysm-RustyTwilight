@@ -771,7 +771,7 @@ impl<'a> World<'a> {
             return total;
         }
         for it in self.instances() {
-            if it.position.is_some() || it.equipped || it.kind == Item::Bandage {
+            if !self.in_bag_or_hand(&it) || it.kind == Item::Bandage {
                 continue;
             }
             if self.bandage_use(it.kind).is_some() {

@@ -114,9 +114,12 @@ pub(crate) struct Passive {
     /// `MANA_CAP` and `MANA_REGEN` kept out of `values` so released-wave relic hashes stay intact.
     #[serde(skip)]
     pub(crate) mana: Values,
-    /// `BONUS_DODGE` and `CLIMATE_CONTROL*` kept out of `values` so released-wave relic hashes stay intact.
+    /// `BONUS_DODGE`, `CLIMATE_CONTROL*`, and `MOVE_COST` kept out of `values` so released-wave relic hashes stay intact.
     #[serde(skip)]
     pub(crate) bonus: Values,
+    /// `CLAIRVOYANCE` range kept out of `values` so released-wave relic hashes stay intact.
+    #[serde(skip)]
+    pub(crate) clairvoyance: i32,
 }
 
 /// The suffixes of the damage values in enchantment_values.json.
@@ -163,7 +166,9 @@ fn is_mana_value(id: &str) -> bool {
 }
 
 fn is_bonus_value(id: &str) -> bool {
-    id == "BONUS_DODGE" || id == "CLIMATE_CONTROL" || id.starts_with("CLIMATE_CONTROL_")
+    matches!(id, "BONUS_DODGE" | "MOVE_COST")
+        || id == "CLIMATE_CONTROL"
+        || id.starts_with("CLIMATE_CONTROL_")
 }
 
 fn supported(id: &str) -> bool {
@@ -293,6 +298,18 @@ fn one(effect: &Value) -> Passive {
             }
             continue;
         }
+        if id == "CLAIRVOYANCE" && !scaled {
+            // Keep released-wave `BN relic passives` hashes and unsupported lists unchanged.
+            passive.unsupported.insert(id);
+            let range = row["max"]
+                .as_f64()
+                .or_else(|| row["add"].as_f64())
+                .unwrap_or(0.) as i32;
+            if range > 0 {
+                passive.clairvoyance = passive.clairvoyance.max(range);
+            }
+            continue;
+        }
         if !supported(&id) || scaled {
             passive.unsupported.insert(id);
             continue;
@@ -381,6 +398,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.values.merge(&next.values);
                 same.mana.merge(&next.mana);
                 same.bonus.merge(&next.bonus);
+                same.clairvoyance = same.clairvoyance.max(next.clairvoyance);
                 same.unsupported.extend(next.unsupported);
                 same.infrared |= next.infrared;
                 same.drone_cam |= next.drone_cam;

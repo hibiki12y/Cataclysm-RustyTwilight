@@ -186,6 +186,13 @@ impl Vehicle {
     ) -> Option<Source> {
         self.source_with_flags(data, tile_cost, wind, false)
     }
+    pub(super) fn has_working_engine(&self, data: &VehicleCatalog, animal: bool) -> bool {
+        self.working(data).any(|(_, d)| {
+            d.flags.contains("ENGINE")
+                && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
+        })
+    }
+
     pub(super) fn source_with_flags(
         &self,
         data: &VehicleCatalog,
@@ -193,17 +200,31 @@ impl Vehicle {
         wind: bool,
         animal: bool,
     ) -> Option<Source> {
+        self.source_with_load(data, tile_cost, wind, animal, 1000)
+    }
+
+    pub(super) fn source_with_load(
+        &self,
+        data: &VehicleCatalog,
+        tile_cost: u16,
+        wind: bool,
+        animal: bool,
+        load_permille: u32,
+    ) -> Option<Source> {
         let mut pedals = None;
         let mut wind_src = None;
         for (part, engine) in self.working(data).filter(|(_, d)| {
             d.flags.contains("ENGINE")
                 && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
         }) {
-            // A road tile costs two. Increase demand on rough ground.
-            let demand = u64::from(engine.consumption.max(1))
+            // A road tile costs two. Increase demand on rough ground and scale
+            // by throttle load (1000 permille = wide-open throttle, #460).
+            let demand = (u64::from(engine.consumption.max(1))
                 * u64::from(tile_cost.max(2))
                 * u64::from(super::faults::fuel_factor(part))
-                / 2;
+                * u64::from(load_permille)
+                / 2_000)
+                .max(1);
             for fuel in &engine.fuels {
                 match fuel.as_str() {
                     "muscle" => pedals = Some(Source::Pedals),
@@ -541,6 +562,8 @@ impl World<'_> {
         }
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+        let fuel_scaling = self.in_wave(crate::world::gates::VEH_FUEL_LOAD_SCALING);
+        let driving_skill = self.skill("driving");
         if let Some(mut fleet) = self.fleet.take() {
             // Accessories can spend the last charge needed for motion
             // after the driving action paid for its own engine work.
@@ -548,11 +571,19 @@ impl World<'_> {
                 let state = &mut fleet.state;
                 for i in 0..state.vehicles.len() {
                     let v = &state.vehicles[i];
+                    let load = if !fuel_scaling || v.speed == 0 {
+                        1000
+                    } else {
+                        super::noise::skilled(
+                            super::noise::throttle_load(v.speed, v.speed, false).unwrap_or(1000),
+                            driving_skill,
+                        )
+                    };
                     if v.speed != 0
                         && !v.is_upper_deck()
                         && state
                             .whole(v)
-                            .source_with_flags(&fleet.data, 2, wind, animal)
+                            .source_with_load(&fleet.data, 2, wind, animal, load)
                             .is_none()
                     {
                         let v = &mut state.vehicles[i];

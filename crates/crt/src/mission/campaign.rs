@@ -1159,7 +1159,15 @@ impl Mission<'_> {
     }
 
     pub(crate) fn survivor_name(&self) -> Option<&str> {
-        self.character_options()?.name.as_deref()
+        self.character_options()
+            .and_then(|o| o.name.as_deref())
+            .or_else(|| {
+                self.compatibility
+                    .as_deref()
+                    .and_then(|c| c.imported.as_ref())
+                    .map(|save| save.name())
+                    .filter(|name| !name.is_empty())
+            })
     }
 
     pub fn training(&self) -> Option<&crt_core::character::Training> {

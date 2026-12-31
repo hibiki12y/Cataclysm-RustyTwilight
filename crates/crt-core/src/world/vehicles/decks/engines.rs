@@ -90,18 +90,40 @@ impl World<'_> {
         result
     }
 
-    /// The engine of any deck that can pay for a turn of driving.
+    /// Throttle load in permille for one driving step (`1000` pre-gate,
+    /// `acoustics::load` scaled by driving skill under `VEH_FUEL_LOAD_SCALING`, #460).
+    pub(in crate::world::vehicles) fn drive_load(&self, before: i8, after: i8) -> u32 {
+        if !self.in_wave(crate::world::gates::VEH_FUEL_LOAD_SCALING) {
+            return 1000;
+        }
+        let base = super::super::noise::throttle_load(before, after, false).unwrap_or(10);
+        super::super::noise::skilled(base, self.skill("driving"))
+    }
+
+    /// The engine of any deck that can pay for a turn of driving at full load.
     pub(in crate::world::vehicles) fn drive_source(
         &self,
         v: &Vehicle,
         data: &VehicleCatalog,
         tile_cost: u16,
     ) -> Option<Source> {
-        self.whole(v).source_with_flags(
+        self.drive_source_at(v, data, tile_cost, 1000)
+    }
+
+    /// The engine of any deck that can pay for a turn of driving at `load_permille`.
+    pub(in crate::world::vehicles) fn drive_source_at(
+        &self,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+        tile_cost: u16,
+        load_permille: u32,
+    ) -> Option<Source> {
+        self.whole(v).source_with_load(
             data,
             tile_cost,
             self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
             self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+            load_permille,
         )
     }
 

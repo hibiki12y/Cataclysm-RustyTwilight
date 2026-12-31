@@ -603,6 +603,7 @@ pub(in crate::world) struct SightPass {
     pub(super) neighbor_view: Option<Box<crt_kernel::BitGrid256>>,
     pub(super) sky: u8,
     pub(super) blindfold: bool,
+    pub(super) clairvoyance: u16,
     pub(super) shell: bool,
     pub(super) limit: Option<u16>,
     pub(super) reach: Reach,
@@ -751,6 +752,7 @@ impl World<'_> {
             neighbor_view: None,
             sky: self.ambient_light(),
             blindfold: self.bionic_active("bio_blindfold"),
+            clairvoyance: self.relic_clairvoyance(),
             shell: sight.shell,
             limit: sight.limit,
             reach: self.plain_reach(&sight),
@@ -973,7 +975,9 @@ impl World<'_> {
         if self.map.at(p).is_none() {
             return 0;
         }
-        if self.debug_clairvoyance() {
+        if self.debug_clairvoyance()
+            || (pass.clairvoyance > 0 && pass.shape.between(pass.player, p) <= pass.clairvoyance)
+        {
             return 100;
         }
         self.senses.as_ref().map_or(100, |s| {
@@ -1047,6 +1051,12 @@ impl World<'_> {
         }
         if pass.blindfold && p != pass.player {
             return false;
+        }
+        if pass.clairvoyance > 0
+            && pass.shape.between(pass.player, p) <= pass.clairvoyance
+            && self.map.at(p).is_some()
+        {
+            return true;
         }
         if pass.shell && pass.shape.between(pass.player, p) > 2
             || pass

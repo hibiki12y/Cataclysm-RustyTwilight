@@ -51,9 +51,10 @@
 // Release 0.248.0 ended at 77dfd8e6a9e23d6673dd26935c194e58f54c1b3c.
 // Release 0.249.0 ended at 74a48049636c6ab837602eb316470f019073e10e.
 // Release 0.250.0 ended at cce7ed64cc5e460f883721009e69676b1f22c741.
+// Release 0.251.0 ended at 52999b8acf98f9508015dc11d277ee949ef43883.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 44;
+pub const OPEN: u16 = 45;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -102,6 +103,9 @@ pub const BIONIC_ENCHANTMENTS: u16 = 30; // #230 installed bionic enchantments
 pub const BIONIC_LEARNED_SPELLS: u16 = 32; // #282 bionic learned_spells teach/forget on install/removal
 pub const ENCHANTMENT_BONUS_DODGE: u16 = 32; // #283 BONUS_DODGE enchantment on dodge attempts
 pub const ENCHANTMENT_CLIMATE_CONTROL: u16 = 32; // #284 CLIMATE_CONTROL* enchantments in thermal tick
+pub const ENCHANTMENT_MOVE_COST: u16 = OPEN; // MOVE_COST enchantment values (Arcana/MagicalNights/Aftershock)
+pub const ENCHANTMENT_CLAIRVOYANCE: u16 = OPEN; // CLAIRVOYANCE enchantment values (Arcana/relics/effects)
+pub const RELIC_ENCH_EFFECTS: u16 = OPEN; // #439 apply base_enchantments of relic/bionic ench_effects
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
@@ -422,6 +426,7 @@ pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
+pub const VEH_FUEL_LOAD_SCALING: u16 = OPEN; // power.rs, drive.rs, save.rs: scale drive fuel demand by acoustics::load and driving skill (#460)
 pub const VEH_GENERATORS: u16 = 3; // V18
 pub const VEH_HARNESS: u16 = 3; // V12
 pub const VEH_IGNITION: u16 = 3; // V05, V06
@@ -490,8 +495,9 @@ pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behi
 pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
-pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = OPEN; // skip unwalkable intermediate elevator floors (#432)
+pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
+pub const W_VENDING_EMPTY_WRAPPERS: u16 = OPEN; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
