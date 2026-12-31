@@ -96,7 +96,7 @@ test('the overmap switches reach the server and the text map follows them', t =>
     entries: [{ coord: { x: at(2)[0], y: -4 }, z: -1, text: 'N:private', symbol: 'N' }],
   };
   snapshot.chart_tiles = { center: at(0), size: [63, 29], view: {}, cities: [[[-26, -4], '서울'], [[-16, -4], '부산']] };
-  for (const key of 'OACT') {
+  for (const key of 'OACTHw') {
     assert.deepEqual(input(key), { kind: 'command', command: { cmd: 'press', key: { char: key } } });
   }
   assert.deepEqual(input('B'), { kind: 'local', action: 'note_B' });
@@ -105,7 +105,30 @@ test('the overmap switches reach the server and the text map follows them', t =>
   render();
   // The name under the cursor is left out.
   assert.equal(row(), '#'.repeat(19) + '서울' + '#'.repeat(9) + '!N' + '#'.repeat(29));
-  snapshot.chart_tiles = { ...snapshot.chart_tiles, view: { bare: true }, cities: [] };
+  snapshot.chart_tiles = {
+    ...snapshot.chart_tiles,
+    view: {},
+    hordes: [{ at: at(3), size: 4 }, { at: at(4), size: 8 }],
+  };
+  snapshot.map_notes.mark_cells.push({ at: at(3), known: true }, { at: at(4), known: true });
+  render();
+  assert.equal(row().slice(32, 34), 'zZ');
+  snapshot.chart_tiles = { ...snapshot.chart_tiles, view: { no_hordes: true } };
+  render();
+  assert.equal(row().slice(32, 34), '##');
+  snapshot.chart_tiles = {
+    ...snapshot.chart_tiles,
+    weather: { id: 'rain', glyph: 'o', fg: 14, bg: 4, origin: [at(0)[0], -4], range: 2 },
+  };
+  // Underground (z = -1) hides weather overlay just like BN.
+  render();
+  assert.equal(row().slice(27, 32), '###!N');
+  snapshot.chart_tiles = { ...snapshot.chart_tiles, center: [at(0)[0], -4, 0] };
+  snapshot.map_notes = { ...snapshot.map_notes, center: [at(0)[0], -4, 0] };
+  render();
+  assert.equal(row().slice(27, 32), 'ooooo');
+  snapshot.chart_tiles = { ...snapshot.chart_tiles, center: at(0), view: { bare: true }, cities: [], weather: undefined, hordes: [] };
+  snapshot.map_notes = { ...snapshot.map_notes, center: at(0) };
   render();
   assert.equal(row(), '#'.repeat(63));
 });

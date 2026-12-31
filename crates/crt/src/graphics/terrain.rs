@@ -273,8 +273,12 @@ impl Display<'_, '_> {
                 return self.ground_fill(square, Color::RGB(15, 22, 26))
             }
             None => return Ok(()),
-            Some(Cell::Memory { glyph, .. }) => {
+            Some(Cell::Memory { glyph, vehicle, .. }) => {
                 self.ground_fill(square, Color::RGB(32, 42, 48))?;
+                if let Some(vehicle) = vehicle {
+                    self.vehicle(scene, vehicle, square)?;
+                    return self.ground_fill(square, Color::RGBA(24, 28, 32, 110));
+                }
                 return self.center(square, 0, &glyph.to_string(), Color::RGB(112, 133, 143));
             }
             Some(Cell::Shown { terrain, .. }) => terrain,

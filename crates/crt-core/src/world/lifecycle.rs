@@ -23,7 +23,9 @@ mod harvest;
 pub(super) use fungus::Conversion;
 mod imported;
 mod migration;
-pub use migration::{HordeSighting, OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};
+pub use migration::{
+    HordeSighting, OvermapHorde, OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES,
+};
 mod native;
 mod offspring;
 pub(super) use offspring::Offspring;

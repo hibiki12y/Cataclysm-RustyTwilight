@@ -43,6 +43,7 @@ impl<'a> Past<'a> {
             glyph,
             terrain: known.map(|(terrain, _)| terrain),
             furniture: known.and_then(|(_, furniture)| furniture),
+            vehicle: None,
         }
     }
 }

@@ -611,7 +611,35 @@ impl View {
             unseen,
         ];
         let view = session.scenario_controls.map_view;
-        let cities = path.map_or_else(Vec::new, |_| atlas.cities(lang, z));
+        let overlays = game.world.in_wave(crt_core::gates::UI_OVERMAP_OVERLAYS);
+        let [px, py, _] = session.overmap_player();
+        let sight = game.world.overmap_sight_range();
+        let weather_overlay = if overlays && view.show_weather && z >= 0 {
+            game.world.weather().and_then(|w| {
+                let (glyph, color) = game.world.map().catalog().weather_map_display(&w.id)?;
+                let (fg, bg) = map_colors(color);
+                Some((glyph, fg, bg, u32::from(sight.saturating_mul(2))))
+            })
+        } else {
+            None
+        };
+        let hordes: HashMap<[i32; 3], u16> = if overlays && !view.bare && !view.no_hordes {
+            game.world
+                .overmap_hordes(z)
+                .into_iter()
+                .filter(|h| {
+                    let dx = h.at[0].abs_diff(px);
+                    let dy = h.at[1].abs_diff(py);
+                    dx * dx + dy * dy <= u32::from(sight) * u32::from(sight)
+                })
+                .map(|h| (h.at, h.size))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let cities = path
+            .filter(|_| weather_overlay.is_none())
+            .map_or_else(Vec::new, |_| atlas.cities(lang, z));
         let labels = city_letters(&cities, [x, y], [radius_x, radius_y]);
         // The marks of the player are as private as the route.
         let marks = path.map(|_| &session.map_notes);
@@ -656,6 +684,29 @@ impl View {
                     legend.push(tile);
                 }
                 let at = [x.saturating_add(dx), y.saturating_add(dy), z];
+                if let Some((wglyph, wfg, wbg, wrange)) = weather_overlay {
+                    let wx = at[0].abs_diff(px);
+                    let wy = at[1].abs_diff(py);
+                    if tile.glyph != '@' && wx * wx + wy * wy <= wrange * wrange {
+                        tile.glyph = wglyph;
+                        tile.fg = wfg;
+                        tile.bg = wbg;
+                    }
+                }
+                if let Some(&size) = hordes.get(&at).filter(|_| known.is_some()) {
+                    if tile.glyph != '@' && !tile.target {
+                        tile.glyph = if size > 6 { 'Z' } else { 'z' };
+                        tile.fg = 2;
+                        let hlabel = if size > 6 {
+                            lang.text("큰 무리", "Large horde")
+                        } else {
+                            lang.text("무리", "Horde")
+                        };
+                        if !legend.iter().any(|entry| entry.name == hlabel) {
+                            legend.push(AtlasTile::marker(hlabel, tile.glyph, 2));
+                        }
+                    }
+                }
                 if let Some(marks) = marks.filter(|_| !tile.target && tile.glyph != '@') {
                     if known.is_some() {
                         if marks.is_explored(at) {
@@ -723,6 +774,8 @@ impl View {
                 (true, "A 지형 코드", "A land use"),
                 (true, "C 도시", "C cities"),
                 (true, "T 오솔길", "T trails"),
+                (overlays, "H 무리", "H hordes"),
+                (overlays, "w 날씨", "w weather"),
             ] {
                 let hint = lang.text(ko, en);
                 let gap = if keys.is_empty() { "" } else { "  " };
@@ -1227,7 +1280,11 @@ impl View {
             );
             return lines;
         }
-        let sightings = game.world.horde_sightings();
+        let sightings = if !session.scenario_controls.map_view.no_hordes {
+            game.world.horde_sightings()
+        } else {
+            Vec::new()
+        };
         let marker = |region| {
             notes.get(region).map(|n| n.symbol).or_else(|| {
                 sightings

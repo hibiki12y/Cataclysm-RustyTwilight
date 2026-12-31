@@ -102,6 +102,30 @@ impl World<'_> {
             seed: mixed(mount),
         })
     }
+
+    /// Reconstruct display metadata for a memorized vehicle part without
+    /// inspecting the live vehicle list.
+    pub fn remembered_vehicle_look<'w>(
+        &'w self,
+        mem: &crate::RememberedVehicle,
+    ) -> Option<DisplayedPart<'w>> {
+        let (part, def) = self.fleet.as_ref()?.data.parts().get_key_value(&mem.part)?;
+        let glyph = match (mem.open, mem.broken) {
+            (true, _) => '\'',
+            (_, true) => def.broken_symbol,
+            _ => def.symbol,
+        };
+        Some(DisplayedPart {
+            part: part.as_str(),
+            looks: &def.looks,
+            glyph: turned_symbol(glyph, mem.facing),
+            color: &def.color,
+            open: mem.open,
+            broken: mem.broken,
+            laden: false,
+            seed: mem.seed,
+        })
+    }
 }
 
 /// BN `tileray::dir_symbol`, then `special_symbol` for the lines.

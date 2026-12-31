@@ -63,6 +63,14 @@ pub(super) enum Remembered {
     AlikeKept(char, Vec<i64>, u8),
     OneKind(u16, u16, char, WireSprite, Option<WireSprite>),
     AlikeKind(char, Vec<i64>, WireSprite, Option<WireSprite>),
+    OneVehicle(
+        u16,
+        u16,
+        char,
+        Option<WireSprite>,
+        Option<WireSprite>,
+        Box<super::WireVehicleTile>,
+    ),
 }
 
 /// Squares are counted along the rows of the map. A number from zero up goes
@@ -194,10 +202,17 @@ pub(super) fn group_memory(mem: Vec<(WireCell, bool)>, width: u16, group: bool) 
             glyph,
             terrain,
             furniture,
+            vehicle,
         } = cell
         else {
             continue;
         };
+        if let Some(vehicle) = vehicle {
+            out.push(Remembered::OneVehicle(
+                at.x, at.y, glyph, terrain, furniture, vehicle,
+            ));
+            continue;
+        }
         let was = match terrain {
             None => Was::Unknown,
             Some(_) if kept => Was::Kept,

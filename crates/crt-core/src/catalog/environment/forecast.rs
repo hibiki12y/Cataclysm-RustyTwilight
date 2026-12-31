@@ -201,6 +201,11 @@ pub(super) struct Condition {
     /// `sun_intensity` none: the weather lets no sunlight through.
     #[serde(skip)]
     sunless: bool,
+    /// Overmap overlay color and glyph from BN `weather_type`.
+    #[serde(skip)]
+    map_color: String,
+    #[serde(skip)]
+    glyph: Option<char>,
 }
 impl Condition {
     pub(super) fn read(mut row: Value) -> Result<Self> {
@@ -230,12 +235,16 @@ impl Condition {
         };
         let sunny = matches!(row["sun_intensity"].as_str(), Some("normal" | "high"));
         let sunless = row["sun_intensity"] == "none";
+        let map_color = row["map_color"].as_str().unwrap_or_default().to_owned();
+        let glyph = row["glyph"].as_str().and_then(|s| s.chars().next());
         Ok(Self {
             sunny,
             precipitation,
             sunless,
             storm,
             storm_fault,
+            map_color,
+            glyph,
             ..serde_json::from_value(row)?
         })
     }
@@ -304,6 +313,13 @@ impl super::Climate {
 }
 
 impl Catalog {
+    /// Overmap glyph and BN color name for a weather type.
+    pub fn weather_map_display(&self, id: &str) -> Option<(char, &str)> {
+        let w = self.climate.types.get(id)?;
+        let glyph = w.glyph?;
+        (!w.map_color.is_empty()).then_some((glyph, w.map_color.as_str()))
+    }
+
     /// Whether the sun of this weather is strong enough for a lens.
     pub(crate) fn sunny_weather(&self, id: &str) -> bool {
         self.climate.types.get(id).is_some_and(|w| w.sunny)

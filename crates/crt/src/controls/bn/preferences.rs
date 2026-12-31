@@ -78,6 +78,12 @@ pub(crate) struct MapView {
     pub(crate) no_cities: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) no_trails: bool,
+    /// Hide monster horde markers (`H`, default ON matching BN `overmap_show_hordes`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) no_hordes: bool,
+    /// Show visible weather overlay (`w`, default OFF matching BN `overmap_visible_weather`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) show_weather: bool,
 }
 
 impl MapView {
@@ -92,6 +98,8 @@ impl MapView {
             'A' => &mut self.land_use,
             'C' => &mut self.no_cities,
             'T' => &mut self.no_trails,
+            'H' => &mut self.no_hordes,
+            'w' => &mut self.show_weather,
             _ => return false,
         };
         *switch = !*switch;
@@ -140,6 +148,11 @@ impl ScenarioControls {
             self.sound_display.is_default() && self.auto_notes.is_default()
                 || mission.world.in_wave(gates::UI_WORLD_OPTIONS),
             "the options window needs newer rules"
+        );
+        ensure!(
+            (!self.map_view.no_hordes && !self.map_view.show_weather)
+                || mission.world.in_wave(gates::UI_OVERMAP_OVERLAYS),
+            "overmap overlays need newer rules"
         );
         ensure!(
             self.auto_notes.switched.iter().all(|id| mission

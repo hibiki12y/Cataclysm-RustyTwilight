@@ -281,6 +281,16 @@ pub struct WorldSnapshot {
     combat: Option<Combat>,
     ranged: Option<RangedState>,
     feedback: Feedback,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    facing: Option<crate::Direction>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    face_left: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    overmap_hordes: Vec<super::lifecycle::OvermapHorde>,
 }
 
 impl WorldSnapshot {
@@ -469,6 +479,9 @@ impl<'a> World<'a> {
             },
             combat: self.combat_rules.as_ref().map(Combat::save),
             ranged: self.saved_ranged(),
+            facing: self.facing,
+            face_left: self.face_left,
+            overmap_hordes: self.overmap_hordes.clone(),
             feedback: Feedback {
                 damage_taken: self.damage_taken,
                 collapse: self.collapse,
@@ -885,6 +898,22 @@ impl<'a> World<'a> {
         next.validate_mana()?;
         next.validate_features(self)?;
         next.validate_distant_chat()?;
+        ensure!(
+            (s.facing.is_none() && !s.face_left) || next.in_wave(super::gates::SURVIVOR_FACING),
+            "facing needs newer rules"
+        );
+        ensure!(
+            s.overmap_hordes.is_empty()
+                || (next.in_wave(super::gates::UI_OVERMAP_OVERLAYS)
+                    && s.overmap_hordes.len() <= 4096
+                    && s.overmap_hordes
+                        .iter()
+                        .all(|h| h.size > 0 && (-10..=10).contains(&h.at[2]))),
+            "invalid overmap hordes"
+        );
+        next.facing = s.facing;
+        next.face_left = s.face_left;
+        next.overmap_hordes = s.overmap_hordes.clone();
         next.pool_sprinkler_tanks();
         *self = next;
         Ok(())
