@@ -338,8 +338,10 @@ impl Selector {
             return targets.contains(&it.id);
         }
         if let Some(at) = it.position {
-            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
-                || !world.can_pick_up_at(at)
+            if !matches!(
+                self,
+                Self::Eat | Self::Read | Self::Disassemble | Self::Wear
+            ) || !world.can_pick_up_at(at)
             {
                 return false;
             }
@@ -348,10 +350,19 @@ impl Selector {
             Self::Inventory | Self::InventoryItem { .. } | Self::Compare => true,
             Self::Apply | Self::ReloadItem | Self::Unload | Self::Wield => false,
             // BN also shows what cannot go on, with the reason.
-            Self::Wear => {
-                matches!(world.dress_change(it.id), Outcome::Worn(_))
-                    || !ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
-            }
+            Self::Wear => match it.position {
+                Some(_) => {
+                    world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+                        && (matches!(
+                            world.pickup_equip_preview(it.id, crt_core::PickupGear::Wear),
+                            Outcome::Worn(_)
+                        ) || !ratings::worn(world, it.id) && world.wear_denial(it.id).is_some())
+                }
+                None => {
+                    matches!(world.dress_change(it.id), Outcome::Worn(_))
+                        || !ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
+                }
+            },
             Self::TakeOff => {
                 matches!(world.dress_change(it.id), Outcome::Removed(_))
                     || ratings::worn(world, it.id) && world.wear_denial(it.id).is_some()
@@ -436,7 +447,9 @@ impl ItemMenu {
 
     pub(crate) fn selector_confirm(&self, lang: Language) -> Option<&'static str> {
         let selector = self.selector?;
-        Some(if self.selector_prompt() {
+        Some(if self.letter.is_some() {
+            lang.text("취소", "Cancel")
+        } else if self.selector_prompt() {
             lang.text("확인", "Confirm")
         } else {
             match selector {
@@ -767,7 +780,8 @@ impl Session<'_> {
         }
         if self.menu.editing {
             self.menu.editing = false;
-            self.menu.filter.clear();
+            self.menu.filter = self.menu.previous_filter.take().unwrap_or_default();
+            self.menu.id = self.menu.previous_id.take();
         } else if self.menu.selector_prompt() {
             self.menu.aiming = false;
             self.menu.confirm_meal = false;
@@ -972,6 +986,10 @@ impl Session<'_> {
             }
             Selector::Wield if lies(world, it) => return self.wield_from_ground(it.id),
             Selector::Wield => wield_key(world, it.id),
+            Selector::Wear if lies(world, it) => {
+                self.reach_for(it.id, crt_core::PickupGear::Wear)?;
+                return Ok(());
+            }
             Selector::Wear | Selector::TakeOff => wear_key(world, it.id),
             Selector::Read => 'b',
             Selector::Eat => '!',
@@ -1009,3 +1027,156 @@ mod target_tests;
 mod tests;
 #[cfg(test)]
 mod wield_tests;
+
+#[cfg(test)]
+mod issue_tests {
+    use super::*;
+    use crate::{
+        client::{
+            tests::{assert_same, shelter, Table},
+            Command, Input,
+        },
+        controls::gear_testing::{give, reload},
+    };
+
+    /// What: cancelling a filter edit in Multidrop restores the previous
+    /// confirmed filter and selected item (including after reload), while
+    /// confirming an empty string clears the filter.
+    /// Why: issue #312 showed Esc wiping the active filter and switching the
+    /// selection from the lighter to the pocket knife.
+    /// How: open Multidrop with a pocket knife and lighter, filter `lighter`,
+    /// start editing `foo`, cancel with Esc (and once across reload), confirm
+    /// the dropped item is the lighter, then confirm an empty filter clears it.
+    #[test]
+    fn multidrop_cancel_filter_restores_previous_filter_and_selection() {
+        let mut run = shelter();
+        let knife = give(&mut run, "knife_folding");
+        let lighter = give(&mut run, "lighter");
+        let mut desk = Table::new(&run);
+        desk.done(Command::Action { id: "drop".into() }, &mut run);
+        desk.press(Input::Char('/'), &mut run);
+        desk.done(
+            Command::Text {
+                text: "lighter".into(),
+            },
+            &mut run,
+        );
+        desk.press(Input::Enter, &mut run);
+        assert_eq!(run.menu.filter, "lighter");
+        let rows = run.menu.rows(&run.mission.world, run.mode);
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|it| run.mission.world.item_id(it.kind) == "lighter"));
+        let chosen_lighter = rows[0].id;
+        assert!(!rows.iter().any(|it| it.id == knife));
+
+        // Replace with a bogus term, save mid-edit, reload, then cancel with Esc.
+        desk.press(Input::Char('/'), &mut run);
+        desk.done(Command::Text { text: "foo".into() }, &mut run);
+        let mut restored = reload(&run);
+        assert_same(&run, &restored, "mid-edit multidrop filter");
+        desk.press(Input::Esc, &mut restored);
+        assert!(!restored.menu.editing);
+        assert_eq!(restored.menu.filter, "lighter");
+        let rows = restored.menu.rows(&restored.mission.world, restored.mode);
+        assert_eq!(rows[restored.menu.index(&rows).unwrap()].id, chosen_lighter);
+        assert_ne!(rows[restored.menu.index(&rows).unwrap()].id, knife);
+
+        // Confirming an empty filter explicitly still clears it.
+        desk.press(Input::Char('/'), &mut restored);
+        desk.press(Input::Enter, &mut restored);
+        assert!(!restored.menu.editing);
+        assert!(restored.menu.filter.is_empty());
+        let all = restored.menu.rows(&restored.mission.world, restored.mode);
+        assert!(all.iter().any(|it| it.id == knife));
+        assert!(all.iter().any(|it| it.id == chosen_lighter));
+
+        // Re-filter `lighter`, cancel `foo`, mark with Right and drop with Enter.
+        desk.press(Input::Char('/'), &mut run);
+        desk.press(Input::Esc, &mut run);
+        assert_eq!(run.menu.filter, "lighter");
+        desk.press(Input::Right, &mut run);
+        desk.press(Input::Enter, &mut run);
+        assert_eq!(
+            run.mission
+                .world
+                .instance(chosen_lighter)
+                .and_then(|i| i.position),
+            Some(run.mission.world.player())
+        );
+        assert_eq!(
+            run.mission.world.instance(knife).and_then(|i| i.position),
+            None
+        );
+        let _ = lighter;
+    }
+
+    /// What: the direct `Wear` selector includes reachable ground wearables
+    /// (equipping them via the same `EquipPickup(Wear)` path as `g -> W`) and
+    /// excludes out-of-reach ground wearables.
+    /// Why: issue #314 showed `Wear` reporting nothing to wear while pickup
+    /// could equip a sheet underfoot.
+    /// How: drop a sheet underfoot, place another sheet outside reach radius 1,
+    /// open `Wear`, confirm only the underfoot sheet appears, and wear it.
+    #[test]
+    fn wear_selector_includes_reachable_ground_sheet_and_excludes_far_one() {
+        let mut run = shelter();
+        let near = give(&mut run, "sheet");
+        let here = run.mission.world.player();
+        assert!(matches!(
+            run.mission.world.apply(Action::Drop {
+                id: near,
+                count: 1,
+                position: here,
+            }),
+            Outcome::Dropped(_)
+        ));
+        let far_pos = crt_core::Point {
+            x: here.x + 2,
+            y: here.y,
+        };
+        let far = run
+            .mission
+            .world
+            .place_single_by_id(far_pos, "sheet")
+            .unwrap();
+        assert_eq!(
+            run.mission.world.instance(near).and_then(|i| i.position),
+            Some(here)
+        );
+        assert_eq!(
+            run.mission.world.instance(far).and_then(|i| i.position),
+            Some(far_pos)
+        );
+
+        let mut desk = Table::new(&run);
+        desk.done(Command::Action { id: "wear".into() }, &mut run);
+        let rows = run.menu.rows(&run.mission.world, run.mode);
+        assert!(rows.iter().any(|it| it.id == near), "near sheet listed");
+        assert!(!rows.iter().any(|it| it.id == far), "far sheet excluded");
+        run.menu.id = Some(near);
+        desk.press(Input::Enter, &mut run);
+        assert!(
+            run.mission.world.worn_armor_ids().any(|id| id == near),
+            "near sheet worn directly"
+        );
+        let mut copy = shelter();
+        let copy_near = give(&mut copy, "sheet");
+        let copy_here = copy.mission.world.player();
+        assert!(matches!(
+            copy.mission.world.apply(Action::Drop {
+                id: copy_near,
+                count: 1,
+                position: copy_here,
+            }),
+            Outcome::Dropped(_)
+        ));
+        copy.mission
+            .world
+            .place_single_by_id(far_pos, "sheet")
+            .unwrap();
+        copy.replay(run.commands()).unwrap();
+        assert_same(&run, &copy, "wear ground sheet replay");
+    }
+}

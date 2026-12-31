@@ -140,7 +140,15 @@ impl View {
                     .items_at(pos)
                     .first()
                     .filter(|_| gaze.sees_items(pos))
-                    .map(|&(item, n)| format!("{terrain} / {} ×{n}", self.item(mission, item).1))
+                    .map(|&(item, n)| {
+                        let units = world
+                            .ground_instances_at(pos)
+                            .filter(|it| it.kind == item)
+                            .map(|it| world.item_units(it.id))
+                            .fold(0_u32, u32::saturating_add);
+                        let shown = units.max(n);
+                        format!("{terrain} / {} ×{shown}", self.item(mission, item).1)
+                    })
             };
             // A danger comes before everything else. A stain comes last, so
             // a line that is too long loses the stain and not the thing.
@@ -154,5 +162,85 @@ impl View {
             };
         }
         terrain.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        client::tests::shelter,
+        controls::gear_testing::give,
+        view::{Language, View},
+    };
+    use crt_core::Action;
+
+    /// What: map hover/LOOK tooltip displays summed `item_units` for
+    /// count-by-charges stacks (`nail ×4` -> `nail ×2`) while single items stay `×1`.
+    /// Why: issue #315 showed `nail ×1` because `items_at` counts physical batches.
+    /// How: drop 4 nails on the shelter floor, inspect in EN and KO, pick up 2
+    /// nails, inspect again, and check a single rock shows `×1`.
+    #[test]
+    fn map_tooltip_counts_units_for_charge_stacks_and_single_items() {
+        let mut game = shelter();
+        let nails = give(&mut game, "nail");
+        let here = game.mission.world.player();
+        // Drop 4 of the 100-charge nail pack underfoot.
+        assert!(matches!(
+            game.mission.world.apply(Action::DropCharges {
+                id: nails,
+                count: 4,
+                position: here,
+            }),
+            crt_core::Outcome::Dropped(_)
+        ));
+
+        let en = View {
+            language: Language::En,
+            color: false,
+        };
+        let ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        let tip_en = en.inspect(&game.mission, here);
+        let tip_ko = ko.inspect(&game.mission, here);
+        assert!(tip_en.ends_with("×4"), "{tip_en}");
+        assert!(tip_ko.ends_with("×4"), "{tip_ko}");
+
+        // Pick up 2 nails via the real pickup menu.
+        let mut desk = crate::client::tests::Table::new(&game);
+        let ground_nail = game
+            .mission
+            .world
+            .ground_instances_at(here)
+            .find(|it| game.mission.world.item_id(it.kind) == "nail")
+            .unwrap()
+            .id;
+        desk.done(
+            crate::client::Command::Action {
+                id: "pickup".into(),
+            },
+            &mut game,
+        );
+        game.menu.id = Some(ground_nail);
+        desk.press(crate::client::Input::Char('2'), &mut game);
+        desk.press(crate::client::Input::Right, &mut game);
+        desk.press(crate::client::Input::Enter, &mut game);
+        let tip_en = en.inspect(&game.mission, here);
+        let tip_ko = ko.inspect(&game.mission, here);
+        assert!(tip_en.ends_with("×2"), "{tip_en}");
+        assert!(tip_ko.ends_with("×2"), "{tip_ko}");
+
+        // A single non-charge item on an open adjacent tile still reports ×1.
+        let adj = crt_core::Direction::ALL
+            .into_iter()
+            .find_map(|d| {
+                here.neighbor(d)
+                    .filter(|&p| game.mission.world.can_drop_at(p))
+            })
+            .expect("open adjacent tile");
+        game.mission.world.place_single_by_id(adj, "rock").unwrap();
+        let rock_tip = en.inspect(&game.mission, adj);
+        assert!(rock_tip.ends_with("×1"), "{rock_tip}");
     }
 }

@@ -4,11 +4,17 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::crafting::{Recipe, RecipeCatalog, RecipeCategory};
+use crt_core::{
+    crafting::{Recipe, RecipeCatalog, RecipeCategory},
+    Named,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{CraftMenu, Entry, Mission, Mode, Session};
-use crate::{translate::Tongue, view::screen::unprintable};
+use crate::{
+    translate::Tongue,
+    view::{screen::unprintable, Language},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +81,8 @@ fn legal_query(s: &str) -> bool {
 /// results. Component and tool queries use the same ids as the requirements.
 fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
     let data = mission.world.map().catalog();
+    let en = Language::En;
+    let ko = Tongue::bundled_korean();
     query
         .split(',')
         .map(str::trim)
@@ -87,8 +95,19 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
             let text = |s: &str| s.to_lowercase().contains(value);
             let source =
                 |id: &str| text(id) || data.item_definition(id).is_some_and(|def| text(&def.name));
-            let item =
-                |id: &str| source(id) || text(Tongue::bundled_korean().item_name_by_id(data, id));
+            let item = |id: &str| source(id) || text(ko.item_name_by_id(data, id));
+            let skill = |id: &str| {
+                text(id)
+                    || text(en.skill(id))
+                    || text(en.named(data, Named::Skill, id))
+                    || text(ko.skill(id))
+                    || text(ko.named(data, Named::Skill, id))
+            };
+            let quality = |id: &str| {
+                text(id)
+                    || text(en.named(data, Named::Quality, id))
+                    || text(ko.named(data, Named::Quality, id))
+            };
             let found = match prefix {
                 "t" => recipe
                     .requirements
@@ -107,11 +126,11 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
                     .qualities
                     .iter()
                     .flatten()
-                    .any(|q| text(&q.id)),
-                "p" => recipe.skill_used.as_deref().is_some_and(text),
+                    .any(|q| quality(&q.id)),
+                "p" => recipe.skill_used.as_deref().is_some_and(skill),
                 "s" => {
-                    recipe.skill_used.as_deref().is_some_and(text)
-                        || recipe.required_skills.keys().any(|id| text(id))
+                    recipe.skill_used.as_deref().is_some_and(skill)
+                        || recipe.required_skills.keys().any(|id| skill(id))
                 }
                 "m" => {
                     mission.knows_recipe(&recipe.id) == matches!(value, "y" | "yes" | "true" | "1")
@@ -119,7 +138,7 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
                 _ => {
                     text(&recipe.id)
                         || source(&recipe.result)
-                        || text(Tongue::bundled_korean().result_name(&mission.world, recipe))
+                        || text(ko.result_name(&mission.world, recipe))
                 }
             };
             found != reject
@@ -595,5 +614,68 @@ impl Session<'_> {
             _ => bail!("choose a recipe or close the browser"),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod issue_tests {
+    use crate::{
+        client::{
+            tests::{shelter, Table},
+            Command, Input,
+        },
+        controls::Session,
+    };
+
+    fn search(desk: &mut Table, game: &mut Session<'static>, text: &str) {
+        desk.press(Input::Char('/'), game);
+        desk.done(Command::Text { text: text.into() }, game);
+        desk.press(Input::Enter, game);
+    }
+
+    /// What: crafting filters `p:`, `s:`, and `Q:` match visible English and
+    /// Korean skill/quality display names (case-insensitively) as well as IDs,
+    /// preserving exclusions and combined filters without advancing time.
+    /// Why: issue #300 showed players copying visible names from recipe details
+    /// got zero matches.
+    /// How: open crafting in the shelter and query `sheet` via IDs, EN/KO names,
+    /// exclusions, and combined filters.
+    #[test]
+    fn recipe_filters_match_visible_skill_and_quality_names() {
+        let mut game = shelter();
+        let before = game.mission.world.elapsed_moves();
+        let mut desk = Table::new(&game);
+        desk.done(Command::Action { id: "craft".into() }, &mut game);
+
+        let ids = |desk: &mut Table, game: &mut Session<'static>, query: &str| {
+            search(desk, game, query);
+            game.crafting
+                .display_rows(game)
+                .into_iter()
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let p_id = ids(&mut desk, &mut game, "p:tailor");
+        assert!(p_id.contains(&"sheet".to_owned()));
+        assert_eq!(ids(&mut desk, &mut game, "p:Tailoring"), p_id);
+        assert_eq!(ids(&mut desk, &mut game, "p:재봉"), p_id);
+
+        let s_id = ids(&mut desk, &mut game, "s:tailor");
+        assert!(s_id.contains(&"sheet".to_owned()));
+        assert_eq!(ids(&mut desk, &mut game, "s:Tailoring"), s_id);
+        assert_eq!(ids(&mut desk, &mut game, "s:재봉"), s_id);
+
+        let q_id = ids(&mut desk, &mut game, "Q:CUT");
+        assert!(q_id.contains(&"sheet".to_owned()));
+        assert_eq!(ids(&mut desk, &mut game, "Q:cutting"), q_id);
+        assert_eq!(ids(&mut desk, &mut game, "Q:절단"), q_id);
+
+        let combo = ids(&mut desk, &mut game, "p:Tailoring,Q:절단");
+        assert!(combo.contains(&"sheet".to_owned()));
+        let excluded = ids(&mut desk, &mut game, "p:Tailoring,-Q:cutting");
+        assert!(!excluded.contains(&"sheet".to_owned()));
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert_eq!(game.commands(), "");
     }
 }
