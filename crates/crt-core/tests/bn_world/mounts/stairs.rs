@@ -285,6 +285,92 @@ fn aligned_stairs_pass_a_hostile_without_a_second_key() {
     );
 }
 
+/// On foot, a hostile blocking an aligned or offset landing displaces the
+/// survivor to a free neighbor for 120 moves, matching BN vertical_move (#386),
+/// while pre-gate saves keep on-foot landings blocked.
+#[test]
+fn on_foot_stairs_pass_a_hostile_only_when_gated() {
+    let foot = |aligned: bool| {
+        let f = obstruction();
+        edit_native(&f, "test.sav", |save| {
+            save["player"]
+                .as_object_mut()
+                .unwrap()
+                .remove("mounted_creature");
+            save["player"]["effects"] = json!({});
+            let pets = save["active_monsters"].as_array_mut().unwrap();
+            pets[0]["mounted_player_id"] = json!(-1);
+            pets[0]["pos_abs"] = json!([-5, -7, 0]);
+            if aligned {
+                pets[1]["pos_abs"] = json!([-7, -7, -1]);
+            }
+        });
+        if aligned {
+            let path = f.0.join("maps/-1.-1.-1/-1.-1.-1.map");
+            fs::write(
+                path,
+                json!([{"version":30,"coordinates":[-1,-1,-1],
+                "terrain":[["t_floor",65],"t_stairs_up",["t_floor",78]]}])
+                .to_string(),
+            )
+            .unwrap();
+        }
+        f
+    };
+
+    // Aligned on-foot bypass
+    let s = foot(true).load().unwrap();
+    let mut w = game(&s);
+    let plan = w.native_stair_bypass(Down).unwrap();
+    assert!(w.native_stair_push(Down).is_none());
+    assert!(w.can_travel_native(Down));
+    assert_eq!(plan.moves, 120);
+    w.travel_native(Down).unwrap();
+    assert_eq!(w.elapsed_moves(), u64::from(plan.elapsed_moves));
+    assert_eq!(w.map().absolute_position(w.player()), Some([-8, -8, -1]));
+    let blocker = w
+        .monsters()
+        .iter()
+        .find(|m| m.kind.id() == "mon_zombie")
+        .unwrap();
+    assert_eq!(
+        w.map().absolute_position(blocker.position),
+        Some([-7, -7, -1])
+    );
+
+    // Offset on-foot confirmation
+    let s = foot(false).load().unwrap();
+    let mut w = game(&s);
+    let preview = w.native_stair_push(Down).unwrap();
+    assert_eq!(preview.moves, 120);
+    assert!(!w.can_travel_native(Down));
+    assert!(w.travel_native(Down).is_err());
+    w.confirm_native_stair_push(Down, &preview).unwrap();
+    assert_eq!(w.elapsed_moves(), u64::from(preview.elapsed_moves));
+    assert_eq!(w.map().absolute_position(w.player()), Some(preview.to));
+    let blocker = w
+        .monsters()
+        .iter()
+        .find(|m| m.kind.id() == "mon_zombie")
+        .unwrap();
+    assert_eq!(
+        w.map().absolute_position(blocker.position),
+        Some(preview.landing)
+    );
+
+    // Pre-gate wave keeps on-foot hostile landings blocked
+    for aligned in [true, false] {
+        let mut raw = serde_json::to_value(foot(aligned).load().unwrap()).unwrap();
+        rewind(&mut raw, "0.242.0");
+        let old_save: BnSave = serde_json::from_value(raw).unwrap();
+        let mut w = game(&old_save);
+        assert!(w.native_stair_bypass(Down).is_none());
+        assert!(w.native_stair_push(Down).is_none());
+        assert!(!w.can_travel_native(Down));
+        assert!(w.travel_native(Down).is_err());
+    }
+}
+
 /// No ordinary action can accept the warning. The confirmed move spends
 /// twenty rider moves, keeps the hostile in place and survives a reload.
 #[test]

@@ -3386,19 +3386,22 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["stairs"] = json!({"down":game.can_travel_vertical(Vertical::Down),"up":game.can_travel_vertical(Vertical::Up)});
-            if game.world.native_mount_stairs_enabled() && game.world.is_riding() {
-                let mut costs = Vec::new();
-                for (name, dir) in [("down", Vertical::Down), ("up", Vertical::Up)] {
-                    if game.can_travel_vertical(dir) {
-                        let bypass = game.world.native_stair_bypass(dir);
+            let riding = game.world.native_mount_stairs_enabled() && game.world.is_riding();
+            let mut costs = Vec::new();
+            for (name, dir) in [("down", Vertical::Down), ("up", Vertical::Up)] {
+                if game.can_travel_vertical(dir) {
+                    let bypass = game.world.native_stair_bypass(dir);
+                    if riding {
                         costs.push((name, bypass.as_ref().map_or(0, |p| p.moves)));
-                        if let Some(plan) = bypass {
-                            result["stairs"]["bypass"][name] = json!(plan);
-                        }
                     }
-                    if let Some(plan) = game.stair_push_plan(dir) {
-                        result["stairs"]["push"][name] = json!(plan);
+                    if let Some(plan) = bypass {
+                        result["stairs"]["bypass"][name] = json!(plan);
                     }
+                }
+                if let Some(plan) = game.stair_push_plan(dir) {
+                    result["stairs"]["push"][name] = json!(plan);
+                }
+                if riding {
                     if let Some(block) = game.world.mount_stair_block(dir) {
                         result["stairs"]["mount_block"][name] = match block {
                             crt_core::MountStairBlock::Stairs => "stairs",
@@ -3407,6 +3410,8 @@ fn report(game: &Mission) -> serde_json::Value {
                         .into();
                     }
                 }
+            }
+            if riding {
                 if let Some(&(_, cost)) = costs.first() {
                     if costs.iter().all(|&(_, n)| n == cost) {
                         result["stairs"]["mounted_moves"] = cost.into();
