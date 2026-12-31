@@ -414,9 +414,14 @@ impl World<'_> {
         let mana_ok = self.in_wave(gates::MAGIC_MANA_BONUSES);
         let names: BTreeSet<&str> = passives
             .iter()
-            .flat_map(|passive| &passive.unsupported)
+            .flat_map(|passive| {
+                passive.unsupported.iter().filter(move |name| {
+                    !(mana_ok
+                        && matches!(name.as_str(), "MANA_CAP" | "MANA_REGEN")
+                        && passive.mana.has(name))
+                })
+            })
             .map(String::as_str)
-            .filter(|name| !mana_ok || !matches!(*name, "MANA_CAP" | "MANA_REGEN"))
             .collect();
         names.into_iter().collect()
     }

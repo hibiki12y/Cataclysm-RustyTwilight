@@ -1102,7 +1102,10 @@ mod tests {
             {"type":"GENERIC","id":"mana_staff","name":{"str":"mana staff"},
              "relic_data":{"passive_effects":[{"conditions":["WIELD"],"values":[
                  {"value":"MANA_CAP","add":100,"multiply":0.25},
-                 {"value":"MANA_REGEN","multiply":1.0}]}]}}
+                 {"value":"MANA_REGEN","multiply":1.0}]}]}},
+            {"type":"GENERIC","id":"scaled_mana_charm","name":{"str":"scaled charm"},
+             "relic_data":{"passive_effects":[{"values":[
+                 {"value":"MANA_CAP","add":{"u_val":"spell_level"}}]}]}}
         ]);
         let data = Catalog::from_json(&records.to_string()).unwrap();
 
@@ -1136,6 +1139,11 @@ mod tests {
 
         // Current wave applies base(1000) * 1.5 + 500 = 2000 from mutation.
         let (mut w, staff) = make(Wave::CURRENT);
+        // Scaled MANA_CAP entries never populate `passive.mana`, so they stay unsupported.
+        let scaled = w
+            .give_starting_item(data.item_kind("scaled_mana_charm").unwrap())
+            .unwrap();
+        assert!(w.unsupported_relic_values(scaled).contains(&"MANA_CAP"));
         assert_eq!(w.max_mana(), 2000);
         assert_eq!(w.mana(), 2000);
         assert!(w.unsupported_relic_values(staff).is_empty());
