@@ -378,6 +378,65 @@ fn sepsis_death_records_cause_in_memorial_ko_and_en() {
     assert!(ko.contains("패혈증(감염)으로 사망했습니다."), "{ko}");
 }
 
+/// What: an imported BN survivor's memorial keeps the imported name and
+/// includes pre-import play time in the `Died` / `사망 시각` elapsed readout,
+/// surviving a save and reload. Why: #364 omitted `bn_import.name` because
+/// `survivor_name` checked only character creation options, and #365 passed
+/// only `world.elapsed_moves()` instead of `world.seconds_played()`. How:
+/// import a `turn=183000` survivor named `Rowan Test` wearing a wristwatch,
+/// wait 5 minutes (`~2`), reload, and check EN and KO memorial text.
+#[test]
+fn imported_memorial_keeps_survivor_name_and_elapsed_time() {
+    let (data, maps) = checkout();
+    let raw = json!({
+        "turn": 183000,
+        "calendar_start": 0,
+        "game_start": 0,
+        "player": {
+            "name": "Rowan Test",
+            "male": true,
+            "str_max": 8,
+            "dex_max": 8,
+            "int_max": 8,
+            "per_max": 8,
+            "stamina": 8000,
+            "worn": [{"typeid": "wristwatch"}],
+        }
+    });
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let setup = compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    compat::activate(&mut mission, data, setup, &[]).unwrap();
+    let mut game = Session::new(mission);
+    game.replay("~2").unwrap();
+    let mut reloaded = reload(&game);
+    assert_eq!(reloaded.mission.survivor_name(), Some("Rowan Test"));
+    assert_eq!(reloaded.mission.world.seconds_played(), 183_300);
+    reloaded.mission.phase = Phase::Dead;
+
+    let en = memorial::text(&reloaded, Language::En);
+    assert!(en.contains("\nRowan Test\n"), "{en}");
+    let en_died = en.lines().find(|l| l.starts_with("Died:")).unwrap();
+    assert!(
+        en_died.contains("02:55:00 Night (Day 3 02:55)"),
+        "{en_died}"
+    );
+
+    let ko = memorial::text(&reloaded, Language::Ko);
+    assert!(ko.contains("\nRowan Test\n"), "{ko}");
+    let ko_died = ko.lines().find(|l| l.starts_with("사망 시각:")).unwrap();
+    assert!(ko_died.contains("02:55:00 밤 (3일 02:55)"), "{ko_died}");
+}
+
 /// What: a watchless night memorial prints the time-of-day label once while a
 /// watch-wearing survivor keeps wall time plus daylight label. Why: #366
 /// repeated `Night Night` / `밤 밤` after watchless `approx_time_label`. How:

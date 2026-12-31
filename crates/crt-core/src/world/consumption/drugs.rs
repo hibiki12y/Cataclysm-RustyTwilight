@@ -1077,9 +1077,15 @@ impl<'a> World<'a> {
                     }
                 }
                 for eff in &drug.effects {
-                    preview
-                        .effects
-                        .push((eff.id.clone(), eff.seconds.max(0) as u32));
+                    let mut secs = eff.seconds.max(0) as u32;
+                    if let Some(cap) = data
+                        .effect_rule(&eff.id)
+                        .filter(|rule| rule.max_duration > 0 && self.in_wave(rule.wave))
+                        .map(|rule| rule.max_duration)
+                    {
+                        secs = secs.min(cap);
+                    }
+                    preview.effects.push((eff.id.clone(), secs));
                 }
                 for fid in drug.fields.keys() {
                     if let Some(fk) = field_kind(fid) {

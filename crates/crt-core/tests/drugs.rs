@@ -815,6 +815,45 @@ fn dose_preview_matches_effects_and_warnings() {
     let _ = Item::Bandage;
 }
 
+/// Checks: `dose_preview` caps drug effect durations at `effect_type.max_duration`
+/// while leaving uncapped effects intact. Why: #378 previewed `aspirin` as
+/// `pkill1` 12m (720s) even though `effects.json` caps `pkill1` at 4m (240s).
+/// How: inspect `dose_preview` for `aspirin` (`pkill1` -> 240s) and `codeine`
+/// (`pkill2` -> 1080s), then consume `aspirin` and verify `effect_left` agrees.
+#[test]
+fn dose_preview_caps_effect_duration_at_max_duration() {
+    let mut w = plain(42);
+    let aspirin = give(&mut w, "aspirin");
+    let asp_preview = w.dose_preview(aspirin).unwrap();
+    assert_eq!(
+        asp_preview
+            .effects
+            .iter()
+            .find(|(id, _)| id == "pkill1")
+            .map(|(_, s)| *s),
+        Some(240),
+        "{:?}",
+        asp_preview.effects
+    );
+
+    let codeine = give(&mut w, "codeine");
+    let cod_preview = w.dose_preview(codeine).unwrap();
+    assert_eq!(
+        cod_preview
+            .effects
+            .iter()
+            .find(|(id, _)| id == "pkill2")
+            .map(|(_, s)| *s),
+        Some(1080),
+        "{:?}",
+        cod_preview.effects
+    );
+
+    assert!(matches!(w.apply(Consume(aspirin)), Outcome::Consumed(_)));
+    let left = effect_left(&w, "pkill1").unwrap().0;
+    assert!((235..=240).contains(&left), "aspirin cap: {left}");
+}
+
 fn dose(w: &mut World<'_>, id: &'static str, seconds: u32) {
     let dose = Dose {
         id,
