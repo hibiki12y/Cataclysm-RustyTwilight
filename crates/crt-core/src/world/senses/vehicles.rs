@@ -141,7 +141,8 @@ impl World<'_> {
         };
         let zone = self.active_zone();
         let any_vehicle = self.vehicles().any(|v| v.zone == zone);
-        if !any_vehicle && senses.here.vehicles.is_empty() {
+        let has_moved = self.in_wave(gates::W_VEHICLE_HULL_MEM) && self.has_moved_vehicle_tiles();
+        if !any_vehicle && !has_moved && senses.here.vehicles.is_empty() {
             return;
         }
         let owned;
@@ -153,6 +154,10 @@ impl World<'_> {
             }
         };
         let width = self.map.width();
+        let point_of = |i: u32| Point {
+            x: (i % u32::from(width)) as u16,
+            y: (i / u32::from(width)) as u16,
+        };
         let mut updates: Vec<(u32, RememberedVehicle)> = Vec::new();
         let mut occupied_visible = std::collections::BTreeSet::new();
         if any_vehicle {
@@ -178,14 +183,35 @@ impl World<'_> {
             if occupied_visible.contains(&i) {
                 continue;
             }
-            let at = Point {
-                x: (i % u32::from(width)) as u16,
-                y: (i / u32::from(width)) as u16,
-            };
-            if self.can_see_with(pass, at) {
+            if self.can_see_with(pass, point_of(i)) {
                 clears.push(i);
             }
         }
+        let moved_clear = if has_moved {
+            let boarded = self.boarded_vehicle().map(|v| v.id);
+            let moved = self.take_moved_vehicle_tiles();
+            let mut extra = Vec::new();
+            for (vid, old_tiles) in moved {
+                let knew = boarded == Some(vid)
+                    || old_tiles
+                        .iter()
+                        .any(|&i| self.can_see_with(pass, point_of(i)))
+                    || self.moved_vehicle_footprint(vid).is_some_and(|now| {
+                        now.iter().any(|&i| self.can_see_with(pass, point_of(i)))
+                    });
+                if knew {
+                    for i in old_tiles {
+                        if !occupied_visible.contains(&i) {
+                            extra.push(i);
+                        }
+                    }
+                }
+            }
+            extra
+        } else {
+            Vec::new()
+        };
+        clears.extend(moved_clear);
         if updates.is_empty() && clears.is_empty() {
             return;
         }
@@ -230,6 +256,7 @@ impl World<'_> {
 mod tests {
     use super::*;
     use crate::{catalog::checkout::checkout, overmap::ScenarioStart, Calendar, Survivor, Wave};
+    use anyhow::Context;
 
     fn shelter_world(wave: Wave) -> Result<World<'static>> {
         let (data, maps) = checkout();
@@ -382,6 +409,61 @@ mod tests {
         assert!(restored.face_left());
         restored.set_facing(Direction::East);
         assert!(!restored.face_left());
+        Ok(())
+    }
+
+    /// What: moving a remembered vehicle clears its previous footprint even
+    /// when the survivor cannot see those old squares through opaque walls or
+    /// bulkheads, while older waves keep the previous behavior. Why: driving
+    /// an RV forward previously left its rear half behind as a floating ghost
+    /// (`#248` / `#227`). How: memorize a bicycle south of a solid wall, move
+    /// the survivor north of the wall, shift the same bicycle north into view
+    /// via `refresh_vehicle_sight()`, and assert the old hidden memory is
+    /// cleared on `Wave::CURRENT` but kept on `0.232.0`.
+    #[test]
+    fn moving_a_vehicle_clears_unseen_former_hull_memory() -> Result<()> {
+        let (data, _) = checkout();
+        let pavement = crate::Cell {
+            terrain: data.terrain("t_pavement").context("pavement")?,
+            furniture: None,
+        };
+        let wall = crate::Cell {
+            terrain: data.terrain("t_concrete_wall").context("wall")?,
+            furniture: None,
+        };
+        let make = |wave: Wave| -> Result<(World<'static>, Point, Point)> {
+            let mut cells = vec![pavement; 30 * 30];
+            // Solid wall between old and new squares so the vacated square
+            // cannot be cleared by ordinary line of sight.
+            for x in 0..30 {
+                cells[14 * 30 + x] = wall;
+            }
+            let origin = Point { x: 15, y: 12 };
+            let mut world = World::new(crate::Map::from_cells(data, 30, 30, cells), origin)?;
+            world.set_survivor(Survivor::new(data))?;
+            world.enable_wave(wave)?;
+            let cal = Calendar::new(15, 12, 30).unwrap();
+            world.enable_senses(cal)?;
+            world.enable_vehicles(data.vehicle_catalog()?, cal)?;
+            let old_at = Point { x: 15, y: 16 };
+            let new_at = Point { x: 15, y: 12 };
+            world.player = Point { x: 17, y: 16 };
+            let id = world.spawn_vehicle("bicycle", old_at, Direction::North, 0)?;
+            world.observe();
+            assert!(world.remembered_vehicle(old_at).is_some());
+            world.player = Point { x: 15, y: 11 };
+            world.vehicle_mut(id).origin = new_at;
+            world.refresh_vehicle_sight();
+            world.observe();
+            Ok((world, old_at, new_at))
+        };
+
+        let (current, old_at, new_at) = make(Wave::CURRENT)?;
+        assert!(current.remembered_vehicle(old_at).is_none());
+        assert!(current.remembered_vehicle(new_at).is_some());
+
+        let (older, old_at, _) = make(Wave::of_release("0.232.0").unwrap())?;
+        assert!(older.remembered_vehicle(old_at).is_some());
         Ok(())
     }
 }

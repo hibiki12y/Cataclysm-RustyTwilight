@@ -12,6 +12,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(in crate::mapgen) use index::redirect_rooms;
 use index::Index;
 pub(super) use source::Body;
 

@@ -252,6 +252,9 @@ impl Palettes {
         let mut result = BTreeMap::new();
         for body in &self.records {
             let mut value = body.value();
+            if ruled {
+                crate::mapgen::library::redirect_rooms(&mut value);
+            }
             let Some(fixtures) =
                 start::project(&mut value, ruled).filter(|f| f.coordinates.is_empty())
             else {
