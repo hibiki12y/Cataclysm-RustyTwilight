@@ -65,6 +65,7 @@ impl Scene {
             .into_iter()
             .collect();
         let mut scene = Self {
+            gen: 0,
             looks: seen.tile_styles(&ids.list),
             ids: ids.list,
             zone: self.zone.clone(),

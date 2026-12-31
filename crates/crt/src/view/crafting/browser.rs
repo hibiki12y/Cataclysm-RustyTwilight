@@ -257,8 +257,105 @@ struct RecipeDetails {
     size: Option<String>,
 }
 
+/// Cached known/book-guided recipe ids grouped by `(category, subcategory)` so
+/// moving the crafting cursor does not rescan the entire recipe catalog just
+/// to compute unread tab dots (even as `read_recipes` grows on each step),
+/// plus cached visible recipe ids and hidden count for the active view.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RecipeFreshCache {
+    key: Option<RecipeFreshKey>,
+    /// Grouped as `(category, subcategory, recipe_ids)` in deterministic order.
+    groups: Vec<(String, String, Vec<String>)>,
+    list_key: Option<RecipeListKey>,
+    display_ids: Vec<String>,
+    hidden_count: usize,
+}
+
+impl RecipeFreshCache {
+    pub(crate) fn clear(&mut self) {
+        self.key = None;
+        self.groups.clear();
+        self.list_key = None;
+        self.display_ids.clear();
+        self.hidden_count = 0;
+    }
+}
+
+fn hash_strings<'a>(iter: impl Iterator<Item = &'a str>) -> (usize, u64) {
+    let mut len = 0usize;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for s in iter {
+        len += 1;
+        for &b in s.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (len, h)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecipeFreshKey {
+    action: u64,
+    elapsed_moves: u64,
+    zone: String,
+    elevation: i8,
+    player: crt_core::Point,
+    seed: Option<u64>,
+    recipe_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecipeListKey {
+    world: RecipeFreshKey,
+    tab: String,
+    sub: String,
+    filter: String,
+    show_all: bool,
+    hidden: (usize, u64),
+    favorites: (usize, u64),
+    recent: (usize, u64),
+}
+
+impl RecipeFreshKey {
+    fn of(session: &Session, recipe_count: usize) -> Self {
+        let world = &session.mission.world;
+        Self {
+            action: session.action_number(),
+            elapsed_moves: world.elapsed_moves(),
+            zone: world.active_zone().to_owned(),
+            elevation: world.elevation(),
+            player: world.player(),
+            seed: session.mission.seed(),
+            recipe_count,
+        }
+    }
+
+    fn matches(&self, session: &Session, recipe_count: usize) -> bool {
+        let world = &session.mission.world;
+        self.action == session.action_number()
+            && self.elapsed_moves == world.elapsed_moves()
+            && self.elevation == world.elevation()
+            && self.player == world.player()
+            && self.seed == session.mission.seed()
+            && self.recipe_count == recipe_count
+            && self.zone == world.active_zone()
+    }
+}
+
 impl View {
+    #[cfg(test)]
     pub(crate) fn recipe_sheet(&self, session: &Session) -> Option<Box<RecipeSheet>> {
+        self.recipe_sheet_cached(session, None)
+    }
+
+    pub(crate) fn recipe_sheet_cached(
+        &self,
+        session: &Session,
+        mut cache: Option<&mut RecipeFreshCache>,
+    ) -> Option<Box<RecipeSheet>> {
         let menu = &session.crafting;
         let (tab, sub) = menu.selected_tab()?;
         let game = &session.mission;
@@ -267,7 +364,48 @@ impl View {
         let world = &game.world;
         let data = world.map().catalog();
         let prefs = &session.scenario_controls;
-        let recipes = menu.display_rows(session);
+        let (recipes, hidden_count): (Vec<&Recipe>, usize) = match cache.as_deref_mut() {
+            Some(c) if !menu.sorts_unread() => {
+                let hidden = hash_strings(prefs.hidden_recipes.iter().map(String::as_str));
+                let favorites = hash_strings(prefs.favorite_recipes.iter().map(String::as_str));
+                let recent = hash_strings(prefs.recent_recipes.iter().map(String::as_str));
+                let hit = c.list_key.as_ref().is_some_and(|k| {
+                    k.world.matches(session, catalog.recipes.len())
+                        && k.tab == tab
+                        && k.sub == sub
+                        && k.filter == menu.filter
+                        && k.show_all == menu.shows_unavailable()
+                        && k.hidden == hidden
+                        && k.favorites == favorites
+                        && k.recent == recent
+                });
+                if hit {
+                    let rows = c
+                        .display_ids
+                        .iter()
+                        .filter_map(|id| catalog.get(id))
+                        .collect();
+                    (rows, c.hidden_count)
+                } else {
+                    let rows = menu.display_rows(session);
+                    let hc = menu.hidden_count(session);
+                    c.display_ids = rows.iter().map(|r| r.id.clone()).collect();
+                    c.hidden_count = hc;
+                    c.list_key = Some(RecipeListKey {
+                        world: RecipeFreshKey::of(session, catalog.recipes.len()),
+                        tab: tab.to_owned(),
+                        sub: sub.to_owned(),
+                        filter: menu.filter.clone(),
+                        show_all: menu.shows_unavailable(),
+                        hidden,
+                        favorites,
+                        recent,
+                    });
+                    (rows, hc)
+                }
+            }
+            _ => (menu.display_rows(session), menu.hidden_count(session)),
+        };
         let batch = menu.choosing_batch();
         let selected = if batch {
             usize::from(menu.batch - 1)
@@ -294,15 +432,46 @@ impl View {
         let unread = |recipe: &Recipe| {
             !prefs.read_recipes.contains(&recipe.id) && game.can_follow(&recipe.id)
         };
-        let fresh: BTreeSet<(&str, &str)> = CraftMenu::default()
-            .rows(game)
-            .into_iter()
-            .filter(|recipe| {
-                !prefs.hidden_recipes.contains(&recipe.id)
-                    && !prefs.read_recipes.contains(&recipe.id)
-            })
-            .map(|recipe| (recipe.category.as_str(), recipe.subcategory.as_str()))
-            .collect();
+        let fresh: BTreeSet<(&str, &str)> = if let Some(cache) = cache {
+            if !cache
+                .key
+                .as_ref()
+                .is_some_and(|k| k.matches(session, catalog.recipes.len()))
+            {
+                let mut grouped = std::collections::BTreeMap::<(&str, &str), Vec<String>>::new();
+                for recipe in CraftMenu::default().rows(game) {
+                    grouped
+                        .entry((recipe.category.as_str(), recipe.subcategory.as_str()))
+                        .or_default()
+                        .push(recipe.id.clone());
+                }
+                cache.groups = grouped
+                    .into_iter()
+                    .map(|((cat, sub), ids)| (cat.to_owned(), sub.to_owned(), ids))
+                    .collect();
+                cache.key = Some(RecipeFreshKey::of(session, catalog.recipes.len()));
+            }
+            cache
+                .groups
+                .iter()
+                .filter(|(_, _, ids)| {
+                    ids.iter().any(|id| {
+                        !prefs.hidden_recipes.contains(id) && !prefs.read_recipes.contains(id)
+                    })
+                })
+                .map(|(cat, sub, _)| (cat.as_str(), sub.as_str()))
+                .collect()
+        } else {
+            CraftMenu::default()
+                .rows(game)
+                .into_iter()
+                .filter(|recipe| {
+                    !prefs.hidden_recipes.contains(&recipe.id)
+                        && !prefs.read_recipes.contains(&recipe.id)
+                })
+                .map(|recipe| (recipe.category.as_str(), recipe.subcategory.as_str()))
+                .collect()
+        };
         let tabs = catalog
             .categories
             .iter()
@@ -419,7 +588,7 @@ impl View {
             result: menu.inspecting_result(),
             selected,
             total,
-            hidden: menu.hidden_count(session),
+            hidden: hidden_count,
             rows,
             details,
         }))

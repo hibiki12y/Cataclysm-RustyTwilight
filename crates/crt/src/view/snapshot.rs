@@ -2594,7 +2594,7 @@ fn build_character_sheet(
 impl Snapshot {
     #[cfg(any(test, feature = "graphics"))]
     pub fn new(game: &Session, status: Status, language: Language) -> Self {
-        Self::build(game, status, language, false)
+        Self::build(game, status, language, false, None, None)
     }
 
     /// Inspect and encode the same set of squares for each viewer.
@@ -2606,47 +2606,368 @@ impl Snapshot {
         }
     }
 
+    #[cfg(test)]
     pub fn for_web(game: &Session, status: Status, language: Language) -> Self {
-        Self::build(game, status, language, true)
+        Self::build(game, status, language, true, None, None)
     }
 
-    fn build(game: &Session, mut status: Status, language: Language, web: bool) -> Self {
+    pub(crate) fn for_web_cached(
+        game: &Session,
+        status: Status,
+        language: Language,
+        world_views: &mut Vec<CachedWorldView>,
+        recipe_fresh: &mut super::crafting::browser::RecipeFreshCache,
+        next_scene_gen: &mut u64,
+    ) -> Self {
+        Self::build(
+            game,
+            status,
+            language,
+            true,
+            Some((world_views, next_scene_gen)),
+            Some(recipe_fresh),
+        )
+    }
+
+    fn build(
+        game: &Session,
+        mut status: Status,
+        language: Language,
+        web: bool,
+        mut world_cache: Option<(&mut Vec<CachedWorldView>, &mut u64)>,
+        recipe_fresh: Option<&mut super::crafting::browser::RecipeFreshCache>,
+    ) -> Self {
         if let Some(route) = &mut status.route {
             let text = route.stop_text.as_ref();
             route.stop_question = text.map(|text| text.text(language).to_owned());
         }
-        let seen = Seen::new(game);
-        let edges = game
-            .mission
-            .scenario_maps()
-            .filter(|_| web)
-            .map_or_else(Vec::new, |maps| seen.gaze().scenario_edges(maps));
-        let creatures = if edges.is_empty() {
-            Vec::new()
-        } else {
-            seen.world().creatures_on_edges(&edges)
-        };
-        let prepared = panels::PreparedPanel::with_edges(
-            game,
+        let view = View {
             language,
-            web.then_some(super::look::VisibleEdges {
-                creatures: &creatures,
-                squares: &edges,
-            }),
-        );
-        // An even frame leaves 20 columns for the legend, one for centering,
-        // and five rows for the headings and controls.
+            color: false,
+        };
         let size = if web && game.mode == Mode::Overmap && game.mission.scenario_world() {
             let [cols, rows] = game.web_overmap_grid();
             (cols + 21, rows + 5)
         } else {
             (84, SCREEN_ROWS)
         };
-        let mut screen = View {
-            language,
-            color: true,
-        }
-        .screen_without_map_with(game, size.0, size.1, &prepared);
+        let cached_pos = world_cache.as_ref().filter(|_| web).and_then(|(views, _)| {
+            views
+                .iter()
+                .position(|entry| entry.key.matches(game, &status, language))
+        });
+
+        let (
+            prepared,
+            mut screen,
+            scene,
+            spectator_scene,
+            nearby,
+            suggested_actions,
+            grabbed,
+            injuries_alert,
+            aim,
+            guide,
+            overmap_mini,
+            flames,
+            healing,
+            blast_toll,
+            trap,
+            vehicle,
+            visuals,
+            log_now,
+            heard,
+        ) = if let (Some(pos), Some((views, next_gen))) = (cached_pos, world_cache.as_mut()) {
+            let cached = &views[pos];
+            if let Some(window) = cached.scene.window {
+                if let Some(route) = status.route.as_mut().filter(|_| !status.window_route) {
+                    window.translate(&mut route.target);
+                    route.steps.iter_mut().for_each(|at| window.translate(at));
+                }
+            }
+            let panel_wants_edges = game.panel().is_some_and(|menu| {
+                menu.id == crate::controls::look::PANEL.id
+                    || menu.id == crate::controls::look::EXAMINE.id
+                    || menu.id == crate::controls::look::LIST_ITEMS.id
+            });
+            let may_need_suggested = game.mode == Mode::Move
+                && game.mission.scenario_world()
+                && !game.mission.phase.finished()
+                && game.question.is_none()
+                && status.slots.selected.is_none()
+                && status.route.is_none();
+            let edges = if panel_wants_edges || may_need_suggested {
+                game.mission.scenario_maps().map_or_else(Vec::new, |maps| {
+                    game.mission.world.gaze().scenario_edges(maps)
+                })
+            } else {
+                Vec::new()
+            };
+            let creatures = if panel_wants_edges && !edges.is_empty() {
+                game.mission.world.creatures_on_edges(&edges)
+            } else {
+                Vec::new()
+            };
+            let prepared = panels::PreparedPanel::with_edges(
+                game,
+                language,
+                panel_wants_edges.then_some(super::look::VisibleEdges {
+                    creatures: &creatures,
+                    squares: &edges,
+                }),
+            );
+            let screen = View {
+                language,
+                color: true,
+            }
+            .screen_without_map_with(game, size.0, size.1, &prepared);
+            let actions_for_suggested = if may_need_suggested {
+                language.choices_with(game, prepared.list.as_ref())
+            } else {
+                Vec::new()
+            };
+            let suggested_actions = if may_need_suggested
+                && actions_for_suggested
+                    .iter()
+                    .any(|row| matches!(row.pick, crate::client::Command::Open { .. }))
+            {
+                suggested_actions(game, &edges, &cached.nearby_all)
+            } else {
+                Vec::new()
+            };
+            let mut scene = cached.scene.clone();
+            if prepared.marks != cached.prepared_marks {
+                scene.marks.truncate(cached.base_marks_len);
+                scene.marks.extend(prepared.marks.iter().copied());
+                scene.marks.extend(cached.edge_highlights.iter().copied());
+                if let Some(at) = game
+                    .look_cursor()
+                    .and_then(|cursor| cursor.edge)
+                    .and_then(|edge| scene.window?.margin(edge, &game.mission))
+                {
+                    if let Some(frame) = scene.marks.last_mut() {
+                        frame.at = at;
+                    }
+                    scene.focus = Some(at);
+                }
+                scene.gen = alloc_scene_gen(next_gen);
+            }
+            (
+                prepared,
+                screen,
+                scene,
+                cached.spectator_scene.clone(),
+                cached.nearby.clone(),
+                suggested_actions,
+                cached.grabbed.clone(),
+                cached.injuries_alert.clone(),
+                cached.aim.clone(),
+                cached.guide.clone(),
+                cached.overmap_mini.clone(),
+                cached.flames.clone(),
+                cached.healing.clone(),
+                cached.blast_toll.clone(),
+                cached.trap.clone(),
+                cached.vehicle.clone(),
+                cached.visuals,
+                cached.log_now,
+                cached.heard.clone(),
+            )
+        } else {
+            let seen = Seen::new(game);
+            let edges = game
+                .mission
+                .scenario_maps()
+                .filter(|_| web)
+                .map_or_else(Vec::new, |maps| seen.gaze().scenario_edges(maps));
+            let creatures = if edges.is_empty() {
+                Vec::new()
+            } else {
+                seen.world().creatures_on_edges(&edges)
+            };
+            let prepared = panels::PreparedPanel::with_edges(
+                game,
+                language,
+                web.then_some(super::look::VisibleEdges {
+                    creatures: &creatures,
+                    squares: &edges,
+                }),
+            );
+            let screen = View {
+                language,
+                color: true,
+            }
+            .screen_without_map_with(game, size.0, size.1, &prepared);
+            let mut scene = Scene::new(&seen);
+            scene.flashes = Flashes::new(&seen, &view);
+            // The browser has a clock of its own for the hints.
+            scene.marks.extend(panels::goal_mark(game).filter(|_| !web));
+            let base_marks_len = scene.marks.len();
+            scene.marks.extend(prepared.marks.iter().copied());
+            scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
+            let actions_probe = if web
+                && game.mode == Mode::Move
+                && game.mission.scenario_world()
+                && !game.mission.phase.finished()
+                && game.question.is_none()
+                && status.slots.selected.is_none()
+                && status.route.is_none()
+            {
+                Some(language.choices_with(game, prepared.list.as_ref()))
+            } else {
+                None
+            };
+            let nearby_all = build_nearby(&seen, &view, &creatures);
+            let suggested_actions = if actions_probe.as_ref().is_some_and(|actions| {
+                actions
+                    .iter()
+                    .any(|row| matches!(row.pick, crate::client::Command::Open { .. }))
+            }) {
+                suggested_actions(game, &edges, &nearby_all)
+            } else {
+                Vec::new()
+            };
+            let mut nearby = nearby_all.clone();
+            nearby.truncate(MAX_SNAPSHOT_NEARBY);
+            let mut edge_highlights = Vec::new();
+            if web {
+                let highlights = game.edge_targets(&edges);
+                let lower = game
+                    .mission
+                    .scenario_maps()
+                    .map_or_else(Vec::new, |maps| seen.gaze().edge_openings(maps, &edges));
+                scene.extend_for_web(&seen, &mut status, edges, &lower);
+                scene.connect_memory(seen.mission().world.map().catalog());
+                if let Some(window) = scene.window {
+                    edge_highlights.extend(
+                        highlights
+                            .into_iter()
+                            .filter_map(|at| window.project(at))
+                            .map(panels::target_mark),
+                    );
+                    scene.marks.extend(edge_highlights.iter().copied());
+                }
+                if let Some(at) = game
+                    .look_cursor()
+                    .and_then(|cursor| cursor.edge)
+                    .and_then(|edge| scene.window?.margin(edge, &game.mission))
+                {
+                    // PreparedPanel appends the cursor frame after all other marks.
+                    if let Some(frame) = scene.marks.last_mut() {
+                        debug_assert_eq!(Some(frame.at), scene.focus);
+                        frame.at = at;
+                    }
+                    scene.focus = Some(at);
+                }
+            }
+            let mut spectator_scene = game
+                .panel()
+                .filter(|menu| web && menu.id == crate::controls::look::PANEL.id)
+                .and_then(|menu| menu.cursor.or(menu.return_look))
+                .filter(|cursor| cursor.dz != 0)
+                .and_then(|cursor| scene.look_floor(&seen, cursor.dz))
+                .map(|projected| {
+                    let mut active = std::mem::replace(&mut scene, projected);
+                    if let Some(focus) = active.focus.take() {
+                        if active.marks.last().is_some_and(|mark| mark.at == focus) {
+                            active.marks.pop();
+                        }
+                    }
+                    Box::new(active)
+                });
+            let grabbed = game.mission.world.grabbed().then(|| {
+                if game.mission.scenario_world() {
+                    language.text(
+                        "붙잡힘! 이동 또는 . 으로 탈출 시도",
+                        "Grabbed! Move or press . to break free",
+                    )
+                } else {
+                    language.text("붙잡힘! @ → G 탈출", "Grabbed! @ → G break free")
+                }
+                .to_owned()
+            });
+            let injuries_alert = game.mission.world.injuries().and_then(|inj| {
+                let has_alert = inj.pain() > 0
+                    || inj
+                        .parts()
+                        .any(|(_, s)| s.bleeding > 0 || s.fractured || s.infected || s.bitten);
+                has_alert.then(|| view.injury_summary(&game.mission, 95).trim().to_owned())
+            });
+            let aim = build_aim_info(game, &view);
+            let guide = build_guide_label(game, language);
+            let overmap_mini =
+                build_overmap_mini(game, language, &game.map_notes, game.overmap_waypoint);
+            let flames = view.flame_line(&game.mission, 95);
+            let healing = view
+                .sunburn_line(&game.mission, 95)
+                .or_else(|| view.healing_line(&game.mission, 95));
+            let blast_toll = view.toll_line(&game.mission, 95);
+            let trap = view.trap_feedback(&game.mission, 95);
+            let vehicle = view.vehicle_feedback(&game.mission, 95);
+            let visuals = game.mission.world.visuals_active();
+            let log_now = (web && game.mission.scenario_world())
+                .then(|| game.mission.world.elapsed_moves() / 100);
+            let heard = heard_for(game);
+            if let Some((views, next_gen)) = world_cache.as_mut() {
+                let key = WorldViewKey::of(game, &status, language);
+                scene.gen = alloc_scene_gen(next_gen);
+                if let Some(spectator) = spectator_scene.as_deref_mut() {
+                    spectator.gen = alloc_scene_gen(next_gen);
+                }
+                let entry = CachedWorldView {
+                    key,
+                    base_marks_len,
+                    prepared_marks: prepared.marks.clone(),
+                    edge_highlights,
+                    scene: scene.clone(),
+                    spectator_scene: spectator_scene.clone(),
+                    nearby: nearby.clone(),
+                    nearby_all,
+                    overmap_mini: overmap_mini.clone(),
+                    heard: heard.clone(),
+                    flames: flames.clone(),
+                    healing: healing.clone(),
+                    blast_toll: blast_toll.clone(),
+                    trap: trap.clone(),
+                    vehicle: vehicle.clone(),
+                    grabbed: grabbed.clone(),
+                    injuries_alert: injuries_alert.clone(),
+                    aim: aim.clone(),
+                    guide: guide.clone(),
+                    visuals,
+                    log_now,
+                };
+                if let Some(pos) = views.iter().position(|old| old.key.language == language) {
+                    views[pos] = entry;
+                } else {
+                    if views.len() >= 2 {
+                        views.remove(0);
+                    }
+                    views.push(entry);
+                }
+            }
+            (
+                prepared,
+                screen,
+                scene,
+                spectator_scene,
+                nearby,
+                suggested_actions,
+                grabbed,
+                injuries_alert,
+                aim,
+                guide,
+                overmap_mini,
+                flames,
+                healing,
+                blast_toll,
+                trap,
+                vehicle,
+                visuals,
+                log_now,
+                heard,
+            )
+        };
         // The terminal fits a single row. The web map needs the whole
         // warning to substitute the current bindings for both shortcuts.
         if let Some(Notice::Kept(message)) = &game.notice {
@@ -2658,102 +2979,9 @@ impl Snapshot {
                 screen.notice = Some(message.line(language));
             }
         }
-        let view = View {
-            language,
-            color: false,
-        };
-        let mut scene = Scene::new(&seen);
-        scene.flashes = Flashes::new(&seen, &view);
-        // The browser has a clock of its own for the hints.
-        scene.marks.extend(panels::goal_mark(game).filter(|_| !web));
-        scene.marks.extend(prepared.marks);
-        scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         let actions = language.choices_with(game, prepared.list.as_ref());
-        let mut nearby = build_nearby(&seen, &view, &creatures);
-        let suggested_actions = if web
-            && game.mode == Mode::Move
-            && game.mission.scenario_world()
-            && !game.mission.phase.finished()
-            && game.question.is_none()
-            && status.slots.selected.is_none()
-            && status.route.is_none()
-            && actions
-                .iter()
-                .any(|row| matches!(row.pick, crate::client::Command::Open { .. }))
-        {
-            suggested_actions(game, &edges, &nearby)
-        } else {
-            Vec::new()
-        };
-        nearby.truncate(MAX_SNAPSHOT_NEARBY);
-        if web {
-            let highlights = game.edge_targets(&edges);
-            let lower = game
-                .mission
-                .scenario_maps()
-                .map_or_else(Vec::new, |maps| seen.gaze().edge_openings(maps, &edges));
-            scene.extend_for_web(&seen, &mut status, edges, &lower);
-            scene.connect_memory(seen.mission().world.map().catalog());
-            if let Some(window) = scene.window {
-                scene.marks.extend(
-                    highlights
-                        .into_iter()
-                        .filter_map(|at| window.project(at))
-                        .map(panels::target_mark),
-                );
-            }
-            if let Some(at) = game
-                .look_cursor()
-                .and_then(|cursor| cursor.edge)
-                .and_then(|edge| scene.window?.margin(edge, &game.mission))
-            {
-                // PreparedPanel appends the cursor frame after all other marks.
-                if let Some(frame) = scene.marks.last_mut() {
-                    debug_assert_eq!(Some(frame.at), scene.focus);
-                    frame.at = at;
-                }
-                scene.focus = Some(at);
-            }
-        }
-        let spectator_scene = game
-            .panel()
-            .filter(|menu| web && menu.id == crate::controls::look::PANEL.id)
-            .and_then(|menu| menu.cursor.or(menu.return_look))
-            .filter(|cursor| cursor.dz != 0)
-            .and_then(|cursor| scene.look_floor(&seen, cursor.dz))
-            .map(|projected| {
-                let mut active = std::mem::replace(&mut scene, projected);
-                if let Some(focus) = active.focus.take() {
-                    if active.marks.last().is_some_and(|mark| mark.at == focus) {
-                        active.marks.pop();
-                    }
-                }
-                Box::new(active)
-            });
         let scrollable = scrollable_with(game, prepared.has_rows);
-        let grabbed = game.mission.world.grabbed().then(|| {
-            if game.mission.scenario_world() {
-                language.text(
-                    "붙잡힘! 이동 또는 . 으로 탈출 시도",
-                    "Grabbed! Move or press . to break free",
-                )
-            } else {
-                language.text("붙잡힘! @ → G 탈출", "Grabbed! @ → G break free")
-            }
-            .to_owned()
-        });
-        let injuries_alert = game.mission.world.injuries().and_then(|inj| {
-            let has_alert = inj.pain() > 0
-                || inj
-                    .parts()
-                    .any(|(_, s)| s.bleeding > 0 || s.fractured || s.infected || s.bitten);
-            has_alert.then(|| view.injury_summary(&game.mission, 95).trim().to_owned())
-        });
-        let aim = build_aim_info(game, &view);
-        let guide = build_guide_label(game, language);
         let hud = Hud::new(game, &screen, &view, language);
-        let overmap_mini =
-            build_overmap_mini(game, language, &game.map_notes, game.overmap_waypoint);
         // These are independent. A note search can be active while the
         // sidebar is already displaying a private waypoint or explored tile.
         let viewing_chart = game.mode == Mode::Overmap && !game.start_menu_visible();
@@ -2802,7 +3030,11 @@ impl Snapshot {
                 })
             });
         let messages = build_messages(game, language);
-        let character_sheet = build_character_sheet(game, &view, language);
+        let character_sheet = if web && game.mode != Mode::Character {
+            None
+        } else {
+            build_character_sheet(game, &view, language)
+        };
         Self {
             language,
             mode: game.mode,
@@ -2832,18 +3064,16 @@ impl Snapshot {
             suggested_actions,
             navigation: language.navigation(game),
             list: prepared.list,
-            flames: view.flame_line(&game.mission, 95),
-            healing: view
-                .sunburn_line(&game.mission, 95)
-                .or_else(|| view.healing_line(&game.mission, 95)),
-            blast_toll: view.toll_line(&game.mission, 95),
-            trap: view.trap_feedback(&game.mission, 95),
-            vehicle: view.vehicle_feedback(&game.mission, 95),
+            flames,
+            healing,
+            blast_toll,
+            trap,
+            vehicle,
             grabbed,
             injuries_alert,
             aim,
             guide,
-            visuals: game.mission.world.visuals_active(),
+            visuals,
             overmap_mini,
             public_chart,
             map_notes: (web && game.scenario_chart_open()).then(|| {
@@ -2873,8 +3103,7 @@ impl Snapshot {
                 .then(|| super::community::journal_sheet(game, language))
                 .flatten()
                 .map(Box::new),
-            log_now: (web && game.mission.scenario_world())
-                .then(|| game.mission.world.elapsed_moves() / 100),
+            log_now,
             powers: web
                 .then(|| super::power_sheet::sheet(game, language))
                 .flatten()
@@ -2887,9 +3116,230 @@ impl Snapshot {
             } else {
                 None
             },
-            construction: view.construction_sheet(game),
-            recipes: if web { view.recipe_sheet(game) } else { None },
-            heard: heard_for(game),
+            construction: if game.homestead.browsing() {
+                view.construction_sheet(game)
+            } else {
+                None
+            },
+            recipes: if web && game.crafting.browsing() {
+                view.recipe_sheet_cached(game, recipe_fresh)
+            } else {
+                None
+            },
+            heard,
         }
     }
+}
+
+fn alloc_scene_gen(next_scene_gen: &mut u64) -> u64 {
+    *next_scene_gen = next_scene_gen.wrapping_add(1).max(1);
+    *next_scene_gen
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LookCursorKey {
+    at: crt_core::Point,
+    area: bool,
+    anchor: Option<crt_core::Point>,
+    edge: Option<[i16; 2]>,
+    dz: i8,
+}
+
+impl LookCursorKey {
+    fn from_cursor(cursor: crate::controls::panels::MapCursor) -> Self {
+        Self {
+            at: cursor.at,
+            area: cursor.area,
+            anchor: cursor.anchor,
+            edge: cursor.edge,
+            dz: cursor.dz,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TurretAimKey {
+    target: crt_core::Point,
+    turrets: Vec<(u32, usize)>,
+    group: bool,
+    lines: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WorldViewKey {
+    language: Language,
+    action: u64,
+    elapsed_moves: u64,
+    sight_epoch: u64,
+    sound_epoch: u64,
+    map_topology_epoch: u64,
+    zone: String,
+    elevation: i8,
+    player: crt_core::Point,
+    facing: Option<Direction>,
+    face_left: bool,
+    phase: Phase,
+    seed: Option<u64>,
+    in_aim_mode: bool,
+    in_open_close_mode: bool,
+    choosing_adjacent: bool,
+    aim: Option<crate::controls::AimCursor>,
+    look_cursor: Option<LookCursorKey>,
+    map_cursor: Option<LookCursorKey>,
+    look_panel_dz: Option<i8>,
+    turret_aim: Option<TurretAimKey>,
+    route: Option<(crt_core::Point, Vec<crt_core::Point>, bool)>,
+    window_route: bool,
+    guide_exit: Option<Direction>,
+    guide_stair: Option<crt_core::Point>,
+    overmap_waypoint: Option<[i32; 3]>,
+    overmap_player: [i32; 3],
+    map_notes: crate::map_notes::MapNotes,
+    autodrive_mark: Option<super::marks::Mark>,
+}
+
+impl WorldViewKey {
+    fn matches(&self, game: &Session, status: &Status, language: Language) -> bool {
+        let world = &game.mission.world;
+        let look_panel_dz = game
+            .panel()
+            .filter(|menu| menu.id == crate::controls::look::PANEL.id)
+            .and_then(|menu| menu.cursor.or(menu.return_look))
+            .map(|cursor| cursor.dz);
+        if self.language != language
+            || self.action != game.action_number()
+            || self.elapsed_moves != world.elapsed_moves()
+            || self.sight_epoch != world.sight_epoch()
+            || self.sound_epoch != world.sound_epoch()
+            || self.map_topology_epoch != world.map_topology_epoch()
+            || self.zone != world.active_zone()
+            || self.elevation != world.elevation()
+            || self.player != world.player()
+            || self.facing != world.facing()
+            || self.face_left != world.face_left()
+            || self.phase != game.mission.phase
+            || self.seed != game.mission.seed()
+            || self.in_aim_mode != (game.mode == Mode::Aim)
+            || self.in_open_close_mode != matches!(game.mode, Mode::Open | Mode::Close)
+            || self.choosing_adjacent != game.choosing_adjacent()
+            || self.aim != game.aim
+            || self.look_panel_dz != look_panel_dz
+            || self.window_route != status.window_route
+            || self.guide_exit != game.guide_exit
+            || self.guide_stair != game.guide_stair
+            || self.overmap_waypoint != game.overmap_waypoint
+            || self.overmap_player != game.overmap_player()
+            || self.look_cursor != game.look_cursor().map(LookCursorKey::from_cursor)
+            || self.map_cursor != game.map_cursor().map(LookCursorKey::from_cursor)
+            || self.autodrive_mark != panels::autodrive_mark(game)
+        {
+            return false;
+        }
+        let route_matches = match (&self.route, &status.route) {
+            (None, None) => true,
+            (Some((target, steps, moving)), Some(r)) => {
+                *target == r.target && *moving == r.moving && steps.as_slice() == r.steps.as_slice()
+            }
+            _ => false,
+        };
+        if !route_matches {
+            return false;
+        }
+        let turret_matches = match (&self.turret_aim, game.turret_aim()) {
+            (None, None) => true,
+            (Some(k), Some(aim)) => {
+                k.target == aim.target
+                    && k.group == aim.group
+                    && k.lines == aim.lines
+                    && k.turrets.len() == aim.turrets.len()
+                    && k.turrets
+                        .iter()
+                        .zip(&aim.turrets)
+                        .all(|(&(v, p), t)| v == t.vehicle && p == t.part)
+            }
+            _ => false,
+        };
+        turret_matches && self.map_notes == game.map_notes
+    }
+
+    fn of(game: &Session, status: &Status, language: Language) -> Self {
+        let world = &game.mission.world;
+        let look_panel_dz = game
+            .panel()
+            .filter(|menu| menu.id == crate::controls::look::PANEL.id)
+            .and_then(|menu| menu.cursor.or(menu.return_look))
+            .map(|cursor| cursor.dz);
+        Self {
+            language,
+            action: game.action_number(),
+            elapsed_moves: world.elapsed_moves(),
+            sight_epoch: world.sight_epoch(),
+            sound_epoch: world.sound_epoch(),
+            map_topology_epoch: world.map_topology_epoch(),
+            zone: world.active_zone().to_owned(),
+            elevation: world.elevation(),
+            player: world.player(),
+            facing: world.facing(),
+            face_left: world.face_left(),
+            phase: game.mission.phase,
+            seed: game.mission.seed(),
+            in_aim_mode: game.mode == Mode::Aim,
+            in_open_close_mode: matches!(game.mode, Mode::Open | Mode::Close),
+            choosing_adjacent: game.choosing_adjacent(),
+            aim: game.aim,
+            look_cursor: game.look_cursor().map(LookCursorKey::from_cursor),
+            map_cursor: game.map_cursor().map(LookCursorKey::from_cursor),
+            look_panel_dz,
+            turret_aim: game.turret_aim().map(|aim| TurretAimKey {
+                target: aim.target,
+                turrets: aim
+                    .turrets
+                    .into_iter()
+                    .map(|t| (t.vehicle, t.part))
+                    .collect(),
+                group: aim.group,
+                lines: aim.lines,
+            }),
+            route: status
+                .route
+                .as_ref()
+                .map(|r| (r.target, r.steps.clone(), r.moving)),
+            window_route: status.window_route,
+            guide_exit: game.guide_exit,
+            guide_stair: game.guide_stair,
+            overmap_waypoint: game.overmap_waypoint,
+            overmap_player: game.overmap_player(),
+            map_notes: game.map_notes.clone(),
+            autodrive_mark: panels::autodrive_mark(game),
+        }
+    }
+}
+
+pub(crate) use super::crafting::browser::RecipeFreshCache;
+
+/// Cached world-derived projection shared across menu cursor steps when
+/// nothing in the simulation or camera marks changed.
+pub(crate) struct CachedWorldView {
+    key: WorldViewKey,
+    base_marks_len: usize,
+    prepared_marks: Vec<super::marks::Mark>,
+    edge_highlights: Vec<super::marks::Mark>,
+    scene: Scene,
+    spectator_scene: Option<Box<Scene>>,
+    nearby: Vec<NearbyEntity>,
+    /// Full untruncated nearby list so cache-hit `suggested_actions` matches cache misses.
+    nearby_all: Vec<NearbyEntity>,
+    overmap_mini: Option<OvermapMini>,
+    heard: Heard,
+    flames: Option<String>,
+    healing: Option<String>,
+    blast_toll: Option<String>,
+    trap: Option<String>,
+    vehicle: Option<String>,
+    grabbed: Option<String>,
+    injuries_alert: Option<String>,
+    aim: Option<AimInfo>,
+    guide: Option<String>,
+    visuals: bool,
+    log_now: Option<u64>,
 }

@@ -524,3 +524,48 @@ fn low_light_hides_colors_across_a_border() -> Result<()> {
     }
     Ok(())
 }
+
+/// What: Two `mon_zombie` actors receive distinct deterministic `visual_seed`s
+/// that stay identical across movement steps and zone-edge projection.
+/// Why: Frontend sprite selection and facing rely on a stable per-actor seed
+/// instead of tile coordinates that flicker as monsters walk or cross borders.
+/// How: Spawn two `mon_zombie` actors in a lit neighboring zone, move both,
+/// park the neighbor, and compare `objects.monster_seed` against `visual_seed`.
+#[test]
+fn monsters_keep_distinct_visual_seeds_across_steps_and_zone_edges() -> Result<()> {
+    let west = Point { x: 119, y: 60 };
+    let (mut world, next, maps) = rooms(west, Some(Point { x: 117, y: 60 }))?;
+    let home = world.initial_zone_id().to_string();
+    let entry = Point { x: 0, y: 60 };
+    let mut east_world = World::new(next, entry)?;
+    east_world.spawn_monster(Point { x: 1, y: 60 }, "mon_zombie")?;
+    east_world.spawn_monster(Point { x: 2, y: 60 }, "mon_zombie")?;
+    assert_eq!(east_world.zombies.len(), 2);
+    let seed_a = east_world.zombies[0].visual_seed();
+    let seed_b = east_world.zombies[1].visual_seed();
+    assert_ne!(
+        seed_a, seed_b,
+        "two mon_zombie actors must have distinct seeds"
+    );
+
+    east_world.zombies[0].position = Point { x: 1, y: 61 };
+    east_world.zombies[1].position = Point { x: 3, y: 60 };
+    assert_eq!(east_world.zombies[0].visual_seed(), seed_a);
+    assert_eq!(east_world.zombies[1].visual_seed(), seed_b);
+
+    world.enable_senses(Calendar::new(15, 0, 91)?)?;
+    world.enter_zone_at("east", Some(east_world), entry)?;
+    world.enter_zone_at(&home, None, west)?;
+
+    let mut seen_seeds = std::collections::BTreeMap::new();
+    for square in world.gaze().scenario_edges(maps) {
+        if let EdgeSquare::Shown { at, objects, .. } = square {
+            if objects.monster.is_some() {
+                seen_seeds.insert(at, objects.monster_seed);
+            }
+        }
+    }
+    assert_eq!(seen_seeds.get(&[121, 61]), Some(&seed_a));
+    assert_eq!(seen_seeds.get(&[123, 60]), Some(&seed_b));
+    Ok(())
+}

@@ -176,6 +176,7 @@ impl Scene {
                         self.monsters.push(Creature {
                             at,
                             id: ids.id(kind.id()),
+                            seed: objects.monster_seed,
                             glyph: view.enemy(seen.mission(), kind).0,
                             burning: objects.burning,
                         });
