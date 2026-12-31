@@ -1255,9 +1255,6 @@ impl<'a> World<'a> {
         }
         let theft = self.theft_stake(action);
         let before = self.elapsed_moves;
-        if let Action::Step(dir) | Action::Open(dir) | Action::Close(dir) = action {
-            self.set_facing(dir);
-        }
         let outcome = match action {
             // The keys of a remote control go to its car, not to a held one.
             Action::Step(dir)
@@ -1272,6 +1269,12 @@ impl<'a> World<'a> {
             }
             _ => self.apply_action(action, true),
         };
+        if let Action::Step(dir) | Action::Open(dir) | Action::Close(dir) = action {
+            // A refused action that spends nothing must leave facing untouched.
+            if outcome != Outcome::Blocked || self.elapsed_moves > before {
+                self.set_facing(dir);
+            }
+        }
         self.settle_vehicle_grab();
         self.settle_furniture_grip();
         self.minirose_dead_mans_switch();
