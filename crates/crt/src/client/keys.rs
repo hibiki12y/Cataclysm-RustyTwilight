@@ -140,6 +140,36 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
                 .find(|item| item.key == Some(action))
                 .map(|item| item.pick);
         }
+        // Vehicle controls popup offers `q` (let go) and `s` (stop driving)
+        // directly; never let `q` quit the game while this popup is open.
+        Input::Char(
+            key @ ('q' | 'Q' | 's' | 'S' | 'e' | 'h' | 'l' | 'c' | 'a' | 'd' | 't' | 'f' | 'v'
+            | 'm'),
+        ) if game
+            .panel()
+            .is_some_and(|menu| menu.id == crate::controls::CONTROLS.id) =>
+        {
+            let lower = key.to_ascii_lowercase();
+            let row = panels::current(game, Default::default()).and_then(|list| {
+                list.rows
+                    .into_iter()
+                    .find(|row| row.shortcut == Some(lower))
+            });
+            return match row {
+                Some(row) if lower == 'q' => row.enabled.then(|| Command::Choose {
+                    panel: crate::controls::CONTROLS.id.into(),
+                    row: row.id,
+                    action: '.',
+                }),
+                Some(row) => Some(Command::Choose {
+                    panel: crate::controls::CONTROLS.id.into(),
+                    row: row.id,
+                    action: '.',
+                }),
+                None if lower == 'q' => Some(Command::Back {}),
+                None => None,
+            };
+        }
         // Vehicle repair and siphon must never restart or scroll the game, and
         // the keys of stairs change the deck.
         Input::Char(action @ ('r' | 's' | '<' | '>'))

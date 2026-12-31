@@ -1184,7 +1184,8 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
     kind: 'command',
     command: { cmd: 'press', key: { char: '.' } },
   });
-  assert.deepEqual(translateDomKey({ key: '5' }, drivingMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '5' } } });
+  assert.deepEqual(translateDomKey({ key: '5' }, drivingMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '.' } } });
+  assert.deepEqual(translateDomKey({ key: ' ' }, drivingMap, bn), { kind: 'command', command: { cmd: 'press', key: { char: '5' } } });
   assert.deepEqual(translateDomKey({ key: '>' }, idleMap, { keymap: 'bn', onStairsDown: true }), {
     kind: 'command',
     command: { cmd: 'press', key: { char: '[' } },

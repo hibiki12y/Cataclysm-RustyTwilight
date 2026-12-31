@@ -717,7 +717,34 @@ fn drive_by_keys(player: &mut Player) {
 }
 
 fn drive_by_mouse(player: &mut Player) {
-    drive_by_keys(player);
+    player.walk([10, 12, 0]);
+    player.menu("control_vehicle");
+    assert_eq!(player.game.mode, crate::controls::Mode::Move);
+    player.met("board");
+    player.met("start");
+    for _ in 0..3 {
+        player.keys("w");
+    }
+    for _ in 0..80 {
+        if player.scene().here()[0] >= 52 {
+            break;
+        }
+        player.keys(".");
+    }
+    player.met("reach");
+    for _ in 0..30 {
+        if player.scene().all_vehicles_stopped() {
+            break;
+        }
+        player.keys("5");
+    }
+    player.menu("control_vehicle");
+    assert_eq!(player.game.panel().unwrap().id, "vehicle-controls");
+    player.keys("s");
+    if player.scene().world().boarded_vehicle().is_some() {
+        player.keys("v");
+    }
+    player.met("park");
 }
 
 /// Chapter 9: no hints, gather 4 supplies and return before nightfall.
@@ -1034,27 +1061,25 @@ fn terminal_tutorial_displays_goal_advice_and_due_hints_within_80x24() {
     }
 }
 
-/// What: tutorial Ch 8 (`drive`, `reach`) tells players to press the vehicle
-/// menu key again before coasting, and the vehicle action bar labels `b` as
-/// Exit/하차 once seated. Why: plain `.` in move mode does not roll a moving
-/// vehicle forward, and showing `[b] Board` while seated contradicts `B exit`.
-/// How: board the car, start its engine, inspect `GoalPanel::text` in KO/EN
-/// and the `Mode::Vehicle` action list for key `'b'`.
+/// What: tutorial Ch 8 (`drive`, `reach`) teaches direct live-map driving with
+/// diagonals, coasting (`<press_pause>` / `5`), and handbrake (`Space`), and
+/// the legacy `$` console action bar still labels `b` as Exit/하차 once seated.
+/// Why: players no longer need to re-open `$` on every turn, while legacy `$`
+/// stays intact for existing replays and cargo/tank/cable management.
+/// How: board the car via `control_vehicle`, inspect `GoalPanel::text` in KO/EN
+/// for coast/handbrake/diagonal guidance, then open legacy `$` to verify `b`.
 #[test]
 fn drive_chapter_explains_coasting_and_labels_exit_when_seated() {
     let mut player = Player::new("drive");
-    player.keys("v$b$e");
+    player.walk([10, 12, 0]);
+    player.menu("control_vehicle");
     player.met("board");
     player.met("start");
     for language in [Language::Ko, Language::En] {
         let panel = GoalPanel::new(&player.game, language, false).unwrap();
-        assert_eq!(
-            panel.text.matches("<press_control_vehicle>").count(),
-            2,
-            "{}",
-            panel.text
-        );
         assert!(panel.text.contains("<press_pause>"), "{}", panel.text);
+        assert!(panel.text.contains("Space"), "{}", panel.text);
+        assert!(panel.text.contains("7/9/1/3"), "{}", panel.text);
     }
     player.keys("$");
     for (language, expected) in [(Language::Ko, "하차"), (Language::En, "Exit")] {

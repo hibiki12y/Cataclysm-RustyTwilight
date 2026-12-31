@@ -940,6 +940,9 @@ impl Session<'_> {
             );
             return self.vehicle_inspection_choice(row, action);
         }
+        if enabled && panel == super::vehicles::CONTROLS.id {
+            return self.vehicle_controls_choice(row, action);
+        }
         if panel == super::look::LIST_ITEMS.id {
             if matches!(action, 'a' | 'r') && !list.whole.contains(&action) {
                 if row == NO_ROW
@@ -1447,6 +1450,9 @@ impl Session<'_> {
             }
             return Ok(());
         }
+        if let Some(row) = self.vehicle_controls_shortcut(key) {
+            return self.pick(super::vehicles::CONTROLS.id, row.id, '.');
+        }
         match key {
             '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal()?,
             '\u{1b}' if self.panel.issuing_temporary_orders() => {
@@ -1741,6 +1747,9 @@ impl Session<'_> {
         }
         if self.sheet_cursor().is_some() {
             let extended = self.look_cursor().is_some();
+            if let Some(row) = self.vehicle_controls_shortcut(key) {
+                return self.pick(super::vehicles::CONTROLS.id, row.id, '.');
+            }
             match key {
                 '0' => {
                     let world = &self.mission.world;

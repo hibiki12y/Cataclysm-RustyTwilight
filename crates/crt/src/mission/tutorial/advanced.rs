@@ -551,8 +551,8 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "board",
             text: ["운전석에 앉기", "Sit in the driver's seat"],
             how: [
-                "차 옆으로 걸어가 <press_control_vehicle> 메뉴에서 b(승하차)를 눌러 운전석에 앉으세요.",
-                "Step onto the car seat and press <press_control_vehicle> then b to take the wheel.",
+                "표시된 운전석 칸으로 걸어가 <press_control_vehicle> 키를 한 번 눌러 시동을 걸고 운전대를 잡으세요.",
+                "Step onto the marked seat and press <press_control_vehicle> once to take the wheel and start the engine.",
             ],
             hints: [
                 [
@@ -560,8 +560,8 @@ pub(super) const DRIVE: Chapter = Chapter {
                     "You can only drive from a seat with controls.",
                 ],
                 [
-                    "표시된 칸으로 이동해 <press_control_vehicle> 메뉴에서 b(승하차)를 누르세요.",
-                    "Step onto the marked square and use <press_control_vehicle> then b to board.",
+                    "표시된 칸으로 이동해 <press_control_vehicle> 키를 한 번 누르세요. (기존 $ 콘솔에서는 b로 탑승합니다.)",
+                    "Step onto the marked square and press <press_control_vehicle> once. (On the legacy $ console, press b to board.)",
                 ],
             ],
             action: Some(|_| "control_vehicle"),
@@ -573,8 +573,8 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "start",
             text: ["시동 걸기", "Start the engine"],
             how: [
-                "운전석에서 <press_control_vehicle> 키를 누르고 시동을 겁니다.",
-                "Press <press_control_vehicle> at the wheel and start the engine.",
+                "<press_control_vehicle> 키로 운전대를 잡았다면 시동이 이미 걸립니다. 꺼져 있다면 <press_control_vehicle> 메뉴에서 e(시동 켜기)를 고르세요.",
+                "Pressing <press_control_vehicle> on the seat starts the engine automatically. If it is off, press <press_control_vehicle> then e to start it.",
             ],
             hints: [
                 [
@@ -595,13 +595,13 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "reach",
             text: ["도로 끝 우편함까지 몰기", "Drive to the mailbox at the end of the road"],
             how: [
-                "<press_control_vehicle> 안에서 w(또는 위쪽 화살표)로 속도를 올립니다. 메뉴가 닫히므로 다시 <press_control_vehicle> 안에서 <press_pause> 키로 계속 굴러가세요.",
-                "Inside <press_control_vehicle>, press w (or the up arrow) to accelerate. The menu closes afterward, so press <press_control_vehicle> then <press_pause> to keep coasting.",
+                "지도에서 바로 화살표(대각선 7/9/1/3 또는 y/u/b/n 포함)로 가속·조향하고, <press_pause>(또는 5)로 속도를 유지하며 굴러가세요. 멈출 때는 Space 또는 ↓ 키를 쓰세요.",
+                "Drive directly on the map with arrows (diagonals 7/9/1/3 or y/u/b/n). Press <press_pause> (or 5) to coast, and Space or ↓ to slow down.",
             ],
             hints: [
                 [
-                    "오른쪽 끝까지 직진 도로입니다. 속도를 줄이려면 <press_control_vehicle> 안에서 s 또는 5 키를 누르세요.",
-                    "The road runs straight east. Press s or 5 inside <press_control_vehicle> to slow down or brake.",
+                    "오른쪽 끝까지 직진 도로입니다. 속도를 줄이려면 Space(핸드 브레이크)나 아래쪽 화살표를 누르세요.",
+                    "The road runs straight east. Press Space (handbrake) or the down arrow to slow down.",
                 ],
                 [
                     "표시된 우편함 부근까지 동쪽으로 운전하세요.",
@@ -617,8 +617,8 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "park",
             text: ["차를 세우고 내리기", "Stop the car and get out"],
             how: [
-                "<press_control_vehicle> 안에서 5 키로 속도를 0까지 줄이고, e로 시동을 끈 뒤 b로 내리세요.",
-                "Inside <press_control_vehicle>, press 5 to stop, e to shut off the engine, and b to exit.",
+                "Space 또는 ↓ 키로 속도를 0까지 줄인 뒤, <press_control_vehicle> 메뉴에서 s(운전 중지)를 고르면 시동을 끄고 운전대를 놓습니다. 그다음 아무 방향 키로 내리세요.",
+                "Slow to 0 with Space or ↓, then press <press_control_vehicle> and choose s (Stop driving) to shut off the engine and let go. Step off with any direction key.",
             ],
             hints: [
                 [
@@ -626,8 +626,8 @@ pub(super) const DRIVE: Chapter = Chapter {
                     "Stop the car and shut off the engine before stepping out.",
                 ],
                 [
-                    "속도가 0이 되면 <press_control_vehicle> 메뉴에서 e(엔진), b(승하차)를 차례로 누르세요.",
-                    "Once speed is 0, press e (engine) and then b (exit) in <press_control_vehicle>.",
+                    "속도가 0이 되면 <press_control_vehicle> 메뉴에서 s(운전 중지)를 고르고 방향 키로 내리세요.",
+                    "Once speed is 0, press <press_control_vehicle> then s (Stop driving), and step out.",
                 ],
             ],
             action: Some(|_| "control_vehicle"),
