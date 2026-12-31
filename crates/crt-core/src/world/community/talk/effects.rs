@@ -2,7 +2,8 @@
 //! through the actions the game already has, so their history stays the only
 //! record of them. The rest changes the conversation's own state.
 use super::super::{
-    events::standing::cash_to_favor, Gift, NpcAction, NpcReport, QuestStatus, World, MAX_STOCK,
+    events::standing::cash_to_favor, Gift, LaborKind, NpcAction, NpcReport, QuestStatus, World,
+    MAX_STOCK,
 };
 use super::{
     conditions::{variable, Who},
@@ -62,6 +63,8 @@ pub(super) enum Effect {
     Follow,
     StopGuard,
     Guard,
+    Work(LaborKind),
+    StopWork,
     Hostile,
     /// BN `drop_stolen_item`.
     DropStolen,
@@ -75,6 +78,20 @@ pub(super) enum Effect {
     Unsupported(String),
 }
 
+fn labor_effect_name(kind: LaborKind) -> &'static str {
+    match kind {
+        LaborKind::Sort => "sort_loot",
+        LaborKind::Build => "do_construction",
+        LaborKind::Mine => "do_mining",
+        LaborKind::ChopPlanks => "do_chop_plank",
+        LaborKind::Butcher => "do_butcher",
+        LaborKind::Dissect => "do_dissect",
+        LaborKind::ChopTrees => "do_chop_trees",
+        LaborKind::Fish => "do_fishing",
+        LaborKind::Till => "do_farming",
+    }
+}
+
 impl Effect {
     /// Some words of BN do two things. Each of them is one effect here.
     pub fn read(value: &Value) -> Vec<Self> {
@@ -83,7 +100,17 @@ impl Effect {
         if let Some(word) = value.as_str() {
             return match word {
                 // Residents never leave their duty for these.
-                "wake_up" | "revert_activity" | "clear_overrides" | "" => vec![Self::Nothing],
+                "wake_up" | "clear_overrides" | "" => vec![Self::Nothing],
+                "revert_activity" => vec![Self::StopWork],
+                "sort_loot" => vec![Self::Work(LaborKind::Sort)],
+                "do_construction" => vec![Self::Work(LaborKind::Build)],
+                "do_mining" => vec![Self::Work(LaborKind::Mine)],
+                "do_chop_plank" => vec![Self::Work(LaborKind::ChopPlanks)],
+                "do_butcher" => vec![Self::Work(LaborKind::Butcher)],
+                "do_dissect" => vec![Self::Work(LaborKind::Dissect)],
+                "do_chop_trees" => vec![Self::Work(LaborKind::ChopTrees)],
+                "do_fishing" => vec![Self::Work(LaborKind::Fish)],
+                "do_farming" => vec![Self::Work(LaborKind::Till)],
                 "assign_mission" => vec![Self::Accept],
                 "mission_success" => vec![Self::Report],
                 "mission_failure" => vec![Self::Fail],
@@ -334,6 +361,13 @@ impl World<'_> {
                 .reputation(&npc.faction)
                 .map_or(true, |r| r.likes < 0)
                 .then_some(TalkLock::Distrust),
+            Effect::Work(kind) if !self.in_wave(gates::NPC_TALK_LABOR) => {
+                Some(TalkLock::Unsupported(labor_effect_name(*kind).to_owned()))
+            }
+            Effect::Work(_) if self.is_vehicle_passenger(id) => {
+                Some(TalkLock::Unsupported("leave the vehicle first".to_owned()))
+            }
+            Effect::Work(kind) if !self.labor_ready(id, *kind) => Some(TalkLock::WorkUnavailable),
             _ => None,
         })
     }
@@ -575,6 +609,16 @@ impl World<'_> {
             Effect::Follow => self.recruit_follow(id)?,
             Effect::StopGuard => self.perform_npc(id, NpcAction::Follow, report)?,
             Effect::Guard => self.perform_npc(id, NpcAction::Guard, report)?,
+            Effect::Work(kind) if self.in_wave(gates::NPC_TALK_LABOR) => {
+                self.perform_npc(id, NpcAction::Work(*kind), report)?;
+            }
+            Effect::Work(_) => {}
+            Effect::StopWork if self.in_wave(gates::NPC_TALK_LABOR) => {
+                if self.resident_labor(id).is_some() {
+                    self.perform_npc(id, NpcAction::StopWork, report)?;
+                }
+            }
+            Effect::StopWork => {}
             Effect::Hostile => {
                 self.npc_mut(id).hostile = true;
                 self.talk_mut(id).hostile = true;

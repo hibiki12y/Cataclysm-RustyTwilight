@@ -83,6 +83,7 @@ pub(super) enum Condition {
     Man(Who, bool),
     Friend,
     Following,
+    Working,
     Serves,
     TeachesSkills,
     TeachesStyles,
@@ -148,6 +149,7 @@ impl Condition {
             "npc_available" | "npc_service" => Self::Serves,
             "npc_friend" => Self::Friend,
             "npc_following" => Self::Following,
+            "npc_has_activity" => Self::Working,
             "npc_male" => Self::Man(Who::Resident, true),
             "npc_female" => Self::Man(Who::Resident, false),
             "u_male" => Self::Man(Who::Player, true),
@@ -165,7 +167,6 @@ impl Condition {
             | "asked_for_item"
             | "has_reason"
             | "has_pickup_list"
-            | "npc_has_activity"
             | "npc_is_riding"
             | "npc_driving"
             | "is_by_radio" => Self::Never,
@@ -392,6 +393,10 @@ impl Scene<'_, '_> {
             Condition::Man(Who::Player, man) => w.training().map_or(true, |t| !t.female) == *man,
             Condition::Friend => w.is_friend(self.npc),
             Condition::Following => self.npc.duty == super::super::Duty::Follow,
+            Condition::Working => {
+                w.in_wave(crate::world::gates::NPC_TALK_LABOR)
+                    && w.resident_labor(self.npc.id).is_some()
+            }
             Condition::Serves => !self.has_effect(Who::Resident, "currently_busy"),
             Condition::TeachesSkills => w
                 .teachable_skills(self.npc.id)

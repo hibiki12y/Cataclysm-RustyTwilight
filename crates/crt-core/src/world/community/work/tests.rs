@@ -869,3 +869,83 @@ fn a_companions_skills_change_the_pace() {
         "expected skilled ({fast}) < unskilled ({slow})"
     );
 }
+
+/// What: TALK_ACTIVITIES dialogue orders assign and stop implemented
+/// `LaborKind` work under `NPC_TALK_LABOR`, lock with `WorkUnavailable` when
+/// no work/zone exists, and stay `Unsupported` on pre-`NPC_TALK_LABOR` waves.
+/// Why: `#258`. How: spawn an ally with a `TALK_ACTIVITIES`-shaped topic.
+#[test]
+fn dialogue_orders_start_and_stop_companion_labor() {
+    use super::super::TalkLock;
+
+    let setup = |wave: Wave| {
+        let data = checkout::data();
+        let mut world = World::new(
+            Map::from_cells(data, 12, 7, vec![tile("t_dirt"); 12 * 7]),
+            at(1, 3),
+        )
+        .unwrap();
+        world.enable_wave(wave).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_senses(noon).unwrap();
+        world.enable_settlement(noon).unwrap();
+        let people = CommunityCatalog::from_json(
+            &json!([
+                {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+                {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+                {"type":"talk_topic","id":"TALK_WORK_TEST","dynamic_line":"Work?",
+                 "responses":[
+                   {"text":"Sort","topic":"TALK_DONE","condition":{"not":"npc_has_activity"},"effect":"sort_loot"},
+                   {"text":"Stop","topic":"TALK_DONE","condition":"npc_has_activity","effect":"revert_activity"}
+                 ]},
+                {"type":"npc","id":"hand","name_suffix":"hand","class":"helper","faction":"camp","chat":"TALK_WORK_TEST"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        world.enable_community(&people).unwrap();
+        let id = world.spawn_npc("hand", at(2, 3)).unwrap();
+        let npc = world.npc_mut(id);
+        npc.duty = Duty::Follow;
+        npc.hp = npc.max_hp();
+        (world, id)
+    };
+
+    // Pre-NPC_TALK_LABOR keeps the old Unsupported lock (plus automatic exit reply).
+    let (mut old, old_id) = setup(Wave::of_release("0.232.0").unwrap());
+    old.interact_npc(old_id, NpcAction::Open).unwrap();
+    let old_view = old.conversation(old_id).unwrap();
+    assert!(old_view.replies.iter().all(|r| r.text != "Stop"));
+    assert_eq!(
+        old_view
+            .replies
+            .iter()
+            .find(|r| r.text == "Sort")
+            .unwrap()
+            .locked,
+        Some(TalkLock::Unsupported("sort_loot".into()))
+    );
+
+    // Current wave reports WorkUnavailable until a zone + item exist, then starts and stops.
+    let (mut world, id) = setup(Wave::CURRENT);
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    assert_eq!(
+        world.conversation(id).unwrap().replies[0].locked,
+        Some(TalkLock::WorkUnavailable)
+    );
+    zone(&mut world, "LOOT_UNSORTED", at(2, 3));
+    zone(&mut world, "LOOT_WOOD", at(2, 2));
+    world.place_item_by_id(at(2, 3), "2x4", 1).unwrap();
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    assert_eq!(world.conversation(id).unwrap().replies[0].locked, None);
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    assert_eq!(world.resident_labor(id), Some(LaborKind::Sort));
+
+    world.interact_npc(id, NpcAction::Open).unwrap();
+    let busy = world.conversation(id).unwrap();
+    assert_eq!(busy.replies.len(), 1);
+    assert_eq!(busy.replies[0].text, "Stop");
+    world.interact_npc(id, NpcAction::Reply(0)).unwrap();
+    assert_eq!(world.resident_labor(id), None);
+}
