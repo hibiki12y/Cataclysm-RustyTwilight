@@ -631,7 +631,12 @@ fn search_traps_keeps_all_simultaneously_spotted_traps() {
         w.trap_event().map(|e| e.id.as_str()),
         spotted.last().copied()
     );
-    // A subsequent scan with no new traps clears the previous scan's list.
+    // A subsequent scan with no new traps clears the previous scan's list,
+    // as does `clear_action_feedback()` before any non-scanning action.
+    let mut w2 = w.clone();
     w.search_traps();
     assert!(w.spotted_traps().is_empty());
+    assert_eq!(w2.spotted_traps().len(), 2);
+    w2.clear_action_feedback();
+    assert!(w2.spotted_traps().is_empty());
 }

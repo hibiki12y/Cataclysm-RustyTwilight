@@ -184,6 +184,7 @@ impl State {
     }
     pub(super) fn clear(&mut self) {
         self.last = None;
+        self.spotted.clear();
         if let Some(w) = &mut self.wheels {
             w.last = None;
         }
