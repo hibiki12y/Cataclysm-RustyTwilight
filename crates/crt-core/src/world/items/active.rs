@@ -114,6 +114,19 @@ pub(in crate::world) fn cannot_run(
         .or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
 }
 
+/// Whether a `ToolEffect::Other` refusal comes solely from `ACTIVE` relic
+/// `passive_effects` (no disallowed flag, unknown `use_action`, `emits`,
+/// `drop_action`, or unsupported `special_vision`).
+pub(in crate::world) fn is_supported_active_relic(def: &ItemDefinition) -> bool {
+    def.active_relic
+        && def.unknown_effect == Some(ToolEffect::Other)
+        && !FLAGS.iter().any(|(flag, _)| def.flags.contains(*flag))
+        && def
+            .uses
+            .values()
+            .all(|a| ACTIONS.contains(&a.action.as_str()))
+}
+
 impl World<'_> {
     /// [`cannot_run`], with the effects that this game has rules for.
     pub(in crate::world) fn refused_run(&self, def: &ItemDefinition) -> Option<ToolEffect> {
@@ -122,8 +135,13 @@ impl World<'_> {
         // An exo-suit fills its own charges from a UPS (`recharge_from_ups`).
         let exosuit = self.in_wave(gates::ITEMS_POWER_ARMOR) && is_exosuit(def);
         let mask = self.in_wave(gates::SM_REBREATHER) && is_rebreather(def);
+        let active_relic =
+            self.in_wave(gates::ITEMS_ACTIVE_RELIC_TOOLS) && is_supported_active_relic(def);
         cannot_run(def, self.cells_of(def)).filter(|&why| {
-            !music && !(exosuit && why == ToolEffect::Ups) && !(mask && why == ToolEffect::Diving)
+            !music
+                && !(exosuit && why == ToolEffect::Ups)
+                && !(mask && why == ToolEffect::Diving)
+                && !(active_relic && why == ToolEffect::Other)
         })
     }
 }
@@ -204,11 +222,18 @@ pub enum ToolStop {
 }
 
 /// Whether a running tool of this type can go out for this cause.
-fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -> bool {
+fn can_go_out(
+    def: &ItemDefinition,
+    cells: &BTreeSet<String>,
+    cause: ToolStop,
+    allow_active_relic: bool,
+) -> bool {
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    let special = crate::world::recreation::plays_music(def) || is_rebreather(def);
+    let special = crate::world::recreation::plays_music(def)
+        || is_rebreather(def)
+        || (allow_active_relic && is_supported_active_relic(def));
     (cannot_run(def, cells).is_none() || special)
         && match cause {
             ToolStop::Empty => {
@@ -258,7 +283,15 @@ impl Subsystem for Tools {
             self.stopped.iter().all(|s| {
                 let def = data.item_definition(&s.item);
                 (1..=turn).contains(&s.turn)
-                    && def.is_some_and(|d| is_tool(d) && can_go_out(d, world.cells_of(d), s.cause))
+                    && def.is_some_and(|d| {
+                        is_tool(d)
+                            && can_go_out(
+                                d,
+                                world.cells_of(d),
+                                s.cause,
+                                world.in_wave(gates::ITEMS_ACTIVE_RELIC_TOOLS),
+                            )
+                    })
                     && left_running(data, &s.item)
             }),
             "impossible tool news"
@@ -1462,5 +1495,51 @@ mod tests {
         }
         assert!(active_count > 0);
         assert!(!left_running(data, "no_such_item"));
+    }
+
+    /// What: active relics and tool armors whose `ToolEffect::Other` comes
+    /// solely from `ACTIVE` `passive_effects` become runnable behind
+    /// `ITEMS_ACTIVE_RELIC_TOOLS`, while `cannot_run()`, pre-gate waves, and
+    /// non-relic `Other` items (`vac_oven_small_on`, `grenade_inc_act`) stay
+    /// refused.
+    /// Why: `#515` (`P2`) — `hidden_effect()` blocked 36 active relics/tool
+    /// armors including `rm13_armor`, `thermal_cooling`, and Arcana relics.
+    /// How: inspect `cannot_run()`, `refused_run()`, and `can_go_out()` under
+    /// `Wave::CURRENT` vs `Wave::of_release("0.255.0")` on `checkout::data()`.
+    #[test]
+    fn active_relics_unblock_only_in_wave_and_keep_other_refusals() {
+        let data = crate::catalog::checkout::data();
+        let make = |wave| {
+            let floor = crate::Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let map = crate::Map::from_cells(data, 1, 1, vec![floor]);
+            let mut w = World::new(map, crate::Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w
+        };
+        let old = make(crate::Wave::of_release("0.255.0").unwrap());
+        let cur = make(crate::Wave::CURRENT);
+        for id in [
+            "rm13_armor_on",
+            "thermal_cooling_on",
+            "phase_immersion_suit_on",
+            "debug_active_relic_test_on",
+        ] {
+            let def = data.item_definition(id).unwrap();
+            let cells = cur.cells_of(def);
+            assert!(is_supported_active_relic(def), "{id}");
+            assert_eq!(cannot_run(def, cells), Some(ToolEffect::Other), "{id}");
+            assert_eq!(old.refused_run(def), Some(ToolEffect::Other), "{id}");
+            assert_eq!(cur.refused_run(def), None, "{id}");
+            assert!(!can_go_out(def, cells, ToolStop::Empty, false), "{id}");
+            assert!(can_go_out(def, cells, ToolStop::Empty, true), "{id}");
+        }
+        for id in ["vac_oven_small_on", "grenade_inc_act"] {
+            let def = data.item_definition(id).unwrap();
+            assert!(!is_supported_active_relic(def), "{id}");
+            assert_eq!(cur.refused_run(def), Some(ToolEffect::Other), "{id}");
+        }
     }
 }

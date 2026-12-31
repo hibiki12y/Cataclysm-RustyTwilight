@@ -238,6 +238,7 @@ pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
 pub const ITEMS_RECIPE_LEARNING: u16 = 3; // I27
 pub const ITEMS_RELIC_ACTIVE: u16 = 3; // I14, X03
+pub const ITEMS_ACTIVE_RELIC_TOOLS: u16 = OPEN; // #515 allow activating active relics/tool armors
 pub const ITEMS_RELIC_PASSIVE_GRANTS: u16 = 3; // I14
 pub const ITEMS_RELIC_PASSIVE_SUMS: u16 = 3; // I14
 pub const ITEMS_RUNNING_EFFECTS: u16 = 3; // I01
