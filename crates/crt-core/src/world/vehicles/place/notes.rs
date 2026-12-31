@@ -205,6 +205,7 @@ impl World<'_> {
                     1 => rolls.below(100) < 34,
                     _ => false,
                 };
+                let lock = self.door_locks(id, lock, &door_data);
                 applied.entry(id).or_insert(lock);
             }
             for &id in made.iter() {

@@ -128,6 +128,8 @@ pub(crate) fn sign_words(kind: SignKind, language: Language) -> &'static str {
         ),
         SignKind::Glowing => tr("피부 밑에서 빛이 납니다", "Something glows under your skin"),
         SignKind::PoweredDown => tr("장치의 전력이 끊겼습니다", "An implant powers down"),
+        SignKind::Breathless => tr("숨쉬기가 힘듭니다!", "You're having difficulty breathing!"),
+        SignKind::Crushed => tr("으스러지고 있습니다!", "You're being crushed!"),
     }
 }
 

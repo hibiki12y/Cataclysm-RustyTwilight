@@ -27,11 +27,13 @@ import {
   serverError,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cg17';
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg17';
-import { creationError } from './creation-model.js?v=cg17';
-import { horizon } from './horizon.js?v=cg17';
-import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg17';
+} from './lobby-protocol.js?v=cg18';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg18';
+import { creationError } from './creation-model.js?v=cg18';
+import { WorldMaker } from './world.js?v=cg18';
+import { WorldRefused, loadMods, worldError } from './world-model.js?v=cg18';
+import { horizon } from './horizon.js?v=cg18';
+import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js?v=cg18';
 
 const LANG_KEY = 'crt_lobby_lang';
 
@@ -185,6 +187,7 @@ let reconnectTimer = null;
 let reconnectAttempts = 0;
 // Keep interrupted drafts in this tab. A different account can start its
 // own character, but only the original account may resume a private draft.
+// Each entry holds a character, or null before that, and its world.
 const pendingDrafts = new Map();
 // Guest saves are ephemeral, but presets belong to this browser. Keep the
 // guest identity used for a launch separate from the preset collection.
@@ -210,25 +213,56 @@ const creator = new CharacterCreator({
   onClose() {
     els.creationList.querySelector('.is-selected')?.focus();
   },
+  onWorld: () => openWorld(creator.draft, creator.world.choice),
+  explain: worldError,
   async onPlay(draft) {
     if (guestMinutes) {
       if (guestDraftUser !== currentUser?.id) throw new Error('guest_changed');
       if (activeRoom) throw new Error('room_active');
-      return requestGame({ action: 'new', draft });
+      return requestGame({ action: 'new', draft, world: creator.world?.setup ?? undefined });
     }
     if (!currentUser) return requireAccount(draft);
     if (creator.account !== accountKey()) return requireAccount(draft, true);
     // A guest can sign in to an account that already has a live survivor.
     if (activeRoom) throw new Error('room_active');
     try {
-      await requestGame({ action: 'new', draft });
+      await requestGame({ action: 'new', draft, world: creator.world?.setup ?? undefined });
     } catch (error) {
       if (error.message === 'auth' || error.message === 'account_changed') return requireAccount(draft, error.message === 'account_changed');
       throw error;
     }
   },
 });
+/** The character that waits while the player goes back to the world. */
+let waitingDraft = null;
+let creationMethod = 'custom';
+const maker = new WorldMaker({
+  onLanguage: creator.onLanguage,
+  onClose: creator.onClose,
+  onAccount(choice) {
+    creator.account = accountKey();
+    creator.world = { choice };
+    requireAccount(waitingDraft);
+  },
+  onDone(world) {
+    const user = currentUser?.id;
+    openCharacter(waitingDraft, {
+      ...world,
+      reload: world.key && ((signal) => loadMods(world.mods, { user, signal })),
+    });
+  },
+});
 document.getElementById('bn-title-hero').append(horizon());
+
+function openWorld(draft = null, choice = null, resume = false) {
+  waitingDraft = draft;
+  if (creator.isOpen) creator.dialog.close();
+  maker.open({ lang, user: currentUser?.id ?? null, choice, resume, draft: Boolean(draft), allowGuest: Boolean(guestMinutes) });
+}
+
+function openCharacter(draft, world) {
+  creator.open({ lang, account: accountKey(), method: draft ? 'resume' : creationMethod, draft, world });
+}
 
 function tr(ko, en) {
   return lang === 'ko' ? ko : en;
@@ -310,7 +344,6 @@ function renderStaticText() {
   els.labelPassword.textContent = tr('비밀번호 (4자 이상)', 'Password (4+ chars)');
   els.btnAuthSubmit.textContent =
     authMode === 'login' ? tr('로그인', 'Sign in') : tr('계정 생성', 'Create account');
-  els.btnReturnDraft.textContent = tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
   els.resumeTitle.textContent = tr('이어하기', 'LOAD / RESUME');
   els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
   els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
@@ -374,9 +407,15 @@ function renderHeader() {
   els.authGuestView.hidden = Boolean(currentUser) && !needsOwner;
   els.authUserView.hidden = !els.authGuestView.hidden;
   els.btnReturnDraft.hidden = !resumable;
+  const onlyWorld = resumable && !pendingDrafts.get(accountKey()).draft;
+  els.btnReturnDraft.textContent = onlyWorld ? tr('[Esc] 월드로 돌아가기', '[Esc] Back to the world') :
+    tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
   els.authHint.textContent = needsOwner ? tr(
     '만들던 캐릭터를 이어서 편집하려면 원래 계정으로 로그인하세요.',
     'Sign in to the original account to continue editing your character.',
+  ) : onlyWorld ? tr(
+    '고른 모드를 불러오려면 계정이 필요합니다. 로그인하거나 가입하면 이어집니다.',
+    'Loading your mods needs an account. Sign in or register to go on.',
   ) : resumable ? tr(
     '로그인하거나 가입하면 만들던 캐릭터로 돌아갑니다.',
     'Sign in or register to return to your character.',
@@ -525,8 +564,10 @@ function renderResumeCard() {
     title.textContent = formatSurvivor(info.survivor, lang);
     const details = document.createElement('span');
     details.className = 'save-detail';
+    const mods = info.world?.mods;
+    const world = [info.world?.name, mods && tr(`모드 ${mods}개`, mods === 1 ? '1 mod' : `${mods} mods`)];
     const time = new Date(info.updated_epoch * 1000).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-US');
-    details.textContent = [info.survivor?.location?.[lang], time].filter(Boolean).join(' · ');
+    details.textContent = [...world, info.survivor?.location?.[lang], time].filter(Boolean).join(' · ');
     btn.append(title, details);
     btn.addEventListener('click', () => resume(info.save_id));
     els.savedCharacters.append(btn);
@@ -556,7 +597,7 @@ function renderChoices() {
 
 function openCreation(index) {
   const choice = NEW_GAME_ITEMS[index];
-  if (!statusReady || !choice || creator.isOpen || els.btnAuthSubmit.disabled || loadingSave || deleting) return;
+  if (!statusReady || !choice || creator.isOpen || maker.isOpen || els.btnAuthSubmit.disabled || loadingSave || deleting) return;
   if (hasDraft()) return returnToDraft();
   selectedChoice = index;
   hoveredChoice = null;
@@ -569,7 +610,10 @@ function openCreation(index) {
   renderChoices();
   renderFooter();
   guestDraftUser = currentUser?.id;
-  creator.open({ lang, account: accountKey(), method: choice.id });
+  creationMethod = choice.id;
+  // Play Now takes the world of the server and asks nothing.
+  if (choice.id === 'default' || choice.id === 'instant') openCharacter(null, null);
+  else openWorld();
 }
 
 function renderRooms() {
@@ -844,6 +888,7 @@ async function fetchStatus() {
       if (creator.tabs?.isConnected) requireAccount(creator.draft, true);
       else creator.close();
     }
+    if (maker.isOpen && maker.user && maker.user !== currentUser?.id) maker.close();
     renderHeader();
     renderMenuBar();
     renderRooms();
@@ -963,15 +1008,18 @@ function signInToLoad() {
 
 function returnToDraft() {
   const owner = accountKey();
-  const draft = pendingDrafts.get(owner);
-  if (!draft) return;
+  const pending = pendingDrafts.get(owner);
+  if (!pending) return;
   pendingDrafts.delete(owner);
   loadAfterLogin = false;
   activeMenu = 'play';
   popupOpen = true;
   setAuthMode('login');
   renderAll();
-  creator.open({ lang, account: owner, method: 'resume', draft });
+  // The mods load again, because their place may be gone by now. A guest
+  // chose them before the account could load them.
+  if (pending.world) openWorld(pending.draft, pending.world.choice, true);
+  else openCharacter(pending.draft, null);
 }
 
 async function submitAuth() {
@@ -1033,10 +1081,10 @@ async function submitAuth() {
 
 function requireAccount(draft, changed = false) {
   ++statusVersion;
-  pendingDrafts.set(creator.account, draft);
+  pendingDrafts.set(creator.account, { draft, world: creator.world });
   loadAfterLogin = false;
   if (creator.busy) creator.dialog.close();
-  else creator.close();
+  else if (creator.isOpen) creator.close();
   creator.dialog.replaceChildren();
   // A rejected launch invalidates the old identity. A status poll that
   // already found the replacement user has fresh permissions and saves.
@@ -1071,7 +1119,7 @@ async function requestGame(payload) {
   if (res.status === 401) throw new Error('auth');
   if (guestMinutes && res.status === 503) throw new Error('lobby_full');
   if (!res.ok || !data.ok || !validSaveId(data.save_id) ||
-      (payload.action === 'resume' && data.save_id !== payload.save_id)) throw new Error(data.error || 'offline');
+      (payload.action === 'resume' && data.save_id !== payload.save_id)) throw new WorldRefused(data);
   if (expected) {
     if (data.room_id !== expected) throw new Error('offline');
   } else {
@@ -1108,7 +1156,7 @@ async function resume(saveId) {
     }
     else {
       if (error.message === 'room_active') await fetchStatus();
-      setBanner(els.loadError, () => creationError(error.message, lang));
+      setBanner(els.loadError, () => worldError(error.answer, lang) ?? creationError(error.message, lang));
     }
   } finally {
     loadingSave = false;
@@ -1237,7 +1285,7 @@ els.chatInput.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (creator.isOpen || e.defaultPrevented || e.isComposing) return;
+  if (creator.isOpen || maker.isOpen || e.defaultPrevented || e.isComposing) return;
   const target = /** @type {HTMLElement | null} */ (e.target);
   const tag = target?.tagName?.toUpperCase() ?? '';
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';

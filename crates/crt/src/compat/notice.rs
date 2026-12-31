@@ -4,6 +4,7 @@ use std::{fmt, path::Path};
 use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
+    setup::Bilingual,
     Ability, AbilityOutOfRange, ImportLimit, LimitExceeded, OptionFault, OptionMisfit, SaveFault,
     TakedownBlock, Wanted,
 };
@@ -91,6 +92,8 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
         "저장한 뒤에 모드의 스크립트가 바뀌었습니다. 저장할 때와 같은 모드 파일이 필요합니다".into()
     } else if let Some(notice) = error.downcast_ref::<Notice>() {
         notice.ko.clone()
+    } else if let Some(refusal) = error.downcast_ref::<Bilingual>() {
+        refusal.ko.clone()
     } else {
         return error;
     };

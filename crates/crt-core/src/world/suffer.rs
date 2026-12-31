@@ -6,6 +6,7 @@
 //! changes what the others do, and a rule keeps no random state in the save.
 
 mod bionics;
+mod crowd;
 mod exhaustion;
 mod radiation;
 pub use radiation::{rad_badge_color, RadiationStatMods};
@@ -37,6 +38,7 @@ const RULES: &[Suffering] = &[
         applies: |w| w.ailments_enabled() && w.has_modifier_span("datura"),
         act: |w, second, rolls| w.datura_second(second, rolls),
     },
+    crowd::CRUSH,
     // The implants, in the order of BN.
     bionics::SCRUBBER,
     bionics::SCRATCH,

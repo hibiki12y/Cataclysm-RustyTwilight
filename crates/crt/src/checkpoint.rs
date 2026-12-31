@@ -13,7 +13,8 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, Catalog, Item, MapLibrary, Outcome, Point, Survivor, Wave, WeaponWear, ZombieKind,
+    setup::WorldSetup, BodyPart, Catalog, Item, MapLibrary, Outcome, Point, Survivor, Wave,
+    WeaponWear, ZombieKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -714,6 +715,10 @@ pub(crate) struct Checkpoint {
     wandering_hordes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    /// The name and the options that the player chose for the world. The mods
+    /// are in `compatibility`. Omitted by a world without choices.
+    #[serde(default, skip_serializing_if = "WorldSetup::is_default")]
+    pub(crate) world: WorldSetup,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
     /// The first web saves also used map_start, with a valley beneath the site.
@@ -832,6 +837,17 @@ pub(crate) struct Checkpoint {
     pub(crate) compatibility: Option<crate::compat::Compatibility>,
 }
 
+impl Checkpoint {
+    /// The catalog on which this save opens: the loaded data under the
+    /// options of its world. None if the loaded one is right already.
+    pub(crate) fn world_catalog(&self, data: &Catalog) -> Result<Option<Catalog>> {
+        if self.world == *data.world_setup() {
+            return Ok(None);
+        }
+        Ok(Some(data.for_world(&self.world)?))
+    }
+}
+
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
     format: &'a str,
@@ -847,6 +863,8 @@ struct CheckpointRef<'a> {
     wandering_hordes: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    #[serde(skip_serializing_if = "world_is_default")]
+    world: &'a WorldSetup,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -950,6 +968,10 @@ struct CheckpointRef<'a> {
     state: Option<&'a state::MissionState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compatibility: Option<&'a crate::compat::Compatibility>,
+}
+
+fn world_is_default(world: &&WorldSetup) -> bool {
+    world.is_default()
 }
 
 fn powers_empty(p: &&crate::mission::PowerOptions) -> bool {
@@ -1194,6 +1216,13 @@ fn encode_envelope(game: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u
         }
     }
     Ok(compact)
+}
+
+/// The bytes of a save after a change in its text, with the right checksum.
+#[cfg(test)]
+pub(crate) fn forged(text: &str) -> Result<Vec<u8>> {
+    let save: FileContents = serde_json::from_str(text)?;
+    encode_envelope(&save.game, 0, u64::MAX)
 }
 
 /// Pretty while that fits, else compact. The checksum covers the compact text
@@ -1485,6 +1514,11 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
         // even if the current survivor has already consumed it or returned home.
         serde_json::to_writer(&mut bytes, &("sector", rules(data, sector, revision)?))?;
     }
+    // Worlds without choices keep the sum of the releases before them.
+    let options = &data.world_setup().options;
+    if !options.is_empty() {
+        serde_json::to_writer(&mut bytes, &("world options", options))?;
+    }
     Ok(bytes.0)
 }
 
@@ -1550,6 +1584,15 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid campaign rules version"
     );
     ensure!(!game.tutorial || game.campaign, "invalid tutorial setting");
+    if !game.world.is_default() {
+        ensure!(
+            game.campaign
+                && !game.tutorial
+                && game.world.mods.is_empty()
+                && game.world.clone().checked()? == game.world,
+            "invalid world setup"
+        );
+    }
     ensure!(
         !game.wandering_hordes
             || game
@@ -1595,6 +1638,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             ensure!(
                 has_character
                     && game.character.is_none()
+                    && game.world.is_default()
                     && game.ranged_kit.is_none()
                     && !game.water_kit
                     && !game.armor_kit
@@ -2132,6 +2176,13 @@ pub fn restore_authorized<'a>(
     approved: &[String],
 ) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
+    if saved.world != *data.world_setup() {
+        return Err(crate::compat::Notice::new(
+            "다른 설정으로 만든 월드의 저장 파일입니다. 타이틀 화면이나 --load로 여세요",
+            "the save belongs to a world with other options. Open it from the title screen or with --load",
+        )
+        .into());
+    }
     // The candidate may replace the current map scripts long before its
     // saved maps, rule fingerprint and UI state have passed validation.
     #[cfg(feature = "lua")]
@@ -2432,6 +2483,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         random_npcs: session.initial.world.random_npcs_chosen(),
+        world: data.world_setup(),
         frontier_spawns: session
             .initial
             .campaign

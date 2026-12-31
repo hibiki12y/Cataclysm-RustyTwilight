@@ -251,8 +251,12 @@ def examples(minor):
         yield (
             "permit",
             [*skilled, "--quest-id", "MISSION_BEGGAR_2_PERMISSION"],
-            keys("dave-approval"),
-            permit_route() if minor >= 210 else keys("dave-report") + keys("dave-roof"),
+            permit_approval() if minor >= 219 else keys("dave-approval"),
+            (
+                permit_route_219()
+                if minor >= 219
+                else permit_route() if minor >= 210 else keys("dave-report") + keys("dave-roof")
+            ),
         )
     if minor >= 154:
         yield (
@@ -912,6 +916,15 @@ def keys(name):
     )
 
 
+def permit_approval():
+    """Reach the refugee center merchant from Dino Dave since 0.219.
+
+    The manual valley detour in dave-approval.keys stalls at (104, 75), so
+    follow the guide east into evac_center_19 and walk to the merchant.
+    """
+    return '"a.aeddvag>>>>>>>>d366666666988666"i.'
+
+
 def permit_route():
     """Lead the survivor back to Dave and up to the roof since 0.210.
 
@@ -920,6 +933,22 @@ def permit_route():
     """
     back = keys("dave-report").replace("@g", "")
     return back[: back.index("14447888")] + '1414"c.66' + keys("dave-roof")[7:]
+
+
+def permit_route_219():
+    """Return to Dave after permit_approval() and climb to the roof since 0.219."""
+    back = keys("dave-report").replace("@g", "")
+    return (
+        back[: back.index("14447888")]
+        + '1414788"c.>>>>>>>>d>>>>>>>>d>222'
+        + "4" * 18
+        + "7" * 7
+        + "]3323222"
+    )
+
+
+# Match import-smoke.py seeds for cases whose scripted fight or chase depends on them.
+SEEDS = {"wolves": "0", "original_cat": "0"}
 
 
 def chase(name):
@@ -1044,17 +1073,18 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         )
     if case == "mounted_cables":
         mount_cables(folder / "demo" / "cables")
-    opening = replay(old, [*options, "--seed", "42"], first, source)
+    seed = ["--seed", SEEDS.get(case, "42")]
+    opening = replay(old, [*options, *seed], first, source)
     original = source.read_bytes()
     if case in WAVE_RULES:
         fresh = folder / "wave.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if wave_rule(case, updated) != WAVE_RULES[case][1]:
             raise RuntimeError(f"a new campaign got {wave_rule(case, updated)}")
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_blast":
         fresh = folder / "blast.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if (
             updated["kills"] != 1
             or updated["tactics"]["corpses"]
@@ -1065,14 +1095,14 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_fire":
         fresh = folder / "fire.json"
-        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        updated = replay(new, [*options, *seed], first, fresh)
         (zombie,) = updated["monsters"]
         if zombie.get("burning_moves") != 400 or not 70 <= zombie["hp"] <= 75:
             raise RuntimeError("new import lost the fire of the zombie")
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_worm":
         fresh = folder / "split.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if (
             updated["kills"] != 1
             or updated["tactics"]["corpses"]
@@ -1082,7 +1112,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_robot_corpse":
         fresh = folder / "salvage.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         floor = {
             it["id"]: it
             for it in updated["item_instances"]
@@ -1098,7 +1128,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case in ("old_emp", "old_truce"):
         fresh = folder / "pulse.json"
-        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        updated = replay(new, [*options, *seed], first, fresh)
         if case == "old_emp":
             thrown = replay(new, ["--load", fresh], ".")
             (live,) = thrown["active_explosives"]
@@ -1111,7 +1141,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_gun":
         fresh = folder / "aimed.json"
-        aimed = replay(new, [*options, "--seed", "42"], first, fresh)
+        aimed = replay(new, [*options, *seed], first, fresh)
         (turret,) = aimed["monsters"]
         if turret["gun_attacks"][0]["aimed"] != 800:
             raise RuntimeError("new turret did not aim")
@@ -1122,7 +1152,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         fresh = folder / "deployed.json"
         deployed = replay(
             new,
-            [*options, "--seed", "42"],
+            [*options, *seed],
             first + second + ",/bot_hazmatbot.a2",
             fresh,
         )

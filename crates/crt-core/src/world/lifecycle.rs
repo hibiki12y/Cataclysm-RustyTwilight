@@ -442,6 +442,7 @@ impl Population {
         id: &str,
         // Whether forms change again, and the wave that restarts named attacks.
         (advanced, wave): (bool, Option<rules::Wave>),
+        pace: &crate::setup::Pace,
         allow_evolve: &mut dyn FnMut(&str, &str, &str) -> Option<String>,
     ) {
         for actor in monsters {
@@ -458,12 +459,13 @@ impl Population {
             let (home, original, born) =
                 migration::origin(&self.visitors, id, slot, self.born(slot));
             let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
-            let age = now.saturating_sub(born) / DAY;
+            // Days since the cataclysm for those that came with the map.
+            let age = now.saturating_sub(born) / DAY + pace.delay;
             if age == 0 {
                 continue;
             }
             while let Some((days, def)) =
-                map.catalog().growth(actor.kind.id(), seed, home, original)
+                (map.catalog()).growth(actor.kind.id(), seed, home, original, pace)
             {
                 let history = self.changed.get(&slot);
                 if history.is_some_and(|f| (!advanced && f.evolved) || f.stages.len() >= MAX_STAGES)
@@ -543,6 +545,27 @@ impl World<'_> {
                 Rising::Corpse
             });
         }
+    }
+
+    /// How long the dead stay down, after REVIVIFICATION_FREQUENCY in hours.
+    pub(in crate::world) fn revival_wait(&self) -> u64 {
+        self.asked_int("REVIVIFICATION_FREQUENCY")
+            .map_or(REVIVAL, |hours| hours as u64 * HOUR)
+    }
+
+    /// How fast monsters change their form in this world.
+    pub(in crate::world) fn growth_pace(&self) -> crate::setup::Pace {
+        let options = self.map.catalog().options();
+        let mods = self.in_wave(crate::world::gates::UI_WORLD_SETUP);
+        let calendar = self.companion_calendar();
+        let mut pace = crate::setup::Pace::new(options, mods, calendar.season_days());
+        // A scenario with a season knows no delay.
+        let first = calendar.at(0).days as i64;
+        let since = self.cataclysm.map(|at| first - at.div_euclid(24 * 3600));
+        if since != Some(pace.delay as i64) {
+            pace.delay = 0;
+        }
+        pace
     }
 
     pub fn enable_lifecycle(&mut self, seed: u64) -> Result<()> {
@@ -796,6 +819,7 @@ impl World<'_> {
         consumed: bool,
         excess: u32,
     ) {
+        let revival = self.revival_wait();
         let Some(s) = &mut self.lifecycle else {
             return;
         };
@@ -824,7 +848,7 @@ impl World<'_> {
         let pulped = damage == 4000;
         let revive_at = def
             .filter(|d| !pulped && d.flags.contains("REVIVES"))
-            .and_then(|_| now.checked_add(REVIVAL));
+            .and_then(|_| now.checked_add(revival));
         life.remains = Some(Corpse {
             slot,
             monster: name.into(),
@@ -914,8 +938,10 @@ impl World<'_> {
             }),
         );
         population.revive(self, now);
+        let pace = self.growth_pace();
         let aged = |born| start.saturating_sub(born) / DAY != now.saturating_sub(born) / DAY;
         if reenter
+            || start == 0 && pace.delay > 0
             || aged(population.arrived)
             || population.spores.is_some_and(|release| aged(release.at))
             || population.deployments.iter().any(|birth| aged(birth.at))
@@ -952,6 +978,7 @@ impl World<'_> {
                 s.seed,
                 id,
                 (advanced, wave),
+                &pace,
                 &mut allow,
             );
             #[cfg(feature = "lua")]

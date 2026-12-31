@@ -72,8 +72,12 @@ impl CropStage {
     }
 }
 
-/// Seconds of one growth step.
-pub(in crate::world) fn epoch(seed: &Seed, calendar: Calendar) -> u64 {
+/// Seconds of one growth step. GROWTH_SCALING is a percentage, or 0 to
+/// follow the length of a season.
+pub(in crate::world) fn epoch(seed: &Seed, calendar: Calendar, scaling: u64) -> u64 {
+    if scaling > 0 {
+        return (seed.grow_seconds.saturating_mul(scaling) / 300).max(1);
+    }
     (seed
         .grow_seconds
         .saturating_mul(u64::from(calendar.season_days()))
@@ -213,7 +217,8 @@ impl Crop {
         let (start, age) = self
             .before
             .map_or((CropStage::Seed, 0), |b| (b.stage, b.age));
-        let step = epoch(seed, calendar);
+        let scaling = data.options().asked_int("GROWTH_SCALING", false);
+        let step = epoch(seed, calendar, scaling.unwrap_or(0) as u64);
         // BN moves the birthday of the seed back by `get_plant_epoch() * 0.6`.
         let boost = match self.fertilizer {
             Some(Fertilizer::Given) => step.saturating_mul(6) / 10,
@@ -660,6 +665,34 @@ pub(in crate::world) struct BnPlant<'s> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GROWTH_SCALING replaces the length of a season, as in BN's
+    /// `get_plant_epoch`. Compare a step of a seed of 42 days without it, with
+    /// it under two season lengths, and at a scale that leaves no time.
+    #[test]
+    fn a_scale_replaces_the_season_length() {
+        const DAY: u64 = 24 * 3600;
+        let seed = Seed {
+            fruit: "f".into(),
+            grow_seconds: 42 * DAY,
+            required_flag: String::new(),
+            byproducts: vec![],
+            spawn_seeds: true,
+            fruit_div: 1,
+            inherit_flags: vec![],
+            inherit_poison: false,
+        };
+        let year = |days| Calendar::new(15, 8, days).unwrap();
+        assert_eq!(epoch(&seed, year(28), 0), 28 * DAY);
+        for days in [14, 28] {
+            assert_eq!(epoch(&seed, year(days), 50), 7 * DAY);
+        }
+        let quick = Seed {
+            grow_seconds: 3,
+            ..seed
+        };
+        assert_eq!(epoch(&quick, year(14), 1), 1);
+    }
 
     /// What: the closed formula for imported plants equals BN's growth steps.
     /// Why: import and growth use the formula instead of single steps.

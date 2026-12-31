@@ -327,8 +327,12 @@ fn shotgun_arm_uses_the_professions_real_shells_and_fire_modes() {
             seed: "42".into(),
             character: game.mission.character_options().unwrap().clone(),
         };
-        let preview: serde_json::Value =
-            serde_json::from_str(&creator.preview(draft, language).unwrap()).unwrap();
+        let preview: serde_json::Value = serde_json::from_str(
+            &creator
+                .preview(draft, Default::default(), language)
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(preview["valid"], true);
         assert!(preview["installed"]
             .as_array()
@@ -484,8 +488,12 @@ fn drone_operator_previews_and_resumes_an_idle_remote() {
             remote["name"],
             language.text("원격조종", "Remote Controller")
         );
-        let preview: serde_json::Value =
-            serde_json::from_str(&creator.preview(draft(), language).unwrap()).unwrap();
+        let preview: serde_json::Value = serde_json::from_str(
+            &creator
+                .preview(draft(), Default::default(), language)
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(preview["valid"], true);
         assert_eq!(preview["power_j"], 100_000);
         assert_eq!(

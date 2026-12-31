@@ -18,6 +18,7 @@ use serde::Serialize;
 use super::{
     auth::{set_mode, unix_now, write_atomic_private},
     room::RoomEvent,
+    worlds::WorldLabel,
 };
 use crate::{
     view::creation::{Label, RunInfo, Survivor},
@@ -79,6 +80,8 @@ pub(super) struct RoomSummary {
 pub(super) struct UserSaveInfo {
     pub save_id: String,
     pub survivor: Survivor,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub world: Option<WorldLabel>,
     pub updated_epoch: u64,
 }
 
@@ -563,6 +566,7 @@ impl LobbyState {
                     UserSaveInfo {
                         save_id,
                         survivor,
+                        world: WorldLabel::read(&dir),
                         updated_epoch,
                     },
                 ))

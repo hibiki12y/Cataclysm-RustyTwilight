@@ -271,7 +271,7 @@ fn prying_opens_breaks_or_holds_a_door_and_a_window() {
     let mut bars = Yard::new("t_door_bar_locked").world();
     give(&mut bars, "hammer");
     let refused = offer(&bars, "pry").unwrap().plan.unwrap_err();
-    assert!(refused.en.contains("PRY 4"), "{refused}");
+    assert!(refused.en.contains("prying 4"), "{refused}");
     let order = offer(&bars, "pry").unwrap().order;
     let before = saved(&bars);
     assert!(bars.start_work("pry", order, LONG).is_err());

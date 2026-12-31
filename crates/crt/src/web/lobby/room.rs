@@ -1,6 +1,7 @@
 //! Isolated single-game room loop hosted inside `crt --lobby`.
 //!
-//! Each room borrows the process-wide `&Catalog` and `&MapLibrary`, owns its
+//! Each room keeps the `Pack` with its game data on its own thread and borrows
+//! the catalog and the maps from there. It owns its
 //! own `Session`, `Slots`, `Autosave` (so `RefCell` never crosses threads), and
 //! save directory under `<lobby-dir>/saves/<canonical_user>/<save_id>/`.
 
@@ -27,6 +28,7 @@ use super::{
     auth::{fill_random, hex_encode, set_mode, unix_now, write_atomic_private},
     guest::Guest,
     state::{LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
+    worlds::WorldLabel,
 };
 use crate::{
     checkpoint,
@@ -45,10 +47,10 @@ use crate::{
     },
     web::{
         check_web_saves, close_viewer, delta::SceneEncoder, elapsed_ms, encode_json_frame,
-        flush_saves, read_ws_into, reject_status, send_json, window, write_ws_loop, ws, ClientMsg,
-        ConnGuard, LocaleInfo, Outbound, ReadLoopCtx, ReplyCode, Role, ScopeShutdown, ServerMsg,
-        ServerTimeouts, SnapshotCache, Viewer, WsFrameEvent, DEFAULT_TILESET, EVENT_CHANNEL_CAP,
-        LOOP_TICK, MAX_WATCHER_REFUSED, OUTBOUND_QUEUE_CAP,
+        flush_saves, read_ws_into, reject_status, send_json, window, world_mods, write_ws_loop, ws,
+        ClientMsg, ConnGuard, LocaleInfo, Outbound, ReadLoopCtx, ReplyCode, Role, ScopeShutdown,
+        ServerMsg, ServerTimeouts, SnapshotCache, Viewer, WsFrameEvent, DEFAULT_TILESET,
+        EVENT_CHANNEL_CAP, LOOP_TICK, MAX_WATCHER_REFUSED, OUTBOUND_QUEUE_CAP,
     },
 };
 
@@ -92,6 +94,7 @@ const SAVE_FILES: &[&str] = &[
     "autosave.json",
     "autosave.json.bak",
     "survivor.json",
+    "world.json",
 ];
 
 /// Enforces `0700` on `<lobby-dir>/saves/<user>` and `<save_id>` and `0600` on
@@ -133,6 +136,7 @@ pub(super) fn new_save(user_dir: &Path, survivor: &Survivor) -> Result<String> {
 /// any directory that contains a checkpoint.
 pub(super) fn discard_new_save(dir: &Path) {
     let _ = fs::remove_file(dir.join("survivor.json"));
+    WorldLabel::discard(dir);
     let _ = fs::remove_dir(dir);
 }
 
@@ -235,11 +239,10 @@ fn resuming_an_unchanged_alternate_slot_preserves_both_backups() -> Result<()> {
 pub(super) fn load_session<'a>(
     data: &'a Catalog,
     maps: &'a MapLibrary,
-    path: &Path,
+    saved: checkpoint::Checkpoint,
     default_lang: Language,
     approved: &[String],
 ) -> Result<Session<'a>> {
-    let saved = checkpoint::load(path).context("loading lobby save")?;
     let mut session = checkpoint::restore_authorized(saved, data, Some(maps), approved)
         .context("restoring lobby save")?;
     session.set_export_language(default_lang);
@@ -788,6 +791,7 @@ fn run_room_with_paths<'a>(
                         default_soundpack: &p.default_soundpack,
                         soundpacks: &p.soundpacks,
                         locales: &locale_infos,
+                        mods: world_mods(&session),
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };
                     let Some(welcome_frame) = encode_json_frame(&welcome) else {

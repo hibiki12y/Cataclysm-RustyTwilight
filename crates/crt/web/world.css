@@ -1,0 +1,77 @@
+/* The setup of a world shares the frame of the character creation (.cg). Its
+ * two lists and the text below them are those of BN's mod page. */
+.wd .wd-tools { flex-wrap: wrap; gap: 8px 14px; }
+.wd .wd-tools .cg-search { flex: 1 1 190px; }
+.wd .cg-body[data-page="mods"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) minmax(120px, 34%);
+}
+.wd .wd-head {
+  padding: 9px var(--space);
+  color: var(--muted);
+  font-weight: 700;
+  background: #0b151f;
+}
+.wd .wd-head[aria-pressed="true"] { color: #fff; }
+.wd-mark { color: var(--red); visibility: hidden; }
+.wd-head[aria-pressed="true"] .wd-mark { visibility: visible; }
+.wd .wd-list { padding: 0 6px 8px calc(var(--space) - 10px); min-height: 0; }
+.wd-head + .wd-head, .wd-list + .wd-list { border-left: 1px solid var(--edge); }
+.wd-group { padding: 9px 10px 3px; color: #d991e0; font-size: .9em; }
+.wd .cg-pick { display: flex; align-items: baseline; padding-block: 5px; }
+.wd .cg-adjust { min-width: 32px; margin-left: 3px; padding: 1px 6px; font-size: 15px; }
+.wd .cg-row { gap: 2px; padding-right: 4px; }
+.wd .cg-row .cg-adjust { visibility: hidden; }
+.wd .cg-row:hover .cg-adjust, .wd .cg-row:focus-within .cg-adjust, .wd .cg-row.is-current .cg-adjust { visibility: visible; }
+.wd-list .is-off .cg-label { color: #75838e; }
+.wd .wd-about { padding-block: 14px; }
+.wd [data-page="mods"] .wd-about { grid-column: 1 / -1; border-top: 1px solid var(--edge); }
+.wd .wd-about .cg-detail-title { margin-bottom: 6px; font-size: 18px; }
+.wd .wd-about .cg-copy { margin: 6px 0 12px; line-height: 1.65; }
+.wd .cg-detail { padding: 6px 0; }
+.wd .wd-note { margin: 4px 0; }
+
+.wd .cg-body[data-page="options"] { grid-template-columns: minmax(0, 60%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.wd [data-page="options"] .wd-list { padding-top: 8px; border-right: 1px solid var(--edge); }
+.wd [data-page="options"] .cg-adjust { visibility: visible; margin: 0; color: var(--muted); }
+.wd .is-current .cg-adjust { color: var(--cyan); }
+.wd-value { min-width: 5em; text-align: center; font-weight: 700; }
+.wd .wd-gap { margin-top: 14px; }
+.wd .wd-inner { margin-left: 1.4em; }
+.wd .wd-fold { width: 2em; }
+.wd .wd-about .cg-secondary { margin: 8px 0; }
+.wd .cg-body[data-page="finish"] { grid-template-rows: minmax(0, 1fr); }
+.wd .wd-tools:empty { min-height: 0; padding: 0; border: 0; }
+.wd-summary { color: #c6d2d9; }
+.wd-summary p { padding: 2px 0; }
+
+@media (max-width: 730px) {
+  /* One list at a time. The two titles switch between them. */
+  .wd .cg-body[data-page="mods"] { display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(90px, 36%); overflow: hidden; }
+  .wd .cg-body[data-page="options"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(100px, 42%);
+    overflow: hidden;
+  }
+  .wd [data-page="options"] .wd-list { border-bottom: 1px solid var(--edge); }
+  .wd [data-page="options"] .cg-row .cg-adjust { display: block; }
+  .wd [data-page="options"] .cg-pick { font-size: 13px; }
+  .wd-value { min-width: 4.2em; font-size: 13px; }
+  .wd .wd-head { padding: 9px 6px; text-align: center; font-size: 13px; }
+  .wd .wd-list { grid-column: 1 / -1; max-height: none; padding-left: 4px; border: 0; }
+  .wd .cg-body[data-side="all"] [data-side="order"], .wd .cg-body[data-side="order"] [data-side="all"] { display: none; }
+  .wd .wd-about { overflow: auto; padding-block: 10px; }
+  .wd .cg-pick { min-height: 38px; align-items: center; }
+  .wd .cg-adjust { min-width: 38px; min-height: 34px; }
+  .wd .cg-row .cg-adjust { display: none; }
+  .wd .cg-row.is-current .cg-adjust { display: block; }
+  .wd .wd-tools .cg-search { flex-basis: 130px; }
+}
+@media (max-width: 380px) {
+  .wd-mark { display: none; }
+}
+@media (max-height: 460px) {
+  .wd .cg-body[data-page="mods"] { grid-template-rows: auto minmax(0, 1fr) minmax(56px, 30%); }
+  .wd .wd-head { padding-block: 3px; }
+}

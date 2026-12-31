@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg17';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg17';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg18';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg18';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg17';
+} from './panels.js?v=cg18';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -97,9 +97,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg17';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg17';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg17';
+} from './protocol.js?v=cg18';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg18';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg18';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -209,6 +209,8 @@ let gateway = false;
 let textOnly = false;
 let accessEnded = false;
 let welcomed = false;
+/** The mods of the game, which bring tiles of their own. @type {string[]} */
+let worldMods = [];
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
@@ -994,14 +996,15 @@ function submitEditText(rendered, prevText, nextText) {
 /**
  * Loads a tileset asynchronously, cancelling any superseded load with AbortController.
  * @param {string} name
+ * @param {boolean} [again] load a pack once more, for a game with other mods
  */
-async function loadTileset(name) {
+async function loadTileset(name, again = false) {
   if (framed || !welcomed || textOnly || accessEnded) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
-  if (tilesetLoading && loadingTilesetName === chosen) {
+  if (!again && tilesetLoading && loadingTilesetName === chosen) {
     return;
   }
-  if (!tilesetLoading && renderer.atlas?.name === chosen) {
+  if (!again && !tilesetLoading && renderer.atlas?.name === chosen) {
     return;
   }
   if (atlasAbortController) {
@@ -1020,6 +1023,7 @@ async function loadTileset(name) {
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
+      mods: worldMods,
       onPicture: (needed, error) => {
         if (controller.signal.aborted) return;
         if (error) return failTileset(chosen, error);
@@ -1520,6 +1524,9 @@ function handleServerMessage(msg) {
         tilesetLoading = false;
         tilesetError = null;
       }
+      const mods = Array.isArray(msg.mods) ? msg.mods.filter((id) => typeof id === 'string') : [];
+      const otherMods = mods.join() !== worldMods.join();
+      worldMods = mods;
       if (!textOnly && Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
@@ -1557,8 +1564,8 @@ function handleServerMessage(msg) {
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
-      if (!textOnly && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
-        loadTileset(preferredTileset);
+      if (!textOnly && (otherMods || (renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset))) {
+        loadTileset(preferredTileset, otherMods);
       } else if (!tilesetLoading) {
         setStatusBanner(null);
       }
