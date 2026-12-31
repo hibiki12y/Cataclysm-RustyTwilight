@@ -84,6 +84,7 @@ impl World<'_> {
                             &unsaved.atlas,
                             place(z),
                             unsaved.seed,
+                            self.wave,
                         )
                         .is_ok_and(|(drawn, _)| shaft(&drawn.map, local).is_some())
                 };

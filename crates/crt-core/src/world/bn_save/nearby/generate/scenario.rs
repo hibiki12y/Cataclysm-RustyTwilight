@@ -185,7 +185,7 @@ impl<'a> World<'a> {
             scenario: Some(plan),
             ..Default::default()
         });
-        let (spawns, unsupported) = area.draw(&mut map, maps, &atlas, seed)?;
+        let (spawns, unsupported) = area.draw(&mut map, maps, &atlas, seed, Some(wave))?;
         let central = Point {
             x: 2 * SECTOR_SIZE,
             y: 2 * SECTOR_SIZE,
@@ -257,7 +257,8 @@ impl<'a> World<'a> {
             .area(origin, self.optics(), self.elevation(), || {
                 let area = Nearby::blank(origin);
                 let mut map = area.map(self.map.catalog(), true).ok()?;
-                area.draw(&mut map, maps, &source.atlas, source.seed).ok()?;
+                area.draw(&mut map, maps, &source.atlas, source.seed, self.wave)
+                    .ok()?;
                 Some(map)
             })
     }

@@ -12,7 +12,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-pub(in crate::mapgen) use index::redirect_rooms;
+pub(in crate::mapgen) use index::redirect_rooms_tagged;
 use index::Index;
 pub(super) use source::Body;
 
@@ -266,6 +266,7 @@ impl MapLibrary {
         seed: u64,
         around: &super::Neighbors,
         turns: u16,
+        wave28: bool,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
         if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
@@ -273,7 +274,12 @@ impl MapLibrary {
         }
         let index = self.rules.as_ref().context("start map index not loaded")?;
         let mut variants: Vec<_> = index.variants(catalog, id).collect();
-        variants.extend(index.special(catalog, id));
+        if wave28 {
+            variants.extend(index.special(catalog, id));
+            variants.extend(index.wave28(catalog, id));
+        } else if variants.is_empty() {
+            variants.extend(index.special(catalog, id));
+        }
         self.draw_terrain(variants, catalog, id, seed, around, turns)
     }
 

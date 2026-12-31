@@ -24,11 +24,15 @@ pub(crate) enum LabRules {
     Whole,
     /// The rooms beside a sewer, a slime pit or an ant hill too.
     Beside,
+    /// Wave 28: hive builtin, convention gunshow chunks, wasp and stream chunks.
+    HiveChunks,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_LAB_NEIGHBORS) {
+        if wave.reaches(gates::W_HIVE_MAPGEN) {
+            Self::HiveChunks
+        } else if wave.reaches(gates::W_LAB_NEIGHBORS) {
             Self::Beside
         } else if wave.reaches(gates::W_CENTRAL_LAB) {
             Self::Whole
@@ -90,7 +94,14 @@ impl MapLibrary {
                 nested::rotate_section(&mut lab, turns)?;
                 (lab, turns)
             } else if let Some(drawn) = self
-                .scenario_record(data, id, seed, shore.as_ref().unwrap_or(around), facing)
+                .scenario_record(
+                    data,
+                    id,
+                    seed,
+                    shore.as_ref().unwrap_or(around),
+                    facing,
+                    labs >= LabRules::HiveChunks,
+                )
                 .ok()
                 .filter(full)
             {
@@ -98,7 +109,9 @@ impl MapLibrary {
                 (drawn, turns)
             } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
                 (drawn, facing)
-            } else if let Some(drawn) = scenario_section(data, terrain, around, seed)? {
+            } else if let Some(drawn) =
+                scenario_section(data, terrain, around, seed, labs >= LabRules::HiveChunks)?
+            {
                 (drawn, facing)
             } else {
                 let (mut drawn, local) = self.special_section(data, id, seed)?;
@@ -164,8 +177,13 @@ mod tests {
             "convention_4_1_0_north",
             "convention_4_2_0_north",
         ] {
-            let tile =
-                maps.scenario_tile(data, name, &Neighbors::default(), (42, 0), LabRules::Whole)?;
+            let tile = maps.scenario_tile(
+                data,
+                name,
+                &Neighbors::default(),
+                (42, 0),
+                LabRules::HiveChunks,
+            )?;
             assert_eq!((tile.map.width(), tile.map.height()), (24, 24), "{name}");
         }
         Ok(())
@@ -187,7 +205,7 @@ mod tests {
                 "radio_tower_top",
                 &neighbors,
                 (seed, 2),
-                LabRules::Beside,
+                LabRules::HiveChunks,
             )
             .ok()
             .is_some_and(|tile| {
@@ -198,7 +216,7 @@ mod tests {
         });
         assert!(saw_wasp, "expected radio_tower_wasp to spawn wasps");
         let saw_dam = (0..250).any(|seed| {
-            maps.scenario_tile(data, "stream", &neighbors, (seed, 0), LabRules::Beside)
+            maps.scenario_tile(data, "stream", &neighbors, (seed, 0), LabRules::HiveChunks)
                 .ok()
                 .is_some_and(|tile| {
                     (0..24).any(|x| {
@@ -212,6 +230,63 @@ mod tests {
                 })
         });
         assert!(saw_dam, "expected stream_8x8_ll_01 to draw f_beaver_dam");
+        Ok(())
+    }
+
+    /// Pre-Wave-28 saves must not activate hive, convention gunshow palettes,
+    /// or the Wave-28 radio_tower_wasp/stream_8x8_ll_01 special variants,
+    /// while Wave 28+ saves draw them unchanged (`#279`).
+    #[test]
+    fn wave28_mapgen_additions_stay_gated_for_older_saves() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(data, "hive", &neighbors, (42, 0), LabRules::Beside)
+            .is_err());
+        assert!(maps
+            .scenario_tile(data, "hive", &neighbors, (42, 0), LabRules::HiveChunks)
+            .is_ok());
+        assert!(maps
+            .scenario_tile(
+                data,
+                "convention_2_0_0_north",
+                &neighbors,
+                (42, 0),
+                LabRules::Beside
+            )
+            .is_err());
+        assert!(maps
+            .scenario_tile(
+                data,
+                "convention_2_0_0_north",
+                &neighbors,
+                (42, 0),
+                LabRules::HiveChunks
+            )
+            .is_ok());
+        let old_dam = (0..250).any(|seed| {
+            maps.scenario_tile(data, "stream", &neighbors, (seed, 0), LabRules::Beside)
+                .ok()
+                .is_some_and(|tile| {
+                    (0..24).any(|x| {
+                        (0..24).any(|y| {
+                            tile.map
+                                .at(Point { x, y })
+                                .and_then(|c| c.furniture)
+                                .is_some_and(|f| f.id == "f_beaver_dam")
+                        })
+                    })
+                })
+        });
+        assert!(!old_dam, "pre-Wave-28 saves must skip stream_8x8_ll_01");
+        assert_eq!(
+            LabRules::of(Wave::of_release("0.234.0").unwrap()),
+            LabRules::Beside
+        );
+        assert_eq!(
+            LabRules::of(Wave::of_release("0.235.0").unwrap()),
+            LabRules::HiveChunks
+        );
         Ok(())
     }
 }

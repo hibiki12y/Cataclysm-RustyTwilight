@@ -20,6 +20,7 @@ pub(crate) fn scenario_section<'a>(
     id: &str,
     around: &Neighbors,
     seed: u64,
+    wave28: bool,
 ) -> Result<Option<GeneratedMap<'a>>> {
     if let Some(section) = underground::section(data, id, around, seed)? {
         return Ok(Some(section));
@@ -38,7 +39,7 @@ pub(crate) fn scenario_section<'a>(
             shore(&mut canvas, around, seed, id == "lake_underwater_shore")?;
         }
         "river_center" => fill(&mut canvas, "t_water_moving_dp")?,
-        "hive" => hive(&mut canvas, around, &mut rng, &mut rolls)?,
+        "hive" if wave28 => hive(&mut canvas, around, &mut rng, &mut rolls)?,
         id if id == "river"
             || id.starts_with("river_")
             || matches!(
@@ -692,7 +693,9 @@ mod tests {
     };
 
     fn draw(id: &str, around: &Neighbors) -> GeneratedMap<'static> {
-        scenario_section(data(), id, around, 42).unwrap().unwrap()
+        scenario_section(data(), id, around, 42, true)
+            .unwrap()
+            .unwrap()
     }
 
     fn tile<'a>(drawn: &'a GeneratedMap<'_>, point: Point) -> &'a str {
@@ -750,7 +753,7 @@ mod tests {
             .with("north_west", "cargo_ship_surface");
         for (id, turns) in [("bridge_north", 0), ("bridge_east", 1)] {
             let placed = maps
-                .scenario_tile(data, id, &around, (42, 0), LabRules::Beside)
+                .scenario_tile(data, id, &around, (42, 0), LabRules::HiveChunks)
                 .unwrap();
             for span in [placed, draw(id, &around)] {
                 for y in 0..=LAST {
@@ -778,7 +781,7 @@ mod tests {
                 assert_eq!(tile(&old, p) == "t_pavement", y >= 4, "{id} {p:?}");
             }
         }
-        assert!(scenario_section(data(), "road_special", &around, 42)
+        assert!(scenario_section(data(), "road_special", &around, 42, true)
             .unwrap()
             .is_none());
     }
@@ -938,7 +941,7 @@ mod tests {
         );
         let surrounded = below.with("north", "mine").with("south", "mine");
         for seed in 0..12 {
-            let drawn = scenario_section(data(), "mine_down", &surrounded, seed)
+            let drawn = scenario_section(data(), "mine_down", &surrounded, seed, true)
                 .unwrap()
                 .unwrap();
             for slope in ["t_slope_up", "t_slope_down"] {
