@@ -125,14 +125,26 @@ impl<'a> World<'a> {
         let Some(here) = LevelCoord::on_map(self.active_zone(), &self.map) else {
             return Vec::new();
         };
+        let here_origin = self
+            .in_wave(gates::W_OFFSCREEN_NATIVE_DIST)
+            .then(|| self.map.native.as_ref().map(|n| n.origin))
+            .flatten();
         let mut near: Vec<_> = self
             .zones
             .parked
             .iter()
             .filter_map(|(id, zone)| {
                 let at = LevelCoord::on_map(id, &zone.map)?;
-                let (a, b) = (at.region, here.region);
-                let gap = a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+                let gap = match (here_origin, zone.map.native.as_ref().map(|n| n.origin)) {
+                    (Some(b), Some(a)) => {
+                        native_area_gap(a, b, self.map.width().max(zone.map.width()))
+                    }
+                    _ => at
+                        .region
+                        .x
+                        .abs_diff(here.region.x)
+                        .max(at.region.y.abs_diff(here.region.y)),
+                };
                 (gap <= 1).then(|| (gap, at.z.abs_diff(here.z), id))
             })
             .collect();
@@ -471,6 +483,102 @@ impl<'a> World<'a> {
     }
 }
 
+fn native_area_gap(a: [i32; 3], b: [i32; 3], side: u16) -> u32 {
+    let side = u64::from(side.max(1));
+    let axis = |x: i32, y: i32| {
+        let d = (i64::from(x) - i64::from(y)).unsigned_abs();
+        d.saturating_add(side - 1) / side
+    };
+    axis(a[0], b[0]).max(axis(a[1], b[1])).min(u32::MAX as u64) as u32
+}
+
 fn gap(a: Point, b: Point) -> u16 {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{map::NativeFloor, Catalog, Map, Survivor, Wave};
+    use serde_json::json;
+    use std::sync::{Arc, OnceLock};
+
+    fn test_data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Catalog::from_json(
+                &json!([
+                    { "type": "terrain", "id": "t_pavement", "name": "pavement", "symbol": ".", "move_cost": 2, "flags": ["TRANSPARENT", "FLAT"] }
+                ])
+                .to_string(),
+            )
+            .unwrap()
+        })
+    }
+
+    fn native_map(origin: [i32; 3]) -> Map<'static> {
+        let data = test_data();
+        let pavement = data.terrain("t_pavement").unwrap();
+        let tile = crate::Cell {
+            terrain: pavement,
+            furniture: None,
+        };
+        let mut map = Map::from_cells(data, 120, 120, vec![tile; 120 * 120]);
+        map.set_elevation(origin[2] as i8);
+        map.native = Some(Arc::new(NativeFloor {
+            bare: Default::default(),
+            origin,
+            saved: (1u128 << 100) - 1,
+            connections: [0; 6],
+            offsets: Default::default(),
+            sky: Default::default(),
+            sites: Default::default(),
+        }));
+        map
+    }
+
+    /// Distant empty native areas must not starve an adjacent native area on
+    /// the same floor (#374), while pre-gate waves keep the legacy tie order.
+    #[test]
+    fn native_offscreen_ranks_by_origin_distance() {
+        let run = |wave: Wave| {
+            let mut w = World::new(native_map([2280, 2352, 0]), Point { x: 60, y: 53 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(test_data())).unwrap();
+            w.seed_combat(42);
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            for x in [1800, 1920, 2040, 2160, 2400] {
+                let id = format!("bn/{x}/2352/0");
+                let zone = crate::world::zones::Zone {
+                    map: native_map([x, 2352, 0]),
+                    player: Point { x: 60, y: 53 },
+                    ground: Default::default(),
+                    monsters: Vec::new(),
+                    unplaced: 0,
+                    charger: None,
+                    paused_at: 0,
+                };
+                w.zones.parked.insert(id.clone(), Arc::new(zone));
+                w.begin_offscreen(id);
+            }
+            w.offscreen_zones()
+        };
+
+        let gated = run(Wave::CURRENT);
+        assert_eq!(gated, vec!["bn/2160/2352/0", "bn/2400/2352/0"]);
+
+        let pre_gate = run(Wave::of_release("0.241.0").unwrap());
+        assert_eq!(
+            pre_gate,
+            vec![
+                "bn/1800/2352/0",
+                "bn/1920/2352/0",
+                "bn/2040/2352/0",
+                "bn/2160/2352/0",
+            ]
+        );
+    }
 }
