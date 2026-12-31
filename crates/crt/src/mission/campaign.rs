@@ -1296,12 +1296,7 @@ impl Mission<'_> {
             return self
                 .world
                 .scenario_terrain([coord.x, coord.y, 0])
-                .is_some_and(|id| {
-                    self.world.charts().any(|chart| {
-                        chart.covers([coord.x, coord.y])
-                            && crt_core::overmap::any_target(&chart.terrain, id)
-                    })
-                });
+                .is_some_and(|id| self.world.chart_shows([coord.x, coord.y, 0], id));
         }
         let campaign = self.campaign.as_ref().filter(|c| !c.imported);
         campaign.is_some_and(|c| {

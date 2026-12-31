@@ -507,6 +507,8 @@ pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and 
 pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
+pub const W_VENDING_EMPTY_WRAPPERS: u16 = OPEN; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
+pub const W_CHART_DEPTH: u16 = OPEN; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too

@@ -21,6 +21,10 @@ const MAX_RADIUS: u32 = 1000;
 /// A BN overmap tile has 24 squares on a side.
 const TILE: i32 = 24;
 
+fn is_zero(z: &i8) -> bool {
+    *z == 0
+}
+
 /// One square of the overmap that a map or a terminal showed.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +32,10 @@ pub struct Chart {
     /// The overmap tile at the middle: a region of a campaign, or BN's
     /// absolute tile in an imported game.
     pub center: [i32; 2],
+    /// Overmap elevation recorded by underground terminals (`#464`). Omitted
+    /// on surface charts so existing `Z=0` saves serialize identically.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub z: i8,
     pub radius: u32,
     pub terrain: Vec<TerrainTarget>,
 }
@@ -62,6 +70,10 @@ impl Subsystem for Atlas {
         ensure!(!self.charts.is_empty(), "empty atlas record");
         for chart in &self.charts {
             ensure!(chart.radius <= MAX_RADIUS, "too wide a chart");
+            ensure!(
+                (-10..=10).contains(&chart.z),
+                "chart elevation out of bounds"
+            );
             ensure!(
                 !chart.terrain.is_empty() && chart.terrain.iter().all(|t| !t.name.is_empty()),
                 "a chart of nothing"
@@ -132,23 +144,58 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Show the named terrain in a square of the overmap. Returns whether the
-    /// chart is new. Games without the rule keep no charts.
+    /// Show the named terrain in a square of the overmap at `z=0`. Returns
+    /// whether the chart is new. Games without the rule keep no charts.
     pub fn reveal_terrain(
         &mut self,
         center: [i32; 2],
         radius: u32,
         terrain: &[TerrainTarget],
     ) -> bool {
+        self.reveal_terrain_at(center, 0, radius, terrain)
+    }
+
+    /// Show the named terrain in a square of the overmap at elevation `z`
+    /// (gated on `W_CHART_DEPTH`; earlier waves store `z = 0`).
+    pub fn reveal_terrain_at(
+        &mut self,
+        center: [i32; 2],
+        z: i8,
+        radius: u32,
+        terrain: &[TerrainTarget],
+    ) -> bool {
         if !self.in_wave(gates::W_ATLAS) || terrain.is_empty() {
             return false;
         }
+        let z = if self.in_wave(gates::W_CHART_DEPTH) {
+            z
+        } else {
+            0
+        };
         let atlas = self.features.atlas.get_or_insert_with(Box::default);
         atlas.charts.insert(Chart {
             center,
+            z,
             radius: radius.min(MAX_RADIUS),
             terrain: terrain.to_vec(),
         })
+    }
+
+    /// Whether any chart reveals `id` at `[x, y, z]`. Under `W_CHART_DEPTH`,
+    /// matches the chart's recorded elevation and linear `OterMatch::Type` shapes.
+    pub fn chart_shows(&self, tile: [i32; 3], id: &str) -> bool {
+        if self.in_wave(gates::W_CHART_DEPTH) {
+            self.charts().any(|chart| {
+                i32::from(chart.z) == tile[2]
+                    && chart.covers([tile[0], tile[1]])
+                    && chart.terrain.iter().any(|t| t.matches_with_linear(id))
+            })
+        } else {
+            tile[2] == 0
+                && self
+                    .charts()
+                    .any(|chart| chart.shows([tile[0], tile[1]], id))
+        }
     }
 
     /// What has been read, for the campaign map.
@@ -166,5 +213,68 @@ impl<'a> World<'a> {
     pub(in crate::world) fn mark_map_read(&mut self, id: u64) {
         let atlas = self.features.atlas.get_or_insert_with(Box::default);
         atlas.read.insert(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{overmap::OterMatch, MapSpec, Wave};
+
+    /// Reproduces #464: `MapSubway`/`MapSewer` terminal downloads at `z < 0`
+    /// must persist the floor elevation and reveal linear shapes (`subway_ns`,
+    /// `subway_esw`, `sewer_nesw`) and `lab_train_depot` on that level only,
+    /// while leaving surface charts omitting `z` and pre-gate `0.251.0` unchanged.
+    #[test]
+    fn underground_chart_matches_depth_and_linear_shapes() -> Result<()> {
+        let data = crate::catalog::checkout::data();
+        let make = |wave: Wave| -> Result<World<'static>> {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": ["."],
+                "fill_ter": "t_floor",
+                "terrain": { ".": "t_floor" },
+            }))?;
+            let mut w = World::new(spec.build(data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            Ok(w)
+        };
+        let targets = [
+            TerrainTarget {
+                name: "subway".into(),
+                matching: OterMatch::Type,
+            },
+            TerrainTarget {
+                name: "lab_train_depot".into(),
+                matching: OterMatch::Contains,
+            },
+        ];
+
+        let mut cur = make(Wave::CURRENT)?;
+        cur.reveal_terrain_at([203, -155], -2, 60, &targets);
+        assert!(cur.chart_shows([205, -160, -2], "subway_ns"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_esw"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_wn"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_north"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_east"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_south"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_west"));
+        assert!(cur.chart_shows([205, -160, -2], "lab_train_depot_north"));
+        assert!(!cur.chart_shows([205, -160, -2], "subway_depot_unrelated"));
+        assert!(!cur.chart_shows([205, -160, 0], "subway_ns"));
+        assert!(!cur.chart_shows([205, -160, -4], "subway_ns"));
+        let json = serde_json::to_string(cur.charts().next().unwrap())?;
+        assert!(json.contains("\"z\":-2"), "{json}");
+
+        let mut surface = make(Wave::CURRENT)?;
+        surface.reveal_terrain([10, 20], 40, &targets);
+        let sjson = serde_json::to_string(surface.charts().next().unwrap())?;
+        assert!(!sjson.contains("\"z\":"), "{sjson}");
+
+        let mut old = make(Wave::of_release("0.251.0").unwrap())?;
+        old.reveal_terrain_at([203, -155], -2, 60, &targets);
+        assert!(!old.chart_shows([205, -160, -2], "subway_ns"));
+        assert!(!old.chart_shows([205, -160, 0], "subway_ns"));
+        assert!(old.chart_shows([205, -160, 0], "lab_train_depot"));
+        Ok(())
     }
 }
