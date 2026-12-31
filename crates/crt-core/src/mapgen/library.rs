@@ -238,6 +238,20 @@ impl MapLibrary {
         around: &super::Neighbors,
         turns: u16,
     ) -> Result<GeneratedMap<'a>> {
+        self.build_on_with_rotation(catalog, id, seed, around, turns, true)
+    }
+
+    /// Build a record with optional BN neighbor rotation into the unrotated
+    /// record frame, preserving pre-gate saves when `rotate_neighbors` is false.
+    pub(crate) fn build_on_with_rotation<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+        around: &super::Neighbors,
+        turns: u16,
+        rotate_neighbors: bool,
+    ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
         if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
             return drawn;
@@ -253,12 +267,14 @@ impl MapLibrary {
             seed,
             around,
             turns,
+            rotate_neighbors,
         )
     }
 
     /// In a new world the neighboring terrain is known even when the JSON
     /// record faces north. Include boundary-crossing room templates, and
     /// evaluate nested conditions at every orientation.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn scenario_record<'a>(
         &self,
         catalog: &'a Catalog,
@@ -267,6 +283,7 @@ impl MapLibrary {
         around: &super::Neighbors,
         turns: u16,
         wave28: bool,
+        rotate_neighbors: bool,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
         if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
@@ -280,9 +297,10 @@ impl MapLibrary {
         } else if variants.is_empty() {
             variants.extend(index.special(catalog, id));
         }
-        self.draw_terrain(variants, catalog, id, seed, around, turns)
+        self.draw_terrain(variants, catalog, id, seed, around, turns, rotate_neighbors)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_terrain<'a>(
         &self,
         variants: Vec<(Section, u32)>,
@@ -291,13 +309,20 @@ impl MapLibrary {
         seed: u64,
         around: &super::Neighbors,
         turns: u16,
+        rotate_neighbors: bool,
     ) -> Result<GeneratedMap<'a>> {
         let index = self.rules.as_ref().context("start map index not loaded")?;
         ensure!(!variants.is_empty(), "no record of {id:?} can turn");
         let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let section = choices.pick(&mut Random(!seed));
-        let (mut generated, turns) =
-            index.generate_ruled(section.record, catalog, seed, around, turns)?;
+        let (mut generated, turns) = index.generate_ruled(
+            section.record,
+            catalog,
+            seed,
+            around,
+            turns,
+            rotate_neighbors,
+        )?;
         Self::crop(&mut generated, section.origin)?;
         nested::rotate_section(&mut generated, turns)?;
         generated.map.section_seed = Some(seed);

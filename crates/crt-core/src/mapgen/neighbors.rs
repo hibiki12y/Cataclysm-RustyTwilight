@@ -1,6 +1,7 @@
 //! What lies around the section that a map record draws, and the conditions on nested maps
-//! that ask for it (`jmapgen_nested` in `src/mapgen/mapgen.cpp`). The directions are those of
-//! the world, not those of a rotated record, as in BN.
+//! that ask for it (`jmapgen_nested` in `src/mapgen/mapgen.cpp`). `Neighbors` stores world
+//! directions; [`Neighbors::rotated`] maps them into the frame of a rotated record, as in BN
+//! (`mapgendata::mapgendata`: `t_nesw[dir] = omap.ter(over + displace(dir).rotate(rotation))`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,6 +64,22 @@ impl Neighbors {
         if let Some(at) = DIRECTIONS[..4].iter().position(|&d| d == direction) {
             self.connections[at].insert(connection.into());
         }
+    }
+
+    /// Rotate cardinal and diagonal neighbors into the frame of an unrotated
+    /// map record that will later be turned clockwise by `turns` quarter-turns.
+    pub(super) fn rotated(&self, turns: u16) -> Self {
+        let turns = usize::from(turns % 4);
+        if turns == 0 {
+            return self.clone();
+        }
+        let mut out = self.clone();
+        for i in 0..4 {
+            out.terrain[i] = self.terrain[(i + turns) % 4].clone();
+            out.terrain[4 + i] = self.terrain[4 + (i + turns) % 4].clone();
+            out.connections[i] = self.connections[(i + turns) % 4].clone();
+        }
+        out
     }
 
     /// The terrain toward an index of BN's `t_nesw`.
@@ -247,6 +264,35 @@ mod tests {
         assert!(!test(r#"{"above_north":"lab"}"#));
         assert!(test(r#"{"//":"a comment"}"#));
         assert!(matches(&Neighbors::default(), None, None, None));
+    }
+
+    /// Checks: `Neighbors::rotated` maps world directions into the frame of an
+    /// unrotated map record turned clockwise by `turns` quarter-turns, while
+    /// preserving `above` and `below`.
+    #[test]
+    fn rotated_maps_world_directions_into_record_frame() {
+        let mut around = Neighbors::default()
+            .with("north", "n")
+            .with("east", "e")
+            .with("south", "s")
+            .with("west", "w")
+            .with("north_east", "ne")
+            .with("south_east", "se")
+            .with("south_west", "sw")
+            .with("north_west", "nw")
+            .with("above", "up")
+            .with("below", "dn");
+        around.connect("south", "road");
+        let r3 = around.rotated(3);
+        assert_eq!(r3.toward(0), Some("w"));
+        assert_eq!(r3.toward(1), Some("n"));
+        assert_eq!(r3.toward(2), Some("e"));
+        assert_eq!(r3.toward(3), Some("s"));
+        assert_eq!(r3.toward(4), Some("nw"));
+        assert_eq!(r3.toward(8), Some("up"));
+        assert_eq!(r3.toward(9), Some("dn"));
+        assert!(r3.connections[3].contains("road"));
+        assert!(!r3.connections[2].contains("road"));
     }
 
     /// What: a connection needs the neighbor to lead back, a join never exists here. Why: BN

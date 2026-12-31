@@ -465,6 +465,7 @@ pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09
 pub const W_MAPGEN_RULES: u16 = 3; // W09
+pub const W_NEIGHBOR_ROTATION: u16 = OPEN; // rotate nested neighbor checks into unrotated record frame (#373)
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
 pub const W_OPEN_VIEW: u16 = 3; // W10
