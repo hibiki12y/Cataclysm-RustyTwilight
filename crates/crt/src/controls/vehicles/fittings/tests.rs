@@ -761,3 +761,90 @@ fn a_headlight_is_turned_from_the_list() {
     assert_eq!(game.mission.world.elapsed_moves(), before + 100);
     settled(&game);
 }
+
+/// What: harness (`84`) and animal carrier (`85`) device rows show localized
+/// Korean species names (`말`, `개`) in Korean mode and English names (`horse`,
+/// `Labrador mutt`) in English mode.
+/// Why: `#334` — `controls/vehicles/fittings.rs` forwarded raw English
+/// `f.holds` straight to `DeviceRow.state`, showing `#1-16 마구 cow` and
+/// `마구: cow` in Korean mode.
+/// How: harness a tame `mon_horse` onto a `dogsled` and load a `mon_dog` into a
+/// `t_trailer` carrier, then inspect `super::row::<84>` and `super::row::<85>`
+/// under `Language::Ko` and `Language::En`.
+#[test]
+fn harness_and_carrier_rows_localize_animal_names() {
+    use crt_core::vehicles::FittingKind::{Carrier, Harness};
+
+    let mission = imported();
+    let fits = |world: &World, cart: u32| {
+        let mut copy = world.clone();
+        let Some(yoke) = copy
+            .vehicle_fittings(cart)
+            .into_iter()
+            .find(|f| f.kind == Harness)
+        else {
+            return false;
+        };
+        let slot = copy.monsters()[0].spawn_index();
+        copy.harness_animal(cart, yoke.part, slot).is_ok()
+    };
+    let (mut mission, sled) = placed(&mission, "dogsled", fits);
+    let yoke = mission
+        .world
+        .vehicle_fittings(sled)
+        .into_iter()
+        .find(|f| f.kind == Harness)
+        .expect("yoke")
+        .part;
+    let slot = mission.world.monsters()[0].spawn_index();
+    mission.world.harness_animal(sled, yoke, slot).unwrap();
+    let sled_v = mission.world.vehicle(sled).unwrap();
+    assert_eq!(
+        super::row::<84>(&mission, sled_v, Some(yoke), Language::Ko).state,
+        "말"
+    );
+    assert_eq!(
+        super::row::<84>(&mission, sled_v, Some(yoke), Language::En).state,
+        "horse"
+    );
+
+    let mut cm = with_carts(yard(&[]));
+    let player = cm.world.player();
+    let beside = Point {
+        x: player.x,
+        y: player.y + 1,
+    };
+    cm.world.spawn_monster(beside, "mon_dog").unwrap();
+    let takes = |world: &World, car: u32| {
+        let mut copy = world.clone();
+        copy.vehicle_fittings(car)
+            .into_iter()
+            .find(|f| f.kind == Carrier)
+            .is_some_and(|f| copy.use_vehicle_carrier(car, f.part, beside).is_ok())
+    };
+    let (mut cm, trailer) = placed(&cm, "t_trailer", takes);
+    let carrier = cm
+        .world
+        .vehicle_fittings(trailer)
+        .into_iter()
+        .find(|f| f.kind == Carrier)
+        .expect("carrier")
+        .part;
+    for _ in 0..20 {
+        let dog = cm.world.monsters()[0].position;
+        cm.world.use_vehicle_carrier(trailer, carrier, dog).ok();
+        if cm.world.monsters().is_empty() {
+            break;
+        }
+    }
+    assert!(cm.world.monsters().is_empty(), "dog caught");
+    let tr_v = cm.world.vehicle(trailer).unwrap();
+    assert_eq!(
+        super::row::<85>(&cm, tr_v, Some(carrier), Language::Ko).state,
+        "개"
+    );
+    assert_eq!(
+        super::row::<85>(&cm, tr_v, Some(carrier), Language::En).state,
+        "Labrador mutt"
+    );
+}
