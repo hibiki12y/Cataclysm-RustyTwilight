@@ -19,6 +19,8 @@ pub(crate) struct EffectType {
     pub(crate) intensity_period: u32,
     pub(crate) decay_tick: u32,
     pub(crate) decay_step: i16,
+    /// Raw `base_enchantments` entries kept out of legacy hashes (`#397`).
+    pub(crate) base_enchantments_raw: Vec<Value>,
 }
 
 impl Default for EffectType {
@@ -34,6 +36,7 @@ impl Default for EffectType {
             intensity_period: 0,
             decay_tick: 0,
             decay_step: -1,
+            base_enchantments_raw: Vec::new(),
         }
     }
 }
@@ -85,6 +88,9 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
         if let Some(n) = row.get(key).and_then(|raw| seconds(raw).ok()) {
             *field = n;
         }
+    }
+    if let Some(entries) = row.get("base_enchantments").and_then(Value::as_array) {
+        kind.base_enchantments_raw = entries.clone();
     }
     table.insert(id.into(), kind);
 }

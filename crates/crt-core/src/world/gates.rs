@@ -44,9 +44,10 @@
 // Release 0.241.0 ended at e2911ac5ecca5e1d46c42ab6cfb052cc71eeb0f7.
 // Release 0.242.0 ended at 6cfabef78c17163e7e2023b2c7412493751c66a8.
 // Release 0.243.0 ended at da1708a3c6ce74b54843d01338a216bca98d445d.
+// Release 0.244.0 ended at 699f181d4aede2ac2cc5cec5c47c74133455093c.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 37;
+pub const OPEN: u16 = 38;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -124,7 +125,7 @@ pub const COMBAT_FLASH_AND_GAS: u16 = 3; // C02
 pub const COMBAT_FLAT_SHOTS: u16 = 3; // C21
 pub const COMBAT_FORAGING: u16 = 3; // C07
 pub const COMBAT_FUNGAL_ATTACKS: u16 = 3; // C03, C08
-pub const FUNGUS_ADVANCED_OPTIONS: u16 = OPEN; // #376 dangerous_fungi FUNGUS_ADVANCED attack and 7 options
+pub const FUNGUS_ADVANCED_OPTIONS: u16 = 37; // #376 dangerous_fungi FUNGUS_ADVANCED attack and 7 options
 pub const COMBAT_GLOWING_BILE: u16 = 5; // mattack::boomer_glow
 pub const COMBAT_GUN_PAYLOADS: u16 = 3; // C01
 pub const COMBAT_GUN_TARGETS: u16 = 3; // C01
@@ -160,6 +161,7 @@ pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
+pub const EFFECT_BASE_ENCHANTMENTS: u16 = OPEN; // #397 effect_type base_enchantments values and hit effects
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -465,9 +467,10 @@ pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09
 pub const W_MAPGEN_RULES: u16 = 3; // W09
-pub const W_NEIGHBOR_ROTATION: u16 = OPEN; // rotate nested neighbor checks into unrotated record frame (#373)
+pub const W_NEIGHBOR_ROTATION: u16 = 37; // rotate nested neighbor checks into unrotated record frame (#373)
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
+pub const W_OFFSCREEN_NATIVE_DIST: u16 = OPEN; // rank native offscreen areas by map origin distance (#374)
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads

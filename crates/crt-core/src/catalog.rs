@@ -413,6 +413,7 @@ pub struct CatalogData {
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     bionic_enchantments: BTreeMap<String, Vec<enchantments::Passive>>,
+    effect_enchantments: BTreeMap<String, Vec<enchantments::Passive>>,
     skill_boosts: BTreeMap<String, SkillBoost>,
     recharges: BTreeMap<Item, Vec<Recharge>>,
     /// The artifacts that a BN save brought, by item and as their records.
@@ -1859,6 +1860,10 @@ impl Sources {
             effect_kinds: self.effect_kinds,
             moods: self.moods,
             addictions: self.addictions,
+            effect_enchantments: enchantments::resolve_effects(
+                &self.effect_types,
+                &self.enchantments,
+            ),
             effect_types: self.effect_types,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
