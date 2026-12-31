@@ -335,7 +335,10 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 &mut l,
                 ROW_SPAWN_MONSTER_H,
                 'h',
-                tr("몬스터 생성 (적대적)", "Spawn monster (hostile)"),
+                tr(
+                    "몬스터 생성 (기본 성향)",
+                    "Spawn monster (default attitude)",
+                ),
             );
             add_row(
                 &mut l,
@@ -385,8 +388,8 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 )
             } else {
                 tr(
-                    "몬스터 생성 - 적대적 (/ 필터)",
-                    "Spawn Hostile Monster (/ filter)",
+                    "몬스터 생성 - 기본 성향 (/ 필터)",
+                    "Spawn Monster - Default Attitude (/ filter)",
                 )
             };
             let mut l = ListPanel::new(PANEL.id, title);
@@ -625,20 +628,27 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                     .nth(idx)
                     .context("unknown monster")?;
                 let at = game.mission.world.debug_spawn_monster(&id, friendly)?;
+                let attitude = game
+                    .mission
+                    .world
+                    .monsters()
+                    .iter()
+                    .find(|m| m.position == at)
+                    .map(|m| m.attitude(game.mission.world.player()));
+                let (ko, en) = match attitude {
+                    Some(crt_core::MonsterAttitude::Friend) => ("우호", "friendly"),
+                    Some(crt_core::MonsterAttitude::Attack) => ("적대", "hostile"),
+                    Some(
+                        crt_core::MonsterAttitude::Follow
+                        | crt_core::MonsterAttitude::Flee
+                        | crt_core::MonsterAttitude::Ignore,
+                    )
+                    | None => ("중립", "neutral"),
+                };
                 game.tell(Message::new(
                     Tone::Good,
-                    &format!(
-                        "몬스터 생성 ({}): {id} ({},{})",
-                        if friendly { "우호" } else { "적대" },
-                        at.x,
-                        at.y
-                    ),
-                    &format!(
-                        "Spawned {} monster: {id} ({},{})",
-                        if friendly { "friendly" } else { "hostile" },
-                        at.x,
-                        at.y
-                    ),
+                    &format!("몬스터 생성 ({ko}): {id} ({},{})", at.x, at.y),
+                    &format!("Spawned {en} monster: {id} ({},{})", at.x, at.y),
                 ));
                 Ok(Step::Changed)
             }
