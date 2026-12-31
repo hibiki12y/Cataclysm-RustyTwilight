@@ -136,11 +136,11 @@ mod tests {
 
     /// What: CROWD_CRUSH drains breath when enough grabbers hold the survivor,
     /// hurts the torso at <= 5 breath, persists across save/restore, and rejects
-    /// breath records in worlds without CROWD_CRUSH or on pre-wave-13 saves.
+    /// breath records in worlds without CROWD_CRUSH or on pre-wave-14 saves.
     /// Why: BN's `suffer_while_grabbed` is gated behind `CROWD_CRUSH` and wave
     /// `UI_WORLD_SETUP`; snapshots must round-trip cleanly and refuse forged breath.
     /// How: hold a survivor with 1..=3 zombies, check breath/torso/restore, then
-    /// verify rejection without the option, on 0.219.0, and above `max_oxygen()`.
+    /// verify rejection without the option, on 0.220.0, and above `max_oxygen()`.
     #[test]
     fn a_crowd_presses_the_breath_out() {
         let mut setup = WorldSetup::default();
@@ -167,10 +167,10 @@ mod tests {
             bytes
         );
 
-        // Forged breath is rejected when CROWD_CRUSH is off, on 0.219.0, or above max_oxygen.
+        // Forged breath is rejected when CROWD_CRUSH is off, on 0.220.0, or above max_oxygen.
         let mut plain = fresh_held(&checkout().0, 3, Wave::CURRENT);
         assert!(plain.restore_snapshot(&snap, |_| unreachable!()).is_err());
-        let mut older = fresh_held(&data, 3, Wave::of_release("0.219.0").unwrap());
+        let mut older = fresh_held(&data, 3, Wave::of_release("0.220.0").unwrap());
         assert!(older.restore_snapshot(&snap, |_| unreachable!()).is_err());
         let mut forged = serde_json::to_value(&snap).unwrap();
         forged["tactics"]["breath"] = serde_json::json!(200);

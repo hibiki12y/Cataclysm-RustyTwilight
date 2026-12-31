@@ -512,16 +512,16 @@ fn a_parked_skeleton_leaves_the_same_bones_as_an_active_one() {
     resume_decay(&next, "deer");
 }
 
-/// What: new worlds (0.220.0 / `Wave::CURRENT`) evolve half-life monsters at BN's
-/// default pace (`2.0x` half-life, 5 max iterations), whereas 0.219.0 worlds keep
+/// What: new worlds (0.221.0 / `Wave::CURRENT`) evolve half-life monsters at BN's
+/// default pace (`2.0x` half-life, 5 max iterations), whereas 0.220.0 worlds keep
 /// the legacy CRT pace so existing saves replay identically.
-/// Why: `gates::UI_WORLD_SETUP` (= OPEN, wave 13) switches default monster
-/// evolution to BN without breaking 0.219.0 and earlier checkpoints.
-/// How: advance 40 half-life monsters across 30 days on `Wave::CURRENT` vs
-/// `Wave::of_release("0.219.0")`, verify more evolve on 0.219.0 (1.0x) than on
-/// 0.220.0 (2.0x), and confirm snapshot save/restore round-trips on both waves.
+/// Why: `gates::UI_WORLD_SETUP` (= OPEN, wave 14) switches default monster
+/// evolution to BN without breaking 0.220.0 and earlier checkpoints.
+/// How: advance 40 half-life monsters across 15 days on `Wave::CURRENT` vs
+/// `Wave::of_release("0.220.0")`, verify more evolve on 0.220.0 (1.0x) than on
+/// 0.221.0 (2.0x), and confirm snapshot save/restore round-trips on both waves.
 #[test]
-fn default_monster_evolution_follows_bn_only_from_wave_13() {
+fn default_monster_evolution_follows_bn_only_from_wave_14() {
     let catalog = Catalog::from_json(
         &json!([
             {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
@@ -570,7 +570,7 @@ fn default_monster_evolution_follows_bn_only_from_wave_13() {
         );
         evolved
     };
-    let legacy = run(crt_core::Wave::of_release("0.219.0").unwrap());
+    let legacy = run(crt_core::Wave::of_release("0.220.0").unwrap());
     let bn = run(crt_core::Wave::CURRENT);
     assert!(
         legacy > bn && bn > 0,

@@ -182,6 +182,12 @@ pub struct WorldSnapshot {
     vehicles: Option<super::vehicles::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mods: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    mod_order: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lua: Option<super::movement::LuaStats>,
     #[cfg(feature = "lua")]
@@ -385,6 +391,10 @@ impl<'a> World<'a> {
             pet_play: self.pet_play,
             pet_training: self.pet_training,
             mods: self.map.catalog().mod_hash(),
+            mod_order: self
+                .in_wave(super::gates::UI_WORLD_SETUP)
+                .then(|| self.map.catalog().mod_order_hash())
+                .flatten(),
             lua: self.lua_stats,
             #[cfg(feature = "lua")]
             lua_storage: self
@@ -558,11 +568,21 @@ impl<'a> World<'a> {
             !native || self.visited_zones().eq(s.visited_zones()),
             "changed BN floor set"
         );
-        // The client compares the mods and their order. New files of the same
-        // mods are fine unless scripts keep a state for them.
-        let hash = self.map.catalog().mod_hash();
+        // A save from Wave 14+ without scripts keeps working across data edits
+        // while the same mods stay in the same order. Earlier saves keep the
+        // exact mod content fingerprint check.
+        let catalog = self.map.catalog();
+        let hash = catalog.mod_hash();
+        let wave_mods = self.in_wave(super::gates::UI_WORLD_SETUP);
+        let expected_order = wave_mods.then(|| catalog.mod_order_hash()).flatten();
         ensure!(
-            s.mods == hash || (s.mods.is_some() == hash.is_some() && s.lua.is_none()),
+            s.mod_order == expected_order
+                && (s.mods == hash
+                    || (wave_mods
+                        && s.lua.is_none()
+                        && s.mods.is_some()
+                        && hash.is_some()
+                        && s.mod_order.is_some())),
             "changed BN mod identities, order or content"
         );
         ensure!(

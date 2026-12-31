@@ -208,6 +208,15 @@ impl Catalog {
     pub fn mod_hash(&self) -> Option<u64> {
         self.mod_hash
     }
+    /// Fingerprint of the ordered mod ids, independent of their file contents.
+    pub fn mod_order_hash(&self) -> Option<u64> {
+        self.mod_hash?;
+        let mut hash = Fingerprint::new();
+        for info in &self.mod_sources {
+            hash.record(&info.id).ok()?;
+        }
+        Some(hash.finish())
+    }
     pub fn spawn_enabled(&self, kind: SpawnKind, id: &str) -> bool {
         match kind {
             SpawnKind::Item => !self.excluded_items.contains(id),

@@ -357,7 +357,7 @@ fn a_random_first_day_comes_from_the_seed() {
 /// What: monsters keep CRT's legacy pace in older waves without explicit choices,
 /// and follow BN's `next_upgrade_time` in new waves (`bn == true`) or when an
 /// option is set.
-/// Why: 0.219.0 and earlier saves rely on the old unscaled loop, while new games
+/// Why: 0.220.0 and earlier saves rely on the old unscaled loop, while new games
 /// follow BN's default (`MONSTER_UPGRADE_FACTOR = 2.0`, `EVOLVE_MAX_ITERS = 5`,
 /// `ALWAYS_EVOLVE = false`, and season-scaled animal growth).
 /// How: compare rolls for `bn = false` vs `bn = true` across 200 seeds, plus

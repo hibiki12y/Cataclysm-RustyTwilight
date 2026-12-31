@@ -174,6 +174,35 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
         .restore_snapshot(&saved, |_| unreachable!())
         .unwrap_err();
     assert!(error.to_string().contains("changed BN mod"), "{error:#}");
+
+    // Wave 14+: same mods in the same order survive a changed content hash
+    // without scripts, while a reversed mod order is still rejected.
+    fn wave_world(data: &Catalog, wave: crate::Wave) -> World<'_> {
+        let mut w = world(data);
+        w.enable_wave(wave).unwrap();
+        w
+    }
+    let mut wave14 = wave_world(&ab, crate::Wave::CURRENT);
+    wave14.apply(Action::Wait);
+    let snap14 = wave14.snapshot().unwrap();
+    let mut edited = serde_json::to_value(&snap14).unwrap();
+    edited["mods"] = json!(ab.mod_hash().unwrap() ^ 1);
+    let edited: crate::WorldSnapshot = serde_json::from_value(edited).unwrap();
+    wave_world(&ab, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap();
+    let order_err = wave_world(&ba, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        order_err.to_string().contains("changed BN mod"),
+        "{order_err:#}"
+    );
+    let mut wave13 = wave_world(&ab, crate::Wave::of_release("0.220.0").unwrap());
+    wave13.apply(Action::Wait);
+    let snap13 = wave13.snapshot().unwrap();
+    let json13 = serde_json::to_value(&snap13).unwrap();
+    assert!(json13.get("mod_order").is_none(), "{json13}");
 }
 
 /// The type that the reader of an option in `ONCE` expects.

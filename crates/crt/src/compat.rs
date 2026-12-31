@@ -554,7 +554,10 @@ fn activate_inner(
             // the same mods in the same order, like one without mods. Scripts
             // keep a state that only the same files understand.
             let ids = data.mods().iter().map(|info| info.id.as_str());
-            let fits = m.hash == hash || (m.lua_ids.is_empty() && ids.eq(m.ids.iter()));
+            let fits = m.hash == hash
+                || (game.world.in_wave(crt_core::gates::UI_WORLD_SETUP)
+                    && m.lua_ids.is_empty()
+                    && ids.eq(m.ids.iter()));
             m.hash = hash;
             fits
         }

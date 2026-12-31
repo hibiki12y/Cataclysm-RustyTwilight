@@ -150,6 +150,8 @@ fn dehydration_stops_time_and_survives_reload() {
 /// at the lethal tick. Naps of sleep debt end some of the waits early. A
 /// second process can inspect the same death. The seed is that of
 /// `a_tired_survivor_sleeps_eight_hours_across_a_save`, for the same reason.
+/// Rules are pinned to 0.220.0 because BN's 2.0x default monster evolution
+/// (from 0.221.0, `UI_WORLD_SETUP`) leaves a wandering zombie in sight on day 4.
 #[test]
 fn dehydration_comes_through_the_naps_of_sleep_debt() {
     let crt = Sandbox::new("");
@@ -159,6 +161,8 @@ fn dehydration_comes_through_the_naps_of_sleep_debt() {
         "--campaign",
         "--seed",
         "1",
+        "--rules",
+        "0.220.0",
         "--replay",
         &eleven,
         "--save",
@@ -173,7 +177,15 @@ fn dehydration_comes_through_the_naps_of_sleep_debt() {
     assert_eq!(dead, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         dead,
-        crt.replay(&["--campaign", "--seed", "1", "--replay", &twelve])
+        crt.replay(&[
+            "--campaign",
+            "--seed",
+            "1",
+            "--rules",
+            "0.220.0",
+            "--replay",
+            &twelve
+        ])
     );
 }
 
