@@ -83,6 +83,13 @@ pub(crate) struct HitSpell {
     pub(crate) npc_message: String,
 }
 
+/// One `intermittent_activation.effects` group (`BN enchantment::activate_passive`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IntermittentEffect {
+    pub(crate) frequency_seconds: u32,
+    pub(crate) spells: Vec<HitSpell>,
+}
+
 /// The effects of one relic that share their conditions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passive {
@@ -108,6 +115,9 @@ pub(crate) struct Passive {
     /// BN `hit_me_effect` fake spells triggered on taking a melee hit.
     #[serde(skip)]
     pub(crate) hit_me: Vec<HitSpell>,
+    /// BN `intermittent_activation` fake spells triggered periodically while active.
+    #[serde(skip)]
+    pub(crate) intermittent: Vec<IntermittentEffect>,
     /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
     #[serde(skip)]
     pub(crate) effects: BTreeMap<String, i32>,
@@ -230,6 +240,33 @@ pub(super) fn read_hit_spells(value: &Value) -> Vec<HitSpell> {
             message: row["message"].as_str().unwrap_or("").to_owned(),
             npc_message: row["npc_message"].as_str().unwrap_or("").to_owned(),
         });
+    }
+    out
+}
+
+pub(super) fn read_intermittent(value: &Value) -> Vec<IntermittentEffect> {
+    let mut out = Vec::new();
+    for row in value["effects"].as_array().into_iter().flatten() {
+        let freq = match row["frequency"].as_str() {
+            Some(text) => super::achievements::parse_duration_seconds(text).ok(),
+            None => row["frequency"].as_u64(),
+        };
+        let Some(frequency_seconds) = freq.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1)
+        else {
+            continue;
+        };
+        let raw_spells = match &row["spell_effects"] {
+            Value::Array(_) => row["spell_effects"].clone(),
+            Value::Object(_) => Value::Array(vec![row["spell_effects"].clone()]),
+            _ => continue,
+        };
+        let spells = read_hit_spells(&raw_spells);
+        if !spells.is_empty() {
+            out.push(IntermittentEffect {
+                frequency_seconds,
+                spells,
+            });
+        }
     }
     out
 }
@@ -359,6 +396,7 @@ fn one(effect: &Value) -> Passive {
     }
     passive.hit_you = read_hit_spells(&effect["hit_you_effect"]);
     passive.hit_me = read_hit_spells(&effect["hit_me_effect"]);
+    passive.intermittent = read_intermittent(&effect["intermittent_activation"]);
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -405,6 +443,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.mutations.extend(next.mutations);
                 same.hit_you.extend(next.hit_you);
                 same.hit_me.extend(next.hit_me);
+                same.intermittent.extend(next.intermittent);
                 for (id, intensity) in next.effects {
                     same.effects
                         .entry(id)
@@ -483,6 +522,7 @@ impl Catalog {
             p.hit_you
                 .iter()
                 .chain(p.hit_me.iter())
+                .chain(p.intermittent.iter().flat_map(|g| g.spells.iter()))
                 .any(|h| h.id == id && (h.min_level..=h.max_level).contains(&level))
         };
         self.relics
