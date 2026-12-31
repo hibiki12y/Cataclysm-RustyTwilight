@@ -201,12 +201,7 @@ impl World<'_> {
             cost = (cost as f64 * (1. + f64::from(b.swim_bonus))) as i64;
         }
         cost = (cost as f64 - self.stroke_bonus(s.strength)) as i64;
-        if flotation
-            && !self
-                .map
-                .at(self.player)
-                .is_some_and(|c| has_flag(c, "WATER_CUBE"))
-        {
+        if flotation && !self.water_cube() {
             cost = cost.clamp(200, 400);
         }
         if state.oxygen.is_some() && cost < 500 {
@@ -772,6 +767,33 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.root_cause().to_string(), "invalid breath", "{label}");
         }
+
+        // Flotation vest must not clamp swim cost to 400 on submerged beds.
+        let mut diver = make(Wave::CURRENT);
+        diver.mobility.as_mut().unwrap().swimming = 0;
+        diver.enable_combat().unwrap();
+        let vest = data.item_kind("flotation_vest").unwrap();
+        let vest_id = diver.give_starting_item(vest).unwrap();
+        assert_eq!(
+            diver.apply(Action::ToggleInstance(vest_id)),
+            Outcome::Worn(vest)
+        );
+        assert_eq!(diver.apply(Action::Step(Direction::North)), Outcome::Moved);
+        assert!(diver.swim_cost().unwrap() > 400);
+
+        let mut old_diver = make(Wave::of_release("0.257.0").unwrap());
+        old_diver.mobility.as_mut().unwrap().swimming = 0;
+        old_diver.enable_combat().unwrap();
+        let old_vest_id = old_diver.give_starting_item(vest).unwrap();
+        assert_eq!(
+            old_diver.apply(Action::ToggleInstance(old_vest_id)),
+            Outcome::Worn(vest)
+        );
+        assert_eq!(
+            old_diver.apply(Action::Step(Direction::West)),
+            Outcome::Moved
+        );
+        assert_eq!(old_diver.swim_cost(), Some(400));
 
         // Pre-gate 0.257.0 keeps legacy behavior and loads oxygen: None saves.
         let mut old = make(Wave::of_release("0.257.0").unwrap());
