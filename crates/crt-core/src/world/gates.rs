@@ -26,9 +26,10 @@
 // Release 0.223.0 ended at 3aaba26ac94d00c82949eb05c8a5c2b3d4b4277e.
 // Release 0.224.0 ended at d20d0ae026ae81f9bcb10b005fbe887841f000e7.
 // Release 0.225.0 ended at 8ab716c4c75d6cd1ec5fecd06a96230b2822589b.
+// Release 0.226.0 ended at 0ccf80f52c47ac40041f6bbf8ba78e6c75f92909.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 19;
+pub const OPEN: u16 = 20;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -189,7 +190,7 @@ pub const ITEMS_NESTED_STORAGE_MOVES: u16 = 3; // I09
 pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
-pub const ITEMS_POCKET_DIMENSION: u16 = OPEN; // BN iuse_pocket_dimension / pocket_dimension_key
+pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
@@ -210,6 +211,7 @@ pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
 pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
 pub const ITEMS_SELL_PILE: u16 = 17; // part of a held pile in item_pricing, unwield ask on full bag
+pub const ITEMS_WIELD_STACK_CHECK: u16 = OPEN; // tighten non-stackable charge-pile validation in snapshot restore
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
@@ -320,7 +322,7 @@ pub const SM_READING_LIGHT: u16 = 13; // avatar::get_book_reader and time_to_rea
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
-pub const SM_PORTABLE_MINIGAMES: u16 = OPEN; // BN portable_game 6-game menu and minigame scoring
+pub const SM_PORTABLE_MINIGAMES: u16 = 19; // BN portable_game 6-game menu and minigame scoring
 pub const SM_SENSES: u16 = 3; // S15, S20
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
@@ -358,15 +360,15 @@ pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
-pub const VEH_FLUID_PUMP: u16 = OPEN; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
+pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
 pub const VEH_GENERATORS: u16 = 3; // V18
 pub const VEH_HARNESS: u16 = 3; // V12
 pub const VEH_IGNITION: u16 = 3; // V05, V06
 pub const VEH_LOOT: u16 = 3; // V14
 pub const VEH_NOISE: u16 = 3; // V08, V16
-pub const VEH_PATROL: u16 = OPEN; // vehicle patrol autodrive UI and start_vehicle_patrol
-pub const VEH_REVERSE_STEER: u16 = OPEN; // BN vehicle::turn reverses steering when velocity < 0
+pub const VEH_PATROL: u16 = 19; // vehicle patrol autodrive UI and start_vehicle_patrol
+pub const VEH_REVERSE_STEER: u16 = 19; // BN vehicle::turn reverses steering when velocity < 0
 pub const VEH_RACK: u16 = 3; // V10
 pub const VEH_SHOVE: u16 = 3; // V08, V13
 pub const VEH_TOW: u16 = 3; // V04

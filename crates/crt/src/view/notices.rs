@@ -302,8 +302,8 @@ impl View {
             Notice::SaveFailed => told(
                 Tone::Danger,
                 tr(
-                    " 저장 실패. 경로와 권한을 확인하세요.",
-                    " Save failed. Check the path and permissions.",
+                    " 저장 실패. 기존 저장 유지(복구 파일·권한 확인).",
+                    " Save failed. Previous save kept; check recovery/path.",
                 ),
             ),
             Notice::SectorGate => unreachable!("drawn from the map"),

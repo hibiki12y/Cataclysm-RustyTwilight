@@ -272,3 +272,160 @@ fn a_marked_part_of_a_pile_of_food_goes_into_the_hands() {
     assert_eq!(w.ground_instances_at(SOUTH).count(), 2);
     reload(&w);
 }
+
+/// What: on Wave 20 (`ITEMS_WIELD_STACK_CHECK`), a non-stackable
+/// `count_by_charges` item above `default_charges` is accepted only in the
+/// survivor's hands and never on the ground, in cargo, nested, carried, or as
+/// a liquid. Waves 11..16 preserve their looser behavior.
+/// Why: `ITEMS_WIELD_STACK` previously bypassed all bounds unconditionally.
+/// How: mutate serialized snapshots for each placement on Wave 20 and Wave 19
+/// and assert restore outcomes match each wave's contract.
+#[test]
+fn loose_charges_above_pack_size_are_checked_on_wave_17() {
+    let try_restore = |wave: Wave, snap: &WorldSnapshot| {
+        let mut copy = start(wave);
+        copy.restore_snapshot(snap, |_| Ok(room()))
+    };
+    let assert_bad_charges = |wave: Wave, snap: &WorldSnapshot, label: &str| {
+        let err = try_restore(wave, snap).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid remaining charges"),
+            "{label}: unexpected error: {err:#}"
+        );
+    };
+
+    // Wave 20: held aspirin pile (47 > 20) restores cleanly.
+    let mut w = packed(Wave::CURRENT);
+    let pills = carry(&mut w, "aspirin");
+    let opened = carry(&mut w, "aspirin");
+    carry(&mut w, "aspirin");
+    w.set_pack_charges(opened, 7);
+    assert!(matches!(w.apply(Action::Wield(pills)), Outcome::Wielded(_)));
+    let held_snap = w.snapshot().unwrap();
+    try_restore(Wave::CURRENT, &held_snap).unwrap();
+
+    // Wave 20 rejects the exact same record when it is not wielded.
+    let mut carried_json = serde_json::to_value(&held_snap).unwrap();
+    carried_json["inventory"]["weapon"] = serde_json::Value::Null;
+    carried_json["inventory"]["attack"] = serde_json::Value::Null;
+    let carried_snap: WorldSnapshot = serde_json::from_value(carried_json).unwrap();
+    assert_bad_charges(Wave::CURRENT, &carried_snap, "carried");
+
+    // Wave 19 keeps its original looser acceptance for older saves.
+    let mut w16 = packed(Wave::of_release("0.226.0").unwrap());
+    let p16 = carry(&mut w16, "aspirin");
+    let o16 = carry(&mut w16, "aspirin");
+    carry(&mut w16, "aspirin");
+    w16.set_pack_charges(o16, 7);
+    assert!(matches!(w16.apply(Action::Wield(p16)), Outcome::Wielded(_)));
+    let mut w16_json = serde_json::to_value(w16.snapshot().unwrap()).unwrap();
+    w16_json["inventory"]["weapon"] = serde_json::Value::Null;
+    w16_json["inventory"]["attack"] = serde_json::Value::Null;
+    w16.items.equip_weapon(None);
+    w16_json["item_rules"] = serde_json::json!(w16.item_rules().unwrap());
+    let w16_snap: WorldSnapshot = serde_json::from_value(w16_json).unwrap();
+    try_restore(Wave::of_release("0.226.0").unwrap(), &w16_snap).unwrap();
+
+    // Wave 20 rejects ground, cargo, and nested non-stackable piles above pack size.
+    let mut ground_world = packed(Wave::CURRENT);
+    let gp = ground_world.place_single_by_id(SOUTH, "aspirin").unwrap();
+    let mut ground_json = serde_json::to_value(ground_world.snapshot().unwrap()).unwrap();
+    for rec in ground_json["zones"][0]["ground"].as_array_mut().unwrap() {
+        if rec["object"]["id"] == gp {
+            rec["loose"] = serde_json::json!(47);
+        }
+    }
+    let ground_snap: WorldSnapshot = serde_json::from_value(ground_json).unwrap();
+    assert_bad_charges(Wave::CURRENT, &ground_snap, "ground");
+
+    let mut cargo_json = serde_json::to_value(&held_snap).unwrap();
+    let held_rec = cargo_json["inventory"]["carried"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rec| rec["object"]["id"] == pills)
+        .cloned()
+        .unwrap();
+    cargo_json["inventory"]["carried"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|rec| rec["object"]["id"] != pills);
+    cargo_json["inventory"]["cargo"] = serde_json::json!([held_rec]);
+    cargo_json["inventory"]["weapon"] = serde_json::Value::Null;
+    cargo_json["inventory"]["attack"] = serde_json::Value::Null;
+    let cargo_snap: WorldSnapshot = serde_json::from_value(cargo_json).unwrap();
+    assert_bad_charges(Wave::CURRENT, &cargo_snap, "cargo");
+
+    let mut nested_world = packed(Wave::CURRENT);
+    let bag_id = nested_world
+        .instances()
+        .find(|it| it.kind == kind("duffelbag"))
+        .unwrap()
+        .id;
+    let np = carry(&mut nested_world, "aspirin");
+    nested_world.nest(np, bag_id);
+    let mut nested_json = serde_json::to_value(nested_world.snapshot().unwrap()).unwrap();
+    for rec in nested_json["inventory"]["carried"].as_array_mut().unwrap() {
+        if rec["object"]["id"] == bag_id {
+            rec["contents"][0]["loose"] = serde_json::json!(47);
+        }
+    }
+    let nested_snap: WorldSnapshot = serde_json::from_value(nested_json).unwrap();
+    assert_bad_charges(Wave::CURRENT, &nested_snap, "nested");
+
+    // Wave 20 still allows charge-stackable materials (e.g. paper) off-hand.
+    let mut mat_world = packed(Wave::CURRENT);
+    let sheet = mat_world.place_single_by_id(SOUTH, "paper").unwrap();
+    let mut mat_json = serde_json::to_value(mat_world.snapshot().unwrap()).unwrap();
+    for rec in mat_json["zones"][0]["ground"].as_array_mut().unwrap() {
+        if rec["object"]["id"] == sheet {
+            rec["loose"] = serde_json::json!(50);
+        }
+    }
+    let mat_snap: WorldSnapshot = serde_json::from_value(mat_json).unwrap();
+    try_restore(Wave::CURRENT, &mat_snap).unwrap();
+
+    // Wave 20 rejects a liquid item exceeding default_charges even if marked wielded.
+    let mut liq_world = packed(Wave::CURRENT);
+    let glue = carry(&mut liq_world, "bone_glue");
+    let mut liq_json = serde_json::to_value(liq_world.snapshot().unwrap()).unwrap();
+    for rec in liq_json["inventory"]["carried"].as_array_mut().unwrap() {
+        if rec["object"]["id"] == glue {
+            rec["loose"] = serde_json::json!(50);
+        }
+    }
+    liq_json["inventory"]["weapon"] = serde_json::json!(glue);
+    let liq_snap: WorldSnapshot = serde_json::from_value(liq_json).unwrap();
+    assert_bad_charges(Wave::CURRENT, &liq_snap, "liquid");
+}
+
+/// What: drawing a weapon from a holster while holding a pile of aspirin
+/// splits the pile back into individual packs on Wave 20.
+/// Why: `ITEMS_WIELD_STACK_CHECK` requires unwielded non-stackable piles to
+/// be split before saving so reload succeeds cleanly.
+/// How: wear a sheath holding a hunting knife, wield three aspirin packs, draw
+/// the knife, assert the aspirin splits back to `[7, 20, 20]`, and reload.
+#[test]
+fn drawing_from_holster_splits_a_held_pile_on_wave_17() {
+    let mut w = packed(Wave::CURRENT);
+    let sheath = carry(&mut w, "sheath");
+    let knife = carry(&mut w, "knife_hunting");
+    w.nest(knife, sheath);
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(sheath)),
+        Outcome::Worn(_)
+    ));
+    let pills = carry(&mut w, "aspirin");
+    let opened = carry(&mut w, "aspirin");
+    carry(&mut w, "aspirin");
+    w.set_pack_charges(opened, 7);
+    assert!(matches!(w.apply(Action::Wield(pills)), Outcome::Wielded(_)));
+    assert_eq!(packs(&w, "aspirin"), [47]);
+
+    w.draw_holstered(sheath, knife).unwrap();
+    assert_eq!(w.weapon_instance(), Some(knife));
+    let mut left = packs(&w, "aspirin");
+    left.sort_unstable();
+    assert_eq!(left, [7, 20, 20]);
+    reload(&w);
+}

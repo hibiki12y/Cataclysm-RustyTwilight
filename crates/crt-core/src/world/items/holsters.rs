@@ -529,6 +529,9 @@ impl<'a> World<'a> {
             #[cfg(feature = "lua")]
             next.lua_on_unwield(old.id);
             next.put_away_drink(old.id);
+            if next.in_wave(crate::gates::ITEMS_WIELD_STACK_CHECK) {
+                next.part_pile(old.id);
+            }
         }
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);

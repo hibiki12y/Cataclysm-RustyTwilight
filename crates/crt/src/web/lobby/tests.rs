@@ -29,6 +29,7 @@ use crate::{
     web::{AllowedHosts, ServerTimeouts, StaticRoots},
 };
 
+mod save_guard;
 mod tutorial;
 
 fn data_dir() -> PathBuf {
