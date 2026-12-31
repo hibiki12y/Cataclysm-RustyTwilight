@@ -125,7 +125,9 @@ impl Atlas {
 
     fn lab_rules(&self, wave: Option<crate::Wave>) -> LabRules {
         if self.lab_rooms {
-            if wave.is_some_and(|w| w.reaches(gates::W_CRATER_HIGHWAY_MAPGEN)) {
+            if wave.is_some_and(|w| w.reaches(gates::W_SECURITY_FLOOR)) {
+                LabRules::SecurityWing
+            } else if wave.is_some_and(|w| w.reaches(gates::W_CRATER_HIGHWAY_MAPGEN)) {
                 LabRules::CraterHighway
             } else if wave.is_some_and(|w| w.reaches(gates::W_HIVE_MAPGEN)) {
                 LabRules::HiveChunks

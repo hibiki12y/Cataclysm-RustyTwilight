@@ -457,6 +457,7 @@ pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
+pub const W_SECURITY_FLOOR: u16 = OPEN; // draw lab_security_z-1/-2/-4 via security_floor in scenario_tile (#345)
 pub const W_LEDGES: u16 = 3; // W17
 pub const W_LEDGE_UNVISITED: u16 = 35; // draw unvisited lower floors before ledge climb/leap checks (#346)
 pub const W_LOCKS: u16 = 3; // W01, W06
