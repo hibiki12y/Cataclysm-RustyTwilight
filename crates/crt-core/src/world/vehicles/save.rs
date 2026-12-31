@@ -48,6 +48,25 @@ impl World<'_> {
         self.restore_vehicles(Some(&state))
     }
 
+    /// True when `saved` contains a destroyed turret part (`hp == 0`) that
+    /// still carries a `systems.turret` record from the `#484` `stock_turrets` bug.
+    pub(in crate::world) fn has_broken_stocked_turret(&self, saved: &State) -> bool {
+        let Some(fleet) = self.fleet.as_ref() else {
+            return false;
+        };
+        saved.vehicles.iter().any(|v| {
+            v.parts.iter().any(|p| {
+                p.hp == 0
+                    && p.systems.turret.is_some()
+                    && fleet
+                        .data
+                        .parts()
+                        .get(&p.part)
+                        .is_some_and(|d| d.flags.contains("TURRET"))
+            })
+        })
+    }
+
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
         ensure!(
             self.bionic_active("bio_remote")
@@ -102,6 +121,73 @@ impl World<'_> {
         } else {
             saved
         };
+        // Recover saves produced while `stock_turrets` attached guns to broken
+        // turrets (`hp == 0`, #484), validating each gun before discarding it.
+        let repaired;
+        let has_broken_turret = self.has_broken_stocked_turret(saved);
+        let data_clone = has_broken_turret.then(|| fleet.data.clone());
+        let saved = if let Some(data) = data_clone {
+            let mut state = saved.clone();
+            let mut to_discard = BTreeSet::new();
+            let mut seen = BTreeSet::new();
+            for v in &mut state.vehicles {
+                let manual_offsets: BTreeSet<[i16; 2]> = v
+                    .parts
+                    .iter()
+                    .filter(|q| {
+                        data.parts()
+                            .get(&q.part)
+                            .is_some_and(|d| d.flags.contains("MANUAL"))
+                    })
+                    .map(|q| q.offset)
+                    .collect();
+                for p in &mut v.parts {
+                    if p.hp != 0 {
+                        continue;
+                    }
+                    let Some(def) = data.parts().get(&p.part) else {
+                        continue;
+                    };
+                    if !def.flags.contains("TURRET") {
+                        continue;
+                    }
+                    let Some(t) = p.systems.turret.as_ref() else {
+                        continue;
+                    };
+                    let catalog = self.map.catalog();
+                    let valid_gun = self.cargo_item(t.gun).is_some_and(|item| {
+                        item.count == 1 && catalog.item_kind(&def.item) == Some(item.kind)
+                    });
+                    let valid_liquid = match &t.liquid {
+                        None => true,
+                        Some(liquid) => {
+                            let item = self.cargo_item(t.gun);
+                            let round = catalog
+                                .item_kind(liquid)
+                                .and_then(|kind| catalog.loaded_ammo(kind));
+                            def.flags.contains("USE_TANKS")
+                                && item
+                                    .and_then(|it| catalog.mounted_gun(it.kind))
+                                    .zip(round)
+                                    .is_some_and(|((_, gun), ammo)| gun.accepts_ammo(ammo))
+                        }
+                    };
+                    let auto_ok = !t.auto_fire || !manual_offsets.contains(&p.offset);
+                    if valid_gun && valid_liquid && auto_ok && seen.insert(t.gun) {
+                        to_discard.insert(t.gun);
+                        p.systems.turret = None;
+                    }
+                }
+            }
+            for gun in to_discard {
+                self.discard_cargo_item(gun);
+            }
+            repaired = state;
+            &repaired
+        } else {
+            saved
+        };
+        let fleet = self.fleet.as_ref().expect("enabled");
         let rides = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS);
         // Who came from BN on an upper deck went back up before time passed.
         let went_up = |lowest: u32| {

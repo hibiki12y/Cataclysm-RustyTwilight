@@ -618,6 +618,10 @@ impl<'a> World<'a> {
                 else {
                     continue;
                 };
+                // Never issue or attach a gun onto a destroyed turret mount (#484).
+                if v.parts[at.part].hp == 0 {
+                    continue;
+                }
                 let mut hash = Fingerprint::new();
                 hash.record(&(
                     "turret ammo",
@@ -692,6 +696,11 @@ impl<'a> World<'a> {
         round: Item,
         count: u16,
     ) -> Result<u16> {
+        ensure!(
+            self.vehicle(at.vehicle)
+                .is_some_and(|v| v.parts[at.part].hp > 0),
+            "cannot load a broken turret"
+        );
         let integral = {
             let gun = self.turret_gun(at).ok().context("no turret")?;
             let catalog = self.map.catalog();
