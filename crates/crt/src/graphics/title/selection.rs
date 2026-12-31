@@ -73,7 +73,8 @@ impl Creator {
             .scenarios
             .values()
             .filter(|s| {
-                !s.allowed_locs.is_empty()
+                s.selectable(&data)
+                    && !s.allowed_locs.is_empty()
                     && characters
                         .professions
                         .keys()
