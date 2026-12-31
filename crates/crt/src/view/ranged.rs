@@ -620,7 +620,7 @@ impl View {
             return None;
         }
         let gun = game.world.wielded_ranged()?;
-        let weapon = game.world.weapon_instance();
+        let weapon = game.world.firing_weapon_id();
         let selected = weapon.and_then(|id| game.world.selected_auxiliary(id));
         // A selected underbarrel gun takes the place of the gun in this line.
         let (part, kind, ammo, dry) = match selected {
@@ -1085,10 +1085,11 @@ impl View {
                 }
             }
         } else if let Some(gun) = world.wielded_ranged() {
-            let name = self.name_of(game, world.weapon_instance(), gun.weapon);
+            let firing_id = world.firing_weapon_id();
+            let name = self.name_of(game, firing_id, gun.weapon);
             rows.push(self.paint(PALE, name.fit(width)));
             let mut ammo = self.ammo_text(world, &gun, false);
-            if let Some(id) = world.weapon_instance() {
+            if let Some(id) = firing_id {
                 if let Some(aux) = world.selected_auxiliary(id) {
                     let aux_name = self.name_of(game, Some(aux.mod_id), aux.kind);
                     ammo = format!(
@@ -1121,10 +1122,7 @@ impl View {
             }
             rows.push(label(&ammo));
             let mut recoil = format!("{} {}", tr("반동", "Recoil"), world.target_recoil(target));
-            if let Some(state) = world
-                .weapon_instance()
-                .and_then(|id| world.gun_condition(id))
-            {
+            if let Some(state) = firing_id.and_then(|id| world.gun_condition(id)) {
                 if state.spent {
                     recoil.push_str(tr("  탄피 +50", "  Cycle +50"));
                 } else if state.dirt > 0 {

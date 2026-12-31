@@ -1190,7 +1190,9 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
     let cond = weapon_id.and_then(|id| world.weapon_condition(id));
     if world.ranged_enabled() {
         if let Some(gun) = world.wielded_ranged() {
-            let selected = weapon_id.and_then(|id| world.selected_auxiliary(id));
+            let firing_id = world.firing_weapon_id();
+            let cond = firing_id.and_then(|id| world.weapon_condition(id));
+            let selected = firing_id.and_then(|id| world.selected_auxiliary(id));
             let (part, kind, ammo, dry) = match selected {
                 Some(ref aux) => (
                     Some(aux.mod_id),
@@ -1199,7 +1201,7 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
                     aux.rounds == 0,
                 ),
                 None => (
-                    weapon_id,
+                    firing_id,
                     gun.weapon,
                     view.ammo_text(world, &gun, true),
                     gun.ammo.is_none(),
@@ -2181,10 +2183,8 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         });
         (name, None, None)
     } else if let Some(gun) = world.wielded_ranged() {
-        if let Some(aux) = world
-            .weapon_instance()
-            .and_then(|id| world.selected_auxiliary(id))
-        {
+        let firing_id = world.firing_weapon_id();
+        if let Some(aux) = firing_id.and_then(|id| world.selected_auxiliary(id)) {
             let aux_name = view
                 .name_of(&game.mission, Some(aux.mod_id), aux.kind)
                 .to_string();
@@ -2195,7 +2195,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
             )
         } else {
             let wname = view
-                .name_of(&game.mission, world.weapon_instance(), gun.weapon)
+                .name_of(&game.mission, firing_id, gun.weapon)
                 .to_string();
             let ammo_text = view.ammo_text(world, &gun, false);
             let mode = world

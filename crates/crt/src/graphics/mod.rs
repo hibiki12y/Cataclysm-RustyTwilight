@@ -443,6 +443,7 @@ impl Client {
             if session.mode == Mode::Move
                 && !session.start_menu_visible()
                 && session.stair_push.is_none()
+                && session.stair_one_way.is_none()
                 && session.theft.is_none()
                 && key.into_i32() < 128
             {
@@ -783,6 +784,7 @@ impl Client {
                     || self.slots.selected.is_some()
                     || session.mode != Mode::Move
                     || session.stair_push.is_some()
+                    || session.stair_one_way.is_some()
                     || session.theft.is_some()
                 {
                     return Some(self.request(Command::Back));

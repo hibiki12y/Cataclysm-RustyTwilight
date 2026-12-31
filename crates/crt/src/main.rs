@@ -2643,6 +2643,14 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                             crt_core::overmap::Vertical::Down => "down",
                         }
                         .into();
+                    } else if let Some((dir, to)) = &session.stair_one_way {
+                        state["stairs"]["one_way_confirm"] = serde_json::json!({
+                            "direction": match dir {
+                                crt_core::overmap::Vertical::Up => "up",
+                                crt_core::overmap::Vertical::Down => "down",
+                            },
+                            "to": to,
+                        });
                     }
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
                     if let Some(stair) = session.guide_stair {

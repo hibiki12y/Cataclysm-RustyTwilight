@@ -106,6 +106,7 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         && game.mode == Mode::Move
         && !game.mission.phase.finished()
         && game.stair_push.is_none()
+        && game.stair_one_way.is_none()
         && game.theft.is_none()
         && world.arrest_question().is_none()
         && world.animal_work().is_none()

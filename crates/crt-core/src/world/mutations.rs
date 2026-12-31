@@ -503,7 +503,23 @@ impl<'a> World<'a> {
                     && !self.trait_cancelled(id)
             })
             .map(|(id, _)| id);
-        active.chain(added).filter_map(|id| data.mutation(id))
+        let relic = if self.in_wave(gates::ITEMS_RELIC_MUTATIONS_LISTED) {
+            self.relic_granted_mutation_defs()
+        } else {
+            Vec::new()
+        };
+        let relic = relic.into_iter().filter(move |m| {
+            !self.trait_cancelled(&m.id)
+                && !self
+                    .mutations
+                    .as_ref()
+                    .is_some_and(|s| s.active.contains(&m.id))
+                && rewards.and_then(|r| r.player_traits.get(&m.id)) != Some(&true)
+        });
+        active
+            .chain(added)
+            .filter_map(|id| data.mutation(id))
+            .chain(relic)
     }
     /// Conservative check whether the survivor has any source that could grant
     /// a mutation or trait.
@@ -862,5 +878,60 @@ mod leaf_tests {
         prog.acquired.retain(|x| x != "alt_child");
         prog.rebuild(&data).unwrap();
         assert!(prog.may_remove_leaf("alt_a", true, &data));
+    }
+
+    /// What: active relic-granted mutations appear in `World::mutations()`
+    /// (feeding `@` `TRAITS`, `p -> V`, and `food_poison_immune` / rule checks),
+    /// deduplicate against base `active` traits, stay excluded from
+    /// `purification_targets()`, vanish immediately on drop, and stay omitted
+    /// on pre-gate `0.263.0` (`#534`).
+    /// Why: `revenant_crown_on` (`EATDEAD`, `ARCANA_TOXINIMMUNE`) was hidden
+    /// in both sheets and ignored by `self.mutations()` rule checks.
+    /// How: carry a relic granting `EATDEAD` + overlapping `EAGLEEYED` across
+    /// `Wave::CURRENT` and `0.263.0`, then drop it.
+    #[test]
+    fn relic_granted_mutations_appear_in_mutations_deduped_and_respect_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"mutation","id":"EAGLEEYED","name":"Eagle Eyes","speed_modifier":1.0},
+                {"type":"mutation","id":"EATDEAD","name":"Eater Of The Dead",
+                 "mut_enchantments":[{"flags":["FOOD_POISON_IMMUNE"]}]},
+                {"type":"GENERIC","id":"crown","name":"crown","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],"mutations":["EAGLEEYED","EATDEAD"]}
+                 ]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |wave: crate::Wave| {
+            let spec: crate::MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(crate::Survivor::new(&data)).unwrap();
+            w.enable_mutations(&["EAGLEEYED"]).unwrap();
+            let id = w
+                .give_starting_item(data.item_kind("crown").unwrap())
+                .unwrap();
+            (w, id)
+        };
+
+        let (old, _) = make(crate::Wave::of_release("0.263.0").unwrap());
+        let old_ids: Vec<&str> = old.mutations().map(|m| m.id.as_str()).collect();
+        assert_eq!(old_ids, vec!["EAGLEEYED"]);
+
+        let (mut cur, cid) = make(crate::Wave::CURRENT);
+        let cur_ids: Vec<&str> = cur.mutations().map(|m| m.id.as_str()).collect();
+        assert_eq!(cur_ids, vec!["EAGLEEYED", "EATDEAD"]);
+        assert!(cur.mutations().any(|m| m.food_poison_immune));
+        assert!(!cur.purification_targets().contains(&"EATDEAD"));
+
+        cur.drop_item(cid, 1, crate::Point { x: 0, y: 0 });
+        let after_ids: Vec<&str> = cur.mutations().map(|m| m.id.as_str()).collect();
+        assert_eq!(after_ids, vec!["EAGLEEYED"]);
+        assert!(!cur.mutations().any(|m| m.food_poison_immune));
     }
 }

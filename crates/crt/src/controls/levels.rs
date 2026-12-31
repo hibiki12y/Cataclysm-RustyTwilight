@@ -42,6 +42,10 @@ impl Session<'_> {
             self.stair_push = Some((direction, plan));
             return Ok(());
         }
+        if let Some(to) = self.mission.prepare_one_way_stair(direction) {
+            self.stair_one_way = Some((direction, to));
+            return Ok(());
+        }
         let world = &self.mission.world;
         let swimming_up = direction == Vertical::Up && world.in_water_cube_ascend();
         let aside = world
@@ -113,6 +117,19 @@ impl Session<'_> {
                 self.record_crossing(if dir == Vertical::Down { '[' } else { ']' }, true);
             }
             _ => anyhow::bail!("confirm the stair crossing with Y or cancel with N"),
+        }
+        Ok(())
+    }
+
+    pub(super) fn stair_one_way_key(&mut self, key: char) -> Result<()> {
+        match key {
+            'n' | '\u{1b}' => self.stair_one_way = None,
+            'y' => {
+                let (dir, to) = self.stair_one_way.take().expect("one-way stair prompt");
+                self.mission.confirm_one_way_stair(dir, to)?;
+                self.record_crossing(if dir == Vertical::Down { '[' } else { ']' }, true);
+            }
+            _ => anyhow::bail!("confirm the one-way crossing with Y or cancel with N"),
         }
         Ok(())
     }
@@ -274,6 +291,81 @@ mod tests {
         assert_eq!(
             checkpoint::encode(data, &game).unwrap(),
             checkpoint::encode(data, &replay_copy).unwrap()
+        );
+    }
+
+    /// What: descending an unpaired shelter ladder onto a walkable dumpster
+    /// opens the one-way prompt (`stair_one_way`), declining keeps the survivor
+    /// on the roof, confirming crosses in 100 moves, and replaying `[y` from a
+    /// checkpoint produces identical bytes.
+    /// Why: reproduces #477 (`wilderness` seed 77, shelter `143,27,1`,
+    /// ladder `(3447, 652, 1)`).
+    #[test]
+    fn unpaired_ladder_prompts_and_replays_one_way() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "wilderness".into(),
+            profession: "unemployed".into(),
+            location: Some("sloc_field".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = crate::mission::Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(77),
+            character: Some(&character),
+            survivor: Some(crt_core::Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            unpacked: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        game.mission.world.unlock_debug_menu();
+        game.mission
+            .world
+            .debug_teleport_omt(maps, [143, 27, 1], None)
+            .unwrap();
+        let ladder = {
+            let m = game.mission.world.map();
+            (0..m.height())
+                .flat_map(|y| (0..m.width()).map(move |x| Point { x, y }))
+                .find(|&p| m.absolute_position(p) == Some([3447, 652, 1]))
+                .expect("shelter ladder (3447, 652, 1)")
+        };
+        game.mission.world.debug_teleport_local(ladder).unwrap();
+        assert_eq!(game.mission.world.elevation(), 1);
+        let before_moves = game.mission.world.elapsed_moves();
+        let saved = checkpoint::encode(data, &game).unwrap();
+        let mut replayed = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+
+        game.key('[').unwrap();
+        let (dir, to) = game.stair_one_way.expect("one-way stair prompt");
+        assert_eq!(dir, Vertical::Down);
+        assert_eq!(to, [3447, 652, 0]);
+        assert_eq!(game.mission.world.elapsed_moves(), before_moves);
+
+        game.key('n').unwrap();
+        assert!(game.stair_one_way.is_none());
+        assert_eq!(game.mission.world.elevation(), 1);
+        assert_eq!(game.mission.world.elapsed_moves(), before_moves);
+
+        game.key('[').unwrap();
+        game.key('y').unwrap();
+        assert_eq!(
+            game.mission
+                .world
+                .map()
+                .absolute_position(game.mission.world.player()),
+            Some([3447, 652, 0])
+        );
+
+        replayed.replay("[y").unwrap();
+        assert_eq!(
+            checkpoint::encode(data, &game).unwrap(),
+            checkpoint::encode(data, &replayed).unwrap()
         );
     }
 }
