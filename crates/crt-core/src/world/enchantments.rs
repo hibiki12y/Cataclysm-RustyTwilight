@@ -233,7 +233,8 @@ impl World<'_> {
     }
 
     /// Visit passives from `base_enchantments` on currently active status effects (`#397`),
-    /// covering both `native_modifiers()` and spell-granted `spell_effects()`.
+    /// covering `native_modifiers()`, spell-granted `spell_effects()`, and relic/bionic
+    /// `ench_effects` (`#439`, gated on `gates::RELIC_ENCH_EFFECTS`).
     fn visit_active_effect_passives(
         &self,
         keep: impl Fn(&Passive) -> bool,
@@ -260,6 +261,15 @@ impl World<'_> {
             for passive in data.effect_passives(id) {
                 if keep(passive) && self.effect_applies(passive) && visit(passive) {
                     return true;
+                }
+            }
+        }
+        if self.in_wave(gates::RELIC_ENCH_EFFECTS) {
+            for id in self.relic_granted_effects().into_keys() {
+                for passive in data.effect_passives(&id) {
+                    if keep(passive) && self.effect_applies(passive) && visit(passive) {
+                        return true;
+                    }
                 }
             }
         }
@@ -432,6 +442,55 @@ impl World<'_> {
         }
         let values = self.relic_bonus_values();
         (!values.is_empty()).then_some(ClimateControl(values))
+    }
+
+    /// BN `MOVE_COST` (`src/character.cpp:12196-12201`) applied to movement points.
+    pub(in crate::world) fn relic_move_cost(&self, base: u32) -> u32 {
+        if !self.in_wave(gates::ENCHANTMENT_MOVE_COST) || !self.relic_counts_or_bionics() {
+            return base;
+        }
+        let values = self.relic_bonus_values();
+        if !values.has("MOVE_COST") {
+            return base;
+        }
+        let min_cost = self.map.catalog().stamina_rules().min_move_cost.max(1);
+        let delta = values.bonus("MOVE_COST", base as f64);
+        (base as f64 + delta).max(f64::from(min_cost)) as u32
+    }
+
+    /// BN `CLAIRVOYANCE` range (`src/character.cpp:1038-1042`) across active
+    /// carried relics, installed bionics, and active effect `base_enchantments`.
+    pub(in crate::world) fn relic_clairvoyance(&self) -> u16 {
+        if !self.in_wave(gates::ENCHANTMENT_CLAIRVOYANCE) || !self.relic_counts_or_bionics() {
+            return 0;
+        }
+        let mut best = 0_i32;
+        if self.relics_count() {
+            self.visit_carried_relics(
+                |p| p.clairvoyance > 0,
+                |id| {
+                    for passive in self.item_passives(id) {
+                        best = best.max(passive.clairvoyance);
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| p.clairvoyance > 0,
+            |_, passive| {
+                best = best.max(passive.clairvoyance);
+                false
+            },
+        );
+        self.visit_active_effect_passives(
+            |p| p.clairvoyance > 0,
+            |passive| {
+                best = best.max(passive.clairvoyance);
+                false
+            },
+        );
+        best.clamp(0, i32::from(u16::MAX)) as u16
     }
 }
 
@@ -658,6 +717,8 @@ impl World<'_> {
         let passives = self.map.catalog().relic_passives(item.kind);
         let mana_ok = self.in_wave(gates::MAGIC_MANA_BONUSES);
         let hit_ok = self.in_wave(gates::RELIC_HIT_EFFECTS);
+        let move_ok = self.in_wave(gates::ENCHANTMENT_MOVE_COST);
+        let clair_ok = self.in_wave(gates::ENCHANTMENT_CLAIRVOYANCE);
         let names: BTreeSet<&str> = passives
             .iter()
             .flat_map(|passive| {
@@ -668,6 +729,8 @@ impl World<'_> {
                         && !(hit_ok
                             && ((*name == "hit_you_effect" && !passive.hit_you.is_empty())
                                 || (*name == "hit_me_effect" && !passive.hit_me.is_empty())))
+                        && !(move_ok && *name == "MOVE_COST" && passive.bonus.has("MOVE_COST"))
+                        && !(clair_ok && *name == "CLAIRVOYANCE" && passive.clairvoyance > 0)
                 })
             })
             .map(String::as_str)
@@ -1140,5 +1203,123 @@ mod tests {
         old.trigger_hit_me_effects(oslot);
         assert_eq!(old.mana(), 100);
         assert_eq!(old.zombies[0].hp, 100);
+    }
+
+    /// Checks: relic-granted `ench_effects` apply their `base_enchantments`
+    /// (`#439`), `MOVE_COST` modifies `movement_cost` with `min_move_cost`
+    /// clamping, `CLAIRVOYANCE` sees through walls/darkness within range,
+    /// `effect_display_name` returns level names, and all three stay inert
+    /// (with `MOVE_COST`/`CLAIRVOYANCE` still listed unsupported) on `0.248.0`.
+    /// Why: unblocks `Arcana_BN` (`moonstone_fang_on`, `somen_clairvoyance`,
+    /// `halo_flute`), `MagicalNights` (`ench_windrun`), and `Aftershock`.
+    /// How: build a small catalog with a wall at `x=1`, equip/wield relics,
+    /// and compare `Wave::CURRENT` against `Wave::of_release("0.248.0")`.
+    #[test]
+    fn relic_ench_effects_move_cost_and_clairvoyance_apply_only_in_wave() {
+        use crate::world::environment::ThermalPart;
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"wall","name":"wall","symbol":"#","move_cost":0},
+                {"type":"effect_type","id":"cold_ward","name":["Ward Against Cold"],
+                 "base_enchantments":[{"values":[{"value":"CLIMATE_CONTROL_HEATING","add":5000}]}]},
+                {"type":"effect_type","id":"clair_eff","name":["Clairvoyance"],
+                 "base_enchantments":[{"values":[{"value":"CLAIRVOYANCE","max":5}]}]},
+                {"type":"GENERIC","id":"fang_on","name":{"str":"fang on"},"volume":"250 ml","weight":"160 g",
+                 "relic_data":{"passive_effects":[{"conditions":["WIELD"],"values":[{"value":"CLIMATE_CONTROL_HEATING","add":1500}],"ench_effects":[{"effect":"cold_ward","intensity":1}]}]}},
+                {"type":"GENERIC","id":"boots","name":{"str":"boots"},"volume":"250 ml","weight":"160 g",
+                 "relic_data":{"passive_effects":[{"conditions":["HELD"],"values":[{"value":"MOVE_COST","add":-25},{"value":"MOVE_COST","multiply":-0.5}]}]}},
+                {"type":"GENERIC","id":"eye_charm","name":{"str":"eye charm"},"volume":"250 ml","weight":"160 g",
+                 "relic_data":{"passive_effects":[{"conditions":["HELD"],"values":[{"value":"CLAIRVOYANCE","max":3}]}]}},
+                {"type":"GENERIC","id":"seer_charm","name":{"str":"seer charm"},"volume":"250 ml","weight":"160 g",
+                 "relic_data":{"passive_effects":[{"conditions":["HELD"],"ench_effects":[{"effect":"clair_eff","intensity":1}]}]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            data.effect_display_name("cold_ward", 1),
+            Some("Ward Against Cold")
+        );
+        assert_eq!(data.effect_display_name("unknown", 1), None);
+
+        let build = |wave| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [".#...."],
+                "fill_ter": "floor",
+                "terrain": { "#": "wall" }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w
+        };
+
+        // Current wave: cold_ward stacks +5000 on fang_on's +1500 -> +6500 (1300 centi_c).
+        let mut w = build(Wave::CURRENT);
+        let fang = w
+            .give_starting_item(data.item_kind("fang_on").unwrap())
+            .unwrap();
+        w.wield_starting_item(fang).unwrap();
+        let cc = w.relic_climate_control().expect("climate control active");
+        assert_eq!(cc.adjust(ThermalPart::Torso, 2400), 3700);
+        w.drop_item(fang, 1, Point { x: 0, y: 0 });
+        assert!(w.relic_climate_control().is_none());
+
+        // MOVE_COST: base 100 + (-25 + 100 * -0.5) = 25; base 50 + (-25 - 25) clamped to 20.
+        let boots = w
+            .give_starting_item(data.item_kind("boots").unwrap())
+            .unwrap();
+        assert!(w.unsupported_relic_values(boots).is_empty());
+        assert_eq!(w.movement_cost(100, false, false), 25);
+        assert_eq!(w.movement_cost(50, false, false), 20);
+        w.drop_item(boots, 1, Point { x: 0, y: 0 });
+        assert_eq!(w.movement_cost(100, false, false), 100);
+
+        // CLAIRVOYANCE: range 3 sees through wall at x=1 up to x=3 (not x=4);
+        // relic-granted clair_eff (max 5) extends sight to x=5.
+        let eye = w
+            .give_starting_item(data.item_kind("eye_charm").unwrap())
+            .unwrap();
+        assert!(w.unsupported_relic_values(eye).is_empty());
+        assert_eq!(w.relic_clairvoyance(), 3);
+        assert!(w.can_see(Point { x: 3, y: 0 }));
+        assert_eq!(w.light_at(Point { x: 3, y: 0 }), 100);
+        assert!(!w.can_see(Point { x: 4, y: 0 }));
+        let seer = w
+            .give_starting_item(data.item_kind("seer_charm").unwrap())
+            .unwrap();
+        assert_eq!(w.relic_clairvoyance(), 5);
+        assert!(w.can_see(Point { x: 5, y: 0 }));
+        w.drop_item(seer, 1, Point { x: 0, y: 0 });
+        w.drop_item(eye, 1, Point { x: 0, y: 0 });
+        assert_eq!(w.relic_clairvoyance(), 0);
+        assert!(!w.can_see(Point { x: 3, y: 0 }));
+
+        // Pre-gate 0.248.0: all three stay inert and MOVE_COST/CLAIRVOYANCE stay unsupported.
+        let mut old = build(Wave::of_release("0.248.0").unwrap());
+        let ofang = old
+            .give_starting_item(data.item_kind("fang_on").unwrap())
+            .unwrap();
+        old.wield_starting_item(ofang).unwrap();
+        assert_eq!(
+            old.relic_climate_control()
+                .unwrap()
+                .adjust(ThermalPart::Torso, 2400),
+            2700
+        );
+        let oboots = old
+            .give_starting_item(data.item_kind("boots").unwrap())
+            .unwrap();
+        assert!(old.unsupported_relic_values(oboots).contains(&"MOVE_COST"));
+        assert_eq!(old.movement_cost(100, false, false), 100);
+        let oeye = old
+            .give_starting_item(data.item_kind("eye_charm").unwrap())
+            .unwrap();
+        assert!(old.unsupported_relic_values(oeye).contains(&"CLAIRVOYANCE"));
+        assert_eq!(old.relic_clairvoyance(), 0);
     }
 }

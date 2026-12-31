@@ -924,6 +924,17 @@ impl Catalog {
         names.map(String::as_str).filter(|name| !name.is_empty())
     }
 
+    /// BN's English display name for `id` at `intensity`, if non-empty.
+    pub fn effect_display_name(&self, id: &str, intensity: i32) -> Option<&str> {
+        let names = &self.effect_types.get(id)?.names;
+        if names.is_empty() {
+            return None;
+        }
+        let idx = intensity.saturating_sub(1).max(0) as usize;
+        let name = names.get(idx).or_else(|| names.last())?;
+        (!name.is_empty()).then_some(name.as_str())
+    }
+
     pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
         self.effect_types.get(id)
     }
