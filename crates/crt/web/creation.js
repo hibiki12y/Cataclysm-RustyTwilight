@@ -75,6 +75,20 @@ async function loadCatalog(lang, world) {
   return catalogs.get(id);
 }
 
+/** Effective scenario conditions after world starting-NPC overrides. */
+export function scenarioConditions(row, preview, world, lang) {
+  if (preview?.conditions) return preview.conditions;
+  const opts = world?.setup?.options;
+  const lone = lang === 'ko' ? '추가 생존자 없음' : 'No extra survivor';
+  if (opts?.STATIC_NPC === false || opts?.STARTING_NPC === 'never') {
+    return row.conditions.includes(lone) ? row.conditions : [lone, ...row.conditions];
+  }
+  if (opts?.STARTING_NPC === 'always') {
+    return row.conditions.filter((text) => text !== lone);
+  }
+  return row.conditions;
+}
+
 /** Both single-player and lobby starts use the same menu and keyboard hints. */
 export function renderCreationMenu(list, lang, selected, open, hover, choices = NEW_GAME_ITEMS) {
   const focused = list.contains(document.activeElement);
@@ -1250,7 +1264,8 @@ export class CharacterCreator {
       case 'scenario': {
         title(this.name(row));
         copy(description(row, this.o.female));
-        if (row.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(row.conditions));
+        const conditions = scenarioConditions(row, row.id === this.scene.id ? preview : null, this.world, this.lang);
+        if (conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(conditions));
         if (row.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         detail(t('선택 가능 직업', 'Professions'), t(row.professions.length + '종', row.professions.length + ' available'));
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
@@ -1368,7 +1383,8 @@ export class CharacterCreator {
         detail(t('직업', 'Profession'), this.name(this.job));
         if (!preview) break;
         detail(t('시작일', 'Start date'), preview.start);
-        if (this.scene.conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(this.scene.conditions));
+        const conditions = scenarioConditions(this.scene, preview, this.world, this.lang);
+        if (conditions.length) detail(t('시작 조건', 'Start conditions'), inlineList(conditions));
         for (const goal of preview.missions) detail(t('시작 임무', 'Starting mission'), goal);
         const vehicle = this.scene.vehicle || this.job.vehicle;
         if (vehicle) detail(t('차량', 'Vehicle'), vehicle);

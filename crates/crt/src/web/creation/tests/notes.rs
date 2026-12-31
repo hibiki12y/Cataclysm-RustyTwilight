@@ -112,6 +112,10 @@ fn a_dropped_favourite_is_noted_until_it_is_picked_up() {
     let done = game.mission.world.apply(take);
     assert!(matches!(done, Outcome::PickedUp(_)), "{done:?}");
     game.key('.').unwrap();
+    assert_eq!(shown(&game, Language::En), ["my camp; rock"]);
+    let done = game.mission.world.apply(Action::Pickup(ids[1]));
+    assert!(matches!(done, Outcome::PickedUp(_)), "{done:?}");
+    game.key('.').unwrap();
     assert_eq!(shown(&game, Language::En), ["my camp"]);
     game.scenario_controls.auto_notes = AutoNotes {
         no_favorites: true,
@@ -120,6 +124,174 @@ fn a_dropped_favourite_is_noted_until_it_is_picked_up() {
     put(&mut game, ids[0]);
     assert_eq!(shown(&game, Language::En), ["my camp"]);
     reload(&game);
+}
+
+/// What: picking up a favorite removes only one matching segment and keeps a
+/// handwritten note and its danger radius intact, while a purely automatic note
+/// with no danger radius is still removed when empty. Why: a player who writes
+/// the item's own name with a danger zone must not lose either on pickup. How:
+/// test both the manual danger note case (`pocket knife`) and auto-only notes
+/// with and without a danger radius.
+#[test]
+fn picking_up_a_favorite_preserves_matching_manual_note_and_danger_radius() {
+    let mut game = play("evacuee", "unemployed");
+    let at = game.overmap_player();
+    let east_tile = [at[0] + 1, at[1], at[2]];
+    let knife_kind = game
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_kind("pockknife")
+        .unwrap();
+    let knife = {
+        let world = &mut game.mission.world;
+        let id = world.give_starting_item(knife_kind).unwrap();
+        world.set_item_favorite(id, true).unwrap();
+        id
+    };
+    game.map_notes.write(at, "pocket knife".into()).unwrap();
+    game.map_notes.mark_danger(at, Some(2)).unwrap();
+    game.key('.').unwrap();
+
+    let here = game.mission.world.player();
+    game.mission.world.apply(Action::Drop {
+        id: knife,
+        count: 1,
+        position: here,
+    });
+    game.key('.').unwrap();
+    assert_eq!(shown(&game, Language::En), ["pocket knife; pocket knife"]);
+    assert_eq!(game.map_notes.at(at).unwrap().danger_radius, Some(2));
+    assert!(!game.map_notes.at(at).unwrap().auto);
+    assert!(game.map_notes.is_dangerous(east_tile));
+
+    let done = game.mission.world.apply(Action::Pickup(knife));
+    assert!(matches!(done, Outcome::PickedUp(_)), "{done:?}");
+    game.key('.').unwrap();
+    let surviving = game.map_notes.at(at).unwrap();
+    assert_eq!(surviving.text, "pocket knife");
+    assert_eq!(surviving.danger_radius, Some(2));
+    assert!(!surviving.auto);
+    assert!(game.map_notes.is_dangerous(east_tile));
+
+    // A purely auto-created note with no danger radius still disappears.
+    game.map_notes.remove_at(at);
+    game.mission.world.apply(Action::Drop {
+        id: knife,
+        count: 1,
+        position: here,
+    });
+    game.key('.').unwrap();
+    assert!(game.map_notes.at(at).unwrap().auto);
+    game.mission.world.apply(Action::Pickup(knife));
+    game.key('.').unwrap();
+    assert!(game.map_notes.at(at).is_none());
+
+    // An auto-created note that later receives a danger radius is preserved.
+    game.mission.world.apply(Action::Drop {
+        id: knife,
+        count: 1,
+        position: here,
+    });
+    game.key('.').unwrap();
+    game.map_notes.mark_danger(at, Some(2)).unwrap();
+    game.mission.world.apply(Action::Pickup(knife));
+    game.key('.').unwrap();
+    assert_eq!(game.map_notes.at(at).unwrap().danger_radius, Some(2));
+    assert!(game.map_notes.is_dangerous(east_tile));
+}
+
+/// What: dropping a favorite across an overmap boundary marks the item's
+/// landing tile and picking it up clears that tile rather than the player's
+/// tile. Why: using `overmap_player()` leaves a stale note on the wrong tile.
+/// How: walk to the eastern edge of the shelter tile on seed 42, drop a
+/// favorite rock one square east into the adjacent overmap tile, verify the
+/// note location, then walk east, pick it up, and verify the note is gone.
+#[test]
+fn dropping_and_picking_up_a_favorite_across_overmap_boundary_uses_item_tile() {
+    let mut game = play("evacuee", "unemployed");
+    let rock_kind = game
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_kind("rock")
+        .unwrap();
+    let rock = {
+        let world = &mut game.mission.world;
+        let id = world.give_starting_item(rock_kind).unwrap();
+        world.set_item_favorite(id, true).unwrap();
+        id
+    };
+    for _ in 0..7 {
+        game.key('1').unwrap();
+    }
+    game.key('3').unwrap();
+    for _ in 0..10 {
+        game.key('6').unwrap();
+    }
+    let here = game.mission.world.player();
+    let east = here.neighbor(crt_core::Direction::East).unwrap();
+    let [px, py] = game.mission.world.atlas_tile(here);
+    let [ex, ey] = game.mission.world.atlas_tile(east);
+    assert_ne!([px, py], [ex, ey], "must straddle an overmap boundary");
+    let z = game.overmap_player()[2];
+    let player_tile = [px, py, z];
+    let landing_tile = [ex, ey, z];
+
+    let dropped = game.mission.world.apply(Action::Drop {
+        id: rock,
+        count: 1,
+        position: east,
+    });
+    assert!(matches!(dropped, Outcome::Dropped(_)), "{dropped:?}");
+    game.key('.').unwrap();
+    assert!(game.map_notes.at(player_tile).is_none());
+    assert_eq!(
+        game.map_notes
+            .at(landing_tile)
+            .map(|n| n.shown(Language::En).text),
+        Some("rock".into())
+    );
+
+    game.key('6').unwrap();
+    assert_eq!(game.overmap_player(), landing_tile);
+    let picked = game.mission.world.apply(Action::Pickup(rock));
+    assert!(matches!(picked, Outcome::PickedUp(_)), "{picked:?}");
+    game.key('.').unwrap();
+    assert!(game.map_notes.at(landing_tile).is_none());
+    assert!(game.map_notes.at(player_tile).is_none());
+}
+
+/// What: overmap search matches both the localized display text and the stored
+/// English source text of automatic notes without altering the saved note. Why:
+/// Korean players must find the helicopter crash note with `/` just as in the
+/// notes list. How: start `heli_crash` in Korean, pan east, search Korean and
+/// English phrases plus an exclusion veto, and confirm saved `note.text`.
+#[test]
+fn overmap_search_matches_localized_automatic_crash_note() {
+    let mut game = play("heli_crash", "assassin");
+    let [korean, _] = said_languages();
+    game.set_export_language(korean);
+    let crash = game.overmap_player();
+    let raw_before = game.map_notes.at(crash).unwrap().text.clone();
+    game.key('m').unwrap();
+    game.key('6').unwrap();
+    assert_ne!(game.overmap_center(), crash);
+
+    for term in [
+        "추락사고",
+        "여기에 추락했습니다",
+        "Helicopter Crash",
+        "crashed here",
+    ] {
+        let search = crate::map_notes::MapSearch::new(&game, term).unwrap();
+        assert_eq!(search.current(), Some(crash), "{term}");
+    }
+    let vetoed = crate::map_notes::MapSearch::new(&game, "추락사고,-여기에").unwrap();
+    assert_eq!(vetoed.current(), None);
+    assert_eq!(game.map_notes.at(crash).unwrap().text, raw_before);
 }
 
 /// What: a survivor who used stairs gets a note where the known stairs of
