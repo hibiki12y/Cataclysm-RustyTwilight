@@ -41,9 +41,10 @@
 // Release 0.238.0 ended at b42c6f7d8e05695b20ec47e09043c2f5bce1b393.
 // Release 0.239.0 ended at 1e87b52fb477abfd18e964a1ba6a4880e628c8c4.
 // Release 0.240.0 ended at b4605717a21b3af4a725fb4605f55b6e3ec6a6af.
+// Release 0.241.0 ended at e2911ac5ecca5e1d46c42ab6cfb052cc71eeb0f7.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 34;
+pub const OPEN: u16 = 35;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -269,7 +270,7 @@ pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
-pub const MUTATION_HIT_EFFECTS: u16 = OPEN; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
+pub const MUTATION_HIT_EFFECTS: u16 = 34; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
 pub const MUTATION_NO_CBM_ON_BP: u16 = 30; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
 pub const MUTATION_WATER_WEAKNESS: u16 = 30; // #275 mutation weakness_to_water damages wet body parts per minute
 pub const MONSTER_SHIPBOARD: u16 = 30; // onboard creature hull acoustics, dormancy, and anti-scuttling
@@ -390,7 +391,7 @@ pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
 pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution defaults in a new game
 pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above every place
-pub const VEH_FLIGHT_TERRAIN_SUPPORT: u16 = OPEN; // flight/climb.rs: ignore impassable ground furniture when checking z-1 support (#340)
+pub const VEH_FLIGHT_TERRAIN_SUPPORT: u16 = 34; // flight/climb.rs: ignore impassable ground furniture when checking z-1 support (#340)
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
@@ -470,7 +471,7 @@ pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
-pub const W_SCOUTED_PRUNE: u16 = OPEN; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
+pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
