@@ -237,6 +237,8 @@ pub use crate::world::CoverKind;
 pub use crate::world::Crop;
 pub use crate::world::CropStage;
 pub use crate::world::Deafness;
+pub use crate::world::DebugMapgenInfo;
+pub use crate::world::DebugSite;
 pub use crate::world::DeployedRobot;
 pub use crate::world::DeviceDenial;
 pub use crate::world::DeviceLine;
@@ -498,6 +500,8 @@ pub use crate::world::{
     build_pocket_map, play_portable_game, pocket_zone_seed, PocketEntry, PocketOutcome,
     PortableGame, PortableGameOutcome, POCKET_PREFIX, POCKET_SIZE, PORTABLE_GAMES,
 };
+pub use crate::world::DEBUG_REVEAL_RADIUS;
+pub use crate::world::DEBUG_UNLOCK_PHRASE;
 pub fn portable_game_from_pick(pick: &str) -> Option<&'static str> {
     PortableGame::from_pick(pick).map(PortableGame::pick)
 }

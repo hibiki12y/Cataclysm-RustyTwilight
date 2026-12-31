@@ -6,10 +6,10 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg28';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg28';
-import { GoalClock, LIT, renderGoals } from './goals.js?v=cg28';
-import { createMobileController } from './mobile.js?v=cg28';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg29';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg29';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg29';
+import { createMobileController } from './mobile.js?v=cg29';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -38,7 +38,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg28';
+} from './panels.js?v=cg29';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -101,9 +101,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg28';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg28';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg28';
+} from './protocol.js?v=cg29';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg29';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg29';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -3124,8 +3124,9 @@ window.addEventListener('resize', () => {
   // Switching to taller touch rows can push the current choice below the list.
   const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
   const selected = menu?.querySelector('button[aria-current="true"]') ??
-    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected');
-  selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected') ??
+    (!els.screenModal?.hidden ? els.screenModal?.querySelector('.cs-box.cs-focused [aria-current="true"]') : null);
+  selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 });
 
 if (typeof ResizeObserver === 'function') {

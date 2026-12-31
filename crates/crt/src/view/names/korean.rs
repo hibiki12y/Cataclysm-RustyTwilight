@@ -271,6 +271,9 @@ mod tests {
         assert_eq!(Language::En.monster_name(turkey), "turkey");
         assert_eq!(original.occupation("scavenger"), "scavenger");
         assert_eq!(web.occupation("scavenger"), "수색꾼");
+        assert_eq!(web.occupation("logger"), "벌목꾼");
+        assert_eq!(web.occupation("manager"), "관리자");
+        assert_eq!(web.occupation("broker"), "거래상");
         assert_eq!(web.occupation("Sam"), "Sam");
         assert_eq!(original.dialogue_text("Hello there."), "Hello there.");
         assert_eq!(web.dialogue_text("Hello there."), "안녕.");

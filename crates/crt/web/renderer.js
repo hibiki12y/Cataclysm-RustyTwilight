@@ -11,9 +11,9 @@
  *   -> hover/focus reticle.
  */
 
-import { connection, variant, vehicleRotation } from './atlas.js?v=cg28';
-import { hpBar } from './sidebar.js?v=cg28';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg28';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg29';
+import { hpBar } from './sidebar.js?v=cg29';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg29';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;

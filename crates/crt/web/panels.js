@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg28';
+} from './protocol.js?v=cg29';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg28';
+} from './sidebar.js?v=cg29';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;

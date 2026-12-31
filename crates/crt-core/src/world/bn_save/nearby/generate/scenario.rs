@@ -253,6 +253,20 @@ impl<'a> World<'a> {
         self.unsaved.as_ref()?.atlas.scenario.as_ref()
     }
 
+    pub(in crate::world) fn has_scenario_map(&self) -> bool {
+        self.scenario_map().is_some()
+    }
+
+    pub(in crate::world) fn scenario_indexed_tiles(&self) -> Vec<(Abs, String)> {
+        self.scenario_map()
+            .map(|m| {
+                m.indexed_tiles()
+                    .map(|(at, id)| (at, id.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Draw the same native area as travel would, without settling spawns,
     /// assigning identities, changing the atlas or registering a visit.
     pub(in crate::world) fn scenario_preview(

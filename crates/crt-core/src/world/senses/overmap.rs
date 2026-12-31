@@ -47,6 +47,9 @@ impl World<'_> {
     /// even after walking into another area or climbing to another floor.
     /// Generating a map or parking a creature there reveals nothing.
     pub fn remembered_overmap_tile(&self, at: [i32; 3]) -> bool {
+        if self.debug_revealed_overmap(at) {
+            return true;
+        }
         let Some(senses) = &self.senses else {
             return false;
         };

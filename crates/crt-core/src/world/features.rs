@@ -53,4 +53,5 @@ subsystems! {
     victory: super::worksite::portal::Victory,
     pocket_dims: super::pocket_dim::PocketDimensions,
     book_chapters: super::items::BookChapters,
+    debug_mode: super::debug_tools::DebugMode,
 }

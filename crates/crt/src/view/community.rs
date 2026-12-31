@@ -2316,8 +2316,13 @@ impl View {
                 let id = row.physical.map_or(String::new(), |n| format!("#{n} "));
                 let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
                 // What a sale takes along with a container.
-                let inside =
-                    (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
+                let inside = (row.physical).map_or(String::new(), |n| {
+                    format!(
+                        "{}{}",
+                        self.bottle_liquid_mark(world, n),
+                        nested_mark(self.language, world, n)
+                    )
+                });
                 let display = self.ware_name(world, row);
                 lines.push(self.paint(
                     color,

@@ -968,6 +968,8 @@ impl Session<'_> {
                 return self.examine_work(at, &offer);
             }
         }
+        self.mission.prepare_ledge_below(at)?;
+        let world = &self.mission.world;
         let near = at != world.player() && ready_for_site(self);
         let jobs = offers(self, at);
         if action == "dirtmound" && near && jobs.is_empty() && lock_only(world, at) {

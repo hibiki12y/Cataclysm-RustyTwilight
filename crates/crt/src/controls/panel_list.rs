@@ -71,5 +71,6 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &crate::view::world_mods::PANEL,
     &options::PANEL,
     &auto_notes::PANEL,
+    &debug_menu::PANEL,
     &crate::view::victory::PANEL,
 ];

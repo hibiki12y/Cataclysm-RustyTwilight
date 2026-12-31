@@ -314,11 +314,19 @@ impl World<'_> {
             }
             if tick % 60 == 0 {
                 let managed = self.in_wave(gates::SM_PARKED_FIELDS);
+                let weather_override = self.debug_weather_override().map(str::to_owned);
                 let e = self.environment.as_mut().expect("enabled");
-                let next = self
-                    .map
-                    .catalog()
-                    .weather_at(e.calendar, e.seed, tick * SECOND);
+                let next = match weather_override.as_deref() {
+                    Some(id) => {
+                        self.map
+                            .catalog()
+                            .weather_with_id(e.calendar, e.seed, tick * SECOND, id)
+                    }
+                    None => self
+                        .map
+                        .catalog()
+                        .weather_at(e.calendar, e.seed, tick * SECOND),
+                };
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
                 let habits = Habits { hazards, fuel };
                 let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, habits);
@@ -349,13 +357,21 @@ impl World<'_> {
         // forecast uses the calendar minute, whereas fields and exposure
         // age only after a full minute of play. Keep the live weather in
         // sync with restore_environment without charging an extra tick.
+        let weather_override = self.debug_weather_override().map(str::to_owned);
         let e = self.environment.as_mut().expect("enabled");
         let sampled = start.max(self.elapsed_moves / MINUTE * MINUTE);
         if e.calendar.ticks_between(sampled, self.elapsed_moves, 60) > 0 {
-            let next = self
-                .map
-                .catalog()
-                .weather_at(e.calendar, e.seed, self.elapsed_moves);
+            let next = match weather_override.as_deref() {
+                Some(id) => {
+                    self.map
+                        .catalog()
+                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
+                }
+                None => self
+                    .map
+                    .catalog()
+                    .weather_at(e.calendar, e.seed, self.elapsed_moves),
+            };
             let changed = e.current.as_ref().is_some_and(|old| old.id != next.id);
             e.current = Some(next);
             if changed {
@@ -485,14 +501,21 @@ impl World<'_> {
         for (id, fields) in &saved.parked {
             fields.validate(self.zone_map(id).context("missing field zone")?, self)?;
         }
+        let weather_override = self.debug_weather_override().map(str::to_owned);
         self.environment = Some(Environment {
             calendar: e.calendar,
             seed: e.seed,
-            current: Some(
-                self.map
+            current: Some(match weather_override.as_deref() {
+                Some(id) => {
+                    self.map
+                        .catalog()
+                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
+                }
+                None => self
+                    .map
                     .catalog()
                     .weather_at(e.calendar, e.seed, self.elapsed_moves),
-            ),
+            }),
             ..saved.clone()
         });
         self.update_lightning();
@@ -507,6 +530,50 @@ impl World<'_> {
         self.terrain_temperature_at(&self.map, self.player)
     }
 
+    /// Blend factor from surface weather when `UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE`
+    /// is enabled (`underground_dynamic_temperature`: z=-1 50%, z=-2 25%, z<=-3 0%).
+    fn underground_surface_influence(&self, elevation: i8) -> f32 {
+        if !self.in_wave(gates::UNDERGROUND_DYNAMIC_TEMP)
+            || !self.option_effects_enabled()
+            || self
+                .map
+                .catalog()
+                .options()
+                .bool("UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE")
+                != Some(true)
+        {
+            return 0.;
+        }
+        match elevation {
+            -1 => 0.5,
+            -2 => 0.25,
+            _ => 0.,
+        }
+    }
+
+    fn underground_base_f(&self, elevation: i8) -> i32 {
+        let influence = self.underground_surface_influence(elevation);
+        if influence <= 0. {
+            return 42;
+        }
+        let Some(weather) = self.weather() else {
+            return 42;
+        };
+        let surface_f = weather.temperature_c * 1.8 + 32.;
+        (42. + influence * (surface_f - 42.)).round() as i32
+    }
+
+    fn underground_base_c(&self, elevation: i8) -> f32 {
+        let influence = self.underground_surface_influence(elevation);
+        if influence <= 0. {
+            return 6.;
+        }
+        let Some(weather) = self.weather() else {
+            return 6.;
+        };
+        6. + influence * (weather.temperature_c - 6.)
+    }
+
     fn terrain_temperature_at(&self, map: &crate::Map<'_>, at: Point) -> Option<f32> {
         if !self.layered_floors_enabled() {
             return None;
@@ -514,7 +581,7 @@ impl World<'_> {
         if let Some(native) = &map.native {
             let offset = *native.offsets.get(&(at.x / 12, at.y / 12)).unwrap_or(&0);
             let base_f = if map.elevation() < 0 {
-                42
+                self.underground_base_f(map.elevation())
             } else {
                 (self.weather()?.temperature_c * 1.8 + 32.) as i32
             };
@@ -522,7 +589,7 @@ impl World<'_> {
         }
         let offset = map.lab.map_or(0, |m| m.offset_f);
         let base_f = if map.elevation() < 0 {
-            42
+            self.underground_base_f(map.elevation())
         } else {
             let down = map.lab?.down?;
             if offset == 0
@@ -544,7 +611,7 @@ impl World<'_> {
         };
         let ambient = self.terrain_temperature_at(map, at).unwrap_or_else(|| {
             if map.elevation() < 0 {
-                6.
+                self.underground_base_c(map.elevation())
             } else {
                 self.weather().expect("enabled weather").temperature_c
             }
@@ -620,5 +687,51 @@ impl World<'_> {
             return Some(ambient + offset as f32 / 1.8);
         }
         Some(ambient)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Checks: `UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE` blends `z = -1`
+    /// by 50%, `z = -2` by 25%, leaves `z = -3` at annual average, stays inert
+    /// on pre-gate `0.238.0`, and is marked applied in `Catalog::options()`.
+    /// Why: `#361`. How: load option=true catalog and compare elevations.
+    #[test]
+    fn underground_dynamic_temperature_blends_with_surface_in_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"EXTERNAL_OPTION","name":"UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE","stype":"bool","value":true}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert!(data.options().without_effect(&[]).next().is_none());
+
+        let make = |wave: Wave| -> World<'_> {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            w
+        };
+        let w = make(Wave::CURRENT);
+        let surface_c = w.weather().unwrap().temperature_c;
+        assert!((w.underground_base_c(-1) - (6. + 0.5 * (surface_c - 6.))).abs() < 0.001);
+        assert!((w.underground_base_c(-2) - (6. + 0.25 * (surface_c - 6.))).abs() < 0.001);
+        assert_eq!(w.underground_base_c(-3), 6.);
+        assert_eq!(w.underground_base_f(-3), 42);
+
+        let old = make(Wave::of_release("0.238.0").unwrap());
+        assert_eq!(old.underground_base_c(-1), 6.);
+        assert_eq!(old.underground_base_c(-2), 6.);
+        assert_eq!(old.underground_base_f(-1), 42);
     }
 }
