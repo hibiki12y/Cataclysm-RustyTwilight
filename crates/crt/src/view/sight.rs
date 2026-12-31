@@ -447,7 +447,7 @@ impl<'s, 'a> Seen<'s, 'a> {
         }
     }
 
-    fn raw_memory(&self, at: Point, glyph: char, kind: Option<char>) -> RawCell<'_> {
+    fn raw_memory(&self, at: Point, glyph: char, kind: u16) -> RawCell<'_> {
         let vehicle = self.world().remembered_vehicle(at).and_then(|mem| {
             Some(Box::new(RawVehicleTile {
                 facing: mem.facing,
