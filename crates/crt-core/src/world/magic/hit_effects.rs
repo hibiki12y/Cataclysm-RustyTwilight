@@ -183,10 +183,7 @@ impl World<'_> {
             };
             if power < 0 {
                 self.heal_spell(power.unsigned_abs().min(u32::from(u16::MAX)) as u16);
-            } else if power > 0 && spell.effect.is_some() {
-                let Some(SpellEffect::Attack(kind)) = spell.effect else {
-                    unreachable!("checked target_attack");
-                };
+            } else if let Some(SpellEffect::Attack(kind)) = spell.effect.filter(|_| power > 0) {
                 let unit = DamageUnit {
                     kind,
                     amount: power.clamp(0, 65535) as u16,

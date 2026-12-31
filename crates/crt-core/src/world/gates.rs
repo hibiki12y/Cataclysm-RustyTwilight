@@ -65,9 +65,10 @@
 // Release 0.262.0 ended at bd124ae94aac55c0e58e4fadb10260b1c23f9ab4.
 // Release 0.263.0 ended at a961158d149ba988bf1875a81216b596b05ad0bb.
 // Release 0.264.0 ended at 7b02a0f7dba3d73491f935ab575fe95930b73220.
+// Release 0.265.0 ended at 3cdc5361a972f8bfdd3e9705cfd9c38b876ab5d8.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 58;
+pub const OPEN: u16 = 59;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -188,7 +189,7 @@ pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const EFFECT_BASE_ENCHANTMENTS: u16 = 38; // #397 effect_type base_enchantments values and hit effects
-pub const EFFECT_IMMUNITY_FLAGS: u16 = OPEN; // BN EFFECT_*_IMMUNE and EFFECT_FEATHER_FALL effect flags
+pub const EFFECT_IMMUNITY_FLAGS: u16 = 58; // BN EFFECT_*_IMMUNE and EFFECT_FEATHER_FALL effect flags
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -350,6 +351,7 @@ pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
+pub const RELIC_EMITTER: u16 = OPEN; // BN enchantment emitter per-second field emission
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
