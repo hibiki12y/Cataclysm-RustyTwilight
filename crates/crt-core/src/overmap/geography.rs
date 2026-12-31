@@ -375,6 +375,28 @@ pub(crate) struct Geography {
     sites: Sites,
     rules: u64,
     recent: Mutex<VecDeque<Arc<CachedGrid>>>,
+    /// Pre-`W_FLOATING_CARGO_SHIP` projection when ship records are present.
+    legacy: Option<Box<Geography>>,
+}
+
+fn is_floating_cargo_ship_id(id: &str) -> bool {
+    id == "floating_cargo_ship" || id.starts_with("floating_cargo_ship_")
+}
+
+fn is_floating_cargo_ship_row(row: &serde_json::Value) -> bool {
+    if !matches!(
+        row["type"].as_str(),
+        Some("overmap_special" | "overmap_terrain")
+    ) {
+        return false;
+    }
+    let id = &row["id"];
+    id.as_str().is_some_and(is_floating_cargo_ship_id)
+        || id.as_array().is_some_and(|list| {
+            list.iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(is_floating_cargo_ship_id)
+        })
 }
 
 impl Geography {
@@ -384,17 +406,49 @@ impl Geography {
 
     pub(crate) fn load(data: Layers) -> Result<Self> {
         let (rows, _) = data.rows_and_base_len(&RECORDS)?;
+        Self::from_rows(rows)
+    }
+
+    fn from_rows(rows: Vec<serde_json::Value>) -> Result<Self> {
+        let has_ship = rows.iter().any(is_floating_cargo_ship_row);
         let mut sites = Sites::default();
         let mut hash = Fingerprint::new();
+        let mut legacy_sites = has_ship.then(Sites::default);
+        let mut legacy_hash = has_ship.then(Fingerprint::new);
         for row in rows {
+            if !is_floating_cargo_ship_row(&row) {
+                if let (Some(sites), Some(hash)) = (&mut legacy_sites, &mut legacy_hash) {
+                    sites.add(&row);
+                    hash.record(&row)?;
+                }
+            }
             sites.add(&row);
             hash.record(&row)?;
         }
+        let legacy = legacy_sites.zip(legacy_hash).map(|(sites, hash)| {
+            Box::new(Self {
+                sites,
+                rules: hash.finish(),
+                recent: Mutex::default(),
+                legacy: None,
+            })
+        });
         Ok(Self {
             sites,
             rules: hash.finish(),
             recent: Mutex::default(),
+            legacy,
         })
+    }
+
+    /// Geography view visible to `wave`. Saves started before
+    /// `W_FLOATING_CARGO_SHIP` exclude `floating_cargo_ship` and its
+    /// `floating_cargo_ship_*` terrain rows so `rules` and grids stay identical.
+    pub(crate) fn of_wave(&self, wave: Option<crate::Wave>) -> &Self {
+        if wave.is_some_and(|w| w.reaches(crate::world::gates::W_FLOATING_CARGO_SHIP)) {
+            return self;
+        }
+        self.legacy.as_deref().unwrap_or(self)
     }
 
     #[cfg(test)]
@@ -530,6 +584,7 @@ pub(crate) struct ScenarioMap {
     pub(crate) fingerprint: u64,
     bordered: bool,
     pub(crate) seed: u64,
+    pub(crate) wave: Option<crate::Wave>,
     pub(crate) extra: Option<(String, crate::Wave)>,
     /// The rooms that the laboratories of this game have.
     pub(crate) labs: LabRules,
@@ -605,7 +660,7 @@ impl ScenarioMap {
     }
 
     pub(crate) fn cover(&mut self, data: &Catalog, [x, y, _]: Tile, radius: i32) -> Result<()> {
-        let catalog = data.geography()?;
+        let catalog = data.geography()?.of_wave(self.wave);
         for my in (y - radius).div_euclid(SIZE)..=(y + radius).div_euclid(SIZE) {
             for mx in (x - radius).div_euclid(SIZE)..=(x + radius).div_euclid(SIZE) {
                 let om = [mx, my];
@@ -616,5 +671,49 @@ impl ScenarioMap {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Why: pre-`W_FLOATING_CARGO_SHIP` saves (`0.234.0`) must keep the exact
+    /// same `Geography.rules` hash and omit `floating_cargo_ship` specials and
+    /// terrains from their sites table. How: build `Geography` with and without
+    /// the ship rows and compare `of_wave(0.234.0)` against the baseline.
+    #[test]
+    fn pre_wave_geography_matches_hash_without_floating_cargo_ship() {
+        let base_rows = vec![
+            json!({"type":"overmap_terrain","id":"lake_surface","name":"lake","sym":"#","flags":["NO_ROTATE","LAKE"]}),
+            json!({"type":"overmap_location","id":"lake_surface","terrains":["lake_surface"]}),
+            json!({"type":"overmap_special","id":"cabin_lake","overmaps":[{"point":[0,0,0],"overmap":"lake_surface"}],
+                "locations":["lake_surface"],"occurrences":[0,1],"flags":["LAKE"]}),
+        ];
+        let mut with_ship_rows = base_rows.clone();
+        with_ship_rows.extend([
+            json!({"type":"overmap_terrain","id":["floating_cargo_ship_a","floating_cargo_ship_b","floating_cargo_ship_c"],
+                "copy-from":"lake_surface","name":"cargo ship","sym":"S","delete":{"flags":["NO_ROTATE"]}}),
+            json!({"type":"overmap_special","id":"floating_cargo_ship",
+                "overmaps":[
+                    {"point":[0,0,0],"overmap":"floating_cargo_ship_a_east"},
+                    {"point":[1,0,0],"overmap":"floating_cargo_ship_b_east"},
+                    {"point":[2,0,0],"overmap":"floating_cargo_ship_c_east"}
+                ],
+                "locations":["lake_surface"],"occurrences":[0,2],"flags":["LAKE"]}),
+        ]);
+        let base = Geography::from_rows(base_rows).unwrap();
+        let with_ship = Geography::from_rows(with_ship_rows).unwrap();
+        let pre = with_ship
+            .of_wave(crate::Wave::try_from(crate::world::gates::W_FLOATING_CARGO_SHIP - 1).ok());
+        assert_eq!(pre.rules, base.rules);
+        assert_ne!(with_ship.rules, base.rules);
+        assert!(pre.sites.plan("floating_cargo_ship").is_none());
+        assert!(with_ship.sites.plan("floating_cargo_ship").is_some());
+        assert_eq!(
+            with_ship.of_wave(Some(crate::Wave::CURRENT)).rules,
+            with_ship.rules
+        );
     }
 }

@@ -127,7 +127,37 @@ impl World<'_> {
                 .context(CLOSED)?;
         }
         ensure!(self.zone_map(&id).is_some(), CLOSED);
+        self.spawn_upper_deck_monsters(&id)?;
         Ok(())
+    }
+
+    /// Materialize shipboard monsters for any upper decks resting on a floor
+    /// that was just created for the first time.
+    fn spawn_upper_deck_monsters(&mut self, zone: &str) -> Result<()> {
+        if !self.in_wave(gates::W_FLOATING_CARGO_SHIP)
+            || self.on_practice_ground()
+            || self.lifecycle.is_none()
+        {
+            return Ok(());
+        }
+        let deck_ids: Vec<u32> = self
+            .fleet
+            .iter()
+            .flat_map(|f| &f.state.vehicles)
+            .filter(|v| v.is_upper_deck() && v.zone == zone && v.folded_item.is_none())
+            .map(|v| v.id)
+            .collect();
+        if deck_ids.is_empty() {
+            return Ok(());
+        }
+        let seed = self.scenario_seed().unwrap_or(0);
+        self.swap_floor(zone, |w| {
+            for deck_id in deck_ids {
+                w.spawn_deck_monsters(deck_id, seed)?;
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
     }
 
     /// The floor of the deck above the vehicle stairs under the survivor, if a

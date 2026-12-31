@@ -135,6 +135,19 @@ static TUTORIAL_ZOMBIE: BirthCause = BirthCause {
     shape: |_, _| {},
 };
 
+/// Permanent birth cause for creatures spawned aboard multi-deck ships.
+static SHIP_CREW: BirthCause = BirthCause {
+    name: "ship_crew",
+    wave: crate::world::gates::W_FLOATING_CARGO_SHIP,
+    body_only: false,
+    allows: |data, birth| {
+        birth.maker.is_none()
+            && birth.side == Side::Wild
+            && data.monster_definition(&birth.kind).is_some()
+    },
+    shape: |_, _| {},
+};
+
 /// Every cause of a permanent birth without a record of its own.
 static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
@@ -173,6 +186,7 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::fungi::FUNGAL_YOUNG,
     &crate::world::tactics::fungi::FUNGAL_HEDGEROW,
     &crate::world::tactics::fungi::FUNGAL_TENDRIL,
+    &SHIP_CREW,
     &TUTORIAL_ZOMBIE,
     #[cfg(test)]
     &tests::NEST,
@@ -379,6 +393,65 @@ impl<'a> World<'a> {
                 position,
             },
         )
+    }
+
+    /// Place a shipboard creature declared on a multi-deck vehicle prototype
+    /// as a permanent birth so checkpoints rebuild it across all decks.
+    pub(in crate::world) fn spawn_ship_crew(
+        &mut self,
+        position: Point,
+        kind: &str,
+    ) -> Result<usize> {
+        let zone = self.active_zone().to_owned();
+        let count = self
+            .lifecycle
+            .as_ref()
+            .and_then(|life| life.zones.get(&zone))
+            .context("births need a population record")?
+            .births
+            .len();
+        let slot = SlotRange::Births.start() + count;
+        ensure!(SlotRange::of(slot) == SlotRange::Births, "too many births");
+        ensure!(
+            self.map.catalog().spawn_enabled(SpawnKind::Monster, kind),
+            "excluded monster {kind}"
+        );
+        ensure!(
+            self.map.at(position).is_some()
+                && self.player != position
+                && self.npc_at(position).is_none()
+                && self.zombies.iter().all(|z| z.position != position),
+            "occupied zombie position {position:?}"
+        );
+        let birth = Birth {
+            at: self.elapsed_moves,
+            cause: SHIP_CREW.name.into(),
+            kind: kind.to_owned(),
+            maker: None,
+            side: Side::Wild,
+            position,
+        };
+        let actor = birth.template(self, &zone, slot)?;
+        let def = actor.definition.context("unknown newborn")?;
+        #[cfg(feature = "lua")]
+        self.lua_actor_event(crate::mods::Event::Monster(kind, false))?;
+        let mut rolls = self.drop_rolls;
+        let drop_seed = rolls.next();
+        self.record_drop_state(slot, def, drop_seed)?;
+        self.drop_rolls = rolls;
+        let index = self
+            .zombies
+            .partition_point(|m| m.spawn_index < actor.spawn_index);
+        self.zombies.insert(index, actor);
+        std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .and_then(|life| life.zones.get_mut(&zone))
+                .expect("checked population"),
+        )
+        .births
+        .push(birth);
+        Ok(slot)
     }
 
     /// Rebuild every recorded birth on the map where it happened, dead and
