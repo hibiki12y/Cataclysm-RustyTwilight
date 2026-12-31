@@ -1009,7 +1009,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn square_taken(&self, v: &Vehicle, at: Point) -> bool {
+    pub(super) fn square_taken(&self, v: &Vehicle, at: Point) -> bool {
         self.npc_at(at)
             .is_some_and(|n| !self.is_vehicle_passenger(n.id))
             || self
