@@ -471,6 +471,7 @@ pub const W_MAPGEN_RULES: u16 = 3; // W09
 pub const W_NEIGHBOR_ROTATION: u16 = 37; // rotate nested neighbor checks into unrotated record frame (#373)
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
+pub const W_OFFSCREEN_NATIVE_DIST: u16 = OPEN; // rank native offscreen areas by map origin distance (#374)
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads
