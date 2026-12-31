@@ -3,10 +3,10 @@ import {
   STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
   indexCatalog, keepValid, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
   purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, suggestCharacter, stepStat, validName, validSeed,
-} from './creation-model.js?v=cg29';
-import { horizon } from './horizon.js?v=cg29';
-import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg29';
-import { resolveGameplayKey } from './protocol.js?v=cg29';
+} from './creation-model.js?v=cg30';
+import { horizon } from './horizon.js?v=cg30';
+import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg30';
+import { resolveGameplayKey } from './protocol.js?v=cg30';
 
 export const make = (tag, css, text) => {
   const element = document.createElement(tag);
@@ -73,6 +73,11 @@ async function loadCatalog(lang, world) {
     if (catalogs.size > MAX_CATALOGS) catalogs.delete(catalogs.keys().next().value);
   }
   return catalogs.get(id);
+}
+
+/** Formats starting spell rows as `Name (Lv N)` joined with middots. */
+export function formatStartingSpells(rows) {
+  return rows?.length ? inlineList(rows.map((s) => `${s.name} (Lv ${s.level})`)) : '';
 }
 
 /** Effective scenario conditions after world starting-NPC overrides. */
@@ -1288,6 +1293,7 @@ export class CharacterCreator {
         detail(t('직업 기술', 'Starting skills'), skillNames(row.skills));
         professionEffects(row);
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
+        if (row.spells?.length) detail(t('시작 주문', 'Starting spells'), formatStartingSpells(row.spells));
         if (row.vehicle && !this.scene.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         companions(row);
         if (row.id === this.job.id) {
@@ -1395,6 +1401,7 @@ export class CharacterCreator {
         detail(t('기술', 'Skills'), skillNames(preview.skills));
         companions(this.job);
         if (preview.installed.length) detail(t('바이오닉', 'Bionics'), bionicNames(preview.installed));
+        if (preview.spells?.length) detail(t('시작 주문', 'Starting spells'), formatStartingSpells(preview.spells));
         startingPower();
         equipment();
         break;

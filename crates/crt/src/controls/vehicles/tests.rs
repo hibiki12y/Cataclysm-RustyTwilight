@@ -509,3 +509,76 @@ fn vehicle_submenu_esc_returns_to_drive_before_exiting() {
     table.press(crate::client::Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
 }
+
+/// Vehicle drive refusals surface localized `Said` reasons rather than opaque
+/// `not_now` errors across terminal, SDL, and web clients (`#289`).
+/// Setup: board a parked `scooter_electric` in `Mode::Vehicle`, attempt to
+/// accelerate with the engine off, stop a stopped engine, brake while stopped,
+/// then start the engine and attempt to turn at `0 km/h`.
+#[test]
+fn drive_refusals_return_localized_said_messages() {
+    use crate::controls::{panels::Said, Mode};
+    use crt_core::vehicles::DriveRefusal;
+
+    let mut game = parked();
+    let id = VehicleMenu::nearby(&game.mission.world)[0].id;
+    game.key('$').unwrap();
+    assert_eq!(game.mode, Mode::Vehicle);
+    game.vehicle_key('b').unwrap();
+
+    // Accelerating before starting the engine returns Said(EngineOff).
+    let err = game.vehicle_key('w').unwrap_err();
+    let said = err.downcast_ref::<Said>().expect("Said for EngineOff");
+    assert_eq!(said.0.text(Language::En), "Start the engine first.");
+    assert_eq!(said.0.text(Language::Ko), "먼저 시동을 켜야 합니다.");
+
+    // Braking while stationary returns Said(Stationary).
+    let err = game.vehicle_key('5').unwrap_err();
+    let said = err.downcast_ref::<Said>().expect("Said for Stationary");
+    assert_eq!(
+        said.0.text(Language::En),
+        "The vehicle is already stationary."
+    );
+
+    // Turning at 0 km/h with engine running returns Said(NoMovement).
+    game.vehicle_key('e').unwrap();
+    assert!(game.mission.world.vehicle(id).unwrap().engine_on);
+    let err = game.vehicle_key('a').unwrap_err();
+    let said = err.downcast_ref::<Said>().expect("Said for NoMovement");
+    assert_eq!(
+        said.0.text(Language::En),
+        "No movement requested. Accelerate or reverse first."
+    );
+    assert_eq!(
+        said.0.text(Language::Ko),
+        "차량이 정지해 있어 움직일 수 없습니다. 먼저 가속하거나 후진하세요."
+    );
+
+    // Attempting to exit while the engine runs returns DriveRefusal::EngineRunning.
+    let err = game
+        .mission
+        .world
+        .vehicle_action(id, VehicleAction::Exit)
+        .unwrap_err();
+    let why = err
+        .downcast_ref::<DriveRefusal>()
+        .expect("DriveRefusal::EngineRunning");
+    assert_eq!(
+        drive_refusal(why).text(Language::En),
+        "Stop the engine before leaving."
+    );
+    assert_eq!(
+        drive_refusal(why).text(Language::Ko),
+        "내리기 전에 먼저 시동을 끄세요."
+    );
+
+    // Verify rotor-aloft and insufficient-wheel wording helpers too.
+    assert_eq!(
+        drive_refusal(&DriveRefusal::RotorsAloft).text(Language::En),
+        "The rotors keep the vehicle aloft."
+    );
+    assert_eq!(
+        drive_refusal(&DriveRefusal::InsufficientWheels).text(Language::Ko),
+        "바퀴 지지가 부족해 지상에서 이동할 수 없습니다."
+    );
+}

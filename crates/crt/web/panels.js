@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg29';
+} from './protocol.js?v=cg30';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg29';
+} from './sidebar.js?v=cg30';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -1006,9 +1006,15 @@ export function renderSidebar(els, state, handlers = {}) {
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
     const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
-    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [
+    const knownHeader = [
       placeLabel, zoneLabel, ...(hud?.status_words ?? []), ...(hud?.oxygen ? [hud.oxygen] : []),
-    ]) ? '' : cleanedObjective;
+    ];
+    let objectiveLine = isRedundantObjectiveLine(cleanedObjective, knownHeader)
+      ? '' : cleanedObjective;
+    const mechMatch = objectiveLine.match(/^(.*?)\s+((?:로봇 전력|Mech power)\s+\d+.*)$/i);
+    if (mechMatch && isRedundantObjectiveLine(mechMatch[1], knownHeader)) {
+      objectiveLine = mechMatch[2];
+    }
     const pills = [
       [hud?.oxygen, ''],
       [snapshot?.grabbed, ''],
@@ -1958,7 +1964,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       if (aim.weapon) parts.push(aim.weapon);
       if (aim.ammo) parts.push(aim.ammo);
       if (aim.fire_mode) parts.push(aim.fire_mode);
-      parts.push(`${tr(lang, '거리', 'Dist')} ${aim.distance}`);
+      const dist = typeof aim.max_range === 'number'
+        ? `${aim.distance}/${aim.max_range}`
+        : `${aim.distance}`;
+      parts.push(`${tr(lang, '거리', 'Dist')} ${dist}`);
       if (typeof aim.recoil === 'number') parts.push(`${tr(lang, '반동', 'Recoil')} ${aim.recoil}`);
       if (aim.target_name) {
         parts.push(aim.target_hp != null ? `${aim.target_name} (${aim.target_hp} HP)` : aim.target_name);

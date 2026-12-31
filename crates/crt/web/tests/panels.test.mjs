@@ -7,6 +7,7 @@ function withDocument(t) {
   const element = () => ({
     children: [], textContent: '', attributes: {}, dataset: {},
     get childElementCount() { return this.children.length; },
+    get childNodes() { return this.children; },
     appendChild(child) { this.children.push(child); },
     setAttribute(key, value) { this.attributes[key] = value; },
     addEventListener(event, handler) {
@@ -92,6 +93,47 @@ test('the scenario compass uses the same directional sectors as nearby creatures
   for (const kind of ['scenario', 'campaign']) {
     assert.deepEqual(headings(kind), ['North:c', 'NE:d', 'East:e', 'SE:', 'South:', 'SW:b', 'West:a', 'NW:']);
   }
+});
+
+test('aim banner shows max range and omits recoil for throws (#389)', (t) => {
+  const { element, text } = withDocument(t);
+  const cursorBanner = element();
+  const snapshot = {
+    map: {},
+    aim: { weapon: 'dynamite (lit)', fire_mode: 'Throw', distance: 8, max_range: 12, blocked: false, hint: 'path' },
+  };
+  renderListModal(element(), cursorBanner, snapshot, 'player', 'en', {});
+  const en = text(cursorBanner);
+  assert.match(en, /Dist 8\/12/);
+  assert.doesNotMatch(en, /Recoil/);
+
+  renderListModal(element(), cursorBanner, snapshot, 'player', 'ko', {});
+  const ko = text(cursorBanner);
+  assert.match(ko, /거리 8\/12/);
+  assert.doesNotMatch(ko, /반동/);
+});
+
+test('mech sidebar alert strips redundant place, coordinates, Z, and safe mode (#390)', (t) => {
+  const { element, text } = withDocument(t);
+  const bnAlerts = element();
+  renderSidebar({ bnAlerts }, {
+    prefs: { language: 'ko' },
+    snapshot: {
+      hud: { place: { label: '광산' }, status_words: ['안전'] },
+      screen: { objective: [{ text: '광산 (-16,-93) Z-3 안전 로봇 전력 11887' }] },
+    },
+  });
+  assert.equal(text(bnAlerts).trim(), '로봇 전력 11887');
+
+  const enAlerts = element();
+  renderSidebar({ bnAlerts: enAlerts }, {
+    prefs: { language: 'en' },
+    snapshot: {
+      hud: { place: { label: 'Mine' }, status_words: ['SAFE'] },
+      screen: { objective: [{ text: 'Mine (-16,-93) Z-3 SAFE Mech power 11887' }] },
+    },
+  });
+  assert.equal(text(enAlerts).trim(), 'Mech power 11887');
 });
 
 test('the overmap only suggests exit travel to players on the surface after closing the map', (t) => {

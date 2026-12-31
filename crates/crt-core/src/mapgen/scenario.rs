@@ -28,13 +28,17 @@ pub(crate) enum LabRules {
     HiveChunks,
     /// Open wave: crater, hiway_ns, and hiway_ew builtin mapgens.
     CraterHighway,
-    /// Open wave: draw lab_security_z-1/-2/-4 via security_floor (#345).
+    /// Wave 36: draw lab_security_z-1/-2/-4 via security_floor (#345).
     SecurityWing,
+    /// Open wave: rotate nested neighbor checks into unrotated record frame (#373).
+    NeighborRotation,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_SECURITY_FLOOR) {
+        if wave.reaches(gates::W_NEIGHBOR_ROTATION) {
+            Self::NeighborRotation
+        } else if wave.reaches(gates::W_SECURITY_FLOOR) {
             Self::SecurityWing
         } else if wave.reaches(gates::W_CRATER_HIGHWAY_MAPGEN) {
             Self::CraterHighway
@@ -109,6 +113,7 @@ impl MapLibrary {
                     shore.as_ref().unwrap_or(around),
                     facing,
                     labs >= LabRules::HiveChunks,
+                    labs >= LabRules::NeighborRotation,
                 )
                 .ok()
                 .filter(full)
@@ -310,10 +315,14 @@ mod tests {
             LabRules::HiveChunks
         );
         assert_eq!(
-            LabRules::of(Wave::of_release("0.239.0").unwrap()),
+            LabRules::of(Wave::of_release("0.240.0").unwrap()),
             LabRules::CraterHighway
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::SecurityWing);
+        assert_eq!(
+            LabRules::of(Wave::of_release("0.243.0").unwrap()),
+            LabRules::SecurityWing
+        );
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::NeighborRotation);
         Ok(())
     }
 
@@ -380,6 +389,67 @@ mod tests {
         assert_eq!(
             b1.map.at(Point { x: 1, y: 12 }).unwrap().terrain.id,
             "t_stairs_down"
+        );
+        Ok(())
+    }
+
+    /// Checks: rotated Central Lab security corners evaluate nested `neighbors`
+    /// in the unrotated record frame (`#373`), opening doors toward the
+    /// corridor instead of the bunker wall while leaving pre-gate waves unchanged.
+    #[test]
+    fn central_lab_corners_rotate_neighbor_conditions() -> Result<()> {
+        let (data, maps) = checkout();
+        let nw_around = Neighbors::default()
+            .with("north", "central_lab_perimeter_edge_north")
+            .with("east", "central_lab_surface_security_bunker_north")
+            .with("south", "central_lab_surface_security_edge_east")
+            .with("west", "central_lab_surface_utilities_north");
+        let id = "central_lab_surface_security_corner";
+
+        // Pre-gate (`false`) preserves the old bug (door into bunker wall).
+        let old = maps.build_on_with_rotation(data, id, 104, &nw_around, 3, false)?;
+        assert_eq!(
+            old.map.at(Point { x: 23, y: 12 }).unwrap().terrain.id,
+            "t_door_metal_locked"
+        );
+        assert_eq!(
+            old.map.at(Point { x: 12, y: 23 }).unwrap().terrain.id,
+            "t_wall_metal"
+        );
+
+        // Fixed (`true` / `maps.build_on`) seals the bunker wall and opens south.
+        let nw = maps.build_on(data, id, 104, &nw_around, 3)?;
+        for y in [12, 13] {
+            assert_eq!(
+                nw.map.at(Point { x: 23, y }).unwrap().terrain.id,
+                "t_wall_metal"
+            );
+            assert_eq!(
+                nw.map.at(Point { x: y, y: 23 }).unwrap().terrain.id,
+                "t_door_metal_locked"
+            );
+        }
+
+        // Control NE corner (turns = 0) keeps its west bunker solid and opens south.
+        let ne_around = Neighbors::default()
+            .with("north", "central_lab_perimeter_edge_north")
+            .with("east", "central_lab_surface_medical_center_north")
+            .with("south", "central_lab_surface_security_edge_west")
+            .with("west", "central_lab_surface_security_bunker_north");
+        let ne = maps.build_on(data, id, 104, &ne_around, 0)?;
+        for y in [12, 13] {
+            assert_eq!(
+                ne.map.at(Point { x: 0, y }).unwrap().terrain.id,
+                "t_wall_metal"
+            );
+        }
+        assert_eq!(
+            ne.map.at(Point { x: 10, y: 23 }).unwrap().terrain.id,
+            "t_door_metal_locked"
+        );
+        assert_eq!(
+            ne.map.at(Point { x: 11, y: 23 }).unwrap().terrain.id,
+            "t_door_metal_locked"
         );
         Ok(())
     }

@@ -123,6 +123,68 @@ fn pets_are_manual_targets_only() {
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 
+/// What: scenario auto-targeting skips creatures beyond gun or throw range,
+/// and throw snapshots omit firearm recoil while exposing `max_range` (#389).
+/// Why: `targets()` only range-filtered reach weapons and hostile NPCs, and
+/// `build_aim_info()` computed `target_recoil` for throws. How: place a
+/// monster past `rock` throw range in a scenario world, start throwing aim,
+/// and verify the cursor stays in range with `recoil: None` and `max_range`.
+#[test]
+fn scenario_aim_and_throw_skip_out_of_range_targets_and_throw_recoil() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Range".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&options),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let rock = give(&mut game, "rock");
+    let throw_max = game.mission.world.throw_range(rock).unwrap();
+    let here = game.mission.world.player();
+    let far = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| (0..=throw_max.saturating_add(4)).try_fold(here, |p, _| p.neighbor(dir)))
+        .find(|&at| game.mission.world.map().standing_cost(at).is_some())
+        .unwrap();
+    game.mission.world.spawn_monster(far, "mon_zombie").unwrap();
+    game.begin_aim(Some(rock)).unwrap();
+    let cursor = game.aim.unwrap();
+    let dist = here
+        .x
+        .abs_diff(cursor.target.x)
+        .max(here.y.abs_diff(cursor.target.y));
+    assert!(
+        dist <= throw_max,
+        "auto-targeted beyond throw range: {cursor:?}"
+    );
+    let snap = Snapshot::for_web(
+        &game,
+        crate::client::status::Status::default(),
+        Language::En,
+    );
+    let aim = snap.aim.expect("aim snapshot");
+    assert_eq!(aim.recoil, None);
+    assert_eq!(aim.max_range, Some(throw_max));
+    game.key('*').unwrap();
+}
+
 /// An approaching zombie outranks a nearby rabbit. Cycle through both from
 /// the survivor square and check wraparound in each direction.
 #[test]

@@ -365,7 +365,7 @@ impl Library {
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
-        self.generate_with(root, catalog, seed, &lookup, None)
+        self.generate_with(root, catalog, seed, &lookup, None, false)
     }
 
     /// Draw with the new rules: the record lies `turns` quarter turns from the way it was
@@ -377,9 +377,17 @@ impl Library {
         seed: u64,
         around: &Around,
         turns: u16,
+        rotate_neighbors: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
-        self.generate_with(root, catalog, seed, &lookup, Some((around, turns)))
+        self.generate_with(
+            root,
+            catalog,
+            seed,
+            &lookup,
+            Some((around, turns)),
+            rotate_neighbors,
+        )
     }
 
     pub(super) fn generate_wing<'a>(
@@ -400,7 +408,7 @@ impl Library {
             root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &wing, None)
+        self.generate_with(&root, catalog, seed, &wing, None, false)
     }
 
     fn generate_with<'a: 'b, 'b>(
@@ -410,6 +418,7 @@ impl Library {
         seed: u64,
         chunks: &'b Lookup<'b>,
         place: Option<(&'b Around<'b>, u16)>,
+        rotate_neighbors: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
@@ -434,6 +443,7 @@ impl Library {
             place: Placing {
                 around: place.map(|p| p.0),
                 section: place.map(|p| p.0.section((0, 0))).unwrap_or_default(),
+                outer: place.filter(|_| rotate_neighbors).map_or(0, |p| p.1 % 4),
                 erase: root.erase,
                 cleared: Vec::new(),
             },
@@ -577,8 +587,10 @@ struct Run<'a> {
 struct Placing<'a> {
     /// The neighbors of the sections.
     around: Option<&'a Around<'a>>,
-    /// Those of the section that the current nested map lies in.
+    /// Those of the section that the current nested map lies in (world frame).
     section: Neighbors,
+    /// Quarter-turns clockwise to rotate `section` for nested neighbor checks.
+    outer: u16,
     erase: bool,
     /// Squares of the whole map that the record cleared.
     cleared: Vec<Point>,
@@ -702,7 +714,14 @@ impl Run<'_> {
                 self.place.section = around.section((section(x), section(y)));
             }
             let chunks = match &rule.when {
-                Some(when) => when.select(&self.place.section, &rule.chunks),
+                Some(when) => {
+                    if self.place.outer == 0 {
+                        when.select(&self.place.section, &rule.chunks)
+                    } else {
+                        let local = self.place.section.rotated(self.place.outer);
+                        when.select(&local, &rule.chunks)
+                    }
+                }
                 None => Some(&rule.chunks),
             };
             let repeat = rule

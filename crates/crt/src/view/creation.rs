@@ -1,6 +1,6 @@
 //! Public character-creation information. Keep internal item state, RNG and
 //! map layouts off the wire, including in a preview of a finished build.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crt_core::{
     character::{
@@ -306,6 +306,7 @@ pub(crate) fn catalog(
                     .then(|| json!({"name": lang.monster_name(def), "count": pet.amount}))
             }).collect::<Vec<_>>(),
             "forbids_bionics": job.forbids_bionics,
+            "spells": starting_spells(data, c, lang, &job.id, job.traits.iter().map(String::as_str)),
         })
     }).collect::<Vec<_>>();
     let traits = traits
@@ -590,7 +591,54 @@ pub(crate) fn preview(
         "available_bionics": c.available_bionics(data, options),
         "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "conditions": conditions, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),
+        "spells": starting_spells(data, c, lang, &options.profession, profile.traits.iter().map(String::as_str)),
     })
+}
+
+/// Starting spells granted by a profession and its traits/starting mutations
+/// when the active mod set enables player magic (`#214`).
+fn starting_spells<'a>(
+    data: &Catalog,
+    chars: &CharacterCatalog,
+    lang: Language,
+    profession: &str,
+    traits: impl IntoIterator<Item = &'a str>,
+) -> Vec<Value> {
+    if !data.has_player_magic() {
+        return Vec::new();
+    }
+    let mut starters = BTreeMap::<String, u8>::new();
+    if let Some(job) = chars.professions.get(profession) {
+        for entry in &job.spells {
+            if let Some(spell) = data.spell(&entry.id).filter(|s| s.supported()) {
+                let level = entry.level.min(spell.level_cap);
+                starters
+                    .entry(entry.id.clone())
+                    .and_modify(|v| *v = (*v).max(level))
+                    .or_insert(level);
+            }
+        }
+    }
+    for trait_id in traits {
+        if let Some(tr) = chars.traits.get(trait_id) {
+            for (spell_id, raw_level) in &tr.spells_learned {
+                if let Some(spell) = data.spell(spell_id).filter(|s| s.supported()) {
+                    let level = (*raw_level).min(spell.level_cap);
+                    starters
+                        .entry(spell_id.clone())
+                        .and_modify(|v| *v = (*v).max(level))
+                        .or_insert(level);
+                }
+            }
+        }
+    }
+    starters
+        .into_iter()
+        .map(|(id, level)| {
+            let name = lang.spell_name(data, &id).to_owned();
+            json!({ "id": id, "name": name, "level": level })
+        })
+        .collect()
 }
 
 /// The name of an item with its amount, its parts and all that lies inside.
@@ -676,5 +724,60 @@ mod tests {
                 assert_eq!(has, expects_no_extra, "{scenario} {overrides:?} {lang:?}");
             }
         }
+    }
+
+    /// Checks: `starting_spells` exposes deduplicated profession and trait
+    /// starting spells (capped at `level_cap`) when player magic is active,
+    /// and stays empty when magic mods are not loaded. Why: `#214`.
+    /// How: inspect `preview` JSON on vanilla BN vs `bn,MagicalNights`.
+    #[test]
+    fn starting_spells_include_profession_and_trait_spells() {
+        let mods_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let index = crt_core::mods::ModIndex::discover(&mods_root).unwrap();
+        let plain = index
+            .resolve_existing(&["bn"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap();
+        let plain_chars = plain.character_catalog().unwrap();
+        let plain_opts = CharacterOptions {
+            scenario: "evacuee".into(),
+            profession: "unemployed".into(),
+            map_start: true,
+            ..Default::default()
+        };
+        let plain_prev = plain_chars.preview(&plain, &plain_opts, 42).unwrap();
+        assert_eq!(
+            preview(&plain, &plain_chars, Language::En, &plain_opts, &plain_prev)["spells"],
+            json!([])
+        );
+
+        let mn_plan = index.resolve_existing(&["MagicalNights"]).unwrap();
+        let mut mn = mn_plan.load_for_mission().unwrap();
+        crate::mission::PowerOptions::prepare_mod_magic(&mut mn, Some(&mn_plan)).unwrap();
+        let mn_chars = mn.character_catalog().unwrap();
+        let mn_opts = CharacterOptions {
+            scenario: "magic_basement".into(),
+            profession: "novice_stormshaper".into(),
+            map_start: true,
+            ..Default::default()
+        };
+        let mn_prev = mn_chars.preview(&mn, &mn_opts, 42).unwrap();
+        let shown = preview(&mn, &mn_chars, Language::En, &mn_opts, &mn_prev);
+        let ids: BTreeMap<String, u64> = shown["spells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_owned(),
+                    row["level"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(ids.get("create_rune_stormshaper"), Some(&0));
+        assert_eq!(ids.get("lightning_bolt"), Some(&1));
+        assert_eq!(ids.get("windrun"), Some(&1));
+        assert!(ids.contains_key("crystallize_mana"));
     }
 }

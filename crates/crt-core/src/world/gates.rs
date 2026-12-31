@@ -43,9 +43,10 @@
 // Release 0.240.0 ended at b4605717a21b3af4a725fb4605f55b6e3ec6a6af.
 // Release 0.241.0 ended at e2911ac5ecca5e1d46c42ab6cfb052cc71eeb0f7.
 // Release 0.242.0 ended at 6cfabef78c17163e7e2023b2c7412493751c66a8.
+// Release 0.243.0 ended at da1708a3c6ce74b54843d01338a216bca98d445d.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 36;
+pub const OPEN: u16 = 37;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -123,6 +124,7 @@ pub const COMBAT_FLASH_AND_GAS: u16 = 3; // C02
 pub const COMBAT_FLAT_SHOTS: u16 = 3; // C21
 pub const COMBAT_FORAGING: u16 = 3; // C07
 pub const COMBAT_FUNGAL_ATTACKS: u16 = 3; // C03, C08
+pub const FUNGUS_ADVANCED_OPTIONS: u16 = OPEN; // #376 dangerous_fungi FUNGUS_ADVANCED attack and 7 options
 pub const COMBAT_GLOWING_BILE: u16 = 5; // mattack::boomer_glow
 pub const COMBAT_GUN_PAYLOADS: u16 = 3; // C01
 pub const COMBAT_GUN_TARGETS: u16 = 3; // C01
@@ -405,7 +407,7 @@ pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
-pub const VEH_BOAT_DECK_DRY: u16 = OPEN; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
+pub const VEH_BOAT_DECK_DRY: u16 = 36; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
@@ -456,13 +458,14 @@ pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
-pub const W_SECURITY_FLOOR: u16 = OPEN; // draw lab_security_z-1/-2/-4 via security_floor in scenario_tile (#345)
+pub const W_SECURITY_FLOOR: u16 = 36; // draw lab_security_z-1/-2/-4 via security_floor in scenario_tile (#345)
 pub const W_LEDGES: u16 = 3; // W17
 pub const W_LEDGE_UNVISITED: u16 = 35; // draw unvisited lower floors before ledge climb/leap checks (#346)
 pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09
 pub const W_MAPGEN_RULES: u16 = 3; // W09
+pub const W_NEIGHBOR_ROTATION: u16 = OPEN; // rotate nested neighbor checks into unrotated record frame (#373)
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
 pub const W_OPEN_VIEW: u16 = 3; // W10

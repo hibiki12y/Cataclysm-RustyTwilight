@@ -321,6 +321,7 @@ impl Index {
         seed: u64,
         around: &Neighbors,
         turns: u16,
+        rotate_neighbors: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
         let (State::Supported(spec) | State::Special(spec) | State::Wave28(spec)) =
@@ -339,7 +340,7 @@ impl Index {
             .collect();
         let around = Around::new(around, grid);
         self.nested
-            .generate_ruled(spec, catalog, seed, &around, turns)
+            .generate_ruled(spec, catalog, seed, &around, turns, rotate_neighbors)
             .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
     }
 }
