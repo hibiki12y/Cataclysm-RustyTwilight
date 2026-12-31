@@ -17,6 +17,14 @@ use crate::mapgen::neighbors::{Around, Neighbors};
 use crate::overmap::SECTOR_SIZE;
 use crate::{Catalog, GeneratedMap, MapSpec, Point};
 
+/// Wave tier that unlocks a repaired `Extra::codex` template.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd)]
+pub(super) enum CodexTier {
+    B1,
+    B2,
+    W2B1,
+}
+
 #[derive(Debug)]
 struct Extra {
     file: PathBuf,
@@ -27,9 +35,8 @@ struct Extra {
     repair: Repair,
     body: Body,
     state: OnceLock<State>,
-    /// Repaired template `(template, is_b2)` used only when `W_CODEX_MAPGEN_FIXES`
-    /// (or `W_CODEX_MAPGEN_B2` when `is_b2`) is active.
-    codex: OnceLock<Option<(nested::Template, bool)>>,
+    /// Repaired template used only when its `CodexTier` wave gate is active.
+    codex: OnceLock<Option<(nested::Template, CodexTier)>>,
 }
 
 /// How to treat a projected record that needs more than its own section.
@@ -272,22 +279,29 @@ impl Index {
         entry: &'a Extra,
         catalog: &Catalog,
         allow_b2: bool,
+        allow_w2_b1: bool,
     ) -> Option<&'a nested::Template> {
         self.nested.check_catalog(catalog);
-        let (spec, is_b2) = entry
+        let (spec, tier) = entry
             .codex
             .get_or_init(|| self.codex_template(entry, catalog))
             .as_ref()?;
-        (!*is_b2 || allow_b2).then_some(spec)
+        let allowed = match tier {
+            CodexTier::B1 => true,
+            CodexTier::B2 => allow_b2,
+            CodexTier::W2B1 => allow_w2_b1,
+        };
+        allowed.then_some(spec)
     }
 
-    /// Variants admitted only when `W_CODEX_MAPGEN_FIXES` (or `W_CODEX_MAPGEN_B2`)
-    /// is active, excluding records already present in `Supported`, `Special`, or `Wave28`.
+    /// Variants admitted only when their `CodexTier` gate is active,
+    /// excluding records already present in `Supported`, `Special`, or `Wave28`.
     pub(super) fn codex_only<'a>(
         &'a self,
         catalog: &'a Catalog,
         id: &str,
         allow_b2: bool,
+        allow_w2_b1: bool,
     ) -> impl Iterator<Item = (Section, u32)> + 'a {
         self.sections
             .get(id)
@@ -298,7 +312,9 @@ impl Index {
                 !matches!(
                     self.state(section.record, catalog),
                     State::Supported(_) | State::Special(_) | State::Wave28(_)
-                ) && self.codex_spec(entry, catalog, allow_b2).is_some()
+                ) && self
+                    .codex_spec(entry, catalog, allow_b2, allow_w2_b1)
+                    .is_some()
             })
             .map(|&section| (section, self.extra[section.record].weight))
     }
@@ -365,10 +381,11 @@ impl Index {
         rotate_neighbors: bool,
         codex_fixes: bool,
         codex_b2: bool,
+        codex_w2_b1: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
         let spec = if codex_fixes {
-            self.codex_spec(entry, catalog, codex_b2)
+            self.codex_spec(entry, catalog, codex_b2, codex_w2_b1)
         } else {
             None
         };
@@ -402,6 +419,7 @@ impl Index {
                 turns,
                 rotate_neighbors,
                 codex_fixes,
+                codex_w2_b1,
             )
             .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
     }

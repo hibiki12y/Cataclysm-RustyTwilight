@@ -607,8 +607,8 @@ mod tests {
         }
 
         // Verify real Central Lab depot on seed 301 at [0, -1] gets an adjacent subway tile.
-        let old = geo.grid_excluding(catalog, 301, [0, -1], &[], true, false);
-        let new = geo.grid_excluding(catalog, 301, [0, -1], &[], true, true);
+        let old = geo.grid_excluding(catalog, 301, [0, -1], &[], true, false, false);
+        let new = geo.grid_excluding(catalog, 301, [0, -1], &[], true, true, false);
         let depot = old
             .tiles
             .iter()
