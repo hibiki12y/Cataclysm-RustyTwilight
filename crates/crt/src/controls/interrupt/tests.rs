@@ -427,7 +427,22 @@ fn a_hidden_enemy_asks_nothing() {
         x: here.x + x - 20,
         y: here.y + y - 20,
     });
-    let mut hidden: Vec<_> = around.filter(|&at| !world.can_see(at)).collect();
+    // Keep the spawned zombie at least 8 squares away behind a 2-tile unseen
+    // buffer so it cannot step into sight around a shelter corner during the
+    // 30-rag drop (Wave 32 shifts the shelter orientation for seed 42).
+    let mut hidden: Vec<_> = around
+        .filter(|&at| {
+            far(&at) >= 8
+                && (-2i16..=2).all(|dy| {
+                    (-2i16..=2).all(|dx| {
+                        matches!(
+                            (at.x.checked_add_signed(dx), at.y.checked_add_signed(dy)),
+                            (Some(x), Some(y)) if !world.can_see(Point { x, y })
+                        )
+                    })
+                })
+        })
+        .collect();
     hidden.sort_by_key(far);
     let mut hidden = hidden.into_iter();
     let there = hidden.find(|&at| world.spawn_monster(at, "mon_zombie").is_ok());
