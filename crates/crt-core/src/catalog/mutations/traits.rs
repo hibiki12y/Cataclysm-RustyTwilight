@@ -220,6 +220,11 @@ pub struct MutationTraits {
     pub no_cbm_on_bp: BTreeSet<String>,
     /// Kinds of `enchantment_vision` that work all the time, such as INFRARED.
     pub special_vision: BTreeSet<String>,
+    /// Fake spells from mutation `enchantments` / `mut_enchantments` (`#354`).
+    #[serde(skip)]
+    pub(crate) hit_you: Vec<crate::catalog::enchantments::HitSpell>,
+    #[serde(skip)]
+    pub(crate) hit_me: Vec<crate::catalog::enchantments::HitSpell>,
     pub flags: BTreeSet<String>,
     /// Dice added to the success roll of recipes for this skill.
     pub craft_skill_bonus: BTreeMap<String, i16>,
@@ -404,6 +409,8 @@ struct Draft {
     enchantments: BTreeSet<String>,
     inline_vision: BTreeSet<String>,
     inline_pain: f32,
+    inline_hit_you: Vec<crate::catalog::enchantments::HitSpell>,
+    inline_hit_me: Vec<crate::catalog::enchantments::HitSpell>,
 }
 
 impl Draft {
@@ -498,6 +505,14 @@ impl Draft {
             if let Some(source) = named.map_or(Some(enchantment), |id| known.get(id)) {
                 self.inline_vision.extend(passive_vision(source)?);
                 self.inline_pain += pain_gain(source);
+                self.inline_hit_you
+                    .extend(crate::catalog::enchantments::read_hit_spells(
+                        &source["hit_you_effect"],
+                    ));
+                self.inline_hit_me
+                    .extend(crate::catalog::enchantments::read_hit_spells(
+                        &source["hit_me_effect"],
+                    ));
             }
         }
         Ok(self)
@@ -506,9 +521,21 @@ impl Draft {
     fn finish(mut self, known: &BTreeMap<String, Value>) -> Result<MutationTraits> {
         self.traits.special_vision = self.inline_vision;
         self.traits.values.pain_gain = self.inline_pain;
+        self.traits.hit_you = self.inline_hit_you;
+        self.traits.hit_me = self.inline_hit_me;
         for source in self.enchantments.iter().filter_map(|id| known.get(id)) {
             self.traits.values.pain_gain += pain_gain(source);
             self.traits.special_vision.extend(passive_vision(source)?);
+            self.traits
+                .hit_you
+                .extend(crate::catalog::enchantments::read_hit_spells(
+                    &source["hit_you_effect"],
+                ));
+            self.traits
+                .hit_me
+                .extend(crate::catalog::enchantments::read_hit_spells(
+                    &source["hit_me_effect"],
+                ));
         }
         Ok(self.traits)
     }
