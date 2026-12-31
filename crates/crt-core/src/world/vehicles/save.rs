@@ -424,7 +424,14 @@ impl World<'_> {
                                 .any(|p| super::flight::lifts(data.part_def(p)))
                         })
                         || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
-                        && saved.whole(v).source(data, 2).is_some(),
+                        && saved
+                            .whole(v)
+                            .source_with_wind(
+                                data,
+                                2,
+                                self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
+                            )
+                            .is_some(),
                     "invalid wheel support or drive power"
                 );
             }

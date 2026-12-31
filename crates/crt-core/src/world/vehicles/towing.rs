@@ -198,10 +198,12 @@ impl World<'_> {
     pub(super) fn engine_power(&self, v: &Vehicle, data: &VehicleCatalog, gauge: Gauge) -> u64 {
         let mut power = 0_i64;
         let mut decaying = 0_i64;
+        let wind = self.in_wave(gates::VEH_WIND_ENGINE);
         let fueled = |def: &super::PartDefinition| {
             !gauge.fueled
                 || def.fuels.iter().any(|fuel| match fuel.as_str() {
                     "muscle" => true,
+                    "wind" if wind => true,
                     "battery" => v.battery_j > 0,
                     _ => v.fuel(fuel) > 0,
                 })
