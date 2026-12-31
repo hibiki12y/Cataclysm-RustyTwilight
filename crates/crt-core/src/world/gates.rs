@@ -300,6 +300,7 @@ pub const ROBOT_NEW_GAMES: u16 = 8; // mechs and pets of a start without BN impo
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
+pub const SENSES_KINDS_PACK: u16 = OPEN; // varint+base64 save packing for remembered square kinds
 pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
 pub const SENSES_MEMORY_RLE: u16 = 27; // delta-RLE save encoding for remembered map glyphs
 pub const SENSES_VEHICLES: u16 = 18; // cata_tiles::draw_vpart map memory

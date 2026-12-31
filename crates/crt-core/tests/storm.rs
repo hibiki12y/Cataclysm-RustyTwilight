@@ -351,6 +351,7 @@ fn older_games_and_plain_rain_do_not_change() {
             senses.remove("kinds");
             let here = senses["zones"]["valley"].as_object_mut().unwrap();
             here.remove("kinds");
+            here.remove("kinds_b64");
             // `SENSES_MEMORY_RLE` stores non-empty map memory as delta-RLE runs.
             if let Some(runs) = here.remove("memory_runs") {
                 let mut decoded = serde_json::Map::new();
