@@ -1,0 +1,1285 @@
+//! Hidden deterministic sandbox/mapgen debug subsystem (`gates::DEBUG_DREAM_MENU`).
+//! Unlocked exclusively when a player shouts [`DEBUG_UNLOCK_PHRASE`] via `C -> b`
+//! in a world whose wave reaches [`gates::DEBUG_DREAM_MENU`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{features::subsystem::Subsystem, gates, Monster, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use crate::{Direction, MapLibrary, Point};
+
+/// Secret shout sentence that unlocks the hidden debug menu.
+pub const DEBUG_UNLOCK_PHRASE: &str = "dreamjourneymazitenshi!!!";
+
+/// Sentinel Z-level stored in `revealed_overmaps` meaning every Z in `-10..=10`.
+pub(in crate::world) const ALL_Z_LEVELS: i32 = i32::MIN;
+/// Half-width in overmap terrain tiles covered by Reveal Overmap (180×180 grid).
+pub const DEBUG_REVEAL_RADIUS: i32 = 90;
+/// Maximum absolute OMT coordinate accepted by debug overmap operations.
+/// Keeps `coord * 24` and `coord ± DEBUG_REVEAL_RADIUS` well within `i32`.
+pub(in crate::world) const MAX_DEBUG_OMT_COORD: i32 = 10_000_000;
+/// Starting monster spawn slot dedicated to debug-spawned creatures.
+/// Sits well above every `SlotRange` entry (last is `Bodies = 1 << 31`) and
+/// fits inside 32-bit `usize`.
+const DEBUG_SLOT_BASE: usize = 0xE000_0000;
+const DEBUG_SKILL_MAX: u8 = 10;
+pub(in crate::world) const MAX_REVEALED_OVERMAPS: usize = 64;
+const MAX_DEBUG_MONSTERS: usize = 256;
+const MAX_CLEARED_MONSTERS: usize = 4096;
+const MAX_DEBUG_VEHICLES: usize = 256;
+
+/// One creature placed via the debug menu, retained so snapshots rebuild its
+/// exact slot, species, loot seed, and allegiance without touching kill counts.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct DebugMonster {
+    pub(super) zone: String,
+    pub(super) slot: usize,
+    pub(super) id: String,
+    pub(super) at: Point,
+    pub(super) seed: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) friendly: bool,
+}
+
+/// Persisted debug mode state inside `World::features`. Remains `None` (omitted
+/// from saves) until [`World::unlock_debug_menu`] runs.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct DebugMode {
+    pub(super) unlocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) clairvoyance: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) god_mode: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) recipes_unlocked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) skills_boosted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) healed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) time_jumped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) weather_override: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) revealed_overmaps: BTreeSet<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) spawned_monsters: Vec<DebugMonster>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) cleared_monsters: BTreeSet<(String, usize)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) spawned_vehicles: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_slot: Option<usize>,
+}
+
+impl DebugMode {
+    fn alloc_slot(&mut self) -> Result<usize> {
+        let slot = self.next_slot.unwrap_or(DEBUG_SLOT_BASE);
+        let next = slot.checked_add(1).context("debug monster slot overflow")?;
+        self.next_slot = Some(next);
+        Ok(slot)
+    }
+
+    pub(super) fn covers_overmap(&self, at: [i32; 3]) -> bool {
+        self.revealed_overmaps.iter().any(|&[cx, cy, z]| {
+            (z == ALL_Z_LEVELS || z == at[2])
+                && at[0].abs_diff(cx) <= DEBUG_REVEAL_RADIUS as u32
+                && at[1].abs_diff(cy) <= DEBUG_REVEAL_RADIUS as u32
+        })
+    }
+}
+
+impl Subsystem for DebugMode {
+    fn wave() -> u16 {
+        gates::DEBUG_DREAM_MENU
+    }
+
+    fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+        ensure!(self.unlocked, "debug mode record must be unlocked");
+        ensure!(
+            self.revealed_overmaps.len() <= MAX_REVEALED_OVERMAPS
+                && self.revealed_overmaps.iter().all(|&[cx, cy, z]| {
+                    cx.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                        && cy.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                        && (z == ALL_Z_LEVELS || (-10..=10).contains(&z))
+                }),
+            "invalid revealed overmap entry"
+        );
+        if let Some(weather) = &self.weather_override {
+            ensure!(
+                world.map.catalog().has_weather(weather),
+                "unknown debug weather override"
+            );
+        }
+        ensure!(
+            self.spawned_monsters.len() <= MAX_DEBUG_MONSTERS
+                && self.spawned_monsters.iter().all(|m| {
+                    m.slot >= DEBUG_SLOT_BASE
+                        && world.map.catalog().monster_definition(&m.id).is_some()
+                }),
+            "invalid debug spawned monster"
+        );
+        ensure!(
+            self.cleared_monsters.len() <= MAX_CLEARED_MONSTERS,
+            "too many cleared debug monsters"
+        );
+        ensure!(
+            self.spawned_vehicles.len() <= MAX_DEBUG_VEHICLES,
+            "too many spawned debug vehicles"
+        );
+        ensure!(
+            self.next_slot.map_or(true, |n| n >= DEBUG_SLOT_BASE),
+            "invalid debug spawn slot cursor"
+        );
+        Ok(())
+    }
+}
+
+/// Summary row produced when scanning generated overmaps for sites/specials.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugSite {
+    pub raw_id: String,
+    pub base_id: String,
+    pub at: [i32; 3],
+    pub distance: u32,
+}
+
+/// Diagnostic snapshot of the survivor's active zone and mapgen metadata.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DebugMapgenInfo {
+    pub zone_id: String,
+    pub omt_id: String,
+    pub rotation_turns: u16,
+    pub omt_coords: [i32; 3],
+    pub mapgen_source: String,
+    pub seed: Option<u64>,
+    pub wave: Option<String>,
+    pub vehicle_prototypes: Vec<(String, usize)>,
+    pub monster_count: usize,
+    pub hostile_count: usize,
+    pub friendly_count: usize,
+    pub item_count: usize,
+    pub light: u8,
+    pub temperature_c: Option<f32>,
+    pub radiation: u32,
+    pub weather_id: Option<String>,
+}
+
+/// Strip a trailing cardinal rotation suffix (`_north`/`_east`/`_south`/`_west`)
+/// from an overmap terrain id, matching `bn_save::nearby::generate::turned`.
+fn strip_rotation(id: &str) -> (&str, u16) {
+    if id.starts_with("road_") {
+        return (id, 0);
+    }
+    ["_north", "_east", "_south", "_west"]
+        .iter()
+        .zip(0u16..)
+        .find_map(|(suffix, turns)| Some((id.strip_suffix(suffix)?, turns)))
+        .unwrap_or((id, 0))
+}
+
+fn is_filler_omt(base: &str) -> bool {
+    matches!(
+        base,
+        "field"
+            | "forest"
+            | "forest_thick"
+            | "forest_water"
+            | "open_air"
+            | "empty_rock"
+            | "rock_border"
+            | "river"
+            | "lake_surface"
+            | "lake_shore"
+            | "lake_bed"
+            | "lake_underwater_shore"
+    ) || base.starts_with("road_")
+        || base.starts_with("hiway_")
+        || base.starts_with("forest_trail")
+}
+
+/// Deterministic PRNG seed derived purely from simulation state (never OS RNG).
+fn debug_seed(elapsed_moves: u64, counter: u64, salt: u64) -> u64 {
+    let mut x = elapsed_moves
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(counter.wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        ^ salt;
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+impl<'a> World<'a> {
+    fn debug_state(&self) -> Option<&DebugMode> {
+        self.in_wave(gates::DEBUG_DREAM_MENU)
+            .then_some(())
+            .and(self.features.debug_mode.as_deref())
+            .filter(|d| d.unlocked)
+    }
+
+    fn debug_state_mut(&mut self) -> Result<&mut DebugMode> {
+        ensure!(
+            self.in_wave(gates::DEBUG_DREAM_MENU),
+            "debug menu requires wave {}",
+            gates::DEBUG_DREAM_MENU
+        );
+        let state = self
+            .features
+            .debug_mode
+            .as_deref_mut()
+            .filter(|d| d.unlocked)
+            .context("debug menu is locked")?;
+        Ok(state)
+    }
+
+    fn ensure_debug_unlocked(&self) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::DEBUG_DREAM_MENU),
+            "debug menu requires wave {}",
+            gates::DEBUG_DREAM_MENU
+        );
+        ensure!(self.debug_menu_unlocked(), "debug menu is locked");
+        Ok(())
+    }
+
+    /// True only when this world runs wave `DEBUG_DREAM_MENU` or newer and the
+    /// survivor unlocked the menu by shouting [`DEBUG_UNLOCK_PHRASE`].
+    pub fn debug_menu_unlocked(&self) -> bool {
+        self.debug_state().is_some()
+    }
+
+    /// Unlock the hidden debug menu. Returns `false` on pre-`DEBUG_DREAM_MENU`
+    /// waves or if it was already unlocked.
+    pub fn unlock_debug_menu(&mut self) -> bool {
+        if !self.in_wave(gates::DEBUG_DREAM_MENU) || self.debug_menu_unlocked() {
+            return false;
+        }
+        self.features.debug_mode = Some(Box::new(DebugMode {
+            unlocked: true,
+            ..Default::default()
+        }));
+        true
+    }
+
+    /// Cover the initial `180×180` overmap search radius around the survivor
+    /// without revealing fog of war, so the read-only site browser sees specials.
+    pub fn debug_cover_search(&mut self) -> Result<()> {
+        self.ensure_debug_unlocked()?;
+        if self.has_scenario_map() {
+            let [cx, cy] = self.atlas_position();
+            ensure!(
+                cx.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                    && cy.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32,
+                "coordinates out of range"
+            );
+            self.cover_overmap([cx, cy, 0], DEBUG_REVEAL_RADIUS)?;
+        }
+        Ok(())
+    }
+
+    pub fn debug_clairvoyance(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.clairvoyance)
+    }
+
+    pub fn debug_god_mode(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.god_mode)
+    }
+
+    pub fn debug_recipes_unlocked(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.recipes_unlocked)
+    }
+
+    pub(in crate::world) fn debug_skills_boosted(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.skills_boosted)
+    }
+
+    pub(in crate::world) fn debug_healed(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.healed)
+    }
+
+    pub(in crate::world) fn debug_time_jumped(&self) -> bool {
+        self.debug_state().is_some_and(|d| d.time_jumped)
+    }
+
+    pub(in crate::world) fn debug_weather_override(&self) -> Option<&str> {
+        self.debug_state()?.weather_override.as_deref()
+    }
+
+    pub(in crate::world) fn debug_revealed_overmap(&self, at: [i32; 3]) -> bool {
+        self.debug_state().is_some_and(|d| d.covers_overmap(at))
+    }
+
+    pub(in crate::world) fn debug_spawned_vehicle(&self, id: u32) -> bool {
+        self.debug_state()
+            .is_some_and(|d| d.spawned_vehicles.contains(&id))
+    }
+
+    pub(in crate::world) fn debug_spawned_slot(
+        &self,
+        zone: &str,
+        slot: usize,
+    ) -> Option<&DebugMonster> {
+        self.debug_state()?
+            .spawned_monsters
+            .iter()
+            .find(|m| m.zone == zone && m.slot == slot)
+    }
+
+    pub(in crate::world) fn debug_cleared_slot(&self, zone: &str, slot: usize) -> bool {
+        self.debug_state()
+            .is_some_and(|d| d.cleared_monsters.contains(&(zone.to_owned(), slot)))
+    }
+
+    pub(in crate::world) fn debug_is_friendly_spawn(&self, slot: usize) -> bool {
+        self.debug_state().is_some_and(|d| {
+            d.spawned_monsters
+                .iter()
+                .any(|m| m.slot == slot && m.friendly)
+        })
+    }
+
+    /// Rebuild a debug-spawned creature deterministically during snapshot restore.
+    pub(in crate::world) fn restore_debug_monster(
+        &self,
+        spec: &DebugMonster,
+    ) -> Result<Monster<'a>> {
+        let data = self.map.catalog();
+        let def = data
+            .monster_definition(&spec.id)
+            .with_context(|| format!("unknown debug monster {}", spec.id))?;
+        let mut actor = Monster::spawned(spec.slot, spec.at, def, data, spec.seed)?;
+        if spec.friendly {
+            actor.timers.friendly_until = Some(u64::MAX);
+        }
+        Ok(actor)
+    }
+
+    /// Reveal the `180×180` overmap radius around the survivor on the current
+    /// Z-level, or across all Z-levels `-10..=10` when `all_z` is true.
+    pub fn debug_reveal_overmap(&mut self, all_z: bool) -> Result<bool> {
+        self.ensure_debug_unlocked()?;
+        let [cx, cy] = self.atlas_position();
+        ensure!(
+            cx.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                && cy.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32,
+            "coordinates out of range"
+        );
+        let z = if all_z {
+            ALL_Z_LEVELS
+        } else {
+            i32::from(self.elevation())
+        };
+        {
+            let state = self.debug_state().context("debug menu is locked")?;
+            ensure!(
+                state.revealed_overmaps.len() < MAX_REVEALED_OVERMAPS
+                    || state.revealed_overmaps.contains(&[cx, cy, z]),
+                "too many revealed overmap areas"
+            );
+        }
+        if self.has_scenario_map() {
+            self.cover_overmap([cx, cy, 0], DEBUG_REVEAL_RADIUS)?;
+        } else {
+            for y in 0..self.map.height() {
+                for x in 0..self.map.width() {
+                    self.reveal_tile(Point { x, y });
+                }
+            }
+        }
+        Ok(self
+            .debug_state_mut()?
+            .revealed_overmaps
+            .insert([cx, cy, z]))
+    }
+
+    /// Read-only scan of already-covered overmaps up to `radius` OMTs from the
+    /// survivor, returning the nearest representative of each `(base_id, z)`.
+    pub fn debug_covered_overmap_sites(&self, radius: i32) -> Vec<DebugSite> {
+        if self.debug_state().is_none() || !self.has_scenario_map() {
+            return Vec::new();
+        }
+        let [px, py] = self.atlas_position();
+        let radius = radius.clamp(1, DEBUG_REVEAL_RADIUS) as u32;
+        let mut best: BTreeMap<(String, i32), DebugSite> = BTreeMap::new();
+        for (at, raw_id) in self.scenario_indexed_tiles() {
+            let (base, _) = strip_rotation(&raw_id);
+            if is_filler_omt(base) {
+                continue;
+            }
+            let dx = at[0].abs_diff(px);
+            let dy = at[1].abs_diff(py);
+            if dx > radius || dy > radius {
+                continue;
+            }
+            let dist = dx.max(dy);
+            let key = (base.to_owned(), at[2]);
+            let replace = best.get(&key).map_or(true, |prev| {
+                dist < prev.distance || (dist == prev.distance && at < prev.at)
+            });
+            if replace {
+                best.insert(
+                    key,
+                    DebugSite {
+                        raw_id: raw_id.clone(),
+                        base_id: base.to_owned(),
+                        at,
+                        distance: dist,
+                    },
+                );
+            }
+        }
+        let mut sites: Vec<_> = best.into_values().collect();
+        sites.sort_by(|a, b| {
+            a.distance
+                .cmp(&b.distance)
+                .then_with(|| a.at[2].cmp(&b.at[2]))
+                .then_with(|| a.base_id.cmp(&b.base_id))
+                .then_with(|| a.at.cmp(&b.at))
+        });
+        sites
+    }
+
+    /// Cover overmaps up to `radius` and scan sites (for tests and direct calls).
+    pub fn debug_scan_overmap_sites(&mut self, radius: i32) -> Result<Vec<DebugSite>> {
+        self.ensure_debug_unlocked()?;
+        ensure!(self.has_scenario_map(), "not a scenario world");
+        let [px, py] = self.atlas_position();
+        ensure!(
+            px.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                && py.unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32,
+            "coordinates out of range"
+        );
+        let radius = radius.clamp(1, DEBUG_REVEAL_RADIUS);
+        self.cover_overmap([px, py, 0], radius)?;
+        Ok(self.debug_covered_overmap_sites(radius))
+    }
+
+    /// Safely unboard vehicles, dismount animals, and clear movement holds so
+    /// debug teleports cannot violate seat/grab/shell invariants on reload.
+    pub(super) fn debug_detach_for_teleport(&mut self) {
+        self.debug_unboard_for_teleport();
+        self.release_mount();
+        self.drag = None;
+        self.peeked = None;
+        self.peeked_edge = None;
+        self.reset_aim();
+        self.stopped_running = false;
+    }
+
+    /// Materialize the `5×5`-aligned native area containing `target` OMT and
+    /// teleport the survivor to a safe standing/deck square inside it.
+    pub fn debug_teleport_omt(
+        &mut self,
+        maps: &MapLibrary,
+        target: [i32; 3],
+        keep_local: Option<Point>,
+    ) -> Result<Point> {
+        self.ensure_debug_unlocked()?;
+        ensure!(
+            (-10..=10).contains(&target[2]),
+            "Z-level must be between -10 and 10"
+        );
+        ensure!(
+            target[0].unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32
+                && target[1].unsigned_abs() <= MAX_DEBUG_OMT_COORD as u32,
+            "coordinates out of range"
+        );
+        let start_origin = self
+            .zone_map(self.initial_zone_id())
+            .and_then(|m| m.native.as_ref())
+            .context("teleport requires a scenario world")?
+            .origin;
+        let tx = target[0].checked_mul(24).context("target x overflow")?;
+        let ty = target[1].checked_mul(24).context("target y overflow")?;
+        let ax = tx
+            .checked_sub(start_origin[0])
+            .context("origin x overflow")?
+            .div_euclid(120)
+            .checked_mul(120)
+            .and_then(|v| v.checked_add(start_origin[0]))
+            .context("area x overflow")?;
+        let ay = ty
+            .checked_sub(start_origin[1])
+            .context("origin y overflow")?
+            .div_euclid(120)
+            .checked_mul(120)
+            .and_then(|v| v.checked_add(start_origin[1]))
+            .context("area y overflow")?;
+        let ox = u16::try_from(tx.checked_sub(ax).context("local x overflow")?)
+            .context("local x out of range")?
+            .min(119);
+        let oy = u16::try_from(ty.checked_sub(ay).context("local y overflow")?)
+            .context("local y out of range")?
+            .min(119);
+        self.cover_overmap(target, 15)?;
+        let origin = [ax, ay, target[2]];
+        let id = self
+            .native_floor_name(origin)
+            .context("missing floor name")?;
+        if self.zone_map(&id).is_none() {
+            self.ensure_debug_zone(maps, &id, origin)?;
+        }
+        self.debug_detach_for_teleport();
+        let center = keep_local.unwrap_or(Point {
+            x: (ox + 12).min(119),
+            y: (oy + 12).min(119),
+        });
+        let landing = self.pick_debug_landing(&id, ox, oy, center)?;
+        if id == self.active_zone() {
+            self.player = landing;
+            self.enter_water();
+            self.sight_epoch = self.sight_epoch.wrapping_add(1);
+            self.refresh_vehicle_sight();
+            self.observe();
+        } else {
+            self.debug_switch_zone(&id, landing)?;
+        }
+        Ok(landing)
+    }
+
+    fn pick_debug_landing(&self, id: &str, ox: u16, oy: u16, center: Point) -> Result<Point> {
+        let map = self.zone_map(id).context("missing target zone")?;
+        let actors = if id == self.active_zone() {
+            self.zombies.as_slice()
+        } else {
+            self.zones
+                .parked
+                .get(id)
+                .map_or(&[][..], |z| z.monsters.as_slice())
+        };
+        let safe = |p: Point| {
+            let open = map.standing_cost(p).is_some() || self.vehicle_in_zone(id, p).is_some();
+            open && self.npc_in_zone(id, p).is_none() && !actors.iter().any(|m| m.position == p)
+        };
+        if safe(center) {
+            return Ok(center);
+        }
+        let dist = |p: Point| p.x.abs_diff(center.x) + p.y.abs_diff(center.y);
+        let omt_hit = (oy..(oy + 24).min(map.height()))
+            .flat_map(|y| (ox..(ox + 24).min(map.width())).map(move |x| Point { x, y }))
+            .filter(|&p| safe(p))
+            .min_by_key(|&p| dist(p));
+        if let Some(p) = omt_hit {
+            return Ok(p);
+        }
+        let area_hit = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .filter(|&p| safe(p))
+            .min_by_key(|&p| dist(p));
+        Ok(area_hit.unwrap_or(center))
+    }
+
+    /// Swap active and parked zones without blocking on grabs, explosives,
+    /// active shells, or vehicle-door rules, while keeping zone transition hooks
+    /// (food temperature, monster clocks, lifecycle, moods, helm senses, water).
+    fn debug_switch_zone(&mut self, id: &str, landing: Point) -> Result<()> {
+        use super::zones::Zone;
+        let next_arc = self
+            .zones
+            .parked
+            .remove(id)
+            .with_context(|| format!("missing zone {id}"))?;
+        let mut next =
+            std::sync::Arc::try_unwrap(next_arc).unwrap_or_else(|shared| (*shared).clone());
+        self.resume_food_temperature(&mut next.ground);
+        self.park_offscreen(id);
+        next.resume_monster_clocks(self.elapsed_moves, self.layered_floors_enabled());
+        let previous = Zone {
+            map: std::mem::replace(&mut self.map, next.map),
+            player: std::mem::replace(&mut self.player, landing),
+            ground: self.items.change_ground(next.ground),
+            monsters: std::mem::replace(&mut self.zombies, next.monsters),
+            unplaced: std::mem::replace(&mut self.unplaced_monsters, next.unplaced),
+            charger: std::mem::replace(&mut self.charger, next.charger),
+            paused_at: self.elapsed_moves,
+        };
+        let old = self
+            .zones
+            .active
+            .replace(id.to_owned())
+            .unwrap_or_else(|| self.initial_zone_id().to_owned());
+        self.zones
+            .parked
+            .insert(old.clone(), std::sync::Arc::new(previous));
+        self.enter_environment(&old, id, next.paused_at);
+        self.enter_traps();
+        self.enter_settlement(next.paused_at);
+        self.refresh_vehicle_sight();
+        self.sync_helm_senses(&old);
+        self.change_senses_zone(&old, id);
+        let stayed = self.monster_slots();
+        self.advance_lifecycle(next.paused_at, true);
+        self.settle_moods(next.paused_at, &stayed);
+        self.enter_water();
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+        self.observe();
+        Ok(())
+    }
+
+    /// Move one floor up (`dz = 1`) or down (`dz = -1`) without stairs.
+    pub fn debug_step_z(&mut self, maps: &MapLibrary, dz: i8) -> Result<Point> {
+        self.ensure_debug_unlocked()?;
+        let [px, py] = self.atlas_position();
+        let next_z = i32::from(self.elevation()) + i32::from(dz);
+        ensure!((-10..=10).contains(&next_z), "Z-level limit reached");
+        self.debug_teleport_omt(maps, [px, py, next_z], Some(self.player))
+    }
+
+    /// Teleport the survivor to any tile `(x, y)` on the active map.
+    pub fn debug_teleport_local(&mut self, target: Point) -> Result<()> {
+        self.ensure_debug_unlocked()?;
+        ensure!(self.map.at(target).is_some(), "target outside the map");
+        self.debug_detach_for_teleport();
+        self.player = target;
+        self.enter_water();
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+        self.refresh_vehicle_sight();
+        self.observe();
+        Ok(())
+    }
+
+    /// Read-only mapgen diagnostic summary for the survivor's active zone.
+    pub fn debug_mapgen_info(&self) -> DebugMapgenInfo {
+        let omt_coords = self
+            .map
+            .absolute_position(self.player)
+            .map(|[x, y, z]| [x.div_euclid(24), y.div_euclid(24), z])
+            .unwrap_or_else(|| {
+                let [x, y] = self.atlas_position();
+                [x, y, i32::from(self.elevation())]
+            });
+        let omt_id = self
+            .scenario_terrain(omt_coords)
+            .or_else(|| self.drawn_terrain(self.player))
+            .unwrap_or("unknown")
+            .to_owned();
+        let (_, rotation_turns) = strip_rotation(&omt_id);
+        let section = self.map.floor_sections.iter().find(|s| {
+            let x = self.player.x;
+            let y = self.player.y;
+            x >= s.origin.x && x < s.origin.x + 24 && y >= s.origin.y && y < s.origin.y + 24
+        });
+        let mapgen_source = section
+            .map(|s| format!("{} ({},{})", s.map, s.origin.x, s.origin.y))
+            .unwrap_or_else(|| self.active_zone().to_owned());
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for v in self.vehicles() {
+            if v.zone == self.active_zone() && !v.is_upper_deck() {
+                *counts.entry(v.prototype.clone()).or_default() += 1;
+            }
+        }
+        let friendly_count = self
+            .zombies
+            .iter()
+            .filter(|m| m.on_survivors_side())
+            .count();
+        let monster_count = self.zombies.len();
+        let hostile_count = monster_count.saturating_sub(friendly_count);
+        let item_count = (0..self.map.height())
+            .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+            .map(|p| self.items.ground_batches(p).count())
+            .sum();
+        let radiation = self.exposure().map_or(0, |e| e.radiation);
+        let temperature_c = self.weather().map(|w| w.temperature_c);
+        let weather_id = self.weather().map(|w| w.id.clone());
+        DebugMapgenInfo {
+            zone_id: self.active_zone().to_owned(),
+            omt_id,
+            rotation_turns,
+            omt_coords,
+            mapgen_source,
+            seed: self.scenario_seed(),
+            wave: self.wave.map(|w| format!("{w:?}")),
+            vehicle_prototypes: counts.into_iter().collect(),
+            monster_count,
+            hostile_count,
+            friendly_count,
+            item_count,
+            light: self.light_at(self.player),
+            temperature_c,
+            radiation: radiation.into(),
+            weather_id,
+        }
+    }
+
+    /// Spawn a vehicle or multi-deck ship with full fuel/battery, upper decks
+    /// raised, and water-hull placement allowed on river/lake squares.
+    pub fn debug_spawn_vehicle(&mut self, prototype: &str, facing: Direction) -> Result<u32> {
+        self.ensure_debug_unlocked()?;
+        ensure!(self.vehicles_enabled(), "vehicles are disabled");
+        let needed = self.debug_vehicle_slot_count(prototype)?;
+        {
+            let state = self.debug_state().context("debug menu is locked")?;
+            ensure!(
+                state.spawned_vehicles.len().saturating_add(needed) <= MAX_DEBUG_VEHICLES,
+                "too many spawned debug vehicles (limit {MAX_DEBUG_VEHICLES})"
+            );
+        }
+        let (id, deck_ids) = self.spawn_debug_vehicle(prototype, facing)?;
+        let state = self.debug_state_mut()?;
+        ensure!(
+            state.spawned_vehicles.len().saturating_add(deck_ids.len()) <= MAX_DEBUG_VEHICLES,
+            "too many spawned debug vehicles (limit {MAX_DEBUG_VEHICLES})"
+        );
+        for vid in deck_ids {
+            state.spawned_vehicles.insert(vid);
+        }
+        self.refresh_vehicle_sight();
+        self.observe();
+        Ok(id)
+    }
+
+    /// Spawn one item with default ammo/charges/containers at the survivor's
+    /// feet (or nearest open adjacent tile). Uses a pure deterministic seed.
+    pub fn debug_wish_item(&mut self, id: &str) -> Result<Point> {
+        self.ensure_debug_unlocked()?;
+        ensure!(self.map.catalog().has_item(id), "unknown item {id}");
+        let seed = debug_seed(self.elapsed_moves, self.last_item_id(), 0x5749_5348);
+        let player = self.player;
+        let at = std::iter::once(player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| player.neighbor(d)),
+            )
+            .find(|&p| self.spawn_item(p, id, seed).is_ok())
+            .with_context(|| format!("no room to spawn {id}"))?;
+        Ok(at)
+    }
+
+    /// Spawn a monster (hostile or permanently friendly) on the nearest free
+    /// square around the survivor without altering world RNG or kill counts.
+    pub fn debug_spawn_monster(&mut self, id: &str, friendly: bool) -> Result<Point> {
+        self.ensure_debug_unlocked()?;
+        let data = self.map.catalog();
+        let def = data
+            .monster_definition(id)
+            .with_context(|| format!("unknown monster {id}"))?;
+        let is_free = |p: Point| {
+            self.map.at(p).is_some()
+                && p != self.player
+                && self.npc_at(p).is_none()
+                && !self.zombies.iter().any(|m| m.position == p)
+        };
+        let mut fallback = None;
+        let mut chosen = None;
+        'search: for radius in 1i32..=8 {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx.abs().max(dy.abs()) != radius {
+                        continue;
+                    }
+                    let x = i32::from(self.player.x) + dx;
+                    let y = i32::from(self.player.y) + dy;
+                    if x < 0 || y < 0 {
+                        continue;
+                    }
+                    let p = Point {
+                        x: x as u16,
+                        y: y as u16,
+                    };
+                    if !is_free(p) {
+                        continue;
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(p);
+                    }
+                    if self.map.standing_cost(p).is_some()
+                        && self.map.at(p).is_some_and(|c| def.allows_water_depth(c))
+                    {
+                        chosen = Some(p);
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let at = chosen
+            .or(fallback)
+            .with_context(|| format!("no free square near player for {id}"))?;
+        let seed = debug_seed(
+            self.elapsed_moves,
+            self.debug_state()
+                .map_or(0, |d| d.spawned_monsters.len() as u64),
+            0x4D4F_4E53,
+        );
+        let zone = self.active_zone().to_owned();
+        let slot = {
+            let state = self.debug_state_mut()?;
+            ensure!(
+                state.spawned_monsters.len() < MAX_DEBUG_MONSTERS,
+                "too many debug-spawned monsters"
+            );
+            state.alloc_slot()?
+        };
+        let mut actor = Monster::spawned(slot, at, def, data, seed)?;
+        if friendly {
+            actor.timers.friendly_until = Some(u64::MAX);
+        }
+        let insert_at = self.zombies.partition_point(|m| m.spawn_index < slot);
+        self.zombies.insert(insert_at, actor);
+        self.debug_state_mut()?.spawned_monsters.push(DebugMonster {
+            zone,
+            slot,
+            id: id.to_owned(),
+            at,
+            seed,
+            friendly,
+        });
+        Ok(at)
+    }
+
+    /// Remove every hostile creature in the active zone while preserving
+    /// allies/pets/ridden mounts and keeping snapshot accounting consistent.
+    pub fn debug_clear_area_monsters(&mut self) -> Result<usize> {
+        self.ensure_debug_unlocked()?;
+        let zone = self.active_zone().to_owned();
+        let ridden = self.ridden_slot();
+        let state = self
+            .features
+            .debug_mode
+            .as_deref_mut()
+            .filter(|d| d.unlocked)
+            .context("debug menu is locked")?;
+        let mut kept = Vec::with_capacity(self.zombies.len());
+        let mut count = 0usize;
+        let mut blocked = 0usize;
+        for actor in self.zombies.drain(..) {
+            if actor.on_survivors_side() || ridden == Some(actor.spawn_index) {
+                kept.push(actor);
+                continue;
+            }
+            let slot = actor.spawn_index;
+            if let Some(pos) = state
+                .spawned_monsters
+                .iter()
+                .position(|m| m.zone == zone && m.slot == slot)
+            {
+                state.spawned_monsters.remove(pos);
+                count += 1;
+            } else {
+                let key = (zone.clone(), slot);
+                if state.cleared_monsters.contains(&key) {
+                    count += 1;
+                } else if state.cleared_monsters.len() < MAX_CLEARED_MONSTERS {
+                    state.cleared_monsters.insert(key);
+                    count += 1;
+                } else {
+                    blocked += 1;
+                    kept.push(actor);
+                }
+            }
+        }
+        self.zombies = kept;
+        ensure!(
+            count > 0 || blocked == 0,
+            "cleared monster record limit reached ({MAX_CLEARED_MONSTERS})"
+        );
+        Ok(count)
+    }
+
+    /// Toggle full-map clairvoyance and night vision.
+    pub fn debug_toggle_clairvoyance(&mut self) -> Result<bool> {
+        let next = {
+            let state = self.debug_state_mut()?;
+            state.clairvoyance = !state.clairvoyance;
+            state.clairvoyance
+        };
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(next)
+    }
+
+    /// Toggle invulnerability (god mode).
+    pub fn debug_toggle_god_mode(&mut self) -> Result<bool> {
+        let state = self.debug_state_mut()?;
+        state.god_mode = !state.god_mode;
+        Ok(state.god_mode)
+    }
+
+    /// Restore all limbs, stamina, mana, bionic power, and clear pain, bleeding,
+    /// infection, radiation, hunger, thirst, fatigue, and sickness.
+    pub fn debug_full_heal(&mut self) -> Result<()> {
+        self.ensure_debug_unlocked()?;
+        if !self.debug_restore_all_limbs() {
+            self.hp = PLAYER_MAX_HP;
+        }
+        let stamina_max = self.stamina_max();
+        if let Some(s) = &mut self.survivor {
+            s.stamina = stamina_max;
+        }
+        self.regenerate_mana(u64::MAX);
+        self.add_bionic_power_j(u64::MAX);
+        if let Some(n) = &mut self.needs {
+            n.stored_kcal = n.healthy_kcal;
+            n.stomach_kcal = 0;
+            n.hunger = 0;
+            n.thirst = 0;
+            n.fatigue = 0;
+            n.sleep_deprivation = 0;
+            n.health = 0;
+            n.stimulant = 0;
+            n.sickness_seconds = 0;
+            n.bloated_seconds = 0;
+            n.parasites = false;
+            n.disease = None;
+            n.infestation = None;
+            n.death = None;
+        }
+        if let Some(e) = &mut self.environment {
+            e.exposure.radiation = 0;
+        }
+        self.debug_state_mut()?.healed = true;
+        Ok(())
+    }
+
+    /// Maximize every selectable skill and unlock all crafting recipes.
+    pub fn debug_boost_skills_and_recipes(&mut self) -> Result<usize> {
+        self.ensure_debug_unlocked()?;
+        let skill_ids: Vec<String> = self
+            .map
+            .catalog()
+            .character_catalog()?
+            .skills
+            .keys()
+            .cloned()
+            .collect();
+        let count = skill_ids.len();
+        if let Some(training) = &mut self.training {
+            for id in &skill_ids {
+                let prev = training.level(id);
+                training.skills.insert(id.clone(), DEBUG_SKILL_MAX);
+                training.practice.remove(id);
+                training.recovery.remove(id);
+                for earned in prev..DEBUG_SKILL_MAX {
+                    training.experience = training
+                        .experience
+                        .saturating_add(100 * (1 + u64::from(earned)).pow(2));
+                }
+            }
+            if let Some(s) = &mut self.survivor {
+                s.melee = training.level("melee");
+            }
+        }
+        let state = self.debug_state_mut()?;
+        state.skills_boosted = true;
+        state.recipes_unlocked = true;
+        Ok(count)
+    }
+
+    /// Jump the world clock forward by `seconds` without starving or killing
+    /// the survivor during mapgen/lighting inspection.
+    pub fn debug_advance_seconds(&mut self, seconds: u64) -> Result<()> {
+        self.ensure_debug_unlocked()?;
+        let delta = seconds
+            .checked_mul(u64::from(MOVES_PER_TURN))
+            .context("time jump overflow")?;
+        self.elapsed_moves = self
+            .elapsed_moves
+            .checked_add(delta)
+            .context("clock overflow")?;
+        self.debug_state_mut()?.time_jumped = true;
+        self.debug_refresh_weather();
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+
+    /// Jump forward to the next occurrence of `hour:minute` on the world calendar.
+    pub fn debug_set_time_of_day(&mut self, hour: u8, minute: u8) -> Result<u64> {
+        self.ensure_debug_unlocked()?;
+        ensure!(hour < 24 && minute < 60, "invalid time of day");
+        let calendar = self
+            .senses
+            .as_ref()
+            .map(|s| s.calendar)
+            .or_else(|| self.environment.as_ref().map(|e| e.calendar))
+            .context("calendar disabled")?;
+        let clock = calendar.at(self.elapsed_moves);
+        let now_sec =
+            u64::from(clock.hour) * 3600 + u64::from(clock.minute) * 60 + u64::from(clock.second);
+        let target_sec = u64::from(hour) * 3600 + u64::from(minute) * 60;
+        let delta = if target_sec >= now_sec {
+            target_sec - now_sec
+        } else {
+            86_400 - now_sec + target_sec
+        };
+        if delta > 0 {
+            self.debug_advance_seconds(delta)?;
+        }
+        Ok(delta)
+    }
+
+    /// Override the active weather deterministically until changed or cleared.
+    pub fn debug_set_weather(&mut self, weather_id: &str) -> Result<()> {
+        self.ensure_debug_unlocked()?;
+        ensure!(
+            self.map.catalog().has_weather(weather_id),
+            "unknown weather {weather_id}"
+        );
+        self.debug_state_mut()?.weather_override = Some(weather_id.to_owned());
+        self.debug_refresh_weather();
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+
+    fn debug_refresh_weather(&mut self) {
+        let override_id = self.debug_weather_override().map(str::to_owned);
+        let elapsed = self.elapsed_moves;
+        let data = self.map.catalog();
+        if let Some(e) = &mut self.environment {
+            let next = match override_id.as_deref() {
+                Some(id) => data.weather_with_id(e.calendar, e.seed, elapsed, id),
+                None => data.weather_at(e.calendar, e.seed, elapsed),
+            };
+            e.current = Some(next);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{vehicles::VehicleCatalog, Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    fn test_world_with_vehicle() -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["............"; 12],
+            "fill_ter": "t_floor",
+        }))
+        .expect("map spec");
+        let mut w = World::new(spec.build(data).expect("map"), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        let vehicles = VehicleCatalog::from_json(
+            &json!([
+                {
+                    "type": "vehicle_part",
+                    "id": "frame",
+                    "name": "frame",
+                    "item": "rock",
+                    "location": "structure",
+                    "symbol": "+",
+                    "durability": 100,
+                    "flags": ["INITIAL_PART"],
+                    "requirements": { "install": { "time": "1 m" }, "removal": { "time": "1 m" } }
+                },
+                {
+                    "type": "vehicle_part",
+                    "id": "seat",
+                    "name": "seat",
+                    "item": "rock",
+                    "location": "center",
+                    "symbol": "#",
+                    "durability": 100,
+                    "flags": ["SEAT", "BOARDABLE"],
+                    "requirements": { "install": { "time": "1 m" }, "removal": { "time": "1 m" } }
+                },
+                {
+                    "type": "vehicle_part",
+                    "id": "wheel",
+                    "name": "wheel",
+                    "item": "rock",
+                    "location": "under",
+                    "symbol": "o",
+                    "durability": 100,
+                    "flags": ["WHEEL", "STEERABLE"],
+                    "requirements": { "install": { "time": "1 m" }, "removal": { "time": "1 m" } }
+                },
+                {
+                    "id": "test_decker",
+                    "type": "vehicle",
+                    "name": "Test Decker",
+                    "parts": [
+                        { "x": 0, "y": 0, "z": 0, "parts": ["frame", "seat", "wheel"] },
+                        { "x": 0, "y": 0, "z": 1, "parts": ["frame", "seat"] }
+                    ]
+                }
+            ])
+            .to_string(),
+        )
+        .expect("vehicle catalog");
+        w.enable_vehicles(&vehicles, Calendar::default()).unwrap();
+        assert!(w.unlock_debug_menu());
+        w
+    }
+
+    /// `debug_spawn_vehicle` must check `MAX_DEBUG_VEHICLES` including upper
+    /// decks before spawning, leaving `fleet` and `spawned_vehicles` untouched.
+    #[test]
+    fn spawn_vehicle_rejects_before_exceeding_cap_with_decks() {
+        let mut w = test_world_with_vehicle();
+        let state = w.features.debug_mode.as_deref_mut().unwrap();
+        for id in 1000..(1000 + MAX_DEBUG_VEHICLES as u32 - 1) {
+            state.spawned_vehicles.insert(id);
+        }
+        assert_eq!(w.debug_vehicle_slot_count("test_decker").unwrap(), 2);
+        let err = w
+            .debug_spawn_vehicle("test_decker", Direction::North)
+            .unwrap_err();
+        assert!(err.to_string().contains("too many spawned debug vehicles"));
+        assert_eq!(w.vehicles().count(), 0);
+        assert_eq!(
+            w.features
+                .debug_mode
+                .as_deref()
+                .unwrap()
+                .spawned_vehicles
+                .len(),
+            MAX_DEBUG_VEHICLES - 1
+        );
+    }
+
+    /// `debug_clear_area_monsters` must never drop a non-debug monster without
+    /// recording it in `cleared_monsters`, while still clearing debug-spawned
+    /// monsters even when the cleared record set is already at cap.
+    #[test]
+    fn clear_area_monsters_respects_cap_without_desync() {
+        let mut w = test_world_with_vehicle();
+        let zone = w.active_zone().to_owned();
+        let def = w
+            .map
+            .catalog()
+            .monster_definition("mon_zombie")
+            .expect("mon_zombie");
+        let native = Monster::spawned(1, Point { x: 2, y: 2 }, def, w.map.catalog(), 1).unwrap();
+        w.zombies.push(native);
+        {
+            let state = w.features.debug_mode.as_deref_mut().unwrap();
+            for slot in 100..(100 + MAX_CLEARED_MONSTERS) {
+                state.cleared_monsters.insert((zone.clone(), slot));
+            }
+        }
+        // Only the native monster is present and cap is full -> refuse cleanly.
+        let err = w.debug_clear_area_monsters().unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("cleared monster record limit reached"));
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.zombies[0].spawn_index, 1);
+
+        // Adding a debug-spawned hostile lets the debug monster clear while the
+        // native monster remains alive instead of disappearing unrecorded.
+        w.debug_spawn_monster("mon_zombie", false).unwrap();
+        assert_eq!(w.zombies.len(), 2);
+        let cleared = w.debug_clear_area_monsters().unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.zombies[0].spawn_index, 1);
+        assert_eq!(
+            w.features
+                .debug_mode
+                .as_deref()
+                .unwrap()
+                .cleared_monsters
+                .len(),
+            MAX_CLEARED_MONSTERS
+        );
+    }
+
+    /// `debug_reveal_overmap` must check `MAX_REVEALED_OVERMAPS` before
+    /// modifying tiles or generating overmaps.
+    #[test]
+    fn reveal_overmap_rejects_at_cap_before_revealing() {
+        let mut w = test_world_with_vehicle();
+        {
+            let state = w.features.debug_mode.as_deref_mut().unwrap();
+            for i in 0..MAX_REVEALED_OVERMAPS as i32 {
+                state.revealed_overmaps.insert([i + 100, 0, 0]);
+            }
+        }
+        let err = w.debug_reveal_overmap(false).unwrap_err();
+        assert!(err.to_string().contains("too many revealed overmap areas"));
+        assert_eq!(
+            w.features
+                .debug_mode
+                .as_deref()
+                .unwrap()
+                .revealed_overmaps
+                .len(),
+            MAX_REVEALED_OVERMAPS
+        );
+    }
+
+    /// Extreme `[cx, cy]` values must be rejected by `DebugMode::validate`,
+    /// `debug_teleport_omt`, and `cover_overmap` instead of overflowing `i32`.
+    #[test]
+    fn extreme_omt_coords_rejected_before_overflow() {
+        let mut w = test_world_with_vehicle();
+        let initial = w.clone();
+        w.features
+            .debug_mode
+            .as_deref_mut()
+            .unwrap()
+            .revealed_overmaps
+            .insert([MAX_DEBUG_OMT_COORD + 1, 0, 0]);
+        let err = w
+            .features
+            .debug_mode
+            .as_deref()
+            .unwrap()
+            .validate(&w, &initial)
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid revealed overmap entry"));
+
+        let err = w
+            .cover_overmap([i32::MAX, 0, 0], DEBUG_REVEAL_RADIUS)
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid overmap cover request"));
+
+        let (_, maps) = crate::catalog::checkout::checkout();
+        let err = w
+            .debug_teleport_omt(maps, [i32::MAX, 0, 0], None)
+            .unwrap_err();
+        assert!(err.to_string().contains("coordinates out of range"));
+    }
+
+    /// `debug_switch_zone` must invoke `resume_monster_clocks` (expiring stale
+    /// sightings on layered floors) when returning to a previously visited zone.
+    #[test]
+    fn switch_zone_resumes_monster_clocks_on_return() {
+        let mut w = test_world_with_vehicle();
+        let data = w.map.catalog();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["............"; 12],
+            "fill_ter": "t_floor",
+        }))
+        .expect("map spec");
+        let def = data.monster_definition("mon_zombie").expect("mon_zombie");
+        let mut parked_mon = Monster::spawned(5, Point { x: 3, y: 3 }, def, data, 7).unwrap();
+        parked_mon.last_seen = Some((Point { x: 0, y: 0 }, 10));
+        let start_id = w.active_zone().to_owned();
+        let next_zone = super::super::zones::Zone {
+            map: spec.build(data).unwrap(),
+            player: Point { x: 0, y: 0 },
+            ground: super::super::items::Ground::empty(),
+            monsters: vec![parked_mon],
+            unplaced: 0,
+            charger: None,
+            paused_at: 0,
+        };
+        w.zones
+            .parked
+            .insert("other".to_owned(), std::sync::Arc::new(next_zone));
+        w.elapsed_moves = 500;
+        w.debug_switch_zone("other", Point { x: 1, y: 1 }).unwrap();
+        assert_eq!(w.active_zone(), "other");
+        assert_ne!(w.active_zone(), start_id);
+        assert_eq!(w.zombies.len(), 1);
+        let expected = if w.layered_floors_enabled() {
+            None
+        } else {
+            Some((Point { x: 0, y: 0 }, 510))
+        };
+        assert_eq!(w.zombies[0].last_seen, expected);
+    }
+}

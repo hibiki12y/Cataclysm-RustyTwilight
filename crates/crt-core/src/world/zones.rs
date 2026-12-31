@@ -37,7 +37,7 @@ pub(super) struct Zone<'a> {
 impl Zone<'_> {
     /// Old sessions suspended a monster's last sighting while away.
     /// Layered campaigns age it on the same clock as its stun and rally.
-    fn resume_monster_clocks(&mut self, now: u64, layered: bool) {
+    pub(super) fn resume_monster_clocks(&mut self, now: u64, layered: bool) {
         let away = now.saturating_sub(self.paused_at);
         for actor in &mut self.monsters {
             actor.expire_friendship(now);

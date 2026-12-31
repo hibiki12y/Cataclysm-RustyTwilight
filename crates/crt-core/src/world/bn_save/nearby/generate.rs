@@ -623,6 +623,68 @@ impl<'a> World<'a> {
         .then_some((id, target))
     }
 
+    /// Cover overmap grids around `center` up to `radius` OMTs (debug tools).
+    pub(in crate::world) fn cover_overmap(&mut self, center: Abs, radius: i32) -> Result<()> {
+        ensure!(
+            center[0].unsigned_abs() <= crate::world::debug_tools::MAX_DEBUG_OMT_COORD as u32
+                && center[1].unsigned_abs()
+                    <= crate::world::debug_tools::MAX_DEBUG_OMT_COORD as u32
+                && (0..=crate::world::debug_tools::DEBUG_REVEAL_RADIUS).contains(&radius),
+            "invalid overmap cover request"
+        );
+        let data = self.map.catalog();
+        let unsaved = self.unsaved.as_mut().context("no scenario overmap")?;
+        if let Some(plan) = &mut Arc::make_mut(&mut unsaved.atlas).scenario {
+            plan.cover(data, center, radius)?;
+        }
+        Ok(())
+    }
+
+    /// Re-cover the start area and saved debug reveals after checking bounds.
+    fn cover_debug_overmaps(&mut self, saved: &crate::WorldSnapshot) -> Result<()> {
+        let max = crate::world::debug_tools::MAX_REVEALED_OVERMAPS;
+        let revealed: Vec<[i32; 3]> = saved.debug_revealed_overmaps().take(max + 1).collect();
+        ensure!(revealed.len() <= max, "too many revealed overmap areas");
+        let start = self
+            .zone_map(self.initial_zone_id())
+            .and_then(|m| m.native.as_ref())
+            .context("missing native start")?
+            .origin;
+        let radius = crate::world::debug_tools::DEBUG_REVEAL_RADIUS;
+        self.cover_overmap(
+            [start[0].div_euclid(24), start[1].div_euclid(24), 0],
+            radius,
+        )?;
+        for [cx, cy, z] in revealed {
+            ensure!(
+                cx.unsigned_abs() <= crate::world::debug_tools::MAX_DEBUG_OMT_COORD as u32
+                    && cy.unsigned_abs() <= crate::world::debug_tools::MAX_DEBUG_OMT_COORD as u32
+                    && (z == crate::world::debug_tools::ALL_Z_LEVELS || (-10..=10).contains(&z)),
+                "invalid revealed overmap entry"
+            );
+            self.cover_overmap([cx, cy, 0], radius)?;
+        }
+        Ok(())
+    }
+
+    /// Materialize a `5×5`-aligned scenario area for debug teleport without
+    /// requiring adjacency to an already visited zone.
+    pub(in crate::world) fn ensure_debug_zone(
+        &mut self,
+        maps: &MapLibrary,
+        id: &str,
+        origin: Abs,
+    ) -> Result<()> {
+        let unsaved = self.unsaved.as_ref().context("no drawn ground")?;
+        ensure!(
+            !unsaved.atlas.capped
+                && (-10..=10).contains(&origin[2])
+                && self.visited_zones().count() < self.most_areas(),
+            "cannot materialize zone {id}"
+        );
+        self.draw_beside(maps, id.to_owned(), origin, (None, true))
+    }
+
     /// Draw the area and keep it as one that the survivor has not entered.
     /// Open air is enough for the deck of a vehicle.
     fn draw_area(
@@ -969,7 +1031,15 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
     ) -> Result<()> {
         let areas = Self::drawn_areas(saved.unsaved());
+        let scenario_debug = saved.debug_menu_unlocked()
+            && self
+                .unsaved
+                .as_ref()
+                .is_some_and(|u| u.atlas.scenario.is_some());
         if areas.is_empty() {
+            if scenario_debug {
+                self.cover_debug_overmaps(saved)?;
+            }
             return Ok(());
         }
         let unsaved = self.unsaved.as_ref().context("unexpected drawn BN areas")?;
@@ -989,13 +1059,16 @@ impl<'a> World<'a> {
         // Every scenario area was reached from the start. Reject missing
         // intermediate areas before generating any distant overmaps. An
         // imported world may have additional roots in its original save.
-        if unsaved.atlas.scenario.is_some() {
+        if unsaved.atlas.scenario.is_some() && !saved.debug_menu_unlocked() {
             let connected = if self.in_wave(gates::W_SRCF_ELEVATOR_UNVISITED) {
                 scenario::connected_areas_with_shafts(start, &areas)
             } else {
                 scenario::connected_areas(start, &areas)
             };
             ensure!(connected, "disconnected scenario areas");
+        }
+        if scenario_debug {
+            self.cover_debug_overmaps(saved)?;
         }
         // A save can name a floor that is there only for a deck.
         let for_deck = self.in_wave(gates::VEH_DECKS);

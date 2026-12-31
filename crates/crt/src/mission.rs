@@ -4,6 +4,7 @@ mod campaign;
 mod clock;
 mod community;
 mod crafting;
+mod debug_overmap;
 pub use clock::ClockStart;
 mod diary;
 #[cfg(test)]

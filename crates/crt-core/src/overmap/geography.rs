@@ -651,6 +651,17 @@ impl ScenarioMap {
         })
     }
 
+    /// Every non-default generated tile across covered overmaps, in absolute
+    /// OMT coordinates `(x, y, z)` with its raw terrain id.
+    pub(crate) fn indexed_tiles(&self) -> impl Iterator<Item = (Tile, &str)> + '_ {
+        self.grids.values().flat_map(|grid| {
+            grid.tiles.iter().map(move |(&[x, y, z], id)| {
+                let [ax, ay] = grid.abs([x, y]);
+                ([ax, ay, z], id.as_str())
+            })
+        })
+    }
+
     pub(crate) fn section_seed(&self, mut at: Tile) -> u64 {
         // Every submerged shore follows the waterline drawn at the surface.
         if self.label(at) == Some("lake_underwater_shore") {

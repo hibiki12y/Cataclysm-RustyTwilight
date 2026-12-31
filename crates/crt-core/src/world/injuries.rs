@@ -695,7 +695,7 @@ impl World<'_> {
     }
     /// Harm from within, which BN applies past armor and shields.
     pub(super) fn receive_unshielded(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) {
-        if damage == 0 {
+        if damage == 0 || self.debug_god_mode() {
             return;
         }
         self.note_slime_hit(damage);
@@ -740,6 +740,9 @@ impl World<'_> {
         units: impl IntoIterator<Item = (DamageType, u16)>,
         bleed_flag: bool,
     ) {
+        if self.debug_god_mode() {
+            return;
+        }
         let can_bleed = !self.prevents_bleeding();
         let care = self.dressing_care();
         let lost = self.injuries.as_mut().expect("enabled").hit(
@@ -780,6 +783,9 @@ impl World<'_> {
     }
 
     pub(super) fn effect_damage(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
+        if amount > 0 && self.debug_god_mode() {
+            return;
+        }
         let care = self.dressing_care();
         let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
         let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
@@ -997,6 +1003,9 @@ impl World<'_> {
 
     /// Starvation, dehydration and overdoses target the torso directly.
     pub(super) fn die_from_needs(&mut self) {
+        if self.debug_god_mode() {
+            return;
+        }
         if let Some(health) = &mut self.injuries {
             health.parts[BodyPart::Torso.main_index()].hp = 0;
         }
@@ -1008,6 +1017,9 @@ impl World<'_> {
 
     /// Every body part at once, as the portal takes them.
     pub(super) fn give_up_life(&mut self) {
+        if self.debug_god_mode() {
+            return;
+        }
         if let Some(health) = &mut self.injuries {
             for (id, part) in BodyPart::MAIN.into_iter().zip(&mut health.parts) {
                 part.hp = 0;
@@ -1015,6 +1027,26 @@ impl World<'_> {
             }
         }
         self.die_from_needs();
+    }
+
+    /// Restore every body part to full health and clear bleeding, fractures,
+    /// bites, infections, and pain (used solely by the unlocked debug menu).
+    pub(in crate::world) fn debug_restore_all_limbs(&mut self) -> bool {
+        let Some(health) = &mut self.injuries else {
+            return false;
+        };
+        for part in &mut health.parts {
+            part.hp = part.max_hp;
+            part.fractured = false;
+            part.bleeding = 0;
+            part.bleed_seconds = 0;
+            part.bitten = false;
+            part.infected = false;
+            part.wound_seconds = 0;
+        }
+        health.pain = 0;
+        self.hp = health.vital_health();
+        true
     }
 
     /// Advance an explicit amount of world time, in hundredths of a second.

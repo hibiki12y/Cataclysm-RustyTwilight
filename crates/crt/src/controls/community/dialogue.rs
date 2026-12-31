@@ -178,6 +178,7 @@ impl Session<'_> {
             // Without a gun the map stays.
             After::Aim => return drop(self.begin_aim(None)),
             After::Distractions => return drop(self.open_panel("distractions")),
+            After::Debug => return drop(self.open_panel(crate::controls::debug_menu::PANEL.id)),
             After::Trade(id) => (id, None),
             After::Lessons { id, quest } => (id, quest),
         };

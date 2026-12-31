@@ -326,9 +326,11 @@ impl Actor {
         // A creature of a BN save can stand inside the rock of the temple.
         let entombed = world.in_wave(crate::world::gates::COMBAT_TEMPLE_TRAPS)
             && crate::world::traps::temple_rock(cell);
+        let debug_spawned = world.debug_menu_unlocked() && source.spawn_index >= 0xE000_0000;
         ensure!(
             carried
                 || entombed
+                || debug_spawned
                 || if gait {
                     initial.map.perch(self.position)
                 } else {
@@ -490,6 +492,11 @@ impl Area {
         initial.map.restore_delta(&self.map)?;
         // The snapshot holds every phantasm that is left, imported ones too.
         initial.zombies.retain(|m| !m.is_hallucination());
+        if world.debug_menu_unlocked() {
+            initial
+                .zombies
+                .retain(|m| !world.debug_cleared_slot(&self.id, m.spawn_index));
+        }
         // The event corroborates the site edit on restore. Navigation copies
         // deliberately omit statistics and only need the verified tile.
         ensure!(
@@ -497,6 +504,7 @@ impl Area {
                 || world.may_hover(&initial.map, self.player)
                 || !active && world.is_bare_floor(&self.id)
                 || world.between_bars(&initial.map, self.player)
+                || world.debug_menu_unlocked()
                 || world.on_exhumed_grave(&self.id, &initial.map, self.player)
                     && world.statistics().is_some_and(|stats| {
                         stats.rows().any(|(event, count)| {
@@ -509,7 +517,11 @@ impl Area {
             self.charger == initial.charger && self.unplaced == initial.unplaced_monsters,
             "zone setup changed"
         );
-        let real = |a: &&Actor| a.summon.is_none() && a.hallucination.is_none();
+        let real = |a: &&Actor| {
+            a.summon.is_none()
+                && a.hallucination.is_none()
+                && world.debug_spawned_slot(&self.id, a.slot).is_none()
+        };
         let caught = self.contained.iter().map(|c| &c.actor);
         ensure!(
             self.monsters
@@ -572,6 +584,20 @@ impl Area {
                     "duplicate hallucination slot"
                 );
                 initial.zombies.push(restored);
+            }
+            if let Some(spec) = world.debug_spawned_slot(&self.id, actor.slot) {
+                let restored = world.restore_debug_monster(spec)?;
+                let pos = initial
+                    .zombies
+                    .partition_point(|m| m.spawn_index < actor.slot);
+                ensure!(
+                    initial
+                        .zombies
+                        .get(pos)
+                        .map_or(true, |m| m.spawn_index != actor.slot),
+                    "duplicate debug monster slot"
+                );
+                initial.zombies.insert(pos, restored);
             }
             ensure!(
                 actor.timers.webbed <= 3
@@ -722,7 +748,11 @@ impl<'a> World<'a> {
         restored.timers.state.validate(self, map, restored, now)?;
         self.validate_pet_orders(restored)?;
         self.validate_gun_clocks(restored, now)?;
-        self.validate_friendship(restored, now)?;
+        if !(self.debug_is_friendly_spawn(restored.spawn_index)
+            && restored.timers.friendly_until == Some(u64::MAX))
+        {
+            self.validate_friendship(restored, now)?;
+        }
         self.validate_burning(restored, now)?;
         self.validate_emits(restored, now)?;
         self.validate_pet_bond(restored)?;

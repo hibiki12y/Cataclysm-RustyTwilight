@@ -314,11 +314,19 @@ impl World<'_> {
             }
             if tick % 60 == 0 {
                 let managed = self.in_wave(gates::SM_PARKED_FIELDS);
+                let weather_override = self.debug_weather_override().map(str::to_owned);
                 let e = self.environment.as_mut().expect("enabled");
-                let next = self
-                    .map
-                    .catalog()
-                    .weather_at(e.calendar, e.seed, tick * SECOND);
+                let next = match weather_override.as_deref() {
+                    Some(id) => {
+                        self.map
+                            .catalog()
+                            .weather_with_id(e.calendar, e.seed, tick * SECOND, id)
+                    }
+                    None => self
+                        .map
+                        .catalog()
+                        .weather_at(e.calendar, e.seed, tick * SECOND),
+                };
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
                 let habits = Habits { hazards, fuel };
                 let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, habits);
@@ -349,13 +357,21 @@ impl World<'_> {
         // forecast uses the calendar minute, whereas fields and exposure
         // age only after a full minute of play. Keep the live weather in
         // sync with restore_environment without charging an extra tick.
+        let weather_override = self.debug_weather_override().map(str::to_owned);
         let e = self.environment.as_mut().expect("enabled");
         let sampled = start.max(self.elapsed_moves / MINUTE * MINUTE);
         if e.calendar.ticks_between(sampled, self.elapsed_moves, 60) > 0 {
-            let next = self
-                .map
-                .catalog()
-                .weather_at(e.calendar, e.seed, self.elapsed_moves);
+            let next = match weather_override.as_deref() {
+                Some(id) => {
+                    self.map
+                        .catalog()
+                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
+                }
+                None => self
+                    .map
+                    .catalog()
+                    .weather_at(e.calendar, e.seed, self.elapsed_moves),
+            };
             let changed = e.current.as_ref().is_some_and(|old| old.id != next.id);
             e.current = Some(next);
             if changed {
@@ -485,14 +501,21 @@ impl World<'_> {
         for (id, fields) in &saved.parked {
             fields.validate(self.zone_map(id).context("missing field zone")?, self)?;
         }
+        let weather_override = self.debug_weather_override().map(str::to_owned);
         self.environment = Some(Environment {
             calendar: e.calendar,
             seed: e.seed,
-            current: Some(
-                self.map
+            current: Some(match weather_override.as_deref() {
+                Some(id) => {
+                    self.map
+                        .catalog()
+                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
+                }
+                None => self
+                    .map
                     .catalog()
                     .weather_at(e.calendar, e.seed, self.elapsed_moves),
-            ),
+            }),
             ..saved.clone()
         });
         self.update_lightning();
