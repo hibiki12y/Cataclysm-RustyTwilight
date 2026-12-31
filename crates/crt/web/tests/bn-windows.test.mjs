@@ -384,3 +384,32 @@ test('watch sidebar hint wraps and submitted editor consumes Escape with waiting
   assert.match(panels, /대기 중… 응답을 기다립니다/);
   assert.match(panels, /input\.readOnly = waitLocked;/);
 });
+
+// What: R/Shift+R opens the restart confirmation while the scenario Victory
+// panel is open (#494), instead of being dropped by the panel handler.
+// Why: the sidebar advertises "R to restart" / "R 재시작" while Victory is open.
+// How: call translateDomKey directly on a finished scenario Victory snapshot.
+test('R triggers restart while scenario Victory panel is open', async () => {
+  const { translateDomKey } = await import('../protocol.js');
+  const victory = {
+    overmap_mini: { kind: 'scenario' },
+    hud: { finished: true },
+    map: false,
+    mode: 'panel',
+    list: { id: 'victory', rows: [] },
+  };
+  for (const ev of [
+    { key: 'R', code: 'KeyR', shiftKey: true },
+    { key: 'r', code: 'KeyR', shiftKey: false },
+  ]) {
+    assert.deepEqual(translateDomKey(ev, victory, { keymap: 'bn' }), {
+      kind: 'command',
+      command: { cmd: 'restart' },
+    });
+  }
+  const unfinished = { ...victory, hud: { finished: false } };
+  assert.equal(
+    translateDomKey({ key: 'R', code: 'KeyR', shiftKey: true }, unfinished, { keymap: 'bn' }),
+    null,
+  );
+});

@@ -637,7 +637,7 @@ test('character sheet and crafting tabs reserve room for KO bionics and full tab
   assert.match(css, /"skills bionics \." minmax\(0, 1fr\) \/ 29ch 34ch 27ch;/);
   assert.match(css, /\.is-scenario > \.char-sheet-grid > \.cs-box \{[^}]*padding-bottom: 4px;/);
   assert.match(css, /\.cs-notes \{[^}]*padding: 4px 1ch;/);
-  assert.match(css, /\.viewport-modal:has\(> \.recipe-categories\) \{ --header: 38ch; \}/);
+  assert.match(css, /\.viewport-modal:has\(> \.recipe-categories\) \{ --header: 22ch; \}/);
   assert.match(css, /\.viewport-modal > \.recipe-categories \{ gap: 1ch; padding: 0 1ch; \}/);
   assert.match(css, /\.recipe-subcategories \{ gap: 0\.5ch; margin-right: 39ch; padding: 0 0\.5ch; border: 0; \}/);
   assert.match(css, /\.recipe-subcategories \.recipe-tab\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); box-shadow: none; \}/);
