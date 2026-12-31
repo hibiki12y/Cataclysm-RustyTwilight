@@ -400,6 +400,8 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         Mode::Mobility if game.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
         Mode::Open | Mode::Close if game.mission.scenario_world() => ('8', '4', '2', '6'),
+        // `w` toggles visible weather on Wave 18+ (`UI_OVERMAP_OVERLAYS`).
+        Mode::Overmap => ('8', '4', '2', '6'),
         // Left and right would leave the resident and drop the draft.
         Mode::Community if game.community.drafting(&game.mission.world) => ('k', 'h', 'j', 'l'),
         // The arrows drive, as on the map. K would switch every freezer.
@@ -472,7 +474,7 @@ mod tests {
         ("reach", "wasd--", |g| g.mode = Mode::Reach),
         ("treat", "wasd--", |g| g.mode = Mode::Treat),
         ("combat", "wasd--", |g| g.mode = Mode::Combat),
-        ("overmap", "wasd--", |g| g.mode = Mode::Overmap),
+        ("overmap", "8426--", |g| g.mode = Mode::Overmap),
         ("inventory", "wasd--", |g| g.mode = Mode::Inventory),
         ("aim", "wasd.-", |g| {
             g.mode = Mode::Aim;

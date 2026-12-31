@@ -352,7 +352,9 @@ pub(super) mod tests {
     #[test]
     fn chart_keys_do_not_escape_the_confirmation() {
         let mut play = Play::new();
-        play.keys(&[KeyCode::Char('m'), KeyCode::Down, KeyCode::Char('w')]);
+        // On Wave 18+, `w` toggles visible weather (`TOGGLE_OVERMAP_WEATHER`),
+        // so pan north with the arrow key (mapped to `8` in `Mode::Overmap`).
+        play.keys(&[KeyCode::Char('m'), KeyCode::Down, KeyCode::Up]);
         // The open map is saved. Its private preview and questions are not.
         let before = encode(&play.game);
         assert_eq!(play.game.overmap_center(), play.game.overmap_player());

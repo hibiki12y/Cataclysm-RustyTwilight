@@ -260,7 +260,7 @@ impl World<'_> {
         }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(s);
-        self.observe();
+        self.observe_without_vehicles();
         Ok(())
     }
 }

@@ -1700,6 +1700,16 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn observe(&mut self) {
+        self.observe_inner(true);
+    }
+
+    /// Rebuild transient sight caches during snapshot restore without mutating
+    /// persisted vehicle memory that was absent from the loaded snapshot.
+    pub(in crate::world) fn observe_without_vehicles(&mut self) {
+        self.observe_inner(false);
+    }
+
+    fn observe_inner(&mut self, update_vehicles: bool) {
         // The adjacent map's reserved return square is not an observer.
         // The action will refresh the real sight after restoring the map.
         if self.senses.is_none() || self.zones.edge.is_some() {
@@ -1734,7 +1744,9 @@ impl World<'_> {
                 .as_ref()
                 .is_some_and(|(p, r, u)| *p == self.player && *r == VIEW && u.is_empty())
         {
-            self.update_vehicle_memory(None);
+            if update_vehicles {
+                self.update_vehicle_memory(None);
+            }
             return;
         }
         let mut pass = self.sight_pass();
@@ -1751,7 +1763,9 @@ impl World<'_> {
             pass.light.as_ref().map_or(0, |light| light.id),
         ));
         if s.observed == key {
-            self.update_vehicle_memory(Some(&pass));
+            if update_vehicles {
+                self.update_vehicle_memory(Some(&pass));
+            }
             return;
         }
         s.observed = key;
@@ -1832,7 +1846,9 @@ impl World<'_> {
             }
         }
         self.remember_openings();
-        self.update_vehicle_memory(Some(&pass));
+        if update_vehicles {
+            self.update_vehicle_memory(Some(&pass));
+        }
     }
 
     /// Take the scent of the survivor again. BN forgets the old trail when
