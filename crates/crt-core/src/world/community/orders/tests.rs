@@ -1130,3 +1130,53 @@ fn a_game_opens_after_a_theft() {
         assert_eq!(open(&old).is_ok_and(|w| save(&w) == kept), forgiven);
     }
 }
+
+/// What: a save remains loadable after closing the door where a companion
+/// previously settled (#341), while an out-of-bounds camp position is still
+/// rejected. Why: `save.rs:441` required `standing_cost(camp.position)` even
+/// though closing a doorway later is a legal action. How: settle a follower on
+/// an open door, have them follow away, close the door with `Action::Close`,
+/// reload the snapshot, and test an out-of-bounds camp coordinate.
+#[test]
+fn camp_under_closed_door_reloads_cleanly() {
+    let mut w = world_with(&["...#...", "...'...", "...#..."], at(2, 1), Wave::CURRENT);
+    let initial = w.clone();
+    let id = w.spawn_npc("guard", at(3, 1)).unwrap();
+    w.npc_mut(id).duty = Duty::Follow;
+    w.npc_mut(id).strength = 8;
+    w.npc_mut(id).hp = w.npc_mut(id).max_hp();
+    assert_eq!(w.map.at(at(3, 1)).unwrap().terrain.id, "t_door_o");
+    w.interact_npc(id, crate::community::NpcAction::Settle)
+        .unwrap();
+    assert_eq!(w.camp().unwrap().position, at(3, 1));
+    w.interact_npc(id, crate::community::NpcAction::Follow)
+        .unwrap();
+    w.npc_mut(id).position = at(1, 1);
+    assert_eq!(
+        w.apply(Action::Close(crate::Direction::East)),
+        crate::Outcome::Closed
+    );
+    assert_eq!(w.map.at(at(3, 1)).unwrap().terrain.id, "t_door_c");
+    assert_ne!(w.npc(id).unwrap().position, at(3, 1));
+    assert!(w.map.standing_cost(at(3, 1)).is_none());
+
+    let snap = w.snapshot().unwrap();
+    let mut reloaded = initial.clone();
+    reloaded
+        .restore_snapshot(&snap, |_| unreachable!())
+        .expect("closed-door camp must reload");
+    assert_eq!(reloaded.camp().unwrap().position, at(3, 1));
+    assert_eq!(reloaded.map.at(at(3, 1)).unwrap().terrain.id, "t_door_c");
+
+    let mut bad_json = serde_json::to_value(&snap).unwrap();
+    let camps = bad_json["community"]["camps"].as_object_mut().unwrap();
+    let first = camps.values_mut().next().unwrap();
+    first["position"] = serde_json::json!({"x": 999, "y": 999});
+    let bad: WorldSnapshot = serde_json::from_value(bad_json).unwrap();
+    let err = initial
+        .clone()
+        .restore_snapshot(&bad, |_| unreachable!())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("invalid camp"), "{err}");
+}
