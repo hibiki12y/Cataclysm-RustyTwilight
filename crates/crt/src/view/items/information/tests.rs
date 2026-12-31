@@ -37,9 +37,11 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
         told("knife_combat", Language::En),
         "Material: Plastic, Steel\n\
          Volume: 0.500 L  Weight: 0.56 kg\n\
-         Category: WEAPONS\n--\nText.\n--\n\
+         Category: WEAPONS\n\
+         Weapon Category: Knives\n--\nText.\n--\n\
          Melee damage: Bash: 2  Pierce: 18  To-hit bonus: +1\n\
          Moves per attack: 82\nStamina Cost: 84\n--\n\
+         Techniques when wielded: Rapid Strike\n--\n\
          Used on:\n  Category: [Submachine Guns] or [Rifles] or [Machine Guns] \
          or [Gatling Guns] or [Shotguns] or [Crossbows]\nLocation: underbarrel\n--\n\
          Has level 19 butchering quality.\n\
@@ -47,9 +49,10 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
          Has level 1 fine cutting quality."
     );
     let ko = told("knife_combat", Language::Ko);
-    assert!(ko.contains("부피: 0.500 L  무게: 0.56 kg\n분류: 무기\n--\n"));
+    assert!(ko.contains("부피: 0.500 L  무게: 0.56 kg\n분류: 무기\n무기 분류: "));
     assert!(ko.contains("근접 피해: 타격 피해:2  관통 피해:18  추가 명중률:+1\n"));
     assert!(ko.contains("공격 당 행동력 소모: 82\n지구력 소모량: 84\n"));
+    assert!(ko.contains("장비 시 기술: "));
     assert!(ko.contains("1단계 cutting 기능."));
 }
 
