@@ -611,3 +611,109 @@ fn sight_refreshes_after_door_fittings_and_lock_vehicles() {
     }
     assert!(broke, "expected lock_vehicles to break SECURITY part");
 }
+
+/// What: unobstructed mounts of a floating boat over `DEEP_WATER` are
+/// walkable (so players can reach the helm and traverse deck 0), while a
+/// sunk boat, a land vehicle, or a pre-`VEH_BOAT_DECK_WALK` save stays
+/// unwalkable.
+/// Why: `decks.rs` `vehicle_ground` only checked `super::road`, which rejects
+/// `DEEP_WATER` and silently blocked walking to `pirate_ship`'s helm after
+/// `#285` moved boats onto `t_water_dp`.
+/// How: spawn `pirate_ship` facing south on a `24x24` `t_water_dp` map and
+/// verify `foothold` / `walk_cost` into `(12, 11)` and `(12, 12)` (`sail_large`)
+/// return `Some(_)`; also confirm pre-`VEH_BOAT_DECK_WALK` (`0.236.0`), a sunk
+/// `pirate_ship` (`boat_board` HP = 0), and a non-floating `bicycle` on
+/// `t_water_dp` return `None`.
+#[test]
+fn floating_boat_deck_is_walkable_over_deep_water() {
+    let data = catalog();
+    let vdata = data.vehicle_catalog().unwrap();
+    let make_water = |wave| {
+        let cell = crate::Cell {
+            terrain: data.terrain("t_water_dp").unwrap(),
+            furniture: None,
+        };
+        let map = crate::Map::from_cells(data, 24, 24, vec![cell; 24 * 24]);
+        let mut w = World::new(map, Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_vehicles(vdata, Calendar::default()).unwrap();
+        w
+    };
+    let mut w = make_water(Wave::CURRENT);
+    w.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    assert_eq!(w.foothold(Point { x: 12, y: 11 }), Some(2));
+    assert!(w.foothold(Point { x: 12, y: 12 }).is_some());
+    assert!(w
+        .walk_cost(Point { x: 13, y: 11 }, Point { x: 12, y: 11 })
+        .is_some());
+    assert!(w
+        .walk_cost(Point { x: 12, y: 11 }, Point { x: 12, y: 12 })
+        .is_some());
+
+    // Pre-VEH_BOAT_DECK_WALK wave keeps road-only behavior.
+    let mut old = make_water(Wave::CURRENT);
+    old.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    old.wave = Some(Wave::of_release("0.236.0").unwrap());
+    assert_eq!(old.foothold(Point { x: 12, y: 11 }), None);
+
+    // Sunk boat (no working FLOATS parts) on deep water stays unwalkable.
+    let mut sunk = make_water(Wave::CURRENT);
+    sunk.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    for p in &mut sunk.vehicle_mut(1).parts {
+        if p.part == "boat_board" {
+            p.hp = 0;
+        }
+    }
+    sunk.refresh_vehicle_sight();
+    assert_eq!(sunk.foothold(Point { x: 12, y: 11 }), None);
+
+    // Non-floating land vehicle resting on deep water stays unwalkable.
+    let mut cells = vec![
+        crate::Cell {
+            terrain: data.terrain("t_water_dp").unwrap(),
+            furniture: None,
+        };
+        24 * 24
+    ];
+    for x in 2..=6 {
+        cells[12 * 24 + x].terrain = data.terrain("t_pavement").unwrap();
+    }
+    let mut bike = World::new(
+        crate::Map::from_cells(data, 24, 24, cells),
+        Point { x: 2, y: 2 },
+    )
+    .unwrap();
+    bike.enable_wave(Wave::CURRENT).unwrap();
+    bike.set_survivor(Survivor::new(data)).unwrap();
+    bike.enable_vehicles(vdata, Calendar::default()).unwrap();
+    bike.spawn_vehicle(
+        "bicycle",
+        Point { x: 4, y: 12 },
+        crate::Direction::East,
+        100,
+    )
+    .unwrap();
+    assert!(bike.foothold(Point { x: 4, y: 12 }).is_some());
+    bike.vehicle_mut(1).origin = Point { x: 12, y: 12 };
+    bike.refresh_vehicle_sight();
+    assert_eq!(bike.foothold(Point { x: 12, y: 12 }), None);
+}
