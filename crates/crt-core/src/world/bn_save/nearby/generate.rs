@@ -125,7 +125,9 @@ impl Atlas {
 
     fn lab_rules(&self, wave: Option<crate::Wave>) -> LabRules {
         if self.lab_rooms {
-            if wave.is_some_and(|w| w.reaches(gates::W_CRATER_HIGHWAY_MAPGEN)) {
+            if wave.is_some_and(|w| w.reaches(gates::W_NEIGHBOR_ROTATION)) {
+                LabRules::NeighborRotation
+            } else if wave.is_some_and(|w| w.reaches(gates::W_CRATER_HIGHWAY_MAPGEN)) {
                 LabRules::CraterHighway
             } else if wave.is_some_and(|w| w.reaches(gates::W_HIVE_MAPGEN)) {
                 LabRules::HiveChunks
@@ -301,7 +303,10 @@ fn section<'a>(
         return Ok((drawn, None));
     }
     if maps.has_ruled(data, base) {
-        if let Ok(drawn) = maps.build_on(data, base, seed, &around, turns) {
+        let rotate_neighbors = wave.is_some_and(|w| w.reaches(gates::W_NEIGHBOR_ROTATION));
+        if let Ok(drawn) =
+            maps.build_on_with_rotation(data, base, seed, &around, turns, rotate_neighbors)
+        {
             if (drawn.map.width(), drawn.map.height()) == (SECTOR_SIZE, SECTOR_SIZE) {
                 return Ok((drawn, None));
             }
