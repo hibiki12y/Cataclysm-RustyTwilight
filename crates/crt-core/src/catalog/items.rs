@@ -255,6 +255,9 @@ pub struct ItemDefinition {
     /// An effect of a running tool that only its data names.
     #[serde(skip)]
     pub(crate) unknown_effect: Option<crate::ToolEffect>,
+    /// Whether `unknown_effect` came solely from `ACTIVE` relic `passive_effects`.
+    #[serde(skip)]
+    pub(crate) active_relic: bool,
     #[serde(skip)]
     pub(crate) shear_quality: u16,
     /// Bound separately so existing item and trap fingerprints remain stable.
@@ -1979,8 +1982,9 @@ impl Loaded {
             }
             def.hearing = declared.then_some((passive, active));
         }
-        if let Some(effect) = actions::hidden_effect(record.row) {
+        if let Some((effect, active_relic)) = actions::hidden_effect(record.row) {
             def.unknown_effect = effect;
+            def.active_relic = active_relic;
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;

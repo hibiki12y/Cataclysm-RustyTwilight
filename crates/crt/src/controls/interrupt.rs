@@ -554,8 +554,8 @@ impl Session<'_> {
         {
             return;
         }
-        // The caller knows that something disturbed a job.
-        let again = || (task == Task::Job).then(|| Look::seen_again(world));
+        // The caller knows that something disturbed a job or a craft (#369).
+        let again = || matches!(task, Task::Job | Task::Craft).then(|| Look::seen_again(world));
         let Some((kind, reason)) = look.news(world).or_else(|| again().flatten()) else {
             return;
         };
@@ -833,7 +833,11 @@ impl Session<'_> {
                 let job = self.mission.world.current_craft();
                 let job = job.context("nothing to craft")?;
                 let (id, batch) = (job.recipe.clone(), job.batch);
-                self.mission.craft(&id, batch)?;
+                let report = self.mission.craft(&id, batch)?;
+                return Ok(!report.completed
+                    && report.moves > 0
+                    && u64::from(report.moves) < STRETCH
+                    && self.mission.world.current_craft().is_some());
             }
             Task::Build => self.mission.resume_build()?,
             Task::Item => {

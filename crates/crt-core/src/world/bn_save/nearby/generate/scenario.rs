@@ -5,6 +5,7 @@ mod central_lab;
 
 use super::{Abs, Atlas, Nearby, Unsaved};
 use crate::{
+    gates,
     mapgen::{open_ground, LabRules, MapExtra, Neighbors, Surroundings},
     overmap::{geography::ScenarioMap, PracticeGround, ScenarioStart, SiteSection, SECTOR_SIZE},
     Catalog, GeneratedMap, MapLibrary, Point, SpawnKind, StartSite, World,
@@ -37,7 +38,15 @@ pub(super) fn section<'a>(
         tile.map.section_seed = Some(seed);
         return Ok((tile, None));
     }
-    let drawn = maps.scenario_tile(data, id, around, (seed, at[2]), plan.labs);
+    let draw_id = if plan
+        .wave
+        .is_some_and(|w| w.reaches(gates::W_MICROLAB_CONNECTOR_ROTATION))
+    {
+        super::microlab_connector_id(id, plan.label([at[0], at[1], at[2] + 2]))
+    } else {
+        std::borrow::Cow::Borrowed(id)
+    };
+    let drawn = maps.scenario_tile(data, &draw_id, around, (seed, at[2]), plan.labs);
     let mut tile = match drawn {
         Ok(tile) => tile,
         Err(why) if at == plan.start => {
@@ -410,5 +419,104 @@ mod tests {
             home,
             &[home, [lower[0], lower[1], -2]]
         ));
+    }
+
+    /// What: rotated `4x4_microlab_surface` entrances (`_east`, `_south`, `_west`)
+    /// must rotate `microlab_generic_surface_connector` on B2 to align both
+    /// `t_elevator` and `t_elevator_control` coordinates, while keeping
+    /// `section.map` as `"microlab_generic_surface_connector"` and preserving
+    /// unrotated `0.255.0` (pre-gate) behavior behind `W_MICROLAB_CONNECTOR_ROTATION`.
+    /// Why: reproduces #506 (`case538` / `case539` seed 17 at `(152, 134)`).
+    #[test]
+    fn microlab_connector_rotates_to_match_surface_elevator() -> Result<()> {
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let neighbors = Neighbors::default();
+        let coords = |drawn: &GeneratedMap<'_>, want: &str| -> BTreeSet<(u16, u16)> {
+            (0..drawn.map.height())
+                .flat_map(|y| (0..drawn.map.width()).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    drawn
+                        .map
+                        .at(Point { x, y })
+                        .is_some_and(|c| c.terrain.id == want)
+                })
+                .collect()
+        };
+        for (turns, suffix) in ["_north", "_east", "_south", "_west"]
+            .into_iter()
+            .enumerate()
+        {
+            let surface_id = format!("microlab_generic_surface{suffix}");
+            let surface = maps.scenario_tile(
+                data,
+                &surface_id,
+                &neighbors,
+                (17, 0),
+                LabRules::CodexMapgenW2B2,
+            )?;
+            let draw_id = super::super::microlab_connector_id(
+                "microlab_generic_surface_connector",
+                Some(&surface_id),
+            );
+            let conn = maps.scenario_tile(
+                data,
+                &draw_id,
+                &neighbors,
+                (17, -2),
+                LabRules::CodexMapgenW2B2,
+            )?;
+            assert_eq!(
+                coords(&conn, "t_elevator"),
+                coords(&surface, "t_elevator"),
+                "elevator shafts misaligned for {surface_id}"
+            );
+            assert_eq!(
+                coords(&conn, "t_elevator_control"),
+                coords(&surface, "t_elevator_control"),
+                "elevator controls misaligned for {surface_id}"
+            );
+            let sec = conn.map.section.as_ref().context("missing section")?;
+            assert_eq!(sec.map, "microlab_generic_surface_connector");
+            assert_eq!(usize::from(sec.turns), turns);
+        }
+        assert!(matches!(
+            super::super::microlab_connector_id("microlab_generic_surface_connector", None),
+            std::borrow::Cow::Borrowed("microlab_generic_surface_connector")
+        ));
+        assert!(matches!(
+            super::super::microlab_connector_id("lab", Some("microlab_generic_surface_east")),
+            std::borrow::Cow::Borrowed("lab")
+        ));
+
+        // Verify the production `section()` path on seed 17's east-facing microlab.
+        let characters = data.character_catalog()?;
+        let location = characters.start_location("sloc_field").context("start")?;
+        let mut plan = ScenarioMap::find(data, 17, location, false, true)?;
+        let surface_at = [152, 134, 0];
+        let b2_at = [152, 134, -2];
+        assert_eq!(
+            plan.label(surface_at),
+            Some("microlab_generic_surface_east")
+        );
+        assert_eq!(
+            plan.label(b2_at),
+            Some("microlab_generic_surface_connector")
+        );
+        plan.wave = Some(crate::Wave::of_release("0.255.0").context("0.255.0")?);
+        let (old_b2, _) = section(data, maps, &plan, b2_at, &neighbors)?;
+        assert_eq!(old_b2.map.section.as_ref().map(|s| s.turns), Some(0));
+        plan.wave = Some(crate::Wave::CURRENT);
+        let (surface, _) = section(data, maps, &plan, surface_at, &neighbors)?;
+        let (new_b2, _) = section(data, maps, &plan, b2_at, &neighbors)?;
+        assert_eq!(new_b2.map.section.as_ref().map(|s| s.turns), Some(1));
+        assert_eq!(
+            coords(&new_b2, "t_elevator"),
+            coords(&surface, "t_elevator")
+        );
+        assert_eq!(
+            coords(&new_b2, "t_elevator_control"),
+            coords(&surface, "t_elevator_control")
+        );
+        Ok(())
     }
 }

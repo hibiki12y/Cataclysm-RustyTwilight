@@ -40,6 +40,8 @@ impl Language {
             "stabbing" => self.text("관통무기", "Piercing Weapons"),
             "unarmed" => self.text("비무장전투", "Unarmed Combat"),
             "weapon" => self.text("무기", "Weapon"),
+            "magic" => self.text("신비학", "Arcana"),
+            "spellcraft" => self.text("주문 제작", "Spellcraft"),
             _ => id,
         }
     }
@@ -680,5 +682,23 @@ impl View {
             )),
         ]);
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: `Language::skill` localizes Arcana (`magic`) and Spellcraft
+    /// (`spellcraft`) instead of leaking raw lowercase internal IDs (#518).
+    /// Why: Arcana_BN (`lang/ko.po:2644`) defines `신비학`/`Arcana` and
+    /// MagicalNights defines `Spellcraft`.
+    /// How: assert KO and EN outputs alongside an existing vanilla skill.
+    #[test]
+    fn mod_magic_skills_have_display_names() {
+        assert_eq!(Language::Ko.skill("magic"), "신비학");
+        assert_eq!(Language::En.skill("magic"), "Arcana");
+        assert_eq!(Language::Ko.skill("spellcraft"), "주문 제작");
+        assert_eq!(Language::En.skill("spellcraft"), "Spellcraft");
     }
 }

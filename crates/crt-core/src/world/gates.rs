@@ -58,9 +58,10 @@
 // Release 0.255.0 ended at 58e60cf207aa8b08e3d16178bab8cf0ee51e364b.
 // Release 0.256.0 ended at 83a99619d5e2517fa04f12a8d5e5271ab94714ff.
 // Release 0.257.0 ended at 3f37cda2b12678cad0d3dd18817769f14383fb41.
+// Release 0.258.0 ended at acc5ec423ea1d8e1bf4d4f6111b1ee76e919742d.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 51;
+pub const OPEN: u16 = 52;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -241,6 +242,7 @@ pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
 pub const ITEMS_RECIPE_LEARNING: u16 = 3; // I27
 pub const ITEMS_RELIC_ACTIVE: u16 = 3; // I14, X03
+pub const ITEMS_ACTIVE_RELIC_TOOLS: u16 = OPEN; // #515 allow activating active relics/tool armors
 pub const ITEMS_RELIC_PASSIVE_GRANTS: u16 = 3; // I14
 pub const ITEMS_RELIC_PASSIVE_SUMS: u16 = 3; // I14
 pub const ITEMS_RUNNING_EFFECTS: u16 = 3; // I01
@@ -283,7 +285,7 @@ pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/reg
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
-pub const W_DIARY_DELETE_CONFIRM: u16 = OPEN; // confirm before deleting a diary page (#509)
+pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_METERS: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_SURVEY: u16 = 3; // X02
@@ -469,7 +471,7 @@ pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434,
 pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
 pub const W_CODEX_MAPGEN_W2_B1: u16 = 47; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
 pub const W_CODEX_MAPGEN_W2_B2: u16 = 48; // #462, #466, #475, #476, #479, #480
-pub const W_ANTS_LINEAR_MAPGEN: u16 = OPEN; // resolve linear ants_*/acid_ants_* shapes to ants.json templates (#516)
+pub const W_ANTS_LINEAR_MAPGEN: u16 = 51; // resolve linear ants_*/acid_ants_* shapes to ants.json templates (#516)
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
@@ -515,6 +517,7 @@ pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrapp
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
+pub const W_PORTAL_SPENT_FUSE: u16 = OPEN; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
@@ -528,3 +531,4 @@ pub const ZOMBIE_THRALLS: u16 = 3; // A06
 pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
+pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = OPEN; // rotate microlab_generic_surface_connector to match surface entrance (#506)
