@@ -13,7 +13,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{Catalog, MOVES_PER_TURN};
 
 use super::{
-    encode, hash_bytes, parse, read, Checkpoint, Revision, Session, FORMAT, LEGACY_FORMAT,
+    encode, hash_bytes, parse, quarantine, read, Checkpoint, Revision, Session, FORMAT,
+    LEGACY_FORMAT,
 };
 
 #[cfg(test)]
@@ -332,12 +333,23 @@ impl Slot<'_> {
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {
-        write_job(self.prepare(session, None)?, &mut BTreeMap::new())
+        write_job(self.prepare(session, None, "manual")?, &mut BTreeMap::new())
     }
 
-    fn prepare(&self, session: &Session, previous: Option<&Path>) -> Result<WriteJob> {
+    fn prepare(
+        &self,
+        session: &Session,
+        previous: Option<&Path>,
+        reason: &'static str,
+    ) -> Result<WriteJob> {
         let backup = self.validate()?;
-        let bytes = encode(self.data, session)?;
+        let bytes = match encode(self.data, session) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                quarantine::write_prepare_failure(self.path, session, reason, &err);
+                return Err(err);
+            }
+        };
         Ok(WriteJob {
             path: self.path.to_owned(),
             backup,
@@ -346,6 +358,7 @@ impl Slot<'_> {
             after: previous
                 .filter(|path| *path != self.path)
                 .and_then(checkpoint_time),
+            journal: quarantine::RecoveryJournal::capture(session, reason),
         })
     }
 }
@@ -397,6 +410,7 @@ struct WriteJob {
     bytes: Vec<u8>,
     stamp: Stamp,
     after: Option<SystemTime>,
+    journal: quarantine::RecoveryJournal,
 }
 
 struct AsyncWriter {
@@ -409,6 +423,14 @@ struct AsyncWriter {
 /// Manual, periodic and exit saves use the same publication rules, whether
 /// the caller writes immediately or sends the work to the background thread.
 fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
+    let result = write_job_inner(&job, cache);
+    if let Err(ref err) = result {
+        quarantine::write_failure(&job.path, &job.journal, err, Some(&job.bytes));
+    }
+    result
+}
+
+fn write_job_inner(job: &WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
     let previous = existing_cached(&job.path, Some(cache))?;
     if let Some((old, stamp)) = &previous {
         stamp.check_kind(&job.path, job.stamp.kind)?;
@@ -424,6 +446,7 @@ fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> 
             return Ok(());
         }
     }
+    parse(&job.bytes).context("save self-check failed")?;
     let previous_backup = existing_cached(&job.backup, Some(cache))?;
     let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
     let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
@@ -439,7 +462,7 @@ fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> 
     }
     let published = next.publish(&job.path, prev_bytes);
     if published.is_ok() {
-        cache.insert(job.path, job.stamp);
+        cache.insert(job.path.clone(), job.stamp);
     } else {
         cache.remove(&job.path);
     }
@@ -551,7 +574,7 @@ impl<'a> Autosave<'a> {
             return Ok(());
         };
         self.flush()?;
-        let job = slot.prepare(session, Some(self.primary))?;
+        let job = slot.prepare(session, Some(self.primary), "autosave")?;
         let mut guard = self.writer.borrow_mut();
         if guard.is_none() {
             let (tx, rx_job) = std::sync::mpsc::sync_channel::<WriteJob>(1);
@@ -730,13 +753,13 @@ impl<'a> Autosave<'a> {
     /// session's verified `(len, hash)` stamp cache instead of re-parsing
     /// previously validated files from disk.
     pub(crate) fn save_slot(&self, slot: &Slot<'_>, session: &Session) -> Result<()> {
-        self.save_slot_after(slot, session, None)
+        self.save_slot_after(slot, session, None, "slot")
     }
 
     /// A player who explicitly saves slot one has chosen it for the next
     /// resume, including when its bytes already match the current game.
     pub(crate) fn save_primary(&self, slot: &Slot<'_>, session: &Session) -> Result<()> {
-        self.save_slot_after(slot, session, self.slot.as_ref().map(|s| s.path))
+        self.save_slot_after(slot, session, self.slot.as_ref().map(|s| s.path), "manual")
     }
 
     fn save_slot_after(
@@ -744,9 +767,10 @@ impl<'a> Autosave<'a> {
         slot: &Slot<'_>,
         session: &Session,
         previous: Option<&Path>,
+        reason: &'static str,
     ) -> Result<()> {
         self.flush()?;
-        let job = slot.prepare(session, previous)?;
+        let job = slot.prepare(session, previous, reason)?;
         let mut cache = self
             .verified
             .lock()
@@ -763,7 +787,7 @@ impl<'a> Autosave<'a> {
     /// over an inactive first slot, even if the system clock moved back.
     pub(crate) fn save_for_resume(&self, session: &Session, primary: Option<&Path>) -> Result<()> {
         if let Some(slot) = &self.slot {
-            self.save_slot_after(slot, session, primary)
+            self.save_slot_after(slot, session, primary, "autosave")
                 .with_context(|| format!("autosaving {}", slot.path.display()))?;
         }
         Ok(())
