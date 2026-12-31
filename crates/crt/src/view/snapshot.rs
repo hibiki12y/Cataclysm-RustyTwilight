@@ -2160,7 +2160,10 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     let world = &game.mission.world;
     let target = cursor.target;
     let here = world.player();
-    let distance = here.x.abs_diff(target.x).max(here.y.abs_diff(target.y));
+    let distance = match cursor.offset {
+        Some(off) => world.edge_reach_distance(off),
+        None => here.x.abs_diff(target.x).max(here.y.abs_diff(target.y)),
+    };
     let (weapon, ammo, fire_mode) = if let Some(thrown_id) = cursor.thrown {
         let name = world.instance(thrown_id).map(|it| {
             view.name_of(&game.mission, Some(it.id), it.kind)
@@ -2204,13 +2207,39 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         (None, None, None)
     };
     let preview = if cursor.reach {
-        let line = world.reach_line(target);
-        Some(super::ranged::reach_preview(world, target, &line))
+        if let Some(off) = cursor.offset {
+            let line = world.reach_line_offset(off);
+            Some(world.reach_preview_offset(off, &line))
+        } else {
+            let line = world.reach_line(target);
+            Some(super::ranged::reach_preview(world, target, &line))
+        }
     } else {
         cursor.thrown.is_none().then(|| world.shot_preview(target))
     };
     let blocked = aim_line_blocked(preview.as_ref());
-    let (target_name, target_hp) = if let Some(monster) = world
+    let (target_name, target_hp) = if let Some(off) = cursor.offset {
+        match world.reach_target_offset(off) {
+            Some(crt_core::EdgeSubject::Monster { monster, .. }) => {
+                let (_, _, name) = view.live_monster(&game.mission, monster);
+                (Some(name.to_owned()), Some(monster.hp))
+            }
+            Some(crt_core::EdgeSubject::Resident(npc)) => (
+                Some(view.language.resident_name(world, &npc.name).to_owned()),
+                Some(npc.hp),
+            ),
+            None if world
+                .reach_neighbor_at(off)
+                .is_some_and(|(id, at)| !world.parked_square_seen(&id, at)) =>
+            {
+                (
+                    Some(view.language.text("보이지 않음", "Out of sight").to_owned()),
+                    None,
+                )
+            }
+            None => (None, None),
+        }
+    } else if let Some(monster) = world
         .monsters()
         .iter()
         .find(|m| m.position == target && world.can_see_monster(m))

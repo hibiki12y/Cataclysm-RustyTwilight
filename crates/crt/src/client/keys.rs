@@ -512,6 +512,7 @@ mod tests {
                 target: g.mission.world.player(),
                 thrown: None,
                 reach: false,
+                offset: None,
             });
         }),
         ("crafting", "wasd.<", |g| g.mode = Mode::Crafting),

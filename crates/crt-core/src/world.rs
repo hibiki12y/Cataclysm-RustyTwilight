@@ -173,6 +173,12 @@ pub enum Action {
         target: Point,
         resident: Option<u32>,
     },
+    /// Strike across a scenario border at signed offset `[dx, dy]` from the
+    /// survivor. The player agreed to strike the peaceful `resident` there.
+    ReachOffset {
+        offset: [i16; 2],
+        resident: Option<u32>,
+    },
     /// Attack the monster on `target` and, if a controlled technique follows,
     /// throw it toward `toward`.
     Hurl {
@@ -1380,6 +1386,7 @@ impl<'a> World<'a> {
                 Action::Step(_)
                     | Action::Reach(_)
                     | Action::ReachAt { .. }
+                    | Action::ReachOffset { .. }
                     | Action::Hurl { .. }
                     | Action::Open(_)
                     | Action::OpenHere
@@ -1609,6 +1616,12 @@ impl<'a> World<'a> {
             }
             Action::ReachAt { target, resident } => {
                 match self.reach_attack(target, resident, &mut cost) {
+                    refused @ (Outcome::NoTarget | Outcome::OutOfRange) => return refused,
+                    outcome => outcome,
+                }
+            }
+            Action::ReachOffset { offset, resident } => {
+                match self.reach_attack_offset(offset, resident, &mut cost) {
                     refused @ (Outcome::NoTarget | Outcome::OutOfRange) => return refused,
                     outcome => outcome,
                 }
@@ -1870,7 +1883,10 @@ impl<'a> World<'a> {
             cost,
             elapsed,
             load,
-            matches!(action, Action::Reach(_) | Action::ReachAt { .. }),
+            matches!(
+                action,
+                Action::Reach(_) | Action::ReachAt { .. } | Action::ReachOffset { .. }
+            ),
         );
         self.moves_charged = self.moves_charged.saturating_add(effort);
         if let Some(old) = haul_from {
