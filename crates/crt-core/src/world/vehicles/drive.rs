@@ -13,6 +13,53 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriveRefusal {
+    PassengerOnly,
+    Grabbed,
+    BrakeFirst,
+    OutOfRange,
+    BoatOnDeepWater,
+    NoDriversSeat,
+    SeatOccupied,
+    EngineRunning,
+    EngineUnavailable,
+    EngineStopped,
+    RotorsAloft,
+    Stationary,
+    EngineOff,
+    InsufficientWheels,
+    NoMovement,
+    CannotRoll,
+    NoSteering,
+}
+
+impl std::fmt::Display for DriveRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::PassengerOnly => "passenger seat has no driving controls",
+            Self::Grabbed => "break the grab first",
+            Self::BrakeFirst => "brake first",
+            Self::OutOfRange => "vehicle out of range",
+            Self::BoatOnDeepWater => "cannot operate a boat on deep water",
+            Self::NoDriversSeat => "no working driver's seat",
+            Self::SeatOccupied => "someone is in the driver's seat",
+            Self::EngineRunning => "stop engine before leaving",
+            Self::EngineUnavailable => "engine unavailable",
+            Self::EngineStopped => "engine stopped",
+            Self::RotorsAloft => "the rotors hold the vehicle in the air",
+            Self::Stationary => "vehicle stationary",
+            Self::EngineOff => "start the engine first",
+            Self::InsufficientWheels => "vehicle has insufficient wheel support",
+            Self::NoMovement => "no movement requested",
+            Self::CannotRoll => "vehicle cannot roll",
+            Self::NoSteering => "steering unavailable",
+        })
+    }
+}
+
+impl std::error::Error for DriveRefusal {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VehicleAction {
     Board,
     Exit,
@@ -155,11 +202,11 @@ impl World<'_> {
         ensure!(
             !self.passenger_only()
                 || !matches!(action, Start | Stop | Brake | Drive { .. } | Climb { .. }),
-            "passenger seat has no driving controls"
+            DriveRefusal::PassengerOnly
         );
         ensure!(
             !self.grabbed() || matches!(action, Brake | Stop),
-            "break the grab first"
+            DriveRefusal::Grabbed
         );
         ensure!(
             self.hp > 0
@@ -172,11 +219,14 @@ impl World<'_> {
             v.speed == 0
                 || matches!(action, Drive { .. } | Brake | Climb { .. } | Release)
                 || rider && matches!(action, Board),
-            "brake first"
+            DriveRefusal::BrakeFirst
         );
         if remote {
             let fleet = self.fleet.as_ref().expect("enabled");
-            ensure!(self.remote_in_range(v, &fleet.data), "vehicle out of range");
+            ensure!(
+                self.remote_in_range(v, &fleet.data),
+                DriveRefusal::OutOfRange
+            );
         }
         Ok(remote)
     }
@@ -193,7 +243,7 @@ impl World<'_> {
         let id = self.handled_deck(id, &action);
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         if moves && v.is_upper_deck() && self.is_aboard(id) && !self.passenger_only() {
-            ensure!(!self.grabbed() || action == Brake, "break the grab first");
+            ensure!(!self.grabbed() || action == Brake, DriveRefusal::Grabbed);
             return self.at_helm(id, None, |next, base| next.act_vehicle(base, action, route));
         }
         // The engine, the lock and the motion of an upper deck.
@@ -237,7 +287,7 @@ impl World<'_> {
                         .filter_map(|p| hull.position(p.offset))
                         .any(|at| afloat(water, at)
                             && self.rolling_cost(hull, water, at).is_none()),
-                    "cannot operate a boat on deep water"
+                    DriveRefusal::BoatOnDeepWater
                 );
                 // Who stands on controls takes those, not the first ones.
                 let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
@@ -248,13 +298,13 @@ impl World<'_> {
                 if !stays {
                     next.player = v
                         .seat_with_animal(&data, animal)
-                        .context("no working driver's seat")?;
+                        .ok_or(DriveRefusal::NoDriversSeat)?;
                 }
                 ensure!(
                     !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
                         || self.npc_at(next.player).is_none()
                             && !self.zombies.iter().any(|z| z.position == next.player),
-                    "someone is in the driver's seat"
+                    DriveRefusal::SeatOccupied
                 );
                 next.running = false;
                 if let Some(mobility) = &mut next.mobility {
@@ -275,7 +325,7 @@ impl World<'_> {
                 next.swap_floor(&zone, |next| next.board_followers(hull, &data));
             }
             Exit => {
-                ensure!(aboard == Some(id) && !running, "stop engine before leaving");
+                ensure!(aboard == Some(id) && !running, DriveRefusal::EngineRunning);
                 if v.is_upper_deck() {
                     next.stand_up(&v)?;
                 } else {
@@ -315,17 +365,20 @@ impl World<'_> {
                     (aboard == Some(id) && self.berth(&v, &data) == Some(self.player) || remote)
                         && !running
                         && self.drive_source(hull, &data, 2).is_some(),
-                    "engine unavailable"
+                    DriveRefusal::EngineUnavailable
                 );
                 self.ensure_nobody_stands_in(hull)?;
                 lead.as_mut().unwrap_or(&mut v).engine_on = true;
             }
             Stop => {
-                ensure!((aboard == Some(id) || remote) && running, "engine stopped");
+                ensure!(
+                    (aboard == Some(id) || remote) && running,
+                    DriveRefusal::EngineStopped
+                );
                 let hull = lead.as_mut().unwrap_or(&mut v);
                 ensure!(
                     !self.aloft(hull, &data).is_some_and(|f| f.needs_rotors()),
-                    "the rotors hold the vehicle in the air"
+                    DriveRefusal::RotorsAloft
                 );
                 hull.engine_on = false;
                 hull.stop_autopilot_if_active();
@@ -333,7 +386,7 @@ impl World<'_> {
             Brake => {
                 ensure!(
                     (aboard == Some(id) || remote) && v.speed != 0,
-                    "vehicle stationary"
+                    DriveRefusal::Stationary
                 );
                 v.clear_cruise();
                 if remote {
@@ -359,7 +412,7 @@ impl World<'_> {
             Drive { steer, throttle } => {
                 ensure!(
                     (aboard == Some(id) || remote) && v.engine_on,
-                    "start the engine first"
+                    DriveRefusal::EngineOff
                 );
                 self.ensure_nobody_stands_in(&v)?;
                 let push = if remote {
@@ -577,7 +630,7 @@ impl World<'_> {
         // over the ground without wheels.
         let craft = craft.filter(|f| flying || wheels > 0 && f.frame.wing > 0.0);
         let limit = craft.map_or(wheels, |f| f.limits().0.max(i8::from(flying)));
-        ensure!(limit > 0, "vehicle has insufficient wheel support");
+        ensure!(limit > 0, DriveRefusal::InsufficientWheels);
         let speed = match push {
             // Service brakes remove two squares per turn, without driving
             // the motor. A fast vehicle still has a stopping distance.
@@ -604,7 +657,7 @@ impl World<'_> {
         } else {
             self.tow_limited_speed(v.id, v.speed, speed)?
         };
-        ensure!(speed != 0 || v.speed != 0, "no movement requested");
+        ensure!(speed != 0 || v.speed != 0, DriveRefusal::NoMovement);
         let before = v.speed;
         v.speed = speed;
         if speed == 0 {
@@ -617,7 +670,7 @@ impl World<'_> {
                 || flying
                 || v.working(data).filter(|(_, d)| d.has_flag("WHEEL")).count() >= 2)
                 && (unattended || self.berth(v, data) == Some(self.player)),
-            "vehicle cannot roll"
+            DriveRefusal::CannotRoll
         );
         ensure!(
             steer == 0
@@ -625,7 +678,7 @@ impl World<'_> {
                 || watercraft
                 || flying
                 || v.working(data).any(|(_, d)| d.has_flag("STEERABLE")),
-            "steering unavailable"
+            DriveRefusal::NoSteering
         );
         if !unattended {
             self.hold_crew(true);

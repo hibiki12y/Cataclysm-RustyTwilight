@@ -29,6 +29,7 @@ pub use decks::{Deck, StairBlock};
 pub(in crate::world) use decks::{Drive, Rider, Waiting};
 mod dismiss;
 mod drive;
+pub use drive::DriveRefusal;
 mod farming;
 mod faults;
 mod fittings;

@@ -1321,6 +1321,13 @@ impl Session<'_> {
                         self.observe_message(message);
                         return Ok(());
                     }
+                    if let Some(why) = err.downcast_ref::<crt_core::vehicles::DriveRefusal>() {
+                        if self.mode == Mode::Vehicle {
+                            menu.blocked = true;
+                            menu.refused = Some(key);
+                        }
+                        return Err(crate::controls::panels::Said(drive_refusal(why)).into());
+                    }
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
                         menu.refused = Some(key);
@@ -1366,6 +1373,66 @@ impl Session<'_> {
         }
         Ok(())
     }
+}
+
+pub(super) fn drive_refusal(why: &crt_core::vehicles::DriveRefusal) -> crate::messages::Message {
+    use crt_core::vehicles::DriveRefusal::*;
+    let (ko, en) = match why {
+        PassengerOnly => (
+            "조수석에는 조종 장치가 없습니다.",
+            "Passenger seat has no driving controls.",
+        ),
+        Grabbed => ("먼저 붙잡힌 상태에서 벗어나세요.", "Break the grab first."),
+        BrakeFirst => ("먼저 차량을 정지하세요.", "Stop the vehicle first."),
+        OutOfRange => (
+            "차량이 원격 제어 범위를 벗어났습니다.",
+            "Vehicle is out of remote range.",
+        ),
+        BoatOnDeepWater => (
+            "깊은 물 위에서는 이 배를 조종할 수 없습니다.",
+            "Cannot operate this boat on deep water.",
+        ),
+        NoDriversSeat => (
+            "사용할 수 있는 운전석이 없습니다.",
+            "No working driver's seat.",
+        ),
+        SeatOccupied => (
+            "누군가 운전석에 있습니다.",
+            "Someone is in the driver's seat.",
+        ),
+        EngineRunning => (
+            "내리기 전에 먼저 시동을 끄세요.",
+            "Stop the engine before leaving.",
+        ),
+        EngineUnavailable => (
+            "시동을 걸 수 있는 엔진이 없습니다.",
+            "No working engine is available.",
+        ),
+        EngineStopped => (
+            "시동이 이미 꺼져 있습니다.",
+            "The engine is already stopped.",
+        ),
+        RotorsAloft => (
+            "로터가 기체를 공중에 띄우고 있어 시동을 끌 수 없습니다.",
+            "The rotors keep the vehicle aloft.",
+        ),
+        Stationary => (
+            "차량이 이미 정지해 있습니다.",
+            "The vehicle is already stationary.",
+        ),
+        EngineOff => ("먼저 시동을 켜야 합니다.", "Start the engine first."),
+        InsufficientWheels => (
+            "바퀴 지지가 부족해 지상에서 이동할 수 없습니다.",
+            "Insufficient wheel support to move on the ground.",
+        ),
+        NoMovement => (
+            "차량이 정지해 있어 움직일 수 없습니다. 먼저 가속하거나 후진하세요.",
+            "No movement requested. Accelerate or reverse first.",
+        ),
+        CannotRoll => ("이 차량은 굴러갈 수 없습니다.", "The vehicle cannot roll."),
+        NoSteering => ("조향할 수 없습니다.", "Steering is unavailable."),
+    };
+    crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en)
 }
 
 impl Session<'_> {
