@@ -67,7 +67,7 @@ impl PocketDimensions {
     pub(in crate::world) fn boundary_for(&self, zone: &str) -> Option<&str> {
         self.entries
             .values()
-            .find(|entry| entry.zone == zone)
+            .find(|entry| entry.zone == zone && entry.terrain_generated)
             .map(|entry| entry.boundary_terrain.as_str())
     }
 }
@@ -220,6 +220,11 @@ impl World<'_> {
     /// Return the initialized pocket metadata for item `item`, if any.
     pub fn pocket_dimension_entry(&self, item: u64) -> Option<&PocketEntry> {
         self.features.pocket_dims.as_deref()?.entries.get(&item)
+    }
+
+    /// Saved perimeter terrain id for a generated pocket dimension zone.
+    pub(in crate::world) fn pocket_boundary(&self, zone: &str) -> Option<&str> {
+        self.features.pocket_dims.as_deref()?.boundary_for(zone)
     }
 
     /// Check whether a temporary pocket has collapsed due to `lifetime_hours`
@@ -550,5 +555,91 @@ mod tests {
             restored.map().at(Point { x: 0, y: 0 }).unwrap().terrain.id,
             "t_mod_border"
         );
+    }
+
+    /// Checks `#497`: entering a pocket dimension inside a native BN scenario
+    /// world round-trips through `World::restore_snapshot` both while active
+    /// inside the pocket and after exiting with the pocket parked, validates
+    /// native floors, and still rejects unknown extra zones.
+    #[test]
+    fn native_bn_world_reloads_active_and_parked_pocket_dimension() {
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let characters = data.character_catalog().unwrap();
+        let build = || {
+            let start = crate::overmap::ScenarioStart {
+                seed: 42,
+                location: characters.start_location("sloc_shelter").unwrap(),
+                bordered: false,
+                map_extra: None,
+                survivor: Survivor::new(data),
+                wave: Wave::CURRENT,
+            };
+            let (mut w, _) = World::new_scenario(data, maps, start).unwrap();
+            w.clear_starting_monsters(w.player()).unwrap();
+            w
+        };
+
+        let mut w = build();
+        let origin_zone = w.active_zone().to_owned();
+        let origin_pos = w.player();
+        let key = w
+            .give_starting_item(data.item_kind("pocket_dimension_key").unwrap())
+            .unwrap();
+        let PocketOutcome::Entered { zone, .. } = w.use_pocket_dimension(key).unwrap() else {
+            panic!("expected Entered");
+        };
+        assert_eq!(w.active_zone(), zone);
+        w.validate_native_floors().unwrap();
+
+        // Reload while inside the pocket dimension.
+        let inside_snap = w.snapshot().unwrap();
+        let mut inside = build();
+        inside
+            .restore_snapshot(&inside_snap, |_| {
+                panic!("native pocket rebuild must not call fallback closure")
+            })
+            .unwrap();
+        assert_eq!(inside.active_zone(), zone);
+        assert_eq!(
+            inside.map().at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_pd_border"
+        );
+        inside.validate_native_floors().unwrap();
+        inside.validate_resident_zones().unwrap();
+        inside.validate_vehicle_zones().unwrap();
+
+        // Exit back to bn/start and reload with the pocket parked.
+        assert_eq!(
+            inside.use_pocket_dimension(key).unwrap(),
+            PocketOutcome::Exited {
+                zone: origin_zone.clone()
+            }
+        );
+        assert_eq!(inside.active_zone(), origin_zone);
+        assert_eq!(inside.player(), origin_pos);
+        inside.validate_native_floors().unwrap();
+        let parked_snap = inside.snapshot().unwrap();
+        let mut parked = build();
+        parked
+            .restore_snapshot(&parked_snap, |_| {
+                panic!("parked native pocket rebuild must not call fallback closure")
+            })
+            .unwrap();
+        assert_eq!(parked.active_zone(), origin_zone);
+        assert_eq!(parked.player(), origin_pos);
+        parked.validate_native_floors().unwrap();
+        let reentered = parked.use_pocket_dimension(key).unwrap();
+        assert!(matches!(reentered, PocketOutcome::Entered { zone: z, .. } if z == zone));
+
+        // Forged non-pocket zone name must still be rejected.
+        let mut forged_json = serde_json::to_value(&inside_snap).unwrap();
+        let zones = forged_json["zones"].as_array_mut().unwrap();
+        let mut extra = zones[0].clone();
+        extra["id"] = serde_json::json!("bn/forged");
+        zones.push(extra);
+        let forged: crate::WorldSnapshot = serde_json::from_value(forged_json).unwrap();
+        assert!(build()
+            .restore_snapshot(&forged, |_| unreachable!())
+            .is_err());
     }
 }
