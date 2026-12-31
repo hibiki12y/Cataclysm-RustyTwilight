@@ -27,9 +27,10 @@
 // Release 0.224.0 ended at d20d0ae026ae81f9bcb10b005fbe887841f000e7.
 // Release 0.225.0 ended at 8ab716c4c75d6cd1ec5fecd06a96230b2822589b.
 // Release 0.226.0 ended at 0ccf80f52c47ac40041f6bbf8ba78e6c75f92909.
+// Release 0.227.0 ended at 0c646b924aa7c71849667f511928fc58cc3191e5.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 20;
+pub const OPEN: u16 = 21;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -211,7 +212,7 @@ pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
 pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
 pub const ITEMS_SELL_PILE: u16 = 17; // part of a held pile in item_pricing, unwield ask on full bag
-pub const ITEMS_WIELD_STACK_CHECK: u16 = OPEN; // tighten non-stackable charge-pile validation in snapshot restore
+pub const ITEMS_WIELD_STACK_CHECK: u16 = 20; // tighten non-stackable charge-pile validation in snapshot restore
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
