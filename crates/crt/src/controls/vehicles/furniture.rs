@@ -266,13 +266,42 @@ mod tests {
 
     /// Stuff that falls off a pushed table is told although the step itself
     /// succeeds: as a notice on the screen and in the message log.
+    /// Picks a clear cardinal lane so shelter loot on `(2, 0)` cannot block
+    /// the push under BN's `There's stuff in the way.` rule.
     #[test]
     fn a_successful_step_tells_what_fell_off() {
-        let mut game = floor(&[(1, 0, "f_table")]);
-        let at = game.mission.world.player().neighbor(Direction::East);
+        let probe = floor(&[]);
+        let here = probe.mission.world.player();
+        let (dx, dy, dir, push) = [
+            (1, 0, Direction::East, 'd'),
+            (-1, 0, Direction::West, 'a'),
+            (0, -1, Direction::North, 'w'),
+            (0, 1, Direction::South, 's'),
+        ]
+        .into_iter()
+        .find(|&(dx, dy, _, _)| {
+            [1, 2].into_iter().all(|step| {
+                let p = Point {
+                    x: here.x.checked_add_signed(dx * step).unwrap(),
+                    y: here.y.checked_add_signed(dy * step).unwrap(),
+                };
+                probe.mission.world.items_at(p).is_empty()
+                    && probe.mission.world.npc_at(p).is_none()
+                    && probe
+                        .mission
+                        .world
+                        .map()
+                        .at(p)
+                        .is_some_and(|cell| cell.furniture.is_none())
+                    && dx * step != 3
+            })
+        })
+        .expect("a clear push lane in the shelter");
+        let mut game = floor(&[(dx, dy, "f_table")]);
+        let at = game.mission.world.player().neighbor(dir);
         let world = &mut game.mission.world;
         world.place_item_by_id(at.unwrap(), "rock", 1).unwrap();
-        for key in ['G', '.', 'd'] {
+        for key in ['G', '.', push] {
             game.key(key).unwrap();
         }
         let line = "Stuff spills from the table!";
