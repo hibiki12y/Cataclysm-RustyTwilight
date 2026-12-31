@@ -420,6 +420,7 @@ pub const W_MAPGEN_LEVELS: u16 = 3; // W09
 pub const W_MAPGEN_RULES: u16 = 3; // W09
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_OPEN_VIEW: u16 = 3; // W10
+pub const W_VEHICLE_HULL_MEM: u16 = OPEN; // clear moved vehicle ghost memory behind bulkheads
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
