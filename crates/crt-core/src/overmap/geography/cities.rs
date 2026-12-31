@@ -19,6 +19,16 @@ pub(super) fn underground(grid: &mut Grid) {
     transit::generate(grid);
 }
 
+/// Reserve a declared underground tunnel stub for a special site (`#438`).
+pub(super) fn reserve_link(
+    grid: &mut Grid,
+    link: &super::sites::Connection,
+    origin: Pos,
+    turns: usize,
+) -> Option<Tile> {
+    transit::reserve(grid, link, origin, turns)
+}
+
 fn coverage(rng: &mut Rng, size: i32, spacing: i32) -> usize {
     let area = f64::from(SIZE * SIZE) * 0.5_f64.powi(spacing.max(0));
     let footprint = (2.0 * f64::from(size) + 1.0).powi(2) * 0.75;
