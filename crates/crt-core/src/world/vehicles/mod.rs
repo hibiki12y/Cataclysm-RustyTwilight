@@ -92,7 +92,7 @@ mod tanks;
 pub use tanks::TankLiquid;
 mod towing;
 mod transfer;
-pub use transfer::TankOption;
+pub use transfer::{FluidPumpDest, FluidPumpOption, TankOption};
 mod travel;
 mod turrets;
 pub(super) use turrets::TurretGun;

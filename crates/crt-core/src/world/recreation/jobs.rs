@@ -176,14 +176,48 @@ pub(in crate::world) const PORTABLE_GAME: Job = Job {
     id: "portable_game",
     wave: gates::SM_RECREATION,
     name: ("휴대용 게임", "Play on the device"),
-    choices: |world, worker, target| item_choice(world, worker, target, "PORTABLE_GAME"),
+    choices: |world, worker, target| {
+        if carried(world, target, "PORTABLE_GAME").is_none() || worker != Worker::Survivor {
+            return Vec::new();
+        }
+        if world.in_wave(gates::SM_PORTABLE_MINIGAMES) {
+            return super::minigames::ALL
+                .into_iter()
+                .map(|game| {
+                    let (ko, en) = game.label();
+                    Choice {
+                        pick: game.pick().to_owned(),
+                        label: Some(Words::new(ko, en)),
+                        ..Choice::default()
+                    }
+                })
+                .collect();
+        }
+        item_choice(world, worker, target, "PORTABLE_GAME")
+    },
     plan: |world, order| {
         handheld(world, order, 15)?;
+        if world.in_wave(gates::SM_PORTABLE_MINIGAMES) {
+            if super::minigames::PortableGame::from_saved_pick(&order.pick).is_none() {
+                return Err(Words::new(
+                    "알 수 없는 게임입니다.",
+                    "Unknown game selection.",
+                ));
+            }
+        } else if !order.pick.is_empty() {
+            return Err(Words::new(
+                "알 수 없는 게임입니다.",
+                "Unknown game selection.",
+            ));
+        }
         Ok(minutes(15))
     },
-    start: |world, _| {
-        // BN's "Play anything for a while" gives its morale at once.
-        world.game_morale(30);
+    start: |world, work| {
+        // BN's "Play anything for a while" gives its morale at once;
+        // Wave 17 minigames score on finish via `play_videogame`.
+        if !world.in_wave(gates::SM_PORTABLE_MINIGAMES) || work.order.pick.is_empty() {
+            world.game_morale(30);
+        }
         Ok(())
     },
     ready: |world, work| handheld(world, &work.order, 0).map(drop),
@@ -208,13 +242,46 @@ pub(in crate::world) const PORTABLE_GAME: Job = Job {
         }
         Ok(Flow::Go)
     },
-    finish: |_, _| {
-        Ok(Finish {
-            said: vec![Words::new("게임을 마쳤습니다.", "You finish playing.")],
-            next: None,
-        })
+    finish: |world, work| {
+        let mut said = vec![Words::new("게임을 마쳤습니다.", "You finish playing.")];
+        if world.in_wave(gates::SM_PORTABLE_MINIGAMES) {
+            let selected = super::minigames::PortableGame::from_saved_pick(&work.order.pick)
+                .unwrap_or(super::minigames::PortableGame::Any);
+            if selected != super::minigames::PortableGame::Any {
+                let seed = world
+                    .elapsed_moves
+                    .wrapping_add(work.rolls.0)
+                    .wrapping_add(match work.order.target {
+                        Target::Item(id) => id,
+                        _ => 0,
+                    });
+                let outcome = super::minigames::play(selected, seed);
+                if outcome.morale != 0 {
+                    world.game_morale(outcome.morale);
+                }
+                if let Some(msg) = outcome.message {
+                    said.insert(0, msg);
+                }
+            }
+        }
+        Ok(Finish { said, next: None })
     },
-    check: |_, work| record(work, 15 * MINUTE),
+    check: |world, work| {
+        ensure!(
+            work.notes.is_null() && work.order.answer == Answer::None && work.total == 15 * MINUTE,
+            "impossible record of {}",
+            work.job
+        );
+        if world.in_wave(gates::SM_PORTABLE_MINIGAMES) {
+            ensure!(
+                super::minigames::PortableGame::from_saved_pick(&work.order.pick).is_some(),
+                "invalid portable game selection"
+            );
+        } else {
+            ensure!(work.order.pick.is_empty(), "unexpected portable game pick");
+        }
+        Ok(())
+    },
     ..Job::PLAIN
 };
 

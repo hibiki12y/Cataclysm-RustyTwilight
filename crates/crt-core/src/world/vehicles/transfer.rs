@@ -1,10 +1,29 @@
-//! Pour a vessel into one tank, or siphon a specific tank into a vessel.
+//! Pour a vessel into one tank, siphon a specific tank into a vessel, or pump
+//! liquid between vehicle tanks and plumbed fluid-grid tanks (Wave 17 `VEH_FLUID_PUMP`).
 //! Tank and vessel ids are rechecked at execution. A rejected request
 //! must never open a seal, create a child item or advance either clock.
 use super::{tank_capacity, PartDefinition, TankLiquid, VehiclePart, VehicleReport, World};
-use crate::{Catalog, Item, Outcome, MOVES_PER_TURN};
+use crate::{world::gates, Catalog, Item, Outcome, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
+
+/// Destination for Wave 17 direct vehicle tank pumping (`VEH_FLUID_PUMP`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub enum FluidPumpDest {
+    /// Pump into another nearby vehicle's compatible fluid tank.
+    Vehicle { vehicle: u32, part: usize },
+    /// Pump into a nearby plumbed fluid-grid tank tile.
+    GridTank { at: Point },
+}
+
+/// One selectable liquid pumping transfer out of a vehicle tank.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FluidPumpOption {
+    pub part: usize,
+    pub liquid: String,
+    pub dest: FluidPumpDest,
+    pub available: u16,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct TankOption {
@@ -122,11 +141,24 @@ impl World<'_> {
         liquid: &str,
         amount: u32,
     ) -> Result<u32> {
+        let incoming = TankLiquid::fresh(self.map.catalog(), liquid, self.tank_turn());
+        self.fill_vehicle_tank_with_liquid(id, part, liquid, amount, incoming)
+    }
+
+    /// Put up to `amount` of a liquid with explicit freshness/poison metadata
+    /// into this vehicle tank, and return how much it took.
+    pub(in crate::world) fn fill_vehicle_tank_with_liquid(
+        &mut self,
+        id: u32,
+        part: usize,
+        liquid: &str,
+        amount: u32,
+        incoming: Option<TankLiquid>,
+    ) -> Result<u32> {
         let fleet = self.fleet.as_ref().context("no vehicles")?;
         let data = fleet.data.clone();
         let items = self.map.catalog();
         let tracked = self.tank_liquids_enabled();
-        let incoming = TankLiquid::fresh(items, liquid, self.tank_turn());
         let v = self
             .vehicle(id)
             .filter(|v| {
@@ -147,6 +179,240 @@ impl World<'_> {
             p.charges += taken;
         }
         Ok(taken)
+    }
+
+    /// Whether Wave 17 vehicle fluid pumping (`gates::VEH_FLUID_PUMP`) is active.
+    pub fn vehicle_fluid_pump_enabled(&self) -> bool {
+        self.tank_liquids_enabled() && self.in_wave(gates::VEH_FLUID_PUMP)
+    }
+
+    /// Work choices for filling nearby compatible vehicle tanks from a fluid
+    /// source or plumbed tank, matching `worksite/payment.rs` `"veh/{id}/{part}"`.
+    pub(in crate::world) fn vehicle_pump_choices(&self, liquid: &str) -> Vec<crate::work::Choice> {
+        if !self.vehicle_fluid_pump_enabled() {
+            return Vec::new();
+        }
+        let label_en = self
+            .map
+            .catalog()
+            .item_kind(liquid)
+            .and_then(|kind| self.item_definition(kind))
+            .map_or(liquid, |d| d.name.as_str());
+        self.pump_tanks(liquid)
+            .into_iter()
+            .map(|t| crate::work::Choice {
+                pick: format!("veh/{}/{}", t.vehicle, t.part),
+                label: Some(crate::work::Words::new(
+                    format!("차량 {}에 {label_en} 채우기", t.name),
+                    format!("Pump {label_en} into vehicle {}", t.name),
+                )),
+                ..crate::work::Choice::default()
+            })
+            .collect()
+    }
+
+    /// Parse a `"veh/{vehicle}/{part}"` pick created by [`Self::vehicle_pump_choices`].
+    pub(in crate::world) fn parse_vehicle_pump_pick(pick: &str) -> Option<(u32, usize)> {
+        let (vehicle, part) = pick.strip_prefix("veh/")?.split_once('/')?;
+        Some((vehicle.parse().ok()?, part.parse().ok()?))
+    }
+
+    /// List direct pumping destinations from vehicle `id`'s tanks into other
+    /// nearby vehicle tanks or plumbed fluid-grid tanks (requires a hose).
+    pub fn vehicle_pump_options(&self, id: u32) -> Vec<FluidPumpOption> {
+        let mut result = Vec::new();
+        let Some(src) = self.vehicle(id).filter(|v| {
+            self.vehicle_fluid_pump_enabled()
+                && self.hp > 0
+                && !self.grabbed()
+                && self.nearby(v)
+                && v.speed == 0
+                && !v.engine_on
+                && self.boarded_vehicle().map_or(true, |other| other.id == id)
+                && self.siphon_hose()
+        }) else {
+            return result;
+        };
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let items = self.map.catalog();
+        let water = self.water_sources_enabled();
+        for (part, tank) in src.parts.iter().enumerate() {
+            let def = &data.parts()[&tank.part];
+            if tank.hp == 0
+                || tank.charges == 0
+                || !def.flags.contains("FLUIDTANK")
+                || (!water && tank.liquid.is_some_and(|l| l.poison > 0))
+            {
+                continue;
+            }
+            let Some(liquid) = tank.fuel.as_deref() else {
+                continue;
+            };
+            // 1. Other nearby vehicle tanks.
+            for dst in self.vehicles() {
+                if dst.id == id
+                    || dst.zone != self.active_zone()
+                    || dst.folded_item.is_some()
+                    || dst.systems.racked.is_some()
+                    || dst.speed != 0
+                    || dst.engine_on
+                    || !self.nearby(dst)
+                {
+                    continue;
+                }
+                for (dst_part, dst_tank) in dst.parts.iter().enumerate() {
+                    let dst_def = &data.parts()[&dst_tank.part];
+                    let room = dst_tank.room(items, dst_def, liquid);
+                    let available = room.min(tank.charges).min(u32::from(u16::MAX)) as u16;
+                    if available > 0 {
+                        result.push(FluidPumpOption {
+                            part,
+                            liquid: liquid.to_owned(),
+                            dest: FluidPumpDest::Vehicle {
+                                vehicle: dst.id,
+                                part: dst_part,
+                            },
+                            available,
+                        });
+                    }
+                }
+            }
+            // 2. Adjacent plumbed fluid-grid tanks.
+            if self.pooled_fluids() {
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let (Ok(x), Ok(y)) = (
+                            u16::try_from(i32::from(self.player.x) + dx),
+                            u16::try_from(i32::from(self.player.y) + dy),
+                        ) else {
+                            continue;
+                        };
+                        let at = Point { x, y };
+                        if !self.tank_in_reach(at) {
+                            continue;
+                        }
+                        if self
+                            .fluid_assigned_tank_liquid(at)
+                            .is_some_and(|held| held != liquid)
+                        {
+                            continue;
+                        }
+                        let (_, room) = self.fluid_charges_and_room(self.fluid_omt_of(at), liquid);
+                        let available = room.min(tank.charges).min(u32::from(u16::MAX)) as u16;
+                        if available > 0 {
+                            result.push(FluidPumpOption {
+                                part,
+                                liquid: liquid.to_owned(),
+                                dest: FluidPumpDest::GridTank { at },
+                                available,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// Execute one direct pumping transfer selected from [`Self::vehicle_pump_options`].
+    /// Transfers at BN `ACT_FILL_LIQUID` rate (up to 4 L per 6 s turn).
+    pub fn vehicle_pump_action(
+        &mut self,
+        id: u32,
+        option: FluidPumpOption,
+        amount: u16,
+    ) -> Result<VehicleReport> {
+        ensure!(
+            self.vehicle_fluid_pump_enabled(),
+            "vehicle fluid pumping disabled"
+        );
+        ensure!(
+            !self.conjured_vehicle(id),
+            "a conjured vehicle keeps its liquids"
+        );
+        if let FluidPumpDest::Vehicle { vehicle: dst, .. } = option.dest {
+            ensure!(
+                !self.conjured_vehicle(dst),
+                "a conjured vehicle keeps its liquids"
+            );
+        }
+        ensure!(
+            amount > 0 && self.vehicle_pump_options(id).contains(&option),
+            "invalid or stale vehicle pump selection"
+        );
+        let kind = self
+            .map
+            .catalog()
+            .item_kind(&option.liquid)
+            .context("unknown liquid")?;
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        let amount = amount.min(option.available);
+        let rate = next.siphon_rate(kind)?;
+        let mut done = 0u16;
+        let mut room = option.available;
+        loop {
+            let drawn = rate.min(amount - done).min(room);
+            let incoming = next
+                .vehicle(id)
+                .context("source vehicle disappeared")?
+                .parts[option.part]
+                .liquid;
+            match option.dest {
+                FluidPumpDest::Vehicle {
+                    vehicle: dst,
+                    part: dst_part,
+                } => {
+                    next.vehicle_mut(dst).parts[dst_part].receive(
+                        &option.liquid,
+                        u32::from(drawn),
+                        u32::from(drawn),
+                        incoming,
+                    );
+                }
+                FluidPumpDest::GridTank { at } => {
+                    let omt = next.fluid_omt_of(at);
+                    next.fluid_assign_tank_liquid(at, &option.liquid)?;
+                    let added =
+                        next.fluid_add_liquid_charges(omt, &option.liquid, u32::from(drawn))?;
+                    ensure!(added == u32::from(drawn), "grid tank ran out of room");
+                }
+            }
+            let src_tank = &mut next.vehicle_mut(id).parts[option.part];
+            src_tank.remove_charges(u32::from(drawn));
+            if src_tank.charges == 0 {
+                src_tank.fuel = None;
+            }
+            done += drawn;
+            let start = next.elapsed_moves;
+            let elapsed = MOVES_PER_TURN.saturating_add(next.trap_delay());
+            next.advance_clock(Outcome::Waited, elapsed, elapsed, next.load());
+            if done == amount
+                || next.hp == 0
+                || next.damage_taken() > 0
+                || next.blocked_damage() > 0
+                || next.trap_alert()
+                || next.passed_out()
+                || next.symptom_cost_since(start) > 0
+                || next.grabbed()
+            {
+                break;
+            }
+            let Some(current) = next.vehicle_pump_options(id).into_iter().find(|o| {
+                o.part == option.part && o.liquid == option.liquid && o.dest == option.dest
+            }) else {
+                break;
+            };
+            room = current.available;
+        }
+        let report = VehicleReport {
+            transferred: u32::from(done),
+            elapsed: next.elapsed_moves - self.elapsed_moves,
+            ..Default::default()
+        };
+        *self = next;
+        Ok(report)
     }
 
     /// BN `vehicle::drain` of a liquid: the tanks empty in part order.

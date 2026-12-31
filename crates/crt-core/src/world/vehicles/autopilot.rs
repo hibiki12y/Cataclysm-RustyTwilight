@@ -1036,6 +1036,34 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Whether Wave 17 patrol autodrive initiation (`gates::VEH_PATROL`) is active.
+    pub fn vehicle_patrol_enabled(&self) -> bool {
+        self.cruise_enabled() && self.in_wave(crate::world::gates::VEH_PATROL)
+    }
+
+    /// Bounding box of enabled `VEHICLE_PATROL` zones within 60 squares of
+    /// vehicle `id`, matching BN `autopilot_patrol_check` (`src/vehicle/vehicle_use.cpp:563`).
+    pub fn vehicle_patrol_zone(&self, id: u32) -> Option<[Point; 2]> {
+        if !self.vehicle_patrol_enabled() {
+            return None;
+        }
+        let v = self.lowest_deck(id)?;
+        if v.zone != self.active_zone() {
+            return None;
+        }
+        self.bn_patrol_box(v.origin)
+    }
+
+    /// Start patrolling the nearby `VEHICLE_PATROL` zone around vehicle `id`,
+    /// matching BN `autopilot_patrol_check` / `enable_patrol`.
+    pub fn start_vehicle_patrol(&mut self, id: u32) -> Result<()> {
+        ensure!(self.vehicle_patrol_enabled(), "vehicle patrol disabled");
+        let rect = self
+            .vehicle_patrol_zone(id)
+            .context("no VEHICLE_PATROL zone within 60 squares")?;
+        self.set_vehicle_autopilot(id, AutopilotMode::Patrol, None, Some(rect))
+    }
+
     /// BN `autopilot_patrol`: the box around the VEHICLE_PATROL zones within
     /// 60 squares of the vehicle.
     fn bn_patrol_box(&self, from: Point) -> Option<[Point; 2]> {

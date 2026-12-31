@@ -2604,7 +2604,9 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - 차량은 칸 단위 회전, 가속과 충돌 규칙을 쓴다. 가져온 방향은 45도 단위로 반올림한다. 깊은 물에서는 운항하지 않으므로 가져온 빈 배는 제자리에 두고 탑승을 막는다.
 - [여러 층으로 된 차량](crates/crt-core/src/world/vehicles/decks.rs)(BN 10803)은 층마다 차량 기록을 하나씩 둔다. 어느 층의 운전석·엔진·연료·배터리도 차를 움직이는 데 쓰며, 경사로에서는 모든 층이 한꺼번에 오르내린다. 부서진 프레임은 남으므로 차가 갈라지지 않는다. 비행, 맨 아래층보다 낮은 층의 건조와 물속으로 가라앉기는 미지원이다. BN 월드에서 위층에 있던 사람과 몬스터는 위층 공간을 만든 뒤 원래 자리로 옮기며, 공간을 만들 수 없을 때만 맨 아래층에서 시작한다.
 - BN은 차량의 기준점이 있는 서브맵에 차를 저장한다. CRT는 처음 가져올 때 벽·울타리, 구역 경계나 미저장 지형에 걸친 무인 주차 차량을 같은 서브맵에서 가장 가까운 안전한 자리로 옮기고 알린다. 연결된 차량은 옮기지 않으며 부품이나 지형을 지우지 않는다.
-- 캠프 운영은 CRT 규칙이다.
+- 캠프 운영은 CRT 규칙이다. (BN `src/` 대조 확인: `faction_camp.cpp`/`basecamp.cpp`가 존재하지 않으며 `src/recipe.cpp:492`, `src/recipe.h:135`의 주석 `"basecamp bulletin board"`, `src/map/mapdata.cpp:1018,1141`·`src/map/mapdata.h:838`의 `f_camp_chair`, `src/mapgen/map_extras.cpp:1380,1385` 야영지 extra, `src/npctalk_funcs.cpp:629,637,661,669`의 `ranch_camp_67` 조회, `src/overmap/overmap.cpp:6543-6545` FEMA 캠프 방송 문구, `src/iuse_software_kitten.cpp:131` 문구만 있다.)
+- 차량 회전·접지력 BN 대조(`src/vehicle/vehicle_move.cpp` vs `crates/crt-core/src/world/vehicles/{mod.rs,drive.rs,hazards.rs,propulsion.rs}`): Wave 17(`VEH_REVERSE_STEER`)부터 후진 시 조향 반전(`src/vehicle/vehicle_move.cpp:331`)을 맞췄다. 15도 `tileray` 회전(`vehicle_move.cpp:329-336, 1590-1615`), 연속 접지력 `k_traction(vehicle_wheel_traction)`(`vehicle_move.cpp:148, 176, 1524-1526, 1765-1820`), 운전 기술 기반 조향 비용·실수·미끄러짐 회복(`vehicle_move.cpp:1030-1036, 1300-1399`)은 정수 격자 가역 회전(`turned`, `mod.rs:433`) 및 `rolling_limit`(`hazards.rs:58`)·`propulsion.rs`를 쓰는 의도적 차이다.
+- Wave 17(0.224.0) BN 패리티 추가: `VEH_PATROL`(근처 60칸 `VEHICLE_PATROL` 구역 기반 순찰 자동 조종 시작·UI 전환), `VEH_FLUID_PUMP`(차량↔차량, 차량↔배관 탱크, 수원·배관 탱크→차량 펌핑), `SM_PORTABLE_MINIGAMES`(`portable_game` 6종 선택지와 결정적 점수 매핑), `ITEMS_POCKET_DIMENSION`(`pocket_dimension_key`), Lua `mapgen_functions`의 `MapLibrary::has_ruled` 연결(게스트 로비 Lua는 계속 비활성).
 - 로봇 메뉴는 확인 창 없이 `.`으로 확정한다. 카드와 현금은 정한 순서로 쓴다.
 - 로봇 탄약 목록은 ID 순서로 정렬하며 소지한 낱발 묶음과 낱개 물품만 센다. 같은 탄이 여러 묶음으로 남을 수 있어 발수를 합쳐 대조한다.
 - 의뢰 대상, 거점 터렛, 소환물과 임무 중인 애완동물은 끌 수 없다. 운반 로봇에는 탈 수 없다.

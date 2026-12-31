@@ -567,3 +567,108 @@ fn restore_allows_only_controlled_unattended_engines() {
         })
         .is_err());
 }
+
+/// Checks Wave 17 `VEH_PATROL` initiation from nearby `VEHICLE_PATROL` zones:
+/// within 60 squares it starts patrol using the zone bounding box; beyond 60
+/// squares or on pre-Wave-17 (`0.223.0`) it refuses cleanly.
+#[test]
+fn start_vehicle_patrol_uses_nearby_zone_and_respects_wave() {
+    let setup = Setup {
+        player: Point { x: 10, y: 11 },
+        ..Setup::default()
+    };
+    let mut w = setup.build();
+    let id = w
+        .spawn_vehicle("t_auto_car", Point { x: 10, y: 10 }, Direction::East, 100)
+        .unwrap();
+    // No VEHICLE_PATROL zone yet.
+    assert!(w.vehicle_patrol_enabled());
+    assert!(w.vehicle_patrol_zone(id).is_none());
+    assert!(w.start_vehicle_patrol(id).is_err());
+
+    // Place a zone outside 60 squares (ignored by BN `autopilot_patrol_check`).
+    w.add_loot_zone(
+        "VEHICLE_PATROL",
+        Point { x: 75, y: 10 },
+        Point { x: 78, y: 12 },
+    )
+    .unwrap();
+    assert!(w.vehicle_patrol_zone(id).is_none());
+
+    // Place a zone inside 60 squares and start patrol.
+    w.add_loot_zone(
+        "VEHICLE_PATROL",
+        Point { x: 12, y: 10 },
+        Point { x: 22, y: 10 },
+    )
+    .unwrap();
+    assert_eq!(
+        w.vehicle_patrol_zone(id),
+        Some([Point { x: 12, y: 10 }, Point { x: 22, y: 10 }])
+    );
+    w.start_vehicle_patrol(id).unwrap();
+    assert_eq!(w.vehicle_autopilot_mode(id), AutopilotMode::Patrol);
+    assert!(w.vehicle(id).unwrap().engine_on);
+    w.advance_time(500).unwrap();
+    assert!(w.vehicle_patrol_target(id).is_some());
+
+    // Pre-Wave-17 release 0.223.0 keeps `VEH_PATROL` disabled.
+    let old_setup = Setup {
+        wave: Wave::of_release("0.223.0").unwrap(),
+        ..setup
+    };
+    let mut old = old_setup.build();
+    let oid = old
+        .spawn_vehicle("t_auto_car", Point { x: 10, y: 10 }, Direction::East, 100)
+        .unwrap();
+    assert!(!old.vehicle_patrol_enabled());
+    assert!(old.start_vehicle_patrol(oid).is_err());
+}
+
+/// Checks Wave 17 `VEH_REVERSE_STEER`: reversing inverts steering direction
+/// matching BN `vehicle::turn` (`src/vehicle/vehicle_move.cpp:331`), while
+/// Wave 16 (`0.223.0`) keeps the previous unflipped steering.
+#[test]
+fn reverse_steering_inverts_only_from_wave_17() {
+    let setup = Setup {
+        player: Point { x: 20, y: 21 },
+        ..Setup::default()
+    };
+    let mut cur = setup.build();
+    let cid = cur
+        .spawn_vehicle("t_auto_car", Point { x: 20, y: 20 }, Direction::East, 100)
+        .unwrap();
+    cur.vehicle_action(cid, VehicleAction::Board).unwrap();
+    cur.vehicle_action(cid, VehicleAction::Start).unwrap();
+    cur.vehicle_action(
+        cid,
+        VehicleAction::Drive {
+            steer: 1,
+            throttle: -1,
+        },
+    )
+    .unwrap();
+    // On Wave 17, reversing with steer=+1 flips steering to counter-clockwise (North).
+    assert_eq!(cur.vehicle(cid).unwrap().facing, Direction::North);
+
+    let old_setup = Setup {
+        wave: Wave::of_release("0.223.0").unwrap(),
+        ..setup
+    };
+    let mut old = old_setup.build();
+    let oid = old
+        .spawn_vehicle("t_auto_car", Point { x: 20, y: 20 }, Direction::East, 100)
+        .unwrap();
+    old.vehicle_action(oid, VehicleAction::Board).unwrap();
+    old.vehicle_action(oid, VehicleAction::Start).unwrap();
+    old.vehicle_action(
+        oid,
+        VehicleAction::Drive {
+            steer: 1,
+            throttle: -1,
+        },
+    )
+    .unwrap();
+    // On Wave 16, steering stayed clockwise (South).
+    assert_eq!(old.vehicle(oid).unwrap().facing, Direction::South);
+}

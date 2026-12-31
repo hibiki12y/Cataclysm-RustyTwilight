@@ -162,9 +162,25 @@ impl Supply {
         }
     }
 
-    fn vessel(self, world: &World<'_>, order: &Order) -> Result<(u64, u16), Words> {
+    fn fill_target(&self, world: &World<'_>, order: &Order) -> Result<FillTarget, Words> {
         if matches!(self.origin, Origin::Fixture) {
             return Err(unavailable());
+        }
+        if let Some((vehicle, part)) = World::parse_vehicle_pump_pick(&order.pick) {
+            if world.vehicle_fluid_pump_enabled() {
+                let liquid = world.item_id(self.kind);
+                let ok = world
+                    .pump_tanks(liquid)
+                    .into_iter()
+                    .any(|t| t.vehicle == vehicle && t.part == part);
+                if ok {
+                    return Ok(FillTarget::Vehicle { vehicle, part });
+                }
+            }
+            return Err(Words::new(
+                "담을 차량 탱크가 없습니다.",
+                "No compatible vehicle tank in reach.",
+            ));
         }
         let (id, _, n) = world.vessel_of_order(order, self.kind, self.charges)?;
         if world
@@ -174,7 +190,7 @@ impl Supply {
         {
             return Err(unavailable());
         }
-        Ok((id, n))
+        Ok(FillTarget::Vessel { id, amount: n })
     }
 }
 
@@ -237,6 +253,11 @@ pub(in crate::world) const DRINK: Job = Job {
     ..Job::PLAIN
 };
 
+enum FillTarget {
+    Vessel { id: u64, amount: u16 },
+    Vehicle { vehicle: u32, part: usize },
+}
+
 pub(in crate::world) const FILL: Job = Job {
     id: "source_fill",
     name: ("보관용기에 따르기", "Pour into a container"),
@@ -244,36 +265,60 @@ pub(in crate::world) const FILL: Job = Job {
     interruption: Interruption::Restart,
     choices: |world, worker, target| match supply(world, worker, target) {
         Some(s) if !matches!(s.origin, Origin::Fixture) => {
-            world.vessel_choices(s.kind, world.item_id(s.kind))
+            let liquid = world.item_id(s.kind);
+            let mut choices = world.vessel_choices(s.kind, liquid);
+            choices.extend(world.vehicle_pump_choices(liquid));
+            choices
         }
         _ => Vec::new(),
     },
     plan: |world, order| {
         let source = ordered(world, order)?;
-        let (_, n) = source.vessel(world, order)?;
-        // Terrain water uses the same activity cost as fill_from_source.
-        let portions = if world.examine_action(source.at) == Some("water_source") {
-            n
-        } else {
-            1
+        let target = source.fill_target(world, order)?;
+        let portions = match (world.examine_action(source.at), target) {
+            (Some("water_source"), FillTarget::Vessel { amount, .. }) => u32::from(amount),
+            _ => 1,
         };
         Ok(Plan {
-            moves: 100 * u32::from(portions),
+            moves: 100 * portions,
             note: None,
         })
     },
     finish: |world, work| {
         let source = ordered(world, &work.order)?;
-        let (vessel, n) = source.vessel(world, &work.order)?;
-        let before = world.load();
-        let empty = world.contents(vessel).is_none();
-        let (poison, marks) = source.quality(world, work);
-        source.withdraw(world, n.into())?;
-        world.add_liquid(vessel, source.kind, n)?;
-        if empty {
-            world.taint_liquid(vessel, poison, marks);
+        match source.fill_target(world, &work.order)? {
+            FillTarget::Vessel {
+                id: vessel,
+                amount: n,
+            } => {
+                let before = world.load();
+                let empty = world.contents(vessel).is_none();
+                let (poison, marks) = source.quality(world, work);
+                source.withdraw(world, n.into())?;
+                world.add_liquid(vessel, source.kind, n)?;
+                if empty {
+                    world.taint_liquid(vessel, poison, marks);
+                }
+                world.validate_liquid_load(before)?;
+            }
+            FillTarget::Vehicle { vehicle, part } => {
+                let (poison, marks) = source.quality(world, work);
+                let liquid = world.item_id(source.kind).to_owned();
+                let mut incoming = crate::world::vehicles::TankLiquid::fresh(
+                    world.map.catalog(),
+                    &liquid,
+                    world.tank_turn(),
+                );
+                if let Some(meta) = incoming.as_mut() {
+                    meta.poison = poison;
+                    meta.marks = marks;
+                }
+                let offer = source.charges.min(u32::from(u16::MAX));
+                let taken =
+                    world.fill_vehicle_tank_with_liquid(vehicle, part, &liquid, offer, incoming)?;
+                source.withdraw(world, taken)?;
+            }
         }
-        world.validate_liquid_load(before)?;
         Ok(Finish::default())
     },
     ..Job::PLAIN
