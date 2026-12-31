@@ -2417,6 +2417,7 @@ fn build_character_sheet(
         .collect();
     let mut effects: Vec<EffectRow> = world
         .native_modifiers()
+        .filter(|effect| !super::effects::is_hidden(effect.id))
         .map(|effect| EffectRow {
             name: super::effects::name(language, effect.id, effect.intensity).to_owned(),
             part: (effect.part != "num_bp")

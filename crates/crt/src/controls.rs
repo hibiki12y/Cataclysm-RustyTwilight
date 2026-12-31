@@ -1647,7 +1647,11 @@ impl<'a> Session<'a> {
             && self.mission.world.monster_tactics_enabled()
             && self.mission.world.boarded_vehicle().is_none()
             && !self.mission.phase.finished()
-            && self.mission.world.native_modifiers().next().is_some()
+            && self
+                .mission
+                .world
+                .native_modifiers()
+                .any(|e| !crate::view::effects::is_hidden(e.id))
         {
             return self.begin_tactics_page(tactics::TacticsPage::Effects);
         }

@@ -377,3 +377,66 @@ fn sepsis_death_records_cause_in_memorial_ko_and_en() {
     let ko = memorial::text(&game, Language::Ko);
     assert!(ko.contains("패혈증(감염)으로 사망했습니다."), "{ko}");
 }
+
+/// What: a watchless night memorial prints the time-of-day label once while a
+/// watch-wearing survivor keeps wall time plus daylight label. Why: #366
+/// repeated `Night Night` / `밤 밤` after watchless `approx_time_label`. How:
+/// build midnight campaign imports without and with a `wristwatch` and check
+/// the `Died` / `사망 시각` line in both languages.
+#[test]
+fn watchless_night_memorial_does_not_repeat_time_of_day() {
+    let (data, maps) = checkout();
+    let build = |worn: serde_json::Value| {
+        let raw = json!({
+            "turn": 3600,
+            "player": {
+                "name": "Kai",
+                "str_max": 8,
+                "dex_max": 8,
+                "int_max": 8,
+                "per_max": 8,
+                "stamina": 8000,
+                "worn": worn,
+            }
+        });
+        let save = BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                seed: Some(42),
+                bn_import: Some(&save),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        game.mission.phase = Phase::Dead;
+        game
+    };
+
+    let bare = build(json!([]));
+    assert!(!bare.mission.world.shows_exact_time());
+    let bare_en = memorial::text(&bare, Language::En);
+    let bare_en_died = bare_en.lines().find(|l| l.starts_with("Died:")).unwrap();
+    assert!(bare_en_died.contains(" Night ("), "{bare_en_died}");
+    assert!(!bare_en_died.contains("Night Night"), "{bare_en_died}");
+    let bare_ko = memorial::text(&bare, Language::Ko);
+    let bare_ko_died = bare_ko
+        .lines()
+        .find(|l| l.starts_with("사망 시각:"))
+        .unwrap();
+    assert!(bare_ko_died.contains(" 밤 ("), "{bare_ko_died}");
+    assert!(!bare_ko_died.contains("밤 밤"), "{bare_ko_died}");
+
+    let watch = build(json!([{"typeid": "wristwatch"}]));
+    assert!(watch.mission.world.shows_exact_time());
+    let watch_en = memorial::text(&watch, Language::En);
+    let watch_en_died = watch_en.lines().find(|l| l.starts_with("Died:")).unwrap();
+    assert!(watch_en_died.contains(":00 Night ("), "{watch_en_died}");
+    let watch_ko = memorial::text(&watch, Language::Ko);
+    let watch_ko_died = watch_ko
+        .lines()
+        .find(|l| l.starts_with("사망 시각:"))
+        .unwrap();
+    assert!(watch_ko_died.contains(":00 밤 ("), "{watch_ko_died}");
+}

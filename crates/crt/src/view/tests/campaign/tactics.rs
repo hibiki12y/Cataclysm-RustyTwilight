@@ -1761,3 +1761,87 @@ fn a_human_body_asks_before_the_knife() {
         assert_eq!(state(&s.mission.world), state(&replay.mission.world));
     }
 }
+
+/// What: internal `hallu` timers are excluded from the Tactics Effects count,
+/// Effects page, action hints, and web character-sheet snapshot, while
+/// player-facing `visuals` remains shown. Why: #352 leaked raw `hallu` in UI
+/// lists. How: load BN saves with `hallu` + `visuals` and with `hallu` alone.
+#[test]
+fn hidden_hallu_timer_is_omitted_from_effects_ui() {
+    let (data, maps) = populated_catalog();
+    let build = |ids: &[&str]| {
+        let mut player = serde_json::json!({"name":"Explorer", "str_max":8, "dex_max":8,
+            "int_max":8, "per_max":8, "stamina":8000});
+        for id in ids {
+            player["effects"][*id]["12"] =
+                serde_json::json!({"bp":12,"eff_type":id,"duration":5,"intensity":1});
+        }
+        let raw = serde_json::json!({"turn":43200,"player":player});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        Session::new(
+            Start {
+                campaign: true,
+                seed: Some(42),
+                bn_import: Some(&save),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        )
+    };
+
+    let mut mixed = build(&["hallu", "visuals"]);
+    mixed.key('@').unwrap();
+    screens(&mixed, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("E 상태 효과 1", "E Effects 1")),
+            "{screen}"
+        );
+        assert!(!screen.contains("hallu"), "{screen}");
+        assert!(lang
+            .actions(&mixed)
+            .1
+            .contains(&('e', lang.text("상태 효과", "Effects"))));
+    });
+    mixed.replay("e").unwrap();
+    screens(&mixed, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("환각", "Hallucinating")),
+            "{screen}"
+        );
+        assert!(!screen.contains("hallu"), "{screen}");
+    });
+    mixed.mode = crate::controls::Mode::Character;
+    let sheet_en = crate::view::snapshot::Snapshot::for_web(
+        &mixed,
+        crate::client::status::Status::default(),
+        Language::En,
+    )
+    .character_sheet
+    .unwrap();
+    assert_eq!(sheet_en.effects.len(), 1, "{:?}", sheet_en.effects);
+    assert!(
+        sheet_en.effects[0].name == "Hallucinating",
+        "{:?}",
+        sheet_en.effects
+    );
+
+    let mut only_hallu = build(&["hallu"]);
+    only_hallu.key('@').unwrap();
+    screens(&only_hallu, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("E 상태 효과", "E Effects")),
+            "{screen}"
+        );
+        assert!(!lang.actions(&only_hallu).1.iter().any(|(k, _)| *k == 'e'));
+    });
+    only_hallu.mode = crate::controls::Mode::Character;
+    let sheet_empty = crate::view::snapshot::Snapshot::for_web(
+        &only_hallu,
+        crate::client::status::Status::default(),
+        Language::En,
+    )
+    .character_sheet
+    .unwrap();
+    assert!(sheet_empty.effects.is_empty(), "{:?}", sheet_empty.effects);
+}

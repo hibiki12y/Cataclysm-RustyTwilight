@@ -164,7 +164,11 @@ impl Language {
                 .into(),
             );
         }
-        let effects: Vec<_> = game.world.native_modifiers().collect();
+        let effects: Vec<_> = game
+            .world
+            .native_modifiers()
+            .filter(|e| !effects::is_hidden(e.id))
+            .collect();
         // Blindness has its own entry above.
         if !effects.is_empty() {
             let mut line = format!("E {} {}", self.text("상태 효과", "Effects"), effects.len());
@@ -439,7 +443,11 @@ impl View {
         let mut details = Vec::new();
         let help = match menu.page {
             Effects => {
-                for (i, effect) in world.native_modifiers().enumerate() {
+                for (i, effect) in world
+                    .native_modifiers()
+                    .filter(|e| !effects::is_hidden(e.id))
+                    .enumerate()
+                {
                     // The part is in the row, so that the rows of one effect
                     // on several parts can be told apart.
                     let part = (effect.part != "num_bp")
