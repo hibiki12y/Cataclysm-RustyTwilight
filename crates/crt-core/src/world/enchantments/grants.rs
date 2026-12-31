@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{gates, World};
 
-impl World<'_> {
+impl<'a> World<'a> {
     fn relic_grants_enabled(&self) -> bool {
         self.relics_count() && self.in_wave(gates::ITEMS_RELIC_PASSIVE_GRANTS)
     }
@@ -34,6 +34,44 @@ impl World<'_> {
             },
         );
         out
+    }
+
+    /// Borrowed catalog definitions for active relic/bionic mutations, sorted
+    /// and deduplicated with zero allocation when no carried item or installed
+    /// bionic can grant a mutation (`#534`).
+    pub(in crate::world) fn relic_granted_mutation_defs(&self) -> Vec<&'a crate::Mutation> {
+        if !self.has_any_carried_relic_mutation() {
+            return Vec::new();
+        }
+        let data = self.map.catalog();
+        let mut out: BTreeMap<&'a str, &'a crate::Mutation> = BTreeMap::new();
+        if self.relic_grants_enabled() {
+            self.visit_carried_relics(
+                |p| !p.mutations.is_empty(),
+                |id| {
+                    for passive in self.item_passives(id) {
+                        for mut_id in &passive.mutations {
+                            if let Some(m) = data.mutation(mut_id) {
+                                out.insert(m.id.as_str(), m);
+                            }
+                        }
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.mutations.is_empty(),
+            |_, passive| {
+                for mut_id in &passive.mutations {
+                    if let Some(m) = data.mutation(mut_id) {
+                        out.insert(m.id.as_str(), m);
+                    }
+                }
+                false
+            },
+        );
+        out.into_values().collect()
     }
 
     /// Whether any carried item or installed bionic has a passive that can grant a mutation.
