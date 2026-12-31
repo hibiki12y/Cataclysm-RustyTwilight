@@ -57,9 +57,10 @@
 // Release 0.254.0 ended at d8288c6d56b174425ec48e010a0f7e7d4f831770.
 // Release 0.255.0 ended at 58e60cf207aa8b08e3d16178bab8cf0ee51e364b.
 // Release 0.256.0 ended at 83a99619d5e2517fa04f12a8d5e5271ab94714ff.
+// Release 0.257.0 ended at 3f37cda2b12678cad0d3dd18817769f14383fb41.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 50;
+pub const OPEN: u16 = 51;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -234,7 +235,7 @@ pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
-pub const ITEMS_CAST_SPELL: u16 = OPEN; // #502 BN cast_spell_actor item use_action
+pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
