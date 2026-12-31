@@ -1099,8 +1099,8 @@ test('Phase 4 helpers cover F1/F3, Walk strip, read_only, formatHudNeed, locales
 
   assert.equal(formatHudNeed('hunger', 0, 'ko').text, '포만 100%');
   assert.equal(formatHudNeed('hunger', 8750, 'en').text, 'Full 50%');
-  assert.equal(formatHudNeed('thirst', -20, 'ko').text, '수분 충분');
-  assert.equal(formatHudNeed('thirst', -20, 'en').text, 'Hydrated');
+  assert.equal(formatHudNeed('thirst', -20, 'ko').text, '물에 불음');
+  assert.equal(formatHudNeed('thirst', -20, 'en').text, 'Turgid');
   assert.equal(formatHudNeed('fatigue', 250, 'en').text, 'Fatigue Tired');
 
   const normalized = normalizeServerLocales([

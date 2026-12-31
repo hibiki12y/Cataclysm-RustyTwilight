@@ -15,6 +15,7 @@ mod inspection;
 mod lamps;
 pub(crate) use inspection::{VehiclePlan, INSPECTION, TEXT_CHARS};
 mod noise;
+mod pump;
 mod security;
 
 use super::theft::Held;

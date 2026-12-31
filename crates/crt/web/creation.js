@@ -3,10 +3,10 @@ import {
   STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
   indexCatalog, keepValid, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
   purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, suggestCharacter, stepStat, validName, validSeed,
-} from './creation-model.js?v=cg23';
-import { horizon } from './horizon.js?v=cg23';
-import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg23';
-import { resolveGameplayKey } from './protocol.js?v=cg23';
+} from './creation-model.js?v=cg24';
+import { horizon } from './horizon.js?v=cg24';
+import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg24';
+import { resolveGameplayKey } from './protocol.js?v=cg24';
 
 export const make = (tag, css, text) => {
   const element = document.createElement(tag);

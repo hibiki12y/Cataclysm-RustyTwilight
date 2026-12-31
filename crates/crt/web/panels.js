@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg23';
+} from './protocol.js?v=cg24';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg23';
+} from './sidebar.js?v=cg24';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -1768,7 +1768,7 @@ function renderPowers(root, snapshot, role, lang, handlers) {
     for (const [key, label, action] of [
       ['!', examining ? tr(lang, '사용하기', 'Activate') : tr(lang, '조사', 'Examine'), 'examine'],
       ['=', tr(lang, '재배정', 'Reassign'), 'reassign'],
-      ['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab'],
+      ...(bionics ? [['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab']] : []),
     ]) {
       const button = el('button', 'power-key', ' [');
       button.type = 'button';
@@ -1846,7 +1846,15 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   root.appendChild(body);
   if (examining && !bionics) root.appendChild(el('div', 'power-detail power-under bn-fg-lblue', sheet.detail));
   if (renamed) root.appendChild(powerLetterPrompt(renamed, can, lang, act));
-  root.appendChild(menuLegend(snapshot, can, lang, handlers));
+  const legendSnap = bionics ? snapshot : {
+    ...snapshot,
+    actions: (snapshot.actions ?? []).filter(item => !['i', 'f', 'x', 'g'].includes(String(item?.key ?? '').toLowerCase())),
+    list: snapshot.list ? {
+      ...snapshot.list,
+      actions: (snapshot.list.actions ?? []).filter(item => !['i', 'f', 'x', 'g'].includes(String(item?.key ?? '').toLowerCase())),
+    } : snapshot.list,
+  };
+  root.appendChild(menuLegend(legendSnap, can, lang, handlers));
   body.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 

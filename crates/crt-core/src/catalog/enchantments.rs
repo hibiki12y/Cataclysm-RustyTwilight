@@ -93,6 +93,9 @@ pub(crate) struct Passive {
     /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
     #[serde(skip)]
     pub(crate) effects: BTreeMap<String, i32>,
+    /// `MANA_CAP` and `MANA_REGEN` kept out of `values` so released-wave relic hashes stay intact.
+    #[serde(skip)]
+    pub(crate) mana: Values,
 }
 
 /// The suffixes of the damage values in enchantment_values.json.
@@ -132,6 +135,10 @@ fn family(id: &str) -> Option<&'static str> {
                     .any(|&kind| rest.strip_prefix('_') == Some(damage_suffix(kind)))
         })
     })
+}
+
+fn is_mana_value(id: &str) -> bool {
+    matches!(id, "MANA_CAP" | "MANA_REGEN")
 }
 
 fn supported(id: &str) -> bool {
@@ -198,6 +205,21 @@ fn one(effect: &Value) -> Passive {
         let scaled = ["add", "multiply", "max"]
             .iter()
             .any(|&key| row[key].is_object());
+        if is_mana_value(&id) && !scaled {
+            // Keep released-wave `BN relic passives` hashes and unsupported lists unchanged.
+            passive.unsupported.insert(id.clone());
+            if let Some(n) = row["add"].as_f64() {
+                if added.insert(id.clone()) {
+                    passive.mana.add(&id, n as i32, 0.);
+                }
+            }
+            if let Some(n) = row["multiply"].as_f64() {
+                if multiplied.insert(id.clone()) {
+                    passive.mana.add(&id, 0, n);
+                }
+            }
+            continue;
+        }
         if !supported(&id) || scaled {
             passive.unsupported.insert(id);
             continue;
@@ -278,6 +300,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
         match list.iter_mut().find(|p| p.conditions == next.conditions) {
             Some(same) => {
                 same.values.merge(&next.values);
+                same.mana.merge(&next.mana);
                 same.unsupported.extend(next.unsupported);
                 same.infrared |= next.infrared;
                 same.drone_cam |= next.drone_cam;

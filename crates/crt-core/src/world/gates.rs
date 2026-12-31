@@ -32,9 +32,10 @@
 // Release 0.229.0 ended at a4f07afbbb1c4449950abe575e2775bd9ef87064.
 // Release 0.230.0 ended at f3f971376a72add9abd1e5bd5054d323df9b516e.
 // Release 0.231.0 ended at e44664ec0859058ea8922d4e1fe71446d8b54ade.
+// Release 0.232.0 ended at b8dbd18c04714b8bb479bdf6e62ed25dbf027bcd.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 25;
+pub const OPEN: u16 = 26;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -239,6 +240,7 @@ pub const LUA_MECH_VISION: u16 = 3; // L03
 pub const LUA_OPTION_EFFECTS: u16 = 3; // L05
 pub const LUA_PERKS: u16 = 3; // L02
 pub const LUA_WORLD_HOOKS: u16 = 3; // L01
+pub const MAGIC_MANA_BONUSES: u16 = OPEN; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
@@ -318,7 +320,7 @@ pub const SM_ITEM_USE: u16 = 3; // S02
 pub const SM_MARLOSS: u16 = 3; // M03
 pub const SM_MUTATION_BODY_POWERS: u16 = 3; // M07
 pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
-pub const SM_ACTION_SOUND: u16 = OPEN; // Keep peak heard sound of a long action past ACOUSTIC_WINDOW
+pub const SM_ACTION_SOUND: u16 = 25; // Keep peak heard sound of a long action past ACOUSTIC_WINDOW
 pub const SM_NATURAL_BODY: u16 = 3; // M06
 pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quality
 pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
@@ -335,7 +337,7 @@ pub const SM_SKATE_BALANCE: u16 = 23; // ROLLER_* dodge penalty and REQUIRES_BAL
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
-pub const SM_START_THIRST: u16 = OPEN; // New survivors start at thirst 1 (Hydrated) per BN start_game
+pub const SM_START_THIRST: u16 = 25; // New survivors start at thirst 1 (Hydrated) per BN start_game
 pub const SM_STAT_GROWTH: u16 = 3; // S12
 pub const SM_STRIDE_GEAR: u16 = 12; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
 pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
