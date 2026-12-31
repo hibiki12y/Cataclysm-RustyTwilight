@@ -1,16 +1,20 @@
 # Summary
 
-[Cataclysm: Bright Nights Docs](index.md)
+[Cataclysm: Rusty Twilight](index.md)
 
-# Playing
+# Rusty Twilight development
 
-- [How to install the game](game/install.md)
-- [Updating the game](game/updating_the_game.md)
+- [Contributing](contribute/contributing.md)
+- [Commit and pull request titles](contribute/changelog_guidelines.md)
+- [Recording terminal captures](dev/workflow/terminal_capture.md)
+
+# Bright Nights gameplay reference
+
+- [Design document](dev/design_document.md)
 - [New player guide](game/new_player_guide.md)
 - [First Day Guide](game/first-day-guide.md)
 - [First week](game/first_week.md)
 - [Forest survival](game/forest_survival.md)
-- [Game file and save corruption](game/game_files_and_save_corruption.md)
 - [Vehicle damage scaling factor](game/vehicle_damage_scaling_factor.md)
 - [Lore]()
   - [How it all started](game/lore/beginning.md)
@@ -26,7 +30,7 @@
   - [Stable 0.2](game/changelog/2.stable-0.2.0.md)
   - [Stable 0.1](game/changelog/1.stable-0.1.0.md)
 
-# Modding with JSON
+# Bright Nights JSON formats
 
 - [Modding guide](mod/json/modding.md)
 - [JSON INFO](mod/json/json_info.md)
@@ -111,18 +115,16 @@
   - [Unicode chars palette](mod/json/graphics/unicode_chars_palette.md)
   - [Soundpacks](mod/json/graphics/soundpacks.md)
 
-# Modding with Lua
+# Bright Nights Lua reference
 
 - [Modding with Lua](mod/lua/modding.md)
 - [Lua scripting cookbook](mod/lua/cookbook.md)
 - [Lua hooks](mod/lua/hooks.md)
 - [Typed Coordinates in Lua](mod/lua/coordinates.md)
 - [Lua Style Guide](mod/lua/lua_style.md)
-- [Lua API reference](mod/lua/reference/lua.md)
 
-# Translating
+# Bright Nights translation data
 
-- [Translate BN with transifex](i18n/transifex.md)
 - [Translate third-party mods](i18n/mods.md)
 - [General Style Guide](i18n/style_all.md)
 - [German Style Guide](i18n/style_de.md)
@@ -130,42 +132,4 @@
 - [Edge cases](i18n/edge_cases.md)
 - [Grammatical gender](i18n/gender.md)
 - [Translation file format (.po)](i18n/file_format.md)
-- [Translation API](i18n/translation.md)
-- [Merging and managing translations for maintainers](i18n/maintain.md)
-
-# Developing
-
-- [Building](dev/building/cmake.md)
-  - [CMake builds on Atomic Distros](dev/building/atomic_cmake.md)
-  - [Building with Visual Studio 2022 and CMake](dev/building/vs_cmake.md)
-  - [Visual Studio External Tool Automation (Windows + WSL)](dev/building/vs_external_tool_wsl.md)
-  - [Visual Studio + vcpkg](dev/building/vs_vcpkg.md)
-- [Testing Cataclysm](dev/workflow/testing.md)
-- [Formatting & Linting](dev/workflow/formatting.md)
-- [Developer Tooling](dev/workflow/tooling.md)
-- [Profiling with tracy](dev/workflow/tracy.md)
-- [Recording and replaying a session](dev/workflow/replay.md)
-- [Recording terminal captures](dev/workflow/terminal_capture.md)
-- [Working with both BN and DDA](dev/workflow/working_with_both_bn_and_dda_in_git.md)
-- [Failed to create glyph error](dev/workflow/failed_to_create_glyph_error.md)
-- [CLI Options](dev/reference/cli_options.md)
-- [Frequently Asked Questions](dev/faq.md)
-- [Design document](dev/design_document.md)
-- [Code]()
-  - [C++ Code Style Guide](dev/code/code_style.md)
-  - [Best practices](dev/code/best_practices.md)
-  - [C++20 Range Compatibility](dev/code/ranges.md)
-  - [Game Objects](dev/code/game_objects.md)
-  - [Items Cookbook](dev/code/items.md)
-  - [Points, tripoints, and coordinate systems](dev/code/points_coordinates.md)
-  - [User Interface](dev/code/user_interface.md)
-  - [Compatibility with screen readers](dev/code/accessibility.md)
-  - [C++ Lua integration](dev/code/lua_integration.md)
-  - [Binding new type](dev/code/lua_binding.md)
-  - [Vehicle Tiles Display](dev/code/vehicle_tiles.md)
-
-# Contributing
-
-- [Contributing](contribute/contributing.md)
-- [Changelog Guidelines](contribute/changelog_guidelines.md)
-- [Updating documentation](contribute/docs.md)
+- [Translation contexts](i18n/translation.md)

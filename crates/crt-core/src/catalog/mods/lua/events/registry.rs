@@ -1217,16 +1217,16 @@ mod tests {
     }
 
     /// CRT must know every name that BN knows, or a mod that BN loads is
-    /// refused. Read `hook_names` from the BN source and compare the two sets.
+    /// refused. Compare both sets against BN's recorded `hook_names` array.
     #[test]
     fn every_bn_hook_has_one_row() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/catalua_hooks.cpp");
-        let source = std::fs::read_to_string(path).unwrap();
-        let list = source.split_once("hook_names = std::array").unwrap().1;
-        let list = list.split_once("};").unwrap().0;
-        let bn: BTreeSet<_> = list.split('"').skip(1).step_by(2).collect();
+        let names = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/bn/lua-hooks.txt"
+        ));
+        let bn: BTreeSet<_> = names.lines().collect();
         let crt: BTreeSet<_> = super::super::HOOKS.iter().map(|h| h.name).collect();
+        assert_eq!(names.lines().count(), 68);
         assert_eq!(bn.len(), 68);
         assert_eq!(super::super::HOOKS.len(), 68);
         assert_eq!(crt, bn);

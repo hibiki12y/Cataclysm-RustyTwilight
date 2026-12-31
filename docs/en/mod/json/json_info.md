@@ -13,24 +13,6 @@ This document describes the contents of the json files used in Cataclysm: Dark d
 probably reading this if you want to add or change content of Catacysm: Dark days ahead and need to
 learn more about what to find where and what each file and property does.
 
-## Navigating the JSON
-
-A lot of the JSON involves cross-references to other JSON entities. To make it easier to navigate,
-we provide a script `tools/json_tools/cddatags.py` that can build a `tags` file for you.
-
-To run the script you'll need Python 3. On Windows you'll probably need to install that, and
-associate `.py` files with Python. Then open a command prompt, navigate to your CDDA folder, and run
-`tools\json_tools\cddatags.py`.
-
-To use this feature your editor will need [ctags support](http://ctags.sourceforge.net/). When
-that's working you should be able to easily jump to the definition of any entity. For example, by
-positioning your cursor over an id and hitting the appropriate key combination.
-
-- In Vim, this feature exists by default, and you can jump to a definition using
-  [`^\]`](http://vimdoc.sourceforge.net/htmldoc/tagsrch.html#tagsrch.txt).
-- In Notepad++ go to "Plugins" -> "Plugins Admin" and enable the "TagLEET" plugin. Then select any
-  id and press Alt+Space to open the references window.
-
 ## The `type` Property
 
 Entries are distinguished by their `type` property. This property is mandatory for all entries.
@@ -444,7 +426,7 @@ value of the statistic will be inserted.
 Note that even though most statistics yield an integer, you should still use `%s`.
 
 If the underlying statistic has a description, then the score description is optional. It defaults
-to "<statistic description>: <value>".
+to `<statistic description>: <value>`.
 
 ```json
 "id": "score_headshots",

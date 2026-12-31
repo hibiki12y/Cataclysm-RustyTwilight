@@ -12,10 +12,10 @@ ROOT = pathlib.Path(tempfile.mkdtemp(prefix="flow-test-", dir="/dev/shm" if os.a
 unittest.addModuleCleanup(shutil.rmtree, ROOT)
 os.environ |= {"CRT_FLOW_ROOT": str(ROOT), "CRT_POOL": json.dumps({"room": str(ROOT / "jobs"), "meminfo": str(ROOT / "meminfo")})}
 import flow, jobs, plan
+from port_fixture import WAVE_2, restore_pending_work
 
 lane = types.ModuleType("lane")
 sys.modules["lane"] = lane
-WAVE_2 = sorted(plan.status("todo") - set(plan.cfg["order"]))
 REAL = {name: getattr(flow, name) for name in ("git", "machine", "clock")}
 
 
@@ -93,6 +93,7 @@ class Flow(unittest.TestCase):
         for role in "COMMON build fix review second confirm train capture settle play".split():
             (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
         plan.load()
+        restore_pending_work(plan.plan)
         self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
         plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "second_review": "high", "play": True, "last_start": None, "last_train": None, "deadline": None, "take": ["crt-port/wave-02"]}
         self.base = self.git.commit()

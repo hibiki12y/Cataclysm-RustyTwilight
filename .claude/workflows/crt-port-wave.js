@@ -1,7 +1,7 @@
 export const meta = {
   name: 'crt-port-wave',
   description: 'Implement one wave of the parallel CRT port in separate worktrees, review it, merge it on an integration branch and verify it',
-  whenToUse: 'Only when the user asks to run a wave. Pass the output of outputs/crt-port/plan.py args as args.',
+  whenToUse: 'Only for a requested wave in a separate branch that still contains the BN engine and its tests. Pass the output of outputs/crt-port/plan.py args as args.',
   phases: [
     { title: 'Prepare', detail: 'check the base, create the integration branch and lanes, open the wave gate' },
     { title: 'Capture', detail: 'write and run BN captures before any rule is ported' },
@@ -72,7 +72,8 @@ if (a.mode === 'check') {
 } else {
 phase('Prepare')
 const prep = await agent(`${COMMON}
-Prepare the wave. Change nothing if a check fails; return ok=false with the reason.
+Prepare the wave. Change nothing if a check fails. Return ok=false with the reason.
+0. Check the starting revision for src/catalua_hooks.cpp and tests/rusty_twilight/. This workflow requires an existing BN integration branch. Keep the C++ source and capture producers out of the Rust-only main branch.
 1. In ${a.repo} (read only): the branch is ${a.branch}, and git status shows no modified or untracked files under crates/, tests/, Cargo.toml or Cargo.lock. Uncommitted work there would be missing from every lane, so stop if there is any.
 2. ${TOOL} check prints ok. If the branch ${BRANCH} already exists, stop and report it.
 3. The commit to start from is ${a.start ? `${a.start}, not the HEAD of ${a.branch}` : `the HEAD of ${a.branch}`}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${LANES.map(i => `${a.root}/lane-${i}`).join(', ')}. Stop if a worktree to reuse has uncommitted changes.

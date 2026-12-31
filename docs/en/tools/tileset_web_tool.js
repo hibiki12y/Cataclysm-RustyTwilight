@@ -347,7 +347,7 @@ const composeSmallTileset = async (files, rootName, warn) => {
     warn(
       `Only the first regular sheet, ${composeEntry[0]}, was composed. Skipped: ${
         skippedEntries.map(([name]) => name).join(", ")
-      }. Use scripts/tileset.ts to compose all sheets.`,
+      }. Only single-sheet composition is supported by this browser tool.`,
     )
   }
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate BN saves, compare CRT imports and resume without the BN files.
 
-Build with just build tiles --tests and cargo build --release --locked --features bn-sqlite.
-On Linux, run python3 crates/scripts/native-save-smoke.py --bn-tests
-out/build/linux-full/tests/cata_test-tiles. Repeat --case to select several scenarios.
+Use a separate BN test binary from the revision in tests/data/bn/README.md.
+On Linux, run just crt-check-saves --bn-tests /path/to/cata_test-tiles.
+Repeat --case to select several scenarios.
 Use --jobs N (-j N) to run N scenarios at once; the default fits CPUs and memory.
 Use --list to count the scenarios and stages without BN and CRT.
 All worlds and checkpoints live in fresh temporary directories.
 
-The scenario of the capture [crt_native_NAME] is native_cases/NAME.py. This script
-finds the files by itself, so a new scenario is one new file and no other change.
+Each NAME in tests/data/bn/native-captures.txt identifies the BN capture
+[crt_native_NAME] and its scenario native_cases/NAME.py.
 Helpers of several scenarios are in native_shared. A scenario defines:
 
 STAGES          the names of the BN saves, in the order of the comparison
@@ -96,14 +96,14 @@ def say(text):
     print(text, flush=True)
 
 
-def run(command, directory, env=None):
+def run(command, directory, env=None, *, timeout=900):
     result = subprocess.run(
         command,
         cwd=directory,
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        timeout=900,
+        timeout=timeout,
     )
     if result.returncode:
         detail = (result.stdout + result.stderr).decode(errors="replace")
@@ -111,7 +111,7 @@ def run(command, directory, env=None):
     return result.stdout
 
 
-def generate(binary, root, case, scenario):
+def generate(binary, root, case, scenario, timeout):
     # test_main removes --user-dir at startup. Never accept this path from the caller.
     home = root / case
     home.mkdir()
@@ -139,7 +139,7 @@ def generate(binary, root, case, scenario):
         command.append("--mods=MagicalNights")
     if mods := getattr(scenario, "MODS", ()):
         command.append(f"--mods={','.join(mods)}")
-    run([*command, f"--user-dir={user}"], home, env)
+    run([*command, f"--user-dir={user}"], home, env, timeout=timeout)
     return user
 
 
@@ -227,7 +227,7 @@ def compare(case, args, folder, say):
     with TemporaryDirectory(dir=folder) as tmp:
         root = Path(tmp)
         say(f"Generating BN {case} saves")
-        raw = generate(args.bn_tests, root, case, scenario)
+        raw = generate(args.bn_tests, root, case, scenario, args.bn_timeout)
         for stage in scenario.STAGES:
             # A stage can have the name of its case, which is a folder in root.
             source, copied = raw / stage, root / "copies" / stage
@@ -377,11 +377,14 @@ def compare_all(cases, args, jobs):
 
 def check_captures():
     """Every native capture needs a scenario here, or nobody imports its saves."""
-    captures = {
-        name
-        for path in (ROOT / "tests/rusty_twilight").glob("*.cpp")
-        for name in re.findall(r"\[crt_native_(\w+)\]", path.read_text("utf-8"))
-    }
+    manifest = ROOT / "tests/data/bn/native-captures.txt"
+    names = manifest.read_text("utf-8").splitlines()
+    check(names, f"empty capture list: {manifest.name}")
+    captures = set()
+    for name in names:
+        check(re.fullmatch(r"[a-z][a-z0-9_]*", name), f"invalid capture: {name!r}")
+        check(name not in captures, f"duplicate capture: {name}")
+        captures.add(name)
     check(
         captures == set(SCENARIOS),
         f"captures and scenarios differ: {sorted(captures ^ set(SCENARIOS))}",
@@ -402,6 +405,10 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--bn-tests", type=Path)
+    parser.add_argument(
+        "--bn-timeout", type=positive, default=900, metavar="SECONDS",
+        help="time limit per BN capture, in seconds (default 900)",
+    )
     parser.add_argument("--crt", type=Path, default=ROOT / "target/release/crt")
     parser.add_argument("--case", action="append", choices=SCENARIOS)
     parser.add_argument("-j", "--jobs", type=positive, default=default_jobs())

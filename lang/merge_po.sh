@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -eo pipefail
 
 if [ ! -d lang/po ]
 then
@@ -10,6 +11,8 @@ then
         exit 1
     fi
 fi
+
+test -s lang/po/cataclysm-bn.pot || { echo "Run lang/update_pot.sh first." >&2; exit 1; }
 
 # merge incoming translations for each language specified on the commandline
 if [ $# -gt 0 ]
@@ -46,19 +49,19 @@ then
     done
 fi
 
-# merge lang/po/cataclysm-bn.pot with .po file for each specified language
+# Preserve obsolete upstream entries outside the JSON and Lua template.
 if [ $# -gt 0 ]
 then
     for n in $@
     do
         echo "updating lang/po/${n}.po"
-        msgmerge --sort-by-file --no-fuzzy-matching lang/po/${n}.po lang/po/cataclysm-bn.pot | msgattrib --sort-by-file --no-obsolete -o lang/po/${n}.po
+        msgmerge --sort-by-file --no-fuzzy-matching lang/po/${n}.po lang/po/cataclysm-bn.pot | msgattrib --sort-by-file -o lang/po/${n}.po
     done
 # otherwise merge lang/po/cataclysm-bn.pot with all .po files in lang/po
 else
     for f in lang/po/*.po
     do
         echo "updating $f"
-        msgmerge --sort-by-file --no-fuzzy-matching $f lang/po/cataclysm-bn.pot | msgattrib --sort-by-file --no-obsolete -o $f
+        msgmerge --sort-by-file --no-fuzzy-matching $f lang/po/cataclysm-bn.pot | msgattrib --sort-by-file -o $f
     done
 fi

@@ -2,15 +2,8 @@
 
 Use this page to compose/decompose a **small tileset** directly in your browser.
 
-For normal tileset work, use `scripts/tileset.ts` instead:
-
-```sh
-deno run -A scripts/tileset.ts --pack gfx/Retrodays
-deno run -A scripts/tileset.ts --unpack gfx/ChestHole16Tileset
-```
-
-See [Tilesets](tileset.md#typescript-tileset-tool) for the full workflow.
-The TypeScript tool was added in [PR #8151](https://github.com/cataclysmbn/Cataclysm-BN/pull/8151).
+For multi-sheet tileset workflows, use the tileset tool in Cataclysm: Bright Nights. See
+[Tilesets](tileset.md#tileset-tools) for details.
 
 ## Input directory
 
@@ -72,4 +65,4 @@ result.
   <pre id="tileset-log" style="white-space: pre-wrap; max-height: 22rem; overflow: auto;"></pre>
 </div>
 
-<script type="module" src="/tools/tileset_web_tool.js"></script>
+<script type="module" src="../../../tools/tileset_web_tool.js"></script>

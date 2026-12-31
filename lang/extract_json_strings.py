@@ -205,9 +205,8 @@ automatically_convertible = {
     "nested_category",
 }
 
-# for these objects a plural form is needed
-# NOTE: please also change `needs_plural` in `src/item_factory.cpp`
-# when changing this list
+# These BN records need a plural form. When changing the list, check how
+# the corresponding Rust catalog loader reads str_pl and str_sp.
 needs_plural = {
     "AMMO",
     "ARMOR",

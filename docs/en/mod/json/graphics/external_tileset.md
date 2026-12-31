@@ -57,7 +57,7 @@ Links to relevant pull requests, for content covered below:
 - More tooth and bone weapons, triffid weapons:
   [#5712](https://github.com/cataclysmbn/Cataclysm-BN/pull/5712)
 - Treetops ported from DDA: [#5167](https://github.com/cataclysmbn/Cataclysm-BN/pull/5167)
-- Skateboards ported from DDA: [#5849](hhttps://github.com/cataclysmbn/Cataclysm-BN/pull/5849)
+- Skateboards ported from DDA: [#5849](https://github.com/cataclysmbn/Cataclysm-BN/pull/5849)
 - Ability to weld shut doors: [#6182](https://github.com/cataclysmbn/Cataclysm-BN/pull/6182)
 - Scouting visor: [#6687](https://github.com/cataclysmbn/Cataclysm-BN/pull/6687)
 - Skeletal lich and master ported from DDA: [#6831](https://github.com/cataclysmbn/Cataclysm-BN/pull/6831)

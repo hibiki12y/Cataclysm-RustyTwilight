@@ -1,9 +1,14 @@
-# Cataclysm: Bright Nights Docs
+# Cataclysm: Rusty Twilight
 
-Welcome to the comprehensive reference for gameplay, modding, and development. Here you can...
+Start with the [player guide](https://github.com/hibiki12y/Cataclysm-RustyTwilight#readme)
+or the [developer guide](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/main/docs/README.md).
 
-- [Install](game/install.md) the game and learn to survive with the [new player guide](game/new_player_guide.md).
-- Mod the game using [JSON](mod/json/modding.md) and [Lua](mod/lua/modding.md).
-- Translate the [base game](i18n/transifex.md) and [custom mods](i18n/mods.md).
-- Learn to [build](dev/building/cmake.md) and update the game engine.
-- Learn to [create and update new page](contribute/docs.md) in the documentation.
+The reference chapters describe the original Bright Nights data, mods and gameplay.
+CRT implements a subset of these rules. The [porting notes](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/main/crates/README.md)
+describe which features and save formats CRT supports. The [archived engine](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)
+remains available for verification.
+
+- [Contribute to Rusty Twilight](contribute/contributing.md)
+- [Understand JSON records](mod/json/json_info.md)
+- [Read the Bright Nights Lua guide](mod/lua/modding.md)
+- [Review translation contexts](i18n/translation.md)

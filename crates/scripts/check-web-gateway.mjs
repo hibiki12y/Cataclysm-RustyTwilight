@@ -104,6 +104,7 @@ async function verify(engine, policy) {
     page.on('websocket', socket => sockets.push(socket));
     const login = await page.goto(watchLink ? origin + '/?role=watch' : origin);
     assert.equal(login.status(), 401);
+    await page.bringToFront();
     await page.locator('button[type=submit]').click();
     await page.locator('#btn-logout').waitFor({ timeout: 12000 });
     return { page, sockets, statuses, role: name === 'owner' && !watchLink ? 'player' : 'watch' };
@@ -119,13 +120,15 @@ async function verify(engine, policy) {
   };
   const playing = async ({ page, sockets, role }) => {
     // A new document has a blank canvas before the gateway welcome arrives.
+    await page.bringToFront();
     await page.locator('#app #btn-logout').waitFor();
-    await page.waitForFunction(() => {
+    await page.locator('#map-canvas').waitFor({ state: 'visible', timeout: 12000 });
+    await page.waitForFunction(function glyphMapPainted() {
       const canvas = document.querySelector('#map-canvas');
       if (!document.querySelector('#status-banner')?.hidden || !canvas?.width || !canvas.height) return false;
       const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
       return new Uint32Array(pixels.buffer).some((pixel, _, all) => pixel !== all[0]);
-    });
+    }, undefined, { timeout: 12000, polling: 100 });
     assert(await page.locator('#tileset-select').isHidden());
     assert.equal(sockets.length, 1);
     assert.equal(new URL(sockets[0].url()).search, '?role=' + role);

@@ -1,34 +1,36 @@
-src:
+engine:
   - changed-files:
-      - any-glob-to-any-file: src/**/*
-
+      - any-glob-to-any-file: ["crates/crt-core/**", "crates/crt-kernel/**"]
+client:
+  - changed-files:
+      - any-glob-to-any-file: "crates/crt/**"
+web:
+  - changed-files:
+      - any-glob-to-any-file: [
+          "crates/crt/web/**",
+          "crates/crt/src/web/**",
+          "docker/**",
+          "docker-compose*.yml",
+          "Dockerfile",
+        ]
 tests:
   - changed-files:
-      - any-glob-to-any-file: tests/**/*
-
+      - any-glob-to-any-file: ["tests/**", "crates/**/tests/**", "crates/scripts/**"]
 JSON:
   - changed-files:
-      - any-glob-to-any-file: data/**/*
-
+      - any-glob-to-any-file: "data/**"
 mods:
   - changed-files:
-      - any-glob-to-any-file: data/mods/**/*
-
+      - any-glob-to-any-file: "data/mods/**"
 translation:
   - changed-files:
-      - any-glob-to-any-file: lang/**/*
-
+      - any-glob-to-any-file: ["lang/**", "crates/crt/src/translate*"]
 docs:
   - changed-files:
-      - any-glob-to-any-file: docs/**/*
-
+      - any-glob-to-any-file: ["docs/**", "**/*.md"]
 scripts:
   - changed-files:
-      - any-glob-to-any-file: scripts/**/*
-
+      - any-glob-to-any-file: ["scripts/**", "build-scripts/**", "crates/scripts/**"]
 lua:
   - changed-files:
-      - any-glob-to-any-file:
-          - "**/*.lua"
-          - src/catalua*.cpp
-          - src/catalua*.h
+      - any-glob-to-any-file: ["**/*.lua", "crates/crt-core/src/**/lua/**"]

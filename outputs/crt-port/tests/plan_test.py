@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of plan.py on copies of the real packages.json. No builds, no git."""
 import contextlib, copy, io, json, pathlib, sys, tempfile, unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -51,6 +52,13 @@ class Plan(unittest.TestCase):
     def test_mistakes_of_the_plan(self):
         """check names each kind of mistake that would stop the run or give one file two authors. The real plan has none."""
         self.assertEqual(plan.graph_errors(), [])
+
+        def duplicate_file(pk, policy):
+            # Only packages still in progress can conflict over a new file.
+            for k in (A, B):
+                pk[k]["status"] = "todo"
+                pk[k]["new_files"].append("x.rs")
+
         cases = {
             "needs unknown package nobody": lambda pk, policy: pk[A]["needs"].append("nobody"),
             "policy.apart names unknown package nobody": lambda pk, policy: policy["apart"].append([A, "nobody"]),
@@ -60,7 +68,7 @@ class Plan(unittest.TestCase):
             "opus_build is none or hard, not Hard": lambda pk, policy: policy["flow"].update(opus_build="Hard"),
             "names the unknown track ports": lambda pk, policy: policy["flow"].update(models={"ports": "sonnet"}),
             "policy.flow.releases must be false": lambda pk, policy: policy["flow"].update(releases=True),
-            "both create x.rs": lambda pk, policy: [pk[k]["new_files"].append("x.rs") for k in (A, B)],
+            "both create x.rs": duplicate_file,
         }
         for text, change in cases.items():
             with self.subTest(text):
@@ -106,7 +114,13 @@ class Plan(unittest.TestCase):
 
     def test_old_workflow(self):
         """The waves of crt-port-wave.js still get the same arguments, and done changes only the status and the number of the wave."""
-        args = json.loads(self.call("args", "--lanes", "3"))
+        # The completed plan has no next wave. Use the temporary plan and a fixed disk budget.
+        def reopen(pk, policy):
+            for k in (A, B):
+                pk[k]["status"] = "todo"
+        self.use(reopen)
+        with patch.object(plan, "lanes", return_value=(3, 100)):
+            args = json.loads(self.call("args", "--lanes", "3"))
         self.assertEqual(set(args), {"wave", "repo", "root", "branch", "lanes", "packages"})
         self.assertEqual(set(args["packages"][0]) - {"carry"}, {"id", "title", "size", "native_capture", "risk", "owns_integrator_files"})
         self.call("done", A, B)

@@ -1,4 +1,3 @@
-These files are generated using scripts and Transifex translation tools, and shouldn't
-be manually edited.
-
-See doc/TRANSLATING.md for more information on the translation workflow.
+Install local, reviewed Bright Nights catalogs here. They are ignored by Git.
+Run lang/compile_mo.sh to compile them for offline use.
+See lang/README.md for the scope of the local data template.

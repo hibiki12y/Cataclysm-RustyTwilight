@@ -287,7 +287,12 @@ def wave_uses(text, gates, number, package, asked):
 
 def unread(lane, ref):
     """BN captures whose saves no scenario reads, and scenarios without a capture. native-save-smoke.py refuses to start with one of them."""
-    captures = set(re.findall(r"\[crt_native_(\w+)\]", git(lane, "grep", "-hE", r"\[crt_native_", ref, "--", "tests/rusty_twilight/*.cpp", ok=True) or ""))
+    manifest = git(lane, "show", f"{ref}:tests/data/bn/native-captures.txt", ok=True)
+    if manifest is None:  # Older port branches keep the captures in their BN checkout.
+        tags = git(lane, "grep", "-hE", r"\[crt_native_", ref, "--", "tests/rusty_twilight/*.cpp", ok=True)
+        captures = set(re.findall(r"\[crt_native_(\w+)\]", tags or ""))
+    else:
+        captures = set(manifest.splitlines())
     scenarios = {pathlib.Path(f).stem for f in names(lane, "ls-tree", "-z", "--name-only", ref, "crates/scripts/native_cases/") if f.endswith(".py")}
     return captures ^ scenarios
 
@@ -340,8 +345,8 @@ def guard(lane, base, package=True):
                           + (f"; {use[5:]} belongs to a released wave, so add a new gate" if use.startswith("gate ") else ""))
     fixtures = [f for f in names(lane, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=MD", base, "HEAD", "--", "crates") if "/fixtures/" in f]
     for case in sorted(unread(lane, "HEAD") - unread(lane, base)):
-        errors.append(f"BN capture {case}: the tag [crt_native_{case}] in tests/rusty_twilight and the scenario crates/scripts/native_cases/{case}.py (STAGES and verify) need "
-                      "each other, or the check of all BN saves does not start. Write the scenario, which compares the CRT import with the values of BN. Only a test that saves nothing for CRT takes another tag")
+        errors.append(f"BN capture [crt_native_{case}] requires matching entries in tests/data/bn/native-captures.txt "
+                      f"and crates/scripts/native_cases/{case}.py (STAGES and verify). Check both against the external BN capture.")
     return errors, fixtures
 
 

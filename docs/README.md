@@ -1,17 +1,66 @@
-# Documentation Site
+# Rusty Twilight development
 
-Visit <docs.cataclysmbn.org/> to see the deployed version of this site.
+For gameplay and configuration, see the [English](../README.md), [Korean](../README.ko.md)
+or [Japanese](../README.ja.md) guide. [Porting notes](../crates/README.md) describe the
+simulation and save formats in Korean.
 
-## Contributing
+## Build a client
 
-Install [mdBook](https://rust-lang.github.io/mdBook/), then serve the site from the project root:
+Run from the project root. Use a current stable Rust toolchain with Cargo, rustfmt and Clippy.
+The default features support Rust 1.75. SQLite imports and the full suite need Rust 1.89 or
+newer. Install SDL2, SDL2_image, SDL2_ttf and SDL2_mixer development packages for graphics.
 
 ```sh
-just docs
+cargo build --locked --release --bin crt
+cargo run --locked --release -- --campaign --lang en --save twilight.json
+cargo run --locked --release -- --web --campaign --lang en
+cargo run --locked --release --features graphics -- --graphics --lang en
 ```
 
-Add each new page to [`en/SUMMARY.md`](./en/SUMMARY.md).
+The web client defaults to `127.0.0.1:8080`. Keep the service on loopback. See
+[the gateway guide](../docker/gateway/README.md) for isolated TLS tests. The built-in game
+listener has no public deployment configuration. Never share a save between concurrent writers.
 
-## License
+## Check a change
 
-[AGPL 3.0 only](./LICENSE), except the `en` directory, which follows the same license as the game. See [License.txt](../LICENSE.txt) for details.
+[Just](https://just.systems/) provides shortcuts. Run `just --list` for the complete list.
+The default workspace tests can take considerable time. Use `CARGO_PROFILE_TEST_OPT_LEVEL=1`
+and `CARGO_PROFILE_TEST_DEBUG=0` to match CI.
+
+| Command                                | Scope                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------- |
+| `just fmt FILE...`                     | Rust, Go and dprint-supported files                                                    |
+| `just check`                           | Formatting, data, dialogue, Clippy, web modules and workspace tests                    |
+| `just test-extended`                   | Extended release tests, including multi-floor map generation                           |
+| `just crt-compare`                     | Compare the Rust engine with [recorded BN results](../tests/data/bn/README.md)         |
+| `just crt-upgrade`                     | Generate and resume checkpoints from the preceding release in a trusted full clone     |
+| `just crt-check-saves --bn-tests PATH` | Generate and import real BN saves using an external test executable                    |
+| `just check-images`                    | Validate three Compose configurations, inspect temporary images and run isolated games |
+| `just docs`                            | Serve the local data reference with mdBook                                             |
+
+The [workflow](../.github/workflows/rust.yml) also checks Windows x64 and macOS ARM64 targets,
+optional features, API docs, an SDL window under Xvfb, terminal input, sample imports, and
+browser saves and access revocation in Chrome, Firefox and WebKit. It uses read-only repository
+access. It does not publish releases, web pages or container images.
+
+For browser tests on Linux, use Node 24, OpenSSL, a sandbox-capable Chrome installation,
+Go and the [gateway test commands](../docker/gateway/README.md). Install the pinned test tools
+with the following commands. System dependencies for Playwright must be present.
+
+```sh
+npm ci --prefix crates/scripts/ci --ignore-scripts --no-audit --no-fund
+export PATH="$PWD/crates/scripts/ci/node_modules/.bin:$PATH"
+export CRT_PLAYWRIGHT_DIR="$PWD/crates/scripts/ci/node_modules/playwright"
+export CRT_CHROME_BIN="$(command -v google-chrome)"
+playwright install firefox webkit
+```
+
+## Reference material
+
+The [local book](en/SUMMARY.md) includes inherited Bright Nights data and mod documentation.
+It describes source formats and historical behavior. Check CRT support in the Rust code
+and porting notes. The [last tree with the original engine](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)
+preserves the C++ implementation, build instructions and test producers.
+
+The book tooling is licensed under [AGPL 3.0 only](LICENSE). The `en` directory follows
+[the game's license](../LICENSE.txt).

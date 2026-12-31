@@ -1,6 +1,3 @@
 {
-  "file_scan_exclusions": [
-    "android/app/src/main/assets/data/**",
-    "android/app/src/main/assets/gfx/**",
-  ],
+  "file_scan_exclusions": ["**/target/**", "**/node_modules/**", "**/out/**", "**/crt-lobby/**"]
 }

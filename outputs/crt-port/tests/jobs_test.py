@@ -172,7 +172,9 @@ class Pool(unittest.TestCase):
     def test_codes_and_environment(self):
         """The old script and the checks of wave 2 rely on the exit code, the output and the three variables."""
         p = self.start("sh", "-c", "echo $CRT_JOBS $CARGO_BUILD_JOBS $CMAKE_BUILD_PARALLEL_LEVEL $(cat /proc/self/oom_score_adj) $(nice); exit 7")
-        self.assertEqual((p.communicate()[0].split(), p.returncode), (["8", "8", "8", "700", str(os.nice(0) + 10)], 7))
+        # Linux caps niceness at 19, including when the caller already ran under nice.
+        expected_nice = min(19, os.nice(0) + 10)
+        self.assertEqual((p.communicate()[0].split(), p.returncode), (["8", "8", "8", "700", str(expected_nice)], 7))
         row = json.loads((self.room / "peaks.jsonl").read_text().splitlines()[-1])
         self.assertEqual((row["jobs"], row["code"]), (8, 7))
         p = self.start("sh", "-c", f"{sys.executable} -B {JOBS} sh -c 'echo $CRT_JOBS'", CRT_JOBS="3")

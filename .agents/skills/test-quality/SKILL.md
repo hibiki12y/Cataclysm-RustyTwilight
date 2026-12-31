@@ -1,28 +1,19 @@
 ---
 name: test-quality
-description: Write or review Cataclysm-BN tests that avoid flakes, use deterministic fixtures, and clean up global state.
+description: Design reproducible Rusty Twilight regression checks and isolate temporary state.
 ---
 
-# Test Quality
+# Test quality
 
-Use when adding or changing automated tests.
-
-## Gates
-
-- Test one behavior contract, not incidental implementation details.
-- Use deterministic fixtures from `data/mods/TEST_DATA` for data with random, balance, or evolving behavior.
-- Avoid assertions that rely on probability, wall-clock time, locale, file order, or current global options unless the test pins them.
-- Reproduce reported flakes with the failing `--rng-seed` before accepting the fix.
-- When CI test jobs fail, inspect the job log for the exact test command, filters, shard split, user-dir, order-sensitive included tests, `--rng-seed`, and backend flags. Run that same shard command on the final rebased HEAD before declaring the fix validated; do not substitute a narrower tag filter or a different full-test command.
-- Before pushing test fixes that touch global state, NPCs, maps, overmaps, player position, RNG, options, or fixtures, run both the relevant focused test and the CI-equivalent shard/full command that can expose state bleed from earlier tests.
-- Keep Lua/C++ integration tests on real bound objects when the binding behavior is under test.
-- Expected `DebugLog(DL::Error, ...)` still makes the test process fail even when assertions pass. Use
-  `capture_debug_errors_during` for the injected failure only and assert its exact messages; never clear
-  the global observed-error flag or disable the test runner's error check.
-
-## Cleanup
-
-- Restore global state with `restore_on_out_of_scope` for calendar, options, globals, and singleton state.
-- Use `clear_map()` and explicit player placement when map contents matter.
-- Do not leave creatures, items, hooks, worlds, temp files, or option changes that can affect later tests.
-- Prefer new `TEST_DATA` fixtures over mutating base-game data in the test body.
+- Reproduce the reported failure with the exact toolchain, features, seed, backend and filter.
+  Add a focused test that fails without the fix and run the complete affected suite.
+- Use deterministic expectations from a captured run or an independently verified fixture.
+  Check both success and refusal. Point each refusal at its specific reason.
+- Keep Rust tests in the existing suites as described in [crates/AGENTS.md](../../../crates/AGENTS.md).
+  Use real Lua objects and production UI refreshes. Keep user-visible language separate from state.
+- Give every test its own temporary directory and restore environment and thread-local overrides.
+  Use disposable gateway certificates and test accounts. Wait for observable events.
+- Compare saves, replay results and original input bytes across a process restart. Use
+  [the recorded BN data](../../../tests/data/bn/README.md) for cross-engine checks.
+- For CI failures, record the precise failed job and reproduce its command. Inspect both the
+  focused test and all affected suites after the final change.

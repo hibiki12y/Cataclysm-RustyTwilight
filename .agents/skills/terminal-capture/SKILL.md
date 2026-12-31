@@ -1,6 +1,6 @@
 ---
 name: terminal-capture
-description: Record a before or after capture of the curses build for a PR without a browser, caption it, and link it from the PR body.
+description: Record a before or after capture of the CRT terminal client for a PR without a browser, caption it, and link it from the PR body.
 ---
 
 # Terminal capture
@@ -23,10 +23,10 @@ changes.
   blurry and the file is often larger.
 
   ```sh
-  just term-capture encode ~/bn-capture/before.gif ~/bn-capture/before.webp --scenes ~/bn-capture/scenes.json --last 80
+  just term-capture encode $capture/before.gif $capture/before.webp --scenes $capture/scenes.json --last 80
   ```
 
-- Run `just term-capture frames ~/bn-capture/before.webp ~/bn-capture/check/` and read the frames to check each scene.
+- Run `just term-capture frames $capture/before.webp $capture/check/` and read the frames to check each scene.
 
 ## Link the capture
 
@@ -34,7 +34,7 @@ You need a browser to attach a file in GitHub. Push the WebP files to a branch o
 example `assets/<issue number>`. Put the raw URL in the Testing section of the PR:
 
 ```md
-![before](https://raw.githubusercontent.com/<you>/Cataclysm-BN/assets/9853/before.webp)
+![before](https://raw.githubusercontent.com/<you>/Cataclysm-RustyTwilight/assets/9853/before.webp)
 ```
 
 To replace a capture, push a new file to the same path. You do not need to edit the PR body. The new

@@ -1,7 +1,7 @@
 # Rusty Twilight development
 
 - CRT rewrites BN's C++ in idiomatic Rust; it is not a transliteration.
-  Read BN for what happens (behaviour, numbers, save contents), then put
+  Read the archived BN revision in `tests/data/bn/README.md` for behaviour, numbers and save contents, then put
   the rule in the right `crt-core` domain module. Do not copy BN's
   function shapes, flags, globals or control flow, and do not add layers
   named after work packages. Match accidental BN behaviour only where
@@ -13,6 +13,9 @@
 
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
+- Keep one re-export per line in both `crt-core` exports files. Git merges these lists
+  with `merge=union`. Check the exported paths and aliases before and after splitting
+  a group, then run `outputs/crt-port/tests/prepare_trunk_test.py` to exercise a merge.
 - Those commands leave out the optional features. After a change in a file such as
   `world/lua.rs`, run Clippy again with `--features cataclysm-rusty-twilight/lua`.
 - A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
@@ -34,6 +37,9 @@
   Verify that the viewer receives the exit signal while private turn results stay hidden.
 - Announce gateway readiness only after binding. Hold a port open to check
   failed startup, then send an immediate HTTPS request without a retry.
+- For gateway browser tests, wait for a visible canvas with distinct pixels.
+  The welcome message can hide the banner before the first frame. Check that
+  a delayed frame passes in WebKit and a permanently blank frame times out.
 - A reconnecting player's welcome follows the disconnect flush. Synchronize
   web save tests on that event, then check the saved actions and file bytes.
   Restart the lobby and resume a character with an unoptimized debug binary
@@ -401,6 +407,9 @@
   transparency are independent. An open cardboard door is passable and still blocks sight.
   For reach attacks, check the occupant of a passable square before testing whether its
   opacity hides the next square. Test both the destination and an intermediate door.
+- In import fixtures, select the save's wave before enabling repair outcomes.
+  The workshop records its recipe rules at setup. Run the firearm comparison in
+  `compare_bn` to check that gun maintenance uses those same rules.
 - Match each new assignment to its original BN goal in `compare_bn`.
   A named monster hunt and an NPC assassination use different predicates.
 - Put indexed BN activity fields such as `ACT_TRAIN.values[0]` in code
@@ -477,7 +486,7 @@
 - Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
   positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
   both dimensions and still be wielded.
-- For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
+- For mapgen comparisons in that separate BN checkout, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
   In native captures call `use_real_mapgen()` instead. It first finishes the map border that
   workers load in the background, or a late job could put a real lake beside the test field.
@@ -491,7 +500,8 @@
   `place_loot`, and one in N for `monsters`. Probe monster passability before regional replacement.
 - Catch resets the clock to turn zero. For deterministic monster group comparisons, restore the
   clock on scope exit and set it to eight hours after the cataclysm for the sample.
-- For an isolated BN data check, run `just run tiles --userdir PATH --check-mods`. The game
+- For a BN data check in the separate reference checkout, run
+  `just run tiles --userdir PATH --check-mods`. The game
   treats arguments after `--check-mods` as mod IDs. Catch2 spells its option `--user-dir=PATH`.
 - Give each concrete `GENERIC` item in BN comparison data its own `name`, including
   children that use `copy-from` with a named abstract parent.
@@ -1497,12 +1507,19 @@
   the death function: the inventory drops first and can change the result.
 - Use an armored target and one behind a wall in every damage capture.
   Unarmored zombies cannot tell flat penetration from a multiplier.
-- Each capture `[crt_native_NAME]` needs the scenario `scripts/native_cases/NAME.py`.
+- Use the BN revision and refresh steps in `tests/data/bn/README.md` at the repository
+  root. Keep its source and test executable in a separate checkout. Run `just crt-compare`
+  against the recorded output before changing reference data.
+- Each external capture `[crt_native_NAME]` needs a row in `tests/data/bn/native-captures.txt`
+  and the scenario `scripts/native_cases/NAME.py`.
   `native-save-smoke.py` finds the file and explains its parts. Set `GFX = True`
   when the BN test calls `use_real_mapgen()`. Put a helper in `native_shared` only
   when a second scenario uses it. `native-save-smoke.py --list` counts the
   scenarios and stages and finds a capture without a scenario. Rebuild the release binary after the
   last code change and before the smoke scripts: they test the file given.
+- An unoptimized external BN runner can take over 900 seconds for the fungal and plant
+  attack trials. Use `--bn-timeout` for the producer only. Keep the CRT timeout and all
+  stage comparisons intact.
 - `flame_deaths` covers the last action, like the combat log. One long wait
   and the same wait in parts can differ there after a fire death; compare
   the rest of the snapshot.

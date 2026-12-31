@@ -158,7 +158,7 @@ is the outcome:
   </div>
 </div>
 
-<script type="module" src="/tools/vehicle_damage_scaling.js"></script>
+<script type="module" src="../tools/vehicle_damage_scaling.js"></script>
 
 ## Older worlds
 

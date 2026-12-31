@@ -1,6 +1,6 @@
 # Your task: $role of $title
 
-Project: CRT, the idiomatic Rust rewrite of Cataclysm: Bright Nights (BN). BN is C++ in src/ with data in data/json; CRT is Rust in crates/ (crt-core rules, crt terminal and SDL client). About 230 packages of the port are written at the same time, each in its own checkout ("lane"). Accepted packages are merged into the branch $trunk by a "train" that tests up to 20 of them together. Nothing is released during this run: all packages stay in the one open rule wave on the trunk.
+Project: CRT, the idiomatic Rust rewrite of Cataclysm: Bright Nights (BN). Work only on a separate port branch that already contains BN in src/ and CRT in crates/. Current main has CRT and the game data. Never restore BN sources, builds or capture producers to main. About 230 packages of the port are written at the same time, each in its own checkout ("lane"). Accepted packages are merged into the branch $trunk by a "train" that tests up to 20 of them together. Nothing is released during this run: all packages stay in the one open rule wave on the trunk.
 
 - Packages: $ids. Attempt: $attempt
 - Lane: "$lane", branch "$branch", base $base. An empty lane means that this task has no checkout of its own: skip `$x open` and do what the task says.

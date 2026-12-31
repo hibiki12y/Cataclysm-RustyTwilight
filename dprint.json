@@ -13,12 +13,13 @@
     "data/lua/**/*.lua",
     "data/raw/**/*.lua",
     "data/mods/**/*.lua",
-    "tests/**/*.lua",
-    "tests/data/**/*.jsonc"
+    "tests/data/bn/*.md",
+    ".pre-commit-config.yaml",
+    "crates/scripts/ci/package.json"
   ],
   "excludes": [
-    "build-scripts/problem-matchers/**",
-    "data/names/**"
+    "data/names/**",
+    "**/node_modules/**"
   ],
   "typescript": {
     "deno": true,
@@ -31,13 +32,18 @@
     "textWrap": "maintain"
   },
   "json": {
-    "associations": ["**/*.{json,jsonc}", "!data/**"],
+    "associations": [
+      "**/*.{json,jsonc}",
+      "!data/**"
+    ],
     "deno": true,
     "lineWidth": 100,
     "trailingCommas": "jsonc"
   },
   "bnJson": {
-    "associations": ["data/**/*.{json,jsonc}"],
+    "associations": [
+      "data/**/*.{json,jsonc}"
+    ],
     "trailingCommas": "jsonc"
   },
   "yaml": {
@@ -47,7 +53,9 @@
     "lineWidth": 100
   },
   "stylua": {
-    "associations": ["data/**/*.lua", "tests/**/*.lua"],
+    "associations": [
+      "data/**/*.lua"
+    ],
     "collapseSimpleStatement": "Always"
   },
   "plugins": [
