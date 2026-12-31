@@ -413,6 +413,9 @@ pub(super) struct Items {
     /// While a save is read: somebody may hold the next item in the hands,
     /// so an open vessel can be full. Never saved.
     upright: bool,
+    /// While a save is read: true only for the survivor's wielded item itself
+    /// (not nested children or cargo), so held charge piles validate tightly.
+    restoring_weapon: bool,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
     /// Construction only. The start of a save from before garments could
