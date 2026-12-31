@@ -16,37 +16,14 @@ For the rest of this document, tilesets that are submitted as fully composited t
 legacy tilesets, and tilesets that are submitted as individual sprite image files are compositing
 tilesets.
 
-### TypeScript tileset tool
+### Tileset tools
 
-Use `scripts/tileset.ts` for normal compose/decompose work. It replaced the old Python compose
-workflow in [PR #8151](https://github.com/cataclysmbn/Cataclysm-BN/pull/8151).
-
-```sh
-# Compose individual sprite files and tile entries into tile_config.json and tilesheet PNGs.
-deno run -A scripts/tileset.ts --pack gfx/Retrodays
-
-# Write the composed output to another directory.
-deno run -A scripts/tileset.ts --pack gfx/Retrodays /tmp/Retrodays-composed
-
-# Decompose a legacy tileset into individual sprite files and tile entries.
-deno run -A scripts/tileset.ts --unpack gfx/ChestHole16Tileset
-```
-
-Useful options:
-
-- `--format-json`: pretty-print the generated `tile_config.json`.
-- `--only-json`: regenerate `tile_config.json` without writing tilesheet PNGs.
-- `--use-all`: include otherwise unused PNG files with ids based on their filenames.
-- `--palette` and `--palette-copies`: generate 8-bit palette output.
-
-The old `tools/gfx_tools/compose.py` and `tools/gfx_tools/decompose.py` scripts are deprecated for
-documentation and daily tileset work. They remain in the repository for compatibility and parity
-tests.
+The Deno `scripts/tileset.ts` tool and the older Python `tools/gfx_tools/compose.py` and
+`tools/gfx_tools/decompose.py` scripts were retired from this repository. Use the
+[Tileset Web Tool](tileset_web_tool.md) for small single-sheet checks, or use the tileset tool in
+Cataclysm: Bright Nights for full multi-sheet compose/decompose workflows.
 
 The original sprite files and `tile_entry` JSON files are preserved when composing.
-
-For small examples or quick browser-only checks, see the
-[tileset web tool](tileset_web_tool.md).
 
 ### directory structure
 
@@ -199,7 +176,7 @@ offsets, it can have an empty dictionary as the value for the tilesheet name key
 should have a dictionary of the sprite offsets, height, and width.
 
 A special key is `"fallback"` which should be `true` if present. If a tilesheet is designated as
-fallback, it will be treated as a tilesheet of fallback ASCII characters. `scripts/tileset.ts` will
+fallback, it will be treated as a tilesheet of fallback ASCII characters. A tileset composer will
 also compose the fallback tilesheet to the end of the tileset, and will add a "fallback.png" to
 `tile_config.json` if there is no `"fallback"` entry in `tile_info.json`.
 
