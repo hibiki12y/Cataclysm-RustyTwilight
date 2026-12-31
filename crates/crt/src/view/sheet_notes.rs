@@ -49,15 +49,17 @@ fn thermal(site: BodySite) -> Option<ThermalPart> {
 pub(crate) fn sites(world: &World<'_>) -> Vec<Site> {
     use BodySite::{ArmL, ArmR, Eyes, FootL, FootR, HandL, HandR, Head, LegL, LegR, Mouth, Torso};
     let parts = world.exposure().and_then(|e| e.parts.as_ref());
+    let targets = world.target_temperatures();
     let one = |site: BodySite| Site {
         site,
         pair: false,
         burden: world.site_encumbrance(site),
         layers: world.layer_penalty(site),
-        warmth: parts
-            .zip(thermal(site))
-            .and_then(|(parts, part)| parts.iter().find(|entry| entry.part == part))
-            .map(|entry| (entry.centi_c - 3700) / 10),
+        warmth: parts.zip(thermal(site)).and_then(|(parts, part)| {
+            let idx = parts.iter().position(|entry| entry.part == part)?;
+            let temp = targets.map_or(parts[idx].centi_c, |t| t[idx]);
+            Some((temp - 3700) / 10)
+        }),
     };
     let mut rows = vec![one(Head), one(Eyes), one(Mouth), one(Torso)];
     for (left, right) in [(ArmL, ArmR), (HandL, HandR), (LegL, LegR), (FootL, FootR)] {
