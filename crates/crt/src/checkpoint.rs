@@ -2049,7 +2049,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 // Up and down at the controls of an aircraft.
                 || (matches!(key, '<' | '>')
                     && game.campaign_rules.is_some_and(|r| {
-                        r >= crate::mission::CampaignRules::Wave(crt_core::Wave::CURRENT)
+                        matches!(
+                            crt_core::Wave::try_from(crt_core::gates::V_FLIGHT),
+                            Ok(flight) if r >= crate::mission::CampaignRules::Wave(flight)
+                        )
                     }))
                 || (game.powers.smart_purifier && key == 'p')
                 // The buyer of a supply drop can be persuaded.
@@ -3625,6 +3628,45 @@ mod tests {
                 .expect("forged frontier_spawns must be rejected")
                 .to_string(),
             "invalid frontier spawns setting"
+        );
+    }
+
+    /// Older saves from `V_FLIGHT` (`0.222.0`, wave 15) onward containing
+    /// aircraft climb/descent keys (`$<` / `$>`) stay loadable after later
+    /// wave bumps, while pre-`V_FLIGHT` (`0.221.0`, wave 14) saves still reject
+    /// them.
+    #[test]
+    fn aircraft_climb_actions_validate_from_v_flight_wave() {
+        let (data, maps) = crate::client::tests::checkout();
+        let bytes_for = |version: &str| {
+            let rules = CampaignRules::Wave(Wave::of_release(version).unwrap());
+            let session = Session::new(
+                Start {
+                    campaign: true,
+                    campaign_rules: rules,
+                    seed: Some(42),
+                    survivor: Some(Survivor::new(data)),
+                    ..Default::default()
+                }
+                .build(data, Some(maps))
+                .unwrap(),
+            );
+            let encoded = encode(data, &session).unwrap();
+            let mut raw: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+            raw["game"]["actions"] = serde_json::json!("$<$>");
+            let patched: Checkpoint = serde_json::from_value(raw["game"].clone()).unwrap();
+            raw["checksum"] = serde_json::json!(checksum_of(&patched).unwrap());
+            serde_json::to_vec(&raw).unwrap()
+        };
+
+        assert!(parse(&bytes_for("0.230.0")).is_ok());
+        assert!(parse(&bytes_for("0.222.0")).is_ok());
+        assert_eq!(
+            parse(&bytes_for("0.221.0"))
+                .err()
+                .expect("pre-V_FLIGHT climb key must be rejected")
+                .to_string(),
+            "invalid saved action"
         );
     }
 }
