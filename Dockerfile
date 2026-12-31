@@ -53,6 +53,7 @@ RUN tile-pictures /tiles/data/mods
 FROM scratch AS tile-export
 COPY --from=tile-pictures /tiles/gfx /gfx
 COPY --from=tile-pictures /tiles/data/json/external_tileset /data/json/external_tileset
+COPY --from=tile-pictures /tiles/data/mods /data/mods
 
 FROM ${RUNTIME_IMAGE} AS web-base
 
