@@ -65,9 +65,9 @@ impl<'a> Terms<'a> {
         if self.include.is_empty() {
             return Vec::new();
         }
+        let language = game.export_language();
         let mut hits =
-            game.export_language()
-                .find_overmap_terrain(&game.mission, origin, RADIUS, |name| self.matches(name));
+            language.find_overmap_terrain(&game.mission, origin, RADIUS, |name| self.matches(name));
         // BN also checks the notes in every overmap intersected by this
         // square. A note on unknown terrain reveals only the player's text.
         let in_area = |a: i32, b: i32| a.div_euclid(RADIUS).abs_diff(b.div_euclid(RADIUS)) <= 1;
@@ -78,7 +78,12 @@ impl<'a> Terms<'a> {
                     note.z == z
                         && in_area(x, note.coord.x)
                         && in_area(y, note.coord.y)
-                        && self.matches(&note.text)
+                        && if note.auto {
+                            let shown = note.shown(language);
+                            self.matches(&format!("{}\n{}", note.text, shown.text))
+                        } else {
+                            self.matches(&note.text)
+                        }
                 })
                 .map(super::MapNote::position),
         );
