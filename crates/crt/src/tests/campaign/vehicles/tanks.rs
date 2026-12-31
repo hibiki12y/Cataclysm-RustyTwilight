@@ -291,8 +291,8 @@ fn vehicle_tanks_ui_switches_a_tank_and_preserves_the_cargo_fridge() {
     panel(
         &run,
         &[
-            ("fridgetank", "fridgetank"),
-            ("minifridge", "minifridge"),
+            ("냉장 탱크 (60L)", "refrigerated tank (60L)"),
+            ("소형 냉장고", "minifridge"),
             ("> 1   #2 켬", "> 1   #2 on"),
         ],
     );
