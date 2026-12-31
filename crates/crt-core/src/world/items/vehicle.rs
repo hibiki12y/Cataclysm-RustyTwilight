@@ -215,6 +215,15 @@ impl World<'_> {
         self.items.forget(id);
     }
 
+    /// Preview whether retrieving cargo item `id` fits carrying capacity
+    /// without mutating world state (`#538`).
+    pub fn cargo_pickup_outcome(&self, id: u64) -> Option<Outcome> {
+        let mut probe = self.clone();
+        let mut batch = probe.items.cargo.remove(&id)?;
+        batch.position = Some(probe.player);
+        probe.items.insert_batch(id, batch);
+        Some(probe.pickup_preview(id))
+    }
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);
