@@ -26,6 +26,34 @@ pub(super) struct SeenArea {
     pub vehicles: BTreeMap<u32, super::RememberedVehicle>,
 }
 
+fn margin_neighbors(
+    visited: &BTreeSet<Origin>,
+    [x, y, z]: Origin,
+    w: u32,
+    h: u32,
+) -> Vec<[i32; 2]> {
+    visited
+        .iter()
+        .filter_map(|&[sx, sy, sz]| {
+            let (dx, dy) = (x.checked_sub(sx)?, y.checked_sub(sy)?);
+            (z == sz && [0, w].contains(&dx.unsigned_abs()) && [0, h].contains(&dy.unsigned_abs()))
+                .then_some([dx, dy])
+        })
+        .collect()
+}
+
+fn in_margin(neighbors: &[[i32; 2]], i: u32, w: u32, h: u32) -> bool {
+    let reach = u32::from(VIEW);
+    let inside = |d: i32, p: u32, side: u32| match d.cmp(&0) {
+        std::cmp::Ordering::Less => side - p <= reach,
+        std::cmp::Ordering::Greater => p < reach,
+        std::cmp::Ordering::Equal => true,
+    };
+    neighbors
+        .iter()
+        .any(|&[dx, dy]| inside(dx, i % w, w) && inside(dy, i / w, h))
+}
+
 impl World<'_> {
     /// Record only the terrain or furniture in sight at the end of an action.
     /// A view request must never change a checkpoint or draw a population.
@@ -172,6 +200,49 @@ impl World<'_> {
         }
     }
 
+    /// Prune scouted edge cells (and empty areas) that are no longer within
+    /// `VIEW` of any remaining visited zone on the same elevation after an
+    /// empty air floor is discarded (`#339`).
+    pub(super) fn prune_orphaned_scouted(&mut self) {
+        if !self.in_wave(crate::world::gates::W_SCOUTED_PRUNE)
+            || self.senses.as_ref().map_or(true, |s| s.scouted.is_empty())
+        {
+            return;
+        }
+        let visited: BTreeSet<_> = self
+            .visited_zones()
+            .filter_map(|id| Some(self.zone_map(id)?.native.as_ref()?.origin))
+            .collect();
+        let [w, h] = [u32::from(self.map.width()), u32::from(self.map.height())];
+        let Some(senses) = &mut self.senses else {
+            return;
+        };
+        let mut scouted = std::mem::take(&mut senses.scouted);
+        scouted.retain(|&origin, trace| {
+            if visited.contains(&origin) {
+                return false;
+            }
+            let neighbors = margin_neighbors(&visited, origin, w, h);
+            if neighbors.is_empty() {
+                return false;
+            }
+            let stale: Vec<u32> = trace
+                .memory
+                .keys()
+                .copied()
+                .filter(|&i| !in_margin(&neighbors, i, w, h))
+                .collect();
+            if !stale.is_empty() {
+                let entry = Arc::make_mut(trace);
+                for i in stale {
+                    entry.forget(i);
+                }
+            }
+            !trace.memory.is_empty()
+        });
+        senses.scouted = scouted;
+    }
+
     /// Accept only the visible margin of a real neighboring area on the
     /// same floor. An observation cannot replace a populated zone's trace.
     pub(super) fn restore_scouted(
@@ -192,38 +263,20 @@ impl World<'_> {
             .filter_map(|id| Some(self.zone_map(id)?.native.as_ref()?.origin))
             .collect();
         let [w, h] = [u32::from(self.map.width()), u32::from(self.map.height())];
-        let reach = u32::from(VIEW);
         for area in areas {
-            let [x, y, z] = area.origin;
             ensure!(
                 !area.memory.is_empty()
                     && !visited.contains(&area.origin)
                     && !result.contains_key(&area.origin),
                 "invalid scouted area"
             );
-            let neighbors: Vec<_> = visited
-                .iter()
-                .filter_map(|&[sx, sy, sz]| {
-                    let (dx, dy) = (x.checked_sub(sx)?, y.checked_sub(sy)?);
-                    (z == sz
-                        && [0, w].contains(&dx.unsigned_abs())
-                        && [0, h].contains(&dy.unsigned_abs()))
-                    .then_some([dx, dy])
-                })
-                .collect();
-            let inside = |d: i32, p: u32, side: u32| match d.cmp(&0) {
-                std::cmp::Ordering::Less => side - p <= reach,
-                std::cmp::Ordering::Greater => p < reach,
-                std::cmp::Ordering::Equal => true,
-            };
+            let neighbors = margin_neighbors(&visited, area.origin, w, h);
             ensure!(
                 area.memory.iter().all(|(&i, &glyph)| {
                     i < w * h
                         && !glyph.is_control()
                         && glyph.width() == Some(1)
-                        && neighbors
-                            .iter()
-                            .any(|&[dx, dy]| inside(dx, i % w, w) && inside(dy, i / w, h))
+                        && in_margin(&neighbors, i, w, h)
                 }),
                 "invalid scouted terrain"
             );
@@ -388,6 +441,68 @@ mod tests {
         unknown.kinds.set(59, 2);
         world.restore_scouted(std::slice::from_ref(&unknown), 2)?;
         assert!(world.restore_scouted(&[unknown], 1).is_err());
+        Ok(())
+    }
+
+    /// What: forgetting a zone prunes scouted edge areas whose elevation is no
+    /// longer visited and strips individual stale cells from surviving diagonal
+    /// neighbors, while keeping valid margin cells and leaving pre-gate worlds
+    /// unchanged. Why: climbing/descending in flight discards empty air floors
+    /// (`aloft.rs`), previously leaving orphaned `scouted` entries that made
+    /// saves unloadable (`#339`). How: seed `scouted` with a dropped-elevation
+    /// area (`z + 1`) and a south neighbor holding both a valid corner cell
+    /// (relative to a visited east neighbor) and an out-of-margin cell (only
+    /// valid from the active center), call `forget_senses`, then assert reload
+    /// validation passes under `W_SCOUTED_PRUNE`.
+    #[test]
+    fn forgetting_a_zone_prunes_orphaned_scouted_areas_and_cells() -> Result<()> {
+        let (mut world, _) = shelter()?;
+        let [x, y, z] = world.map.native.as_ref().unwrap().origin;
+        let upper = [x + 120, y, z + 1];
+        let south_west = [x - 120, y + 120, z];
+        let valid_corner = 119_u32; // x=119, y=0 (touches active [x, y, z])
+        let stale_far = 119 * 120 + 119; // x=119, y=119 (outside VIEW of [x, y, z])
+        let mut upper_trace = Trace::default();
+        upper_trace.learn(0, '.', 1);
+        let mut sw_trace = Trace::default();
+        sw_trace.learn(valid_corner, '.', 1);
+        sw_trace.learn(stale_far, '#', 1);
+        let senses = world.senses.as_mut().unwrap();
+        senses.scouted.insert(upper, Arc::new(upper_trace));
+        senses.scouted.insert(south_west, Arc::new(sw_trace));
+
+        world.forget_senses("bn/9");
+        let senses = world.senses.as_ref().unwrap();
+        assert!(!senses.scouted.contains_key(&upper));
+        let kept = senses.scouted.get(&south_west).expect("corner remains");
+        assert!(kept.memory.contains_key(&valid_corner));
+        assert!(!kept.memory.contains_key(&stale_far));
+        assert_eq!(kept.kinds.at(stale_far), 0);
+
+        let areas: Vec<SeenArea> = senses
+            .scouted
+            .iter()
+            .map(|(&origin, trace)| SeenArea {
+                origin,
+                memory: trace.memory.clone(),
+                kinds: trace.kinds.clone(),
+                vehicles: trace.vehicles.clone(),
+            })
+            .collect();
+        world.restore_scouted(&areas, 1)?;
+
+        // Pre-gate waves keep legacy behavior (no pruning).
+        let (mut old, _) = shelter()?;
+        old.wave = Some(Wave::of_release("0.237.0").unwrap());
+        let mut old_upper = Trace::default();
+        old_upper.learn(0, '.', 1);
+        old.senses
+            .as_mut()
+            .unwrap()
+            .scouted
+            .insert(upper, Arc::new(old_upper));
+        old.forget_senses("bn/9");
+        assert!(old.senses.as_ref().unwrap().scouted.contains_key(&upper));
         Ok(())
     }
 }

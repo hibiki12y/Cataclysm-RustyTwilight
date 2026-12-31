@@ -1764,6 +1764,7 @@ impl World<'_> {
         if let Some(s) = &mut self.senses {
             s.parked.remove(id);
         }
+        self.prune_orphaned_scouted();
     }
 
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
