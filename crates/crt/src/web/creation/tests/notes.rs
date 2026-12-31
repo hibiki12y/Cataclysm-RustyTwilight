@@ -242,13 +242,21 @@ fn the_switches_of_the_map_change_both_screens() {
         assert!(view.frame(&game, 80, 24).contains(name));
     }
     game.overmap_cursor = None;
-    for key in ['A', 'O', 'C', 'T'] {
+    for key in ['A', 'O', 'C', 'T', 'H', 'w'] {
         table.press(Input::Char(key), &mut game);
     }
     let after = tiles(&game, Language::En);
-    let all = json!({"bare": true, "land_use": true, "no_cities": true, "no_trails": true});
+    let all = json!({
+        "bare": true,
+        "land_use": true,
+        "no_cities": true,
+        "no_trails": true,
+        "no_hordes": true,
+        "show_weather": true,
+    });
     assert_eq!(after["view"], all);
     assert!(after.get("cities").is_none() && after.get("mission").is_none());
+    assert!(after.get("weather").is_some());
     let glyphs = |tiles: &Value| {
         let looks = tiles["looks"].as_array().unwrap().iter();
         let glyphs: BTreeSet<_> = looks.map(|look| look["glyph"].to_string()).collect();

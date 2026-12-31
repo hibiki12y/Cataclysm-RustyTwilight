@@ -41,6 +41,7 @@ pub(super) enum RawCell<'a> {
         at: Point,
         glyph: char,
         kind: u16,
+        vehicle: Option<Box<RawVehicleTile<'a>>>,
     },
     Shown {
         at: Point,
@@ -99,7 +100,7 @@ pub(super) struct RawContents<'a> {
     field: Option<RawField<'a>>,
 }
 
-struct RawVehicleTile<'a> {
+pub(super) struct RawVehicleTile<'a> {
     facing: Direction,
     moving: bool,
     shown: DisplayedPart<'a>,
@@ -142,7 +143,18 @@ impl RawCell<'_> {
     /// Intern ids in the exact declaration order of `Scene`/`Contents`.
     pub(super) fn intern(self, ids: &mut Ids, past: &mut Past) -> Cell {
         match self {
-            Self::Memory { at, glyph, kind } => past.cell(at, glyph, kind, ids),
+            Self::Memory {
+                at,
+                glyph,
+                kind,
+                vehicle,
+            } => {
+                let mut cell = past.cell(at, glyph, kind, ids);
+                if let (Cell::Memory { vehicle: slot, .. }, Some(v)) = (&mut cell, vehicle) {
+                    *slot = Some(v.intern(ids));
+                }
+                cell
+            }
             Self::Shown {
                 at,
                 terrain,
@@ -390,7 +402,19 @@ impl<'s, 'a> Seen<'s, 'a> {
         if !self.known(at) {
             let glyph = self.world().remembered(at)?;
             let kind = self.world().remembered_kind(at);
-            return Some(RawCell::Memory { at, glyph, kind });
+            let vehicle = self.world().remembered_vehicle(at).and_then(|mem| {
+                Some(Box::new(RawVehicleTile {
+                    facing: mem.facing,
+                    moving: false,
+                    shown: self.world().remembered_vehicle_look(mem)?,
+                }))
+            });
+            return Some(RawCell::Memory {
+                at,
+                glyph,
+                kind,
+                vehicle,
+            });
         }
         let terrain = RawSprite {
             id: &cell.terrain.id,
@@ -432,6 +456,22 @@ impl<'s, 'a> Seen<'s, 'a> {
             contents: self.sees(at).then(|| self.raw_contents(at)),
             dim: self.sees(at) && self.gaze.dim(at),
         })
+    }
+
+    /// Convert a persisted vehicle memory entry into a `VehicleTile`.
+    pub(super) fn remembered_vehicle_tile(
+        &self,
+        mem: &crt_core::RememberedVehicle,
+        ids: &mut Ids,
+    ) -> Option<VehicleTile> {
+        Some(
+            RawVehicleTile {
+                facing: mem.facing,
+                moving: false,
+                shown: self.world().remembered_vehicle_look(mem)?,
+            }
+            .intern(ids),
+        )
     }
 
     /// `above` is for a square that shows through the air of a higher floor.
@@ -557,6 +597,8 @@ impl<'s, 'a> Seen<'s, 'a> {
     pub fn avatar(&self, ids: &mut Ids) -> Avatar {
         Avatar {
             at: self.world().player(),
+            facing: self.world().facing(),
+            face_left: self.world().face_left(),
             figure: self.own_figure(ids),
         }
     }

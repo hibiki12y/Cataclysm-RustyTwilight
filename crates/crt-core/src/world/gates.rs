@@ -24,9 +24,10 @@
 // Release 0.221.0 ended at 7181e94070eea727359eb30e3d46cd02331fabd6.
 // Release 0.222.0 ended at cad79c04fc235412542bc8c4368a5a294c8ae0b6.
 // Release 0.223.0 ended at 3aaba26ac94d00c82949eb05c8a5c2b3d4b4277e.
+// Release 0.224.0 ended at d20d0ae026ae81f9bcb10b005fbe887841f000e7.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 17;
+pub const OPEN: u16 = 18;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -133,7 +134,7 @@ pub const COMBAT_UNCANNY_ATTACKS: u16 = 3; // C10
 pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
-pub const FURNITURE_ZONES: u16 = OPEN; // game::grabbed_furn_move over a border and a ramp
+pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
 pub const F_PLANNED_MODULES: u16 = 3; // shared code
 pub const F_SITE_WORK: u16 = 3; // shared code
@@ -206,7 +207,7 @@ pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
 pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
-pub const ITEMS_SELL_PILE: u16 = OPEN; // part of a held pile in item_pricing, unwield ask on full bag
+pub const ITEMS_SELL_PILE: u16 = 17; // part of a held pile in item_pricing, unwield ask on full bag
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
@@ -283,6 +284,7 @@ pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
 pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
+pub const SENSES_VEHICLES: u16 = OPEN; // cata_tiles::draw_vpart map memory
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
@@ -328,6 +330,7 @@ pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
+pub const SURVIVOR_FACING: u16 = OPEN; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
 pub const UI_LOOK: u16 = 3; // U05
@@ -335,6 +338,7 @@ pub const UI_LOOT_SORTING: u16 = 3; // U01
 pub const UI_MULTI_WORK_BUILD: u16 = 3; // U01
 pub const UI_MULTI_WORK_FARM: u16 = 3; // U01
 pub const UI_MULTI_WORK_GATHER: u16 = 3; // U01
+pub const UI_OVERMAP_OVERLAYS: u16 = OPEN; // TOGGLE_HORDES (H) and TOGGLE_OVERMAP_WEATHER (w)
 pub const UI_OVERMAP_TRAVEL: u16 = 3; // U02
 pub const UI_PICKUP_RULES: u16 = 3; // U02
 pub const UI_SAFE_MODE: u16 = 3; // U02

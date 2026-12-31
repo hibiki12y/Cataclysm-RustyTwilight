@@ -53,6 +53,10 @@ pub(super) fn entries(game: &Session, language: Language) -> Vec<Entry> {
     let note = note_here(game).is_some();
     let any = game.map_notes.iter().next().is_some();
     let journal = game.mission.world.community_enabled() && !game.mission.phase.finished();
+    let overlays = game
+        .mission
+        .world
+        .in_wave(crt_core::gates::UI_OVERMAP_OVERLAYS);
     [
         ('N', true, "메모 생성/수정", "Create/Edit Note"),
         ('D', note, "메모 삭제", "Delete Note"),
@@ -75,6 +79,8 @@ pub(super) fn entries(game: &Session, language: Language) -> Vec<Entry> {
         ('A', true, "지형 코드 사용 설정", "Toggle Land Use Codes"),
         ('C', true, "도시 라벨 설정", "Toggle City Labels"),
         ('T', true, "숲속 오솔길 표시", "Toggle Forest Trails"),
+        ('H', overlays, "무리 표시 설정", "Toggle Hordes"),
+        ('w', overlays, "보이는 날씨 표시", "Toggle Visible Weather"),
     ]
     .into_iter()
     .filter(|&(_, offered, ..)| offered)
@@ -535,7 +541,9 @@ mod tests {
             menu.entries.iter().map(|entry| entry.key.clone()).collect()
         };
         assert_eq!(keys[..3], ["W", "N", "/"], "{keys:?}");
-        for key in ["E", "P", "c", "O", "A", "C", "T", "<", ">", "0", "f"] {
+        for key in [
+            "E", "P", "c", "O", "A", "C", "T", "H", "w", "<", ">", "0", "f",
+        ] {
             assert!(keys.iter().any(|k| k == key), "{key} in {keys:?}");
         }
         play.keys(&[KeyCode::Down, KeyCode::Enter]);

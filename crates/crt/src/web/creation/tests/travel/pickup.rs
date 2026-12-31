@@ -78,6 +78,7 @@ fn a_hover_across_the_boundary_uses_only_the_visible_stack() {
             glyph: '.',
             terrain: None,
             furniture: None,
+            vehicle: None,
         };
         assert_eq!(
             view.inspect_web(&game.mission, &scene, point),

@@ -161,6 +161,7 @@ impl World<'_> {
                     origin,
                     memory: trace.memory.clone(),
                     kinds: trace.kinds.clone(),
+                    vehicles: trace.vehicles.clone(),
                 })
                 .collect(),
             passages: s.passages.clone(),
@@ -219,6 +220,7 @@ impl World<'_> {
                 "invalid map memory"
             );
             ensure!(kinds_fit(trace, saved.kinds.len()), "invalid map memory");
+            self.check_remembered_vehicles(&trace.vehicles, &trace.memory, size)?;
             ensure!(
                 trace.trail.iter().all(|(&i, &at)| i < size && at <= now),
                 "invalid scent trail"

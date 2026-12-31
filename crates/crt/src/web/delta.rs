@@ -740,6 +740,8 @@ enum WireCell {
         terrain: Option<WireSprite>,
         #[serde(skip_serializing_if = "Option::is_none")]
         furniture: Option<WireSprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        vehicle: Option<Box<WireVehicleTile>>,
     },
     Shown {
         at: Point,
@@ -863,6 +865,10 @@ struct WireResident {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct WireAvatar {
     at: Point,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    facing: Option<Direction>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    face_left: bool,
     #[serde(flatten)]
     figure: Figure<u16>,
 }
@@ -927,11 +933,13 @@ fn map_cell(cell: &Cell, remap: &[u16]) -> WireCell {
             glyph,
             terrain,
             furniture,
+            vehicle,
         } => WireCell::Memory {
             at: *at,
             glyph: *glyph,
             terrain: terrain.as_ref().map(|t| map_sprite(t, remap)),
             furniture: furniture.as_ref().map(|f| map_sprite(f, remap)),
+            vehicle: vehicle.as_ref().map(|v| Box::new(map_vehicle(v, remap))),
         },
         Cell::Shown {
             at,
@@ -969,6 +977,8 @@ fn map_creature(c: &Creature, remap: &[u16]) -> WireCreature {
 fn map_avatar(a: &Avatar, remap: &[u16]) -> WireAvatar {
     WireAvatar {
         at: a.at,
+        facing: a.facing,
+        face_left: a.face_left,
         figure: a.figure.map(|id| remap_id(id, remap)),
     }
 }
@@ -1061,18 +1071,25 @@ fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
                 glyph: g_prev,
                 terrain: t_prev,
                 furniture: f_prev,
+                vehicle: v_prev,
             },
             Cell::Memory {
                 at: b,
                 glyph: g_next,
                 terrain: t_next,
                 furniture: f_next,
+                vehicle: v_next,
             },
         ) => {
             a == b
                 && g_prev == g_next
                 && opt_sprite_matches(t_prev.as_ref(), t_next.as_ref(), remap)
                 && opt_sprite_matches(f_prev.as_ref(), f_next.as_ref(), remap)
+                && match (v_prev.as_deref(), v_next.as_ref()) {
+                    (None, None) => true,
+                    (Some(va), Some(vb)) => vehicle_matches(va, vb, remap),
+                    _ => false,
+                }
         }
         (
             WireCell::Shown {
@@ -1326,7 +1343,14 @@ impl SceneEncoder {
             let old = self.cells[idx].replace(wire_cell.clone());
             match wire_cell {
                 memory @ WireCell::Memory { .. } => {
-                    let kept = old.is_some_and(|old| old.kind() == memory.kind());
+                    let kept = old.is_some_and(|old| {
+                        old.kind() == memory.kind()
+                            && matches!(&memory, WireCell::Memory { vehicle: None, .. })
+                            && matches!(
+                                old,
+                                WireCell::Memory { vehicle: None, .. } | WireCell::Shown { .. }
+                            )
+                    });
                     changed_mem.push((memory, kept));
                 }
                 shown => changed_shown.push(shown),

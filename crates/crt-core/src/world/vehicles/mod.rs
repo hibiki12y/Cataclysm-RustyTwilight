@@ -634,6 +634,24 @@ impl World<'_> {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::world) fn set_vehicle_speed_for_test(&mut self, speed: i8) {
+        if let Some(v) = self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.state.vehicles.first_mut())
+        {
+            v.speed = speed;
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn clear_vehicles_for_test(&mut self) {
+        if let Some(f) = self.fleet.as_mut() {
+            f.state.vehicles.clear();
+        }
+    }
+
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
         let id = self.fleet.as_ref()?.sight.tile_at(p)?.vehicle_id;
         self.vehicle(id)

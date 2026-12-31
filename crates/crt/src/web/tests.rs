@@ -1969,6 +1969,7 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
                     glyph: '#',
                     terrain: None,
                     furniture: None,
+                    vehicle: None,
                 }
             };
             scene.cells.push(cell);
@@ -2001,6 +2002,7 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
         glyph: '木',
         terrain: None,
         furniture: None,
+        vehicle: None,
     };
     snapshot.scene.cells.pop();
     let next = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
@@ -2017,6 +2019,7 @@ fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
             glyph: '.',
             terrain: Some(crate::view::scene::Sprite { links, ..floor }),
             furniture: more.then_some(floor),
+            vehicle: None,
         };
     };
     let row = 120 * 240 + 100;

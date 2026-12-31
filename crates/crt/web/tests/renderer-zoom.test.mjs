@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { parseTileConfig } from '../atlas.js';
-import { BN_COLORS } from '../protocol.js';
+import { BN_COLORS, packTileKey } from '../protocol.js';
 import { Facing, Flashes, MapRenderer, Viewport } from '../renderer.js';
 
 const bounds = { x: 0, y: 0, w: 240, h: 160 };
@@ -117,6 +117,77 @@ test('the map memory keeps parked vehicles only', () => {
   const kept = [...renderer.memorySprites.values()].flatMap(mem => [...mem.values()]).map(m => m.vehicle);
   assert.deepEqual(kept, [{ tiles: ['vp_wheel', 'vp_disc'], facing: 'west', state: '', seed: 3,
     glyph: 'o', color: 8 }, null]);
+});
+
+// After a browser refresh memorySprites starts empty, so server-persisted
+// vehicles on Cell::Memory must re-seed mem and Facing must follow server state.
+test('refresh preserves server-remembered vehicles and player facing', () => {
+  const { renderer } = drawing(32, 'square');
+  const memCell = {
+    seen: 'memory', at: { x: 2, y: 3 }, glyph: 'o',
+    terrain: { id: 0, glyph: '.' },
+    vehicle: { facing: 'west', part: 1, looks: [2], glyph: 'o', color: 8, seed: 3 },
+  };
+  const key = packTileKey(2, 3);
+  const scene = {
+    zone: 'z', floor: 0, width: 9, height: 9, ids: ['t_dirt', 'wheel', 'vp_disc'],
+    cells: [memCell], changedCells: [memCell], cellMap: new Map([[key, memCell]]),
+    isFull: true, player: { at: { x: 4, y: 4 }, facing: 'north', face_left: true },
+  };
+  renderer.rememberShownCells(scene, 10);
+  const stored = renderer.zoneMemory('z', 0).get(key);
+  assert.deepEqual(stored.vehicle, {
+    tiles: ['vp_wheel', 'vp_disc'], facing: 'west', state: '', seed: 3, glyph: 'o', color: 8,
+  });
+  const facing = new Facing();
+  facing.watch(scene, () => '');
+  assert.equal(facing.player.left, true);
+  assert.equal(facing.player.facing, 'north');
+  facing.watch({ ...scene, player: { at: { x: 4, y: 4 }, facing: 'east' } }, () => '');
+  assert.equal(facing.player.left, false);
+  // Once the square is seen vacated, vehicle memory clears.
+  const shownEmpty = { seen: 'shown', at: { x: 2, y: 3 }, terrain: { id: 0, glyph: '.' } };
+  renderer.rememberShownCells({ ...scene, isFull: false, cells: [shownEmpty], changedCells: [shownEmpty] }, 11);
+  assert.equal(renderer.zoneMemory('z', 0).get(key).vehicle, null);
+});
+
+// Overmap canvas renders horde markers when enabled and weather tint/glyph when active.
+test('overmap canvas draws horde markers and weather overlay', () => {
+  const { renderer, fills } = drawing(16, 'square');
+  const drawn = [];
+  const texts = [];
+  renderer.atlas.has = id => id === 'overmap_horde_7' || id === 'unknown_terrain' || id === 'field';
+  renderer.atlas.seeThrough = () => false;
+  renderer.atlas.draw = (_ctx, id) => { drawn.push(id); return id === 'overmap_horde_7'; };
+  renderer.atlas.drawOriented = () => false;
+  renderer.drawCenteredText = (_dst, glyph, color) => { texts.push({ glyph, color }); };
+  renderer.drawChartLabel = () => { drawn.push('city_label'); };
+  const ctx = {
+    setTransform() {}, save() {}, restore() {},
+    fillRect(x, y, w, h) { fills.push({ x, y, w, h, alpha: this.globalAlpha ?? 1 }); },
+    fillStyle: '', globalAlpha: 1, imageSmoothingEnabled: false,
+  };
+  const canvas = { getContext: () => ctx };
+  const chart = {
+    center: [0, 0, 0], size: [3, 3], looks: [{ looks: ['field'], glyph: '.', fg: 2 }],
+    floors: [[1, 9]], cities: [[[0, 0], 'Town']], view: {},
+    hordes: [{ at: [1, 0, 0], size: 7 }],
+  };
+  const clip = { x: 0, y: 0, w: 48, h: 48 };
+  renderer.drawOvermap(canvas, { cell: 16, dpr: 1, clip }, chart, { map_notes: { explored: [] } }, {});
+  assert.ok(drawn.includes('overmap_horde_7'));
+  assert.ok(drawn.includes('city_label'));
+
+  drawn.length = 0;
+  texts.length = 0;
+  renderer.drawOvermap(canvas, { cell: 16, dpr: 1, clip }, {
+    ...chart,
+    view: { no_hordes: true, show_weather: true },
+    weather: { id: 'rain', glyph: 'o', fg: 14, bg: 4, origin: [0, 0], range: 1 },
+  }, { map_notes: { explored: [] } }, {});
+  assert.ok(!drawn.includes('overmap_horde_7'));
+  assert.ok(!drawn.includes('city_label'));
+  assert.ok(texts.some(t => t.glyph === 'o'));
 });
 
 // A reloaded page knows only the letters of remembered squares. The dirt in

@@ -11,9 +11,9 @@
  *   -> hover/focus reticle.
  */
 
-import { connection, variant, vehicleRotation } from './atlas.js?v=cg20';
-import { hpBar } from './sidebar.js?v=cg20';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg20';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg21';
+import { hpBar } from './sidebar.js?v=cg21';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg21';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -42,7 +42,12 @@ export class Facing {
     const [ox, oy] = windowOrigin(scene) ?? [0, 0];
     const place = scene.window ? '' : scene.zone;
     const x = scene.player.at.x + ox;
-    if (place === this.place && x !== this.player.x) this.player.left = x < this.player.x;
+    if (scene.player.facing !== undefined) {
+      this.player.left = Boolean(scene.player.face_left);
+      this.player.facing = scene.player.facing;
+    } else if (place === this.place && x !== this.player.x) {
+      this.player.left = x < this.player.x;
+    }
     this.player.x = x;
     if (this.monsters === scene.monsters && this.npcs === scene.npcs) return;
     const old = place === this.place ? this.seen : [];
@@ -1347,6 +1352,8 @@ export class MapRenderer {
       const furniture = named(cell.furniture);
       if (cell.seen === 'shown') {
         mem.set(key, { terrain, ...this.rememberedTop(scene, cell, furniture) });
+      } else if (cell.vehicle) {
+        mem.set(key, { terrain, furniture, marks: null, vehicle: this.vehicleLook(scene, cell.vehicle), told: true });
       } else if (past?.terrain.name === terrain.name &&
           (past.vehicle || past.furniture?.name === furniture?.name)) {
         // In view it joined only the neighbors in view. Now it joins all that
@@ -2208,11 +2215,13 @@ export class MapRenderer {
             this.drawSymbol(resolved.furniture.glyph, dst, PALETTE.muted);
           }
         }
-        if (resolved.vehicle) this.drawVehiclePart(resolved.vehicle, dst);
+        const keptVehicle = resolved.vehicle ?? (cell.vehicle ? this.vehicleLook(scene, cell.vehicle) : null);
+        if (keptVehicle) this.drawVehiclePart(keptVehicle, dst);
         return;
       }
       this.fillGround(dst, PALETTE.memoryFill);
-      this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.5);
+      if (cell.vehicle) this.drawVehiclePart(this.vehicleLook(scene, cell.vehicle), dst);
+      else this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.5);
       return;
     }
     const terrainName = this.idName(scene, cell.terrain.id);
@@ -2445,6 +2454,8 @@ export class MapRenderer {
       const { glyph, fg } = chart.looks[look];
       this.drawSymbol(glyph, dst, xtermColor(fg) ?? PALETTE.white, ASCII_COLORS[fg % 8], fg >= 8);
     };
+    const weather = chart.weather && z >= 0 ? chart.weather : null;
+    const weatherR2 = weather ? weather.range * weather.range : -1;
     const first = (start, size) => Math.max(0, Math.floor(start / size));
     const last = (end, size, limit) => Math.min(limit, Math.ceil(end / size));
     for (let row = first(clip.y, cell); row < last(clip.y + clip.h, cell, rows); row += 1) {
@@ -2454,26 +2465,52 @@ export class MapRenderer {
         const index = row * cols + col;
         if (!floors[0][index]) {
           this.atlas.draw(ctx, 'unknown_terrain', dst, 0, 0);
-          continue;
+        } else {
+          let floor = 0;
+          while (air(floors[floor][index]) && floors[floor + 1]?.[index]) floor += 1;
+          terrain(index, floor, dst, (x + y * 65536) >>> 0);
+          // BN draws explored squares with its gray filter.
+          if (explored.has(`${x},${y}`)) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'saturation';
+            ctx.fillStyle = '#808080';
+            ctx.fillRect(dst.x, dst.y, cell, cell);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'rgb(0 0 0 / 35%)';
+            ctx.fillRect(dst.x, dst.y, cell, cell);
+            ctx.restore();
+          }
         }
-        let floor = 0;
-        while (air(floors[floor][index]) && floors[floor + 1]?.[index]) floor += 1;
-        terrain(index, floor, dst, (x + y * 65536) >>> 0);
-        // BN draws explored squares with its gray filter.
-        if (explored.has(`${x},${y}`)) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'saturation';
-          ctx.fillStyle = '#808080';
-          ctx.fillRect(dst.x, dst.y, cell, cell);
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.fillStyle = 'rgb(0 0 0 / 35%)';
-          ctx.fillRect(dst.x, dst.y, cell, cell);
-          ctx.restore();
+        if (weather) {
+          const dx = x - weather.origin[0];
+          const dy = y - weather.origin[1];
+          if (dx * dx + dy * dy <= weatherR2) {
+            if (weather.bg != null) {
+              ctx.save();
+              ctx.globalAlpha = 0.35;
+              ctx.fillStyle = xtermColor(weather.bg) ?? PALETTE.cyan;
+              ctx.fillRect(dst.x, dst.y, cell, cell);
+              ctx.restore();
+            }
+            if (weather.glyph && weather.glyph !== ' ') {
+              this.drawCenteredText(dst, weather.glyph, xtermColor(weather.fg) ?? PALETTE.white, 0.72);
+            }
+          }
         }
       }
     }
     const here = snapshot.map_notes?.player;
     const { notes = [], marked = [], path = [] } = overlay.bare ? {} : overlay;
+    if (!overlay.bare && !chart.view?.no_hordes) {
+      for (const horde of chart.hordes ?? []) {
+        if (!Array.isArray(horde?.at) || horde.at[2] !== z || !shown(horde.at)) continue;
+        const size = Math.max(1, Math.min(90, Math.trunc(horde.size || 0)));
+        if (sprite(`overmap_horde_${size}`, horde.at)) continue;
+        if (sprite('mon_zombie', horde.at)) continue;
+        this.drawCenteredText(square(horde.at[0], horde.at[1]), size > 6 ? 'Z' : 'z',
+          xtermColor(2) ?? '#55ff55', 0.8);
+      }
+    }
     for (const note of notes) {
       if (note.at[2] !== z || !shown(note.at) || note.label) continue;
       if (note.sprite && sprite(note.sprite, note.at)) continue;
@@ -2496,7 +2533,9 @@ export class MapRenderer {
       right: west + Math.floor((clip.x + clip.w) / cell) - 1,
       bottom: north + Math.floor((clip.y + clip.h) / cell) - 1,
     });
-    for (const [at, name] of chart.cities ?? []) if (shown(at)) this.drawChartLabel(square(at[0], at[1]), name);
+    if (!weather) {
+      for (const [at, name] of chart.cities ?? []) if (shown(at)) this.drawChartLabel(square(at[0], at[1]), name);
+    }
     for (const note of notes) {
       if (note.label && note.at[2] === z && shown(note.at)) this.drawChartLabel(square(note.at[0], note.at[1]), note.label);
     }

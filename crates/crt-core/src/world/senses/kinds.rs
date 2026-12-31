@@ -85,6 +85,7 @@ impl Trace {
     pub(super) fn forget(&mut self, square: u32) {
         self.memory.remove(&square);
         self.kinds.set(square, 0);
+        self.vehicles.remove(&square);
     }
 }
 
