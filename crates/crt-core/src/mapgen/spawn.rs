@@ -149,11 +149,58 @@ fn monster<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Selection>, D::Err
     }))
 }
 
+/// Wide liquid amount range (`u32` endpoints) used only by gated rules (`#457`).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum LiquidRange {
+    Fixed(u32),
+    Single([u32; 1]),
+    Pair([u32; 2]),
+}
+
+impl LiquidRange {
+    pub(super) fn bounds(self) -> (u32, u32) {
+        match self {
+            Self::Fixed(value) | Self::Single([value]) => (value, value),
+            Self::Pair([a, b]) => (a.min(b), a.max(b)),
+        }
+    }
+
+    pub(super) fn pick(self, rng: &mut Random) -> u32 {
+        let (lo, hi) = self.bounds();
+        if lo == hi {
+            return lo;
+        }
+        lo + rng.below(u64::from(hi - lo) + 1) as u32
+    }
+}
+
+/// Like [`defaulted`], for `u32` liquid quantities.
+pub(super) fn defaulted_liquid<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<LiquidRange>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        Empty([u32; 0]),
+        Value(LiquidRange),
+    }
+
+    Ok(Some(match Input::deserialize(de)? {
+        Input::Empty([]) => LiquidRange::Fixed(0),
+        Input::Value(LiquidRange::Single([n])) => LiquidRange::Pair([n, 0]),
+        Input::Value(value) => value,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SpawnRule {
     #[serde(default)]
     friendly: bool,
+    /// Accepted only when `codex_template` rewrites `"name"` for `W_CODEX_MAPGEN_W2_B1` (`#458`).
+    #[serde(default, rename = "\0codex_name")]
+    _name: Option<String>,
     #[serde(default, deserialize_with = "present")]
     item: Option<Selection>,
     #[serde(default, deserialize_with = "monster")]

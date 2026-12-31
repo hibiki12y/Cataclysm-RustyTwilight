@@ -451,6 +451,7 @@ pub const W_CARGO_SHIP_HEADING: u16 = 43; // #442 align floating_cargo_ship_* ca
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
 pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434, #436, #448
 pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
+pub const W_CODEX_MAPGEN_W2_B1: u16 = OPEN; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13

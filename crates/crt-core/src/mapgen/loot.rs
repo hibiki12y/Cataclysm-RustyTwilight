@@ -76,6 +76,9 @@ pub(super) struct ItemPlacement {
     magazine: u8,
     #[serde(default, rename = "damage", deserialize_with = "present")]
     _damage: Option<Range>,
+    /// JSON comment rewritten from `"//"` only for `W_CODEX_MAPGEN_W2_B1` (`#459`).
+    #[serde(default, rename = "\0codex_comment")]
+    _comment: Option<String>,
 }
 
 impl ItemPlacement {

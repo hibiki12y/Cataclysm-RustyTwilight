@@ -30,22 +30,23 @@ fn terrain<'a>(row: &'a Value, part: &str) -> Option<&'a str> {
     row["overmaps"][part]["overmap"].as_str()
 }
 
-pub(super) fn generate(grid: &mut Grid, rng: &mut Rng, sites: &Sites) {
-    let origins = grid
-        .tiles
-        .iter()
-        .filter_map(|(&p, id)| root(id, p[2]).map(|_| p))
-        .collect::<Vec<_>>();
-    extend(grid, rng, sites, origins);
-}
-
-fn root(id: &str, z: i32) -> Option<&'static str> {
+fn root(id: &str, z: i32, codex_w2_b1: bool) -> Option<&'static str> {
     match (id, z) {
         ("lab_core", ..=-1) => Some("lab_basement"),
         ("ice_lab_stairs", 0) => Some("Ice Lab"),
         ("empty_rock", -1) => Some("mine_tunnel"),
+        ("slimepit_down", 0) if codex_w2_b1 => Some("Slime Pit"),
         _ => None,
     }
+}
+
+pub(super) fn generate(grid: &mut Grid, rng: &mut Rng, sites: &Sites) {
+    let origins = grid
+        .tiles
+        .iter()
+        .filter_map(|(&p, id)| root(id, p[2], grid.codex_w2_b1).map(|_| p))
+        .collect::<Vec<_>>();
+    extend(grid, rng, sites, origins);
 }
 
 /// BN includes every possible terrain of nested mutable specials in a
@@ -55,7 +56,7 @@ pub(super) fn can_generate(plan: &Plan, target: &TerrainTarget, sites: &Sites) -
         .iter()
         .filter_map(|cell| {
             let [x, y, z] = cell.at;
-            let name = root(&cell.id, z)?;
+            let name = root(&cell.id, z, false)?;
             (name != "mine_tunnel"
                 || plan
                     .cells
@@ -85,7 +86,7 @@ pub(super) fn extend(
     let mut roots = Vec::new();
     for at in origins {
         let [x, y, z] = at;
-        let Some(name) = root(grid.label(at), z) else {
+        let Some(name) = root(grid.label(at), z, grid.codex_w2_b1) else {
             continue;
         };
         if name == "mine_tunnel" && base(grid.label([x, y, 0])) != "mine_entrance_parking" {
@@ -123,6 +124,7 @@ pub(super) fn extend(
                     laboratory(grid, rng, row, below(at));
                 }
             }
+            "Slime Pit" => slime_pit(grid, rng, row, below(at)),
             _ => laboratory(grid, rng, row, at),
         }
     }
@@ -441,6 +443,40 @@ fn mine(grid: &mut Grid, rng: &mut Rng, row: &Value, mut at: Tile) {
     }
 }
 
+/// Expand the `Slime Pit` mutable special from `below(root)` (`#471`),
+/// placing a `slimepit` chamber directly below the entrance slope plus
+/// bounded neighboring slime chambers from `phases[1]`.
+fn slime_pit(grid: &mut Grid, rng: &mut Rng, row: &Value, start: Tile) {
+    if !rock(grid, start) {
+        return;
+    }
+    let Some(chamber) = terrain(row, "slimepit") else {
+        return;
+    };
+    grid.put(start, chamber.into());
+    let size = sample(&row["shared"]["size"], 1, rng);
+    let mut rooms = row["phases"][1]
+        .as_array()
+        .and_then(|phase| phase.iter().find(|r| r["overmap"] == "slimepit"))
+        .map_or(0, |rule| sample(&rule["max"], size, rng));
+    let mut frontier: Vec<Tile> = (0..4).map(|d| adjacent(start, d)).collect();
+    while !frontier.is_empty() && rooms > 0 {
+        let i = rng.index(frontier.len());
+        let at = frontier.swap_remove(i);
+        if !rock(grid, at) {
+            continue;
+        }
+        grid.put(at, chamber.into());
+        rooms -= 1;
+        for d in 0..4 {
+            let next = adjacent(at, d);
+            if rock(grid, next) {
+                frontier.push(next);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,5 +612,29 @@ mod tests {
         assert_eq!(grid.label([60, 60, -1]), "basement_hidden_lab_stairs");
         assert_eq!(grid.label([60, 60, -2]), "lab_core");
         assert!(grid.tiles.values().any(|t| t == "lab"));
+    }
+
+    /// `Slime Pit` expands to a `slimepit` floor beneath `slimepit_down` when
+    /// `codex_w2_b1` (`W_CODEX_MAPGEN_W2_B1`) is enabled (`#471`), while
+    /// pre-gate overmaps keep `empty_rock`.
+    #[test]
+    fn codex_471_slime_pit_expands_b1_only_when_gated() {
+        let sites = &data().geography().unwrap().sites;
+        let mut old_grid = Grid::new(42, [0, 0]);
+        sites
+            .plan("Slime Pit")
+            .unwrap()
+            .put(&mut old_grid, [50, 50], 0);
+        generate(&mut old_grid, &mut Rng::new(42), sites);
+        assert_eq!(old_grid.label([50, 50, -1]), "empty_rock");
+
+        let mut new_grid = Grid::new(42, [0, 0]);
+        new_grid.codex_w2_b1 = true;
+        sites
+            .plan("Slime Pit")
+            .unwrap()
+            .put(&mut new_grid, [50, 50], 0);
+        generate(&mut new_grid, &mut Rng::new(42), sites);
+        assert_eq!(new_grid.label([50, 50, -1]), "slimepit");
     }
 }

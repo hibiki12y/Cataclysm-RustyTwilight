@@ -3,7 +3,7 @@
 
 use super::known::Known;
 use super::paint::{index, Canvas, Size};
-use super::spawn::{defaulted, Range, SpawnRolls};
+use super::spawn::{defaulted, defaulted_liquid, LiquidRange, Range, SpawnRolls};
 use super::weights::Selection;
 use super::{annotations, ItemPlacement, Spawn, SpawnKind, SpawnRule};
 use crate::{random::Random, FieldKind, FieldPlacement, Point};
@@ -58,6 +58,13 @@ enum Object {
         liquid: String,
         #[serde(default, deserialize_with = "defaulted::<_,0>")]
         amount: Option<Range>,
+        /// Wide liquid range (`u32`) rewritten only for `W_CODEX_MAPGEN_W2_B1` (`#457`).
+        #[serde(
+            default,
+            rename = "\0codex_amount",
+            deserialize_with = "defaulted_liquid"
+        )]
+        large_amount: Option<LiquidRange>,
         #[serde(default, deserialize_with = "defaulted::<_,1>")]
         chance: Option<Range>,
     },
@@ -375,6 +382,7 @@ impl Fixture {
         fields: &mut FieldRolls,
         notes: &mut annotations::Rolls<'_>,
         codex_fixes: bool,
+        codex_w2_b1: bool,
     ) -> Result<()> {
         // Adding a trap or field cannot perturb existing terrain, loot or actors.
         let rng = match &self.object {
@@ -438,6 +446,7 @@ impl Fixture {
                 Object::Liquid {
                     liquid,
                     amount,
+                    large_amount,
                     chance,
                 } => {
                     let chance = chance.unwrap_or(Range::Fixed(1)).pick(rng);
@@ -449,18 +458,46 @@ impl Fixture {
                         .context("missing liquid")?
                         .default_charges
                         .max(1);
-                    let count = if codex_fixes {
-                        match amount {
-                            Some(r) if r.bounds().1 > 0 => r.pick(rng).div_ceil(def_charges),
-                            _ => 1,
+                    if codex_w2_b1 {
+                        let total = match (large_amount, amount) {
+                            (Some(r), _) if r.bounds().1 > 0 => r.pick(rng),
+                            (_, Some(r)) if r.bounds().1 > 0 => u32::from(r.pick(rng)),
+                            _ => u32::from(def_charges),
+                        };
+                        if total == 0 {
+                            continue;
+                        }
+                        let unit = u32::from(def_charges);
+                        let mut full = total / unit;
+                        let rem = total % unit;
+                        while full > 0 {
+                            let batch = full.min(u32::from(u16::MAX));
+                            out.spawns
+                                .push(Spawn::new(SpawnKind::Item, liquid, p, batch));
+                            full -= batch;
+                        }
+                        if rem > 0 {
+                            let seed = rng.0
+                                ^ (out.spawns.len() as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                            out.spawns.push(Spawn {
+                                state: Some(Box::new(super::FoundState::fixed_charges(seed, rem))),
+                                ..Spawn::new(SpawnKind::Item, liquid, p, 1)
+                            });
                         }
                     } else {
-                        match amount {
-                            Some(r) if r.bounds().1 > 0 => r.pick(rng),
-                            _ => def_charges,
-                        }
-                    };
-                    liquid_stack(liquid, count);
+                        let count = if codex_fixes {
+                            match amount {
+                                Some(r) if r.bounds().1 > 0 => r.pick(rng).div_ceil(def_charges),
+                                _ => 1,
+                            }
+                        } else {
+                            match amount {
+                                Some(r) if r.bounds().1 > 0 => r.pick(rng),
+                                _ => def_charges,
+                            }
+                        };
+                        liquid_stack(liquid, count);
+                    }
                 }
                 Object::Pump { fuel } => {
                     let diesel = fuel
