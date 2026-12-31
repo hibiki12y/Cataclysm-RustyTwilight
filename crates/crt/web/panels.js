@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg30';
+} from './protocol.js?v=cg31';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg30';
+} from './sidebar.js?v=cg31';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -629,7 +629,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
   } else if (state.tilesetLoading) {
     statusText = tr(lang, '타일셋 로딩 중…', 'Loading tileset…');
   } else if (refusedCode) {
-    statusText = refusalText(refusedCode, lang);
+    statusText = noticeLine || refusalText(refusedCode, lang);
   } else if (snapshot.map && hud?.survivor && isDead(snapshot)) {
     // On a phone the sidebar's objective is below the fold.
     statusText = snapshot.screen?.objective?.find(span => span.text?.trim())?.text.trim()

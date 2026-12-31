@@ -27,16 +27,16 @@ import {
   serverError,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js?v=cg30';
-import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg30';
-import { creationError } from './creation-model.js?v=cg30';
-import { WorldMaker } from './world.js?v=cg30';
-import { WorldRefused, loadMods, worldError } from './world-model.js?v=cg30';
-import { horizon } from './horizon.js?v=cg30';
+} from './lobby-protocol.js?v=cg31';
+import { CharacterCreator, renderCreationMenu } from './creation.js?v=cg31';
+import { creationError } from './creation-model.js?v=cg31';
+import { WorldMaker } from './world.js?v=cg31';
+import { WorldRefused, loadMods, worldError } from './world-model.js?v=cg31';
+import { horizon } from './horizon.js?v=cg31';
 import {
   getSafeStorage, loadPreferences, loadTutorial, resolveInitialLanguage, savePreferences, saveTutorial,
   tutorialRoom, validSaveId,
-} from './protocol.js?v=cg30';
+} from './protocol.js?v=cg31';
 
 const LANG_KEY = 'crt_lobby_lang';
 

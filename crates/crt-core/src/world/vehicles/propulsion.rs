@@ -344,7 +344,17 @@ impl World<'_> {
 
     /// True when a boat or floating vehicle can actively propel on water.
     pub(super) fn is_watercraft_ready(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
-        (v.is_in_deep_water(&self.map) || v.is_in_water(&self.map))
+        self.is_watercraft_ready_on(v, data, &self.map)
+    }
+
+    /// True when a boat or floating vehicle can actively propel on `map`.
+    pub(super) fn is_watercraft_ready_on(
+        &self,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+        map: &Map<'_>,
+    ) -> bool {
+        (v.is_in_deep_water(map) || v.is_in_water(map))
             && v.can_float(data, self.propulsion_mass_kg(v, data))
     }
 

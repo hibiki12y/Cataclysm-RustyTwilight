@@ -45,9 +45,10 @@
 // Release 0.242.0 ended at 6cfabef78c17163e7e2023b2c7412493751c66a8.
 // Release 0.243.0 ended at da1708a3c6ce74b54843d01338a216bca98d445d.
 // Release 0.244.0 ended at 699f181d4aede2ac2cc5cec5c47c74133455093c.
+// Release 0.245.0 ended at 5520d53f3c4c4da0177d4c12b6d502ed1becb5df.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 38;
+pub const OPEN: u16 = 39;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -161,7 +162,7 @@ pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
-pub const EFFECT_BASE_ENCHANTMENTS: u16 = OPEN; // #397 effect_type base_enchantments values and hit effects
+pub const EFFECT_BASE_ENCHANTMENTS: u16 = 38; // #397 effect_type base_enchantments values and hit effects
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -470,7 +471,7 @@ pub const W_MAPGEN_RULES: u16 = 3; // W09
 pub const W_NEIGHBOR_ROTATION: u16 = 37; // rotate nested neighbor checks into unrotated record frame (#373)
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
-pub const W_OFFSCREEN_NATIVE_DIST: u16 = OPEN; // rank native offscreen areas by map origin distance (#374)
+pub const W_OFFSCREEN_NATIVE_DIST: u16 = 38; // rank native offscreen areas by map origin distance (#374)
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads

@@ -977,7 +977,10 @@ impl Language {
                 if world.weapon_attacks_enabled() {
                     actions.push(('w', tr("무기 공격", "Weapons")));
                 }
-                if world.native_modifiers().next().is_some() {
+                if world
+                    .native_modifiers()
+                    .any(|e| !super::effects::is_hidden(e.id))
+                {
                     actions.push(('e', tr("상태 효과", "Effects")));
                 }
                 actions

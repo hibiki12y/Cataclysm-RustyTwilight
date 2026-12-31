@@ -1579,10 +1579,18 @@ impl View {
                 " ↑↓ PgUp/Dn  / filter  F1 menu  P save  Esc close",
             )
         };
+        // Omit P Save after death since manual saves are refused (#358).
+        let keys = if game.mission.phase == crate::mission::Phase::Dead {
+            keys.replace("   P 저장", "")
+                .replace("  P 저장", "")
+                .replace("  P save", "")
+        } else {
+            keys.to_owned()
+        };
         // Esc answers a question instead of closing the list.
         match current(game, self.language).and_then(|list| list.escape) {
             Some(answer) => keys.replace(tr("Esc 닫기", "Esc close"), &format!("Esc {answer}")),
-            None => keys.into(),
+            None => keys,
         }
     }
 
@@ -2033,5 +2041,33 @@ mod tests {
             .flat_map(|row| row.line.iter())
             .flat_map(|span| span.text.chars())
             .all(|c| !super::super::screen::unprintable(c)));
+    }
+
+    /// What: the shared list footer hides `P save` / `P 저장` once the
+    /// survivor is dead while keeping it for living sessions. Why: #358 showed
+    /// an unusable save shortcut on the dead victory summary. How: call
+    /// `View::list_keys` on the default panel game before and after setting
+    /// `Phase::Dead`.
+    #[test]
+    fn dead_list_footer_omits_save_shortcut() {
+        let mut game = crate::controls::panels::tests::game();
+        for (language, save_hint, close_hint) in [
+            (Language::En, "P save", "Esc close"),
+            (Language::Ko, "P 저장", "Esc 닫기"),
+        ] {
+            let view = View {
+                language,
+                color: false,
+            };
+            game.mission.phase = crate::mission::Phase::Exploring;
+            let alive = view.list_keys(&game);
+            assert!(alive.contains(save_hint), "{alive}");
+            assert!(alive.contains(close_hint), "{alive}");
+
+            game.mission.phase = crate::mission::Phase::Dead;
+            let dead = view.list_keys(&game);
+            assert!(!dead.contains(save_hint), "{dead}");
+            assert!(dead.contains(close_hint), "{dead}");
+        }
     }
 }

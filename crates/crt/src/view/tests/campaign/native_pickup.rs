@@ -235,3 +235,35 @@ fn w_in_the_pickup_window_takes_the_whole_pile() {
         replays(&game, start());
     }
 }
+
+/// What: the terminal pickup window shows the contained drink inside vessels
+/// in both English and Korean. Why: #400 showed bare container names without
+/// distinguishing clean water from plain water. How: place plastic bottles
+/// holding `water_clean` and `water` on the floor, open `g`, and inspect both
+/// rendered frames.
+#[test]
+fn pickup_window_shows_liquid_identity_in_vessels() {
+    let ground = json!([
+        {"typeid": "bottle_plastic", "contents": {"items": [{"typeid": "water_clean", "charges": 2}]}},
+        {"typeid": "bottle_plastic", "contents": {"items": [{"typeid": "water", "charges": 2}]}}
+    ]);
+    let mut game = start("backpack", ground);
+    press(&mut game, "g");
+    assert!(game.menu.pickup.is_some());
+
+    let en = crate::view::View {
+        language: Language::En,
+        color: false,
+    }
+    .frame(&game, 80, 24);
+    assert!(en.contains("clean water (plastic bottle)"), "{en}");
+    assert!(en.contains("water (plastic bottle)"), "{en}");
+
+    let ko = crate::view::View {
+        language: Language::Ko,
+        color: false,
+    }
+    .frame(&game, 80, 24);
+    assert!(ko.contains("깨끗한 물 (플라스틱 병)"), "{ko}");
+    assert!(ko.contains("물 (플라스틱 병)"), "{ko}");
+}

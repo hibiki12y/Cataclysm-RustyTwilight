@@ -400,3 +400,79 @@ fn an_upper_deck_cable_sheds_when_the_bus_drives() {
     assert_joined(&w);
     reload(&w);
 }
+
+/// What: a floating multi-deck ship driven from an upper-deck bridge reports
+/// watercraft speed limit `4` (not `0` / `No wheel support`) and sails across
+/// deep water (`#401`).
+/// Why: `vehicle_speed_limit` gated `is_watercraft_ready` on
+/// `v.zone == self.active_zone()` after resolving `v.base()`, which is false
+/// on Deck 1/2/3 (`cargo_ship` on `lake_lab_surface` displayed
+/// `$ 바퀴 지지 불가`).
+/// How: spawn `cargo_ship` on a 64x64 `t_water_dp` lake, climb Deck 0 -> 1 ->
+/// 2, board and start from the Deck 2 bridge controls, assert speed limit `4`
+/// for both base and bridge IDs, and accelerate east.
+#[test]
+fn cargo_ship_on_deep_water_reports_watercraft_limit_and_sails_from_bridge() {
+    let mut w = valley();
+    let lake_cells = vec![cell("t_water_dp"); usize::from(SIDE) * usize::from(SIDE)];
+    let lake_map = Map::from_cells(&checkout().0, SIDE, SIDE, lake_cells);
+    let lake = World::new(lake_map, Point { x: 0, y: 0 }).unwrap();
+    w.enter_zone(&REGION.zone_id(), Some(lake)).unwrap();
+
+    let hull = w
+        .spawn_vehicle("cargo_ship", START, Direction::East, 100)
+        .unwrap();
+    let decks: Vec<u32> = w.decks(hull).map(|d| d.id).collect();
+    assert_eq!(decks.len(), 3);
+    let (deck1, bridge) = (decks[1], decks[2]);
+
+    // Climb Deck 0 -> Deck 1 -> Deck 2 via the ship's stairs.
+    w.player = stairs(&w);
+    w.refresh_vehicle_sight();
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    assert_eq!(w.elevation(), 1);
+    let stairs1 = {
+        let v = w.vehicle(deck1).unwrap();
+        let part = v
+            .working(w.parts_data())
+            .find(|(_, d)| d.has_flag("VEHICLE_STAIRS_UP"))
+            .unwrap()
+            .0;
+        v.position(part.offset).unwrap()
+    };
+    w.player = stairs1;
+    w.refresh_vehicle_sight();
+    w.climb_vehicle(Vertical::Up, None, None).unwrap();
+    assert_eq!(w.elevation(), 2);
+
+    let helm = {
+        let v = w.vehicle(bridge).unwrap();
+        let part = v
+            .working(w.parts_data())
+            .find(|(_, d)| d.has_flag("CONTROLS"))
+            .unwrap()
+            .0;
+        v.position(part.offset).unwrap()
+    };
+    w.player = helm;
+    w.refresh_vehicle_sight();
+    for action in [VehicleAction::Board, VehicleAction::Start] {
+        w.vehicle_action(bridge, action).unwrap();
+    }
+    assert_eq!(w.vehicle_speed_limit(hull), Some(4));
+    assert_eq!(w.vehicle_speed_limit(bridge), Some(4));
+
+    let before = w.vehicle(hull).unwrap().origin;
+    let report = w
+        .vehicle_action(
+            bridge,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+    assert!(!report.collision);
+    assert!(w.vehicle(hull).unwrap().speed > 0);
+    assert!(w.vehicle(hull).unwrap().origin.x > before.x);
+}

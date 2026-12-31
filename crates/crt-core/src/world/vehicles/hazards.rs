@@ -135,8 +135,9 @@ impl World<'_> {
         let data = &self.fleet.as_ref()?.data;
         let v = self.vehicle(v.base())?;
         if self.in_wave(crate::world::gates::VEH_WATERCRAFT)
-            && v.zone == self.active_zone()
-            && self.is_watercraft_ready(v, data)
+            && self
+                .zone_map(&v.zone)
+                .is_some_and(|map| self.is_watercraft_ready_on(v, data, map))
         {
             return Some(4);
         }

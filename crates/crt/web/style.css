@@ -4180,8 +4180,10 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .overlay-menu,
   .overlay-actions { background: transparent; }
   /* `options_manager::show`: the whole height, the help above the tab line and
-     three columns: the number, the name and the value. */
-  .bn-options-card { position: fixed; inset: 0 auto 0 25vw; width: max(100ch, 50vw); max-width: 74vw; max-height: none; gap: 0; padding: 16px 0 0; }
+     three columns: the number, the name and the value, clear of the sidebar. */
+  body:has(.app-shell[data-sidebar-style="labels"], .app-shell[data-sidebar-style="classic"]) .bn-options-card { --opt-side: 352px; }
+  body:has(.app-shell[data-sidebar-style="compact"], .app-shell[data-sidebar-style="narrow"]) .bn-options-card { --opt-side: 256px; }
+  .bn-options-card { position: fixed; inset: 0 auto 0 calc((100vw - var(--opt-side, 352px)) / 2); transform: translateX(-50%); width: min(max(100ch, 50vw), calc(100vw - var(--opt-side, 352px) - 16px)); max-width: calc(100vw - var(--opt-side, 352px) - 16px); max-height: none; gap: 0; padding: 16px 0 0; }
   .bn-options-card .dialog-title { position: absolute; top: 0; left: 50%; margin: 0; padding: 0 1ch; transform: translate(-50%, -50%); translate: 0 8px; color: var(--bn-lred); font-weight: 400; line-height: 16px; }
   .bn-opt-help { height: 80px; min-height: 0; padding: 0 1ch; line-height: 16px; }
   .bn-opt-tabs { flex: none; gap: 0; padding: 0 0 0 8ch; border: 0; background: linear-gradient(var(--bn-magenta), var(--bn-magenta)) 0 50% / 100% 1px no-repeat; }
@@ -4226,7 +4228,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     background: transparent;
     pointer-events: none;
   }
-  .char-sheet.is-scenario { width: 88ch; gap: 0; }
+  .char-sheet.is-scenario { width: 90ch; gap: 0; }
   .char-sheet.is-scenario > * { pointer-events: auto; }
   .char-sheet.is-scenario .char-sheet-top {
     padding: 0 1ch;
@@ -4237,7 +4239,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .char-sheet.is-scenario .cs-extra { display: none; }
   .is-scenario > .char-sheet-grid {
     grid-template: "stats encumbrance speed" auto "notes notes notes" auto
-      "skills traits effects" minmax(0, max-content) "skills bionics ." minmax(0, 1fr) / 27ch 34ch 27ch;
+      "skills traits effects" minmax(0, max-content) "skills bionics ." minmax(0, 1fr) / 29ch 34ch 27ch;
     gap: 0;
     align-items: start;
     pointer-events: none;
@@ -4426,7 +4428,11 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="rules"] .rules-table { border-width: 1px 0 0; }
   /* `select_crafting_recipe` and `construction_menu`: framed windows with boxed tabs. */
   .viewport-modal:is(:has(> .recipe-tabs), :has(> .construction-tabs)) {
-    position: fixed; inset: 0 auto 0 50vw; width: calc(26.7ch + 66.7vw); transform: translateX(-50%); padding: 8px 4px; border: 0;
+    position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%);
+    width: min(max(80ch, 66.7vw), calc(100% - 16px)); padding: 8px 4px; border: 0;
+  }
+  .viewport-modal:has(> .recipe-tabs) {
+    width: min(calc(26.7ch + 66.7vw), calc(100% - 16px));
   }
   .viewport-modal:has(> .construction-tabs) {
     position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%);
