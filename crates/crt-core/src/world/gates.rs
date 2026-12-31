@@ -252,6 +252,7 @@ pub const ITEMS_RECIPE_LEARNING: u16 = 3; // I27
 pub const ITEMS_RELIC_ACTIVE: u16 = 3; // I14, X03
 pub const ITEMS_ACTIVE_RELIC_TOOLS: u16 = 52; // #515 allow activating active relics/tool armors
 pub const ITEMS_RELIC_PASSIVE_GRANTS: u16 = 3; // I14
+pub const ITEMS_RELIC_MUTATIONS_LISTED: u16 = OPEN; // #534 include relic-granted mutations in World::mutations()
 pub const ITEMS_RELIC_PASSIVE_SUMS: u16 = 3; // I14
 pub const ITEMS_RUNNING_EFFECTS: u16 = 3; // I01
 pub const ITEMS_SALVAGE: u16 = 3; // I25
