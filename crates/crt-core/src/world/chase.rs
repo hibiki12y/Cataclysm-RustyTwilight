@@ -903,6 +903,21 @@ impl World<'_> {
         queue.push(Reverse((h(origin), 0_u32, origin.y, origin.x)));
         let mut best = (range(origin, target), 0_u32, origin.y, origin.x);
         let attacking = target == self.player;
+        let max_f_limit = (tuning.max_f_coeff >= 0.0).then(|| {
+            let base_dist = if tuning.max_f_uses_max_dist {
+                radius
+            } else {
+                range(origin, target)
+            };
+            (tuning.max_f_coeff * f64::from(base_dist) * 100.0)
+                .round()
+                .max(0.0) as u32
+        });
+        let alpha_slack = if tuning.alpha < 1.0 {
+            ((1.0 - tuning.alpha) * 100.0).round().max(0.0) as u64
+        } else {
+            0
+        };
         while let Some(Reverse((_, cost, y, x))) = queue.pop() {
             let pos = Point { x, y };
             if spent[index(pos)] != cost {
@@ -950,6 +965,11 @@ impl World<'_> {
                     0
                 };
                 let price = cost.saturating_add(step).saturating_add(crowd);
+                if max_f_limit.is_some_and(|limit| {
+                    price.saturating_add(u32::from(range(next, target)) * 100) > limit
+                }) {
+                    continue;
+                }
                 if price >= spent[index(next)] {
                     continue;
                 }
@@ -959,8 +979,16 @@ impl World<'_> {
                 } else {
                     first[index(pos)]
                 };
+                let jitter = if alpha_slack > 0 {
+                    let hash = u64::from(actor.spawn_index as u32).wrapping_mul(0x9e37_79b9)
+                        ^ (u64::from(next.x) << 16)
+                        ^ u64::from(next.y);
+                    (hash % (alpha_slack + 1)) as u32
+                } else {
+                    0
+                };
                 queue.push(Reverse((
-                    price.saturating_add(h(next)),
+                    price.saturating_add(h(next)).saturating_add(jitter),
                     price,
                     next.y,
                     next.x,

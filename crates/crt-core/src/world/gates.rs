@@ -310,6 +310,7 @@ pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
 pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
+pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = OPEN; // #407 remaining 4 pathfinding_stockfish options
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
