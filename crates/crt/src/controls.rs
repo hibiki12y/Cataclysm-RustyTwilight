@@ -1194,6 +1194,14 @@ impl<'a> Session<'a> {
             .get(self.character_offset)
             .map(String::as_str)
     }
+    pub(crate) fn can_upgrade_stat_slot(&self) -> bool {
+        self.mode == Mode::Character
+            && self.character_page == 0
+            && self.mission.world.free_stat_points() > 0
+            && (!self.mission.scenario_world()
+                || (!self.mission.phase.finished() && self.mission.world.left_body().is_none()))
+    }
+
     fn character_key(&mut self, key: char) -> Result<()> {
         match key {
             #[cfg(feature = "lua")]
@@ -1210,6 +1218,21 @@ impl<'a> Session<'a> {
                 self.commands.push_str("%]");
                 self.commands.push_str(&"j".repeat(self.character_offset));
                 self.commands.push_str("y%");
+                self.commit_setting();
+            }
+            '1'..='4' if self.can_upgrade_stat_slot() => {
+                use crt_core::character::GrowableStat;
+                let stat = match key {
+                    '1' => GrowableStat::Strength,
+                    '2' => GrowableStat::Dexterity,
+                    '3' => GrowableStat::Intelligence,
+                    _ => GrowableStat::Perception,
+                };
+                self.mission.world.upgrade_stat(stat)?;
+                self.commands.truncate(self.committed);
+                self.commands.push('%');
+                self.commands.push(key);
+                self.commands.push('%');
                 self.commit_setting();
             }
             't' if self.character_page == 1 && self.mission.scenario_world() => {

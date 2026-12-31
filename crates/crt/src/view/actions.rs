@@ -894,6 +894,12 @@ impl Language {
                 ('j', tr("다음 기술", "Next skill")),
                 ('k', tr("이전 기술", "Prev skill")),
             ],
+            Mode::Character if game.can_upgrade_stat_slot() => vec![
+                ('1', tr("근력 강화", "Upgrade STR")),
+                ('2', tr("민첩 강화", "Upgrade DEX")),
+                ('3', tr("지능 강화", "Upgrade INT")),
+                ('4', tr("지각 강화", "Upgrade PER")),
+            ],
             Mode::Powers => {
                 let mut tabs = vec![
                     ('v', tr("변이", "Traits")),
