@@ -204,6 +204,26 @@ fn swimming_depends_on_load_and_oxygen_survives_a_save() {
     assert_eq!(loaded.elapsed_moves(), 6600);
 }
 
+/// What: drowning records `EnvironmentalHarm::Drowning` once oxygen runs out.
+/// Why: without a cause, the log reports drowning damage as generic `피격` /
+/// `You` instead of drowning. How: sink in deep water with `environment`
+/// enabled until drowning damage occurs.
+#[test]
+fn drowning_records_environmental_harm_drowning() {
+    let mut w = game(data(), ".~.", 0);
+    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+        .unwrap();
+    w.give_starting_item(data().item_kind("heavy").unwrap())
+        .unwrap();
+    w.apply(Action::Step(East));
+    w.advance_time(5_000).unwrap();
+    assert!(w.damage_taken() > 0);
+    assert_eq!(
+        w.environmental_harm(),
+        Some(crt_core::EnvironmentalHarm::Drowning)
+    );
+}
+
 /// The same physical object moves ahead during a push and onto the vacated
 /// square during a pull. A wall or loose contents block before any spending.
 #[test]

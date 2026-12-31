@@ -144,6 +144,7 @@ impl Halt {
                 EnvironmentalHarm::Smoke => ("연기로 다쳤습니다.", "smoke hurt you."),
                 EnvironmentalHarm::Poison => ("중독으로 다쳤습니다.", "poison hurt you."),
                 EnvironmentalHarm::Radiation => ("방사선으로 다쳤습니다.", "radiation hurt you."),
+                EnvironmentalHarm::Drowning => ("물에 빠져 숨이 막힙니다.", "you are drowning."),
             },
             Self::Wound => ("상처가 나빠졌습니다.", "a wound got worse."),
             Self::Rising(Rising::Corpse) => ("시체가 일어났습니다.", "a corpse rose."),

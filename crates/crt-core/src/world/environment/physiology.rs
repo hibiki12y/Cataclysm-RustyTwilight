@@ -76,10 +76,11 @@ pub enum EnvironmentalHarm {
     Smoke,
     Poison,
     Radiation,
+    Drowning,
 }
 
 impl EnvironmentalHarm {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Cold,
         Self::Heat,
         Self::Acid,
@@ -87,6 +88,7 @@ impl EnvironmentalHarm {
         Self::Smoke,
         Self::Poison,
         Self::Radiation,
+        Self::Drowning,
     ];
 
     pub(super) fn kind(self) -> DamageType {
@@ -95,7 +97,7 @@ impl EnvironmentalHarm {
             Self::Heat => DamageType::Heat,
             Self::Acid => DamageType::Acid,
             Self::Electricity => DamageType::Electric,
-            Self::Smoke | Self::Poison | Self::Radiation => DamageType::Biological,
+            Self::Smoke | Self::Poison | Self::Radiation | Self::Drowning => DamageType::Biological,
         }
     }
 }
@@ -263,6 +265,13 @@ impl World<'_> {
     pub(in crate::world) fn forget_environmental_harm(&mut self) {
         if let Some(e) = &mut self.environment {
             e.harm = Default::default();
+        }
+    }
+
+    pub(in crate::world) fn note_environmental_harm(&mut self, harm: EnvironmentalHarm, lost: u16) {
+        if let Some(e) = &mut self.environment {
+            let total = &mut e.harm[harm as usize];
+            *total = total.saturating_add(lost);
         }
     }
 

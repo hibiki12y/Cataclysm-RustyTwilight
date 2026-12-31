@@ -680,12 +680,27 @@ pub(crate) fn offers_tutorial(save: &Path, language: Language) -> io::Result<boo
     Ok(matches!(answer.trim(), "t" | "T" | "ㅅ" | "y" | "Y"))
 }
 
-/// Whether Enter chooses the way to the tutorial.
+/// Whether Enter or T chooses the way to the tutorial.
 fn picks_tutorial(key: KeyEvent, actions: &Option<Actions>, size: (u16, u16)) -> bool {
     let menu = actions.as_ref().filter(|_| !too_small(size));
-    key.code == KeyCode::Enter
-        && key.kind != KeyEventKind::Release
-        && menu.is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Tutorial))
+    if key.kind == KeyEventKind::Release {
+        return false;
+    }
+    let held = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
+    let plain = !key.modifiers.intersects(held);
+    match key.code {
+        KeyCode::Enter => {
+            menu.is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Tutorial))
+        }
+        KeyCode::Char('t' | 'T') if plain => menu.is_some_and(|menu| {
+            menu.is_main()
+                && menu
+                    .entries
+                    .iter()
+                    .any(|entry| matches!(entry.pick, Pick::Tutorial))
+        }),
+        _ => false,
+    }
 }
 
 fn toggles_language(
@@ -1050,6 +1065,40 @@ mod tests {
                 };
                 assert_eq!(left, expected, "{keys:?}");
             }
+        }
+    }
+
+    /// What: pressing T or t on the Esc main menu opens the tutorial. Why: the
+    /// menu displays `[T]` next to the tutorial entry, so both Enter and T/t
+    /// must work without firing on Ctrl+T or inside submenus. How: invoke
+    /// `picks_tutorial` on `Actions::main` and `Actions::list`.
+    #[test]
+    fn main_menu_t_shortcut_opens_tutorial() {
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let game = crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        for language in [Language::Ko, Language::En] {
+            let main = Some(Actions::main(language, &game));
+            let list = Actions::list(language, &game);
+            assert!(picks_tutorial(
+                KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                &main,
+                SIZE
+            ));
+            assert!(picks_tutorial(
+                KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+                &main,
+                SIZE
+            ));
+            assert!(!picks_tutorial(
+                KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+                &main,
+                SIZE
+            ));
+            assert!(!picks_tutorial(
+                KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                &list,
+                SIZE
+            ));
         }
     }
 
