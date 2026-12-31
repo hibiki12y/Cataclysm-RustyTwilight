@@ -28,11 +28,15 @@ pub(crate) enum LabRules {
     HiveChunks,
     /// Open wave: crater, hiway_ns, and hiway_ew builtin mapgens.
     CraterHighway,
+    /// Open wave: draw lab_security_z-1/-2/-4 via security_floor (#345).
+    SecurityWing,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_CRATER_HIGHWAY_MAPGEN) {
+        if wave.reaches(gates::W_SECURITY_FLOOR) {
+            Self::SecurityWing
+        } else if wave.reaches(gates::W_CRATER_HIGHWAY_MAPGEN) {
             Self::CraterHighway
         } else if wave.reaches(gates::W_HIVE_MAPGEN) {
             Self::HiveChunks
@@ -111,6 +115,15 @@ impl MapLibrary {
             {
                 let turns = drawn.map.section.as_ref().map_or(facing, |s| s.turns);
                 (drawn, turns)
+            } else if labs >= LabRules::SecurityWing
+                && matches!(
+                    id,
+                    "lab_security_z-1" | "lab_security_z-2" | "lab_security_z-4"
+                )
+            {
+                let (mut drawn, local) = self.security_floor(data, id, seed, true)?;
+                nested::rotate_section(&mut drawn, facing)?;
+                (drawn, (local + facing) % 4)
             } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
                 (drawn, facing)
             } else if let Some(drawn) = scenario_section(
@@ -296,7 +309,78 @@ mod tests {
             LabRules::of(Wave::of_release("0.235.0").unwrap()),
             LabRules::HiveChunks
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CraterHighway);
+        assert_eq!(
+            LabRules::of(Wave::of_release("0.239.0").unwrap()),
+            LabRules::CraterHighway
+        );
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::SecurityWing);
+        Ok(())
+    }
+
+    /// Checks: `lab_security_z-1/-2/-4` draw via `security_floor` under
+    /// `W_SECURITY_FLOOR` (`#345`), keeping pre-gate waves unchanged, with
+    /// matching stairs at `(1, 11)` and `(1, 12)` between B1, B2, and B3.
+    #[test]
+    fn security_floor_wings_draw_and_match_stairs() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "lab_security_z-2_north",
+                &neighbors,
+                (69, -2),
+                LabRules::CraterHighway,
+            )
+            .is_err());
+
+        for (name, z) in [
+            ("lab_security_z-1_north", -1),
+            ("lab_security_z-2_north", -2),
+            ("lab_security_z-4_north", -4),
+        ] {
+            let tile =
+                maps.scenario_tile(data, name, &neighbors, (69, z), LabRules::SecurityWing)?;
+            assert_eq!((tile.map.width(), tile.map.height()), (24, 24), "{name}");
+        }
+
+        let b1 = maps.scenario_tile(
+            data,
+            "lab_security_z-1_north",
+            &neighbors,
+            (69, -1),
+            LabRules::SecurityWing,
+        )?;
+        let b2 = maps.scenario_tile(
+            data,
+            "lab_security_z-2_north",
+            &neighbors,
+            (69, -2),
+            LabRules::SecurityWing,
+        )?;
+        let b3 = maps.scenario_tile(
+            data,
+            "lab_security_z-3_north",
+            &neighbors,
+            (69, -3),
+            LabRules::SecurityWing,
+        )?;
+        assert_eq!(
+            b3.map.at(Point { x: 1, y: 11 }).unwrap().terrain.id,
+            "t_stairs_up"
+        );
+        assert_eq!(
+            b2.map.at(Point { x: 1, y: 11 }).unwrap().terrain.id,
+            "t_stairs_down"
+        );
+        assert_eq!(
+            b2.map.at(Point { x: 1, y: 12 }).unwrap().terrain.id,
+            "t_stairs_up"
+        );
+        assert_eq!(
+            b1.map.at(Point { x: 1, y: 12 }).unwrap().terrain.id,
+            "t_stairs_down"
+        );
         Ok(())
     }
 }
