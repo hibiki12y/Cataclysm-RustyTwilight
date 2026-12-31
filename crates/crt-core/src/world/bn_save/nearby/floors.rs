@@ -695,11 +695,12 @@ impl<'a> World<'a> {
             && cell.move_cost().is_some()
     }
 
-    /// Whether the player is currently on a `WATER_CUBE` square eligible to swim up.
+    /// Whether the player is currently on a `WATER_CUBE` square eligible to swim up
+    /// (excluding `t_stairs_up_underwater`, which takes priority as a staircase).
     pub fn in_water_cube_ascend(&self) -> bool {
-        self.map
-            .at(self.player)
-            .is_some_and(|c| self.can_swim_up_from(Vertical::Up, c))
+        self.map.at(self.player).is_some_and(|c| {
+            self.can_swim_up_from(Vertical::Up, c) && c.terrain.id != "t_stairs_up_underwater"
+        })
     }
 
     /// Whether a `BOARDABLE` vehicle occupies the tile directly above the swimmer.
@@ -752,13 +753,22 @@ impl<'a> World<'a> {
             .at(self.player)
             .is_some_and(|c| self.can_swim_up_from(dir, c))
         {
-            let above = zone.map.at(self.player)?;
-            let watery = crate::world::items::has_flag(above, "WATER_CUBE")
-                || crate::world::items::has_flag(above, "DEEP_WATER");
-            if !watery || above.move_cost().is_none() {
-                return None;
+            if let Some(at) = self
+                .map
+                .at(self.player)
+                .filter(|c| c.terrain.id == "t_stairs_up_underwater")
+                .and_then(|_| closest(&zone.map, self.player, dir.opposite(), self.distance))
+            {
+                (at, false)
+            } else {
+                let above = zone.map.at(self.player)?;
+                let watery = crate::world::items::has_flag(above, "WATER_CUBE")
+                    || crate::world::items::has_flag(above, "DEEP_WATER");
+                if !watery || above.move_cost().is_none() {
+                    return None;
+                }
+                (self.player, false)
             }
-            (self.player, false)
         } else if let Some(at) = closest(&zone.map, self.player, dir.opposite(), self.distance) {
             (at, false)
         } else if dir == Vertical::Up
@@ -1158,6 +1168,32 @@ mod tests {
         assert!(!old.in_water_cube_ascend());
         assert!(!old.can_travel_native(Vertical::Up));
         assert!(old.travel_native(Vertical::Up).is_err());
+        Ok(())
+    }
+
+    /// Reproduces the review finding on #412: `t_stairs_up_underwater` carries
+    /// `WATER_CUBE`, yet must still ascend to a dry `t_stairs_down` above it
+    /// without treating the climb as open-water swimming, and must refuse a
+    /// plain non-water ceiling with no stairs.
+    #[test]
+    fn underwater_stairs_reach_dry_down_stairs() -> Result<()> {
+        let mut w = water_column(
+            &[(-1, "t_stairs_up_underwater"), (0, "t_stairs_down")],
+            Wave::CURRENT,
+        )?;
+        assert!(!w.in_water_cube_ascend());
+        assert!(w.can_travel_native(Vertical::Up));
+        w.travel_native(Vertical::Up)?;
+        assert_eq!((w.elevation(), w.player()), (0, Point { x: 60, y: 60 }));
+        assert!(w.oxygen().is_none(), "dry landing must not start drowning");
+
+        let mut blocked = water_column(
+            &[(-1, "t_stairs_up_underwater"), (0, "t_floor")],
+            Wave::CURRENT,
+        )?;
+        assert!(!blocked.in_water_cube_ascend());
+        assert!(!blocked.can_travel_native(Vertical::Up));
+        assert!(blocked.travel_native(Vertical::Up).is_err());
         Ok(())
     }
 }
