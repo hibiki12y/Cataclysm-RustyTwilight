@@ -1475,7 +1475,9 @@ pub(super) const CRUISE: Device = Device {
     },
 };
 
-/// Toggle autopilot follow mode on a vehicle with AUTOPILOT + electronics.
+/// Toggle autopilot mode on a vehicle with AUTOPILOT + electronics.
+/// On Wave 17 (`VEH_PATROL`), cycles Off -> Follow -> Patrol -> Off when a
+/// `VEHICLE_PATROL` zone lies within 60 squares.
 pub(super) const AUTOPILOT: Device = Device {
     number: 191,
     moving: true,
@@ -1490,26 +1492,41 @@ pub(super) const AUTOPILOT: Device = Device {
             AutopilotMode::Follow => lang.text("추적", "follow"),
             AutopilotMode::Patrol => lang.text("순찰", "patrol"),
         };
+        let has_patrol = game.world.vehicle_patrol_zone(v.id).is_some();
+        let detail = if has_patrol {
+            lang.text(
+                "추적 또는 순찰 구역 순찰을 켭니다.",
+                "Follows you or patrols the nearby zone.",
+            )
+        } else {
+            lang.text(
+                "추적을 켜면 빈 차량이 따라옵니다.",
+                "Follows you when unmanned.",
+            )
+        };
         DeviceRow {
             name: lang.text("자동 조종", "Autopilot").into(),
             state: state.into(),
-            detail: lang
-                .text(
-                    "추적을 켜면 빈 차량이 따라옵니다.",
-                    "Follows you when unmanned.",
-                )
-                .into(),
+            detail: detail.into(),
             enabled: true,
         }
     },
     act: |game, id, _, deed| {
         use crt_core::vehicles::AutopilotMode;
         ensure!(*deed == Deed::Act('.'), "no such action");
-        let next = match game.world.vehicle_autopilot_mode(id) {
-            AutopilotMode::Off => AutopilotMode::Follow,
-            _ => AutopilotMode::Off,
-        };
-        game.world.set_vehicle_autopilot(id, next, None, None)?;
+        match game.world.vehicle_autopilot_mode(id) {
+            AutopilotMode::Off => {
+                game.world
+                    .set_vehicle_autopilot(id, AutopilotMode::Follow, None, None)?;
+            }
+            AutopilotMode::Follow if game.world.vehicle_patrol_zone(id).is_some() => {
+                game.world.start_vehicle_patrol(id)?;
+            }
+            _ => {
+                game.world
+                    .set_vehicle_autopilot(id, AutopilotMode::Off, None, None)?;
+            }
+        }
         Ok(Step::Changed)
     },
 };
