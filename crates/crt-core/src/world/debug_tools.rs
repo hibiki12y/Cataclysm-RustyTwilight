@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{features::subsystem::Subsystem, gates, Monster, World, MOVES_PER_TURN, PLAYER_MAX_HP};
-use crate::{Direction, MapLibrary, Point};
+use crate::{Direction, MapLibrary, MonsterAttitude, Point};
 
 /// Secret shout sentence that unlocks the hidden debug menu.
 pub const DEBUG_UNLOCK_PHRASE: &str = "dreamjourneymazitenshi!!!";
@@ -523,12 +523,12 @@ impl<'a> World<'a> {
         if self.zone_map(&id).is_none() {
             self.ensure_debug_zone(maps, &id, origin)?;
         }
-        self.debug_detach_for_teleport();
         let center = keep_local.unwrap_or(Point {
             x: (ox + 12).min(119),
             y: (oy + 12).min(119),
         });
         let landing = self.pick_debug_landing(&id, ox, oy, center)?;
+        self.debug_detach_for_teleport();
         if id == self.active_zone() {
             self.player = landing;
             self.enter_water();
@@ -539,6 +539,28 @@ impl<'a> World<'a> {
             self.debug_switch_zone(&id, landing)?;
         }
         Ok(landing)
+    }
+
+    fn debug_tile_supported(&self, id: &str, p: Point) -> bool {
+        let Some(map) = self.zone_map(id) else {
+            return false;
+        };
+        let in_air = map
+            .at(p)
+            .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR") && map.elevation() != 0);
+        if self.vehicle_supports_in_air(id, p) {
+            // After `debug_detach_for_teleport` clears `aboard`, reload (`vehicles/save.rs:381-386`)
+            // permits a vehicle overlap only on a still, standable foothold.
+            return self.vehicle_in_zone(id, p).is_some_and(|v| {
+                let ground = self.vehicle(v.base()).unwrap_or(v);
+                self.in_wave(gates::VEH_ACCESS_DOORS)
+                    && v.speed == 0
+                    && !ground.engine_on
+                    && self.vehicle_foothold(map, v, p).is_some()
+            });
+        }
+        // Reject ground vehicles to keep saves reloadable (`vehicle overlaps player`, #420).
+        !in_air && self.vehicle_in_zone(id, p).is_none() && map.standing_cost(p).is_some()
     }
 
     fn pick_debug_landing(&self, id: &str, ox: u16, oy: u16, center: Point) -> Result<Point> {
@@ -552,8 +574,9 @@ impl<'a> World<'a> {
                 .map_or(&[][..], |z| z.monsters.as_slice())
         };
         let safe = |p: Point| {
-            let open = map.standing_cost(p).is_some() || self.vehicle_in_zone(id, p).is_some();
-            open && self.npc_in_zone(id, p).is_none() && !actors.iter().any(|m| m.position == p)
+            self.debug_tile_supported(id, p)
+                && self.npc_in_zone(id, p).is_none()
+                && !actors.iter().any(|m| m.position == p)
         };
         if safe(center) {
             return Ok(center);
@@ -566,11 +589,11 @@ impl<'a> World<'a> {
         if let Some(p) = omt_hit {
             return Ok(p);
         }
-        let area_hit = (0..map.height())
+        (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
             .filter(|&p| safe(p))
-            .min_by_key(|&p| dist(p));
-        Ok(area_hit.unwrap_or(center))
+            .min_by_key(|&p| dist(p))
+            .context("no safe landing tile in target area")
     }
 
     /// Swap active and parked zones without blocking on grabs, explosives,
@@ -629,10 +652,27 @@ impl<'a> World<'a> {
         self.debug_teleport_omt(maps, [px, py, next_z], Some(self.player))
     }
 
-    /// Teleport the survivor to any tile `(x, y)` on the active map.
+    /// Teleport the survivor to an unoccupied, supported tile `(x, y)` on the
+    /// active map, leaving position and mounts intact when refused (`#419`).
     pub fn debug_teleport_local(&mut self, target: Point) -> Result<()> {
         self.ensure_debug_unlocked()?;
         ensure!(self.map.at(target).is_some(), "target outside the map");
+        if target == self.player {
+            return Ok(());
+        }
+        let zone = self.active_zone();
+        ensure!(
+            self.npc_in_zone(zone, target).is_none(),
+            "target tile is occupied by an NPC"
+        );
+        ensure!(
+            !self.zombies.iter().any(|m| m.position == target),
+            "target tile is occupied by a monster"
+        );
+        ensure!(
+            self.debug_tile_supported(zone, target),
+            "target tile has no safe footing"
+        );
         self.debug_detach_for_teleport();
         self.player = target;
         self.enter_water();
@@ -678,7 +718,13 @@ impl<'a> World<'a> {
             .filter(|m| m.on_survivors_side())
             .count();
         let monster_count = self.zombies.len();
-        let hostile_count = monster_count.saturating_sub(friendly_count);
+        let hostile_count = self
+            .zombies
+            .iter()
+            .filter(|m| {
+                !m.on_survivors_side() && m.attitude(self.player) == MonsterAttitude::Attack
+            })
+            .count();
         let item_count = (0..self.map.height())
             .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
             .map(|p| self.items.ground_batches(p).count())
@@ -848,7 +894,10 @@ impl<'a> World<'a> {
         let mut count = 0usize;
         let mut blocked = 0usize;
         for actor in self.zombies.drain(..) {
-            if actor.on_survivors_side() || ridden == Some(actor.spawn_index) {
+            if actor.on_survivors_side()
+                || actor.attitude(self.player) != MonsterAttitude::Attack
+                || ridden == Some(actor.spawn_index)
+            {
                 kept.push(actor);
                 continue;
             }
@@ -1047,7 +1096,7 @@ impl<'a> World<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{vehicles::VehicleCatalog, Calendar, MapSpec, Survivor, Wave};
+    use crate::{vehicles::VehicleCatalog, Calendar, Catalog, MapSpec, Survivor, Wave};
     use serde_json::json;
 
     fn test_world_with_vehicle() -> World<'static> {
@@ -1082,6 +1131,17 @@ mod tests {
                     "symbol": "#",
                     "durability": 100,
                     "flags": ["SEAT", "BOARDABLE"],
+                    "requirements": { "install": { "time": "1 m" }, "removal": { "time": "1 m" } }
+                },
+                {
+                    "type": "vehicle_part",
+                    "id": "wall",
+                    "name": "wall",
+                    "item": "rock",
+                    "location": "center",
+                    "symbol": "#",
+                    "durability": 100,
+                    "flags": ["OBSTACLE"],
                     "requirements": { "install": { "time": "1 m" }, "removal": { "time": "1 m" } }
                 },
                 {
@@ -1281,5 +1341,145 @@ mod tests {
             Some((Point { x: 0, y: 0 }, 510))
         };
         assert_eq!(w.zombies[0].last_seen, expected);
+    }
+
+    /// Checks: `debug_teleport_local` rejects monster-occupied, non-deck
+    /// vehicle-occupied, and `NO_FLOOR` air tiles without changing position
+    /// (`#419`), `pick_debug_landing` skips ground vehicles (`#420`) and
+    /// refuses all-air zones instead of returning unchecked center (`#421`).
+    /// Why: keep every debug teleport saveable and reloadable.
+    /// How: test against a small vehicle world and a synthetic Z=1 open-air zone.
+    #[test]
+    fn debug_teleport_refuses_unsafe_or_overlapping_tiles() {
+        let mut w = test_world_with_vehicle();
+        let start = w.player;
+        w.debug_spawn_monster("mon_zombie", false).unwrap();
+        let mon_pos = w.zombies[0].position;
+        assert!(w
+            .debug_teleport_local(mon_pos)
+            .unwrap_err()
+            .to_string()
+            .contains("monster"));
+        assert_eq!(w.player, start);
+
+        // Place a ground vehicle at (1, 1) and confirm pick_debug_landing avoids it.
+        w.debug_spawn_vehicle("test_decker", Direction::North)
+            .unwrap();
+        let veh_tile = w.vehicles().find(|v| !v.is_upper_deck()).unwrap().origin;
+        let landed = w
+            .pick_debug_landing(w.active_zone(), 0, 0, veh_tile)
+            .unwrap();
+        assert_ne!(landed, veh_tile);
+        assert!(w.vehicle_in_zone(w.active_zone(), landed).is_none());
+
+        // Still, standable upper-deck foothold is supported; moving, running-engine,
+        // and non-foothold upper-deck mounts are rejected (#420/#421 reload contract).
+        let (deck_id, base_id, deck_zone, deck_tile) = {
+            let deck = w.vehicles().find(|v| v.is_upper_deck()).unwrap();
+            (deck.id, deck.base(), deck.zone.clone(), deck.origin)
+        };
+        let deck_spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["............"; 12],
+            "fill_ter": "t_open_air",
+        }))
+        .unwrap();
+        let mut deck_map = deck_spec.build(crate::catalog::checkout::data()).unwrap();
+        deck_map.set_elevation(1);
+        w.zones.parked.insert(
+            deck_zone.clone(),
+            std::sync::Arc::new(super::super::zones::Zone {
+                map: deck_map,
+                player: deck_tile,
+                ground: Default::default(),
+                monsters: Vec::new(),
+                unplaced: 0,
+                charger: None,
+                paused_at: 0,
+            }),
+        );
+        assert!(w.debug_tile_supported(&deck_zone, deck_tile));
+        w.vehicle_mut(deck_id).speed = 10;
+        assert!(!w.debug_tile_supported(&deck_zone, deck_tile));
+        w.vehicle_mut(deck_id).speed = 0;
+        w.vehicle_mut(base_id).engine_on = true;
+        assert!(!w.debug_tile_supported(&deck_zone, deck_tile));
+        w.vehicle_mut(base_id).engine_on = false;
+        for p in &mut w.vehicle_mut(deck_id).parts {
+            if p.part == "seat" {
+                p.part = "wall".to_owned();
+                p.part_id.0 = None;
+            }
+        }
+        assert!(!w.debug_tile_supported(&deck_zone, deck_tile));
+
+        // Self-targeted local teleport returns early without detaching aboard.
+        assert!(w.debug_teleport_local(w.player).is_ok());
+
+        // Synthetic Z=1 all-open-air zone has no valid landing -> Err instead of center.
+        let air_cat = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_open_air","name":"open air","symbol":" ","move_cost":2,"flags":["TRANSPARENT","NO_FLOOR","NO_MEMORY"]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let air_spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", "...", "..."],
+            "fill_ter": "t_open_air"
+        }))
+        .unwrap();
+        let mut air_map = air_spec.build(&air_cat).unwrap();
+        air_map.native = None;
+        let mut air_world = World::new(air_map, Point { x: 1, y: 1 }).unwrap();
+        air_world.map.set_elevation(1);
+        assert!(!air_world.debug_tile_supported(air_world.active_zone(), Point { x: 1, y: 1 }));
+        assert!(air_world
+            .pick_debug_landing(air_world.active_zone(), 0, 0, Point { x: 1, y: 1 })
+            .unwrap_err()
+            .to_string()
+            .contains("no safe landing"));
+    }
+
+    /// Checks: `debug_mapgen_info` counts neutral creatures separately from
+    /// `hostile_count`, and `debug_clear_area_monsters` preserves neutral
+    /// creatures while removing hostile ones (`#425`).
+    /// Why: keep neutral wildlife intact in generated test areas.
+    /// How: spawn a hostile zombie and a passive creature, inspect counts, and clear.
+    #[test]
+    fn clear_area_monsters_and_inspector_preserve_neutral_wildlife() {
+        let cat = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"MONSTER","id":"mon_zombie","name":"zombie","default_faction":"zombie","aggression":100,"morale":100,"hp":80,"speed":100,"symbol":"Z","color":"green","vision_day":40,"vision_night":3,"melee_dice":1,"melee_dice_sides":4,"attack_cost":100,"flags":["SEES"]},
+                {"type":"MONSTER","id":"mon_deer","name":"deer","default_faction":"small_animal","aggression":-30,"morale":5,"hp":60,"speed":100,"symbol":"d","color":"brown","vision_day":40,"vision_night":3,"melee_dice":1,"melee_dice_sides":4,"attack_cost":100,"flags":["SEES"]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["....."; 5],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&cat).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&cat)).unwrap();
+        assert!(w.unlock_debug_menu());
+        let deer_def = cat.monster_definition("mon_deer").expect("mon_deer");
+        let neutral = Monster::spawned(2, Point { x: 3, y: 3 }, deer_def, &cat, 9).unwrap();
+        assert_ne!(neutral.attitude(w.player), MonsterAttitude::Attack);
+        assert!(!neutral.on_survivors_side());
+        w.zombies.push(neutral);
+        w.debug_spawn_monster("mon_zombie", false).unwrap();
+
+        let info = w.debug_mapgen_info();
+        assert_eq!(info.monster_count, 2);
+        assert_eq!(info.friendly_count, 0);
+        assert_eq!(info.hostile_count, 1);
+
+        let cleared = w.debug_clear_area_monsters().unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.zombies[0].spawn_index, 2);
     }
 }
