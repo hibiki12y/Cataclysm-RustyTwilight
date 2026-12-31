@@ -304,9 +304,16 @@ pub(super) fn start<'s>(data: &Catalog, seed: u64, options: &'s CharacterOptions
         scenario_world: true,
         pickup: PickupMode::Manual,
         frontier_spawns: Some(false),
-        powers: PowerOptions {
-            implants: data.implant_rules(),
-            ..Default::default()
+        powers: {
+            let mod_magic = data.has_player_magic();
+            PowerOptions {
+                implants: data.implant_rules(),
+                mod_magic,
+                spell_progression: mod_magic && data.spell_progression(),
+                arcana: mod_magic && data.arcana_enabled(),
+                spell_effects: mod_magic && data.extended_spells(),
+                ..Default::default()
+            }
         },
         character: Some(options),
         survivor: Some(Survivor::new(data)),
