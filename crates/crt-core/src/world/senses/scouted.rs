@@ -505,4 +505,53 @@ mod tests {
         assert!(old.senses.as_ref().unwrap().scouted.contains_key(&upper));
         Ok(())
     }
+
+    /// What: materializing a bare upper air floor promotes any existing
+    /// `senses.scouted` entry at that origin into `senses.parked`, keeping the
+    /// scouted memory and making subsequent reloads succeed (`#517`).
+    /// Why: `add_bare_floor` (called by `ensure_floor` and airborne border
+    /// crossings in `open_air_beside`) previously left the origin in both
+    /// `visited` and `senses.scouted`, failing `restore_scouted` with
+    /// `invalid scouted area`.
+    /// How: seed `senses.scouted` for `[x, y, z + 1]`, call
+    /// `ensure_floor(&active, Vertical::Up, FloorSource::Bare)`, verify
+    /// `scouted` dropped the origin, `parked` inherited the trace, and
+    /// `restore_scouted` succeeds.
+    #[test]
+    fn ensure_floor_promotes_scouted_air_area_for_reload() -> Result<()> {
+        use crate::overmap::Vertical;
+        use crate::world::settlement::construction::aloft::FloorSource;
+        let (mut world, _) = shelter()?;
+        world.enable_settlement(Calendar::new(15, 12, 30).unwrap())?;
+        let active = world.active_zone().to_owned();
+        let [x, y, z] = world.map.native.as_ref().unwrap().origin;
+        let above = [x, y, z + 1];
+        let mut trace = Trace::default();
+        trace.learn(120 * 119 + 60, ' ', 1);
+        world
+            .senses
+            .as_mut()
+            .unwrap()
+            .scouted
+            .insert(above, Arc::new(trace));
+
+        let air_id = world.ensure_floor(&active, Vertical::Up, FloorSource::Bare)?;
+        let senses = world.senses.as_ref().unwrap();
+        assert!(!senses.scouted.contains_key(&above));
+        let parked = senses.parked.get(&air_id).expect("parked air trace");
+        assert_eq!(parked.memory.get(&(120 * 119 + 60)), Some(&' '));
+
+        let areas: Vec<SeenArea> = senses
+            .scouted
+            .iter()
+            .map(|(&origin, trace)| SeenArea {
+                origin,
+                memory: trace.memory.clone(),
+                kinds: trace.kinds.clone(),
+                vehicles: trace.vehicles.clone(),
+            })
+            .collect();
+        world.restore_scouted(&areas, 1)?;
+        Ok(())
+    }
 }
