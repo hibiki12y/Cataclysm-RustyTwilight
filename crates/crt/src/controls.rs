@@ -2097,7 +2097,7 @@ impl<'a> Session<'a> {
             }
         }
         ensure!(
-            !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),
+            keys.is_empty() || !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),
             "expected a direction after o, c or /"
         );
         Ok(())

@@ -441,6 +441,11 @@ fn reload_preserves_pending_and_failed_reach_attacks() {
     assert!(run.key('e').is_err());
     let mut run = reload(&run);
     assert_eq!(run.mode, Mode::Reach);
+    // An empty replay (`crt --load <save> --replay ""`) validates a checkpoint
+    // saved while waiting for a direction without failing or dropping the mode.
+    run.replay("").unwrap();
+    assert_eq!(run.mode, Mode::Reach);
+    assert!(run.replay("/").is_err());
     assert_eq!(run.commands(), "aaazdddsss");
     assert_eq!(crate::report(&run.mission), before);
     run.key('S').unwrap();
