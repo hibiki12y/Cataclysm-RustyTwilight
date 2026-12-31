@@ -170,11 +170,24 @@ impl Vehicle {
             && self.barrier(data, mount).is_none()
     }
 
-    /// Working BOARDABLE and working CONTROLS on this mount.
-    pub(super) fn steers(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
-        ["BOARDABLE", "CONTROLS"]
-            .into_iter()
-            .all(|flag| self.flagged(data, flag).any(|p| p.offset == mount))
+    /// Working BOARDABLE and working CONTROLS (or `CONTROL_ANIMAL` with a
+    /// hitched animal under `VEH_ANIMAL_ENGINE`) on this mount.
+    pub(super) fn steers_with_animal(
+        &self,
+        data: &VehicleCatalog,
+        mount: [i16; 2],
+        animal: bool,
+    ) -> bool {
+        let boardable = self.flagged(data, "BOARDABLE").any(|p| p.offset == mount);
+        if !boardable {
+            return false;
+        }
+        self.flagged(data, "CONTROLS").any(|p| p.offset == mount)
+            || animal
+                && self.has_harnessed_animal(data)
+                && self
+                    .flagged(data, "CONTROL_ANIMAL")
+                    .any(|p| p.offset == mount)
     }
 
     pub(super) fn belted(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
@@ -192,10 +205,16 @@ impl Vehicle {
     /// Whether the engine can run with the survivor on this square: at the
     /// wheel, or as a rider of a vehicle that still has a wheel. `rider` says
     /// whether it has one, for who is none it is `None`.
-    pub(super) fn holds(&self, data: &VehicleCatalog, at: Point, rider: Option<bool>) -> bool {
+    pub(super) fn holds_with_animal(
+        &self,
+        data: &VehicleCatalog,
+        at: Point,
+        rider: Option<bool>,
+        animal: bool,
+    ) -> bool {
         self.mount_at(at).is_some_and(|mount| match rider {
             Some(wheel) => wheel && self.carries(data, mount),
-            None => self.steers(data, mount),
+            None => self.steers_with_animal(data, mount, animal),
         })
     }
 }
@@ -219,8 +238,9 @@ impl World<'_> {
             return false;
         };
         let data = &self.fleet.as_ref().expect("aboard").data;
+        let animal = self.in_wave(gates::VEH_ANIMAL_ENGINE);
         v.mount_at(self.player)
-            .is_some_and(|mount| v.steers(data, mount))
+            .is_some_and(|mount| v.steers_with_animal(data, mount, animal))
     }
 
     /// A rider can take the wheel where he stands. Locked imported controls
@@ -257,6 +277,7 @@ impl World<'_> {
         if self.walks_aboard() {
             v.position(self.crew_mount()?)
         } else {
+            // `VEH_ANIMAL_ENGINE` always implies `VEH_ACCESS_SEATS`.
             v.seat(data)
         }
     }
@@ -264,6 +285,7 @@ impl World<'_> {
     /// The same, but only while his mount still lets him drive or ride.
     pub(super) fn berth(&self, v: &Vehicle, data: &VehicleCatalog) -> Option<Point> {
         if !self.walks_aboard() {
+            // `VEH_ANIMAL_ENGINE` always implies `VEH_ACCESS_SEATS`.
             return v.seat(data);
         }
         if self.boarded_vehicle().map(|own| own.id) != Some(v.id) {

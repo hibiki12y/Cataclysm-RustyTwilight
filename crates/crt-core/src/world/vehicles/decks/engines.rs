@@ -97,10 +97,11 @@ impl World<'_> {
         data: &VehicleCatalog,
         tile_cost: u16,
     ) -> Option<Source> {
-        self.whole(v).source_with_wind(
+        self.whole(v).source_with_flags(
             data,
             tile_cost,
             self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
+            self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
         )
     }
 
@@ -116,11 +117,12 @@ impl World<'_> {
 
     /// Whether a seat at working controls is left on any deck.
     pub(in crate::world::vehicles) fn has_wheel(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
-        v.seat(data).is_some()
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+        v.seat_with_animal(data, animal).is_some()
             || v.has_decks()
                 && self
                     .decks(v.id)
-                    .any(|deck| deck.id != v.id && deck.seat(data).is_some())
+                    .any(|deck| deck.id != v.id && deck.seat_with_animal(data, animal).is_some())
     }
 
     /// Whether a deck of the vehicle lies on the floor of the survivor, so

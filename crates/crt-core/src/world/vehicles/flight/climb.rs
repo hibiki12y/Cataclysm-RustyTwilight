@@ -405,9 +405,12 @@ impl World<'_> {
         if !v.engine_on || load == 0 {
             return Ok(());
         }
-        if let Some(legs @ (Source::Pedals | Source::Animal | Source::Wind)) =
-            v.source_with_wind(data, 2, self.in_wave(crate::world::gates::VEH_WIND_ENGINE))
-        {
+        if let Some(legs @ (Source::Pedals | Source::Animal | Source::Wind)) = v.source_with_flags(
+            data,
+            2,
+            self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
+            self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+        ) {
             return v.run_engine(self, data, legs);
         }
         let load = noise::skilled(load.min(1000), self.skill("driving"));

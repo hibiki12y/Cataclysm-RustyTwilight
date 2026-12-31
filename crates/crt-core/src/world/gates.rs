@@ -381,6 +381,7 @@ pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above 
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
+pub const VEH_ANIMAL_ENGINE: u16 = OPEN; // animal-only wagons/harnesses start, move, and steer with reins
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
