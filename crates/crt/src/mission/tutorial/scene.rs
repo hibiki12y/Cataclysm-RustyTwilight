@@ -111,10 +111,13 @@ impl<'s, 'a> Scene<'s, 'a> {
         self.world().needs()
     }
 
-    /// Whether a painkiller works.
+    /// Whether a painkiller is active or already numbing pain (BN `took_painkiller`).
     pub(crate) fn painkilled(&self) -> bool {
         let symptoms = self.needs().and_then(|n| n.effect_symptoms);
         symptoms.is_some_and(|s| s.painkiller > 0)
+            || ["pkill1", "pkill2", "pkill3", "pkill_l"]
+                .into_iter()
+                .any(|id| self.world().native_modifier_active(id))
     }
 
     /// Where an item of this type lies.

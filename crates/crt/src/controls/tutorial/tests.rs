@@ -398,3 +398,23 @@ fn every_goal_can_be_done_with_the_mouse_and_the_menu() {
         assert!(player.game.course.as_ref().unwrap().finished(), "{id}");
     }
 }
+
+/// What: swallowing aspirin completes `body:painkiller` immediately even when
+/// no 42-second `pkill1` tick falls on that action. Why: a player who takes an
+/// extra step before swallowing aspirin previously waited up to 41 turns after
+/// `"You take some aspirin."` before the goal ticked complete. How: take an
+/// extra orthogonal step to `(9,12)` before picking up and eating aspirin, then
+/// assert `pkill1` is active and `painkiller` is already marked done even if
+/// `effect_symptoms.painkiller` is still `0`.
+#[test]
+fn taking_aspirin_completes_painkiller_goal_between_ticks() {
+    let mut player = Player::new("body");
+    player.keys("<<vv");
+    player.take("bandages");
+    player.with("apply", "bandages");
+    player.met("bandage");
+    player.take("aspirin");
+    player.with("eat", "aspirin");
+    assert!(player.scene().world().native_modifier_active("pkill1"));
+    player.met("painkiller");
+}
