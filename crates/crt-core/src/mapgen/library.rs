@@ -273,9 +273,7 @@ impl MapLibrary {
         }
         let index = self.rules.as_ref().context("start map index not loaded")?;
         let mut variants: Vec<_> = index.variants(catalog, id).collect();
-        if variants.is_empty() {
-            variants.extend(index.special(catalog, id));
-        }
+        variants.extend(index.special(catalog, id));
         self.draw_terrain(variants, catalog, id, seed, around, turns)
     }
 

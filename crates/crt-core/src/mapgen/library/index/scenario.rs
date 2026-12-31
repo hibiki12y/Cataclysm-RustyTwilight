@@ -14,6 +14,8 @@ fn scenario_chunk(id: &str) -> Option<String> {
             | "convention_up_right_gunshow"
             | "convention_down_left_gunshow"
             | "convention_down_right_gunshow"
+            | "radio_tower_wasp"
+            | "stream_8x8_ll_01"
             | "lab_maintenance_3x3_NS_open"
             | "lab_spawn_7x7_wall_sw"
             | "lab_spawn_7x7_wall_nw"
@@ -114,6 +116,26 @@ impl Index {
                         for axis in ["x", "y"] {
                             if spawn[axis] == json!([0, 19]) {
                                 spawn[axis][1] = 18.into();
+                            }
+                        }
+                    }
+                }
+                "radio_tower_wasp" if copy["mapgensize"] == json!([5, 5]) => {
+                    // Spawn range ends one tile past the 5×5 room.
+                    for spawn in placements(&mut copy, "place_monster") {
+                        for axis in ["x", "y"] {
+                            if spawn[axis] == json!([0, 5]) {
+                                spawn[axis][1] = 4.into();
+                            }
+                        }
+                    }
+                }
+                "stream_8x8_ll_01" if copy["mapgensize"] == json!([8, 8]) => {
+                    // Spawn range ends one tile past the 8×8 chunk.
+                    for spawn in placements(&mut copy, "place_monster") {
+                        for axis in ["x", "y"] {
+                            if spawn[axis] == json!([0, 8]) {
+                                spawn[axis][1] = 7.into();
                             }
                         }
                     }

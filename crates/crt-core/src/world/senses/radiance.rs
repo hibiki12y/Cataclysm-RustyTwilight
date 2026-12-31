@@ -88,7 +88,7 @@ impl World<'_> {
     }
 
     /// The air of a floor and the light of the sky on it.
-    fn ground(
+    pub(super) fn ground(
         &self,
         zone: &str,
         areas: &[([i32; 2], &str, &Map<'_>)],
@@ -162,7 +162,7 @@ impl World<'_> {
     }
 
     /// Lamps, fires, glowing creatures and the beams of vehicles in one area.
-    fn light_sources(
+    pub(super) fn light_sources(
         &self,
         zone: &str,
         map: &Map<'_>,
