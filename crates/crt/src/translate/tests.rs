@@ -303,3 +303,36 @@ fn message_both_uses_scoped_korean_mod_catalog() {
     assert_eq!(inside.text(Language::En), "moonstone fang");
     assert_eq!(Tongue::message_korean(), Tongue::bundled_korean());
 }
+
+/// What: `view::names::korean_item_alias` resolves mod `ko.po` item names
+/// loaded via `Tongue::with_message_korean`, so `/` filtering matches the
+/// displayed Korean name (#524).
+/// Why: `selector.rs` only checked `catalog_ko.tsv`, missing mod PO names like
+/// `silver potion` -> `은색 물약`.
+/// How: load a synthetic `ko_KR` PO entry for a catalog item and assert
+/// `korean_item_alias` returns the translated string inside the scope.
+#[test]
+fn korean_item_alias_matches_scoped_mod_po() {
+    let data = crt_core::Catalog::from_json(
+        r#"[{"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"light_gray","move_cost":2},{"type":"GENERIC","id":"test_silver_potion","name":{"str":"silver potion"},"volume":"250 ml","weight":"250 g"}]"#,
+    )
+    .unwrap();
+    let spec: crt_core::MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+    let world =
+        crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 }).unwrap();
+    let kind = data.item_kind("test_silver_potion").unwrap();
+
+    let po = "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\nContent-Transfer-Encoding: 8bit\\n\"\n\nmsgid \"silver potion\"\nmsgstr \"은색 물약\"\n";
+    let modded = Tongue::from_po("ko_KR", po);
+    Tongue::with_message_korean(modded, || {
+        assert_eq!(
+            crate::view::names::korean_item_alias(&world, kind),
+            "은색 물약"
+        );
+    });
+    assert_eq!(
+        crate::view::names::korean_item_alias(&world, kind),
+        "silver potion"
+    );
+}

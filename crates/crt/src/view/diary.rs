@@ -26,6 +26,7 @@ fn snippet(text: &str) -> String {
 pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let diary = &game.mission.diary;
+    let data = game.mission.world.map().catalog();
     let exact = game.mission.world.shows_exact_time();
     if let Some(confirm) = menu.pages.last() {
         let mut list = ListPanel::new(
@@ -89,7 +90,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         let changes = diary
             .changes(page.id)
             .into_iter()
-            .map(|c| format_change(&c, language))
+            .map(|c| format_change(&c, language, data))
             .collect::<Vec<_>>();
         row.detail = if changes.is_empty() {
             tr("변화 없음", "No changes").to_owned()
@@ -106,7 +107,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         if !changes.is_empty() {
             let line = changes
                 .iter()
-                .map(|c| format_change(c, language))
+                .map(|c| format_change(c, language, data))
                 .collect::<Vec<_>>()
                 .join(", ");
             paragraphs.push(line);

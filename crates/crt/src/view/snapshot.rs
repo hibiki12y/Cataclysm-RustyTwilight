@@ -2721,6 +2721,19 @@ impl Snapshot {
 
     fn build(
         game: &Session,
+        status: Status,
+        language: Language,
+        web: bool,
+        world_cache: Option<(&mut Vec<CachedWorldView>, &mut u64)>,
+        recipe_fresh: Option<&mut super::crafting::browser::RecipeFreshCache>,
+    ) -> Self {
+        crate::translate::Tongue::with_message_korean(language, || {
+            Self::build_inner(game, status, language, web, world_cache, recipe_fresh)
+        })
+    }
+
+    fn build_inner(
+        game: &Session,
         mut status: Status,
         language: Language,
         web: bool,

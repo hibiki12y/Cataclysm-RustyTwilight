@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Calendar, World, MOVES_PER_TURN};
+use crt_core::{Calendar, Catalog, World, MOVES_PER_TURN};
 use serde::{Deserialize, Serialize};
 
 use crate::view::Language;
@@ -257,7 +257,7 @@ impl Diary {
     }
 
     /// Format the diary as a plain UTF-8 text document.
-    fn export_text(&self, calendar: Option<Calendar>, lang: Language) -> String {
+    fn export_text(&self, calendar: Option<Calendar>, lang: Language, data: &Catalog) -> String {
         let tr = |ko, en| lang.text(ko, en);
         let mut out = String::new();
         out.push_str(tr("# 일지\n", "# Diary\n"));
@@ -271,7 +271,7 @@ impl Diary {
             if !changes.is_empty() {
                 for change in &changes {
                     out.push_str("- ");
-                    out.push_str(&format_change(change, lang));
+                    out.push_str(&format_change(change, lang, data));
                     out.push('\n');
                 }
             }
@@ -295,13 +295,14 @@ impl Diary {
         dir: &Path,
         calendar: Option<Calendar>,
         lang: Language,
+        data: &Catalog,
     ) -> Result<()> {
         if dir.as_os_str().is_empty() || !dir.is_dir() {
             bail!("diary export directory is unavailable");
         }
         let target = dir.join(EXPORT_FILE);
         ensure!(target.parent() == Some(dir), "invalid diary export path");
-        std::fs::write(&target, self.export_text(calendar, lang))
+        std::fs::write(&target, self.export_text(calendar, lang, data))
             .context("could not write diary export")?;
         Ok(())
     }
@@ -339,17 +340,21 @@ pub(crate) fn format_time(moves: u64, lang: Language) -> String {
     }
 }
 
-pub(crate) fn format_change(change: &DiaryChange, lang: Language) -> String {
+pub(crate) fn format_change(change: &DiaryChange, lang: Language, data: &Catalog) -> String {
     let tr = |ko, en| lang.text(ko, en);
     match change {
         DiaryChange::Stat { label, from, to } => {
             format!("{} {from}->{to}", tr(label.0, label.1))
         }
-        DiaryChange::Skill { id, from, to } => format!("{id} {from}->{to}"),
-        DiaryChange::MutationAdded(id) => format!("+{id}"),
-        DiaryChange::MutationRemoved(id) => format!("-{id}"),
+        DiaryChange::Skill { id, from, to } => format!("{} {from}->{to}", lang.skill(id)),
+        DiaryChange::MutationAdded(id) => format!("+{}", lang.mutation_name(data, id)),
+        DiaryChange::MutationRemoved(id) => format!("-{}", lang.mutation_name(data, id)),
         DiaryChange::Kill { monster, delta } => {
-            format!("{monster} +{delta} {}", tr("처치", "kill"))
+            format!(
+                "{} +{delta} {}",
+                lang.monster_name_by_id(data, monster),
+                tr("처치", "kill")
+            )
         }
         DiaryChange::TotalKills { delta } => format!("+{delta} {}", tr("처치", "kills")),
     }
