@@ -195,8 +195,13 @@ impl MapLibrary {
         self.rules.is_some()
     }
 
-    /// Whether `build_on` draws this id from a record of the new rules.
+    /// Whether `build_on` draws this id from a record of the new rules or an
+    /// attached Lua `mapgen_functions` record.
     pub fn has_ruled(&self, catalog: &Catalog, id: &str) -> bool {
+        #[cfg(feature = "lua")]
+        if self.has_script_map(id) {
+            return true;
+        }
         self.rules
             .as_ref()
             .is_some_and(|rules| rules.variants(catalog, id).next().is_some())
