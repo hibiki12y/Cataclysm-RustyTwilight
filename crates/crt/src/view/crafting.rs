@@ -832,6 +832,32 @@ mod tests {
             }
         }
     }
+
+    /// What: the `u` footer action in crafting names recipe availability
+    /// (`Show unavailable` / `Hide unavailable` and Korean equivalents).
+    /// Why: BN `TOGGLE_UNAVAILABLE` toggles unavailable recipes, not unknown
+    /// ones (#263). How: open crafting on a shelter session and press `u`.
+    #[test]
+    fn crafting_unavailable_toggle_names_availability() {
+        let mut game = crate::client::tests::shelter();
+        let mut desk = crate::client::tests::Table::new(&game);
+        desk.done(
+            crate::client::Command::Action { id: "craft".into() },
+            &mut game,
+        );
+        let label = |game: &Session, lang: Language| {
+            lang.choices(game)
+                .into_iter()
+                .find(|item| item.key == Some('u'))
+                .expect("u action in crafting")
+                .label
+        };
+        assert_eq!(label(&game, Language::En), "Show unavailable");
+        assert_eq!(label(&game, Language::Ko), "이용 불가 보기");
+        desk.type_keys("u", &mut game);
+        assert_eq!(label(&game, Language::En), "Hide unavailable");
+        assert_eq!(label(&game, Language::Ko), "이용 불가 숨기기");
+    }
 }
 
 #[cfg(test)]

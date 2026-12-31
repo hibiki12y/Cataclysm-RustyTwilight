@@ -742,9 +742,9 @@ impl Language {
                 (
                     'u',
                     if game.crafting.shows_unavailable() {
-                        tr("미습득 숨기기", "Hide unknown")
+                        tr("이용 불가 숨기기", "Hide unavailable")
                     } else {
-                        tr("미습득 보기", "Show unknown")
+                        tr("이용 불가 보기", "Show unavailable")
                     },
                 ),
                 ('a', tr("조건 위로", "Scroll info up")),

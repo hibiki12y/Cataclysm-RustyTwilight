@@ -605,7 +605,7 @@ impl View {
             // The devices have a list of their own, for the whole crew.
             let count = devices(game, v).count();
             let list = format!("{} {count}", tr("장치", "Devices"));
-            let list = format!("{list}: {}", tr("지도에서 F1", "map, F1"));
+            let list = format!("{list}: Esc→9/F1");
             if world.passenger_only() {
                 if count > 0 {
                     lines.push(line(&list));
