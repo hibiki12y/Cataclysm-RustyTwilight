@@ -270,6 +270,7 @@ impl MapLibrary {
             rotate_neighbors,
             false,
             false,
+            false,
         )
     }
 
@@ -288,6 +289,7 @@ impl MapLibrary {
         rotate_neighbors: bool,
         codex_fixes: bool,
         codex_b2: bool,
+        codex_w2_b1: bool,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
         if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
@@ -302,7 +304,7 @@ impl MapLibrary {
             variants.extend(index.special(catalog, id));
         }
         if codex_fixes {
-            variants.extend(index.codex_only(catalog, id, codex_b2));
+            variants.extend(index.codex_only(catalog, id, codex_b2, codex_w2_b1));
         }
         self.draw_terrain(
             variants,
@@ -314,6 +316,7 @@ impl MapLibrary {
             rotate_neighbors,
             codex_fixes,
             codex_b2,
+            codex_w2_b1,
         )
     }
 
@@ -329,6 +332,7 @@ impl MapLibrary {
         rotate_neighbors: bool,
         codex_fixes: bool,
         codex_b2: bool,
+        codex_w2_b1: bool,
     ) -> Result<GeneratedMap<'a>> {
         let index = self.rules.as_ref().context("start map index not loaded")?;
         ensure!(!variants.is_empty(), "no record of {id:?} can turn");
@@ -343,6 +347,7 @@ impl MapLibrary {
             rotate_neighbors,
             codex_fixes,
             codex_b2,
+            codex_w2_b1,
         )?;
         Self::crop(&mut generated, section.origin)?;
         nested::rotate_section(&mut generated, turns)?;

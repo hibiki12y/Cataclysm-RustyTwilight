@@ -63,6 +63,8 @@ pub(crate) struct ItemModifier {
     contents: Vec<Source>,
     /// BN `custom-flags`. Only the outfit of a new survivor reads them.
     flags: BTreeSet<String>,
+    /// Keep liquids loose on the tile instead of wrapping in `default_container` (`#483`).
+    loose: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -148,6 +150,7 @@ impl ItemModifier {
                 .flatten()
                 .filter_map(|flag| flag.as_str().map(str::to_owned))
                 .collect(),
+            loose: false,
         }
     }
 
@@ -206,7 +209,11 @@ impl ItemModifier {
             Some(source) => source.first(data, from, rng)?,
             None => None,
         }
-        .or_else(|| FoundPiece::default_vessel(data, def));
+        .or_else(|| {
+            (!self.loose)
+                .then(|| FoundPiece::default_vessel(data, def))
+                .flatten()
+        });
         // A power cell is a magazine in BN, but CRT keeps its level directly.
         let store = match def.battery {
             Some(cell) => Some((cell.capacity, cell.initial)),
@@ -459,6 +466,24 @@ impl super::ItemSource {
 impl FoundState {
     pub(super) fn new(seed: u64, layers: Vec<Layer>, rate: Rate) -> Self {
         Self { seed, layers, rate }
+    }
+
+    /// Exact partial-pack charges for a liquid fixture (`#483`), preserving default rate scaling.
+    pub(super) fn fixed_charges(seed: u64, charges: u32) -> Self {
+        let clamped = i32::try_from(charges).unwrap_or(i32::MAX);
+        let rule = GunModifier {
+            charges: [clamped, clamped],
+            ..GunModifier::default()
+        };
+        Self {
+            seed,
+            layers: vec![Layer::Modify(Arc::new(ItemModifier {
+                rule,
+                loose: true,
+                ..Default::default()
+            }))],
+            rate: Rate::certain_item(seed),
+        }
     }
 
     /// The stream of one copy. Copies of a single item rule are identical in

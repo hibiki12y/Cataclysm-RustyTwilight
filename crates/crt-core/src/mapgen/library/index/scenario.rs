@@ -1,7 +1,7 @@
 //! Scenario-only variants for BN records whose optional placements cross
 //! their declared bounds. Keep both the strict records and the original
 //! weighted chunk lists intact for older worlds.
-use super::{nested, Body, Extra, Index};
+use super::{nested, Body, CodexTier, Extra, Index};
 use serde_json::{json, Value};
 
 /// Only the branches leading to a repaired leaf need a second name.
@@ -260,19 +260,120 @@ impl Index {
         self.nested.add(id, body, weight);
     }
 
-    /// Repaired variants `(template, is_b2)` gated behind `W_CODEX_MAPGEN_FIXES`
-    /// or `W_CODEX_MAPGEN_B2` so earlier saves keep their exact mapgen results.
+    /// Rewrite `"amount"` values exceeding `u16::MAX` to `"\0codex_amount"` (`#457`).
+    fn rewrite_large_liquids(body: &mut Value) -> bool {
+        let mut changed = false;
+        let mut rewrite = |rule: &mut serde_json::Map<String, Value>| {
+            let too_large = |v: &Value| match v {
+                Value::Number(n) => n.as_u64().is_some_and(|x| x > u64::from(u16::MAX)),
+                Value::Array(items) => items
+                    .iter()
+                    .any(|x| x.as_u64().is_some_and(|v| v > u64::from(u16::MAX))),
+                _ => false,
+            };
+            if rule.get("amount").is_some_and(too_large) {
+                if let Some(amount) = rule.remove("amount") {
+                    rule.insert("\0codex_amount".into(), amount);
+                    changed = true;
+                }
+            }
+        };
+        if let Some(entries) = body.get_mut("liquids").and_then(Value::as_object_mut) {
+            for entry in entries.values_mut() {
+                match entry {
+                    Value::Object(rule) => rewrite(rule),
+                    Value::Array(list) => {
+                        for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                            rewrite(rule);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(list) = body.get_mut("place_liquids").and_then(Value::as_array_mut) {
+            for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                rewrite(rule);
+            }
+        }
+        changed
+    }
+
+    /// Rewrite monster `"name"` fields to `"\0codex_name"` (`#458`).
+    fn rewrite_monster_names(body: &mut Value) -> bool {
+        let mut changed = false;
+        let mut rewrite = |rule: &mut serde_json::Map<String, Value>| {
+            if let Some(name) = rule.remove("name") {
+                rule.insert("\0codex_name".into(), name);
+                changed = true;
+            }
+        };
+        if let Some(entries) = body.get_mut("monster").and_then(Value::as_object_mut) {
+            for entry in entries.values_mut() {
+                match entry {
+                    Value::Object(rule) => rewrite(rule),
+                    Value::Array(list) => {
+                        for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                            rewrite(rule);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for key in ["place_monster", "place_monsters"] {
+            if let Some(list) = body.get_mut(key).and_then(Value::as_array_mut) {
+                for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                    rewrite(rule);
+                }
+            }
+        }
+        changed
+    }
+
+    /// Rewrite `"//"` comments in item placement rules to `"\0codex_comment"` (`#459`).
+    fn rewrite_item_comments(body: &mut Value) -> bool {
+        let mut changed = false;
+        let mut rewrite = |rule: &mut serde_json::Map<String, Value>| {
+            if let Some(comment) = rule.remove("//") {
+                rule.insert("\0codex_comment".into(), comment);
+                changed = true;
+            }
+        };
+        if let Some(entries) = body.get_mut("items").and_then(Value::as_object_mut) {
+            for entry in entries.values_mut() {
+                match entry {
+                    Value::Object(rule) => rewrite(rule),
+                    Value::Array(list) => {
+                        for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                            rewrite(rule);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(list) = body.get_mut("place_items").and_then(Value::as_array_mut) {
+            for rule in list.iter_mut().filter_map(Value::as_object_mut) {
+                rewrite(rule);
+            }
+        }
+        changed
+    }
+
+    /// Repaired variants `(template, tier)` gated behind `W_CODEX_MAPGEN_FIXES`,
+    /// `W_CODEX_MAPGEN_B2`, or `W_CODEX_MAPGEN_W2_B1` so earlier saves stay intact.
     pub(super) fn codex_template(
         &self,
         entry: &Extra,
         catalog: &crate::Catalog,
-    ) -> Option<(nested::Template, bool)> {
+    ) -> Option<(nested::Template, CodexTier)> {
         if self.nested.mode() != nested::Mode::Ruled {
             return None;
         }
         let first = entry.locations.first()?.0.as_str();
         let mut body = entry.body.value();
-        let mut is_b2 = false;
+        let mut tier = CodexTier::B1;
         let changed = match first {
             // #428: drop placements wholly outside the map grid.
             "retirement_community_27" => {
@@ -325,7 +426,7 @@ impl Index {
             }
             // #449: replace `spawn_location` switch with its weighted distribution.
             "lab_security_z0N" | "lab_security_z0S" => {
-                is_b2 = true;
+                tier = CodexTier::B2;
                 let dist = if first == "lab_security_z0N" {
                     json!({ "distribution": [ [ "id_science", 1 ], [ "null", 2 ] ] })
                 } else {
@@ -340,6 +441,33 @@ impl Index {
                 body.as_object_mut()?.remove("parameters");
                 true
             }
+            // #457: accept > 65535 JP-8 liquid range on military airfield ground.
+            "mil_airfield_0_0" => {
+                tier = CodexTier::W2B1;
+                Self::rewrite_large_liquids(&mut body)
+            }
+            // #458: accept named monsters on both floors of St. John's dairy farm.
+            "farm_dairy_twd_1" | "farm_dairy_twd_second_floor_3" => {
+                tier = CodexTier::W2B1;
+                Self::rewrite_monster_names(&mut body)
+            }
+            // #459: ignore `"//"` comments in Collective Center bookcase item rules.
+            "collective_center_6" | "collective_center_11" => {
+                tier = CodexTier::W2B1;
+                Self::rewrite_item_comments(&mut body)
+            }
+            // #474: remove dead-end down stairs above sewage pipe & concrete wall in carrier 4b.
+            "aircraft_carrier_1a" => {
+                tier = CodexTier::W2B1;
+                let a = replace_row_char(&mut body, 42, 72, '<', ';');
+                let b = replace_row_char(&mut body, 42, 73, '<', ';');
+                a || b
+            }
+            // #486: replace cupboard at (12, 15) with down stair matching basement `urban_38_2`.
+            "urban_38_4" => {
+                tier = CodexTier::W2B1;
+                replace_row_char(&mut body, 12, 15, 'u', '<')
+            }
             _ => false,
         };
         if !changed {
@@ -347,7 +475,7 @@ impl Index {
         }
         let spec = nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)?;
         let known = super::Known::at_load(catalog);
-        (spec.size() == entry.size && self.nested.supports(known, &spec)).then_some((spec, is_b2))
+        (spec.size() == entry.size && self.nested.supports(known, &spec)).then_some((spec, tier))
     }
 
     /// Only scenario_record reads special variants from the ruled index.

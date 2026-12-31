@@ -120,6 +120,7 @@ struct Grid {
     landscape: Arc<LandscapeRules>,
     legacy_region: bool,
     codex_links: bool,
+    codex_w2_b1: bool,
     land: Vec<Land>,
     cities: Vec<City>,
     tiles: BTreeMap<Tile, String>,
@@ -146,6 +147,7 @@ impl Grid {
             landscape,
             legacy_region,
             codex_links: false,
+            codex_w2_b1: false,
             land: vec![Land::Field; (SIZE * SIZE) as usize],
             cities: Vec::new(),
             tiles: BTreeMap::new(),
@@ -338,10 +340,11 @@ struct Shape {
     special_density: f64,
     region_rules: bool,
     codex_links: bool,
+    codex_w2_b1: bool,
 }
 
 impl Shape {
-    fn of(data: &Catalog, region_rules: bool, codex_links: bool) -> Self {
+    fn of(data: &Catalog, region_rules: bool, codex_links: bool, codex_w2_b1: bool) -> Self {
         let options = data.options();
         let int =
             |name, default, low, high| options.int(name).unwrap_or(default).clamp(low, high) as i32;
@@ -355,6 +358,7 @@ impl Shape {
                 .clamp(0.01, 10.0),
             region_rules,
             codex_links,
+            codex_w2_b1,
         }
     }
 }
@@ -457,9 +461,10 @@ impl Geography {
 
     #[cfg(test)]
     fn grid(&self, data: &Catalog, seed: u64, om: Pos) -> Arc<Grid> {
-        self.grid_excluding(data, seed, om, &[], true, true)
+        self.grid_excluding(data, seed, om, &[], true, true, true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn grid_excluding(
         &self,
         data: &Catalog,
@@ -468,8 +473,9 @@ impl Geography {
         excluded: &[String],
         region_rules: bool,
         codex_links: bool,
+        codex_w2_b1: bool,
     ) -> Arc<Grid> {
-        let shape = Shape::of(data, region_rules, codex_links);
+        let shape = Shape::of(data, region_rules, codex_links, codex_w2_b1);
         self.cached(shape, seed, om, excluded, |base| {
             let prepared = base.get_or_init(|| self.prepare(shape, seed, om));
             self.draw(prepared.clone(), excluded)
@@ -532,6 +538,7 @@ impl Geography {
         };
         let mut grid = Grid::with_landscape(seed, om, landscape, legacy_region);
         grid.codex_links = shape.codex_links;
+        grid.codex_w2_b1 = shape.codex_w2_b1;
         let mut rng = Rng::overmap(seed, om[0], om[1]);
         let (size, spacing) = (shape.city_size, shape.city_spacing);
         grid.special_spacing = shape.special_spacing;
@@ -614,9 +621,20 @@ impl ScenarioMap {
         let codex_links = self
             .wave
             .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_B2));
+        let codex_w2_b1 = self
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B1));
         self.ownership
             .resolve(overmap(self.start), om, |at, excluded| {
-                source.grid_excluding(data, seed, at, excluded, region_rules, codex_links)
+                source.grid_excluding(
+                    data,
+                    seed,
+                    at,
+                    excluded,
+                    region_rules,
+                    codex_links,
+                    codex_w2_b1,
+                )
             })
     }
 

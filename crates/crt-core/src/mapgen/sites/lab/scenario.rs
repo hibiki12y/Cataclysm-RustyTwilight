@@ -16,16 +16,23 @@ pub(crate) fn scenario_lab<'a>(
     rules: LabRules,
 ) -> Result<Option<GeneratedMap<'a>>> {
     let room = id.strip_prefix("ice_").unwrap_or(id);
-    if !matches!(
-        room,
-        "lab"
-            | "lab_core"
-            | "lab_filler"
-            | "lab_stairs"
-            | "lab_finale"
-            | "central_lab_core"
-            | "central_lab_stairs"
-    ) {
+    let tower = rules >= LabRules::CodexMapgenW2B1
+        && matches!(
+            room,
+            "tower_lab" | "tower_lab_filler" | "tower_lab_stairs" | "tower_lab_finale"
+        );
+    if !tower
+        && !matches!(
+            room,
+            "lab"
+                | "lab_core"
+                | "lab_filler"
+                | "lab_stairs"
+                | "lab_finale"
+                | "central_lab_core"
+                | "central_lab_stairs"
+        )
+    {
         return Ok(None);
     }
     if z == 0 && room == "lab_stairs" {
@@ -131,11 +138,11 @@ fn underground_room<'a>(
     let mut rng = Random(seed ^ STAIRS);
     let single = sides.iter().filter(|&&open| open).count() == 1;
     let template = match room {
-        "lab_finale" if ice => "lab_finale_1level_ice",
-        "lab_finale" => "lab_finale_1level",
+        "lab_finale" | "tower_lab_finale" if ice => "lab_finale_1level_ice",
+        "lab_finale" | "tower_lab_finale" => "lab_finale_1level",
         _ if single && ice && rng.below(4) == 0 => "lab_1side_ice",
         _ if single => "lab_1side",
-        "lab_filler" => "lab_4side_filler",
+        "lab_filler" | "tower_lab_filler" => "lab_4side_filler",
         _ => "lab_4side",
     };
     let mut drawn = maps.scenario_record(
@@ -148,8 +155,9 @@ fn underground_room<'a>(
         rules >= LabRules::NeighborRotation,
         rules >= LabRules::CodexMapgenFixes,
         rules >= LabRules::CodexMapgenB2,
+        rules >= LabRules::CodexMapgenW2B1,
     )?;
-    if single && room != "lab_finale" {
+    if single && !matches!(room, "lab_finale" | "tower_lab_finale") {
         let dir = sides
             .iter()
             .position(|&open| open)
@@ -159,6 +167,12 @@ fn underground_room<'a>(
     let wall = data
         .terrain("t_concrete_wall")
         .context("missing laboratory wall")?;
+    let exterior = if room.starts_with("tower_lab") {
+        data.terrain("t_reinforced_glass")
+            .context("missing reinforced glass")?
+    } else {
+        wall
+    };
     let door = data
         .terrain("t_door_metal_c")
         .context("missing laboratory door")?;
@@ -167,10 +181,20 @@ fn underground_room<'a>(
     for p in paint::points(size).filter(|&p| edge(p)) {
         let joins = sides[1] && p.x == 23 && matches!(p.y, 11 | 12)
             || sides[2] && p.y == 23 && matches!(p.x, 11 | 12);
+        let outside = (p.y == 0 && !sides[0])
+            || (p.x == 23 && !sides[1])
+            || (p.y == 23 && !sides[2])
+            || (p.x == 0 && !sides[3]);
         drawn.map.rebuild_tile(
             p,
             Cell {
-                terrain: if joins { door } else { wall },
+                terrain: if joins {
+                    door
+                } else if outside {
+                    exterior
+                } else {
+                    wall
+                },
                 furniture: None,
             },
         );

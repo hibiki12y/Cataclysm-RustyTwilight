@@ -8,6 +8,7 @@ mod office;
 mod ranch;
 mod scenario;
 mod starts;
+pub(super) mod temple;
 mod terrain;
 
 use super::{nested, paint};

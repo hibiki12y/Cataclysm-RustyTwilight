@@ -388,7 +388,7 @@ impl Library {
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
-        self.generate_with(root, catalog, seed, &lookup, None, false, false)
+        self.generate_with(root, catalog, seed, &lookup, None, false, false, false)
     }
 
     /// Draw with the new rules: the record lies `turns` quarter turns from the way it was
@@ -403,6 +403,7 @@ impl Library {
         turns: u16,
         rotate_neighbors: bool,
         codex_fixes: bool,
+        codex_w2_b1: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
         self.generate_with(
@@ -413,6 +414,7 @@ impl Library {
             Some((around, turns)),
             rotate_neighbors,
             codex_fixes,
+            codex_w2_b1,
         )
     }
 
@@ -434,7 +436,7 @@ impl Library {
             root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &wing, None, false, false)
+        self.generate_with(&root, catalog, seed, &wing, None, false, false, false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -447,6 +449,7 @@ impl Library {
         place: Option<(&'b Around<'b>, u16)>,
         rotate_neighbors: bool,
         codex_fixes: bool,
+        codex_w2_b1: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
@@ -475,6 +478,7 @@ impl Library {
                 erase: root.erase,
                 cleared: Vec::new(),
                 codex_fixes,
+                codex_w2_b1,
             },
         };
         run.reserve(area)?;
@@ -625,6 +629,8 @@ struct Placing<'a> {
     cleared: Vec<Point>,
     /// Enable `W_CODEX_MAPGEN_FIXES` behaviors inside fixture application.
     codex_fixes: bool,
+    /// Enable `W_CODEX_MAPGEN_W2_B1` exact liquid charges and wide amounts (`#457`, `#483`).
+    codex_w2_b1: bool,
 }
 
 impl Run<'_> {
@@ -722,6 +728,7 @@ impl Run<'_> {
                 &mut self.fields,
                 &mut self.notes,
                 self.place.codex_fixes,
+                self.place.codex_w2_b1,
             )?;
         }
         placed.extend(template.placed.iter().map(|p| (None, p)));

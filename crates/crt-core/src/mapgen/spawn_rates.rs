@@ -123,6 +123,14 @@ impl Rate {
         Self { seed, rule }
     }
 
+    /// A liquid fixture whose rolled charge count applies verbatim at default rate.
+    pub(super) fn certain_item(seed: u64) -> Self {
+        Self {
+            seed,
+            rule: RateRule::Item { certain: true },
+        }
+    }
+
     /// jmapgen_spawn_item copies one finished item.
     pub(super) fn identical(self) -> bool {
         matches!(self.rule, RateRule::Item { .. })

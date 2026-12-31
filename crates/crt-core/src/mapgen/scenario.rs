@@ -36,11 +36,15 @@ pub(crate) enum LabRules {
     CodexMapgenFixes,
     /// Open wave: Codex mapgen batch 2 (#438, #447, #449).
     CodexMapgenB2,
+    /// Open wave: Codex wave-2 mapgen batch 1 (#457 #458 #459 #470 #471 #472 #473 #474 #483 #486).
+    CodexMapgenW2B1,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_CODEX_MAPGEN_B2) {
+        if wave.reaches(gates::W_CODEX_MAPGEN_W2_B1) {
+            Self::CodexMapgenW2B1
+        } else if wave.reaches(gates::W_CODEX_MAPGEN_B2) {
             Self::CodexMapgenB2
         } else if wave.reaches(gates::W_CODEX_MAPGEN_FIXES) {
             Self::CodexMapgenFixes
@@ -108,54 +112,92 @@ impl MapLibrary {
         .then(|| around.river_neighbors(id));
         let full =
             |g: &GeneratedMap<'_>| (g.map.width(), g.map.height()) == (SECTOR_SIZE, SECTOR_SIZE);
-        let (mut placed, turns) =
-            if let Some(mut lab) = scenario_lab(data, self, id, around, (seed, z), labs)? {
-                let turns = if z == 0 { facing } else { 0 };
-                nested::rotate_section(&mut lab, turns)?;
-                (lab, turns)
-            } else if let Some(drawn) = self
-                .scenario_record(
-                    data,
-                    id,
-                    seed,
-                    shore.as_ref().unwrap_or(around),
-                    facing,
-                    labs >= LabRules::HiveChunks,
-                    labs >= LabRules::NeighborRotation,
-                    labs >= LabRules::CodexMapgenFixes,
-                    labs >= LabRules::CodexMapgenB2,
-                )
-                .ok()
-                .filter(full)
-            {
-                let turns = drawn.map.section.as_ref().map_or(facing, |s| s.turns);
-                (drawn, turns)
-            } else if (labs >= LabRules::SecurityWing
-                && matches!(
-                    id,
-                    "lab_security_z-1" | "lab_security_z-2" | "lab_security_z-4"
-                ))
-                || (labs >= LabRules::CodexMapgenB2 && id == "lab_security_z-5")
-            {
-                let (mut drawn, local) = self.security_floor(data, id, seed, true)?;
-                nested::rotate_section(&mut drawn, facing)?;
-                (drawn, (local + facing) % 4)
-            } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
-                (drawn, facing)
-            } else if let Some(drawn) = scenario_section(
-                data,
-                terrain,
-                around,
-                seed,
-                labs >= LabRules::HiveChunks,
-                labs >= LabRules::CraterHighway,
-            )? {
-                (drawn, facing)
-            } else {
-                let (mut drawn, local) = self.special_section(data, id, seed)?;
-                nested::rotate_section(&mut drawn, facing)?;
-                (drawn, (local + facing) % 4)
+        let (mut placed, turns) = if labs >= LabRules::CodexMapgenW2B1
+            && matches!(id, "temple" | "temple_stairs" | "temple_finale")
+        {
+            (super::sites::temple::draw(data, id, around, (seed, z))?, 0)
+        } else if labs >= LabRules::CodexMapgenW2B1 && matches!(id, "slimepit" | "slimepit_down") {
+            let place = super::SlimePit {
+                down: id == "slimepit_down",
+                surface: z == 0,
+                under_down: around.toward(8) == Some("slimepit_down"),
             };
+            (MapLibrary::slime_pit(data, place, seed)?, 0)
+        } else if let Some(mut lab) = scenario_lab(data, self, id, around, (seed, z), labs)? {
+            let turns = if z == 0 { facing } else { 0 };
+            nested::rotate_section(&mut lab, turns)?;
+            (lab, turns)
+        } else if let Some(mut drawn) = self
+            .scenario_record(
+                data,
+                id,
+                seed,
+                shore.as_ref().unwrap_or(around),
+                facing,
+                labs >= LabRules::HiveChunks,
+                labs >= LabRules::NeighborRotation,
+                labs >= LabRules::CodexMapgenFixes,
+                labs >= LabRules::CodexMapgenB2,
+                labs >= LabRules::CodexMapgenW2B1,
+            )
+            .ok()
+            .filter(full)
+        {
+            // #472: pair B10's `central_lab_finale_access_up` stairs with
+            // down stairs in the B9 corner directly above it.
+            if labs >= LabRules::CodexMapgenW2B1
+                && id == "central_lab_finale_access_corner"
+                && around
+                    .toward(9)
+                    .is_some_and(|b| b.starts_with("central_lab_finale_access_up"))
+            {
+                let down = data
+                    .terrain("t_stairs_down")
+                    .ok_or_else(|| anyhow::anyhow!("missing t_stairs_down"))?;
+                for y in 11..=12 {
+                    for x in 11..=12 {
+                        let p = Point { x, y };
+                        drawn.map.rebuild_tile(
+                            p,
+                            crate::Cell {
+                                terrain: down,
+                                furniture: None,
+                            },
+                        );
+                    }
+                }
+                drawn.spawns.retain(|s| {
+                    !((11..=12).contains(&s.position.x) && (11..=12).contains(&s.position.y))
+                });
+            }
+            let turns = drawn.map.section.as_ref().map_or(facing, |s| s.turns);
+            (drawn, turns)
+        } else if (labs >= LabRules::SecurityWing
+            && matches!(
+                id,
+                "lab_security_z-1" | "lab_security_z-2" | "lab_security_z-4"
+            ))
+            || (labs >= LabRules::CodexMapgenB2 && id == "lab_security_z-5")
+        {
+            let (mut drawn, local) = self.security_floor(data, id, seed, true)?;
+            nested::rotate_section(&mut drawn, facing)?;
+            (drawn, (local + facing) % 4)
+        } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
+            (drawn, facing)
+        } else if let Some(drawn) = scenario_section(
+            data,
+            terrain,
+            around,
+            seed,
+            labs >= LabRules::HiveChunks,
+            labs >= LabRules::CraterHighway,
+        )? {
+            (drawn, facing)
+        } else {
+            let (mut drawn, local) = self.special_section(data, id, seed)?;
+            nested::rotate_section(&mut drawn, facing)?;
+            (drawn, (local + facing) % 4)
+        };
         ensure!(full(&placed), "incomplete overmap terrain {terrain}");
         placed.map.section = Some(SiteSection {
             map: id.to_owned(),
@@ -337,7 +379,7 @@ mod tests {
             LabRules::of(Wave::of_release("0.245.0").unwrap()),
             LabRules::NeighborRotation
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenB2);
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenW2B1);
         Ok(())
     }
 
@@ -932,6 +974,513 @@ mod tests {
                 "{base}: expected weighted id_science spawn (0 < {cards} < 60)"
             );
         }
+        Ok(())
+    }
+
+    /// Military airfield ground sections draw under `CodexMapgenW2B1` despite
+    /// the `[50000, 1000000]` JP-8 liquid range (`#457`), while pre-gate
+    /// `CodexMapgenB2` rejects them just like `0.251.0`.
+    #[test]
+    fn codex_457_military_airfield_large_jp8_draws_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "mil_airfield_1_2_east",
+                &neighbors,
+                (42, 0),
+                LabRules::CodexMapgenB2
+            )
+            .is_err());
+        let tile = maps.scenario_tile(
+            data,
+            "mil_airfield_1_2_east",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let stairs = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| tile.map.at(p).unwrap().terrain.id == "t_stairs_up")
+            .count();
+        assert!(stairs >= 2, "expected tower up stairs, got {stairs}");
+        let fuel_section = maps.scenario_tile(
+            data,
+            "mil_airfield_0_0_east",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        assert_eq!(
+            (fuel_section.map.width(), fuel_section.map.height()),
+            (24, 24)
+        );
+        // Also verify a section containing `¹` JP-8 builds cleanly through World.
+        for row in 0..7 {
+            for col in 0..4 {
+                let id = format!("mil_airfield_{row}_{col}_east");
+                let built =
+                    maps.scenario_tile(data, &id, &neighbors, (42, 0), LabRules::CodexMapgenW2B1)?;
+                let has_jp8 = built
+                    .spawns
+                    .iter()
+                    .any(|s| s.kind == SpawnKind::Item && s.id == "jp8");
+                if has_jp8 {
+                    let charges: u64 = built
+                        .spawns
+                        .iter()
+                        .filter(|s| s.kind == SpawnKind::Item && s.id == "jp8")
+                        .map(|s| {
+                            if let Some(state) = &s.state {
+                                let mut rng = state.stream(0);
+                                let piece = state.unpack(data, "jp8", &mut rng).unwrap();
+                                u64::from(piece.charges.unwrap_or(250))
+                            } else {
+                                u64::from(s.count) * 250
+                            }
+                        })
+                        .sum();
+                    assert!(
+                        charges >= 50_000,
+                        "{id}: expected >=50000 JP-8 charges, got {charges}"
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        anyhow::bail!("no mil_airfield section spawned jp8");
+    }
+
+    /// St. John's dairy farm ground and second floors draw under
+    /// `CodexMapgenW2B1` despite named monsters (`#458`), keeping pre-gate
+    /// `CodexMapgenB2` rejection unchanged.
+    #[test]
+    fn codex_458_dairy_farm_named_monsters_draw_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        for (id, z) in [
+            ("farm_dairy_twd_3_east", 0),
+            ("farm_dairy_twd_second_floor_3_east", 1),
+        ] {
+            assert!(maps
+                .scenario_tile(data, id, &neighbors, (42, z), LabRules::CodexMapgenB2)
+                .is_err());
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, z), LabRules::CodexMapgenW2B1)?;
+            let non_dirt = (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| tile.map.at(p).unwrap().terrain.id != "t_dirt")
+                .count();
+            assert!(non_dirt > 100, "{id}: expected built floor, got {non_dirt}");
+        }
+        let g = maps.scenario_tile(
+            data,
+            "farm_dairy_twd_3_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let u = maps.scenario_tile(
+            data,
+            "farm_dairy_twd_second_floor_3_north",
+            &neighbors,
+            (42, 1),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        for p in [Point { x: 21, y: 14 }, Point { x: 21, y: 15 }] {
+            assert_eq!(g.map.at(p).unwrap().terrain.id, "t_wood_stairs_up");
+            assert_eq!(u.map.at(p).unwrap().terrain.id, "t_wood_stairs_down");
+        }
+        Ok(())
+    }
+
+    /// Collective center sections 6..=15 draw with bookcases under
+    /// `CodexMapgenW2B1` despite `"//"` comments in item rules (`#459`), while
+    /// pre-gate `CodexMapgenB2` rejects them.
+    #[test]
+    fn codex_459_collective_center_bookcases_draw_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        for n in 6..=15 {
+            let id = format!("collective_center_{n}_east");
+            assert!(maps
+                .scenario_tile(data, &id, &neighbors, (42, 0), LabRules::CodexMapgenB2)
+                .is_err());
+            let tile =
+                maps.scenario_tile(data, &id, &neighbors, (42, 0), LabRules::CodexMapgenW2B1)?;
+            let furnished = (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| tile.map.at(p).unwrap().furniture.is_some())
+                .count();
+            assert!(
+                furnished > 20,
+                "{id}: expected furnished section, got {furnished}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Strange Temple draws its surface grate/pedestal, four underground
+    /// puzzle types with matching stairs, and finale under `CodexMapgenW2B1`
+    /// (`#470`), while pre-gate `CodexMapgenB2` rejects them.
+    #[test]
+    fn codex_470_strange_temple_all_six_levels_draw_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "temple_stairs",
+                &neighbors,
+                (13, 0),
+                LabRules::CodexMapgenB2
+            )
+            .is_err());
+        let top = maps.scenario_tile(
+            data,
+            "temple_stairs",
+            &neighbors,
+            (13, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        for (x, y) in [(11, 11), (12, 11), (11, 12), (12, 12)] {
+            assert_eq!(top.map.at(Point { x, y }).unwrap().terrain.id, "t_grate");
+        }
+        assert_eq!(
+            top.map.at(Point { x: 13, y: 13 }).unwrap().terrain.id,
+            "t_pedestal_temple"
+        );
+        let under = neighbors.clone().with("above", "temple_stairs");
+        let mut saw_fire = false;
+        let mut saw_flood = false;
+        let mut saw_switch = false;
+        let mut saw_toggle = false;
+        for z in -4..=-1 {
+            let floor = maps.scenario_tile(
+                data,
+                "temple_stairs",
+                &under,
+                (13, z),
+                LabRules::CodexMapgenW2B1,
+            )?;
+            assert_eq!(
+                floor.map.at(Point { x: 12, y: 0 }).unwrap().terrain.id,
+                "t_stairs_down"
+            );
+            assert_eq!(
+                floor.map.at(Point { x: 12, y: 23 }).unwrap().terrain.id,
+                "t_stairs_up"
+            );
+            saw_fire |= floor
+                .map
+                .initial_fields
+                .iter()
+                .any(|f| f.kind == crate::FieldKind::FireVent);
+            saw_flood |= floor
+                .map
+                .initial_traps
+                .iter()
+                .any(|t| t.id == "tr_temple_flood");
+            saw_switch |= floor.map.at(Point { x: 14, y: 1 }).unwrap().terrain.id == "t_switch_rg";
+            saw_toggle |= floor
+                .map
+                .initial_traps
+                .iter()
+                .any(|t| t.id == "tr_temple_toggle");
+        }
+        assert!(saw_fire && saw_flood && saw_switch && saw_toggle);
+        let finale = maps.scenario_tile(
+            data,
+            "temple_finale",
+            &under,
+            (13, -5),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        assert_eq!(
+            finale.map.at(Point { x: 12, y: 23 }).unwrap().terrain.id,
+            "t_stairs_up"
+        );
+        assert_eq!(
+            finale.map.at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_rock"
+        );
+        Ok(())
+    }
+
+    /// Slime pit surface and underground sections draw slime and paired
+    /// slopes under `CodexMapgenW2B1` (`#471`), while pre-gate rejects them.
+    #[test]
+    fn codex_471_slime_pit_draws_slime_and_slopes_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "slimepit_down",
+                &neighbors,
+                (42, 0),
+                LabRules::CodexMapgenB2
+            )
+            .is_err());
+        let top = maps.scenario_tile(
+            data,
+            "slimepit_down",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let count_ter = |m: &crate::Map<'_>, ter: &str| {
+            (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| m.at(p).unwrap().terrain.id == ter)
+                .count()
+        };
+        assert_eq!(count_ter(&top.map, "t_slope_down"), 1);
+        assert!(count_ter(&top.map, "t_slime") > 30);
+        let below = maps.scenario_tile(
+            data,
+            "slimepit",
+            &neighbors.clone().with("above", "slimepit_down"),
+            (42, -1),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        assert_eq!(count_ter(&below.map, "t_slope_up"), 1);
+        assert!(count_ter(&below.map, "t_slime") > 30);
+        Ok(())
+    }
+
+    /// Central Lab B9 corner above `central_lab_finale_access_up` gains
+    /// matching down stairs under `CodexMapgenW2B1` (`#472`), while B10 corners
+    /// without that floor below and pre-gate saves keep metal floor.
+    #[test]
+    fn codex_472_central_lab_b9_corner_pairs_down_stairs() -> Result<()> {
+        let (data, maps) = checkout();
+        let above_up = Neighbors::default().with("below", "central_lab_finale_access_up_south");
+        let old = maps.scenario_tile(
+            data,
+            "central_lab_finale_access_corner_south",
+            &above_up,
+            (42, -9),
+            LabRules::CodexMapgenB2,
+        )?;
+        let new = maps.scenario_tile(
+            data,
+            "central_lab_finale_access_corner_south",
+            &above_up,
+            (42, -9),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let other = maps.scenario_tile(
+            data,
+            "central_lab_finale_access_corner_west",
+            &Neighbors::default(),
+            (42, -10),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        for y in 11..=12 {
+            for x in 11..=12 {
+                let p = Point { x, y };
+                assert_ne!(old.map.at(p).unwrap().terrain.id, "t_stairs_down");
+                assert_eq!(new.map.at(p).unwrap().terrain.id, "t_stairs_down");
+                assert_ne!(other.map.at(p).unwrap().terrain.id, "t_stairs_down");
+            }
+        }
+        Ok(())
+    }
+
+    /// Hidden office tower lab floors draw with reinforced glass exteriors
+    /// and connecting stairs under `CodexMapgenW2B1` (`#473`), while pre-gate
+    /// `CodexMapgenB2` rejects them.
+    #[test]
+    fn codex_473_tower_lab_floors_draw_when_gated() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default().with("east", "tower_lab");
+        for id in [
+            "tower_lab",
+            "tower_lab_filler",
+            "tower_lab_stairs",
+            "tower_lab_finale",
+        ] {
+            assert!(maps
+                .scenario_tile(data, id, &neighbors, (42, 2), LabRules::CodexMapgenB2)
+                .is_err());
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, 2), LabRules::CodexMapgenW2B1)?;
+            assert_eq!(
+                tile.map.at(Point { x: 0, y: 5 }).unwrap().terrain.id,
+                "t_reinforced_glass",
+                "{id}: exterior west wall should be reinforced glass"
+            );
+            if id == "tower_lab_stairs" {
+                let has_down = (0..24)
+                    .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                    .any(|p| tile.map.at(p).unwrap().terrain.id == "t_stairs_down");
+                assert!(has_down, "tower_lab_stairs missing t_stairs_down");
+            }
+        }
+        let under_stairs = neighbors.clone().with("above", "tower_lab_stairs");
+        let filler = maps.scenario_tile(
+            data,
+            "tower_lab_filler",
+            &under_stairs,
+            (42, 1),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let has_up = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .any(|p| filler.map.at(p).unwrap().terrain.id == "t_stairs_up");
+        assert!(has_up, "tower_lab_filler below stairs missing t_stairs_up");
+        Ok(())
+    }
+
+    /// Aircraft carrier 4b removes its two dead-end down stairs above the
+    /// concrete wall & sewage pipe under `CodexMapgenW2B1` (`#474`), keeping
+    /// the working 5b stairs and pre-gate 4b layout unchanged.
+    #[test]
+    fn codex_474_aircraft_carrier_4b_removes_dead_end_stairs() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "aircraft_carrier_4b_south",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenB2,
+        )?;
+        let new = maps.scenario_tile(
+            data,
+            "aircraft_carrier_4b_south",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let five_b = maps.scenario_tile(
+            data,
+            "aircraft_carrier_5b_south",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let count_down = |m: &crate::Map<'_>| {
+            (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| m.at(p).unwrap().terrain.id == "t_stairs_down")
+                .count()
+        };
+        assert_eq!(count_down(&old.map), 2);
+        assert_eq!(count_down(&new.map), 0);
+        assert_eq!(count_down(&five_b.map), 2);
+        Ok(())
+    }
+
+    /// Aircraft carrier 3a tanks preserve rolled JP-8 charges `<= 100` under
+    /// `CodexMapgenW2B1` (`#483`) instead of rounding up to full 250-charge packs.
+    #[test]
+    fn codex_483_aircraft_carrier_jp8_preserves_partial_charges() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "aircraft_carrier_3a_south",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenB2,
+        )?;
+        let new = maps.scenario_tile(
+            data,
+            "aircraft_carrier_3a_south",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let old_jp8: Vec<_> = old
+            .spawns
+            .iter()
+            .filter(|s| s.kind == SpawnKind::Item && s.id == "jp8")
+            .collect();
+        assert!(!old_jp8.is_empty());
+        assert!(old_jp8.iter().all(|s| s.state.is_none() && s.count == 1));
+        let new_jp8: Vec<_> = new
+            .spawns
+            .iter()
+            .filter(|s| s.kind == SpawnKind::Item && s.id == "jp8")
+            .collect();
+        assert!(!new_jp8.is_empty());
+        let player = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .find(|&p| {
+                new.map.standing_cost(p).is_some()
+                    && !new
+                        .spawns
+                        .iter()
+                        .any(|s| s.kind == SpawnKind::Item && s.id == "jp8" && s.position == p)
+            })
+            .expect("free deck square");
+        let mut world_check = crate::World::new(new.map, player)?;
+        world_check.enable_wave(Wave::CURRENT)?;
+        for s in &new.spawns {
+            if s.kind == SpawnKind::Item && s.id == "jp8" {
+                world_check.place_spawn(s)?;
+            }
+        }
+        let mut by_pos = std::collections::BTreeMap::<(u16, u16), u32>::new();
+        for inst in world_check.instances() {
+            assert_ne!(
+                world_check.item_id(inst.kind),
+                "jerrycan",
+                "tank JP-8 must stay loose instead of wrapping in a jerrycan"
+            );
+            if world_check.item_id(inst.kind) == "jp8" {
+                let p = inst.position.unwrap();
+                *by_pos.entry((p.x, p.y)).or_default() +=
+                    u32::from(world_check.pack_charges(inst.id).unwrap_or(1));
+            }
+        }
+        assert!(!by_pos.is_empty());
+        for ((x, y), charges) in by_pos {
+            assert!(
+                (1..=100).contains(&charges),
+                "tank ({x},{y}) rolled {charges} JP-8 charges"
+            );
+        }
+        Ok(())
+    }
+
+    /// Bar and hardware store block (`urban_38_4`) replaces the cupboard at
+    /// `(12, 15)` with down stairs matching basement `urban_38_2` under
+    /// `CodexMapgenW2B1` (`#486`), keeping pre-gate cupboard unchanged.
+    #[test]
+    fn codex_486_urban_38_4_replaces_cupboard_with_cellar_stair() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "urban_38_4_north",
+            &neighbors,
+            (37, 0),
+            LabRules::CodexMapgenB2,
+        )?;
+        let new = maps.scenario_tile(
+            data,
+            "urban_38_4_north",
+            &neighbors,
+            (37, 0),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let basement = maps.scenario_tile(
+            data,
+            "urban_38_2_north",
+            &neighbors,
+            (37, -1),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let at = Point { x: 12, y: 15 };
+        assert_eq!(old.map.at(at).unwrap().terrain.id, "t_floor");
+        assert_eq!(old.map.at(at).unwrap().furniture.unwrap().id, "f_cupboard");
+        assert_eq!(new.map.at(at).unwrap().terrain.id, "t_stairs_down");
+        assert!(new.map.at(at).unwrap().furniture.is_none());
+        assert_eq!(basement.map.at(at).unwrap().terrain.id, "t_stairs_up");
         Ok(())
     }
 }

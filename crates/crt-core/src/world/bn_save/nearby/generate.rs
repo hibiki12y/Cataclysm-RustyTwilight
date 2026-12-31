@@ -137,7 +137,9 @@ impl Atlas {
 
     fn lab_rules(&self, wave: Option<crate::Wave>) -> LabRules {
         if self.lab_rooms {
-            if wave.is_some_and(|w| w.reaches(gates::W_CODEX_MAPGEN_B2)) {
+            if wave.is_some_and(|w| w.reaches(gates::W_CODEX_MAPGEN_W2_B1)) {
+                LabRules::CodexMapgenW2B1
+            } else if wave.is_some_and(|w| w.reaches(gates::W_CODEX_MAPGEN_B2)) {
                 LabRules::CodexMapgenB2
             } else if wave.is_some_and(|w| w.reaches(gates::W_CODEX_MAPGEN_FIXES)) {
                 LabRules::CodexMapgenFixes

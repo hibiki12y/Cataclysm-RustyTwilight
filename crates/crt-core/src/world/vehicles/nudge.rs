@@ -468,8 +468,18 @@ impl World<'_> {
             self.forget_stowaways();
             return Err(Misfit::Obstacle(None));
         }
+        let boat_drag = self.in_wave(crate::world::gates::VEH_BOAT_DRY_DRAG)
+            && self
+                .fleet
+                .as_ref()
+                .is_some_and(|f| moved.is_boat_only(&f.data));
         let mut squares = moved.parts.iter().map(|p| moved.position(p.offset));
-        let hit = squares.find(|at| !at.is_some_and(|at| self.open_square(&moved, at).is_some()));
+        let hit = squares.find(|at| {
+            !at.is_some_and(|at| {
+                self.open_square(&moved, at).is_some()
+                    || boat_drag && super::road(&self.map, at) && !self.square_taken(&moved, at)
+            })
+        });
         let hit = hit.or_else(|| self.high_obstacle(&moved));
         if let Some(hit) = hit {
             self.forget_stowaways();
