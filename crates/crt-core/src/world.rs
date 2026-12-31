@@ -1904,8 +1904,9 @@ impl<'a> World<'a> {
         self.expire_spells(turns);
         self.end_imported_conjurations();
         self.tend_fuses();
-        #[cfg(feature = "lua")]
-        if self.rpg_traits_enabled() && self.magic_enabled() {
+        if (self.in_wave(gates::MAGIC_MANA_BONUSES) || self.rpg_traits_enabled())
+            && self.magic_enabled()
+        {
             self.clamp_mana();
         }
         #[cfg(feature = "lua")]

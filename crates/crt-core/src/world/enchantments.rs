@@ -220,6 +220,34 @@ impl World<'_> {
         sum
     }
 
+    /// `MANA_CAP` and `MANA_REGEN` summed across active carried relics in Wave `MAGIC_MANA_BONUSES`.
+    fn relic_mana_values(&self) -> Values {
+        let mut sum = Values::default();
+        if !self.relics_count() || !self.in_wave(gates::MAGIC_MANA_BONUSES) {
+            return sum;
+        }
+        self.visit_carried_relics(
+            |_| true,
+            |id| {
+                for passive in self.item_passives(id) {
+                    sum.merge(&passive.mana);
+                }
+                false
+            },
+        );
+        sum
+    }
+
+    pub(in crate::world) fn relic_mana_cap(&self, natural_cap: f64) -> f64 {
+        self.relic_mana_values()
+            .bonus("MANA_CAP", natural_cap)
+            .trunc()
+    }
+
+    pub(in crate::world) fn relic_mana_regen(&self, natural_regen: f64) -> f64 {
+        self.relic_mana_values().bonus("MANA_REGEN", natural_regen)
+    }
+
     /// Character::reset_stats: a truncated bonus on the base ability.
     pub(in crate::world) fn relic_stat(&self, id: &str, base: u8) -> i32 {
         let bonus = self.relic_values().bonus(id, f64::from(base));
@@ -357,6 +385,19 @@ impl World<'_> {
                 hash.record(&("BN relic grants", grants))?;
             }
         }
+        if self.in_wave(gates::MAGIC_MANA_BONUSES) {
+            let mana: Vec<&Values> = self
+                .map
+                .catalog()
+                .relic_passives(kind)
+                .iter()
+                .filter(|p| !p.mana.is_empty() && !p.conditions.contains(&Condition::Never))
+                .map(|p| &p.mana)
+                .collect();
+            if !mana.is_empty() {
+                hash.record(&("BN relic mana", mana))?;
+            }
+        }
         Ok(())
     }
 
@@ -370,10 +411,12 @@ impl World<'_> {
             return Vec::new();
         };
         let passives = self.map.catalog().relic_passives(item.kind);
+        let mana_ok = self.in_wave(gates::MAGIC_MANA_BONUSES);
         let names: BTreeSet<&str> = passives
             .iter()
             .flat_map(|passive| &passive.unsupported)
             .map(String::as_str)
+            .filter(|name| !mana_ok || !matches!(*name, "MANA_CAP" | "MANA_REGEN"))
             .collect();
         names.into_iter().collect()
     }

@@ -57,6 +57,39 @@ pub(crate) struct CutRange {
     pub max: u16,
 }
 
+/// BN mutation mana modifiers (`src/mutation_data.cpp:426-428`), always parsed
+/// independently of `--features lua` and omitted from older mutation hashes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ManaPerks {
+    pub modifier: i32,
+    pub multiplier: Option<f32>,
+    pub regen_multiplier: Option<f32>,
+}
+
+impl ManaPerks {
+    fn read(row: &Value) -> Result<Self> {
+        let modifier = row["mana_modifier"]
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map_or(0, |n| n as i32);
+        let mult = |key: &str| -> Result<Option<f32>> {
+            let Some(raw) = row.get(key) else {
+                return Ok(None);
+            };
+            let n = raw
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.)
+                .context("invalid mutation mana multiplier")?;
+            Ok(Some(n as f32))
+        };
+        Ok(Self {
+            modifier,
+            multiplier: mult("mana_multiplier")?,
+            regen_multiplier: mult("mana_regen_multiplier")?,
+        })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mutation {
     #[serde(skip)]
@@ -121,6 +154,8 @@ pub struct Mutation {
     pub modifiers: MutationModifiers,
     #[serde(skip)]
     pub(crate) reading_speed: Option<f32>,
+    #[serde(skip)]
+    pub(crate) mana: ManaPerks,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) perks: perks::Perks,
@@ -306,6 +341,7 @@ pub(super) fn resolve(
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
         branch.diet = super::DietTraits::read(food_enchantments);
         branch.bleed_resist = row["bleed_resist"].as_u64().unwrap_or(0) > 0;
+        branch.mana = ManaPerks::read(&row)?;
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;
