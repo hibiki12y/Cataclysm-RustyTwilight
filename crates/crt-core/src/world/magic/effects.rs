@@ -125,7 +125,9 @@ impl World<'_> {
             ensure!(
                 self.spell_progression()
                     && ids.insert(&e.spell)
-                    && self.knows_effect_source(&e.spell, e.level)
+                    && (self.knows_effect_source(&e.spell, e.level)
+                        || (self.in_wave(super::super::gates::RELIC_HIT_EFFECTS)
+                            && self.map.catalog().is_hit_effect_spell(&e.spell, e.level)))
                     && (1..=r.intensity_cap).contains(&e.intensity)
                     && (1..=longest).contains(&e.seconds)
                     && (r.status.is_some() || !exact && r.damage_per_turn(e.level) > 0)

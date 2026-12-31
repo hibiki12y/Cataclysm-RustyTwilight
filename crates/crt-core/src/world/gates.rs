@@ -305,6 +305,7 @@ pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
+pub const RELIC_HIT_EFFECTS: u16 = OPEN; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
