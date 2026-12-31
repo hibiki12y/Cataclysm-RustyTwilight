@@ -253,6 +253,11 @@ mod tests {
         cur.reveal_terrain_at([203, -155], -2, 60, &targets);
         assert!(cur.chart_shows([205, -160, -2], "subway_ns"));
         assert!(cur.chart_shows([205, -160, -2], "subway_esw"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_wn"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_north"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_east"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_south"));
+        assert!(cur.chart_shows([205, -160, -2], "subway_end_west"));
         assert!(cur.chart_shows([205, -160, -2], "lab_train_depot_north"));
         assert!(!cur.chart_shows([205, -160, -2], "subway_depot_unrelated"));
         assert!(!cur.chart_shows([205, -160, 0], "subway_ns"));
