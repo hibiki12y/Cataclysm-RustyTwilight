@@ -1431,6 +1431,14 @@ pub(super) fn drive_refusal(why: &crt_core::vehicles::DriveRefusal) -> crate::me
         ),
         CannotRoll => ("이 차량은 굴러갈 수 없습니다.", "The vehicle cannot roll."),
         NoSteering => ("조향할 수 없습니다.", "Steering is unavailable."),
+        AlignCardinalBorder => (
+            "지역 경계를 넘기 전에 동·서·남·북 중 한 방향으로 정렬하세요.",
+            "Align straight (N/S/E/W) before crossing the area boundary.",
+        ),
+        OutOfFuel => (
+            "연료나 배터리가 부족합니다.",
+            "Not enough fuel or battery power.",
+        ),
     };
     crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en)
 }

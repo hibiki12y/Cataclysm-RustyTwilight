@@ -581,4 +581,20 @@ fn drive_refusals_return_localized_said_messages() {
         drive_refusal(&DriveRefusal::InsufficientWheels).text(Language::Ko),
         "바퀴 지지가 부족해 지상에서 이동할 수 없습니다."
     );
+    assert_eq!(
+        drive_refusal(&DriveRefusal::AlignCardinalBorder).text(Language::En),
+        "Align straight (N/S/E/W) before crossing the area boundary."
+    );
+    assert_eq!(
+        drive_refusal(&DriveRefusal::AlignCardinalBorder).text(Language::Ko),
+        "지역 경계를 넘기 전에 동·서·남·북 중 한 방향으로 정렬하세요."
+    );
+    assert_eq!(
+        drive_refusal(&DriveRefusal::OutOfFuel).text(Language::En),
+        "Not enough fuel or battery power."
+    );
+    assert_eq!(
+        drive_refusal(&DriveRefusal::OutOfFuel).text(Language::Ko),
+        "연료나 배터리가 부족합니다."
+    );
 }

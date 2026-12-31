@@ -435,11 +435,12 @@ impl World<'_> {
                         || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
                         && saved
                             .whole(v)
-                            .source_with_flags(
+                            .source_with_load(
                                 data,
                                 2,
                                 self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
                                 self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+                                self.drive_load(v.speed, v.speed),
                             )
                             .is_some(),
                     "invalid wheel support or drive power"

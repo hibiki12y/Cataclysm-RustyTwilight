@@ -31,6 +31,8 @@ pub enum DriveRefusal {
     NoMovement,
     CannotRoll,
     NoSteering,
+    AlignCardinalBorder,
+    OutOfFuel,
 }
 
 impl std::fmt::Display for DriveRefusal {
@@ -53,6 +55,10 @@ impl std::fmt::Display for DriveRefusal {
             Self::NoMovement => "no movement requested",
             Self::CannotRoll => "vehicle cannot roll",
             Self::NoSteering => "steering unavailable",
+            Self::AlignCardinalBorder => {
+                "align straight (N/S/E/W) before crossing the area boundary"
+            }
+            Self::OutOfFuel => "not enough fuel or battery power",
         })
     }
 }
@@ -361,10 +367,18 @@ impl World<'_> {
                     return self.ignite(id, false);
                 }
                 let hull = lead.as_ref().unwrap_or(&v);
+                let ready = (aboard == Some(id) && self.berth(&v, &data) == Some(self.player)
+                    || remote)
+                    && !running;
+                let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+                if ready && self.drive_source(hull, &data, 2).is_none() {
+                    ensure!(
+                        !self.whole(hull).has_working_engine(&data, animal),
+                        DriveRefusal::OutOfFuel
+                    );
+                }
                 ensure!(
-                    (aboard == Some(id) && self.berth(&v, &data) == Some(self.player) || remote)
-                        && !running
-                        && self.drive_source(hull, &data, 2).is_some(),
+                    ready && self.drive_source(hull, &data, 2).is_some(),
                     DriveRefusal::EngineUnavailable
                 );
                 self.ensure_nobody_stands_in(hull)?;
@@ -829,18 +843,19 @@ impl World<'_> {
         } else if powered_move
             && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some())
         {
+            let load = self.drive_load(before, speed);
             for _ in 0..turns {
                 // A mine can destroy the engine or the fuel tank on the
                 // paid move. Never roll back the detonation in that case.
                 if !v.engine_on
                     && self.wheel_hit().is_some_and(|hit| hit.exploded)
-                    && self.drive_source(v, data, cost).is_none()
+                    && self.drive_source_at(v, data, cost, load).is_none()
                 {
                     break;
                 }
                 let source = self
-                    .drive_source(v, data, cost)
-                    .context("insufficient fuel or charge")?;
+                    .drive_source_at(v, data, cost, load)
+                    .context(DriveRefusal::OutOfFuel)?;
                 self.burn_from(v, data, source)?;
             }
         }
@@ -938,7 +953,19 @@ impl World<'_> {
             // whatever hangs on its rotors.
             v.engine_on |= flying && running && self.drive_source(v, data, 2).is_some();
             report.collision = true;
-        } else if self.drive_source(v, data, 2).is_none() {
+        } else if self
+            .drive_source_at(
+                v,
+                data,
+                2,
+                if v.speed == 0 {
+                    1000
+                } else {
+                    self.drive_load(v.speed, v.speed)
+                },
+            )
+            .is_none()
+        {
             v.engine_on = false;
             v.speed = 0;
         }
