@@ -161,7 +161,6 @@ pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
-pub const DEBUG_DREAM_MENU: u16 = OPEN; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const EFFECT_BASE_ENCHANTMENTS: u16 = OPEN; // #397 effect_type base_enchantments values and hit effects
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
