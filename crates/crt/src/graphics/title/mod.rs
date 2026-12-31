@@ -522,7 +522,7 @@ impl Window<'_, '_, '_> {
                 return Ok(());
             }
             if paths.save.is_some() {
-                slot.save(&game)?;
+                autosave.save_exit_slot(&slot, self.client.slots.active_path(), load, &game)?;
             }
             autosave.save(&game)
         });

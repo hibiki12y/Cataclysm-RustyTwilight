@@ -587,3 +587,91 @@ fn rejected_save_keeps_original_and_writes_recovery_sidecar() {
     assert!(rec2["recent_commands"].as_str().unwrap().contains("555"));
     assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 3);
 }
+
+/// What: `Slot::latest_save` selects the newest nonempty valid save across
+/// `--autosave` and all four manual slots derived from `--save`, applying
+/// manual-over-auto and lower-slot tie-breaking while skipping empty or
+/// invalid candidates.
+/// Why: issue `#320` left Continue ignoring newer F3 slots without autosave.
+/// How: write real encoded checkpoints with controlled mtimes, add an empty
+/// and a corrupt newer file, and assert which path `Slot::latest_save` picks.
+#[test]
+fn slot_latest_save_picks_newest_valid_slot_with_tie_rules() {
+    let tmp = Sandbox::new();
+    let data = crate::tests::catalog();
+    let auto = tmp.0.join("auto.json");
+    let slot_paths = Slot::paths(&tmp.0.join("hero.json"));
+    let [ref s1, ref s2, ref s3, ref s4] = slot_paths;
+
+    let mut game = Session::new(
+        Start {
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let bytes = encode(data, &game).unwrap();
+    game.replay(".").unwrap();
+    let later = encode(data, &game).unwrap();
+
+    let set_time = |p: &Path, secs: u64| {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs);
+        OpenOptions::new()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    };
+
+    // Only slot 2 exists without autosave.
+    fs::write(s2, &later).unwrap();
+    set_time(s2, 20);
+    assert_eq!(Slot::latest_save(None, Some(s1.as_path())).unwrap().0, *s2);
+
+    // Slot 2 newer than slot 1 without autosave.
+    fs::write(s1, &bytes).unwrap();
+    set_time(s1, 10);
+    assert_eq!(Slot::latest_save(None, Some(s1.as_path())).unwrap().0, *s2);
+
+    // Corrupt newer slot 3 and empty newer slot 4 are skipped.
+    fs::write(s3, b"not-json").unwrap();
+    set_time(s3, 30);
+    fs::write(s4, b"").unwrap();
+    set_time(s4, 40);
+    assert_eq!(Slot::latest_save(None, Some(s1.as_path())).unwrap().0, *s2);
+
+    // Slot 3 with corrupt primary and valid backup counts as valid.
+    fs::write(tmp.0.join("hero.json.slot3.bak"), &later).unwrap();
+    assert_eq!(Slot::latest_save(None, Some(s1.as_path())).unwrap().0, *s3);
+    fs::remove_file(s3).unwrap();
+    fs::remove_file(tmp.0.join("hero.json.slot3.bak")).unwrap();
+
+    // Timestamp tie: manual slot 2 beats autosave; slot 1 beats slot 2.
+    fs::write(&auto, &bytes).unwrap();
+    set_time(&auto, 20);
+    assert_eq!(
+        Slot::latest_save(Some(auto.as_path()), Some(s1.as_path()))
+            .unwrap()
+            .0,
+        *s2
+    );
+    set_time(s1, 20);
+    assert_eq!(
+        Slot::latest_save(Some(auto.as_path()), Some(s1.as_path()))
+            .unwrap()
+            .0,
+        *s1
+    );
+
+    // Newer autosave wins over all manual slots.
+    set_time(&auto, 50);
+    assert_eq!(
+        Slot::latest_save(Some(auto.as_path()), Some(s1.as_path()))
+            .unwrap()
+            .0,
+        auto
+    );
+}

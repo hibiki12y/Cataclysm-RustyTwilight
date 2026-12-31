@@ -34,24 +34,44 @@ pub(crate) struct Slots {
     pub manual_chosen: bool,
     pub selected: Option<usize>,
     pub pending: Option<Action>,
+    /// Cached slot occupancy refreshed on startup, slot screen open, and I/O.
+    pub used: [bool; 4],
 }
 
 impl Slots {
     pub fn new(path: &Path) -> Self {
-        let paths = std::array::from_fn(|i| {
-            let mut name = path.as_os_str().to_owned();
-            if i > 0 {
-                name.push(format!(".slot{}", i + 1));
-            }
-            PathBuf::from(name)
-        });
+        let paths = checkpoint::Slot::paths(path);
+        let used = std::array::from_fn(|i| paths[i].exists());
         Self {
             paths,
             active: 0,
             manual_chosen: false,
             selected: None,
             pending: None,
+            used,
         }
+    }
+
+    /// Initialize slots with `active` matching `load` when resuming one of
+    /// the four manual slots. Resuming an autosave leaves `active = 0`.
+    pub fn for_load(path: &Path, load: Option<&Path>) -> Self {
+        let mut slots = Self::new(path);
+        if let Some(load) = load {
+            let load_canon = std::fs::canonicalize(load).ok();
+            if let Some(index) = slots.paths.iter().position(|candidate| {
+                candidate == load
+                    || load_canon.as_ref().is_some_and(|lc| {
+                        std::fs::canonicalize(candidate).ok().as_ref() == Some(lc)
+                    })
+            }) {
+                slots.active = index;
+            }
+        }
+        slots
+    }
+
+    fn refresh_used(&mut self) {
+        self.used = std::array::from_fn(|i| self.paths[i].exists());
     }
 
     /// Path of the currently active save slot.
@@ -60,6 +80,9 @@ impl Slots {
     }
 
     pub fn select(&mut self, selected: Option<usize>) {
+        if selected.is_some() {
+            self.refresh_used();
+        }
         self.selected = selected;
         self.pending = None;
     }
@@ -104,6 +127,7 @@ impl Slots {
             storage.autosave.check_alternate(path, storage.load)?;
         }
         if action == Action::Read && !path.try_exists()? {
+            self.used[index] = false;
             self.pending = None;
             anyhow::bail!("save slot is empty");
         }
@@ -111,6 +135,7 @@ impl Slots {
             && (action == Action::Read || path.try_exists()?)
             && self.pending != Some(action)
         {
+            self.used[index] = true;
             self.pending = Some(action);
             return Ok(false);
         }
@@ -161,8 +186,10 @@ impl Slots {
                 *game = restored;
             }
         }
+        self.used[index] = true;
         self.active = index;
         self.manual_chosen = true;
+        storage.autosave.set_active_slot(path);
         self.select(None);
         Ok(true)
     }
@@ -464,6 +491,138 @@ mod tests {
         assert!(format!("{err:#}").contains("empty"), "got: {err:#}");
         assert_eq!(slots.pending, None);
         assert_eq!(slots.active, 0);
+        drop(autosave);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What: switching active slots by either loading slot 2 or saving to an
+    /// empty slot 2 redirects normal exit saving to slot 2, leaving slot 1 and
+    /// its backup untouched; `for_load` also activates the resumed manual slot
+    /// while leaving an autosave on slot 0.
+    /// Why: covers `#295` (SDL/direct exit saves to active slot) and `#320`.
+    /// How: exercise both `Action::Read` and empty `Action::Write` on slot 2,
+    /// call `Autosave::save_exit_slot`, and verify exact file bytes on disk.
+    #[test]
+    fn switching_slots_redirects_exit_save_and_for_load_sets_active() {
+        let root =
+            std::env::temp_dir().join(format!("crt-slots-exit-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let data = crate::tests::catalog();
+        let path = root.join("trip.json");
+        let bak_path = root.join("trip.json.bak");
+        let auto_path = root.join("auto.json");
+        let manual = Slot {
+            path: &path,
+            data_dir: &data_dir,
+            data,
+        };
+        let mut game_s1 = Session::new(
+            crate::mission::Start {
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        manual.save(&game_s1).unwrap();
+        let s1_prev = std::fs::read(&path).unwrap();
+        game_s1.replay(".").unwrap();
+        manual.save(&game_s1).unwrap();
+        let s1_bytes = std::fs::read(&path).unwrap();
+        let s1_bak = std::fs::read(&bak_path).unwrap();
+        assert_eq!(s1_bak, s1_prev);
+
+        // Case 1: load existing slot 2, advance one turn, exit-save writes slot 2 only.
+        let mut slots = Slots::for_load(&path, Some(&path));
+        assert_eq!(slots.active, 0);
+        let mut game_s2 = Session::new(
+            crate::mission::Start {
+                seed: Some(77),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        game_s2.replay("..").unwrap();
+        std::fs::write(&slots.paths[1], checkpoint::encode(data, &game_s2).unwrap()).unwrap();
+
+        let mut autosave = Autosave::new(&manual, None, Some(&path), &game_s1).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: None,
+            load: Some(&path),
+        };
+        slots.select(Some(1));
+        assert!(!slots
+            .apply(Action::Read, &mut game_s1, &mut storage)
+            .unwrap());
+        assert!(slots
+            .apply(Action::Read, &mut game_s1, &mut storage)
+            .unwrap());
+        assert_eq!(slots.active, 1);
+        game_s1.replay(".").unwrap();
+        let expected_s2 = checkpoint::encode(data, &game_s1).unwrap();
+        let active = storage.autosave.active_slot().unwrap_or(manual.path);
+        assert_eq!(active, slots.paths[1].as_path());
+        storage
+            .autosave
+            .save_exit_slot(&manual, active, storage.load, &game_s1)
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), s1_bytes);
+        assert_eq!(std::fs::read(&bak_path).unwrap(), s1_bak);
+        assert_eq!(std::fs::read(&slots.paths[1]).unwrap(), expected_s2);
+
+        // Case 2: save into empty slot 2, advance one turn, exit-save writes slot 2 only.
+        std::fs::remove_file(&slots.paths[1]).unwrap();
+        let mut live = Session::new(
+            crate::mission::Start {
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        live.replay(".").unwrap();
+        let mut autosave2 = Autosave::new(&manual, None, Some(&path), &live).unwrap();
+        let mut storage2 = Storage {
+            manual: &manual,
+            autosave: &mut autosave2,
+            maps: None,
+            load: Some(&path),
+        };
+        let mut slots2 = Slots::new(&path);
+        assert!(!slots2.used[1]);
+        slots2.select(Some(1));
+        assert!(slots2
+            .apply(Action::Write, &mut live, &mut storage2)
+            .unwrap());
+        assert!(slots2.used[1]);
+        live.replay(".").unwrap();
+        let expected_empty_s2 = checkpoint::encode(data, &live).unwrap();
+        let active2 = storage2.autosave.active_slot().unwrap_or(manual.path);
+        assert_eq!(active2, slots2.paths[1].as_path());
+        storage2
+            .autosave
+            .save_exit_slot(&manual, active2, storage2.load, &live)
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), s1_bytes);
+        assert_eq!(std::fs::read(&bak_path).unwrap(), s1_bak);
+        assert_eq!(std::fs::read(&slots2.paths[1]).unwrap(), expected_empty_s2);
+
+        // `for_load` selects matching manual slot (including non-canonical form)
+        // and leaves autosave at slot 0.
+        let non_canon = root.join(".").join("trip.json.slot2");
+        assert_eq!(Slots::for_load(&path, Some(&non_canon)).active, 1);
+        assert_eq!(Slots::for_load(&path, Some(&auto_path)).active, 0);
+        assert!(!Slots::for_load(&path, Some(&auto_path)).manual_chosen);
+
+        drop(autosave2);
         drop(autosave);
         std::fs::remove_dir_all(&root).unwrap();
     }

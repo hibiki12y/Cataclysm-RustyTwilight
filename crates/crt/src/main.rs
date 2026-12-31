@@ -1684,7 +1684,21 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         // The progress is kept without being asked for a file.
         let path = save_path.get_or_insert_with(|| mission::tutorial::save_path(None));
         if path.try_exists()? {
-            saved = Some(checkpoint::load(path)?);
+            let loaded = checkpoint::load(path)?;
+            if !loaded.tutorial && !loaded.first_tutorial() {
+                return Err(Notice::new(
+                    format!(
+                        "{}에는 튜토리얼이 아닌 저장 게임이 있습니다. 다른 파일을 선택하세요",
+                        path.display()
+                    ),
+                    format!(
+                        "{} holds a game that is not the tutorial. Choose another file",
+                        path.display()
+                    ),
+                )
+                .into());
+            }
+            saved = Some(loaded);
         } else if Path::new(mission::tutorial::FIRST_SAVE).exists() {
             mission::tutorial::tell_new(language);
         }
@@ -2417,6 +2431,12 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 let game = game.with_context(|| format!("loading {}", Path::display(path)))?;
                 prepare(game, Some(path))
             };
+            let latest_path = if saved.is_none() && web_server.is_some() && create_in_browser {
+                checkpoint::Slot::latest_save(autosave_path.as_deref(), save_path.as_deref())
+                    .map(|(path, _)| path)
+            } else {
+                None
+            };
             let (mut session, mut autosave, loaded_from) = match saved {
                 Some(saved) => {
                     let path = load_path.as_deref().or(save_path.as_deref());
@@ -2475,9 +2495,9 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                         Ok(session)
                     };
                     if let Some(server) = web_server.as_mut().filter(|_| create_in_browser) {
-                        let resume =
-                            checkpoint::latest_save(autosave_path.as_deref(), save_path.as_deref())
-                                .map(|(path, _)| move || restore(checkpoint::load(path)?, path));
+                        let resume = latest_path
+                            .as_deref()
+                            .map(|path| move || restore(checkpoint::load(path)?, path));
                         let Some(ready) = server.create(
                             &data,
                             seed,
@@ -2556,9 +2576,13 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 && (!interactive || session.mission.phase != Phase::Dead)
             {
                 autosave.flush()?;
-                if save_path.is_some() {
-                    slot.save(&session)
-                        .with_context(|| format!("saving {}", slot.path.display()))?;
+                if save_path.is_some()
+                    && (!interactive
+                        || autosave.active_slot().is_some()
+                        || !autosave.loaded_from_auto(loaded_from)?)
+                {
+                    let active = autosave.active_slot().unwrap_or(slot.path);
+                    autosave.save_exit_slot(&slot, active, loaded_from, &session)?;
                 }
                 autosave.save(&session)?;
             }

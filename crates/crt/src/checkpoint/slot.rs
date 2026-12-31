@@ -98,6 +98,23 @@ fn check_revision(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Match `load`'s validation rules without logging warnings while scanning
+/// candidate slots for `Continue`.
+fn has_valid_checkpoint(path: &Path) -> bool {
+    if let Ok(bytes) = read(path) {
+        if parse(&bytes).is_ok() {
+            return true;
+        }
+        if check_revision(&bytes).is_err() {
+            return false;
+        }
+    }
+    sibling(path, ".bak")
+        .ok()
+        .and_then(|bak| read(&bak).ok())
+        .is_some_and(|bytes| parse(&bytes).is_ok())
+}
+
 /// Recovery is read-only. Do not hide an unsupported revision, follow a
 /// symlink or silently fall back after a change to the BN data or rules.
 pub(super) fn load(path: &Path) -> Result<Checkpoint> {
@@ -304,6 +321,46 @@ pub struct Slot<'a> {
 }
 
 impl Slot<'_> {
+    /// Sibling paths for manual slots 1..=4.
+    pub(crate) fn paths(path: &Path) -> [PathBuf; 4] {
+        std::array::from_fn(|i| {
+            let mut name = path.as_os_str().to_owned();
+            if i > 0 {
+                name.push(format!(".slot{}", i + 1));
+            }
+            PathBuf::from(name)
+        })
+    }
+
+    /// Pick the newest nonempty valid save across `--autosave` and all four
+    /// manual slots derived from `--save`. On a timestamp tie, manual wins
+    /// over automatic and lower-numbered manual slots win over higher ones.
+    pub(crate) fn latest_save(
+        automatic: Option<&Path>,
+        manual: Option<&Path>,
+    ) -> Option<(PathBuf, SystemTime)> {
+        let mut candidates: Vec<(PathBuf, SystemTime, u8)> = Vec::with_capacity(5);
+        if let Some(auto) = automatic {
+            if let Some(time) = checkpoint_time(auto) {
+                candidates.push((auto.to_path_buf(), time, 0));
+            }
+        }
+        if let Some(manual) = manual {
+            for (i, path) in Self::paths(manual).into_iter().enumerate() {
+                if let Some(time) = checkpoint_time(&path) {
+                    if !candidates.iter().any(|(seen, _, _)| seen == &path) {
+                        candidates.push((path, time, (4 - i) as u8));
+                    }
+                }
+            }
+        }
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+        candidates
+            .into_iter()
+            .find(|(path, _, _)| has_valid_checkpoint(path))
+            .map(|(path, time, _)| (path, time))
+    }
+
     fn validate(&self) -> Result<PathBuf> {
         if Catalog::is_data_file(self.path) {
             ensure!(
@@ -472,6 +529,7 @@ fn write_job_inner(job: &WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Resu
 pub struct Autosave<'a> {
     primary: &'a Path,
     slot: Option<Slot<'a>>,
+    active_slot: Option<PathBuf>,
     saved_at: u64,
     zone: String,
     retry_needed: bool,
@@ -527,6 +585,7 @@ impl<'a> Autosave<'a> {
         Ok(Self {
             primary: manual.path,
             slot,
+            active_slot: None,
             saved_at: session.mission.world.elapsed_moves(),
             zone: session.mission.world.active_zone().to_owned(),
             retry_needed: false,
@@ -622,6 +681,40 @@ impl<'a> Autosave<'a> {
             }
         }
         sent
+    }
+
+    /// Record the manual slot path after a successful in-game slot save or load.
+    pub(crate) fn set_active_slot(&mut self, path: &Path) {
+        self.active_slot = Some(path.to_path_buf());
+    }
+
+    /// Return the manual slot chosen during play, if any.
+    pub(crate) fn active_slot(&self) -> Option<&Path> {
+        self.active_slot.as_deref()
+    }
+
+    /// Persist a normal client exit to `active`, validating alternate-slot
+    /// isolation when the player switched away from `manual.path`.
+    pub(crate) fn save_exit_slot(
+        &self,
+        manual: &Slot<'_>,
+        active: &Path,
+        load: Option<&Path>,
+        session: &Session,
+    ) -> Result<()> {
+        self.flush()?;
+        if active == manual.path {
+            manual.save(session)
+        } else {
+            self.check_alternate(active, load)?;
+            let target = Slot {
+                path: active,
+                data: manual.data,
+                data_dir: manual.data_dir,
+            };
+            self.save_slot(&target, session)
+        }
+        .with_context(|| format!("saving {}", active.display()))
     }
 
     /// A checkpoint restored from the automatic path has no manual slot identity.
