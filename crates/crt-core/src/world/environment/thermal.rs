@@ -449,6 +449,7 @@ impl World<'_> {
             ambient
         };
         let regulated = self.bionic_active("bio_climate");
+        let climate_ench = self.relic_climate_control();
         let climate_gear = self.in_wave(crate::world::gates::SM_CLIMATE_GEAR);
         // A legacy body-temperature unit is 2 mC. The lower adjustment
         // always applies. Only use the rest to approach normal temperature.
@@ -524,6 +525,9 @@ impl World<'_> {
             }
             if regulated {
                 target = target.clamp(3500, 3900);
+            }
+            if let Some(ench) = &climate_ench {
+                target = ench.adjust(p.part, target);
             }
             // One minute of BN's exponential relaxation in air or water.
             let rate = if in_water { 0.3812166082 } else { 0.1130795633 };

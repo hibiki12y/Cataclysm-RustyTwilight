@@ -26,6 +26,7 @@ pub(crate) fn spiral(center: Pos, radius: i32) -> Vec<Pos> {
 }
 
 impl ScenarioMap {
+    #[cfg(test)]
     pub(crate) fn find(
         data: &Catalog,
         seed: u64,
@@ -33,7 +34,25 @@ impl ScenarioMap {
         bordered: bool,
         region_rules: bool,
     ) -> Result<Self> {
-        let source = data.geography()?;
+        Self::find_for_wave(
+            data,
+            seed,
+            location,
+            bordered,
+            crate::Wave::CURRENT,
+            region_rules,
+        )
+    }
+
+    pub(crate) fn find_for_wave(
+        data: &Catalog,
+        seed: u64,
+        location: &StartLocation,
+        bordered: bool,
+        wave: crate::Wave,
+        region_rules: bool,
+    ) -> Result<Self> {
+        let source = data.geography()?.of_wave(Some(wave));
         let origin = location.absolute_place_location;
         let center = [origin.x, origin.y];
         ensure!(!location.targets.is_empty(), "missing starting terrain");
@@ -65,6 +84,7 @@ impl ScenarioMap {
                 fingerprint: hash.finish(),
                 bordered,
                 seed,
+                wave: Some(wave),
                 extra: None,
                 labs: LabRules::Plain,
                 region_rules,

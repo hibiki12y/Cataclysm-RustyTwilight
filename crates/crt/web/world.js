@@ -1,11 +1,11 @@
 /** The setup of a new world, which comes before its survivor as in BN. It
  * edits a choice in the browser. The server loads the mods at the end. */
-import { box, button, field, input, make, span } from './creation.js?v=cg27';
+import { box, button, field, input, make, span } from './creation.js?v=cg28';
 import {
   MOD_TABS, addMod, blockedMod, changedOptions, conflictsWith, creationRules, fixedOption, indexMods, isPlainWorld, listMods, loadMods,
   modCount, modTitle, moveMod, nameProblem, needsOf, newWorld, optionValue, parseOption, putWorld, readWorlds, removeMod, restoreWorld,
   showOption, stepOption, usableWorld, usesDefaultMods, withOption, worldError,
-} from './world-model.js?v=cg27';
+} from './world-model.js?v=cg28';
 
 const PAGES = Object.freeze([
   ['mods', '모드', 'Mods'],
@@ -74,6 +74,7 @@ export class WorldMaker {
     this.cursor = { all: null, order: null, options: null };
     this.notice = '';
     this.problem = null;
+    this.optionError = null;
     this.loading = null;
     const version = ++this.opening;
     this.wait(this.tr('모드 목록을 읽는 중…', 'Reading the list of mods…'));
@@ -181,11 +182,16 @@ export class WorldMaker {
 
   go(page) {
     if (this.busy) return;
+    const restored = this.optionError?.before;
+    this.optionError = null;
     this.page = page;
     this.query = '';
     this.notice = '';
     this.problem = null;
     this.render();
+    if (restored !== undefined) {
+      this.say(this.tr(`범위를 벗어나 이전 값(${restored})으로 되돌렸습니다.`, `Out of range; restored ${restored}.`), true);
+    }
     document.getElementById('wd-tab-' + page).focus({ preventScroll: true });
   }
 
@@ -201,6 +207,16 @@ export class WorldMaker {
    * works from every page, because a world is complete at any time. */
   async start() {
     if (this.busy) return;
+    if (this.optionError && this.page === 'options') {
+      const { min, max, percent, value } = this.optionError;
+      const unit = percent ? '%' : '';
+      this.say(this.tr(
+        `설정 값이 올바르지 않습니다(${value}). ${min}${unit}–${max}${unit} 사이의 값을 입력하거나 Enter로 이전 값을 되돌리세요.`,
+        `Invalid option value (${value}). Enter a value between ${min}${unit} and ${max}${unit}, or press Enter to restore the previous value.`,
+      ), true);
+      return document.getElementById('wd-value')?.focus();
+    }
+    this.optionError = null;
     if (nameProblem(this.world.name)) {
       if (this.page !== 'finish') this.go('finish');
       return document.getElementById('wd-name').focus();
@@ -260,6 +276,7 @@ export class WorldMaker {
     this.lang = this.lang === 'ko' ? 'en' : 'ko';
     this.onLanguage?.(this.lang);
     this.notice = '';
+    this.optionError = null;
     const id = document.activeElement?.id;
     const inList = document.activeElement?.closest('.wd-list');
     this.shell();
@@ -604,7 +621,8 @@ export class WorldMaker {
     const { key, target } = event;
     if (key === 'Escape') {
       event.preventDefault();
-      return this.escape();
+      if (!event.repeat) this.escape();
+      return;
     }
     if (!this.tabs?.isConnected || this.busy) return;
     if (key === 'F2') {
@@ -614,7 +632,12 @@ export class WorldMaker {
     if (target.matches('input, select, textarea')) {
       if (['Enter', 'ArrowDown'].includes(key) && (target === this.search || (key === 'Enter' && target.id === 'wd-value'))) {
         event.preventDefault();
+        const restored = key === 'Enter' && target.id === 'wd-value' ? this.optionError?.before : undefined;
+        this.optionError = null;
         if (this.page === 'options') this.renderOptions();
+        if (restored !== undefined) {
+          this.say(this.tr(`범위를 벗어나 이전 값(${restored})으로 되돌렸습니다.`, `Out of range; restored ${restored}.`), true);
+        }
         this.focusRow();
       } else if (key === 'Enter' && target.id === 'wd-name' && !event.repeat) {
         event.preventDefault();
@@ -625,6 +648,10 @@ export class WorldMaker {
     if (/^[1-9]$/.test(key) && Number(key) <= this.pages.length) {
       event.preventDefault();
       return this.go(this.pages[Number(key) - 1][0]);
+    }
+    if (event.repeat && (key === 'Enter' || key === ' ') && target.matches('button')) {
+      event.preventDefault();
+      return;
     }
     if (key === 'Enter' && (target.matches('.cg-tab[aria-current]') || target === this.dialog)) {
       event.preventDefault();
@@ -722,6 +749,7 @@ export class WorldMaker {
   }
 
   renderOptions() {
+    this.optionError = null;
     const t = (ko, en) => this.tr(ko, en);
     const rows = this.optionRows();
     const list = this.lists.options;
@@ -828,22 +856,59 @@ export class WorldMaker {
         `This only counts while "${this.index.options.get(option.requires).name.en}" is on.`)));
     }
     if (kind.type === 'int' || kind.type === 'float') {
+      const unit = kind.percent ? '%' : '';
       const edit = input('wd-value', String(value), '');
       edit.inputMode = kind.min < 0 ? 'text' : kind.type === 'int' ? 'numeric' : 'decimal';
       edit.disabled = Boolean(fixed);
-      edit.addEventListener('input', () => {
-        const typed = parseOption(option, edit.value);
-        edit.setAttribute('aria-invalid', String(typed === null));
-        if (typed === null) return;
-        this.world.options = withOption(this.index, this.world.options, id, typed);
-        // Drawing the list anew here would swallow a click on it.
+      const error = make('p', 'cg-bad wd-note');
+      error.id = 'wd-value-error';
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      edit.setAttribute('aria-describedby', error.id);
+      const snapshot = () => ({
+        has: Object.hasOwn(this.world.options, id),
+        value: this.world.options[id],
+      });
+      let before = snapshot();
+      edit.addEventListener('focus', () => {
+        if (!this.optionError || this.optionError.id !== id) before = snapshot();
+      });
+      const syncRow = () => {
         const row = this.lists.options.querySelector('.is-current');
+        if (!row) return;
         const text = showOption(option, optionValue(this.index, this.world, id), this.lang);
         row.querySelector('.wd-value').textContent = text;
         row.querySelector('.cg-pick').setAttribute('aria-label', option.name[this.lang] + ': ' + text);
         row.classList.toggle('is-picked', Object.hasOwn(this.world.options, id));
+        if (this.reset) this.reset.disabled = !changedOptions(this.index, this.world).length;
+      };
+      edit.addEventListener('input', () => {
+        const typed = parseOption(option, edit.value);
+        edit.setAttribute('aria-invalid', String(typed === null));
+        if (typed === null) {
+          if (before.has) this.world.options = { ...this.world.options, [id]: before.value };
+          else if (Object.hasOwn(this.world.options, id)) {
+            const next = { ...this.world.options };
+            delete next[id];
+            this.world.options = next;
+          }
+          syncRow();
+          const kept = showOption(option, optionValue(this.index, this.world, id), this.lang);
+          this.optionError = { id, value: edit.value, before: kept, min: kind.min, max: kind.max, percent: kind.percent };
+          error.hidden = false;
+          error.textContent = t(
+            `${kind.min}${unit}–${kind.max}${unit} 사이의 값을 입력하세요. 현재 적용 값: ${kept}`,
+            `Enter a value between ${kind.min}${unit} and ${kind.max}${unit}. Current value: ${kept}`,
+          );
+          return;
+        }
+        this.optionError = null;
+        error.hidden = true;
+        error.textContent = '';
+        this.world.options = withOption(this.index, this.world.options, id, typed);
+        syncRow();
       });
-      this.right.append(field(t('값', 'Value') + ' (' + kind.min + ' – ' + kind.max + (kind.percent ? '%' : '') + ')', edit));
+      this.right.append(field(t('값', 'Value') + ' (' + kind.min + ' – ' + kind.max + unit + ')', edit), error);
     } else if (kind.type === 'choice') {
       this.right.append(box('cg-filters', ...option.choices.map((choice) => {
         const pick = button(choice.name[this.lang], () => this.change(id, choice.id), 'cg-chip');

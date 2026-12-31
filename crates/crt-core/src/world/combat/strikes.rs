@@ -1453,13 +1453,16 @@ impl<'a> World<'a> {
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0)
             * self.held_dodge(now);
         let agility = agility * self.skate_dodge_factor();
+        let bonus_dodge = self.relic_bonus_dodges();
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);
         if state.dodge_turn != turn {
             state.dodge_turn = turn;
             state.dodges = 0;
         }
-        let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
+        let spent = state
+            .dodges
+            .saturating_sub((buffs.dodges + bonus_dodge).max(0) as u32);
         (agility - 2.0 * spent as f32).max(0.0)
     }
 

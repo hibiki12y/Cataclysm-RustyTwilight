@@ -96,6 +96,9 @@ pub(crate) struct Passive {
     /// `MANA_CAP` and `MANA_REGEN` kept out of `values` so released-wave relic hashes stay intact.
     #[serde(skip)]
     pub(crate) mana: Values,
+    /// `BONUS_DODGE` and `CLIMATE_CONTROL*` kept out of `values` so released-wave relic hashes stay intact.
+    #[serde(skip)]
+    pub(crate) bonus: Values,
 }
 
 /// The suffixes of the damage values in enchantment_values.json.
@@ -139,6 +142,10 @@ fn family(id: &str) -> Option<&'static str> {
 
 fn is_mana_value(id: &str) -> bool {
     matches!(id, "MANA_CAP" | "MANA_REGEN")
+}
+
+fn is_bonus_value(id: &str) -> bool {
+    id == "BONUS_DODGE" || id == "CLIMATE_CONTROL" || id.starts_with("CLIMATE_CONTROL_")
 }
 
 fn supported(id: &str) -> bool {
@@ -216,6 +223,21 @@ fn one(effect: &Value) -> Passive {
             if let Some(n) = row["multiply"].as_f64() {
                 if multiplied.insert(id.clone()) {
                     passive.mana.add(&id, 0, n);
+                }
+            }
+            continue;
+        }
+        if is_bonus_value(&id) && !scaled {
+            // Keep released-wave `BN relic passives` hashes and unsupported lists unchanged.
+            passive.unsupported.insert(id.clone());
+            if let Some(n) = row["add"].as_f64() {
+                if added.insert(id.clone()) {
+                    passive.bonus.add(&id, n as i32, 0.);
+                }
+            }
+            if let Some(n) = row["multiply"].as_f64() {
+                if multiplied.insert(id.clone()) {
+                    passive.bonus.add(&id, 0, n);
                 }
             }
             continue;

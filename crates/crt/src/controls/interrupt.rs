@@ -41,6 +41,9 @@ pub(crate) enum Distraction {
     Attacked,
     HostileFar,
     HostileNear,
+    TalkedTo,
+    Asthma,
+    WeatherChange,
     /// BN's alarm is an alert, independent of the manager's noise switch.
     Alert,
 }
@@ -48,7 +51,16 @@ pub(crate) enum Distraction {
 use Distraction::*;
 
 impl Distraction {
-    const ALL: [Self; 5] = [Noise, Pain, Attacked, HostileFar, HostileNear];
+    const ALL: [Self; 8] = [
+        Noise,
+        Pain,
+        Attacked,
+        HostileFar,
+        HostileNear,
+        TalkedTo,
+        Asthma,
+        WeatherChange,
+    ];
 
     /// The name and the explanation of the manager.
     fn words(self, language: Language) -> [&'static str; 2] {
@@ -88,6 +100,27 @@ impl Distraction {
                 tr(
                     "적이 5칸 이내로 접근하면 작업을 중단합니다.",
                     "Interrupts you if an enemy comes within 5 squares.",
+                ),
+            ],
+            TalkedTo => [
+                tr("대화", "Conversation"),
+                tr(
+                    "누군가 대화를 걸면 작업을 중단합니다.",
+                    "Interrupts you if someone starts a conversation.",
+                ),
+            ],
+            Asthma => [
+                tr("천식", "Asthma"),
+                tr(
+                    "천식 발작이 일어나면 작업을 중단합니다.",
+                    "Interrupts you if you have an asthma attack.",
+                ),
+            ],
+            WeatherChange => [
+                tr("날씨 변화", "Weather change"),
+                tr(
+                    "날씨가 위험해지면 작업을 중단합니다.",
+                    "Interrupts you if the weather becomes dangerous.",
                 ),
             ],
         }

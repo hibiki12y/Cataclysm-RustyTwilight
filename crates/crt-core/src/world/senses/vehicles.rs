@@ -139,10 +139,12 @@ impl World<'_> {
         let Some(senses) = self.senses.as_ref() else {
             return;
         };
-        let zone = self.active_zone();
+        let zone = self.active_zone().to_owned();
         let any_vehicle = self.vehicles().any(|v| v.zone == zone);
         let has_moved = self.in_wave(gates::W_VEHICLE_HULL_MEM) && self.has_moved_vehicle_tiles();
-        if !any_vehicle && !has_moved && senses.here.vehicles.is_empty() {
+        let has_departed =
+            self.in_wave(gates::W_VEHICLE_TRANSFER_MEM) && self.has_departed_vehicle_tiles();
+        if !any_vehicle && !has_moved && !has_departed && senses.here.vehicles.is_empty() {
             return;
         }
         let owned;
@@ -163,7 +165,7 @@ impl World<'_> {
         if any_vehicle {
             // First vehicle wins per square, matching `view::sight::Seen`.
             let mut seen_sq = std::collections::BTreeSet::new();
-            for v in self.vehicles().filter(|v| v.zone == zone) {
+            for v in self.vehicles().filter(|v| v.zone == zone.as_str()) {
                 for at in v.parts.iter().filter_map(|p| v.position(p.offset)) {
                     let i = index(&self.map, at);
                     if !seen_sq.insert(i) || !self.can_see_with(pass, at) {
@@ -212,12 +214,50 @@ impl World<'_> {
             Vec::new()
         };
         clears.extend(moved_clear);
-        if updates.is_empty() && clears.is_empty() {
+        let mut parked_clears: Vec<(String, Vec<u32>)> = Vec::new();
+        if has_departed {
+            let boarded = self.boarded_vehicle().map(|v| v.id);
+            let departed = self.take_departed_vehicle_tiles();
+            for (old_zone, vid, old_tiles) in departed {
+                let knew = boarded == Some(vid)
+                    || boarded.is_some_and(|b| self.vehicle(vid).is_some_and(|v| v.base() == b))
+                    || (old_zone == zone.as_str()
+                        && old_tiles
+                            .iter()
+                            .any(|&i| self.can_see_with(pass, point_of(i))))
+                    || self.moved_vehicle_footprint(vid).is_some_and(|now| {
+                        now.iter().any(|&i| self.can_see_with(pass, point_of(i)))
+                    });
+                if !knew {
+                    continue;
+                }
+                if old_zone == zone.as_str() {
+                    for i in old_tiles {
+                        if !occupied_visible.contains(&i) {
+                            clears.push(i);
+                        }
+                    }
+                } else {
+                    parked_clears.push((old_zone, old_tiles));
+                }
+            }
+        }
+        if updates.is_empty() && clears.is_empty() && parked_clears.is_empty() {
             return;
         }
         let Some(senses) = self.senses.as_mut() else {
             return;
         };
+        for (old_zone, tiles) in parked_clears {
+            if let Some(trace) = senses.parked.get_mut(&old_zone) {
+                if tiles.iter().any(|i| trace.vehicles.contains_key(i)) {
+                    let trace = std::sync::Arc::make_mut(trace);
+                    for i in tiles {
+                        trace.clear_vehicle(i);
+                    }
+                }
+            }
+        }
         for i in clears {
             senses.here.clear_vehicle(i);
         }
@@ -464,6 +504,159 @@ mod tests {
 
         let (older, old_at, _) = make(Wave::of_release("0.232.0").unwrap())?;
         assert!(older.remembered_vehicle(old_at).is_some());
+        Ok(())
+    }
+
+    /// What: when a vehicle climbs to another floor or crosses into another
+    /// zone, its remembered hull tiles in the departure zone are cleared on
+    /// `Wave::CURRENT` while `0.235.0` keeps the previous behavior. Why:
+    /// `refresh_vehicle_sight` previously dropped `old.footprints` whenever
+    /// `old.zone != fleet.sight.zone` or the vehicle disappeared from the
+    /// active zone, leaving a ghost fuselage underneath flying aircraft
+    /// (`#290`). How: memorize a parked bicycle in the starting zone, move
+    /// both the vehicle and `zones.active` to a second zone, park the first
+    /// zone's trace, refresh sight and observe.
+    #[test]
+    fn departing_a_zone_clears_departure_vehicle_memory() -> Result<()> {
+        let (data, _) = checkout();
+        let pavement = crate::Cell {
+            terrain: data.terrain("t_pavement").context("pavement")?,
+            furniture: None,
+        };
+        let make = |wave: Wave| -> Result<(World<'static>, String, Point)> {
+            let cells = vec![pavement; 30 * 30];
+            let origin = Point { x: 15, y: 12 };
+            let mut world = World::new(crate::Map::from_cells(data, 30, 30, cells), origin)?;
+            world.set_survivor(Survivor::new(data))?;
+            world.enable_wave(wave)?;
+            let cal = Calendar::new(15, 12, 30).unwrap();
+            world.enable_senses(cal)?;
+            world.enable_vehicles(data.vehicle_catalog()?, cal)?;
+            let old_zone = world.active_zone().to_owned();
+            let old_at = Point { x: 15, y: 14 };
+            let id = world.spawn_vehicle("bicycle", old_at, Direction::North, 0)?;
+            world.observe();
+            assert!(world.remembered_vehicle(old_at).is_some());
+            let next_zone = "upper".to_owned();
+            world.vehicle_mut(id).zone = next_zone.clone();
+            world.zones.active = Some(next_zone.clone());
+            world.refresh_vehicle_sight();
+            world.change_senses_zone(&old_zone, &next_zone);
+            world.observe();
+            Ok((world, old_zone, old_at))
+        };
+
+        let (current, old_zone, old_at) = make(Wave::CURRENT)?;
+        let sq = index(&current.map, old_at);
+        let parked = current
+            .senses
+            .as_ref()
+            .and_then(|s| s.parked.get(&old_zone));
+        assert!(
+            parked.map_or(true, |t| !t.vehicles.contains_key(&sq)),
+            "departure zone kept remembered vehicle tile"
+        );
+
+        let (older, old_zone, old_at) = make(Wave::of_release("0.235.0").unwrap())?;
+        let sq = index(&older.map, old_at);
+        assert!(older.senses.as_ref().unwrap().parked[&old_zone]
+            .vehicles
+            .contains_key(&sq));
+        Ok(())
+    }
+
+    /// What: moving a vehicle inside `old_zone` without calling `observe()`
+    /// and then transferring zones must never leak `old_zone`'s `moved_from`
+    /// indices into the new zone's `senses.here.vehicles`, while clearing both
+    /// pre-move and departure tiles from `old_zone` (`#433`). How: memorize a
+    /// bicycle at `pre_at` behind nothing in `old_zone`, shift it to
+    /// `mid_at` (`refresh_vehicle_sight()` only), park an unrelated bicycle at
+    /// `pre_at` in `upper`, transfer the first bicycle to `upper`, and check
+    /// both zones after `observe()`.
+    #[test]
+    fn zone_transfer_migrates_pending_moved_from_without_clearing_new_zone() -> Result<()> {
+        let (data, _) = checkout();
+        let pavement = crate::Cell {
+            terrain: data.terrain("t_pavement").context("pavement")?,
+            furniture: None,
+        };
+        let wall = crate::Cell {
+            terrain: data.terrain("t_concrete_wall").context("wall")?,
+            furniture: None,
+        };
+        let mut cells = vec![pavement; 30 * 30];
+        // Hide `pre_at` behind a wall in `upper` so only a leaked `moved_from`
+        // entry could clear the unrelated bicycle parked there.
+        for x in 0..30 {
+            cells[14 * 30 + x] = wall;
+        }
+        let mut world = World::new(
+            crate::Map::from_cells(data, 30, 30, cells.clone()),
+            Point { x: 15, y: 12 },
+        )?;
+        world.set_survivor(Survivor::new(data))?;
+        world.enable_wave(Wave::CURRENT)?;
+        let cal = Calendar::new(15, 12, 30).unwrap();
+        world.enable_senses(cal)?;
+        world.enable_vehicles(data.vehicle_catalog()?, cal)?;
+
+        let old_zone = world.active_zone().to_owned();
+        let pre_at = Point { x: 15, y: 16 };
+        let mid_at = Point { x: 15, y: 17 };
+        world.player = Point { x: 17, y: 16 };
+        let mover = world.spawn_vehicle("bicycle", pre_at, Direction::North, 0)?;
+        world.observe();
+        assert!(world.remembered_vehicle(pre_at).is_some());
+
+        // Move inside old_zone without observing, queuing old.moved_from.
+        world.vehicle_mut(mover).origin = mid_at;
+        world.refresh_vehicle_sight();
+        assert!(world.has_moved_vehicle_tiles());
+
+        // Prepare upper zone with an unrelated bicycle memorized at pre_at.
+        let upper = "upper".to_owned();
+        let other = world.spawn_vehicle("bicycle", Point { x: 20, y: 16 }, Direction::North, 0)?;
+        world.vehicle_mut(other).zone = upper.clone();
+        world.vehicle_mut(other).origin = pre_at;
+        let mut upper_trace = Trace::default();
+        let sq_pre = index(&world.map, pre_at);
+        upper_trace.memory.insert(sq_pre, '.');
+        upper_trace.vehicles.insert(
+            sq_pre,
+            RememberedVehicle {
+                part: "saddle".to_owned(),
+                facing: Direction::North,
+                open: false,
+                broken: false,
+                seed: 0,
+            },
+        );
+        world
+            .senses
+            .as_mut()
+            .unwrap()
+            .parked
+            .insert(upper.clone(), std::sync::Arc::new(upper_trace));
+
+        // Transfer mover to upper, hiding `pre_at` from sight in upper.
+        world.vehicle_mut(mover).zone = upper.clone();
+        world.vehicle_mut(mover).origin = Point { x: 15, y: 12 };
+        world.zones.active = Some(upper.clone());
+        world.player = Point { x: 15, y: 11 };
+        world.refresh_vehicle_sight();
+        assert!(!world.has_moved_vehicle_tiles());
+        world.change_senses_zone(&old_zone, &upper);
+        world.observe();
+
+        assert!(world.vehicle(other).is_some());
+        assert!(
+            world.remembered_vehicle(pre_at).is_some(),
+            "unrelated vehicle at pre_at in new zone was cleared by leaked moved_from"
+        );
+        let sq_mid = index(&world.map, mid_at);
+        let old_parked = &world.senses.as_ref().unwrap().parked[&old_zone];
+        assert!(!old_parked.vehicles.contains_key(&sq_pre));
+        assert!(!old_parked.vehicles.contains_key(&sq_mid));
         Ok(())
     }
 }

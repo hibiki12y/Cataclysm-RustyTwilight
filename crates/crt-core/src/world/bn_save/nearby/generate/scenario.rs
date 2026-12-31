@@ -67,7 +67,9 @@ pub(super) fn section<'a>(
         // Nobody lives around a hand-drawn place.
         tile.spawns.retain(|spawn| spawn.kind == SpawnKind::Item);
     } else {
-        data.geography()?.populate(id, seed, &mut tile)?;
+        data.geography()?
+            .of_wave(plan.wave)
+            .populate(id, seed, &mut tile)?;
     }
     Ok((tile, None))
 }
@@ -103,7 +105,14 @@ impl<'a> World<'a> {
     ) -> Result<(Self, StartSite)> {
         let seed = start.seed;
         let region_rules = start.wave.reaches(crate::world::gates::OM_REGION_SETTINGS);
-        let mut plan = ScenarioMap::find(data, seed, start.location, start.bordered, region_rules)?;
+        let mut plan = ScenarioMap::find_for_wave(
+            data,
+            seed,
+            start.location,
+            start.bordered,
+            start.wave,
+            region_rules,
+        )?;
         plan.extra = start.map_extra.map(|id| (id.to_owned(), start.wave));
         plan.labs = LabRules::of(start.wave);
         let settings = Settings {
@@ -144,7 +153,7 @@ impl<'a> World<'a> {
             scenario_outfits: true,
             single_layers: false,
         };
-        let plan = ScenarioMap::practice(data, seed, ground)?;
+        let plan = ScenarioMap::practice_for_wave(data, seed, ground, wave)?;
         let (mut world, id) = Self::on_scenario_map(data, maps, plan, settings)?;
         let position = Point {
             x: 2 * SECTOR_SIZE + x,

@@ -190,6 +190,7 @@ mod tests {
             sites,
             rules: 0,
             recent: Default::default(),
+            legacy: None,
         }
     }
 

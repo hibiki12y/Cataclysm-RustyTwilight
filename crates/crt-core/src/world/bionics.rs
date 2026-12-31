@@ -188,6 +188,19 @@ impl Catalog {
 }
 
 impl Bionics {
+    pub(super) fn installed_ids(&self) -> impl Iterator<Item = &str> {
+        self.installed.keys().map(String::as_str)
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert_installed_for_test(&mut self, id: &str) {
+        self.installed.insert(id.to_owned(), 1);
+    }
+
+    #[cfg(test)]
+    pub(super) fn remove_installed_for_test(&mut self, id: &str) {
+        self.installed.remove(id);
+    }
     fn module_rules(&self) -> ModuleRules {
         ModuleRules {
             surgical: self.surgery.is_some(),

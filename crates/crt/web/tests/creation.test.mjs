@@ -4,7 +4,7 @@ import {
   ageRange, availablePools, builtInBionics, creationError, description, displayName, filterRows, getPool, indexCatalog, purchasableIds,
   newDraft, normalize, replaceConflictingPerk, restorePreset, rollCharacter, rollLocation, rollTraits, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, stepsFor, validHeight, validName, validSeed,
 } from '../creation-model.js';
-import { CharacterCreator } from '../creation.js';
+import { CharacterCreator, scenarioConditions } from '../creation.js';
 
 const catalog = indexCatalog({
   scenarios: [
@@ -477,4 +477,23 @@ test('profession bonuses cap training, refund excess purchases and leave the las
   data.scenarios = new Map([['evacuee', { ...data.scenarios.get('evacuee'), professions: ['student'] }]]);
   rollCharacter(data, draft, true, () => 0);
   assert.deepEqual(o.skills, { melee: 2, survival: 2, cooking: 2, speech: 2 });
+});
+
+test('scenario start conditions reflect STARTING_NPC and STATIC_NPC overrides before and after preview', () => {
+  const lone = { id: 'wilderness', conditions: ['No extra survivor'] };
+  const loneKo = { id: 'wilderness', conditions: ['추가 생존자 없음'] };
+  const evac = { id: 'evacuee', conditions: [] };
+  const evacKo = { id: 'evacuee', conditions: [] };
+  const always = { setup: { options: { STARTING_NPC: 'always' } } };
+  const never = { setup: { options: { STARTING_NPC: 'never' } } };
+  const noStaticAlways = { setup: { options: { STATIC_NPC: false, STARTING_NPC: 'always' } } };
+  assert.deepEqual(scenarioConditions(lone, null, null, 'en'), ['No extra survivor']);
+  assert.deepEqual(scenarioConditions(lone, null, always, 'en'), []);
+  assert.deepEqual(scenarioConditions(loneKo, null, always, 'ko'), []);
+  assert.deepEqual(scenarioConditions(lone, { conditions: [] }, null, 'en'), []);
+  assert.deepEqual(scenarioConditions(evac, null, never, 'en'), ['No extra survivor']);
+  assert.deepEqual(scenarioConditions(evacKo, null, never, 'ko'), ['추가 생존자 없음']);
+  assert.deepEqual(scenarioConditions(evac, null, noStaticAlways, 'en'), ['No extra survivor']);
+  assert.deepEqual(scenarioConditions(lone, { conditions: ['No extra survivor', 'Surrounded'] }, always, 'en'),
+    ['No extra survivor', 'Surrounded']);
 });

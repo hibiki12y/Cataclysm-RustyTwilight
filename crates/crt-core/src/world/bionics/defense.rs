@@ -310,7 +310,8 @@ impl World<'_> {
         if (self.implant_roll(1000) as f32) < dodge * 100. {
             return true;
         }
-        let allowed = 1 + buffs.dodges.max(0) as u32;
+        let bonus_dodge = self.relic_bonus_dodges();
+        let allowed = 1 + (buffs.dodges + bonus_dodge).max(0) as u32;
         let state = self.combat_state();
         let left = state.dodges < allowed;
         if left {

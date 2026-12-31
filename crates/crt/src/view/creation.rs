@@ -270,31 +270,7 @@ pub(crate) fn catalog(
             let choices = slots.iter().filter(|id| seen.insert(*id)).collect::<Vec<_>>();
             locations.extend(choices.iter().copied());
             traits.extend(s.traits.iter().chain(&s.forced_traits));
-            let mut conditions = Vec::new();
-            if !s.starting_resident(data) {
-                conditions.push(lang.text("추가 생존자 없음", "No extra survivor"));
-            }
-            for (flag, ko, en) in [
-                ("BORDERED", "시작 지역을 둘러싼 암벽", "Rock wall around the starting region"),
-                ("INFECTED", "상처 감염", "Infected wound"),
-                ("FIRE_START", "실내 화재", "Building on fire"),
-                ("BAD_DAY", "만취 · 의욕 저하", "Drunk · low morale"),
-                ("HELI_CRASH", "추락 부상", "Crash injuries"),
-                ("WIN_START", "겨울", "Winter"),
-                ("SUM_START", "여름", "Summer"),
-                ("SUM_ADV_START", "2년차 여름", "Second summer"),
-                ("AUT_START", "가을", "Autumn"),
-            ] {
-                if s.flags.contains(flag) {
-                    conditions.push(lang.text(ko, en));
-                }
-            }
-            if s.surrounded(data) {
-                conditions.push(lang.text("포위됨", "Surrounded"));
-            }
-            if s.forced_traits.contains("PROF_FERAL") || jobs.iter().all(|id| c.professions[*id].traits.contains("PROF_FERAL")) {
-                conditions.push(lang.text("맑은 정신 3일", "Lucidity for 3 days"));
-            }
+            let conditions = scenario_conditions(data, c, lang, s, &jobs);
             Some(json!({
                 "id": s.id,
                 "name": lang.scenario_title(&s.name, false),
@@ -484,6 +460,49 @@ fn stat_effects(lang: Language, stats: Attributes, body: &Newcomer) -> Value {
     })
 }
 
+fn scenario_conditions(
+    data: &Catalog,
+    c: &CharacterCatalog,
+    lang: Language,
+    s: &crt_core::character::Scenario,
+    jobs: &[&String],
+) -> Vec<&'static str> {
+    let mut conditions = Vec::new();
+    if !s.starting_resident(data) {
+        conditions.push(lang.text("추가 생존자 없음", "No extra survivor"));
+    }
+    for (flag, ko, en) in [
+        (
+            "BORDERED",
+            "시작 지역을 둘러싼 암벽",
+            "Rock wall around the starting region",
+        ),
+        ("INFECTED", "상처 감염", "Infected wound"),
+        ("FIRE_START", "실내 화재", "Building on fire"),
+        ("BAD_DAY", "만취 · 의욕 저하", "Drunk · low morale"),
+        ("HELI_CRASH", "추락 부상", "Crash injuries"),
+        ("WIN_START", "겨울", "Winter"),
+        ("SUM_START", "여름", "Summer"),
+        ("SUM_ADV_START", "2년차 여름", "Second summer"),
+        ("AUT_START", "가을", "Autumn"),
+    ] {
+        if s.flags.contains(flag) {
+            conditions.push(lang.text(ko, en));
+        }
+    }
+    if s.surrounded(data) {
+        conditions.push(lang.text("포위됨", "Surrounded"));
+    }
+    if s.forced_traits.contains("PROF_FERAL")
+        || jobs
+            .iter()
+            .all(|id| c.professions[*id].traits.contains("PROF_FERAL"))
+    {
+        conditions.push(lang.text("맑은 정신 3일", "Lucidity for 3 days"));
+    }
+    conditions
+}
+
 pub(crate) fn preview(
     data: &Catalog,
     c: &CharacterCatalog,
@@ -492,7 +511,14 @@ pub(crate) fn preview(
     preview: &CharacterPreview,
 ) -> Value {
     let profile = &preview.profile;
-    let goals = c.scenarios[&profile.scenario]
+    let scene = &c.scenarios[&profile.scenario];
+    let jobs = c
+        .professions_in_order()
+        .map(|p| &p.id)
+        .filter(|p| c.permits(&scene.id, p))
+        .collect::<Vec<_>>();
+    let conditions = scenario_conditions(data, c, lang, scene, &jobs);
+    let goals = scene
         .opening_missions(&c.professions[&profile.profession], data)
         .into_iter()
         .map(|q| lang.opening_goal(data, q))
@@ -562,7 +588,7 @@ pub(crate) fn preview(
         "styles": styles,
         "stat_effects": stat_effects(lang, options.stats, &Newcomer::new(data, &profile.traits, options.stats)),
         "available_bionics": c.available_bionics(data, options),
-        "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "missions": goals,
+        "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "conditions": conditions, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),
     })
 }
@@ -594,4 +620,61 @@ fn gear_name(data: &Catalog, lang: Language, item: &StartingItem) -> String {
         name.push_str(&format!(" ({})", inside.join(", ")));
     }
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crt_core::setup::WorldSetup;
+    use std::path::Path;
+
+    /// What: `preview` reports effective scenario `conditions` after world
+    /// `STARTING_NPC` and `STATIC_NPC` overrides in both English and Korean.
+    /// Why: Wilderness must drop "No extra survivor" when `STARTING_NPC=always`
+    /// and Evacuee must show it when `STARTING_NPC=never` or `STATIC_NPC=false`.
+    /// How: build `for_world` catalogs for each override and inspect `conditions`.
+    #[test]
+    fn preview_conditions_reflect_starting_npc_overrides() {
+        let base =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let make_world = |pairs: &[(&str, &str)]| {
+            let mut setup = WorldSetup::default();
+            for (k, v) in pairs {
+                setup.set_option(k, v).unwrap();
+            }
+            base.for_world(&setup).unwrap()
+        };
+        let cases = [
+            ("wilderness", vec![], true),
+            ("wilderness", vec![("STARTING_NPC", "always")], false),
+            ("evacuee", vec![], false),
+            ("evacuee", vec![("STARTING_NPC", "never")], true),
+            (
+                "evacuee",
+                vec![("STATIC_NPC", "false"), ("STARTING_NPC", "always")],
+                true,
+            ),
+        ];
+        for (scenario, overrides, expects_no_extra) in cases {
+            let data = make_world(&overrides);
+            let chars = data.character_catalog().unwrap();
+            let opts = CharacterOptions {
+                scenario: scenario.into(),
+                profession: "unemployed".into(),
+                map_start: true,
+                ..Default::default()
+            };
+            let prev = chars.preview(&data, &opts, 42).unwrap();
+            for lang in [Language::En, Language::Ko] {
+                let value = preview(&data, &chars, lang, &opts, &prev);
+                let label = lang.text("추가 생존자 없음", "No extra survivor");
+                let has = value["conditions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item == label);
+                assert_eq!(has, expects_no_extra, "{scenario} {overrides:?} {lang:?}");
+            }
+        }
+    }
 }

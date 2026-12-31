@@ -49,6 +49,16 @@
   },
   {
     "type": "overmap_terrain",
+    "id": [ "floating_cargo_ship_a", "floating_cargo_ship_b", "floating_cargo_ship_c" ],
+    "copy-from": "lake_surface",
+    "name": "cargo ship",
+    "sym": "S",
+    "color": "light_gray",
+    "looks_like": "lake_surface",
+    "delete": { "flags": [ "NO_ROTATE" ] }
+  },
+  {
+    "type": "overmap_terrain",
     "id": "lake_water_cube",
     "copy-from": "generic_water",
     "name": "lake (submerged)",

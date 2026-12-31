@@ -5,7 +5,7 @@
 //! screen translates it, until the player writes a text of their own.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crt_core::{gates, Point};
+use crt_core::gates;
 use serde::{Deserialize, Serialize};
 
 use super::MapNotes;
@@ -45,8 +45,8 @@ impl AutoNotes {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NoteWatch {
     floor: i32,
-    /// The favourites of this area and the square of each that nobody carries.
-    favorites: BTreeMap<u64, Option<Point>>,
+    /// The favourites of this area and the overmap tile of each that nobody carries.
+    favorites: BTreeMap<u64, Option<[i32; 3]>>,
 }
 
 /// The floors of the overmap that BN looks at around used stairs.
@@ -138,23 +138,25 @@ impl MapNotes {
         }
     }
 
-    /// `maybe_remove_favorite_drop_note`: take the name of a favourite that is
-    /// picked up again out of the note, and an empty note off the map.
+    /// `maybe_remove_favorite_drop_note`: take one copy of the name of a
+    /// favourite that is picked up again out of the note, and remove a purely
+    /// automatic note with no danger radius once no names remain.
     fn drop_name(&mut self, at: [i32; 3], name: &str) {
         let Some(note) = self.at(at) else { return };
-        let parts: Vec<_> = note.text.split(';').map(str::trim).collect();
-        let kept: Vec<_> = parts
-            .iter()
-            .copied()
-            .filter(|part| !part.is_empty() && *part != name)
+        let mut parts: Vec<_> = note
+            .text
+            .split(';')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
             .collect();
-        if kept.len() == parts.iter().filter(|part| !part.is_empty()).count() {
+        let Some(index) = parts.iter().rposition(|part| *part == name) else {
             return;
-        }
-        let auto = note.auto;
-        if kept.iter().all(|part| part.starts_with("SPRITE:")) {
+        };
+        parts.remove(index);
+        let (auto, danger) = (note.auto, note.danger_radius);
+        if parts.iter().all(|part| part.starts_with("SPRITE:")) && danger.is_none() {
             self.remove_at(at);
-        } else if self.write(at, kept.join("; ")).is_ok() && auto {
+        } else if self.write(at, parts.join("; ")).is_ok() && auto {
             self.mark_auto(at);
         }
     }
@@ -165,10 +167,20 @@ impl NoteWatch {
         if !mission.scenario_world() || !mission.world.in_wave(gates::UI_WORLD_OPTIONS) {
             return Self::default();
         }
-        Self {
-            floor: i32::from(mission.world.elevation()),
-            favorites: mission.world.favorite_items().into_iter().collect(),
-        }
+        let world = &mission.world;
+        let floor = i32::from(world.elevation());
+        let favorites = world
+            .favorite_items()
+            .into_iter()
+            .map(|(id, point)| {
+                let at = point.map(|p| {
+                    let [x, y] = world.atlas_tile(p);
+                    [x, y, floor]
+                });
+                (id, at)
+            })
+            .collect();
+        Self { floor, favorites }
     }
 }
 
@@ -225,25 +237,32 @@ impl Session<'_> {
             let kind = world.instance(id)?.kind;
             Some((world.item_id(kind), Language::En.item_name_of(world, kind)))
         };
-        let (mut dropped, mut taken) = (Vec::new(), Vec::new());
-        for (&id, now) in &self.note_watch.favorites {
+        let mut dropped: BTreeMap<[i32; 3], Vec<(&str, &str)>> = BTreeMap::new();
+        let mut taken = Vec::new();
+        for (&id, &now) in &self.note_watch.favorites {
             match (last.favorites.get(&id), now) {
-                (Some(None), Some(_)) => dropped.extend(name(id)),
-                (Some(Some(_)), None) => taken.extend(name(id)),
+                (Some(None), Some(at)) => {
+                    if let Some(entry) = name(id) {
+                        dropped.entry(at).or_default().push(entry);
+                    }
+                }
+                (Some(Some(at)), None) => {
+                    if let Some((_, item_name)) = name(id) {
+                        taken.push((*at, item_name));
+                    }
+                }
                 _ => {}
             }
         }
-        if dropped.is_empty() && taken.is_empty() {
-            return;
+        for (at, item_name) in taken {
+            self.map_notes.drop_name(at, item_name);
         }
-        let at = self.overmap_player();
-        for (_, name) in taken {
-            self.map_notes.drop_name(at, name);
-        }
-        if let Some(&(sprite, _)) = dropped.first() {
-            let alone = (dropped.len() == 1).then_some(sprite);
-            let names: Vec<_> = dropped.iter().map(|(_, name)| *name).collect();
-            self.map_notes.add_dropped(at, alone, &names);
+        for (at, items) in dropped {
+            if let Some(&(sprite, _)) = items.first() {
+                let alone = (items.len() == 1).then_some(sprite);
+                let names: Vec<_> = items.iter().map(|(_, item_name)| *item_name).collect();
+                self.map_notes.add_dropped(at, alone, &names);
+            }
         }
     }
 

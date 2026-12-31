@@ -74,8 +74,13 @@ impl PracticeGround {
 impl ScenarioMap {
     /// The overmap of a hand-drawn place. Its edge is closed, and it has no
     /// towns, roads or special sites of its own.
-    pub(crate) fn practice(data: &Catalog, seed: u64, ground: Arc<PracticeGround>) -> Result<Self> {
-        let source = data.geography()?;
+    pub(crate) fn practice_for_wave(
+        data: &Catalog,
+        seed: u64,
+        ground: Arc<PracticeGround>,
+        wave: crate::Wave,
+    ) -> Result<Self> {
+        let source = data.geography()?.of_wave(Some(wave));
         let start = [MIDDLE, MIDDLE, 0];
         let mut grid = Grid::new(seed, [0, 0]);
         grid.land.fill(Land::Thick);
@@ -92,6 +97,7 @@ impl ScenarioMap {
             fingerprint: hash.finish(),
             bordered: true,
             seed,
+            wave: Some(wave),
             extra: None,
             labs: LabRules::Plain,
             region_rules: false,

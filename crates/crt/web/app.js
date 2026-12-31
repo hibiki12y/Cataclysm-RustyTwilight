@@ -6,10 +6,10 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg27';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg27';
-import { GoalClock, LIT, renderGoals } from './goals.js?v=cg27';
-import { createMobileController } from './mobile.js?v=cg27';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg28';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg28';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg28';
+import { createMobileController } from './mobile.js?v=cg28';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -38,7 +38,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg27';
+} from './panels.js?v=cg28';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -101,9 +101,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg27';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg27';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg27';
+} from './protocol.js?v=cg28';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg28';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg28';
 
 const els = {
   appShell: document.getElementById('app'),

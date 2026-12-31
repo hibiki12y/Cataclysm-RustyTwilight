@@ -82,6 +82,12 @@ pub struct ItemMenu {
     pub gun_mods: bool,
     pub sort: Sort,
     pub filter: String,
+    /// Stashed before `/` edits a selector filter so Esc restores the previous filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_filter: Option<String>,
+    /// Stashed selected item id before `/` edits a selector filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_id: Option<u64>,
     pub editing: bool,
     pub id: Option<u64>,
     // Moving the cursor selects a row, typing starts a fresh item number.
@@ -204,6 +210,15 @@ impl ItemMenu {
                 || (!self.editing && !self.aiming && !self.gun_mods && self.pour_from.is_none()))
             && self.filter.len() <= 64
             && self.filter.chars().all(|ch| self.filter_char(ch))
+            && self.previous_filter.as_deref().map_or(true, |filter| {
+                self.editing
+                    && self.selector.is_some()
+                    && filter.len() <= 64
+                    && filter.chars().all(|ch| self.filter_char(ch))
+            })
+            && self
+                .previous_id
+                .map_or(true, |_| self.editing && self.selector.is_some())
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
             && (!self.split_drop || self.aiming && self.count.is_some() && self.selector.is_none())
             && !(self.editing && self.aiming)
@@ -713,7 +728,11 @@ impl Session<'_> {
         if self.menu.editing {
             match key {
                 '.' | '/' if self.menu.selector.is_none() => self.menu.editing = false,
-                '\n' if self.menu.selector.is_some() => self.menu.editing = false,
+                '\n' if self.menu.selector.is_some() => {
+                    self.menu.editing = false;
+                    self.menu.previous_filter = None;
+                    self.menu.previous_id = None;
+                }
                 '\u{8}' => {
                     self.menu.filter.pop();
                 }
@@ -857,6 +876,11 @@ impl Session<'_> {
                 };
             }
             ('/', pour_from) => {
+                let (previous_filter, previous_id) = if self.menu.selector.is_some() {
+                    (Some(std::mem::take(&mut self.menu.filter)), self.menu.id)
+                } else {
+                    (None, None)
+                };
                 self.menu = ItemMenu {
                     pickup_at: self.menu.pickup_at,
                     selector: self.menu.selector,
@@ -866,6 +890,8 @@ impl Session<'_> {
                     sort: self.menu.sort,
                     pour_from,
                     editing: true,
+                    previous_filter,
+                    previous_id,
                     ..Default::default()
                 };
             }

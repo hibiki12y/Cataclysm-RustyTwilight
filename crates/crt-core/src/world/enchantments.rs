@@ -312,6 +312,110 @@ impl World<'_> {
         self.relic_mana_values().bonus("MANA_REGEN", natural_regen)
     }
 
+    /// Extra values (`BONUS_DODGE`, `CLIMATE_CONTROL*`) summed across active
+    /// carried relics and installed bionics.
+    fn relic_bonus_values(&self) -> Values {
+        let mut sum = Values::default();
+        if self.relics_count() {
+            self.visit_carried_relics(
+                |_| true,
+                |id| {
+                    for passive in self.item_passives(id) {
+                        sum.merge(&passive.bonus);
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.bonus.is_empty(),
+            |_, passive| {
+                sum.merge(&passive.bonus);
+                false
+            },
+        );
+        sum
+    }
+
+    /// BN `BONUS_DODGE` (`src/character_turn.cpp:910`) added to dodge attempts.
+    pub(in crate::world) fn relic_bonus_dodges(&self) -> i32 {
+        if !self.in_wave(gates::ENCHANTMENT_BONUS_DODGE) || !self.relic_counts_or_bionics() {
+            return 0;
+        }
+        self.relic_bonus_values()
+            .bonus("BONUS_DODGE", 1.0)
+            .trunc()
+            .clamp(-1000., 1000.) as i32
+    }
+
+    /// Active `CLIMATE_CONTROL*` values for `thermal.rs` (`src/character.cpp:11468-11493`).
+    pub(in crate::world) fn relic_climate_control(&self) -> Option<ClimateControl> {
+        if !self.in_wave(gates::ENCHANTMENT_CLIMATE_CONTROL) || !self.relic_counts_or_bionics() {
+            return None;
+        }
+        let values = self.relic_bonus_values();
+        (!values.is_empty()).then_some(ClimateControl(values))
+    }
+}
+
+/// Active `CLIMATE_CONTROL*` enchantment totals sampled once per thermal tick.
+pub(in crate::world) struct ClimateControl(Values);
+
+impl ClimateControl {
+    /// Adjust `target_centi_c` toward `3700` (BN `BODYTEMP_NORM`, 5 legacy units = 1 centi_c).
+    pub(in crate::world) fn adjust(
+        &self,
+        part: crate::world::environment::ThermalPart,
+        target: i32,
+    ) -> i32 {
+        use crate::world::environment::ThermalPart::*;
+        if target == 3700 {
+            return target;
+        }
+        let prefix = if target > 3700 {
+            "CLIMATE_CONTROL_COOLING"
+        } else {
+            "CLIMATE_CONTROL_HEATING"
+        };
+        let (group, exact) = match part {
+            Torso => (None, "TORSO"),
+            Head => (None, "HEAD"),
+            Mouth => (None, "MOUTH"),
+            ArmL => (Some("ARM"), "ARM_L"),
+            ArmR => (Some("ARM"), "ARM_R"),
+            HandL => (Some("HAND"), "HAND_L"),
+            HandR => (Some("HAND"), "HAND_R"),
+            LegL => (Some("LEG"), "LEG_L"),
+            LegR => (Some("LEG"), "LEG_R"),
+            FootL => (Some("FOOT"), "FOOT_L"),
+            FootR => (Some("FOOT"), "FOOT_R"),
+        };
+        let mut add = 0_i64;
+        let mut mul = 0_f64;
+        let mut fold = |id: &str| {
+            let (a, m) = self.0.pair(id);
+            add = add.saturating_add(a);
+            mul += m;
+        };
+        fold("CLIMATE_CONTROL");
+        fold(prefix);
+        fold(&format!("CLIMATE_CONTROL_{exact}"));
+        fold(&format!("{prefix}_{exact}"));
+        if let Some(g) = group {
+            fold(&format!("CLIMATE_CONTROL_{g}"));
+            fold(&format!("{prefix}_{g}"));
+        }
+        let base_legacy = (target - 3700) * 5 + 5000;
+        let delta = ((add as f64 + f64::from(base_legacy) * mul).trunc() as i32) / 5;
+        if target > 3700 {
+            (target - delta).max(3700)
+        } else {
+            (target + delta).min(3700)
+        }
+    }
+}
+
+impl World<'_> {
     /// Character::reset_stats: a truncated bonus on the base ability.
     pub(in crate::world) fn relic_stat(&self, id: &str, base: u8) -> i32 {
         let bonus = self.relic_values().bonus(id, f64::from(base));
@@ -796,5 +900,72 @@ mod tests {
         old.enable_combat().unwrap();
         old.enable_magic(8, &[]).unwrap();
         assert_eq!(old.max_mana(), 1000);
+    }
+
+    /// Checks: `BONUS_DODGE` and `CLIMATE_CONTROL*` worn relic enchantments
+    /// apply bonus dodge attempts and per-part temperature correction toward
+    /// 37.0 C (5 legacy units = 1 centi_c), and stay inactive on a pre-gate
+    /// release (`0.233.0`). Why: `#283` and `#284`.
+    /// How: equip a worn relic with `BONUS_DODGE` +2, `CLIMATE_CONTROL` +750,
+    /// and `CLIMATE_CONTROL_COOLING_TORSO` +1000, then check values and clamp.
+    #[test]
+    fn bonus_dodge_and_climate_control_apply_from_worn_relics() {
+        use crate::world::environment::ThermalPart;
+        let data = Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {
+                    "type":"ARMOR",
+                    "id":"test_climate_cloak",
+                    "name":"climate cloak",
+                    "description":"x",
+                    "weight":"500 g",
+                    "volume":"1 L",
+                    "covers":["torso"],
+                    "coverage":100,
+                    "relic_data":{"passive_effects":[
+                        {"conditions":["WORN"],"values":[
+                            {"value":"BONUS_DODGE","add":2},
+                            {"value":"CLIMATE_CONTROL","add":750},
+                            {"value":"CLIMATE_CONTROL_COOLING_TORSO","add":1000}
+                        ]}
+                    ]}
+                }
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let floor = crate::Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let build = |wave| {
+            let mut w = World::new(
+                crate::Map::from_cells(&data, 3, 3, vec![floor; 9]),
+                Point { x: 1, y: 1 },
+            )
+            .unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            let cloak = w
+                .give_starting_item(data.item_kind("test_climate_cloak").unwrap())
+                .unwrap();
+            w.apply(crate::Action::ToggleInstance(cloak));
+            assert!(w.worn_armor_ids().any(|id| id == cloak));
+            w
+        };
+        let w = build(crate::Wave::CURRENT);
+        assert_eq!(w.relic_bonus_dodges(), 2);
+        let cc = w.relic_climate_control().expect("climate control active");
+        assert_eq!(cc.adjust(ThermalPart::Torso, 4200), 3850);
+        assert_eq!(cc.adjust(ThermalPart::ArmL, 4200), 4050);
+        assert_eq!(cc.adjust(ThermalPart::Torso, 3800), 3700);
+        assert_eq!(cc.adjust(ThermalPart::Torso, 3200), 3350);
+
+        let old = build(crate::Wave::of_release("0.233.0").unwrap());
+        assert_eq!(old.relic_bonus_dodges(), 0);
+        assert!(old.relic_climate_control().is_none());
     }
 }

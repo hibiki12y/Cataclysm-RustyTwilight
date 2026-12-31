@@ -116,17 +116,77 @@ impl VehiclePrototype {
 
 /// Parts that exist only to join decks.
 const PASSAGES: [&str; 2] = ["VEHICLE_STAIRS_UP", "VEHICLE_STAIRS_DOWN"];
+/// Vehicle prototypes introduced under `W_FLOATING_CARGO_SHIP`.
+const WAVE_CARGO_SHIPS: &[&str] = &["cargo_ship"];
+/// Mapgen overmap terrain prefix introduced under `W_FLOATING_CARGO_SHIP`.
+const WAVE_CARGO_SHIP_TERRAIN_PREFIX: &str = "floating_cargo_ship_";
+
+fn default_chance() -> u8 {
+    100
+}
+
+/// A creature entry declared in a vehicle prototype's `"monsters"` field for
+/// multi-deck ships under `W_FLOATING_CARGO_SHIP`.
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShipMonsterSpawn {
+    pub x: i16,
+    pub y: i16,
+    #[serde(default)]
+    pub z: i8,
+    #[serde(default = "default_chance")]
+    pub chance: u8,
+    #[serde(default)]
+    pub monster: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+impl VehiclePrototype {
+    /// Creature spawns declared on this prototype (`"monsters"`). Ignored
+    /// before `W_FLOATING_CARGO_SHIP` and omitted from pre-wave fingerprints.
+    pub(crate) fn ship_monsters(&self) -> Result<Vec<ShipMonsterSpawn>> {
+        let entries = self
+            .extra
+            .get::<Vec<ShipMonsterSpawn>>("monsters")?
+            .unwrap_or_default();
+        for entry in &entries {
+            ensure!(
+                entry.chance <= 100 && entry.monster.is_some() ^ entry.group.is_some(),
+                "invalid vehicle monster spawn"
+            );
+        }
+        Ok(entries)
+    }
+}
 
 impl VehicleCatalog {
-    /// The catalog of a game with the rules of `wave`. An older game knows no
-    /// deck above the first: it rolls the same vehicles from the same groups
-    /// as before the data had any, and is bound to the same fingerprint.
+    /// The catalog of a game with the rules of `wave`. Games before
+    /// `W_FLOATING_CARGO_SHIP` exclude `cargo_ship` and its mapgen placements;
+    /// games before `VEH_DECKS` additionally exclude multi-deck prototypes and
+    /// passage parts. Both preserve the exact pre-wave catalog fingerprint.
     pub(crate) fn of_wave(&self, wave: Option<Wave>) -> &Self {
-        if wave.is_some_and(|w| w.reaches(gates::VEH_DECKS)) {
+        if wave.is_some_and(|w| w.reaches(gates::W_FLOATING_CARGO_SHIP)) {
             return self;
         }
-        let flat = self.0.flat.get_or_init(|| self.0.without_decks().map(Self));
-        flat.as_ref().unwrap_or(self)
+        let without_ship = if self.0.has_floating_cargo_ship() {
+            self.0
+                .flat
+                .get_or_init(|| self.0.without_floating_cargo_ship().map(Self))
+                .as_ref()
+                .unwrap_or(self)
+        } else {
+            self
+        };
+        if wave.is_some_and(|w| w.reaches(gates::VEH_DECKS)) {
+            return without_ship;
+        }
+        without_ship
+            .0
+            .flat
+            .get_or_init(|| without_ship.0.without_decks().map(Self))
+            .as_ref()
+            .unwrap_or(without_ship)
     }
 
     /// The prototype that a mapgen entry names, itself or through a group.
@@ -140,6 +200,57 @@ impl VehicleCatalog {
 }
 
 impl Rules {
+    fn has_floating_cargo_ship(&self) -> bool {
+        WAVE_CARGO_SHIPS
+            .iter()
+            .any(|&id| self.prototypes.contains_key(id))
+            || self
+                .placements
+                .keys()
+                .any(|id| id.starts_with(WAVE_CARGO_SHIP_TERRAIN_PREFIX))
+            || self.groups.values().any(|group| {
+                group
+                    .iter()
+                    .any(|(model, _)| WAVE_CARGO_SHIPS.contains(&model.as_str()))
+            })
+    }
+
+    fn without_floating_cargo_ship(&self) -> Option<Arc<Self>> {
+        if !self.has_floating_cargo_ship() {
+            return None;
+        }
+        let mut stripped = self.clone();
+        stripped.flat = OnceLock::new();
+        for &id in WAVE_CARGO_SHIPS {
+            stripped.prototypes.remove(id);
+        }
+        stripped
+            .placements
+            .retain(|om, _| !om.starts_with(WAVE_CARGO_SHIP_TERRAIN_PREFIX));
+        for (id, group) in &self.groups {
+            let mut rest = group.clone();
+            rest.retain(|(model, _)| !WAVE_CARGO_SHIPS.contains(&model.as_str()));
+            if rest.len() == group.len() {
+                continue;
+            }
+            if rest.len() < 2 {
+                stripped.groups.remove(id);
+                if let Some((model, _)) = rest.pop() {
+                    stripped.lone.insert(id.clone(), model);
+                }
+            } else {
+                stripped.groups.insert(id.clone(), rest);
+            }
+        }
+        for variant in stripped.placements.values_mut().flatten() {
+            variant.rename(&stripped.lone);
+        }
+        let mut hash = Fingerprint::new();
+        hash.record(&stripped).ok()?;
+        stripped.hash = hash.finish();
+        Some(Arc::new(stripped))
+    }
+
     /// `None` if the data has nothing about decks.
     fn without_decks(&self) -> Option<Arc<Self>> {
         let joins = |id: &String| PASSAGES.iter().any(|&f| self.parts[id].flags.contains(f));
@@ -282,5 +393,62 @@ mod tests {
         assert_eq!(old.of_wave(before).0.hash, old.0.hash);
         // Both number the parts alike, so a client may read either.
         assert_eq!(flat.part_id("f"), new.part_id("f"));
+    }
+
+    /// Why: pre-`W_FLOATING_CARGO_SHIP` saves (`0.234.0` and `< VEH_DECKS`) must keep their exact
+    /// vehicle catalog fingerprint after adding `cargo_ship` and `floating_cargo_ship_*` mapgen.
+    /// How: compare `of_wave(0.234.0)` and `of_wave(0.210.0)` against catalogs built without
+    /// `cargo_ship` and its placements, and verify `"monsters"` parses cleanly via `extra`.
+    #[test]
+    fn pre_wave_catalog_matches_hash_without_cargo_ship() {
+        let mut base_rows = flat_rows("bus", json!([["bus", 50], ["car", 7]]));
+        let old_flat = catalog(&base_rows);
+        base_rows.extend([
+            part("stairs", &["VEHICLE_STAIRS_UP"]),
+            part("landing", &["VEHICLE_STAIRS_DOWN"]),
+            json!({"type":"vehicle","id":"bus_tall","name":"Tall Bus","parts":[
+                {"x":0,"y":0,"z":0,"parts":["f","stairs"]},
+                {"x":0,"y":0,"z":1,"parts":["f","landing"]}]}),
+        ]);
+        let pre_ship = catalog(&base_rows);
+        let mut with_ship_rows = base_rows;
+        with_ship_rows.extend([
+            json!({"type":"vehicle","id":"cargo_ship","name":"Cargo Ship",
+                "parts":[
+                    {"x":0,"y":0,"z":0,"parts":["f","stairs"]},
+                    {"x":0,"y":0,"z":1,"parts":["f","landing"]}],
+                "monsters":[{"x":0,"y":0,"z":0,"chance":100,"monster":"mon_zombie"}]}),
+            json!({"type":"vehicle_group","id":"ship_or_bus","vehicles":[["bus",50],["cargo_ship",10]]}),
+            json!({"type":"mapgen","om_terrain":["floating_cargo_ship_b"],"object":{
+                "place_vehicles":[{"vehicle":"cargo_ship","x":12,"y":12,"chance":100}]}}),
+        ]);
+        let with_ship = catalog(&with_ship_rows);
+        let pre_wave = Wave::try_from(gates::W_FLOATING_CARGO_SHIP - 1).ok();
+        let v0210 = Wave::of_release("0.210.0");
+        let filtered_234 = with_ship.of_wave(pre_wave);
+        assert_eq!(filtered_234.0.hash, pre_ship.0.hash);
+        assert_ne!(with_ship.0.hash, pre_ship.0.hash);
+        assert!(!filtered_234.prototypes().contains_key("cargo_ship"));
+        assert!(!filtered_234
+            .0
+            .placements
+            .contains_key("floating_cargo_ship_b"));
+        assert_eq!(
+            filtered_234.choose("ship_or_bus", &mut Random(0)),
+            Some("bus")
+        );
+        let filtered_210 = with_ship.of_wave(v0210);
+        assert_eq!(filtered_210.0.hash, old_flat.0.hash);
+        assert!(!filtered_210.prototypes().contains_key("bus_tall"));
+        assert_eq!(
+            with_ship.of_wave(Some(Wave::CURRENT)).0.hash,
+            with_ship.0.hash
+        );
+        let spawns = with_ship.prototypes()["cargo_ship"]
+            .ship_monsters()
+            .unwrap();
+        assert_eq!(spawns.len(), 1);
+        assert_eq!(spawns[0].monster.as_deref(), Some("mon_zombie"));
+        assert_eq!(spawns[0].chance, 100);
     }
 }
