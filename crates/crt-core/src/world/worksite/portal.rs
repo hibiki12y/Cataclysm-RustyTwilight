@@ -98,6 +98,9 @@ pub(super) const CLOSE: Job = Job {
             .context("no bomb for the portal")?;
         let said = bomb_throw_words(kind, name);
         world.dismiss_item(id);
+        if world.in_wave(gates::W_PORTAL_SPENT_FUSE) {
+            world.tend_fuses();
+        }
         world.close_portal(at, false)?;
         Ok(Finish {
             said: vec![said],
@@ -237,5 +240,76 @@ mod tests {
         let plain = bomb_choice_label("custom_device", "portal key");
         assert_eq!(plain.ko, "portal key");
         assert_eq!(plain.en, "portal key");
+    }
+
+    /// What: closing a dimensional portal with an armed `mininuke_act` drops
+    /// its fuse from `active_explosives()` immediately while preserving other
+    /// live explosives (#367). Why: `dismiss_item` left the stale fuse burning
+    /// until a wait or reload, blocking stairs with a ghost blast warning.
+    /// How: carry an armed mininuke beside a burning dynamite stick, run
+    /// `CLOSE.finish`, and assert only the dynamite fuse remains.
+    #[test]
+    fn closing_portal_drops_spent_mininuke_fuse_and_keeps_other_bombs() {
+        use crate::character::{NativeItemState, StartingItem};
+        use crate::world::work::{Answer, Order, Work};
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load(&root).unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".P.", "...", "..."],
+            "terrain": { "P": "t_dimensional_portal" },
+            "fill_ter": "t_metal_floor_no_roof",
+        }))
+        .unwrap();
+        let here = Point { x: 0, y: 0 };
+        let portal = Point { x: 1, y: 0 };
+        let mut w = World::new(spec.build(&data).unwrap(), here).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+
+        let nuke = StartingItem {
+            id: "mininuke_act".into(),
+            count: 1,
+            native: Some(NativeItemState {
+                fuse: Some(11),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let stick = StartingItem {
+            id: "dynamite_act".into(),
+            count: 1,
+            native: Some(NativeItemState {
+                fuse: Some(20),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let nuke_id = w.place_bn_stack(here, &[nuke]).unwrap()[0];
+        let stick_id = w.place_bn_stack(Point { x: 2, y: 0 }, &[stick]).unwrap()[0];
+        w.take_ground_item_to_inventory(nuke_id).unwrap();
+        w.advance_time(100).unwrap();
+        assert_eq!(w.active_explosives().len(), 2);
+
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(portal),
+            pick: "mininuke_act".into(),
+            tool: None,
+            answer: Answer::default(),
+        };
+        let mut work = Work::new(&w, &CLOSE, order, &Plan::default());
+        (CLOSE.finish)(&mut w, &mut work).unwrap();
+        assert!(w.victory().is_some());
+        let left: Vec<_> = w
+            .active_explosives()
+            .iter()
+            .filter_map(|b| b.item)
+            .collect();
+        assert_eq!(left, vec![stick_id]);
     }
 }

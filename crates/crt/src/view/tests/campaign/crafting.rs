@@ -2077,3 +2077,59 @@ fn craft_ignore_accumulates_total_elapsed_moves() {
     let reloaded = reload(&game);
     assert_eq!(reloaded.mission.craft_report(), Some(done));
 }
+
+/// What: on `surrounded`/`sloc_cemetery`/`jdelinquent` (seeds 3, 5, and 8),
+/// starting or resuming `hairpin_picklock` never returns silently paused
+/// without an interrupt question when an enemy flickers out of sight and back
+/// in; answering `Ignore` completes the craft or asks about a different threat
+/// (#369). Why: `ask_about` restricted `Look::seen_again` to `Task::Job` and
+/// `stretch` hardcoded `Ok(false)` for `Task::Craft`. How: run the production
+/// `craft` / `ask_about` / `interrupted` panel path across seeds 3, 5, and 8.
+#[test]
+fn craft_never_pauses_silently_and_ignore_finishes_or_asks() {
+    let (data, maps) = populated_catalog();
+    for seed in [3, 5, 8] {
+        let options = crt_core::character::CharacterOptions {
+            scenario: "surrounded".into(),
+            location: Some("sloc_cemetery".into()),
+            profession: "jdelinquent".into(),
+            age: Some(18),
+            name: Some("Case".into()),
+            freeform: true,
+            map_start: true,
+            ..Default::default()
+        };
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                scenario_world: true,
+                seed: Some(seed),
+                survivor: Some(Survivor::new(data)),
+                character: Some(&options),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        let look = crate::controls::rest::Look::new(&game.mission.world);
+        game.mission.craft("hairpin_picklock", 1).unwrap();
+        game.ask_about(&look, crate::controls::interrupt::Task::Craft);
+        if game.mission.world.current_craft().is_some() {
+            assert!(
+                game.scenario_controls.interrupted.is_some(),
+                "seed {seed} paused silently on initial craft at {} moves",
+                game.mission.world.elapsed_moves()
+            );
+            game.open_panel("interrupted").unwrap();
+            game.pick("interrupted", 4, '.').unwrap();
+            assert!(
+                game.mission.craft_report().unwrap().completed
+                    || game.scenario_controls.interrupted.is_some(),
+                "seed {seed} paused silently after Ignore at {} moves",
+                game.mission.world.elapsed_moves()
+            );
+        } else {
+            assert!(game.mission.craft_report().unwrap().completed);
+        }
+    }
+}
