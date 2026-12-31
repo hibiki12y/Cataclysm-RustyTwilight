@@ -21,9 +21,10 @@
 // Release 0.218.0 ended at 5e04b07324404a2256b801d10832a5c4eeb05034.
 // Release 0.219.0 ended at 8be38cb10fef4ecd56d09a43150ea10578b70cd6.
 // Release 0.220.0 ended at 23c04f1c64cd28ad9fd63a31004bbfa40689f5c2.
+// Release 0.221.0 ended at 7181e94070eea727359eb30e3d46cd02331fabd6.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 14;
+pub const OPEN: u16 = 15;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -151,7 +152,7 @@ pub const ITEMS_DECONSTRUCTION_CONDITIONS: u16 = 3; // I13
 pub const ITEMS_DECONSTRUCTION_TAKE_APART: u16 = 3; // I13
 pub const ITEMS_DEPLOYABLES: u16 = 3; // I10
 pub const ITEMS_DISSECTION: u16 = 3; // I18, I21
-pub const ITEMS_EAT_CONTAINED: u16 = OPEN; // Character::can_consume / get_consumable_from for nested solid food
+pub const ITEMS_EAT_CONTAINED: u16 = 14; // Character::can_consume / get_consumable_from for nested solid food
 pub const ITEMS_ENCUMBRANCE_EFFECTS: u16 = 3; // I12
 pub const ITEMS_ENGINE_FAULTS: u16 = 3; // I21
 pub const ITEMS_FERMENTERS_MILL: u16 = 3; // I06
@@ -335,7 +336,7 @@ pub const UI_PICKUP_RULES: u16 = 3; // U02
 pub const UI_SAFE_MODE: u16 = 3; // U02
 pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
-pub const UI_WORLD_SETUP: u16 = OPEN; // World options of a mod and BN evolution defaults in a new game
+pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution defaults in a new game
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
