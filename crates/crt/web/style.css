@@ -4013,6 +4013,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bn-gray) var(--bn-black);
 }
 .dialogue-history {
   position: relative;
@@ -4036,11 +4038,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   padding: 6px 0 0 8px;
 }
 .dialogue-answers .dialogue-title { padding: 0 5px 6px; }
+.dialogue-options { padding-bottom: 6px; }
 .dialogue-options .list-row {
   display: grid;
   grid-template-columns: 1.5ch minmax(0, 1fr);
   align-items: baseline;
-  padding: 5px;
+  padding: 4px 5px;
   font: inherit;
 }
 .dialogue-key { color: var(--bn-lgreen); }

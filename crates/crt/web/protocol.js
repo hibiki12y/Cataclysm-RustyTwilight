@@ -1844,6 +1844,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     snapshot.list.rows?.find(row => row.cells?.[0] === key.toLowerCase());
   if (topic) return event.repeat ? null : command({ cmd: 'choose', panel: 'help', row: topic.id, action: '.' });
   if (['q', 'Q', ' '].includes(key)) {
+    if (mode === 'community') return null;
     if (map || mode !== 'panel' || !examineUilist(snapshot.list)) return press('esc');
     // A treatment menu can offer a real q row when no limb would benefit.
     if (!snapshot.list.rows?.some(row => row.shortcut === key)) return null;
