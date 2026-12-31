@@ -139,4 +139,122 @@ impl World<'_> {
         *self = next;
         Ok(moves)
     }
+
+    /// Whether an inactive embedded-charge `TOOL` or `TOOL_ARMOR` accepts
+    /// non-battery ammo directly into its built-in reserve (`#529`).
+    pub fn can_reload_embedded_tool(&self, tool: u64) -> bool {
+        if !self.in_wave(gates::ITEMS_EMBEDDED_TOOL_RELOAD)
+            || !self.ranged_enabled()
+            || self.hp == 0
+        {
+            return false;
+        }
+        let Some(item) = self.instance(tool) else {
+            return false;
+        };
+        if !self.in_reload_reach(item)
+            || self.tool_running(tool)
+            || self.items.ammo.installed.contains_key(&tool)
+        {
+            return false;
+        }
+        let Some(def) = self.item_definition(item.kind) else {
+            return false;
+        };
+        let data = self.map.catalog();
+        if !matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR")
+            || def.count_by_charges
+            || def.flags.contains("NO_RELOAD")
+            || data.gun_stats(item.kind).is_some()
+            || data.magazine_stats(item.kind).is_some()
+            || !def.tool_ammo.iter().any(|t| t != "battery")
+        {
+            return false;
+        }
+        let capacity = self.tool_capacity(tool);
+        capacity > 0 && self.tool_charges(tool).is_some_and(|c| c < capacity)
+    }
+
+    /// `(available, max_load, moves)` for loading non-battery ammo or liquid
+    /// fuel from `source` into embedded-charge tool `tool`.
+    pub fn embedded_tool_offer(&self, tool: u64, source: u64) -> Option<(u16, u16, u32)> {
+        if tool == source || !self.can_reload_embedded_tool(tool) {
+            return None;
+        }
+        let host = self.instance(tool)?;
+        let src = self.instance(source)?;
+        if src.equipped
+            || !self.in_reload_reach(src)
+            || self.tool_running(source)
+            || self.fuse_burning(source)
+            || self.conjured_seconds(source).is_some()
+        {
+            return None;
+        }
+        let tool_def = self.item_definition(host.kind)?;
+        let capacity = self.tool_capacity(tool);
+        let current = self.tool_charges(tool)?;
+        let room = u16::try_from(capacity.saturating_sub(current)).unwrap_or(u16::MAX);
+        if room == 0 {
+            return None;
+        }
+        let data = self.map.catalog();
+        let available = if let Some(stack) = self.contents(source) {
+            let stats = data.ammo_stats(stack.kind)?;
+            if stats.ammo_type == "battery" || !tool_def.tool_ammo.contains(&stats.ammo_type) {
+                return None;
+            }
+            stack.charges
+        } else {
+            if self.holds_items(source) {
+                return None;
+            }
+            let stats = data.ammo_stats(src.kind)?;
+            if stats.ammo_type == "battery" || !tool_def.tool_ammo.contains(&stats.ammo_type) {
+                return None;
+            }
+            self.loose_rounds(source)?
+        };
+        if available == 0 {
+            return None;
+        }
+        let max_load = room.min(available);
+        let host_cost = if host.equipped {
+            0
+        } else {
+            self.handling_moves(host)
+        };
+        let src_cost = self.handling_moves(src);
+        let obtain = self.obtain_moves(src.position, src_cost.saturating_sub(100));
+        Some((available, max_load, host_cost + obtain + src_cost))
+    }
+
+    /// Refill an embedded-charge non-battery tool or tool armor from a loose
+    /// ammo stack or a watertight container holding matching liquid fuel.
+    pub fn reload_embedded_tool(
+        &mut self,
+        tool: u64,
+        source: u64,
+        count: Option<u16>,
+    ) -> Result<u32> {
+        let (_, max_load, moves) = self
+            .embedded_tool_offer(tool, source)
+            .context("incompatible ammo")?;
+        let qty = count.unwrap_or(max_load);
+        ensure!((1..=max_load).contains(&qty), "invalid reload quantity");
+        let current = self.tool_charges(tool).context("not an embedded tool")?;
+        let capacity = self.tool_capacity(tool);
+        let mut next = self.clone();
+        if next.contents(source).is_some() {
+            next.remove_liquid_portions(source, qty);
+        } else {
+            next.spend_loose(source, qty);
+        }
+        next.items.isolate(tool).stored_charges =
+            Some(current.saturating_add(u32::from(qty)).min(capacity));
+        next.invalidate_visibility();
+        next.work(self.elapsed_cost(moves))?;
+        *self = next;
+        Ok(moves)
+    }
 }

@@ -9,6 +9,19 @@ use unicode_width::UnicodeWidthStr;
 use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::{controls::Session, mission::Mission};
 
+/// Active trait/mutation ids for the survivor sheet (`@`), reflecting
+/// acquired and purified mutations when mutations are enabled.
+pub(super) fn survivor_trait_ids<'a>(
+    world: &'a crt_core::World<'_>,
+    profile: &'a CharacterProfile,
+) -> Vec<&'a str> {
+    if world.mutations_enabled() {
+        world.mutations().map(|m| m.id.as_str()).collect()
+    } else {
+        profile.traits.iter().map(String::as_str).collect()
+    }
+}
+
 impl Language {
     pub(crate) fn skill(self, id: &str) -> &str {
         match id {
@@ -397,10 +410,13 @@ impl View {
             ),
         ]);
         lines.extend(rest);
-        let (trait_count, book_count) = controlled
-            .map_or((profile.traits.len(), profile.known_books.len()), |body| {
-                (body.traits.len(), 0)
-            });
+        let (trait_count, book_count) = controlled.as_ref().map_or(
+            (
+                survivor_trait_ids(&game.world, profile).len(),
+                profile.known_books.len(),
+            ),
+            |body| (body.traits.len(), 0),
+        );
         lines.push(line(&format!(
             "{} {}   {} {}   {} {}",
             tr("기술", "Skills"),
@@ -604,7 +620,7 @@ impl View {
         } else {
             let trait_list: Vec<&str> = match &controlled {
                 Some(body) => body.traits.iter().map(String::as_str).collect(),
-                None => profile.traits.iter().map(String::as_str).collect(),
+                None => survivor_trait_ids(&game.world, profile),
             };
             let skills = session.character_skills();
             let count = if page == 1 {

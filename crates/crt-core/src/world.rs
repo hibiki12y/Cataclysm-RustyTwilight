@@ -1979,6 +1979,7 @@ impl<'a> World<'a> {
         self.advance_hordes(start);
         self.advance_random_npcs(start);
         self.advance_timed_events(start);
+        self.advance_intermittent_enchantments(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         let symptom_delay = self.advance_needs(start, per_turn_stamina);

@@ -483,6 +483,62 @@ fn manual_tool_reload_uses_the_real_nested_power_source() {
     assert_eq!(w.removable_tool_cell(2), None);
 }
 
+/// What: embedded-charge non-battery tools reload from both loose ammo packs
+/// (`char_forge` + `charcoal`) and liquid containers (`gasoline_lantern` +
+/// bottled `gasoline`), respect partial quantities, survive save/reload, and
+/// stay gated before `ITEMS_EMBEDDED_TOOL_RELOAD` (`0.258.0`).
+/// Why: BN `item::is_reloadable()` allows reloading `TOOL` / `TOOL_ARMOR`
+/// items with `max_charges > 0` and non-battery `ammo`, covering 117 items
+/// including Arcana's `revenant_crown` (`#529`).
+/// How: give a `char_forge` and `gasoline_lantern` drained to 0, reload with
+/// `charcoal` and bottled `gasoline`, check `Wave::of_release("0.258.0")`
+/// refusal, and verify charges survive snapshot reload.
+#[test]
+fn embedded_non_battery_tools_reload_from_loose_and_liquid_ammo() {
+    let start = armed(&[
+        "glock_19",
+        "char_forge",
+        "charcoal",
+        "gasoline_lantern",
+        "bottle_plastic",
+    ]);
+    let mut w = start.clone();
+    let forge = 2;
+    let charcoal = 3;
+    let lantern = 4;
+    let bottle = 5;
+    w.items.isolate(forge).stored_charges = Some(0);
+    w.items.isolate(lantern).stored_charges = Some(0);
+    let gas = w.map.catalog().item_kind("gasoline").unwrap();
+    w.add_liquid(bottle, gas, 2).unwrap();
+    assert!(w.can_reload_embedded_tool(forge));
+    assert!(w.can_reload_embedded_tool(lantern));
+    let (avail, max_load, _) = w.embedded_tool_offer(forge, charcoal).unwrap();
+    assert!(avail > 1 && max_load >= 1);
+    assert!(w.embedded_tool_offer(lantern, charcoal).is_none());
+    w.reload_embedded_tool(forge, charcoal, Some(2)).unwrap();
+    assert_eq!(w.tool_charges(forge), Some(2));
+    assert_eq!(w.loose_rounds(charcoal), Some(avail - 2));
+
+    let (l_avail, l_max, _) = w.embedded_tool_offer(lantern, bottle).unwrap();
+    assert_eq!((l_avail, l_max), (2, 2));
+    w.reload_embedded_tool(lantern, bottle, None).unwrap();
+    assert_eq!(w.tool_charges(lantern), Some(2));
+    assert!(w.contents(bottle).is_none());
+
+    let snap = w.snapshot().unwrap();
+    let mut copy = start;
+    copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(copy.tool_charges(forge), Some(2));
+    assert_eq!(copy.tool_charges(lantern), Some(2));
+
+    // Pre-gate 0.258.0 stays closed (OPEN = 52 on 0.259.0).
+    let mut old = w;
+    old.wave = crate::Wave::of_release("0.258.0");
+    assert!(!old.can_reload_embedded_tool(forge));
+    assert!(old.embedded_tool_offer(forge, charcoal).is_none());
+}
+
 /// A spare in the bag cannot make room for its predecessor before ejection.
 /// Fill 2460 of 2500 ml, then check refusal, cancellation and a ground swap.
 #[test]

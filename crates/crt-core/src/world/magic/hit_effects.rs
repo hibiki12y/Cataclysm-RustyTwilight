@@ -154,4 +154,84 @@ impl World<'_> {
             }
         }
     }
+
+    /// Periodic fake spell cast by enchantment `intermittent_activation`.
+    /// Handles self-targeted `target_attack` negative-damage healing (`AEA_HEAL`)
+    /// and status-effect application (`attention`, `evil`, `arcana_evil_mimic`)
+    /// even without `MagicalNights` enabled, delegating other spells to
+    /// [`Self::cast_hit_effect`].
+    pub(in crate::world) fn cast_intermittent_effect(
+        &mut self,
+        id: &str,
+        level: u8,
+        second: u64,
+        rolls: &mut Random,
+    ) {
+        let Some(spell) = self.spell(id) else {
+            return;
+        };
+        let level = level.min(spell.level_cap);
+        let is_self_attack = spell.row()["effect"].as_str() == Some("target_attack")
+            && spell.targets.contains("self");
+        if is_self_attack {
+            let (lo, hi) = spell.power(level);
+            let power = if lo == hi {
+                lo
+            } else {
+                (i64::from(lo) + rolls.below((i64::from(hi) - i64::from(lo) + 1) as u64) as i64)
+                    as i32
+            };
+            if power < 0 {
+                self.heal_spell(power.unsigned_abs().min(u32::from(u16::MAX)) as u16);
+            } else if power > 0 && spell.effect.is_some() {
+                let Some(SpellEffect::Attack(kind)) = spell.effect else {
+                    unreachable!("checked target_attack");
+                };
+                let unit = DamageUnit {
+                    kind,
+                    amount: power.clamp(0, 65535) as u16,
+                    penetration: spell.penetration(level),
+                };
+                self.spell_harm_caster(spell, unit);
+            }
+            if self.hp > 0 {
+                if let Some(eff_id) = spell.row()["effect_str"].as_str().filter(|s| !s.is_empty()) {
+                    let (min_m, max_m) = spell.duration_span(level);
+                    let turn = u64::from(crate::MOVES_PER_TURN);
+                    let (min_s, max_s) = (
+                        (min_m / turn).min(u64::from(u32::MAX)) as u32,
+                        (max_m / turn).min(u64::from(u32::MAX)) as u32,
+                    );
+                    let seconds = if min_s >= max_s {
+                        min_s
+                    } else {
+                        min_s + rolls.below(u64::from(max_s - min_s) + 1) as u32
+                    };
+                    if seconds > 0 {
+                        if self.ailments_enabled()
+                            && self
+                                .map
+                                .catalog()
+                                .effect_rule(eff_id)
+                                .is_some_and(|rule| self.in_wave(rule.wave))
+                        {
+                            let _ = self.dose_at(
+                                crate::Dose {
+                                    id: eff_id,
+                                    seconds,
+                                    part: None,
+                                    intensity: 1,
+                                },
+                                second,
+                            );
+                        } else if self.spell_progression() && spell.supported() {
+                            self.timed_spell(spell, level, None);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        self.cast_hit_effect(id, level, self.player, true, rolls);
+    }
 }
