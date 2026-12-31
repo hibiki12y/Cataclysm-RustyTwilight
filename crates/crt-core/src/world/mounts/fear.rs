@@ -294,12 +294,17 @@ impl World<'_> {
         if self.grabbed() {
             dodge *= 0.75;
         }
+        let bonus_dodge = self.relic_bonus_dodges();
         if let Some(combat) = self
             .combat_rules
             .as_ref()
             .filter(|c| c.dodge_turn == now / SECOND)
         {
-            dodge -= 2. * combat.dodges.saturating_sub(buffs.dodges.max(0) as u32) as f32;
+            dodge -= 2.
+                * combat
+                    .dodges
+                    .saturating_sub((buffs.dodges + bonus_dodge).max(0) as u32)
+                    as f32;
         }
         dodge.max(0.) as u16
     }
