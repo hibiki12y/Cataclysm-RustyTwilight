@@ -1510,7 +1510,20 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     } else {
         None
     };
-    let character = creation.finish(&stats, campaign, query)?;
+    let explicit_scenario = creation.has_scenario();
+    let mut character = creation.finish(&stats, campaign, query)?;
+    if query.is_none()
+        && campaign
+        && explicit_scenario
+        && rules
+            .unwrap_or_default()
+            .wave()
+            .is_some_and(crt_core::Wave::applies_cli_scenario_start)
+    {
+        if let Some(options) = character.as_mut() {
+            options.map_start = true;
+        }
+    }
     ensure!(
         query.is_none() || (!survival && !manual && stats.stamina.is_none()),
         "character queries do not start a mission or set stamina"

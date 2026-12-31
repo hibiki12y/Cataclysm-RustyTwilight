@@ -29,6 +29,10 @@ impl Creation {
         self.flags.is_empty()
     }
 
+    pub fn has_scenario(&self) -> bool {
+        self.flags.contains("--scenario")
+    }
+
     pub fn parse(&mut self, flag: &str, value: Option<OsString>) -> Result<()> {
         let new = self.flags.insert(flag.to_owned());
         ensure!(

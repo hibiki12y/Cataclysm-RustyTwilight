@@ -117,6 +117,11 @@ impl Wave {
     pub fn hunts_residents(self) -> bool {
         self.reaches(super::gates::COMBAT_RESIDENT_TARGETS)
     }
+
+    /// Whether explicit CLI `--campaign --scenario` enables `map_start`.
+    pub fn applies_cli_scenario_start(self) -> bool {
+        self.reaches(super::gates::W_CLI_SCENARIO_MAP_START)
+    }
 }
 
 impl TryFrom<u16> for Wave {
