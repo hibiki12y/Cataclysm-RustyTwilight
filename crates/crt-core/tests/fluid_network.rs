@@ -187,3 +187,121 @@ fn old_wave_gating_and_empty_state_omission() {
         .restore_snapshot(&tampered_snap, |_| unreachable!())
         .is_err());
 }
+
+/// What: Wave 17 `VEH_FLUID_PUMP` pumps liquid directly from one vehicle tank
+/// to another vehicle tank, from a vehicle tank into a plumbed fluid-grid tank,
+/// and from a plumbed tank (`tank_fill`) into a vehicle tank, while `0.223.0`
+/// keeps pumping disabled.
+#[test]
+fn vehicle_fluid_pumping_between_vehicles_and_grid_tanks() {
+    use crt_core::{vehicles::FluidPumpDest, work::Order, work::Target, work::Worker, Direction};
+
+    let mut rows = vec!["..............................".to_owned(); 24];
+    rows[11].replace_range(12..13, "T");
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_pavement",
+        "furniture": { "T": "f_standing_tank_plumbed" },
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), p(12, 12)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    w.enable_tank_liquids().unwrap();
+
+    let src = w
+        .spawn_vehicle("scooter", p(11, 12), Direction::North, 100)
+        .unwrap();
+    let dst = w
+        .spawn_vehicle("scooter", p(13, 12), Direction::North, 0)
+        .unwrap();
+    let hose = data().item_kind("hose").unwrap();
+    w.give_starting_item(hose).unwrap();
+    let src_fuel = w
+        .vehicle(src)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|pt| pt.fuel.is_some() && pt.charges > 0)
+        .unwrap();
+    let liquid = w.vehicle(src).unwrap().parts[src_fuel]
+        .fuel
+        .clone()
+        .unwrap();
+    let before_src = w.vehicle(src).unwrap().parts[src_fuel].charges;
+    assert!(before_src > 0);
+
+    // Pump between vehicles.
+    let v2v = w
+        .vehicle_pump_options(src)
+        .into_iter()
+        .find(|o| matches!(o.dest, FluidPumpDest::Vehicle { vehicle, .. } if vehicle == dst))
+        .expect("vehicle-to-vehicle pump option");
+    let moved = v2v.available.min(5);
+    let rep = w.vehicle_pump_action(src, v2v, moved).unwrap();
+    assert_eq!(rep.transferred, u32::from(moved));
+    assert_eq!(
+        w.vehicle(src).unwrap().parts[src_fuel].charges,
+        before_src - u32::from(moved)
+    );
+
+    // Pump water from a plumbed grid tank (`tank_fill`) into a nearby vehicle tank,
+    // and pump back from vehicle tank to grid tank.
+    let mut g = World::new(spec.build(data()).unwrap(), p(12, 12)).unwrap();
+    g.enable_wave(Wave::CURRENT).unwrap();
+    g.set_survivor(Survivor::new(data())).unwrap();
+    g.enable_settlement(Calendar::default()).unwrap();
+    g.enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    g.enable_tank_liquids().unwrap();
+    g.give_starting_item(hose).unwrap();
+    let omt = g.fluid_omt_of(p(12, 11));
+    g.fluid_assign_tank_liquid(p(12, 11), "water_clean")
+        .unwrap();
+    g.fluid_add_liquid_charges(omt, "water_clean", 40).unwrap();
+    let rv = g
+        .spawn_vehicle("rv", p(12, 14), Direction::East, 0)
+        .unwrap();
+    let pick = g
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "tank_fill" && o.order.pick.starts_with(&format!("veh/{rv}/")))
+        .map(|o| o.order.pick)
+        .expect("tank_fill must offer compatible nearby vehicle tank");
+    let ord = Order {
+        worker: Worker::Survivor,
+        target: Target::Square(p(12, 11)),
+        pick,
+        tool: None,
+        answer: crt_core::work::Answer::None,
+    };
+    let rep = g.start_work("tank_fill", ord, u32::MAX).unwrap();
+    assert_eq!(rep.end, crt_core::work::WorkEnd::Finished);
+    let v2g = g
+        .vehicle_pump_options(rv)
+        .into_iter()
+        .find(|o| matches!(o.dest, FluidPumpDest::GridTank { at } if at == p(12, 11)))
+        .expect("vehicle-to-grid pump option");
+    let n = v2g.available.min(5);
+    let pumped = g.vehicle_pump_action(rv, v2g, n).unwrap();
+    assert_eq!(pumped.transferred, u32::from(n));
+
+    // Confirm `liquid` variable was exercised and Wave 16 disables pumping.
+    assert!(!liquid.is_empty());
+    let mut old = World::new(spec.build(data()).unwrap(), p(12, 12)).unwrap();
+    old.enable_wave(Wave::of_release("0.223.0").unwrap())
+        .unwrap();
+    old.set_survivor(Survivor::new(data())).unwrap();
+    old.enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    old.enable_tank_liquids().unwrap();
+    let osrc = old
+        .spawn_vehicle("scooter", p(11, 12), Direction::North, 100)
+        .unwrap();
+    old.give_starting_item(hose).unwrap();
+    assert!(!old.vehicle_fluid_pump_enabled());
+    assert!(old.vehicle_pump_options(osrc).is_empty());
+}

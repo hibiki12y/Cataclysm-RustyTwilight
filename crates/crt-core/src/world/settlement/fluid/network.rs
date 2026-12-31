@@ -971,7 +971,11 @@ impl World<'_> {
 
     /// The whole charges of one liquid on the network at `omt`, and how many
     /// more would fit.
-    pub(super) fn fluid_charges_and_room(&self, omt: FluidOmt, liquid_id: &str) -> (u32, u32) {
+    pub(in crate::world) fn fluid_charges_and_room(
+        &self,
+        omt: FluidOmt,
+        liquid_id: &str,
+    ) -> (u32, u32) {
         let stats = self.fluid_storage_stats_at(omt);
         let held = stats.stored_by_type.get(liquid_id).copied().unwrap_or(0);
         let (free, ..) = self.fluid_free_ml(&self.fluid_grid_at(omt), liquid_id);
