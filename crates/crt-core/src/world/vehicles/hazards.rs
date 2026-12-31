@@ -134,6 +134,12 @@ impl World<'_> {
         let v = self.vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;
         let v = self.vehicle(v.base())?;
+        if self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+            && v.zone == self.active_zone()
+            && self.is_watercraft_ready(v, data)
+        {
+            return Some(4);
+        }
         Some(self.rolling_limit(v, data))
     }
 
