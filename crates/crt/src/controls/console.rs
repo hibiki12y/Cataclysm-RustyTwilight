@@ -159,6 +159,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let site = if action == "emerg_ref_center" {
         game.mission.offer_refuge()?
     } else {
+        if action == "srcf_elevator" {
+            game.mission.prepare_srcf_elevator()?;
+        }
         None
     };
     let world = &mut game.mission.world;
