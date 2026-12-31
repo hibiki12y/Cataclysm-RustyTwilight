@@ -2164,7 +2164,7 @@ button.cs-box-title {
   white-space: pre-wrap;
   cursor: pointer;
 }
-.power-row.selected { background: var(--bn-select); }
+.power-row.selected { background: var(--bn-select); color: var(--bn-white); }
 .power-parts { flex: none; padding: 8px 1ch; white-space: pre; }
 .power-parts > div { display: flex; justify-content: flex-end; }
 .power-parts > div > span:last-child { width: 14ch; }
@@ -4512,7 +4512,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
   .viewport-modal[data-frame]:not([data-frame=""]) .legend-btn { padding: 0 1ch; border: 0; background: var(--bn-black); line-height: 16px; }
   .viewport-modal[data-frame]:not([data-frame=""]) .legend-btn:is([data-key="b"], [data-key="t"], [data-key="["], [data-key="]"], [data-key="j"], [data-key="k"], [data-key="."]) { display: none; }
-  .viewport-modal:is([data-frame="columns"], [data-frame="scores"]) .frame-body { padding-bottom: 8px; }
+  .viewport-modal:is([data-frame="columns"], [data-frame="scores"]) .frame-body { padding-bottom: 24px; }
 
   /* `inventory_selector`: a white frame, one column per place. */
   .viewport-modal:has(> .inventory-sheet) {
@@ -4708,7 +4708,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     flex: 1 1 0;
     min-height: 0;
     margin-left: -8px;
-    padding: 8px 8px 16px;
+    padding: 8px 8px 8px;
     border: 1px solid var(--bn-white);
     border-top-color: transparent;
     border-bottom-color: transparent;
@@ -4760,10 +4760,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
   .look-sheet-more { color: var(--bn-gray); text-align: center; }
   .look-sheet-foot {
-    position: absolute;
-    inset: auto 1ch 0;
+    flex: none;
     display: flex;
     justify-content: space-between;
+    gap: 1ch;
+    margin: 8px -8px -8px;
+    padding: 4px 8px;
+    border-top: 1px solid var(--bn-white);
+    background: var(--bn-black);
   }
   /* `draw_om_sidebar`: the map reaches the window's edge and a white rule
      separates the key list. The search result list keeps its own controls. */

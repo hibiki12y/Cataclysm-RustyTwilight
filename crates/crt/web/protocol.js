@@ -3079,8 +3079,8 @@ export function formatHudNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_K
   if (kind === 'thirst' && n <= 0) {
     return {
       ...info,
-      text: ko ? '수분 충분' : 'Hydrated',
-      tooltip: ko ? `갈증: ${n} (수분 충분)` : `Thirst: ${n} (Hydrated)`,
+      text: ko ? '물에 불음' : 'Turgid',
+      tooltip: ko ? `갈증: ${n} (물에 불음)` : `Thirst: ${n} (Turgid)`,
     };
   }
   if (kind === 'fatigue' && info.level !== 'ok') {
