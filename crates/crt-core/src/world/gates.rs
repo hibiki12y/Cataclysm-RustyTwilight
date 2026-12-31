@@ -36,6 +36,7 @@
 pub const OPEN: u16 = 24;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
+pub const BOOK_CHAPTERS: u16 = OPEN; // track remaining book chapters and halve fun when finished (#229)
 pub const ANIMAL_CARRIER: u16 = 3; // A05
 pub const ANIMAL_CARRIER_IMPORT: u16 = 3; // A05
 pub const ANIMAL_CARRIER_VEHICLE: u16 = 3; // A05

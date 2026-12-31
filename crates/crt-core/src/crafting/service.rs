@@ -54,6 +54,9 @@ pub struct Chapter {
     /// that older saves still open.
     #[serde(skip)]
     pub fun: i32,
+    /// Number of readable chapters before fun halves (`src/item.cpp:8113`).
+    #[serde(skip)]
+    pub chapters: u32,
 }
 
 impl Chapter {
@@ -83,6 +86,7 @@ impl Chapter {
             intelligence: u8::try_from(row["intelligence"].as_u64().unwrap_or(0))?,
             moves,
             fun: i32::try_from(row["fun"].as_i64().unwrap_or(0))?,
+            chapters: u32::try_from(row["chapters"].as_u64().unwrap_or(0))?,
         }))
     }
 }
