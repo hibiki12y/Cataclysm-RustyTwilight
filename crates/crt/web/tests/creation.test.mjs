@@ -4,7 +4,7 @@ import {
   ageRange, availablePools, builtInBionics, creationError, description, displayName, filterRows, getPool, indexCatalog, purchasableIds,
   newDraft, normalize, replaceConflictingPerk, restorePreset, rollCharacter, rollLocation, rollTraits, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, stepsFor, validHeight, validName, validSeed,
 } from '../creation-model.js';
-import { CharacterCreator, scenarioConditions } from '../creation.js';
+import { CharacterCreator, formatStartingSpells, scenarioConditions } from '../creation.js';
 
 const catalog = indexCatalog({
   scenarios: [
@@ -496,4 +496,16 @@ test('scenario start conditions reflect STARTING_NPC and STATIC_NPC overrides be
   assert.deepEqual(scenarioConditions(evac, null, noStaticAlways, 'en'), ['No extra survivor']);
   assert.deepEqual(scenarioConditions(lone, { conditions: ['No extra survivor', 'Surrounded'] }, always, 'en'),
     ['No extra survivor', 'Surrounded']);
+});
+
+test('starting spells render name and level on creation cards', () => {
+  assert.equal(formatStartingSpells([]), '');
+  assert.equal(formatStartingSpells(undefined), '');
+  assert.equal(
+    formatStartingSpells([
+      { id: 'create_rune_stormshaper', name: 'Stormshaper Rune', level: 0 },
+      { id: 'lightning_bolt', name: 'Lightning Bolt', level: 1 },
+    ]),
+    'Stormshaper Rune (Lv 0) · Lightning Bolt (Lv 1)',
+  );
 });

@@ -75,6 +75,11 @@ async function loadCatalog(lang, world) {
   return catalogs.get(id);
 }
 
+/** Formats starting spell rows as `Name (Lv N)` joined with middots. */
+export function formatStartingSpells(rows) {
+  return rows?.length ? inlineList(rows.map((s) => `${s.name} (Lv ${s.level})`)) : '';
+}
+
 /** Effective scenario conditions after world starting-NPC overrides. */
 export function scenarioConditions(row, preview, world, lang) {
   if (preview?.conditions) return preview.conditions;
@@ -1288,6 +1293,7 @@ export class CharacterCreator {
         detail(t('직업 기술', 'Starting skills'), skillNames(row.skills));
         professionEffects(row);
         if (row.locked.length) detail(t('고정 특성', 'Locked traits'), traitNames(row.locked));
+        if (row.spells?.length) detail(t('시작 주문', 'Starting spells'), formatStartingSpells(row.spells));
         if (row.vehicle && !this.scene.vehicle) detail(t('차량', 'Vehicle'), row.vehicle);
         companions(row);
         if (row.id === this.job.id) {
@@ -1395,6 +1401,7 @@ export class CharacterCreator {
         detail(t('기술', 'Skills'), skillNames(preview.skills));
         companions(this.job);
         if (preview.installed.length) detail(t('바이오닉', 'Bionics'), bionicNames(preview.installed));
+        if (preview.spells?.length) detail(t('시작 주문', 'Starting spells'), formatStartingSpells(preview.spells));
         startingPower();
         equipment();
         break;
