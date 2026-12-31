@@ -118,6 +118,18 @@ fn scenario_trade_tabs_keep_both_sides_and_typed_count() {
         assert!(frame.contains("Tab") && frame.contains("Enter"), "{frame}");
         assert!(!frame.contains("P save") && !frame.contains("P 저장"));
     }
+    let snap = crate::view::snapshot::Snapshot::new(
+        &restored,
+        crate::client::status::Status::default(),
+        Language::Ko,
+    );
+    let goods_nav: Vec<_> = snap
+        .navigation
+        .iter()
+        .filter(|item| item.label == "구매 목록" || item.label == "판매 목록")
+        .map(|item| (item.key, item.label.as_str()))
+        .collect();
+    assert_eq!(goods_nav, vec![(Some(']'), "구매 목록")]);
     // Neither a Talk shortcut nor an unknown key can interrupt a draft.
     for key in ['*', '-', '?'] {
         assert!(restored.key(key).is_err(), "{key}");

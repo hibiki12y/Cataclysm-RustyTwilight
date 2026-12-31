@@ -1499,7 +1499,6 @@ impl Language {
                     tr("구매 목록", "Their goods")
                 };
                 commands.extend([
-                    ('[', other),
                     (']', other),
                     ('/', tr("검색", "Filter")),
                     ('!', tr("검색 초기화", "Reset filter")),
