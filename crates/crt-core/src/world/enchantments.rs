@@ -719,6 +719,7 @@ impl World<'_> {
         let mana_ok = self.in_wave(gates::MAGIC_MANA_BONUSES);
         let hit_ok = self.in_wave(gates::RELIC_HIT_EFFECTS);
         let inter_ok = self.in_wave(gates::RELIC_INTERMITTENT_ACTIVATION);
+        let emit_ok = self.in_wave(gates::RELIC_EMITTER);
         let move_ok = self.in_wave(gates::ENCHANTMENT_MOVE_COST);
         let clair_ok = self.in_wave(gates::ENCHANTMENT_CLAIRVOYANCE);
         let names: BTreeSet<&str> = passives
@@ -734,6 +735,7 @@ impl World<'_> {
                         && !(inter_ok
                             && *name == "intermittent_activation"
                             && !passive.intermittent.is_empty())
+                        && !(emit_ok && *name == "emitter" && !passive.emitters.is_empty())
                         && !(move_ok && *name == "MOVE_COST" && passive.bonus.has("MOVE_COST"))
                         && !(clair_ok && *name == "CLAIRVOYANCE" && passive.clairvoyance > 0)
                 })
