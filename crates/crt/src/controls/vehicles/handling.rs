@@ -85,9 +85,9 @@ fn list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
 }
 
 fn choose(session: &mut Session, id: u64, deed: &Deed) -> Result<Step> {
-    if let Some(at) = furniture::square(&session.mission.world, id) {
+    if let Some(side) = furniture::side(id) {
         ensure!(matches!(deed, Deed::Act('.')), "no such action");
-        let line = furniture::toggle(&mut session.mission.world, at)?;
+        let line = furniture::toggle(&mut session.mission.world, side)?;
         session.tell(line);
         // As in BN, the next key already walks with it.
         return Ok(Step::Then(After::Map));

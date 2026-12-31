@@ -149,6 +149,9 @@ impl World<'_> {
     /// gate on a container goes with its solids, as in BN. None if a stock,
     /// a count of whole packs of each type, cannot hold one of the items.
     pub(in crate::world) fn sale_lot(&self, id: u64) -> Option<Vec<&str>> {
+        if self.held_packs(id).is_some() {
+            return Some(vec![self.pile_ware(id)?]);
+        }
         let mut lot = vec![self.ware(id, self.sale())?];
         if self.holds_items(id) {
             if !self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES) || self.contents(id).is_some() {
@@ -159,6 +162,40 @@ impl World<'_> {
             }
         }
         lot.iter().all(|name| self.stocks(name)).then_some(lot)
+    }
+
+    /// The full packs in a pile in the hands, which holds more or less than
+    /// one of them. BN sells any number of its charges; a stock counts packs,
+    /// so the rest stays in the hands.
+    pub fn held_packs(&self, id: u64) -> Option<u16> {
+        let held = self.instance(id)?;
+        let units = self.pack_charges(id)?;
+        let full = self.full_pack(held.kind);
+        (self.in_wave(gates::ITEMS_SELL_PILE)
+            && self.weapon_instance() == Some(id)
+            && self.counted(held.kind)
+            && units > full
+            && self.pile_ware(id).is_some_and(|name| self.stocks(name)))
+        .then_some(units / full)
+    }
+
+    /// Take so many full packs out of the pile in the hands.
+    pub(in crate::world) fn remove_packs(&mut self, id: u64, packs: u16) -> Result<()> {
+        let most = self.held_packs(id).context("not a pile in the hands")?;
+        ensure!((1..=most).contains(&packs), "not so many packs");
+        let kind = self.instance(id).context("missing pile")?.kind;
+        let units = packs * self.full_pack(kind);
+        let all = u32::from(units) == self.item_units(id);
+        if all {
+            self.items.equip_weapon(None);
+            self.reset_aim();
+            self.invalidate_visibility();
+        }
+        self.consume_material(id, units);
+        if !all && self.items.portion_of(id) == Some(self.full_pack(kind)) {
+            self.items.set_portion(id, None);
+        }
+        Ok(())
     }
 
     /// The type of a nested item if a count can stand for it.
@@ -245,6 +282,15 @@ impl World<'_> {
     /// The type that a sale of this item would add to a stock, whatever is
     /// inside it. A stock counts whole packs only.
     fn ware(&self, id: u64, purpose: Transfer) -> Option<&str> {
+        self.pile_or_ware(id, purpose, false)
+    }
+
+    /// The same for a pile of any size.
+    fn pile_ware(&self, id: u64) -> Option<&str> {
+        self.pile_or_ware(id, self.sale(), true)
+    }
+
+    fn pile_or_ware(&self, id: u64, purpose: Transfer, pile: bool) -> Option<&str> {
         let item = self.instance(id)?;
         let batch = self.items.batch(id)?.1;
         let def = self.item_definition(item.kind)?;
@@ -255,8 +301,8 @@ impl World<'_> {
                 && self
                     .food_for_npc(id)
                     .is_some_and(|f| f.stats.spoils_seconds > 0))
-            || self.items.portions.contains_key(&id)
-            || (item.kind == Item::Bandage && item.count != def.default_charges)
+            || (!pile && self.items.portions.contains_key(&id))
+            || (!pile && item.kind == Item::Bandage && item.count != def.default_charges)
             || batch
                 .stored_charges
                 .is_some_and(|n| n != def.battery.map_or(def.tool_initial, |b| b.initial))

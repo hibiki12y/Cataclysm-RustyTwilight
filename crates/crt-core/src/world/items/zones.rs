@@ -445,6 +445,45 @@ impl World<'_> {
         }
     }
 
+    /// Everything on two squares changes places. The squares can lie in
+    /// different visited areas.
+    pub(in crate::world) fn swap_ground(&mut self, a: (&str, Point), b: (&str, Point)) {
+        if a.0 == b.0 && a.0 == self.active_zone() {
+            self.swap_ground_items(a.1, b.1);
+            return;
+        }
+        let [first, second] = [a, b].map(|(zone, at)| {
+            let (batches, stacks) = self.ground_of(zone);
+            let mut lifted = Ground::empty();
+            for id in stacks
+                .remove(&at)
+                .map(|tile| tile.batches)
+                .into_iter()
+                .flatten()
+            {
+                let batch = batches.remove(&id).expect("indexed ground batch");
+                lifted.batches.insert(id, batch);
+            }
+            lifted
+        });
+        for (mut lifted, (zone, at)) in [(first, b), (second, a)] {
+            if lifted.batches.is_empty() {
+                continue;
+            }
+            if zone == self.active_zone() {
+                self.resume_food_temperature(&mut lifted);
+            }
+            let (batches, stacks) = self.ground_of(zone);
+            let tile = stacks.entry(at).or_default();
+            for (id, mut batch) in lifted.batches {
+                batch.position = Some(at);
+                tile.insert_batch(id, batch.kind, u32::from(batch.count));
+                batches.insert(id, batch);
+            }
+        }
+        self.invalidate_visibility();
+    }
+
     fn ground_of(&mut self, zone: &str) -> Piles<'_> {
         if zone == self.active_zone() {
             return (&mut self.items.batches, &mut self.items.ground);

@@ -533,7 +533,9 @@ fn dispatch<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) ->
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
             desk.slots.press(key)
-        } else if desk.walk.is_some() && matches!(key, Input::Enter | Input::Char(' ')) {
+        } else if Walk::shown(desk.walk.as_ref()).is_some()
+            && matches!(key, Input::Enter | Input::Char(' '))
+        {
             Some(Command::Walk {})
         } else {
             keys::translate(key, game).map(|cmd| keys::interrupt(game, cmd))
@@ -546,13 +548,13 @@ fn dispatch<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) ->
             None
         }
         Command::WindowAdjacent { direction } => {
-            pointer::secondary_edge(game, desk.walk.as_ref(), direction)
+            pointer::secondary_edge(game, Walk::shown(desk.walk.as_ref()), direction)
         }
         Command::WindowClick { .. } if game.look_cursor().is_some() => Some(Act::Command(cmd)),
         Command::WindowClick { at } => {
             let local = crate::view::scene::MapWindow::for_mission(&game.mission)
                 .and_then(|window| window.local(at, &game.mission));
-            let confirm = desk.walk.as_ref().is_some_and(|walk| {
+            let confirm = Walk::shown(desk.walk.as_ref()).is_some_and(|walk| {
                 local.map_or_else(
                     || walk.window.is_some() && walk.target == at,
                     |p| walk.targets_local(p),
@@ -567,9 +569,12 @@ fn dispatch<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) ->
                 }
             })
         }
-        Command::Click { x, y, button } => {
-            pointer::click(game, desk.walk.as_ref(), Point { x, y }, button)
-        }
+        Command::Click { x, y, button } => pointer::click(
+            game,
+            Walk::shown(desk.walk.as_ref()),
+            Point { x, y },
+            button,
+        ),
         cmd => Some(Act::Command(cmd)),
     };
     let Some(act) = act else {
@@ -586,7 +591,25 @@ fn dispatch<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) ->
     let unanswered = game.refused.take();
     // Only a refusal from this command may leave a reason under a menu.
     let blocked = game.blocked_flags().map(std::mem::take);
-    match run(act, game, desk) {
+    let Desk {
+        slots,
+        walk,
+        storage,
+    } = desk;
+    let trip = match &act {
+        Act::Command(cmd) => Walk::put_aside(walk, game, cmd),
+        _ => None,
+    };
+    let desk = Desk {
+        slots,
+        walk: &mut *walk,
+        storage,
+    };
+    let result = run(act, game, desk);
+    if let Some(trip) = trip {
+        *walk = trip.take_up(game);
+    }
+    match result {
         Ok(reply) => {
             if matches!(reply, Reply::Quit | Reply::Confirm) {
                 for (flag, was) in game.blocked_flags().into_iter().zip(blocked) {

@@ -22,8 +22,18 @@ pub struct Deal {
     /// Filled containers that the resident holds and hands back whole.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub back: BTreeSet<u64>,
+    /// The packs that leave a pile in the hands, whose id is in `give`. One
+    /// without an entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub packs: BTreeMap<u64, u16>,
     /// Accept that the resident never pays all that it would owe.
     pub forgive: bool,
+}
+
+impl Deal {
+    fn packs_of(&self, id: u64) -> u16 {
+        self.packs.get(&id).copied().unwrap_or(1)
+    }
 }
 
 /// Why a resident does not take a deal, in the order of BN.
@@ -613,7 +623,12 @@ impl World<'_> {
             (ml, mg)
         };
         for &id in &deal.give {
-            let (v, w) = size(id);
+            let name = self.instance(id).map(|it| self.item_id(it.kind));
+            let pile = name.filter(|_| self.held_packs(id).is_some());
+            let (v, w) = match pile {
+                Some(name) => pack(name, deal.packs_of(id).into()),
+                None => size(id),
+            };
             ml = ml.saturating_sub(v);
             mg = mg.saturating_sub(w);
         }
@@ -635,6 +650,12 @@ impl World<'_> {
     pub fn trade_quote(&self, id: u32, deal: &Deal, cost: u32) -> Result<Quote> {
         ensure!(self.barters(), "trading several goods needs newer rules");
         let npc = self.npc(id).context("unknown NPC")?;
+        ensure!(
+            deal.packs
+                .iter()
+                .all(|(id, &n)| n > 0 && deal.give.contains(id)),
+            "packs of nothing"
+        );
         let mut taken = 0_i64;
         for (name, &count) in &deal.take {
             ensure!(
@@ -667,8 +688,13 @@ impl World<'_> {
                 .context("cannot trade item")?;
             let hand = self.weapon_instance() == Some(item);
             let filled = (lot.len() > 1).then_some(item);
+            let packs = deal.packs_of(item);
+            ensure!(
+                packs == 1 || self.held_packs(item).is_some_and(|most| packs <= most),
+                "not so many packs"
+            );
             let line = lines.entry((lot[0], hand, filled)).or_insert((item, 0));
-            line.1 = line.1.checked_add(1).context("too many items")?;
+            line.1 = line.1.checked_add(packs).context("too many items")?;
         }
         let mut given = 0_i64;
         for (item, packs) in lines.into_values() {
@@ -774,7 +800,12 @@ impl World<'_> {
             }
             let lot = self.sale_lot(item).context("cannot trade item")?;
             let lot: Vec<_> = lot.into_iter().map(str::to_owned).collect();
-            self.remove_lot(item)?;
+            let packs = deal.packs_of(item);
+            if self.held_packs(item).is_some() {
+                self.remove_packs(item, packs)?;
+            } else {
+                self.remove_lot(item)?;
+            }
             let stock = &mut self.npc_mut(id).stock;
             for name in lot {
                 ensure!(
@@ -782,7 +813,7 @@ impl World<'_> {
                     "shop full"
                 );
                 let count = stock.entry(name).or_default();
-                *count = count.checked_add(1).context("shop stack full")?;
+                *count = count.checked_add(packs).context("shop stack full")?;
             }
         }
         for &item in &deal.back {

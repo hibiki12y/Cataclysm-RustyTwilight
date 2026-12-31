@@ -4,20 +4,23 @@
 //! pulls it along, and any other step moves the piece and leaves the survivor
 //! where they are. The contents of a container go with it, and so do a small
 //! fire, a running cooker and the lamp of the piece. A piece that leaves the
-//! hand of the survivor is let go of.
+//! hand of the survivor is let go of. Over a border of an area and on a ramp
+//! the piece goes along, see `reach`.
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{gates, has_flag, range, World};
+use super::{gates, has_flag, smash::Spot, World};
 use crate::{
     random::Random,
     world::{
         features::subsystem::Subsystem, movement, vehicles::step_offset, FurnitureMove,
         FurnitureNews, WorldNews,
     },
-    Action, Definition, Direction, Outcome, Point,
+    Action, Cell, Definition, Direction, Outcome, Point,
 };
+
+mod reach;
 
 const EFFORT_SALT: u64 = 0x6675_726e_5f67_7261;
 /// `furniture_contents_strength_req`: one point of strength for each 4 kg.
@@ -84,24 +87,26 @@ enum Motion {
 
 /// What an ordinary step of a survivor with furniture still has to do before
 /// its time passes. It lives only while that step is resolved.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::world) struct Drag {
     effort: u32,
     /// A pulled piece takes the square that the survivor leaves.
-    pull: Option<(Point, Point)>,
+    pull: Option<(Spot, Spot)>,
 }
 
 /// One try to move the piece.
 struct Try<'a> {
     def: &'a Definition,
-    from: Point,
-    to: Option<Point>,
+    from: Spot,
+    to: Option<Spot>,
     motion: Motion,
 }
 
 /// Something beside the survivor that the hand can take.
 #[derive(Clone, Copy, Debug)]
 pub struct FurnitureHandle<'a> {
+    pub side: Direction,
+    /// Its square, on the next area if the piece stands over the border.
     pub at: Point,
     pub furniture: &'a Definition,
     /// `furn_t::is_movable`. The rest is fixed to the ground.
@@ -113,53 +118,86 @@ impl<'a> World<'a> {
         self.in_wave(gates::FURNITURE_GRAB) && self.settlement_enabled()
     }
 
-    /// The square and the kind of the held piece.
+    /// The square and the kind of the held piece in this area.
     pub fn furniture_grab(&self) -> Option<(Point, &'a Definition)> {
+        let (spot, def) = self.held_piece()?;
+        self.is_here(&spot).then_some((spot.at, def))
+    }
+
+    /// The held piece, also over a border or on the other floor of a ramp.
+    fn held_piece(&self) -> Option<(Spot, &'a Definition)> {
         let grip = self.features.grip.as_deref()?;
-        let reachable = grip.zone == self.active_zone()
-            && self.boarded_vehicle().is_none()
-            && self.hp > 0
-            && range(self.player, grip.at) == 1;
-        let def = self.map.at(grip.at)?.furniture?;
-        (reachable && movable(def)).then_some((grip.at, def))
+        if self.boarded_vehicle().is_some() || self.hp == 0 {
+            return None;
+        }
+        let spot = Spot {
+            zone: grip.zone.clone(),
+            at: grip.at,
+        };
+        self.side_in_reach(&spot)?;
+        let def = self.tile(&spot)?.furniture?;
+        movable(def).then_some((spot, def))
     }
 
     /// The furniture around the survivor, without the pieces that a creature
     /// in sight or a vehicle hides from the hand.
     pub fn furniture_handles(&self) -> Vec<FurnitureHandle<'a>> {
+        self.handles_with_places()
+            .into_iter()
+            .map(|(_, handle)| handle)
+            .collect()
+    }
+
+    fn handles_with_places(&self) -> Vec<(Spot, FurnitureHandle<'a>)> {
         if !self.furniture_grab_enabled() || self.hp == 0 || self.boarded_vehicle().is_some() {
             return Vec::new();
         }
+        let here = self.here();
         Direction::ALL
             .into_iter()
-            .filter_map(|dir| {
-                let at = self.player.neighbor(dir)?;
-                let furniture = self.map.at(at)?.furniture?;
-                let taken = self.vehicle_at(at).is_some()
-                    || self.npc_at(at).is_some()
-                    || self
-                        .zombies
+            .filter_map(|side| {
+                let spot = self.next_square(&here, side)?;
+                let furniture = self.tile(&spot)?.furniture?;
+                let creature = if self.is_here(&spot) {
+                    self.zombies
                         .iter()
-                        .any(|m| m.position == at && self.can_see_monster(m));
-                (!taken).then(|| FurnitureHandle {
-                    at,
+                        .any(|m| m.position == spot.at && self.can_see_monster(m))
+                } else {
+                    self.occupied(&spot)
+                };
+                let taken = creature
+                    || self.vehicle_in_zone(&spot.zone, spot.at).is_some()
+                    || self.npc_in_zone(&spot.zone, spot.at).is_some();
+                let handle = FurnitureHandle {
+                    side,
+                    at: spot.at,
                     furniture,
                     movable: movable(furniture),
-                })
+                };
+                (!taken).then_some((spot, handle))
             })
             .collect()
     }
 
     /// Take hold of the piece at `at`. It costs no time, as in BN.
     pub fn grab_furniture(&mut self, at: Point) -> Result<FurnitureNews> {
-        let handle = self
-            .furniture_handles()
+        let side = Direction::ALL
             .into_iter()
-            .find(|handle| handle.at == at)
+            .find(|&dir| self.player.neighbor(dir) == Some(at))
+            .context("nothing to grab there")?;
+        self.grab_furniture_beside(side)
+    }
+
+    /// The same for the piece on this side, which can stand over a border.
+    pub fn grab_furniture_beside(&mut self, side: Direction) -> Result<FurnitureNews> {
+        let (spot, handle) = self
+            .handles_with_places()
+            .into_iter()
+            .find(|(_, handle)| handle.side == side)
             .context("nothing to grab there")?;
         ensure!(handle.movable, "that furniture cannot be moved");
         self.release_vehicle_grab();
-        self.hold_furniture(at, handle.furniture);
+        self.hold_furniture(&spot, handle.furniture);
         let required = u64::from(handle.furniture.site.required_strength.unwrap_or(0));
         let how = if self.own_drag_strength() < required {
             FurnitureMove::GrabbedHeavy
@@ -171,24 +209,25 @@ impl<'a> World<'a> {
 
     /// Open the hand. The answer names the piece.
     pub fn release_furniture(&mut self) -> Option<FurnitureNews> {
-        let (_, def) = self.furniture_grab()?;
+        let (_, def) = self.held_piece()?;
         self.features.grip = None;
         Some(FurnitureNews::new(def, FurnitureMove::Released))
     }
 
-    fn hold_furniture(&mut self, at: Point, def: &Definition) {
+    fn hold_furniture(&mut self, spot: &Spot, def: &Definition) {
         self.features.grip = Some(Box::new(Grip {
-            zone: self.active_zone().to_owned(),
-            at,
+            zone: spot.zone.clone(),
+            at: spot.at,
             furniture: def.id.clone(),
         }));
     }
 
     /// Continue the grip of a BN save, if the piece is still there.
     pub(in crate::world) fn import_furniture_grab(&mut self, at: Point) {
-        let handles = self.furniture_handles();
-        if let Some(handle) = handles.iter().find(|h| h.at == at && h.movable) {
-            self.hold_furniture(at, handle.furniture);
+        let spot = self.on_this_floor(at);
+        let handles = self.handles_with_places();
+        if let Some((_, handle)) = handles.iter().find(|(s, h)| *s == spot && h.movable) {
+            self.hold_furniture(&spot, handle.furniture);
         }
     }
 
@@ -208,10 +247,10 @@ impl<'a> World<'a> {
         let Some(grip) = self.features.grip.as_deref() else {
             return;
         };
-        if let Some((at, def)) = self.furniture_grab() {
+        if let Some((spot, def)) = self.held_piece() {
             // An opened door of the piece is the same piece to the hand.
             if def.id != grip.furniture {
-                self.hold_furniture(at, def);
+                self.hold_furniture(&spot, def);
             }
             return;
         }
@@ -222,6 +261,19 @@ impl<'a> World<'a> {
         } else {
             WorldNews::HeldGone
         });
+    }
+
+    /// The survivor came to another area. A piece that they lead follows with
+    /// the end of the step. The stairs and a step past the piece open the hand.
+    pub(in crate::world) fn grip_after_transition(&mut self, climbed: bool) {
+        let leads = self.drag.is_some();
+        if self.drags_far() && (leads || climbed) {
+            if !leads {
+                self.drop_furniture_grip();
+            }
+            return;
+        }
+        self.settle_furniture_grip();
     }
 
     /// `release_avatar_grabbed_furniture_if_destroyed`: somebody smashed `at`
@@ -259,7 +311,7 @@ impl<'a> World<'a> {
     /// The motion of the held piece in a step to `dir`, and where it goes.
     /// `None` if the step does something else first: a blow, a swim, a door.
     fn furniture_try(&self, dir: Direction) -> Option<Try<'a>> {
-        let (from, def) = self.furniture_grab()?;
+        let (from, def) = self.held_piece()?;
         if self.knocked_down()
             || self.webbed() > 0
             || self.mount_webbed() > 0
@@ -269,9 +321,7 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let held = Direction::ALL
-            .into_iter()
-            .find(|&d| self.player.neighbor(d) == Some(from))?;
+        let held = self.side_in_reach(&from)?;
         let ahead = step_offset(held);
         let motion = if dir == held {
             Motion::Push
@@ -280,7 +330,8 @@ impl<'a> World<'a> {
         } else {
             Motion::Shift
         };
-        // Only a shift can point over the edge of the map.
+        // A step past the edge of the map leads to the next area, or the
+        // step only shifts the piece.
         let dest = self
             .player
             .neighbor(dir)
@@ -301,17 +352,32 @@ impl<'a> World<'a> {
             {
                 return None;
             }
+            // The step leaves the floor and the hand opens.
+            if self.drags_far() && motion == Motion::Shift && self.ramp_exit(dest).is_some() {
+                return None;
+            }
         }
         let to = match motion {
             Motion::Pull => {
-                // A wall or a door is no way back.
-                let dest = dest?;
-                if self.walk_cost(self.player, dest).is_none() || self.ramp_exit(dest).is_some() {
-                    return None;
+                match dest {
+                    // A wall or a door is no way back.
+                    Some(dest) => {
+                        self.walk_cost(self.player, dest)?;
+                        if !self.drags_far() && self.ramp_exit(dest).is_some() {
+                            return None;
+                        }
+                    }
+                    None => {
+                        let way = self.next_square(&self.here(), dir)?;
+                        let deep = |cell: Cell<'_>| has_flag(cell, "DEEP_WATER");
+                        if self.occupied(&way) || self.tile(&way).map_or(true, deep) {
+                            return None;
+                        }
+                    }
                 }
-                Some(self.player)
+                self.furniture_beside(&from, dir)
             }
-            Motion::Push | Motion::Shift => from.neighbor(dir),
+            Motion::Push | Motion::Shift => self.furniture_beside(&from, dir),
         };
         Some(Try {
             def,
@@ -331,31 +397,39 @@ impl<'a> World<'a> {
     /// Where a step to `dir` would put the held piece.
     pub fn furniture_destination(&self, dir: Direction) -> Option<(Point, &'a Definition)> {
         let held = self.furniture_try(dir)?;
-        Some((held.to?, held.def))
+        let to = held.to.filter(|to| self.is_here(to))?;
+        Some((to.at, held.def))
     }
 
     /// Whether the piece has room at `to`, `canmove` of BN.
-    fn furniture_fits(&self, held: &Try<'_>, dir: Direction, to: Point) -> bool {
-        let Some(cell) = self.map.resident(to) else {
+    fn furniture_fits(&self, held: &Try<'_>, dir: Direction, to: &Spot) -> bool {
+        let Some((map, cell)) = self
+            .zone_map(&to.zone)
+            .and_then(|map| Some((map, map.resident(to.at)?)))
+        else {
             return false;
         };
-        let creature = |p| {
-            self.npc_at(p).is_some()
-                || self
-                    .zombies
-                    .iter()
-                    .any(|m| m.position == p && self.ridden_slot() != Some(m.spawn_index))
+        let behind = || {
+            let way = self.next_square(&self.here(), dir);
+            way.is_some_and(|way| self.occupied(&way))
         };
-        let behind = || self.player.neighbor(dir).is_some_and(creature);
+        let slope =
+            to.zone != held.from.zone && self.furniture_rise(held, to) != 0 || self.on_slope(to);
         cell.move_cost().is_some()
             && cell.furniture.is_none()
-            && has_flag(cell, "FLAT")
-            && self.map.supported(cell)
-            && self.ramp_exit(to).is_none()
-            && self.vehicle_at(to).is_none()
-            && self.traps_on(to).next().is_none()
-            && !creature(to)
+            && (has_flag(cell, "FLAT") || slope)
+            && map.supported(cell)
+            && (self.drags_far() || self.ramp_exit(to.at).is_none())
+            && self.vehicle_in_zone(&to.zone, to.at).is_none()
+            && !self.trap_lies(&to.zone, map, to.at)
+            && !self.occupied(to)
             && !(held.motion == Motion::Pull && behind())
+    }
+
+    /// The floors that the piece goes up, below zero if it goes down.
+    fn furniture_rise(&self, held: &Try<'_>, to: &Spot) -> i32 {
+        let height = |spot| self.offset_of(spot).map_or(0, |[.., z]| z);
+        height(to) - height(&held.from)
     }
 
     /// Loose liquid, which makes way for the piece.
@@ -365,23 +439,32 @@ impl<'a> World<'a> {
 
     /// `u.mod_moves`, the strain and the rolls of `grabbed_furn_move`. The
     /// moves of the effort, or in the error those of a try that failed.
-    fn strain_at_furniture(&mut self, held: &Try<'_>, dir: Direction) -> Result<(Point, u32), u32> {
+    fn strain_at_furniture(&mut self, held: &Try<'_>, dir: Direction) -> Result<(Spot, u32), u32> {
         let say = |world: &mut Self, how| {
             world.tell_news(WorldNews::Furniture(FurnitureNews::new(held.def, how)));
         };
-        let Some(to) = held.to.filter(|&to| self.furniture_fits(held, dir, to)) else {
+        let fits = |to: &Spot| self.furniture_fits(held, dir, to);
+        let Some(to) = held.to.clone().filter(fits) else {
             say(self, FurnitureMove::Collided);
             return Err(COLLISION_MOVES);
         };
-        let contents: u64 = self
-            .ground_instances_at(held.from)
-            .map(|it| self.dimensions(it).0)
-            .sum();
+        let weigh = |world: &mut Self, at| -> u64 {
+            let things = world.ground_instances_at(at);
+            things.map(|it| world.dimensions(it).0).sum()
+        };
+        let contents = self.at_spot(&held.from, weigh).unwrap_or(0);
         let own = u64::from(held.def.site.required_strength.unwrap_or(0));
-        let required = own + contents / CONTENTS_MG;
+        // `furniture_move_effort_for`: a slope is steeper up than down.
+        let climb = self.furniture_rise(held, &to);
+        let level = own + contents / CONTENTS_MG;
+        let required = if climb > 0 {
+            (level * 3).div_ceil(2)
+        } else {
+            level
+        };
         let strength = self.own_drag_strength();
         let mut rolls = Random(
-            EFFORT_SALT ^ self.elapsed_moves ^ u64::from(to.x) << 48 ^ u64::from(to.y) << 32,
+            EFFORT_SALT ^ self.elapsed_moves ^ u64::from(to.at.x) << 48 ^ u64::from(to.at.y) << 32,
         );
         let mut one_in = |n| rolls.below(n) == 0;
         let heavy = required > strength;
@@ -390,19 +473,23 @@ impl<'a> World<'a> {
             self.add_pain(1);
             return Err(100);
         }
-        let in_the_way = self
-            .items_at(to)
-            .iter()
-            .any(|&(item, _)| !self.runs_off(item));
-        if in_the_way && !keeps_contents(held.def) {
+        let stuff = |world: &mut Self, at| {
+            let things = world.items_at(at);
+            things.iter().any(|&(item, _)| !world.runs_off(item))
+        };
+        if self.at_spot(&to, stuff).unwrap_or(false) && !keeps_contents(held.def) {
             say(self, FurnitureMove::StuffInTheWay);
             return Err(COLLISION_MOVES);
         }
         let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-        let mut moves = small(required * 10);
+        let mut moves = small(required * if climb == 0 { 10 } else { 20 });
         let burn = u64::from(self.map.catalog().stamina_rules().walk_burn);
         let stamina = (burn * 7 * required).div_ceil(8) * required.max(1);
-        self.spend_stamina(small(stamina.div_ceil(required.max(1).max(strength))));
+        let mut stamina = stamina.div_ceil(required.max(1).max(strength));
+        if climb != 0 {
+            stamina = (stamina * 3).div_ceil(2);
+        }
+        self.spend_stamina(small(stamina));
         if heavy {
             let penalty = small(required * required + 100);
             // As in BN, enough strength counts only up to this penalty. A piece
@@ -427,14 +514,19 @@ impl<'a> World<'a> {
             }
         }
         let volume = (40 + own * 2).min(80) as u8;
-        self.noise(to, volume, self.elapsed_moves);
+        // The ears of another area hear only what happens there.
+        let source = match self.is_here(&to) {
+            true => to.at,
+            false => self.player,
+        };
+        self.noise(source, volume, self.elapsed_moves);
         Ok((to, moves))
     }
 
     /// Whether an ally stands where the survivor would go with the held piece.
     /// BN `avatar_action::swap` asks for free hands.
     pub fn hands_full_for_ally(&self, dir: Direction) -> bool {
-        self.furniture_grab().is_some()
+        self.held_piece().is_some()
             && !self.shifts_furniture(dir)
             && self
                 .player
@@ -476,16 +568,16 @@ impl<'a> World<'a> {
             }
         };
         let outcome = match held.motion {
-            Motion::Shift => next.shift_held(&held, to, effort),
+            Motion::Shift => next.shift_held(&held, &to, effort),
             Motion::Push => {
-                next.carry_furniture(&held, to);
+                next.carry_furniture(&held, &to);
                 next.rebuild_senses();
-                next.walk_with_furniture(&held, to, dir, effort)
+                next.walk_with_furniture(&held, &to, dir, effort)
             }
             Motion::Pull => {
                 next.drag = Some(Drag {
                     effort,
-                    pull: Some((held.from, to)),
+                    pull: Some((held.from.clone(), to)),
                 });
                 next.step_in_hand(dir)
             }
@@ -512,14 +604,14 @@ impl<'a> World<'a> {
         Outcome::Blocked
     }
 
-    fn shift_held(&mut self, held: &Try<'_>, to: Point, effort: u32) -> Outcome {
+    fn shift_held(&mut self, held: &Try<'_>, to: &Spot, effort: u32) -> Outcome {
         self.carry_furniture(held, to);
         self.refresh_senses();
         self.tell_news(WorldNews::Furniture(FurnitureNews::new(
             held.def,
             FurnitureMove::Shifted,
         )));
-        if range(self.player, to) > 1 {
+        if self.side_in_reach(to).is_none() {
             self.features.grip = None;
             self.tell_news(WorldNews::Furniture(FurnitureNews::new(
                 held.def,
@@ -535,17 +627,16 @@ impl<'a> World<'a> {
     fn walk_with_furniture(
         &mut self,
         held: &Try<'_>,
-        to: Point,
+        to: &Spot,
         dir: Direction,
         effort: u32,
     ) -> Outcome {
         let open = self
-            .map
-            .at(held.from)
+            .tile(&held.from)
             .is_some_and(|cell| cell.move_cost().is_some());
         if !open {
             self.features.grip = None;
-            let past = self.map.at(to).map(|cell| cell.terrain.id.clone());
+            let past = self.tile(to).map(|cell| cell.terrain.id.clone());
             self.tell_news(WorldNews::Furniture(FurnitureNews::new(
                 held.def,
                 FurnitureMove::SlidPast(past.unwrap_or_default()),
@@ -559,7 +650,17 @@ impl<'a> World<'a> {
     }
 
     fn step_in_hand(&mut self, dir: Direction) -> Outcome {
-        let outcome = self.apply_action(Action::Step(dir), true);
+        let inside = self.player.neighbor(dir);
+        let outcome = if inside.is_some_and(|p| self.map.at(p).is_some()) {
+            self.apply_action(Action::Step(dir), true)
+        } else {
+            let crossed = if self.is_riding() {
+                self.ride_native_horizontal(dir)
+            } else {
+                self.travel_native_horizontal(dir)
+            };
+            crossed.map_or(Outcome::Blocked, |()| Outcome::Moved)
+        };
         self.drag = None;
         outcome
     }
@@ -571,15 +672,15 @@ impl<'a> World<'a> {
             return 0;
         };
         if let Some((from, to)) = drag.pull {
-            let def = self.map.at(from).and_then(|cell| cell.furniture);
+            let def = self.tile(&from).and_then(|cell| cell.furniture);
             if let Some(def) = def {
                 let held = Try {
                     def,
                     from,
-                    to: Some(to),
+                    to: None,
                     motion: Motion::Pull,
                 };
-                self.carry_furniture(&held, to);
+                self.carry_furniture(&held, &to);
                 self.refresh_senses();
             }
         }
@@ -594,9 +695,9 @@ impl<'a> World<'a> {
     }
 
     /// `map::move_furn`: the piece and what belongs to it.
-    fn carry_furniture(&mut self, held: &Try<'_>, to: Point) {
-        let from = held.from;
-        let (Some(mut old), Some(mut new)) = (self.map.at(from), self.map.at(to)) else {
+    fn carry_furniture(&mut self, held: &Try<'_>, to: &Spot) {
+        let from = &held.from;
+        let (Some(mut old), Some(mut new)) = (self.tile(from), self.tile(to)) else {
             return;
         };
         let room = !["NOITEM", "SWIMMABLE", "DESTROY_ITEM"]
@@ -604,23 +705,18 @@ impl<'a> World<'a> {
             .any(|flag| has_flag(new, flag));
         new.furniture = old.furniture.take();
         // In this order the grid never loses what the piece adds to it.
-        self.set_site_tile(to, new);
-        self.set_site_tile(from, old);
-        self.forget_tile(from);
-        self.carry_fire(from, to, held.motion == Motion::Pull);
-        self.carry_cooker(from, to);
+        self.put_tile(to, new);
+        self.put_tile(from, old);
+        self.forget_square(from);
+        let (left, right) = ((from.zone.as_str(), from.at), (to.zone.as_str(), to.at));
+        self.carry_fire_across(left, right, held.motion == Motion::Pull);
+        self.carry_cooker_across(left, right);
         // The squeezed piece leaves no room for a puddle.
-        if self.items_at(to).iter().all(|&(it, _)| self.runs_off(it)) {
-            let puddles: Vec<u64> = self.ground_instances_at(to).map(|it| it.id).collect();
-            for id in puddles {
-                while self.instance(id).is_some() {
-                    self.dismiss_item(id);
-                }
-            }
-        }
-        if !self.items_at(from).is_empty() {
+        self.at_spot(to, Self::wipe_puddle);
+        let filled = self.at_spot(from, |world, at| !world.items_at(at).is_empty());
+        if filled == Some(true) {
             if room && keeps_contents(held.def) {
-                self.swap_ground_items(from, to);
+                self.swap_ground(left, right);
             } else {
                 self.tell_news(WorldNews::Furniture(FurnitureNews::new(
                     held.def,
@@ -628,7 +724,20 @@ impl<'a> World<'a> {
                 )));
             }
         }
+        self.keep_way_back(to);
         self.invalidate_visibility();
         self.hold_furniture(to, held.def);
+    }
+
+    /// Remove the liquid of a square that holds nothing else.
+    fn wipe_puddle(&mut self, at: Point) {
+        if self.items_at(at).iter().all(|&(it, _)| self.runs_off(it)) {
+            let puddles: Vec<u64> = self.ground_instances_at(at).map(|it| it.id).collect();
+            for id in puddles {
+                while self.instance(id).is_some() {
+                    self.dismiss_item(id);
+                }
+            }
+        }
     }
 }

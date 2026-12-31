@@ -35,6 +35,8 @@ const YES: u64 = STORE + 7;
 const NO: u64 = STORE + 8;
 const DRAW: u64 = STORE + 9;
 const WIELD: u64 = STORE + 30;
+/// The place of a worn holster among those that take the item follows.
+const HOLSTER: u64 = STORE + 40;
 /// The digit of a direction follows.
 const SQUARE: u64 = STORE + 10;
 const KEG: u64 = STORE + 20;
@@ -92,6 +94,24 @@ pub(crate) enum Next {
     Pickup(u64),
     /// Hold this bag and take these amounts of the things around it along.
     PickupGroup(u64, Vec<(u64, u32)>),
+    /// Hold this whole pile of so many charges.
+    PickupPile(u64, u32),
+}
+
+impl Next {
+    /// What a row of the pickup list brings into the hands.
+    pub(in crate::controls) fn listed(id: u64, units: Option<u32>, things: &[(u64, u32)]) -> Self {
+        if let Some(amount) = units {
+            if things.is_empty() {
+                return Self::PickupPile(id, amount);
+            }
+        }
+        if things.is_empty() {
+            Self::Pickup(id)
+        } else {
+            Self::PickupGroup(id, things.to_vec())
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +121,8 @@ enum Stage {
     /// Here the vessel is that holster, which is not in the hands.
     Holster,
     Vessel,
+    /// Any other item in the hands, when the bag has no room for it.
+    Held,
     Drink,
     /// The meal has a warning.
     Warning,
@@ -190,6 +212,11 @@ impl Disposal {
                     || world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
                         && world.reach_square(*id).is_some()
             }
+            Next::PickupPile(id, units) => {
+                world.in_wave(crt_core::gates::ITEMS_HAND_REACH)
+                    && world.reach_square(*id).is_some()
+                    && world.takes_as_pile(*id, *units)
+            }
         };
         if self.stage == Stage::Holster {
             let asked = matches!(self.next, Next::Gear(id) | Next::Hold(id) if id == self.vessel);
@@ -197,6 +224,9 @@ impl Disposal {
                 && asked
                 && menu.edit.is_none()
                 && world.offered_draw(self.vessel).is_some();
+        }
+        if self.stage == Stage::Held {
+            return next && menu.edit.is_none() && world.weapon_instance() == Some(self.vessel);
         }
         let held = world.held_open_drink();
         next && held.is_some_and(|(id, stack)| {
@@ -217,6 +247,8 @@ impl Disposal {
     pub(in crate::controls) fn panel(&self) -> &'static str {
         match self.stage {
             Stage::Holster => uses::PANEL.id,
+            // It stands over the map, in any campaign.
+            Stage::Held => EXAMINE.id,
             _ => POUR_OUT.id,
         }
     }
@@ -228,6 +260,63 @@ fn takes(change: Outcome) -> bool {
 
 fn draws(row: u64) -> bool {
     gear::Choice::read(row).is_some_and(|choice| choice.verb == gear::Verb::Draw)
+}
+
+fn stop_wielding(game: &Session, held: u64, lang: Language) -> String {
+    let words = lang.text("%s(을)를 내려놓습니까?", "Stop wielding %s?");
+    format_printf(words, &[&vessel_name(game, held, lang)])
+}
+
+/// The moves of each answer. One without them is not possible.
+fn price(world: &World, list: &mut ListPanel, costs: &[Option<u32>], lang: Language) {
+    for (row, cost) in list.rows.iter_mut().zip(costs) {
+        row.enabled = cost.is_some();
+        let cost = cost.map(|moves| {
+            let time = crate::view::seconds(world.elapsed_cost(moves).into());
+            format!("{time}{} ({moves})", lang.text("초", "s"))
+        });
+        row.cells.push(cost.unwrap_or_default());
+    }
+}
+
+/// The answers of BN `Character::dispose_item`, in their order. The bag is
+/// full here, so the first one is gray.
+fn dispose_held(game: &Session, disposal: &Disposal, list: &mut ListPanel, lang: Language) {
+    let world = &game.mission.world;
+    let held = disposal.vessel;
+    let tr = |ko, en| lang.text(ko, en);
+    list.title = stop_wielding(game, held, lang);
+    let (store, wear) = match world.stow_spills(held) {
+        true => (
+            tr(
+                "내용물을 비우고 소지품에 넣기",
+                "Spill contents and store in inventory",
+            ),
+            tr("내용물을 비우고 장비하기", "Spill contents and wear item"),
+        ),
+        false => (
+            tr("소지품에 넣기", "Store in inventory"),
+            tr("착용하기", "Wear item"),
+        ),
+    };
+    option(list, STORE, '1', store);
+    option(list, DROP, '2', tr("물건 버리기", "Drop item"));
+    option(list, WEAR, '3', wear);
+    let worn = matches!(world.wear_change(held), Outcome::Worn(_));
+    let mut costs = vec![
+        None,
+        drop_cost(world, held),
+        world
+            .disposal_moves(PickupGear::WearAndWield)
+            .filter(|_| worn),
+    ];
+    for (row, holster) in (HOLSTER..).zip(world.worn_holsters_for(held)) {
+        let name = vessel_name(game, holster, lang);
+        let words = tr("%s에 넣기", "Store in %s");
+        auto(list, row, &format_printf(words, &[&name]));
+        costs.push(world.disposal_moves(PickupGear::HolsterAndWield(holster)));
+    }
+    price(world, list, &costs, lang);
 }
 
 pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListPanel {
@@ -248,16 +337,19 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
         list.action('.', tr("선택", "Select"));
         return list;
     }
+    if disposal.stage == Stage::Held {
+        dispose_held(game, disposal, &mut list, lang);
+        list.action('.', tr("선택", "Select"));
+        return list;
+    }
     let Some((vessel, stack)) = world.held_open_drink() else {
         return list;
     };
     let drink = drink_name(world, stack, lang);
     match disposal.stage {
-        Stage::Holster => {}
+        Stage::Holster | Stage::Held => {}
         Stage::Vessel => {
-            let name = vessel_name(game, vessel, lang);
-            let words = tr("%s(을)를 내려놓습니까?", "Stop wielding %s?");
-            list.title = format_printf(words, &[&name]);
+            list.title = stop_wielding(game, vessel, lang);
             let store = tr(
                 "내용물을 비우고 소지품에 넣기",
                 "Spill contents and store in inventory",
@@ -271,14 +363,7 @@ pub(super) fn list(game: &Session, disposal: &Disposal, lang: Language) -> ListP
                 drop_cost(world, vessel),
                 None,
             ];
-            for (row, cost) in list.rows.iter_mut().zip(costs) {
-                row.enabled = cost.is_some();
-                let cost = cost.map(|moves| {
-                    let time = crate::view::seconds(world.elapsed_cost(moves).into());
-                    format!("{time}{} ({moves})", tr("초", "s"))
-                });
-                row.cells.push(cost.unwrap_or_default());
-            }
+            price(world, &mut list, &costs, lang);
         }
         Stage::Drink => {
             let words = tr("%1$s(으)로 무엇을 합니까?", "What to do with the %1$s?");
@@ -403,12 +488,15 @@ fn store_cost(world: &World, vessel: u64, next: &Next) -> Option<u32> {
         Next::Hold(_) => Some(0),
         Next::Gear(id) if *id != vessel => Some(0),
         Next::Gear(_) => Some(crt_core::MOVES_PER_TURN),
-        Next::Draw(..) | Next::Pickup(_) | Next::PickupGroup(..) => world.handling_cost(vessel),
+        Next::Draw(..) | Next::Pickup(_) | Next::PickupGroup(..) | Next::PickupPile(..) => {
+            world.handling_cost(vessel)
+        }
     }
 }
 
 fn drop_cost(world: &World, vessel: u64) -> Option<u32> {
-    let cost = world.drop_cost(vessel, 1).ok()?;
+    let count = world.instance(vessel)?.count;
+    let cost = world.drop_cost(vessel, count).ok()?;
     world.can_drop_at(world.player()).then_some(cost)
 }
 
@@ -550,7 +638,9 @@ impl Session<'_> {
     pub(in crate::controls) fn ask_before_gear(&mut self, id: u64) -> bool {
         let world = &self.mission.world;
         let change = world.gear_change(id);
-        self.changes_hands(id, change) && self.ask_to_dispose(Next::Gear(id))
+        let changes = self.changes_hands(id, change);
+        changes && self.ask_to_dispose(Next::Gear(id))
+            || changes && change == Outcome::NoStorage && self.ask_without_room(Next::Gear(id))
             || takes(change) && self.ask_to_draw(id, Next::Gear(id))
     }
 
@@ -559,8 +649,32 @@ impl Session<'_> {
         let world = &self.mission.world;
         let change = world.wield_change(id);
         self.changes_hands(id, change) && self.ask_to_dispose(Next::Hold(id))
+            || change == Outcome::NoStorage && self.ask_without_room(Next::Hold(id))
             || (takes(change) || change == Outcome::NoStorage)
                 && self.ask_to_draw(id, Next::Hold(id))
+    }
+
+    /// BN `Character::unwield` asks where the item in the hands goes. Here it
+    /// goes into the bag unasked, so only a full bag needs the question.
+    pub(in crate::controls) fn ask_without_room(&mut self, next: Next) -> bool {
+        let world = &self.mission.world;
+        let held = world.weapon_instance().and_then(|id| world.instance(id));
+        let Some(held) = held.filter(|_| world.can_dispose_of_weapon()) else {
+            return false;
+        };
+        self.cancel();
+        self.mode = Mode::Panel;
+        self.panel = PanelMenu {
+            id: EXAMINE.id.into(),
+            dispose: Some(Box::new(Disposal {
+                vessel: held.id,
+                stage: Stage::Held,
+                next,
+            })),
+            row: Some(DROP),
+            ..Default::default()
+        };
+        true
     }
 
     /// Ask whether to draw from the holster `id` before the hands take it.
@@ -679,7 +793,7 @@ impl Session<'_> {
             Some(Stage::Drink) if !ground => self.cancel(),
             // BN takes Esc for no.
             Some(Stage::Holster) => return self.take_holster(),
-            None | Some(Stage::Vessel) => self.cancel(),
+            None | Some(Stage::Vessel | Stage::Held) => self.cancel(),
             Some(Stage::Warning) => self.dispose_stage(Stage::Drink),
             Some(_) => {
                 self.never_mind();
@@ -733,6 +847,13 @@ impl Session<'_> {
             WIELD => return self.take_holster(),
             STORE => self.dispose_stage(Stage::Drink),
             DROP => return self.dispose_drop(disposal),
+            WEAR => return self.dispose_wear(disposal),
+            _ if disposal.stage == Stage::Held => {
+                let worn = world.worn_holsters_for(vessel);
+                let chosen = (HOLSTER..).zip(worn).find(|&(id, _)| id == row);
+                let (_, host) = chosen.context("no such holster")?;
+                return self.dispose_holster(disposal, host);
+            }
             CONSUME if asks_before_eating(world, vessel) => self.dispose_stage(Stage::Warning),
             CONSUME => return self.dispose_drink(Action::Consume(vessel)),
             YES => return self.dispose_drink(Action::ConsumeAnyway(vessel)),
@@ -916,22 +1037,53 @@ impl Session<'_> {
         self.cancel();
         self.mode = Mode::Carried;
         self.menu.id = Some(vessel);
-        let count = 1;
+        let held = self.mission.world.instance(vessel);
+        let count = held.context("nothing in the hands")?.count;
         let drop = Action::Drop {
             id: vessel,
             count,
             position,
         };
         self.request_item('.', drop)?;
+        self.with_free_hands(next, vessel)
+    }
+
+    /// BN `Wear item`: the garment in the hands goes on.
+    fn dispose_wear(&mut self, disposal: Disposal) -> Result<()> {
+        let Disposal { vessel, next, .. } = disposal;
+        self.cancel();
+        self.mode = Mode::Carried;
+        self.menu.id = Some(vessel);
+        self.request_item('&', Action::Wear(vessel))?;
+        self.with_free_hands(next, vessel)
+    }
+
+    /// BN `Store in %s`.
+    fn dispose_holster(&mut self, disposal: Disposal, host: u64) -> Result<()> {
+        let Disposal { vessel, next, .. } = disposal;
+        let row = gear::Choice {
+            verb: gear::Verb::Store,
+            host,
+            other: vessel,
+            extra: 0,
+        };
+        let row = row.row().context("unaddressable holster")?;
+        self.cancel();
+        self.apply_once(row)?;
+        self.with_free_hands(next, vessel)
+    }
+
+    /// Go on with what the player wanted, once the hands let go of `old`.
+    fn with_free_hands(&mut self, next: Next, old: u64) -> Result<()> {
         let slept = self.settle()?;
         if slept || self.mode != Mode::Move || self.mission.phase.finished() {
             return Ok(());
         }
-        let dropped = self.mission.world.weapon_instance() != Some(vessel);
-        if !dropped || next == Next::Gear(vessel) {
+        let held = self.mission.world.weapon_instance() == Some(old);
+        if held || matches!(next, Next::Gear(id) | Next::Hold(id) if id == old) {
             return Ok(());
         }
-        self.after_disposal(next, vessel)
+        self.after_disposal(next, old)
     }
 
     fn after_disposal(&mut self, next: Next, vessel: u64) -> Result<()> {
@@ -957,8 +1109,9 @@ impl Session<'_> {
                 self.take_carried(Next::Hold(id))
             }
             Next::Draw(panel, row) => self.begin(&panel, row, Deed::Act('.')),
-            Next::Pickup(id) => self.hold_pickup(id, &[]),
-            Next::PickupGroup(id, things) => self.hold_pickup(id, &things),
+            Next::Pickup(id) => self.hold_pickup(id, None, &[]),
+            Next::PickupGroup(id, things) => self.hold_pickup(id, None, &things),
+            Next::PickupPile(id, units) => self.hold_pickup(id, Some(units), &[]),
         }
     }
 }

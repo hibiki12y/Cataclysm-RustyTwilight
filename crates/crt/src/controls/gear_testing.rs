@@ -6,10 +6,10 @@ use crate::{
         Command,
     },
     controls::Session,
-    mission::{CampaignRules, ClockStart, InjuryStart, Start},
+    mission::{CampaignRules, ClockStart, InjuryStart, PickupMode, Start},
     view::{Language, View},
 };
-use crt_core::{character::CharacterOptions, Survivor};
+use crt_core::{character::CharacterOptions, Action, Outcome, Survivor};
 use unicode_width::UnicodeWidthStr;
 
 /// A new campaign with these items in the bag.
@@ -74,6 +74,40 @@ pub(crate) fn surrounded(rules: CampaignRules) -> Session<'static> {
         ..Default::default()
     };
     Session::new(mission.build(data, Some(maps)).unwrap())
+}
+
+/// A survivor in a shelter who wears these bags and carries these things.
+/// Returns the first bag. A second one has room for all of it.
+pub(crate) fn packed(bags: &[&str], items: &[&str]) -> (Session<'static>, u64, Vec<u64>) {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let start = Start {
+        campaign: true,
+        scenario_world: true,
+        frontier_spawns: Some(false),
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        pickup: PickupMode::Manual,
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let worn: Vec<_> = bags.iter().map(|id| give(&mut game, id)).collect();
+    let ids = items.iter().map(|id| give(&mut game, id)).collect();
+    for &bag in &worn {
+        let worn = game.mission.world.apply(Action::ToggleInstance(bag));
+        assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+    }
+    (game, worn[0], ids)
 }
 
 /// The save rebuilds the start of a campaign and compares it, so an item can

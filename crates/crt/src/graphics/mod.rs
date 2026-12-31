@@ -384,7 +384,7 @@ impl Client {
             return Some(Request::Window(Menu(cursor)));
         }
         let press = |key| Some(Request::Game(client::Command::Press { key }));
-        if self.walk.is_some()
+        if crate::client::walk::Walk::shown(self.walk.as_ref()).is_some()
             && matches!(key, Keycode::RETURN | Keycode::KP_ENTER | Keycode::SPACE)
         {
             return press(input(key, modifiers)?);
@@ -772,7 +772,7 @@ impl Client {
                 ..
             } => {
                 self.cursor = (x, y);
-                if self.walk.is_some() {
+                if crate::client::walk::Walk::shown(self.walk.as_ref()).is_some() {
                     return Some(self.request(Command::Stop));
                 }
                 if self.settings
@@ -805,7 +805,8 @@ impl Client {
                 ..
             } => {
                 self.camera.drag = None;
-                self.walk.is_some().then(|| self.request(Command::Stop))
+                let walks = crate::client::walk::Walk::shown(self.walk.as_ref()).is_some();
+                walks.then(|| self.request(Command::Stop))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Middle,

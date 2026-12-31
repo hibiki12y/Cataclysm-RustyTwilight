@@ -67,6 +67,7 @@ pub(crate) struct SlotState {
 
 /// `last` is the reply to the last command that was not ignored.
 pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -> Status {
+    let walk = Walk::shown(walk);
     Status {
         window_route: walk.is_some_and(|walk| walk.window.is_some()),
         private_route: walk.is_some_and(Walk::is_chart_walk),

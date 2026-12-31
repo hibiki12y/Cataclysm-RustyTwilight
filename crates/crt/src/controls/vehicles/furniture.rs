@@ -2,9 +2,9 @@
 //! and what a step with it tells. The rules do the pushing and pulling.
 
 use anyhow::{Context, Result};
-use crt_core::{Action, Direction, Outcome, Point, World};
+use crt_core::{Action, Direction, Outcome, World};
 
-use super::grab::side;
+use super::grab::side_name;
 use crate::{
     messages::Message,
     mission::Mission,
@@ -15,40 +15,37 @@ use crate::{
 /// of the first vehicle count up from 1 and never come this far.
 const FIRST_ROW: u64 = u32::MAX as u64;
 
-fn row_id(world: &World<'_>, at: Point) -> Option<u64> {
-    let here = world.player();
-    (FIRST_ROW - 7..=FIRST_ROW)
-        .rev()
-        .zip(Direction::ALL)
-        .find_map(|(id, dir)| (here.neighbor(dir) == Some(at)).then_some(id))
+fn row_id(side: Direction) -> Option<u64> {
+    let mut rows = (FIRST_ROW - 7..=FIRST_ROW).rev().zip(Direction::ALL);
+    rows.find_map(|(id, dir)| (dir == side).then_some(id))
 }
 
-/// The square of a row of this list.
-pub(super) fn square(world: &World<'_>, id: u64) -> Option<Point> {
-    let dir = Direction::ALL.get(usize::try_from(FIRST_ROW.checked_sub(id)?).ok()?)?;
-    world.player().neighbor(*dir)
+/// The side of the survivor that a row of this list is about.
+pub(super) fn side(id: u64) -> Option<Direction> {
+    let at = usize::try_from(FIRST_ROW.checked_sub(id)?).ok()?;
+    Direction::ALL.get(at).copied()
 }
 
 pub(super) fn held_row(world: &World<'_>) -> Option<u64> {
-    row_id(world, world.furniture_grab()?.0)
+    row_id(world.held_furniture()?.0)
 }
 
 /// One row for each piece that can be moved. Fixed furniture has none.
 pub(super) fn rows(game: &Mission, lang: Language) -> Vec<PanelRow> {
     let world = &game.world;
-    let held = world.furniture_grab();
+    let held = world.held_furniture();
     let mut found: Vec<_> = world
         .furniture_handles()
         .into_iter()
         .filter(|handle| handle.movable)
-        .map(|handle| (handle.at, handle.furniture))
+        .map(|handle| (handle.side, handle.furniture))
         .collect();
     // The survivor can always let go.
-    found.extend(held.filter(|(at, _)| found.iter().all(|(p, _)| p != at)));
+    found.extend(held.filter(|(side, _)| found.iter().all(|(s, _)| s != side)));
     found
         .into_iter()
-        .filter_map(|(at, def)| {
-            let holding = held.is_some_and(|(p, _)| p == at);
+        .filter_map(|(side, def)| {
+            let holding = held.is_some_and(|(s, _)| s == side);
             let name = lang.terrain_or_furniture_name(def);
             let (state, detail) = if holding {
                 (
@@ -61,10 +58,10 @@ pub(super) fn rows(game: &Mission, lang: Language) -> Vec<PanelRow> {
             Some(PanelRow {
                 detail: detail.to_owned(),
                 ..PanelRow::new(
-                    row_id(world, at)?,
+                    row_id(side)?,
                     [
                         lang.text("가구", "Furniture").to_owned(),
-                        format!("{name} ({})", side(game, at, lang)),
+                        format!("{name} ({})", side_name(side, lang)),
                         state.to_owned(),
                     ],
                 )
@@ -73,12 +70,12 @@ pub(super) fn rows(game: &Mission, lang: Language) -> Vec<PanelRow> {
         .collect()
 }
 
-/// Take hold of the piece at `at`, or let go of the held one.
-pub(super) fn toggle(world: &mut World<'_>, at: Point) -> Result<Message> {
-    let news = if world.furniture_grab().is_some_and(|(p, _)| p == at) {
+/// Take hold of the piece on this side, or let go of the held one.
+pub(super) fn toggle(world: &mut World<'_>, side: Direction) -> Result<Message> {
+    let news = if world.held_furniture().is_some_and(|(s, _)| s == side) {
         world.release_furniture().context("nothing to let go of")?
     } else {
-        world.grab_furniture(at)?
+        world.grab_furniture_beside(side)?
     };
     news::furniture(world.map().catalog(), &news).context("unknown furniture")
 }
@@ -130,7 +127,7 @@ pub(in crate::controls) fn ally_warning(world: &World<'_>, action: Action) -> Op
 
 #[cfg(test)]
 mod tests {
-    use crt_core::{character::CharacterOptions, Survivor};
+    use crt_core::{character::CharacterOptions, Point, Survivor};
     use serde_json::json;
 
     use super::{

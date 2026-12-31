@@ -379,7 +379,10 @@ impl CommunityMenu {
             .filter_map(|it| {
                 let (kind, price, quantity) = match self.input {
                     CommunityInput::Sell => {
-                        (it.kind, Some(world.npc_sell_price(npc.id, it.id)?), 1)
+                        let price = world.npc_sell_price(npc.id, it.id)?;
+                        // Of a pile in the hands any number of packs can go.
+                        let packs = world.held_packs(it.id).unwrap_or(1);
+                        (it.kind, Some(price), packs)
                     }
                     CommunityInput::Donate => {
                         let food = world.food(it.id)?;

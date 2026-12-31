@@ -759,6 +759,14 @@ impl<'a> World<'a> {
         self.draw_neighbor(maps, id, origin, false).is_ok()
     }
 
+    /// Draw the ground that held furniture, or the survivor who leads it, comes
+    /// to with this step. Ground that cannot be drawn stays an obstacle.
+    pub fn draw_furniture_way(&mut self, maps: &MapLibrary, dir: Direction) {
+        for origin in self.furniture_ahead(dir) {
+            self.populate_scenario_neighbor(maps, origin);
+        }
+    }
+
     /// Draw the area beyond a border of this one, if BN never saved it.
     pub fn draw_native_neighbor(&mut self, maps: &MapLibrary, dir: Direction) -> Result<()> {
         let next = match border(dir) {
