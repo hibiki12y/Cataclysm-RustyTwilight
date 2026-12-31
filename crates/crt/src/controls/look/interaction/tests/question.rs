@@ -320,3 +320,33 @@ fn a_cloning_vat_asks_before_it_kills_the_specimen() {
     game.key('y').unwrap();
     assert_eq!(tile(&game, at).1.as_deref(), Some("f_cloning_vat"));
 }
+
+/// What: examining a non-empty vending machine with no cash card must still
+/// warn and open the read-only stock list, while an empty vending machine
+/// refuses immediately. Why: reproduces #510 (matching BN
+/// `src/iexamine.cpp:938-940` after #343 removed `$0.00` wrapper rows).
+#[test]
+fn vending_without_cash_card_warns_and_shows_stock() {
+    let (mut game, at) = beside("f_vending_c");
+    assert_eq!(game.mission.world.cash_card_balance(), 0);
+    examine(&mut game, '6');
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(
+        message(&game, Language::En),
+        "The vending machine is empty."
+    );
+
+    game.mission.world.place_single_by_id(at, "chips").unwrap();
+    examine(&mut game, '6');
+    let list = current(&game, Language::En).expect("vending stock panel");
+    assert!(!list.rows.is_empty());
+    assert!(list.rows.iter().all(|r| !r.enabled));
+    assert!(game
+        .visible_messages()
+        .any(|(_, m)| m.message.text(Language::En)
+            == "You need some money on a cash card to buy things."));
+    assert!(game
+        .visible_messages()
+        .any(|(_, m)| m.message.text(Language::Ko)
+            == "물건을 구매하려면 현금이나 현금카드가 있어야 합니다."));
+}
