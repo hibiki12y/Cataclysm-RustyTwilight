@@ -38,7 +38,7 @@ func (g *gateway) reject(w http.ResponseWriter, status int) {
 }
 
 // Match the cache key used by the private creation and play pages.
-const browserAssetQuery = "v=cg34"
+const browserAssetQuery = "v=cg35"
 
 // Only reviewed browser modules, styles and their fonts may use the cache version.
 // The audio module is application code. Media files stay private.

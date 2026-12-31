@@ -6,7 +6,7 @@
  * nodes are created strictly via createElement/textContent (no HTML sinks).
  */
 
-import { canSendCommand, detectStairUnderPlayer, isKorean } from './protocol.js?v=cg34';
+import { canSendCommand, detectStairUnderPlayer, isKorean } from './protocol.js?v=cg35';
 
 export const MOBILE_CONTROLS_MODES = Object.freeze(['auto', 'on', 'off']);
 export const DEFAULT_MOBILE_CONTROLS = 'auto';

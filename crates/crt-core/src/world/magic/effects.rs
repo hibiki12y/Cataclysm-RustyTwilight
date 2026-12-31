@@ -304,6 +304,11 @@ impl World<'_> {
             );
             if r.status.as_deref() == Some("adventure_cure") {
                 self.clear_spell_poison();
+            } else if r.status.as_deref() == Some("hardened_senses") {
+                let second = self.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+                for id in ["blind", "deaf", "stunned", "dazed"] {
+                    self.shorten_effect(id, u32::MAX, second);
+                }
             }
             self.invalidate_visibility();
         }
@@ -609,6 +614,196 @@ mod tests {
         assert_eq!(
             chunked.needs().unwrap().fatigue,
             step_by_step.needs().unwrap().fatigue
+        );
+    }
+
+    /// What: `arcana_magic_harden_senses` (`hardened_senses`) clears
+    /// `blind`/`deaf`/`stunned`/`dazed` and `arcana_magic_capacitance`
+    /// restores bionic energy while applying `zapped` and the 4-second
+    /// `mod_moves: -400` stun (`Rite::Moves`).
+    /// Why: `#519` (`P2`) — unblocks the remaining Arcana starting caster
+    /// professions (`arcanist_shrike`, `arcanist_purifier`).
+    /// How: build a minimal catalog containing `magic_sign_exertion`,
+    /// `hardened_senses`, `zapped`, `bio_power_storage`, and the Arcana spell
+    /// definitions, then cast both under `Wave::CURRENT` and verify pre-gate
+    /// `0.260.0` hides both.
+    #[test]
+    fn arcana_harden_senses_and_capacitance_unblock_all_starting_casters() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dir = std::env::temp_dir().join(format!("crt-b28-sign-profs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"bionic","id":"bio_power_storage","name":"Power Storage","capacity":"250 kJ"},
+                {"type":"effect_type","id":"blind","rating":"bad","max_duration":"10 m"},
+                {"type":"effect_type","id":"dazed","rating":"bad","max_duration":"10 m"},
+                {"type":"effect_type","id":"hardened_senses","name":["Hardened Senses"],
+                 "removes_effects":["blind","deaf","stunned","dazed"],"rating":"good",
+                 "max_duration":"120 m","max_intensity":120,"int_dur_factor":"1 m"},
+                {"type":"effect_type","id":"zapped","name":["Zapped"],"rating":"bad",
+                 "max_duration":"2 s","base_mods":{"speed_mod":[-1000],"dex_mod":[-100]}},
+                {"type":"effect_type","id":"magic_sign_exertion","name":["Magic Sign Exertion"],
+                 "max_duration":"200 m","max_intensity":200,"int_dur_factor":"1 m",
+                 "base_mods":{"fatigue_min":[1],"fatigue_tick":[25]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spells = json!([
+            {
+                "id": "arcana_aftermath_magic_sign_exertion_2",
+                "type": "SPELL", "name": {"str": "Exertion 2"}, "description": "e2",
+                "valid_targets": ["self"], "message": "", "flags": ["NO_EXPLOSION_VFX", "SILENT"],
+                "effect_str": "magic_sign_exertion", "effect": "target_attack",
+                "max_level": 10, "min_duration": 15000, "max_duration": 5000, "duration_increment": -750
+            },
+            {
+                "id": "arcana_aftermath_magic_sign_exertion_5",
+                "type": "SPELL", "name": {"str": "Exertion 5"}, "description": "e5",
+                "valid_targets": ["self"], "message": "", "flags": ["NO_EXPLOSION_VFX", "SILENT"],
+                "effect_str": "magic_sign_exertion", "effect": "target_attack",
+                "max_level": 10, "min_duration": 30000, "max_duration": 10000, "duration_increment": -1500
+            },
+            {
+                "id": "arcana_aftermath_capacitance_zap",
+                "type": "SPELL", "name": {"str": "Capacitance Zap"}, "description": "zap",
+                "valid_targets": ["self"], "message": "", "flags": ["NO_EXPLOSION_VFX", "SILENT", "RANDOM_DAMAGE"],
+                "effect_str": "zapped", "effect": "target_attack",
+                "min_duration": 400, "max_duration": 400
+            },
+            {
+                "id": "arcana_aftermath_capacitance_stun",
+                "type": "SPELL", "name": {"str": "Capacitance Stun"}, "description": "stun",
+                "valid_targets": ["self"], "message": "", "flags": ["NO_EXPLOSION_VFX", "SILENT"],
+                "effect": "mod_moves", "min_damage": -400, "max_damage": -400
+            },
+            {
+                "id": "arcana_magic_harden_senses",
+                "type": "SPELL", "name": {"str": "Sign: Harden Senses"}, "description": "hs",
+                "message": "hs", "valid_targets": ["self", "ally"],
+                "flags": ["NO_EXPLOSION_VFX", "NO_HANDS", "NO_LEGS", "VERBAL", "NO_FAIL", "BRAWL"],
+                "extra_effects": [{"id": "arcana_aftermath_magic_sign_exertion_2", "hit_self": true, "max_level": 10}],
+                "effect": "target_attack", "effect_str": "hardened_senses",
+                "min_range": 1, "max_range": 10, "range_increment": 0.9,
+                "energy_source": "STAMINA", "difficulty": 2, "skill": "magic", "max_level": 10,
+                "base_casting_time": 120, "final_casting_time": 60, "casting_time_increment": -6,
+                "base_energy_cost": 1500, "final_energy_cost": 750, "energy_increment": -75,
+                "min_duration": 24000, "max_duration": 48000, "duration_increment": 2400
+            },
+            {
+                "id": "arcana_magic_capacitance",
+                "type": "SPELL", "name": {"str": "Sign: Capacitance"}, "description": "cap",
+                "message": "cap", "valid_targets": ["self"],
+                "flags": ["NO_HANDS", "NO_LEGS", "VERBAL", "NO_FAIL", "BRAWL"],
+                "extra_effects": [
+                    {"id": "arcana_aftermath_capacitance_zap", "hit_self": true, "max_level": 10},
+                    {"id": "arcana_aftermath_capacitance_stun", "hit_self": true, "max_level": 10},
+                    {"id": "arcana_aftermath_magic_sign_exertion_5", "hit_self": true, "max_level": 10}
+                ],
+                "min_damage": 100, "max_damage": 200, "damage_increment": 10,
+                "base_energy_cost": 3000, "final_energy_cost": 1500, "energy_increment": -150,
+                "max_level": 10, "effect": "recover_energy", "effect_str": "BIONIC",
+                "energy_source": "STAMINA", "difficulty": 5, "skill": "magic",
+                "base_casting_time": 240, "final_casting_time": 120, "casting_time_increment": -12
+            }
+        ]);
+        std::fs::write(dir.join("spells.json"), spells.to_string()).unwrap();
+        data.load_spells(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        data.enable_spell_effects(&root.join("mods/MagicalNights"))
+            .unwrap();
+        assert!(
+            data.playable_spell("arcana_magic_harden_senses", |_| true)
+                .is_some(),
+            "fault: {:?}",
+            data.spell_fault("arcana_magic_harden_senses")
+        );
+        assert!(
+            data.playable_spell("arcana_magic_capacitance", |_| true)
+                .is_some(),
+            "faults: {:?} / {:?} / {:?}",
+            data.spell_fault("arcana_magic_capacitance"),
+            data.spell_fault("arcana_aftermath_capacitance_zap"),
+            data.spell_fault("arcana_aftermath_capacitance_stun")
+        );
+        let make = |wave, known: &[(&str, u8)]| {
+            let floor = Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let map = Map::from_cells(&data, 4, 1, vec![floor; 4]);
+            let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_starting_surgery(&["bio_power_storage"], 8)
+                .unwrap();
+            w.enable_magic(8, known).unwrap();
+            w
+        };
+        let old = make(crate::Wave::of_release("0.260.0").unwrap(), &[]);
+        assert!(old.playable_spell("arcana_magic_harden_senses").is_none());
+        assert!(old.playable_spell("arcana_magic_capacitance").is_none());
+
+        let mut w = make(
+            crate::Wave::CURRENT,
+            &[
+                ("arcana_magic_harden_senses", 1),
+                ("arcana_magic_capacitance", 1),
+            ],
+        );
+        let second = w.elapsed_moves() / 100;
+        let _ = w.dose_at(
+            crate::Dose {
+                id: "blind",
+                seconds: 60,
+                part: None,
+                intensity: 1,
+            },
+            second,
+        );
+        let _ = w.dose_at(
+            crate::Dose {
+                id: "dazed",
+                seconds: 60,
+                part: None,
+                intensity: 1,
+            },
+            second,
+        );
+        assert!(
+            w.cast_spell("arcana_magic_harden_senses", Point { x: 0, y: 0 })
+                .unwrap()
+                .success
+        );
+        assert!(w.has_spell_effect("hardened_senses"));
+        assert!(w.has_spell_effect("magic_sign_exertion"));
+        assert!(w
+            .native_modifiers()
+            .all(|m| m.id != "blind" && m.id != "dazed"));
+
+        w.drain_bionic_power_j(150_000);
+        let before_moves = w.elapsed_moves();
+        let before_j = w.bionic_power_j();
+        assert!(
+            w.cast_spell("arcana_magic_capacitance", Point { x: 0, y: 0 })
+                .unwrap()
+                .success
+        );
+        assert!(
+            w.bionic_power_j() > before_j,
+            "expected capacitance to restore bionic power"
+        );
+        assert!(w.has_spell_effect("zapped"));
+        assert!(
+            w.elapsed_moves() >= before_moves + 400,
+            "expected capacitance stun (-400 moves)"
         );
     }
 }

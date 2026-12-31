@@ -63,9 +63,10 @@
 // Release 0.260.0 ended at ad139e7d530a16f93056c8cac120b512e02e5f22.
 // Release 0.261.0 ended at 2999fadbb11fd179e872a51b25298276b0579945.
 // Release 0.262.0 ended at bd124ae94aac55c0e58e4fadb10260b1c23f9ab4.
+// Release 0.263.0 ended at a961158d149ba988bf1875a81216b596b05ad0bb.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 56;
+pub const OPEN: u16 = 57;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -243,7 +244,7 @@ pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
 pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
-pub const ITEMS_EMBEDDED_TOOL_RELOAD: u16 = OPEN; // #529 reload embedded-charge non-battery TOOL/TOOL_ARMOR items
+pub const ITEMS_EMBEDDED_TOOL_RELOAD: u16 = 56; // #529 reload embedded-charge non-battery TOOL/TOOL_ARMOR items
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
@@ -291,6 +292,7 @@ pub const LUA_WORLD_HOOKS: u16 = 3; // L01
 pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MAGIC_ARCANA_EXERTION: u16 = 54; // #519 magic_sign_exertion aftermath and Arcana sign spells
+pub const MAGIC_ARCANA_SIGN_PROFS: u16 = OPEN; // #519 hardened_senses and capacitance (zapped + mod_moves) Arcana signs
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)
@@ -345,7 +347,7 @@ pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = 40; // #407 remaining 4 pathfindi
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
-pub const RELIC_INTERMITTENT_ACTIVATION: u16 = OPEN; // BN enchantment intermittent_activation periodic spells
+pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
@@ -500,7 +502,7 @@ pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_HOSTILE_STAIRS_ON_FOOT: u16 = 40; // push past hostile NPC/monster blocking stairs on foot (#386)
-pub const W_UNVISITED_STAIR_PUSH: u16 = OPEN; // draw unvisited floors before checking offset stair push prompt (#468)
+pub const W_UNVISITED_STAIR_PUSH: u16 = 56; // draw unvisited floors before checking offset stair push prompt (#468)
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
@@ -543,6 +545,7 @@ pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
 pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
+pub const W_NEUTRAL_STAIR_PUSH: u16 = OPEN; // push past neutral non-following monsters on stairs (#481)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)

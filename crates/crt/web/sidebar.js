@@ -4,7 +4,7 @@
  * and the sidebar options window that BN opens with `}`.
  */
 
-import { isKorean, packTileKey, SIDEBAR_STYLES } from './protocol.js?v=cg34';
+import { isKorean, packTileKey, SIDEBAR_STYLES } from './protocol.js?v=cg35';
 
 const tr = (lang, ko, en) => (isKorean(lang) ? ko : en);
 
