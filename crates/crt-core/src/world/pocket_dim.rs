@@ -202,7 +202,7 @@ fn find_open_in_parked(
 }
 
 impl World<'_> {
-    /// Whether Wave 17 pocket dimension keys (`gates::ITEMS_POCKET_DIMENSION`)
+    /// Whether Wave 19 pocket dimension keys (`gates::ITEMS_POCKET_DIMENSION`)
     /// are enabled in this world.
     pub fn pocket_dimension_enabled(&self) -> bool {
         self.in_wave(gates::ITEMS_POCKET_DIMENSION)
@@ -392,9 +392,9 @@ mod tests {
         w
     }
 
-    /// Checks Wave 17 `ITEMS_POCKET_DIMENSION`: entering generates a bounded
+    /// Checks Wave 19 `ITEMS_POCKET_DIMENSION`: entering generates a bounded
     /// 24x24 pocket cave zone, exiting returns to the origin, third-zone reuse
-    /// returns `WrongOrigin`, snapshots round-trip, and `0.223.0` disables it.
+    /// returns `WrongOrigin`, snapshots round-trip, and `0.225.0` disables it.
     #[test]
     fn pocket_dimension_key_enters_exits_round_trips_and_respects_wave() {
         let data = shared_catalog();
@@ -481,8 +481,8 @@ mod tests {
         assert!(temp.pocket_dimension_collapsed(key));
         assert!(temp.use_pocket_dimension(key).is_err());
 
-        // Pre-Wave-17 release 0.223.0 keeps pocket dimensions disabled.
-        let mut old = test_world(Wave::of_release("0.223.0").unwrap());
+        // Pre-Wave-19 release 0.225.0 keeps pocket dimensions disabled.
+        let mut old = test_world(Wave::of_release("0.225.0").unwrap());
         let ok = old.give_starting_item(key_kind).unwrap();
         assert!(!old.pocket_dimension_enabled());
         assert!(old.use_pocket_dimension(ok).is_err());

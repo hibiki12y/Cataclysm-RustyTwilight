@@ -45,7 +45,7 @@ pub struct GameOutcome {
 
 impl PortableGame {
     /// Stable pick id stored in `Order::pick`. Empty string denotes BN `"null"`
-    /// ("Play anything for a while"), matching pre-Wave-17 saves.
+    /// ("Play anything for a while"), matching pre-Wave-19 saves.
     pub const fn pick(self) -> &'static str {
         match self {
             Self::RobotFindsKitten => "robot_finds_kitten",

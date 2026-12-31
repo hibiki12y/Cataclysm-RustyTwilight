@@ -267,8 +267,8 @@ fn tampered_recreation_snapshots_are_rejected() {
     }
 }
 
-/// What: Wave 17 `SM_PORTABLE_MINIGAMES` exposes all six BN `portable_game`
-/// entries, scores them deterministically on completion, and keeps `0.223.0`
+/// What: Wave 19 `SM_PORTABLE_MINIGAMES` exposes all six BN `portable_game`
+/// entries, scores them deterministically on completion, and keeps `0.225.0`
 /// on the legacy single `"Play anything for a while"` choice.
 #[test]
 fn portable_game_offers_bn_minigames_from_wave_17() {
@@ -300,7 +300,7 @@ fn portable_game_offers_bn_minigames_from_wave_17() {
     assert_eq!(report.end, WorkEnd::Finished);
     assert!(morale(&w, "morale_game") > 0);
 
-    let mut old = world(Wave::of_release("0.223.0").unwrap(), room());
+    let mut old = world(Wave::of_release("0.225.0").unwrap(), room());
     let oid = old.give_starting_item(find_item("PORTABLE_GAME")).unwrap();
     let old_choices: Vec<_> = old
         .nearby_offers()

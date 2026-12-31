@@ -1,5 +1,5 @@
 //! Pour a vessel into one tank, siphon a specific tank into a vessel, or pump
-//! liquid between vehicle tanks and plumbed fluid-grid tanks (Wave 17 `VEH_FLUID_PUMP`).
+//! liquid between vehicle tanks and plumbed fluid-grid tanks (Wave 19 `VEH_FLUID_PUMP`).
 //! Tank and vessel ids are rechecked at execution. A rejected request
 //! must never open a seal, create a child item or advance either clock.
 use super::{tank_capacity, PartDefinition, TankLiquid, VehiclePart, VehicleReport, World};
@@ -7,7 +7,7 @@ use crate::{world::gates, Catalog, Item, Outcome, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 
-/// Destination for Wave 17 direct vehicle tank pumping (`VEH_FLUID_PUMP`).
+/// Destination for Wave 19 direct vehicle tank pumping (`VEH_FLUID_PUMP`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum FluidPumpDest {
     /// Pump into another nearby vehicle's compatible fluid tank.
@@ -181,7 +181,7 @@ impl World<'_> {
         Ok(taken)
     }
 
-    /// Whether Wave 17 vehicle fluid pumping (`gates::VEH_FLUID_PUMP`) is active.
+    /// Whether Wave 19 vehicle fluid pumping (`gates::VEH_FLUID_PUMP`) is active.
     pub fn vehicle_fluid_pump_enabled(&self) -> bool {
         self.tank_liquids_enabled() && self.in_wave(gates::VEH_FLUID_PUMP)
     }

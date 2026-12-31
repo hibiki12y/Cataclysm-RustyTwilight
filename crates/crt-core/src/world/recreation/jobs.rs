@@ -214,7 +214,7 @@ pub(in crate::world) const PORTABLE_GAME: Job = Job {
     },
     start: |world, work| {
         // BN's "Play anything for a while" gives its morale at once;
-        // Wave 17 minigames score on finish via `play_videogame`.
+        // Wave 19 minigames score on finish via `play_videogame`.
         if !world.in_wave(gates::SM_PORTABLE_MINIGAMES) || work.order.pick.is_empty() {
             world.game_morale(30);
         }

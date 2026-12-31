@@ -1476,7 +1476,7 @@ pub(super) const CRUISE: Device = Device {
 };
 
 /// Toggle autopilot mode on a vehicle with AUTOPILOT + electronics.
-/// On Wave 17 (`VEH_PATROL`), cycles Off -> Follow -> Patrol -> Off when a
+/// On Wave 19 (`VEH_PATROL`), cycles Off -> Follow -> Patrol -> Off when a
 /// `VEHICLE_PATROL` zone lies within 60 squares.
 pub(super) const AUTOPILOT: Device = Device {
     number: 191,

@@ -188,9 +188,9 @@ fn old_wave_gating_and_empty_state_omission() {
         .is_err());
 }
 
-/// What: Wave 17 `VEH_FLUID_PUMP` pumps liquid directly from one vehicle tank
+/// What: Wave 19 `VEH_FLUID_PUMP` pumps liquid directly from one vehicle tank
 /// to another vehicle tank, from a vehicle tank into a plumbed fluid-grid tank,
-/// and from a plumbed tank (`tank_fill`) into a vehicle tank, while `0.223.0`
+/// and from a plumbed tank (`tank_fill`) into a vehicle tank, while `0.225.0`
 /// keeps pumping disabled.
 #[test]
 fn vehicle_fluid_pumping_between_vehicles_and_grid_tanks() {
@@ -289,10 +289,10 @@ fn vehicle_fluid_pumping_between_vehicles_and_grid_tanks() {
     let pumped = g.vehicle_pump_action(rv, v2g, n).unwrap();
     assert_eq!(pumped.transferred, u32::from(n));
 
-    // Confirm `liquid` variable was exercised and Wave 16 disables pumping.
+    // Confirm `liquid` variable was exercised and Wave 18 disables pumping.
     assert!(!liquid.is_empty());
     let mut old = World::new(spec.build(data()).unwrap(), p(12, 12)).unwrap();
-    old.enable_wave(Wave::of_release("0.223.0").unwrap())
+    old.enable_wave(Wave::of_release("0.225.0").unwrap())
         .unwrap();
     old.set_survivor(Survivor::new(data())).unwrap();
     old.enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())

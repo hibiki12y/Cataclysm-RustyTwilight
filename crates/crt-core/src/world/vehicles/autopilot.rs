@@ -1036,7 +1036,7 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Whether Wave 17 patrol autodrive initiation (`gates::VEH_PATROL`) is active.
+    /// Whether Wave 19 patrol autodrive initiation (`gates::VEH_PATROL`) is active.
     pub fn vehicle_patrol_enabled(&self) -> bool {
         self.cruise_enabled() && self.in_wave(crate::world::gates::VEH_PATROL)
     }

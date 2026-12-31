@@ -30,7 +30,7 @@ pub(super) fn takes(action: &str) -> bool {
 }
 
 /// Start the job, or go on with it. Practice first asks for its hours, as BN
-/// does, and Wave 17 `PORTABLE_GAME` asks which minigame to play, unless it
+/// does, and Wave 19 `PORTABLE_GAME` asks which minigame to play, unless it
 /// only goes on.
 fn work(game: &mut Session, item: u64, job: &str, deed: &Deed) -> Result<Step> {
     let mut order = Order {

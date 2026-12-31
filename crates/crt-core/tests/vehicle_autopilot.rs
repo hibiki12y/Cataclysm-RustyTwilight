@@ -568,9 +568,9 @@ fn restore_allows_only_controlled_unattended_engines() {
         .is_err());
 }
 
-/// Checks Wave 17 `VEH_PATROL` initiation from nearby `VEHICLE_PATROL` zones:
+/// Checks Wave 19 `VEH_PATROL` initiation from nearby `VEHICLE_PATROL` zones:
 /// within 60 squares it starts patrol using the zone bounding box; beyond 60
-/// squares or on pre-Wave-17 (`0.223.0`) it refuses cleanly.
+/// squares or on pre-Wave-19 (`0.225.0`) it refuses cleanly.
 #[test]
 fn start_vehicle_patrol_uses_nearby_zone_and_respects_wave() {
     let setup = Setup {
@@ -612,9 +612,9 @@ fn start_vehicle_patrol_uses_nearby_zone_and_respects_wave() {
     w.advance_time(500).unwrap();
     assert!(w.vehicle_patrol_target(id).is_some());
 
-    // Pre-Wave-17 release 0.223.0 keeps `VEH_PATROL` disabled.
+    // Pre-Wave-19 release 0.225.0 keeps `VEH_PATROL` disabled.
     let old_setup = Setup {
-        wave: Wave::of_release("0.223.0").unwrap(),
+        wave: Wave::of_release("0.225.0").unwrap(),
         ..setup
     };
     let mut old = old_setup.build();
@@ -625,9 +625,9 @@ fn start_vehicle_patrol_uses_nearby_zone_and_respects_wave() {
     assert!(old.start_vehicle_patrol(oid).is_err());
 }
 
-/// Checks Wave 17 `VEH_REVERSE_STEER`: reversing inverts steering direction
+/// Checks Wave 19 `VEH_REVERSE_STEER`: reversing inverts steering direction
 /// matching BN `vehicle::turn` (`src/vehicle/vehicle_move.cpp:331`), while
-/// Wave 16 (`0.223.0`) keeps the previous unflipped steering.
+/// Wave 18 (`0.225.0`) keeps the previous unflipped steering.
 #[test]
 fn reverse_steering_inverts_only_from_wave_17() {
     let setup = Setup {
@@ -648,11 +648,11 @@ fn reverse_steering_inverts_only_from_wave_17() {
         },
     )
     .unwrap();
-    // On Wave 17, reversing with steer=+1 flips steering to counter-clockwise (North).
+    // On Wave 19, reversing with steer=+1 flips steering to counter-clockwise (North).
     assert_eq!(cur.vehicle(cid).unwrap().facing, Direction::North);
 
     let old_setup = Setup {
-        wave: Wave::of_release("0.223.0").unwrap(),
+        wave: Wave::of_release("0.225.0").unwrap(),
         ..setup
     };
     let mut old = old_setup.build();
@@ -669,6 +669,6 @@ fn reverse_steering_inverts_only_from_wave_17() {
         },
     )
     .unwrap();
-    // On Wave 16, steering stayed clockwise (South).
+    // On Wave 18, steering stayed clockwise (South).
     assert_eq!(old.vehicle(oid).unwrap().facing, Direction::South);
 }
