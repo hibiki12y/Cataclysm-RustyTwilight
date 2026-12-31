@@ -29,9 +29,10 @@
 // Release 0.226.0 ended at 0ccf80f52c47ac40041f6bbf8ba78e6c75f92909.
 // Release 0.227.0 ended at 0c646b924aa7c71849667f511928fc58cc3191e5.
 // Release 0.228.0 ended at 912e10d168acda778d3c65da6df792653c818760.
+// Release 0.229.0 ended at a4f07afbbb1c4449950abe575e2775bd9ef87064.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 22;
+pub const OPEN: u16 = 23;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -269,6 +270,7 @@ pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
 pub const NPC_ORDERS: u16 = 3; // N09
 pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
+pub const NPC_STRIDE_GEAR: u16 = OPEN; // Character::run_cost footwear, SLOWS_MOVEMENT, ROLLER_* for NPCs
 pub const NPC_SURVIVAL: u16 = 3; // N08
 pub const NPC_THEFT_RECORDS: u16 = 12; // Older games lack the record of a stolen thing and are not refused
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
@@ -326,6 +328,7 @@ pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_under
 pub const SM_RECREATION: u16 = 3; // S06
 pub const SM_PORTABLE_MINIGAMES: u16 = 19; // BN portable_game 6-game menu and minigame scoring
 pub const SM_SENSES: u16 = 3; // S15, S20
+pub const SM_SKATE_BALANCE: u16 = OPEN; // ROLLER_* dodge penalty and REQUIRES_BALANCE knockdown on hit
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01

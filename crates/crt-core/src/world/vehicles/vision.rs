@@ -377,6 +377,7 @@ impl World<'_> {
         let Some(fleet) = &mut self.fleet else {
             return;
         };
+        fleet.cargo_epoch = fleet.cargo_epoch.wrapping_add(1);
         for v in &mut fleet.state.vehicles {
             let Some(i) = v.cargo.iter().position(|&n| n == beside) else {
                 continue;

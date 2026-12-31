@@ -25,7 +25,9 @@ use super::{
 };
 use crate::controls::Session;
 
-const PARALLEL_CELL_THRESHOLD: usize = 4_096;
+// Thread-pool wakeup on a 120x120 (14,400-cell) map costs more CPU and wall
+// time than scanning sequentially (T=8: 4.05 ms CPU vs T=1: 1.25 ms CPU).
+const PARALLEL_CELL_THRESHOLD: usize = 65_536;
 const STRIP_ROWS: usize = 8;
 
 pub(super) const SIDES: [Direction; 4] = [
@@ -388,34 +390,93 @@ impl<'s, 'a> Seen<'s, 'a> {
             .into_iter()
             .flatten()
             .collect()
+        } else if self.world().senses_enabled() {
+            // Merge visible squares and remembered squares in ascending
+            // row-major index order without touching unseen empty tiles.
+            let w = usize::from(width);
+            let map = self.world().map();
+            let mut out = Vec::new();
+            let mut mem = self.world().remembered_entries().peekable();
+            for (idx, &seen) in self.sight.iter().enumerate() {
+                if !seen {
+                    continue;
+                }
+                while let Some(&(mem_idx, glyph, kind)) = mem.peek() {
+                    let mem_i = mem_idx as usize;
+                    if mem_i > idx {
+                        break;
+                    }
+                    mem.next();
+                    if mem_i < idx && mem_i < total {
+                        let at = Point {
+                            x: (mem_i % w) as u16,
+                            y: (mem_i / w) as u16,
+                        };
+                        if map.at(at).is_some() {
+                            out.push(self.raw_memory(at, glyph, kind));
+                        }
+                    }
+                }
+                let at = Point {
+                    x: (idx % w) as u16,
+                    y: (idx / w) as u16,
+                };
+                if let Some(cell) = self.raw_shown(at) {
+                    out.push(cell);
+                }
+            }
+            for (mem_idx, glyph, kind) in mem {
+                let mem_i = mem_idx as usize;
+                if mem_i >= total {
+                    break;
+                }
+                let at = Point {
+                    x: (mem_i % w) as u16,
+                    y: (mem_i / w) as u16,
+                };
+                if map.at(at).is_some() {
+                    out.push(self.raw_memory(at, glyph, kind));
+                }
+            }
+            out
         } else {
             (0..height)
                 .flat_map(|y| (0..width).map(move |x| Point { x, y }))
-                .filter_map(|at| self.raw_cell(at))
+                .filter_map(|at| self.raw_shown(at))
                 .collect()
+        }
+    }
+
+    fn raw_memory(&self, at: Point, glyph: char, kind: Option<char>) -> RawCell<'_> {
+        let vehicle = self.world().remembered_vehicle(at).and_then(|mem| {
+            Some(Box::new(RawVehicleTile {
+                facing: mem.facing,
+                moving: false,
+                shown: self.world().remembered_vehicle_look(mem)?,
+            }))
+        });
+        RawCell::Memory {
+            at,
+            glyph,
+            kind,
+            vehicle,
         }
     }
 
     fn raw_cell(&self, at: Point) -> Option<RawCell<'_>> {
         let map = self.world().map();
-        let cell = map.at(at)?;
+        map.at(at)?;
         if !self.known(at) {
             let glyph = self.world().remembered(at)?;
             let kind = self.world().remembered_kind(at);
-            let vehicle = self.world().remembered_vehicle(at).and_then(|mem| {
-                Some(Box::new(RawVehicleTile {
-                    facing: mem.facing,
-                    moving: false,
-                    shown: self.world().remembered_vehicle_look(mem)?,
-                }))
-            });
-            return Some(RawCell::Memory {
-                at,
-                glyph,
-                kind,
-                vehicle,
-            });
+            return Some(self.raw_memory(at, glyph, kind));
         }
+        self.raw_shown(at)
+    }
+
+    fn raw_shown(&self, at: Point) -> Option<RawCell<'_>> {
+        let map = self.world().map();
+        let cell = map.at(at)?;
         let terrain = RawSprite {
             id: &cell.terrain.id,
             glyph: cell.terrain.symbol,

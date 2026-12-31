@@ -16,6 +16,27 @@ pub enum Cooling {
     Freezer,
 }
 
+#[derive(Clone, Debug)]
+pub(in crate::world) struct HoldSnapshot {
+    pub(in crate::world) vehicle: u32,
+    pub(in crate::world) part: usize,
+    pub(in crate::world) epoch: u64,
+    pub(in crate::world) stamp: (u64, u64, u64, u64, usize),
+    pub(in crate::world) working: bool,
+    pub(in crate::world) capacity_ml: u64,
+    pub(in crate::world) used_ml: u64,
+    pub(in crate::world) members: BTreeSet<u64>,
+}
+
+impl HoldSnapshot {
+    pub(in crate::world) fn room(&self) -> Option<(u64, usize)> {
+        self.working.then_some((
+            self.capacity_ml.saturating_sub(self.used_ml),
+            self.members.len(),
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CargoHold<'a> {
     /// Zero-based index into the ordered vehicle parts.
@@ -222,6 +243,30 @@ impl World<'_> {
         })
     }
 
+    /// Cached membership and room for a single cargo hold during a bulk transfer.
+    pub(in crate::world) fn hold_snapshot(&self, id: u32, part: usize) -> Option<HoldSnapshot> {
+        let (v, def) = self.cargo_part(id, part)?;
+        let working = v.parts[part].hp > 0;
+        let mut used_ml = 0_u64;
+        let mut members = BTreeSet::new();
+        for (&item, &index) in v.cargo.iter().zip(&v.cargo_parts) {
+            if index == part {
+                used_ml += self.cargo_size(item).expect("stored item");
+                members.insert(item);
+            }
+        }
+        Some(HoldSnapshot {
+            vehicle: id,
+            part,
+            epoch: self.cargo_epoch(),
+            stamp: self.cargo_size_stamp(),
+            working,
+            capacity_ml: def.size_ml,
+            used_ml,
+            members,
+        })
+    }
+
     /// The free volume and the number of items of a hold, without the climate
     /// and the food of every other one. None if it is broken.
     pub(in crate::world) fn hold_room(&self, id: u32, part: usize) -> Option<(u64, usize)> {
@@ -320,19 +365,39 @@ impl World<'_> {
 
     /// Give a stored item its place in a cargo part.
     pub(in crate::world) fn list_in_hold(&mut self, id: u64, vehicle: u32, part: usize) {
+        let ages = self
+            .items
+            .cargo
+            .get(&id)
+            .map_or(true, |batch| self.food_in(id, batch));
+        let before = self.cargo_epoch();
         let v = self.vehicle_mut(vehicle);
         v.cargo.push(id);
         v.cargo_parts.push(part);
+        if !ages {
+            let after = self.cargo_epoch();
+            self.items.keep_cargo_epoch(before, after);
+        }
     }
 
     /// Take an item off the lists of its hold. It stays stored until it is
     /// listed again or put down.
     pub(in crate::world) fn take_from_hold(&mut self, id: u64, vehicle: u32) -> Result<()> {
+        let ages = self
+            .items
+            .cargo
+            .get(&id)
+            .map_or(true, |batch| self.food_in(id, batch));
+        let before = self.cargo_epoch();
         let v = self.vehicle_mut(vehicle);
         let index = v.cargo.iter().position(|&item| item == id);
         let index = index.context("missing cargo")?;
         v.cargo.remove(index);
         v.cargo_parts.remove(index);
+        if !ages {
+            let after = self.cargo_epoch();
+            self.items.keep_cargo_epoch(before, after);
+        }
         Ok(())
     }
 

@@ -465,15 +465,41 @@ impl World<'_> {
         now: u64,
         seconds: u16,
     ) {
+        self.apply_condition(from, kind, now, seconds, false, true);
+    }
+
+    /// Whether combat condition effects (`Downed`, etc.) are active on the world.
+    pub(in crate::world) fn has_combat_effects(&self) -> bool {
+        self.tactics
+            .as_ref()
+            .and_then(|t| t.effects.as_ref())
+            .is_some()
+    }
+
+    /// Inflict `Downed` ignoring throw immunity without emitting a second
+    /// `WorldNews::Downed` (BN `add_effect(effect_downed, 2_turns, ..., true)`).
+    pub(in crate::world) fn force_downed_silent(&mut self, now: u64, seconds: u16) {
+        self.apply_condition(now, Downed, now, seconds, true, false);
+    }
+
+    fn apply_condition(
+        &mut self,
+        from: u64,
+        kind: CombatCondition,
+        now: u64,
+        seconds: u16,
+        force: bool,
+        announce: bool,
+    ) {
         if matches!(kind, Poisoned | BadlyPoisoned | Weakened)
             && self.has_spell_effect("adventure_cure")
         {
             return;
         }
-        if kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {
+        if !force && kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {
             return;
         }
-        if kind == Downed && !self.downed_at(from) {
+        if announce && kind == Downed && !self.downed_at(from) {
             self.tell_news(WorldNews::Downed);
         }
         let state = self

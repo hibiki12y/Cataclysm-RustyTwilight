@@ -206,9 +206,11 @@ impl World<'_> {
             }
             filled.push((bag, contents));
         }
-        let (mut fallen, loose): (Vec<_>, Vec<_>) = left.into_iter().partition(|it| it.automatic);
+        let (fallen, loose): (Vec<_>, Vec<_>) = left.into_iter().partition(|it| it.automatic);
         // In the order in which the plan chose them.
+        let mut fallen = fallen;
         fallen.sort_by_key(|it| (self.item_favorite(it.id), Reverse(size(it)), it.id));
+        let mut fallen = VecDeque::from(fallen);
         let mut carried: u64 = filled
             .iter()
             .flat_map(|(_, contents)| contents)
@@ -227,11 +229,12 @@ impl World<'_> {
             let mut spilled = Vec::new();
             while carried > storage {
                 // The things of a later bag tumble down when nothing else is left.
-                let next = if fallen.is_empty() {
-                    let mut later = filled[at + 1..].iter_mut().rev();
-                    later.find_map(|(_, contents)| contents.pop())
-                } else {
-                    Some(fallen.remove(0))
+                let next = match fallen.pop_front() {
+                    Some(next) => Some(next),
+                    None => {
+                        let mut later = filled[at + 1..].iter_mut().rev();
+                        later.find_map(|(_, contents)| contents.pop())
+                    }
                 };
                 let Some(next) = next else { break };
                 carried = carried.saturating_sub(size(&next));
