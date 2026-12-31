@@ -81,6 +81,8 @@ pub struct TimedEvent {
 pub enum TimedEventNotice {
     /// An eyebot came down in view.
     Eyebot,
+    /// A triffid heart died in view and its roots began to crumble (`#485`).
+    RootsCrumble,
 }
 
 /// The last notice and its second of play. A front end tells whether it
@@ -331,9 +333,21 @@ impl World<'_> {
         }
     }
 
+    /// Record a front-end notice for the current elapsed second when
+    /// `second >= 1` so `restore_timed_events` keeps accepting the snapshot.
+    pub(in crate::world) fn set_timed_event_notice(&mut self, notice: TimedEventNotice) {
+        let second = self.elapsed_moves / SECOND;
+        if second >= 1 {
+            self.timed_events.report = Some(TimedEventReport { notice, second });
+        }
+    }
+
     /// Like BN, look only at the map where the survivor is now. The roots of a
     /// grove that they have left stay.
     fn wither_roots(&mut self, event: &TimedEvent) {
+        if self.in_wave(super::gates::W_TRIFFID_HEART_NOTICE) {
+            self.happened(crate::Happening::DestroysTriffidGrove);
+        }
         let Some(brush) = self.map.catalog().terrain("t_underbrush") else {
             return;
         };

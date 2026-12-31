@@ -96,8 +96,8 @@ impl World<'_> {
         }
     }
 
-    /// `mdeath::triffid_heart`: emit the warning noise and schedule
-    /// `TIMED_EVENT_ROOTS_DIE` for ten minutes later.
+    /// `mdeath::triffid_heart`: emit the warning noise, notice if seen, and
+    /// schedule `TIMED_EVENT_ROOTS_DIE` for ten minutes later.
     fn death_triffid_heart(&mut self, heart_pos: Point) {
         self.noise(heart_pos, 40, self.elapsed_moves);
         if self.in_wave(gates::W_TRIFFID_HEART_COLLAPSE)
@@ -108,6 +108,9 @@ impl World<'_> {
                 .is_ok()
         {
             self.place_last_event(heart_pos);
+            if self.in_wave(gates::W_TRIFFID_HEART_NOTICE) && self.can_see(heart_pos) {
+                self.set_timed_event_notice(crate::TimedEventNotice::RootsCrumble);
+            }
         }
     }
 }
@@ -336,5 +339,58 @@ mod tests {
 
         w.advance_time(60 * 100).unwrap();
         assert_eq!(count_ter(&w, "t_underbrush"), brush);
+    }
+
+    /// What: killing a visible triffid heart after `t >= 1s` emits
+    /// `TimedEventNotice::RootsCrumble` and firing `RootsDie` 600 s later
+    /// records `Happening::DestroysTriffidGrove`, while `0.264.0` pre-gate
+    /// worlds omit both (`#485`).
+    /// Why: completes BN `mdeath::triffid_heart` (`src/mondeath.cpp:422-428`)
+    /// and `TIMED_EVENT_ROOTS_DIE` (`src/timed_event.cpp:149-150`).
+    /// How: advance 1 second, kill a visible `mon_triffid_heart`, check the
+    /// notice, advance 600 seconds, and verify `Happening::DestroysTriffidGrove`.
+    #[test]
+    fn triffid_heart_death_emits_notice_and_records_grove_destruction() {
+        let heart = Point { x: 1, y: 0 };
+        let player = Point { x: 0, y: 0 };
+        let make = |wave: Wave| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": ["...", "###"],
+                "fill_ter": "t_dirt",
+                "terrain": { "#": "t_root_wall" },
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data()).unwrap(), player).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.spawn_monster(heart, "mon_triffid_heart").unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(crate::Calendar::default()).unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.advance_time(100).unwrap();
+            w
+        };
+        let has_stat = |w: &World<'_>| {
+            w.statistics().is_some_and(|s| {
+                s.rows()
+                    .any(|(e, n)| *e == crate::Happening::DestroysTriffidGrove && n == 1)
+            })
+        };
+
+        let mut old = make(Wave::of_release("0.264.0").unwrap());
+        assert!(old.kill_monster(0));
+        assert!(old.timed_event_report().is_none());
+        old.advance_time(600 * 100).unwrap();
+        assert!(!has_stat(&old));
+
+        let mut cur = make(Wave::CURRENT);
+        assert!(cur.kill_monster(0));
+        let report = cur.timed_event_report().expect("expected crumble notice");
+        assert_eq!(report.notice, crate::TimedEventNotice::RootsCrumble);
+        assert_eq!(report.second, 1);
+        assert!(!has_stat(&cur));
+        cur.advance_time(600 * 100).unwrap();
+        assert!(has_stat(&cur));
     }
 }
