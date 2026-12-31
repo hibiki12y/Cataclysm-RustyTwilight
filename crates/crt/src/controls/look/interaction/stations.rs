@@ -697,7 +697,7 @@ impl Session<'_> {
         let washing = washing(&self.mission.world, at);
         if let Some(offer) = jobs.iter().chain(&washing).find(|o| o.row() == row) {
             if offer.job.id == "nanofab" {
-                return self.fabricate(at, offer);
+                return self.fabricate(at, jobs, offer);
             }
             if let Err(reason) = &offer.plan {
                 self.examine_message(&Language::korean_names(&reason.ko), &reason.en);

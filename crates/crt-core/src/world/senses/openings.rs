@@ -166,6 +166,14 @@ impl<'a> World<'a> {
         found
     }
 
+    /// Whether a vehicle on `zone` hides the floor beneath `p`: upper decks
+    /// require a `BOARDABLE` floor tile, while ordinary vehicles count any
+    /// occupied tile (matching BN `map::supports_above` `veh_at(p).has_value()`).
+    fn vehicle_hides_below(&self, zone: &str, p: Point) -> bool {
+        self.deck_floor_at(zone, p)
+            || self.in_wave(gates::W_VEHICLE_OPENINGS) && self.vehicle_in_zone(zone, p).is_some()
+    }
+
     /// Per-floor openness and opaque fields around `from`. Terrain openness
     /// is kept separate from smoke so exhaust on the active floor never hides
     /// clear air on the same floor or below it.
@@ -178,9 +186,12 @@ impl<'a> World<'a> {
     ) -> Vec<FloorAir> {
         let mut info: Vec<FloorAir> = Vec::with_capacity(maps.len());
         let top = maps[0];
+        let veh_open = self.in_wave(gates::W_VEHICLE_OPENINGS);
         for (level, &map) in maps.iter().enumerate() {
+            let has_veh = self.zone_has_upper_deck(&floors[level])
+                || veh_open && self.zone_has_vehicle(&floors[level]);
             let mut last = None;
-            let all_air = !self.zone_has_upper_deck(&floors[level])
+            let all_air = !has_veh
                 && square(top, from, range).all(|p| {
                     map.at(p).is_some_and(|c| {
                         let same = last.is_some_and(|t| std::ptr::eq(t, c.terrain));
@@ -201,10 +212,20 @@ impl<'a> World<'a> {
                         .and_then(|c| c.furniture)
                         .is_some_and(|f| f.flag_bits.has(TileFlags::SUN_ROOF_ABOVE))
                 });
-            let haze = self
+            let mut blocked = self
                 .environment
                 .as_ref()
-                .and_then(|e| Haze::new(map, e.opaque_cells(&floors[level], level == 0, map)));
+                .map(|e| e.opaque_cells(&floors[level], level == 0, map))
+                .unwrap_or_default();
+            if has_veh && veh_open {
+                let panels = self.panels(&floors[level]);
+                if !panels.is_empty() {
+                    blocked.extend(panels.into_iter().map(|p| index(map, p)));
+                    blocked.sort_unstable();
+                    blocked.dedup();
+                }
+            }
+            let haze = Haze::new(map, blocked);
             info.push(FloorAir {
                 all_air,
                 no_sun_roof,
@@ -264,7 +285,7 @@ impl<'a> World<'a> {
             while depth + 1 < maps.len()
                 && (air[depth].all_air && air[depth + 1].no_sun_roof
                     || open(maps[depth], maps.get(depth + 1).copied(), p)
-                        && !self.deck_floor_at(&floors[depth], p))
+                        && !self.vehicle_hides_below(&floors[depth], p))
             {
                 depth += 1;
             }
@@ -339,7 +360,7 @@ impl<'a> World<'a> {
             }
             let p = point(2 * level + 1, 2 * k);
             if !open(maps[level_idx], maps.get(level_idx + 1).copied(), p)
-                || self.deck_floor_at(&floors[level_idx], p)
+                || self.vehicle_hides_below(&floors[level_idx], p)
             {
                 return false;
             }
@@ -663,6 +684,58 @@ mod tests {
         let hazy = seen(&world);
         assert!(hazy.len() < clear.len());
         assert_eq!(hazy, brute_force_openings(&world));
+        Ok(())
+    }
+
+    /// What: a non-deck vehicle on an open-air floor hides the lower floor
+    /// directly beneath every square it occupies and keeps empty air open.
+    /// Why: BN `map::supports_above` treats `veh_at(p).has_value()` as solid
+    /// support so flying aircraft hulls never show ground grass through them.
+    /// How: place a wooden cart on `z=1` over pavement on `z=0`, check the
+    /// occupied square is omitted from `openings()`, and an adjacent empty
+    /// square remains visible below.
+    #[test]
+    fn non_deck_vehicle_hides_lower_floor_through_hull() -> Result<()> {
+        let (data, _) = checkout();
+        let pavement = Cell {
+            terrain: data.terrain("t_pavement").context("pavement")?,
+            furniture: None,
+        };
+        let cells = vec![pavement; 20 * 20];
+        let origin = Point { x: 10, y: 10 };
+        let hull = Point { x: 12, y: 10 };
+        let beside = Point { x: 12, y: 11 };
+        let mut world = World::new(Map::from_cells(data, 20, 20, cells), origin)?;
+        world.set_survivor(Survivor::new(data))?;
+        world.enable_wave(Wave::CURRENT)?;
+        world.enable_environment(Calendar::default(), 42)?;
+        world.enable_senses(Calendar::default())?;
+        world.enable_settlement(Calendar::default())?;
+        world.enable_vehicles(data.vehicle_catalog()?, Calendar::default())?;
+
+        let ground = world.active_zone().to_owned();
+        let air = world.ensure_floor(&ground, Vertical::Up, FloorSource::Bare)?;
+        let id = world.spawn_vehicle("shopping_cart", hull, crate::Direction::East, 0)?;
+        world.enter_zone(&air, None)?;
+
+        let before: BTreeSet<(Point, u8)> = world
+            .gaze()
+            .openings()
+            .into_iter()
+            .map(|o| (o.at, o.depth))
+            .collect();
+        assert!(before.contains(&(hull, 1)));
+        assert!(before.contains(&(beside, 1)));
+
+        assert!(world.set_vehicle_zone_for_test(id, air));
+        let after: BTreeSet<(Point, u8)> = world
+            .gaze()
+            .openings()
+            .into_iter()
+            .map(|o| (o.at, o.depth))
+            .collect();
+        assert!(!after.contains(&(hull, 1)));
+        assert!(after.contains(&(beside, 1)));
         Ok(())
     }
 }
