@@ -960,6 +960,25 @@ impl<'a> World<'a> {
         )
     }
 
+    /// BN `Character::reach_attack` forces `WHIP_DISARM` instead of picking a
+    /// technique from the active style or weapon list.
+    pub(in crate::world) fn whip_disarm_strike(&mut self, index: usize, cost: &mut u32) -> Outcome {
+        let reach = self.martial_conditions_enabled();
+        let technique = self
+            .map
+            .catalog()
+            .technique("WHIP_DISARM")
+            .filter(|_| self.zombies[index].armed());
+        self.strike_with_technique(
+            index,
+            technique,
+            self.elapsed_moves,
+            Some(cost),
+            reach,
+            None,
+        )
+    }
+
     /// A sweep passes the distance at which it aimed at its target. Any other
     /// blow uses the present one.
     pub(in crate::world) fn strike_with_technique(

@@ -2,7 +2,11 @@
 //! `Character::reach_attack`. Whoever and whatever is on the way can take the
 //! blow instead.
 use super::{Meeting, ShotLine, ShotStop, Target};
-use crate::{random::Random, world::gates::COMBAT_REACH_SQUARES, Outcome, Point, World};
+use crate::{
+    random::Random,
+    world::gates::{COMBAT_REACH_SQUARES, COMBAT_WHIP_DISARM},
+    Outcome, Point, World,
+};
 
 /// The size of an empty square in the contest of a blow past somebody.
 const NOBODY: u64 = 2;
@@ -80,6 +84,13 @@ impl World<'_> {
         }
         *cost = self.attack_cost();
         let mut rolls = self.combat_state().rolls;
+        let whip_disarm = self.in_wave(COMBAT_WHIP_DISARM)
+            && self.advanced_tactics_enabled()
+            && self.combat_enabled()
+            && !self.piloting_mech()
+            && self.weapon_flag("WHIP")
+            && self.skill("melee") > 5
+            && rolls.below(3) == 0;
         let (struck, barrier) = self.follow_reach(target, &mut rolls);
         self.combat_state().rolls = rolls;
         if let Some(at) = barrier {
@@ -89,7 +100,11 @@ impl World<'_> {
         match struck {
             Some(Target::Monster(slot)) => {
                 let index = self.monster_index(slot).expect("a monster in reach");
-                self.strike(index, cost, true)
+                if whip_disarm {
+                    self.whip_disarm_strike(index, cost)
+                } else {
+                    self.strike(index, cost, true)
+                }
             }
             Some(Target::Resident(id)) => {
                 let at = self.npc(id).expect("a resident in reach").position;
@@ -364,5 +379,46 @@ mod tests {
         assert!(!w.reaches_squares());
         assert_eq!(strike(&mut w, at(15, 11)), Outcome::NoTarget);
         assert_eq!(w.elapsed_moves, before);
+    }
+
+    /// What: a bullwhip reach attack disarms an armed monster when melee > 5,
+    /// does not trigger at melee 5, and stays off in waves before the gate.
+    /// Why: BN `Character::reach_attack` forces `WHIP_DISARM` with `one_in(3)`
+    /// for `WHIP` weapons when melee skill exceeds 5.
+    /// How: strike a pipe-wielding feral human at reach 2 across seeds with
+    /// melee 6 on the current wave, melee 5 on the current wave, and melee 6
+    /// on 0.231.0.
+    #[test]
+    fn a_bullwhip_disarms_with_melee_above_five() {
+        let setup = |wave, melee, seed| {
+            let mut w = wield(field(Some(wave), HOME, seed), "bullwhip");
+            let mut profile = crate::character::CharacterProfile::valley(w.survivor.unwrap(), 0);
+            profile.skills.insert("melee".into(), melee);
+            w.survivor = Some(profile.survivor(w.map.catalog()));
+            w.enable_training(&profile).unwrap();
+            w.enable_martial_arts(0, &[]).unwrap();
+            w.enable_martial_techniques().unwrap();
+            w.enable_martial_selection().unwrap();
+            w.enable_equipment_blocks().unwrap();
+            w.enable_martial_conditions().unwrap();
+            w.spawn_monster(at(15, 10), "mon_feral_human_pipe").unwrap();
+            w.zombies[0].hp = 500;
+            assert!(w.zombies[0].armed());
+            w
+        };
+        let disarms = |wave, melee| {
+            (0..60).any(|seed| {
+                let mut w = setup(wave, melee, seed);
+                strike(&mut w, at(15, 10)) == Outcome::Hit
+                    && w.zombies[0].disarmed()
+                    && w.combat_report()
+                        .and_then(|r| r.attacks.first())
+                        .and_then(|a| a.technique.as_deref())
+                        == Some("WHIP_DISARM")
+            })
+        };
+        assert!(disarms(Wave::CURRENT, 6));
+        assert!(!disarms(Wave::CURRENT, 5));
+        assert!(!disarms(Wave::of_release("0.231.0").unwrap(), 6));
     }
 }
