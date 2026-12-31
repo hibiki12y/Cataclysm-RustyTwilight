@@ -10,9 +10,37 @@ pub(crate) struct FieldSite {
     pub names: std::collections::BTreeMap<usize, String>,
     pub scanner: Option<Point>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FieldSiteInfo {
+    pub actionable: bool,
+    pub hunt: Option<(usize, usize, bool)>,
+}
+
 impl World<'_> {
     pub(crate) fn set_field_site(&mut self, site: FieldSite) {
         self.map.assignment = Some(std::sync::Arc::new(site));
+    }
+    /// Actionability and hunt progress for the active field assignment (`#362`).
+    pub fn field_site_info(&self) -> Option<FieldSiteInfo> {
+        let site = self.map.assignment.as_ref()?;
+        let (giver, task) = self.active_field()?;
+        let actionable = matches!(
+            task.action,
+            Objective::Terminal { .. } | Objective::Rescue { .. } | Objective::Eliminate { .. }
+        );
+        let hunt = match &task.action {
+            Objective::Hunt { all, .. } => {
+                let slain = match self.field_progress(giver) {
+                    Some(FieldProgress::Hunt { slain }) => slain.len(),
+                    _ => 0,
+                };
+                let total = site.targets.len();
+                let ready = slain > 0 && (!all || slain >= total);
+                Some((total.saturating_sub(slain), total, ready))
+            }
+            _ => None,
+        };
+        Some(FieldSiteInfo { actionable, hunt })
     }
     pub fn field_target(&self) -> Option<(&str, Point, usize)> {
         if let Some((_, name, at)) = self.native_console() {

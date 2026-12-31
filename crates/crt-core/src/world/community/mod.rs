@@ -53,7 +53,7 @@ mod features;
 mod fetched;
 mod field;
 pub(crate) use field::FieldSite;
-pub use field::{Download, FieldProgress};
+pub use field::{Download, FieldProgress, FieldSiteInfo};
 mod hospital;
 mod identities;
 pub use hospital::HospitalProgress;
