@@ -876,6 +876,12 @@ impl<'a> World<'a> {
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.check_held_drinks()?;
+        let pre_turret_rules = s
+            .vehicles
+            .as_ref()
+            .is_some_and(|v| next.has_broken_stocked_turret(v))
+            .then(|| next.item_rules())
+            .transpose()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.check_footing()?;
         next.validate_companion_orders()?;
@@ -912,10 +918,15 @@ impl<'a> World<'a> {
         next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
         next.restore_animal_work(self, s.animal_work)?;
         next.restore_loot_zones(s.loot_zones.as_ref())?;
-        ensure!(
-            next.item_rules()? == s.item_rules,
-            "saved item rules changed"
-        );
+        if let Some(before) = pre_turret_rules {
+            ensure!(before == s.item_rules, "saved item rules changed");
+            let _ = next.item_rules()?;
+        } else {
+            ensure!(
+                next.item_rules()? == s.item_rules,
+                "saved item rules changed"
+            );
+        }
         #[cfg(feature = "lua")]
         next.restore_lua_session(s.lua_storage.as_ref())?;
         ensure!(
