@@ -324,6 +324,11 @@ impl WorldSnapshot {
         self.zones.iter().map(|area| area.id.as_str())
     }
 
+    /// Saved perimeter terrain id for a generated pocket dimension zone.
+    pub fn pocket_boundary(&self, zone: &str) -> Option<&str> {
+        self.features.pocket_dims.as_deref()?.boundary_for(zone)
+    }
+
     /// Whether no map describes this floor. Its record rebuilds it.
     fn made(&self, id: &str) -> bool {
         self.settlement.as_ref().is_some_and(|s| s.made(id))
