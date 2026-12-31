@@ -117,6 +117,10 @@ pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) ->
             "지금은 이 의뢰를 할 수 없습니다.".into(),
             "This mission is not available now.".into(),
         ),
+        TalkLock::WorkUnavailable => tr(
+            "지금은 그 작업을 할 수 없습니다.".into(),
+            "They cannot do that work right now.".into(),
+        ),
     }
 }
 

@@ -1305,14 +1305,14 @@ impl Language {
                     ),
                     ('e', tr("엔진", "Engine")),
                     ('l', tr("조명", "Lights")),
-                    ('o', tr("적재", "Store")),
-                    ('t', tr("하역", "Take")),
+                    ('o', tr("싣기", "Store")),
+                    ('t', tr("꺼내기", "Take")),
                     ('f', tr("주유", "Refuel")),
                     ('c', tr("충전", "Charge")),
                     ('u', tr("방전", "Discharge")),
                     ('m', tr("수리", "Repair")),
-                    ('i', tr("장착", "Install")),
-                    ('x', tr("제거", "Remove")),
+                    ('i', tr("설치", "Install")),
+                    ('x', tr("분리", "Remove")),
                 ];
                 if world.compartment_cooling_enabled()
                     && crate::controls::VehicleMenu::nearby(world)
