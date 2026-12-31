@@ -525,6 +525,19 @@ test('WEB-CLIENT-07: linear approx-clock redaction, bounded edit submit, bounded
   const large = { editing: true, list: { edit: { editor, text: '', limit: 2048 } } };
   assert.equal(planEditSubmission(large, '', 'x'.repeat(MAX_EDIT_CHARS + 1)), null);
   assert.equal(planEditSubmission(large, '', '🌘'.repeat(MAX_EDIT_BYTES / 4 + 1)), null);
+  // Diary editors accept up to their full 2,048-byte limit in ASCII and UTF-8 Korean (#416).
+  const diary = { editing: true, list: { edit: { editor: 'diary:1:body', text: '', limit: 2048 } } };
+  assert.deepEqual(planEditSubmission(diary, '', 'x'.repeat(513)), {
+    cmd: 'submit_edit', editor: 'diary:1:body', previous: '', text: 'x'.repeat(513),
+  });
+  assert.deepEqual(planEditSubmission(diary, '', '가'.repeat(342)), {
+    cmd: 'submit_edit', editor: 'diary:1:body', previous: '', text: '가'.repeat(342),
+  });
+  assert.deepEqual(planEditSubmission(diary, '', '가'.repeat(682)), {
+    cmd: 'submit_edit', editor: 'diary:1:body', previous: '', text: '가'.repeat(682),
+  });
+  assert.equal(planEditSubmission(diary, '', '가'.repeat(683)), null);
+  assert.equal(planEditSubmission(diary, '', 'x'.repeat(2049)), null);
 
   // Sound cues are deduplicated by id, finite-checked, and capped per tick.
   const floodCues = Array.from({ length: 50 }, (_, i) => ({

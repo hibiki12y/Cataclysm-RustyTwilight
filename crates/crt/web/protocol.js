@@ -203,6 +203,7 @@ export const MAX_SCENE_IDS = 8192;
 export const MAX_SCENE_CELLS = 65536;
 export const MAX_EDIT_CHARS = 512;
 export const MAX_EDIT_BYTES = 1024;
+export const MAX_DIARY_EDIT_BYTES = 2048;
 export const MAX_SOUND_CUES_PER_TICK = 8;
 export const RECONNECT_BASE_MS = 1000;
 export const RECONNECT_CAP_MS = 30_000;
@@ -2782,10 +2783,13 @@ export function planEditSubmission(snapshot, previous, text) {
   if (!editor || (inventory && snapshot.inventory?.filter !== previous)) return null;
   if (field ? field.text !== previous || !field.editor :
       !['carried', 'nearby', 'crafting', 'homestead'].includes(mode)) return null;
+  const diary = typeof editor === 'string' && editor.startsWith('diary:');
+  const maxBytes = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_BYTES;
+  const maxChars = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_CHARS;
   const limit = field?.limit ?? (mode === 'homestead' ? 400 : 64);
-  const chars = field?.char_limit ?? (mode === 'homestead' ? 100 : MAX_EDIT_CHARS);
-  if (previous.length > 2048 || text.length > MAX_EDIT_CHARS * 2 ||
-      !Number.isInteger(limit) || limit <= 0 || utf8ByteLength(text) > Math.min(limit, MAX_EDIT_BYTES) ||
+  const chars = field?.char_limit ?? (mode === 'homestead' ? 100 : maxChars);
+  if (previous.length > 2048 || text.length > maxChars * 2 ||
+      !Number.isInteger(limit) || limit <= 0 || utf8ByteLength(text) > Math.min(limit, maxBytes) ||
       Array.from(text).length > chars) return null;
   return { cmd: 'submit_edit', editor, previous, text };
 }
