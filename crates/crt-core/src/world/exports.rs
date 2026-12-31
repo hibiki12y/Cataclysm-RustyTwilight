@@ -249,6 +249,9 @@ pub use super::news::{
 };
 pub use super::ownership::{TheftReport, ThiefMode};
 pub use super::parasites::Infestation;
+pub use super::pocket_dim::{
+    build_pocket_map, pocket_zone_seed, PocketEntry, PocketOutcome, POCKET_PREFIX, POCKET_SIZE,
+};
 pub use super::ranged::ActiveExplosive;
 pub use super::ranged::BlastKind;
 pub use super::ranged::BlastSight;
@@ -262,6 +265,10 @@ pub use super::ranged::ShotAim;
 pub use super::ranged::TurretReport;
 pub use super::ranged::TurretShot;
 pub use super::ranged::{BombSource, DisablingAmmoHit};
+pub use super::recreation::minigames::{
+    play as play_portable_game, GameOutcome as PortableGameOutcome, PortableGame,
+    ALL as PORTABLE_GAMES,
+};
 pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
 pub use super::senses::EdgeCreature;

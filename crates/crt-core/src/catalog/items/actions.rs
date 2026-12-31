@@ -71,6 +71,8 @@ pub enum UseRule {
     RevealMap(Box<RevealMap>),
     /// `explosion`: what a lit bomb says while its fuse burns.
     Bomb(Box<BombActor>),
+    /// `pocket_dimension`: opens or returns from a bounded pocket zone.
+    PocketDimension(Box<PocketDimension>),
     /// `change_scent`: cover the own smell with another.
     ChangeScent(Box<ChangeScent>),
     /// The registry keeps the action, but CRT does not know its parameters.
@@ -78,6 +80,32 @@ pub enum UseRule {
     /// The data contradicts BN's format. This must not stop campaigns that
     /// never use the action.
     Invalid(String),
+}
+
+/// `iuse_pocket_dimension` (`src/iuse_actor.cpp:7516-7531`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PocketDimension {
+    pub pocket_name: String,
+    pub entry_mapgen: String,
+    pub need_charges: u32,
+    pub persistent: bool,
+    pub lifetime_hours: Option<f64>,
+    pub boundary_terrain: Option<String>,
+}
+
+impl Eq for PocketDimension {}
+
+impl PocketDimension {
+    fn read(value: &Value) -> Result<Self> {
+        Ok(Self {
+            pocket_name: field(value, "pocket_name")?.unwrap_or_default(),
+            entry_mapgen: field(value, "entry_mapgen")?.unwrap_or_default(),
+            need_charges: field(value, "need_charges")?.unwrap_or(0),
+            persistent: field(value, "persistent")?.unwrap_or(false),
+            lifetime_hours: value.get("lifetime_hours").and_then(Value::as_f64),
+            boundary_terrain: field(value, "boundary_terrain")?,
+        })
+    }
 }
 
 /// `change_scent_iuse`. No item of BN has a waterproof scent or a strength of
@@ -413,6 +441,7 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "change_scent" => UseRule::ChangeScent(Box::new(ChangeScent::read(value)?)),
         "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
         "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
+        "pocket_dimension" => UseRule::PocketDimension(Box::new(PocketDimension::read(value)?)),
         _ => UseRule::Untyped,
     })
 }
@@ -830,6 +859,7 @@ mod tests {
                     UseRule::FireweaponOn(_) => {}
                     UseRule::Untyped
                     | UseRule::Bomb(_)
+                    | UseRule::PocketDimension(_)
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)

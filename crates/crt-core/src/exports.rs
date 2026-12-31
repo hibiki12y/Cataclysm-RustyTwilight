@@ -491,6 +491,13 @@ pub use crate::world::WheelHit;
 pub use crate::world::WieldDenial;
 pub use crate::world::WirePlan;
 pub use crate::world::WorkSpan;
+pub use crate::world::{
+    build_pocket_map, play_portable_game, pocket_zone_seed, PocketEntry, PocketOutcome,
+    PortableGame, PortableGameOutcome, POCKET_PREFIX, POCKET_SIZE, PORTABLE_GAMES,
+};
+pub fn portable_game_from_pick(pick: &str) -> Option<&'static str> {
+    PortableGame::from_pick(pick).map(PortableGame::pick)
+}
 pub use crate::world::World;
 pub use crate::world::WorldSnapshot;
 pub use crate::world::Wreckage;

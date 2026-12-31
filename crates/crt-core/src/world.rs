@@ -70,6 +70,7 @@ mod option_rules;
 mod ownership;
 mod parasites;
 mod perks;
+mod pocket_dim;
 mod ranged;
 mod recreation;
 mod rules;

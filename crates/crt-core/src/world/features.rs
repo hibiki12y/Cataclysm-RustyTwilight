@@ -51,4 +51,5 @@ subsystems! {
     grip: super::settlement::drag::Grip,
     settings: super::settings::Settings,
     victory: super::worksite::portal::Victory,
+    pocket_dims: super::pocket_dim::PocketDimensions,
 }

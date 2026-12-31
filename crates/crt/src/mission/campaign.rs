@@ -535,6 +535,9 @@ impl<'a> Campaign<'a> {
         data: &'a Catalog,
         id: &str,
     ) -> Result<(World<'a>, Option<(RegionCoord, String)>)> {
+        if let Some(seed) = crt_core::pocket_zone_seed(id) {
+            return crt_core::build_pocket_map(data, "t_pd_border", seed).map(|w| (w, None));
+        }
         ensure!(!self.imported, "BN neighborhood has no generated regions");
         if self.rules >= CampaignRules::Levels {
             if let Some(stairs) = self.stairs().filter(|s| {
