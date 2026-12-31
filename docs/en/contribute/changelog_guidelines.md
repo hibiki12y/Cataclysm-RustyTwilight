@@ -16,5 +16,5 @@ tooling and `ci` for automation. `style`, `chore` and `revert` cover the remaini
 
 An optional scope names the affected area. Use `crt`, `core`, `kernel`, `web`, `gateway`,
 `docker`, `UI`, `i18n`, `lua`, `balance`, `port`, `mods` or `mods/<MOD_ID>`.
-Use `deno task semantic` to regenerate the list of mod scopes after mod changes.
+Update `.github/semantic.yml` directly after mod changes.
 Link the original contribution when porting work from another project.
