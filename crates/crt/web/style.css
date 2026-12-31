@@ -4225,7 +4225,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     background: transparent;
     pointer-events: none;
   }
-  .char-sheet.is-scenario { width: 81ch; gap: 0; }
+  .char-sheet.is-scenario { width: 88ch; gap: 0; }
   .char-sheet.is-scenario > * { pointer-events: auto; }
   .char-sheet.is-scenario .char-sheet-top {
     padding: 0 1ch;
@@ -4236,13 +4236,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .char-sheet.is-scenario .cs-extra { display: none; }
   .is-scenario > .char-sheet-grid {
     grid-template: "stats encumbrance speed" auto "notes notes notes" auto
-      "skills traits effects" minmax(0, max-content) "skills bionics ." minmax(0, 1fr) / 27ch 27ch 27ch;
+      "skills traits effects" minmax(0, max-content) "skills bionics ." minmax(0, 1fr) / 27ch 34ch 27ch;
     gap: 0;
     align-items: start;
     pointer-events: none;
   }
   .is-scenario > .char-sheet-grid > * { pointer-events: auto; }
-  .is-scenario > .char-sheet-grid > .cs-box { max-height: 100%; border: 1px solid var(--bn-white); border-width: 0 1px 1px 0; }
+  .is-scenario > .char-sheet-grid > .cs-box { max-height: 100%; padding-bottom: 4px; border: 1px solid var(--bn-white); border-width: 0 1px 1px 0; }
   .is-scenario > .char-sheet-grid > :is([data-box="stats"], [data-box="encumbrance"], [data-box="speed"]) { height: 100%; }
   .is-scenario > .char-sheet-grid .cs-box-title { border: 0; color: var(--bn-gray); font: inherit; }
   .is-scenario > .char-sheet-grid .cs-focused > .cs-box-title {
@@ -4251,14 +4251,14 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     background: var(--bn-select);
   }
   .is-scenario > .char-sheet-grid .cs-box-body { flex: 0 1 auto; padding: 0 1ch; font-size: var(--t); }
-  .is-scenario > .char-sheet-grid .cs-box-body > div { white-space: nowrap; overflow: hidden; text-overflow: clip; flex-shrink: 0; min-height: 16px; }
+  .is-scenario > .char-sheet-grid .cs-box-body > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; min-height: 16px; }
   .cs-notes {
     display: block;
     grid-area: notes;
     min-height: 97px;
     max-height: 209px;
     overflow: auto;
-    padding: 0 1ch;
+    padding: 4px 1ch;
     border: 1px solid var(--bn-white);
     border-width: 0 1px 1px 0;
     background: var(--bn-black);
@@ -4435,23 +4435,23 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
   /* The speed and the counter stand beside the tabs, which scroll in the rest of the row. */
-  .viewport-modal:has(> .recipe-categories) { --header: 44ch; }
+  .viewport-modal:has(> .recipe-categories) { --header: 38ch; }
   .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
-  .viewport-modal > .recipe-categories { gap: 1ch; }
+  .viewport-modal > .recipe-categories { gap: 1ch; padding: 0 1ch; }
   .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: calc(var(--header) + 1ch); border-right: 1px solid var(--bn-dgray); }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
     right: 4px; width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
   }
   .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
   .recipe-categories .recipe-tab, .construction-tab {
-    position: relative; overflow: visible; min-height: 24px; padding: 0 1ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
+    position: relative; overflow: visible; min-height: 24px; padding: 0 0.5ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
   }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true] { background: var(--bn-select); color: var(--bn-white); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::before { content: "<"; position: absolute; right: calc(100% + 1px); background: var(--bn-select); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::after { content: ">"; position: absolute; left: calc(100% + 1px); background: var(--bn-select); }
-  .recipe-subcategories { gap: 1ch; margin-right: 46ch; padding: 0 1ch; border: 0; }
-  .recipe-subcategories .recipe-tab { padding: 0 1ch; }
-  .recipe-subcategories .recipe-tab[aria-pressed=true] { background: var(--bn-select); color: var(--bn-gray); box-shadow: none; }
+  .recipe-subcategories { gap: 0.5ch; margin-right: 39ch; padding: 0 0.5ch; border: 0; }
+  .recipe-subcategories .recipe-tab { padding: 0 0.5ch; }
+  .recipe-subcategories .recipe-tab[aria-pressed=true] { background: var(--bn-select); color: var(--bn-white); box-shadow: none; }
   :is(.recipe-list, .construction-projects) .screen-row { min-height: 16px; padding-block: 0; line-height: 16px; }
   /* The names, what the recipe needs and what it makes stand in three columns. */
   :is(.recipe-list, .construction-projects) :is(.recipe-index, .construction-number) { display: none; }
