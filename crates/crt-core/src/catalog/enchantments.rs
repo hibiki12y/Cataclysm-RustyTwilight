@@ -380,6 +380,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
             Some(same) => {
                 same.values.merge(&next.values);
                 same.mana.merge(&next.mana);
+                same.bonus.merge(&next.bonus);
                 same.unsupported.extend(next.unsupported);
                 same.infrared |= next.infrared;
                 same.drone_cam |= next.drone_cam;
@@ -422,6 +423,18 @@ pub(super) fn resolve_bionics(
         .collect()
 }
 
+pub(super) fn resolve_effects(
+    effect_types: &BTreeMap<String, super::effect_types::EffectType>,
+    named: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Vec<Passive>> {
+    effect_types
+        .iter()
+        .filter(|(_, kind)| !kind.base_enchantments_raw.is_empty())
+        .map(|(id, kind)| (id.clone(), read(&kind.base_enchantments_raw, named)))
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
 impl Catalog {
     pub(crate) fn relic_passives(&self, item: Item) -> &[Passive] {
         self.relics.get(&item).map_or(&[], Vec::as_slice)
@@ -439,6 +452,14 @@ impl Catalog {
         !self.bionic_enchantments.is_empty()
     }
 
+    pub(crate) fn effect_passives(&self, id: &str) -> &[Passive] {
+        self.effect_enchantments.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has_effect_enchantments(&self) -> bool {
+        !self.effect_enchantments.is_empty()
+    }
+
     pub(crate) fn is_hit_effect_spell(&self, id: &str, level: u8) -> bool {
         let matches_entry = |p: &Passive| {
             p.hit_you
@@ -449,6 +470,7 @@ impl Catalog {
         self.relics
             .values()
             .chain(self.bionic_enchantments.values())
+            .chain(self.effect_enchantments.values())
             .flatten()
             .any(matches_entry)
             || self.mutations().any(|m| {

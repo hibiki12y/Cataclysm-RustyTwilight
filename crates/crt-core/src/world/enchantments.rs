@@ -204,11 +204,66 @@ impl World<'_> {
     }
 
     fn relic_counts_or_bionics(&self) -> bool {
-        self.relics_count() || self.bionic_enchantments_enabled()
+        self.relics_count()
+            || self.bionic_enchantments_enabled()
+            || self.effect_enchantments_enabled()
     }
 
     pub(in crate::world) fn bionic_enchantments_enabled(&self) -> bool {
         self.in_wave(gates::BIONIC_ENCHANTMENTS) && self.map.catalog().has_bionic_enchantments()
+    }
+
+    pub(in crate::world) fn effect_enchantments_enabled(&self) -> bool {
+        self.in_wave(gates::EFFECT_BASE_ENCHANTMENTS)
+            && self.map.catalog().has_effect_enchantments()
+    }
+
+    /// enchantment::is_active for an active status effect `base_enchantments` entry.
+    fn effect_applies(&self, passive: &Passive) -> bool {
+        passive.conditions.iter().all(|condition| match condition {
+            Condition::Underground => self.elevation() < 0,
+            Condition::Aboveground => self.elevation() >= 0,
+            Condition::Active
+            | Condition::Inactive
+            | Condition::Held
+            | Condition::Wield
+            | Condition::Worn
+            | Condition::Never => false,
+        })
+    }
+
+    /// Visit passives from `base_enchantments` on currently active status effects (`#397`),
+    /// covering both `native_modifiers()` and spell-granted `spell_effects()`.
+    fn visit_active_effect_passives(
+        &self,
+        keep: impl Fn(&Passive) -> bool,
+        mut visit: impl FnMut(&Passive) -> bool,
+    ) -> bool {
+        if !self.effect_enchantments_enabled() {
+            return false;
+        }
+        let data = self.map.catalog();
+        for active in self.native_modifiers() {
+            for passive in data.effect_passives(active.id) {
+                if keep(passive) && self.effect_applies(passive) && visit(passive) {
+                    return true;
+                }
+            }
+        }
+        for eff in self.spell_effects() {
+            let Some(id) = data
+                .effect_rules(&eff.spell)
+                .and_then(|r| r.status.as_deref())
+            else {
+                continue;
+            };
+            for passive in data.effect_passives(id) {
+                if keep(passive) && self.effect_applies(passive) && visit(passive) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// enchantment::is_active for an installed bionic.
@@ -273,6 +328,13 @@ impl World<'_> {
                 false
             },
         );
+        self.visit_active_effect_passives(
+            |p| !p.values.is_empty(),
+            |passive| {
+                sum.merge(&passive.values);
+                false
+            },
+        );
         sum
     }
 
@@ -296,6 +358,13 @@ impl World<'_> {
         self.visit_installed_bionic_passives(
             |p| !p.mana.is_empty(),
             |_, passive| {
+                sum.merge(&passive.mana);
+                false
+            },
+        );
+        self.visit_active_effect_passives(
+            |p| !p.mana.is_empty(),
+            |passive| {
                 sum.merge(&passive.mana);
                 false
             },
@@ -331,6 +400,13 @@ impl World<'_> {
         self.visit_installed_bionic_passives(
             |p| !p.bonus.is_empty(),
             |_, passive| {
+                sum.merge(&passive.bonus);
+                false
+            },
+        );
+        self.visit_active_effect_passives(
+            |p| !p.bonus.is_empty(),
+            |passive| {
                 sum.merge(&passive.bonus);
                 false
             },
@@ -972,5 +1048,97 @@ mod tests {
         let old = build(crate::Wave::of_release("0.233.0").unwrap());
         assert_eq!(old.relic_bonus_dodges(), 0);
         assert!(old.relic_climate_control().is_none());
+    }
+
+    /// Checks: active status effect `base_enchantments` (including `copy-from`
+    /// inheritance) apply `ARMOR_*`, `CLIMATE_CONTROL_*`, `hit_you_effect`,
+    /// and `hit_me_effect` on `Wave::CURRENT` and stay inert on pre-gate
+    /// `0.241.0`. Why: `#397` (`Arcana_BN/effects.json` + vanilla
+    /// `effects.json`). How: load synthetic effects + spells, apply via
+    /// `take_dose`, and exercise `relic_protect`, `relic_climate_control`,
+    /// and both hit-effect triggers across current and `0.241.0` waves.
+    #[test]
+    fn effect_base_enchantments_apply_armor_climate_and_hit_effects() {
+        use crate::world::environment::ThermalPart;
+        let data = Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"MONSTER","id":"dummy","name":"dummy","default_faction":"zombie","aggression":100,"morale":100,"hp":100,"speed":100,"symbol":"Z","color":"green","melee_skill":10,"melee_dice":1,"melee_dice_sides":4,"flags":["SEES"]},
+                {"type":"SPELL","id":"zap_hit","name":"Zap","description":"x","effect":"target_attack","energy_source":"NONE","damage_type":"electric","valid_targets":["hostile"],"max_level":5,"min_damage":12,"max_damage":12,"min_range":1,"max_range":3,"base_energy_cost":0,"final_energy_cost":0,"base_casting_time":0,"final_casting_time":0},
+                {"type":"SPELL","id":"siphon_mana","name":"Mana","description":"x","effect":"recover_energy","effect_str":"MANA","energy_source":"NONE","valid_targets":["self"],"max_level":5,"min_damage":25,"max_damage":25,"min_range":0,"max_range":0,"base_energy_cost":0,"final_energy_cost":0,"base_casting_time":0,"final_casting_time":0},
+                {"type":"effect_type","id":"cold_ward_base","name":["Cold Ward"],
+                 "max_duration":"10 m","base_enchantments":[{"values":[{"value":"CLIMATE_CONTROL_HEATING","add":5000}]}]},
+                {"type":"effect_type","id":"weed_high","copy-from":"cold_ward_base","name":["Weed High"],
+                 "max_duration":"10 m"},
+                {"type":"effect_type","id":"downed","name":["Downed"],
+                 "max_duration":"10 m","base_enchantments":[
+                    {"values":[{"value":"ARMOR_BASH","add":-10},{"value":"ARMOR_CUT","add":-20}]},
+                    {"hit_you_effect":[{"id":"siphon_mana","hit_self":true}],
+                     "hit_me_effect":[{"id":"zap_hit"}]}
+                 ]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let build = |wave| {
+            let floor = crate::Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let mut w = World::new(
+                crate::Map::from_cells(&data, 3, 3, vec![floor; 9]),
+                Point { x: 1, y: 1 },
+            )
+            .unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_magic(8, &[]).unwrap();
+            w.spawn_monster(Point { x: 2, y: 1 }, "dummy").unwrap();
+            let slot = w.zombies[0].spawn_index;
+            for id in ["weed_high", "downed"] {
+                w.take_dose(crate::Dose {
+                    id,
+                    seconds: 120,
+                    ..Default::default()
+                })
+                .unwrap();
+            }
+            (w, slot)
+        };
+        let (mut w, slot) = build(crate::Wave::CURRENT);
+        let mut bash = DamageUnit {
+            kind: DamageType::Bash,
+            amount: 25,
+            penetration: 0,
+        };
+        w.relic_protect(&mut bash);
+        assert_eq!(bash.amount, 15);
+        let cc = w.relic_climate_control().expect("climate control active");
+        assert_eq!(cc.adjust(ThermalPart::Torso, 3000), 3700);
+        w.set_mana_for_test(100);
+        w.trigger_hit_you_effects(slot, Point { x: 2, y: 1 });
+        assert_eq!(w.mana(), 125);
+        w.trigger_hit_me_effects(slot);
+        assert!(w.zombies[0].hp < 100);
+
+        let (mut old, oslot) = build(crate::Wave::of_release("0.241.0").unwrap());
+        let mut obash = DamageUnit {
+            kind: DamageType::Bash,
+            amount: 25,
+            penetration: 0,
+        };
+        old.relic_protect(&mut obash);
+        assert_eq!(obash.amount, 25);
+        assert!(old.relic_climate_control().is_none());
+        old.set_mana_for_test(100);
+        old.trigger_hit_you_effects(oslot, Point { x: 2, y: 1 });
+        old.trigger_hit_me_effects(oslot);
+        assert_eq!(old.mana(), 100);
+        assert_eq!(old.zombies[0].hp, 100);
     }
 }
