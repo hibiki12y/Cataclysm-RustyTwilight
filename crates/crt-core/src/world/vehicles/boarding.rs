@@ -51,6 +51,9 @@ impl Vehicle {
     pub(in crate::world) fn native_powered(&self, data: &VehicleCatalog) -> bool {
         self.source(data, 2).is_some()
     }
+    pub(in crate::world) fn native_powered_with(&self, data: &VehicleCatalog, wind: bool) -> bool {
+        self.source_with_wind(data, 2, wind).is_some()
+    }
     /// BN 29+ saves cm/s. vehicle_move.cpp uses vehicles::cmps_per_tile
     /// (178.816 cm/s) per square each second. Round once before limiting.
     pub(in crate::world) fn native_speed(
@@ -92,13 +95,15 @@ impl World<'_> {
             .and_then(|i| state.vehicles.get_mut(i as usize))
             .context("unknown native vehicle")?;
         let data = &self.fleet.as_ref().context("vehicle rules disabled")?.data;
+        let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         let aloft = self.map.elevation() > 0 && car.has_lift(data);
         ensure!(
             car.zone == self.active_zone()
                 && car.parts.iter().all(|p| data.parts().contains_key(&p.part))
                 && car.native_seat(data, record.seat, self.player, false)
                 && (!record.controlling || car.native_controls(data, self.player))
-                && (!record.engine_on || (record.controlling || aloft) && car.native_powered(data))
+                && (!record.engine_on
+                    || (record.controlling || aloft) && car.native_powered_with(data, wind))
                 && (record.speed == 0
                     || aloft && AIR_SPEEDS.contains(&record.speed)
                     || record.engine_on

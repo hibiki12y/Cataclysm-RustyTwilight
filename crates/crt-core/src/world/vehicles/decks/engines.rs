@@ -97,7 +97,11 @@ impl World<'_> {
         data: &VehicleCatalog,
         tile_cost: u16,
     ) -> Option<Source> {
-        self.whole(v).source(data, tile_cost)
+        self.whole(v).source_with_wind(
+            data,
+            tile_cost,
+            self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
+        )
     }
 
     /// Take a turn of driving from the tanks and batteries of all decks.

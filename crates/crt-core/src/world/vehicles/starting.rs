@@ -169,6 +169,12 @@ impl World<'_> {
                 if !self.parking_clear(&vehicle, map) {
                     continue;
                 }
+                if plan.water
+                    && self.in_wave(crate::world::gates::VEH_WATER_START)
+                    && !vehicle.is_in_water(map)
+                {
+                    continue;
+                }
                 let id = vehicle.id;
                 self.fleet
                     .as_mut()
@@ -424,5 +430,50 @@ mod tests {
         ] {
             assert!(!parking_terrain(id, false) && !parking_terrain(id, true));
         }
+    }
+
+    /// What: a water scenario spawn must leave at least half of the boat's
+    /// mounts on water tiles rather than beaching it on a one-tile puddle.
+    /// Why: `pirate_ship` spawned mostly on grass/swamp when only `origin`
+    /// checked `SWIMMABLE` (`#254`).
+    /// How: call `park_scenario_vehicle` with `pirate_ship` on a `24x24` map
+    /// holding a single `t_water_sh` tile surrounded by grass; verify pre-gate
+    /// `0.232.0` beaches it while `Wave::CURRENT` rejects the spot.
+    #[test]
+    fn scenario_boat_must_float_on_majority_of_hull() -> Result<()> {
+        let (data, _maps) = checkout();
+        let rows: Vec<String> = (0..24)
+            .map(|y| {
+                (0..24)
+                    .map(|x| if x == 12 && y == 12 { '~' } else { '.' })
+                    .collect()
+            })
+            .collect();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": rows,
+            "terrain": { "~": "t_water_sh", ".": "t_grass" }
+        }))?;
+        let plan = StartingVehicle {
+            prototype: "pirate_ship".to_owned(),
+            target: [0, 0, 0],
+            seed: 42,
+            water: true,
+        };
+        let make = |wave| -> Result<World<'static>> {
+            let mut w = World::new(spec.build(data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(Survivor::new(data))?;
+            w.enable_vehicles(data.vehicle_catalog()?, Calendar::default())?;
+            Ok(w)
+        };
+        let zone = "test";
+        let mut current = make(Wave::CURRENT)?;
+        current.zones.active = Some(zone.to_owned());
+        assert!(!current.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
+        let mut old = make(Wave::of_release("0.232.0").context("missing 0.232.0")?)?;
+        old.zones.active = Some(zone.to_owned());
+        assert!(old.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
+        assert!(!old.vehicle(1).unwrap().is_in_water(&old.map));
+        Ok(())
     }
 }
