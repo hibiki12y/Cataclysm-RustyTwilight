@@ -1683,7 +1683,7 @@ function overmapKey(key, snapshot, event) {
   // An older server knows none of these switches.
   if (snapshot.chart_tiles?.view) {
     if (key === 'B' && snapshot.map_notes) return local('note_B');
-    if (['O', 'A', 'C', 'T'].includes(key)) return event.repeat ? local('noop') : character(key);
+    if (['O', 'A', 'C', 'T', 'H', 'w'].includes(key)) return event.repeat ? local('noop') : character(key);
   }
   if (key === 'PageUp') return character('<');
   if (key === 'PageDown') return character('>');
@@ -3464,13 +3464,15 @@ function* eachMemory(entries, width, height, cellAt) {
   for (const entry of entries) {
     if (!Array.isArray(entry)) continue;
     const alone = typeof entry[0] === 'number';
-    const [glyph, terrain, furniture] = alone ? entry.slice(2) : [entry[0], ...entry.slice(2)];
-    if (typeof glyph !== 'string' || (terrain && typeof terrain.id !== 'number') || terrain === null) continue;
+    const [glyph, terrain, furniture, vehicle] = alone ? entry.slice(2) : [entry[0], ...entry.slice(2)];
+    if (typeof glyph !== 'string' || (terrain && typeof terrain.id !== 'number') || (terrain === null && !vehicle)) continue;
     const kind = (ground, object) => (ground ? { terrain: ground, ...(object ? { furniture: object } : {}) } : {});
+    const car = vehicle && typeof vehicle === 'object' && typeof vehicle.part === 'number' ? { vehicle } : {};
     const squares = alone ? [{ x: entry[0], y: entry[1] }] : alikeSquares(entry[1], width, height);
     for (const { x, y } of squares) {
       const old = terrain === 0 ? cellAt(x, y) : null;
-      yield { seen: 'memory', at: { x, y }, glyph, ...(old ? kind(old.terrain, old.furniture) : kind(terrain, furniture)) };
+      const oldCar = old?.vehicle ? { vehicle: old.vehicle } : {};
+      yield { seen: 'memory', at: { x, y }, glyph, ...(old ? { ...kind(old.terrain, old.furniture), ...oldCar } : { ...kind(terrain, furniture), ...car }) };
     }
   }
 }

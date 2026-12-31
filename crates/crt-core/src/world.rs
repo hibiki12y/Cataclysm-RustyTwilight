@@ -555,6 +555,11 @@ pub struct World<'a> {
     /// The direction of the throw that [`Action::Hurl`] chose. Not saved: it
     /// lives only while that action runs.
     throw_aim: Option<Direction>,
+    /// Last horizontal facing chosen by the survivor (Wave 17+).
+    facing: Option<Direction>,
+    face_left: bool,
+    /// Imported BN overmap monster horde markers (Wave 17+).
+    overmap_hordes: Vec<lifecycle::OvermapHorde>,
     /// The start of the action whose time the mood ledger has not counted
     /// yet. Only set while the clock of that action runs.
     ledger_clock: Option<u64>,
@@ -742,6 +747,9 @@ impl<'a> World<'a> {
             zombies: Vec::new(),
             airborne: None,
             throw_aim: None,
+            facing: None,
+            face_left: false,
+            overmap_hordes: Vec::new(),
             ledger_clock: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
@@ -1041,6 +1049,9 @@ impl<'a> World<'a> {
             zombies,
             airborne: self.airborne,
             throw_aim: self.throw_aim,
+            facing: self.facing,
+            face_left: self.face_left,
+            overmap_hordes: Vec::new(),
             ledger_clock: self.ledger_clock,
             drop_rolls: self.drop_rolls,
             unplaced_monsters: self.unplaced_monsters,
@@ -1243,6 +1254,9 @@ impl<'a> World<'a> {
         }
         let theft = self.theft_stake(action);
         let before = self.elapsed_moves;
+        if let Action::Step(dir) | Action::Open(dir) | Action::Close(dir) = action {
+            self.set_facing(dir);
+        }
         let outcome = match action {
             // The keys of a remote control go to its car, not to a held one.
             Action::Step(dir)
@@ -1915,6 +1929,28 @@ impl<'a> World<'a> {
                 self.elapsed_cost(symptom_delay),
                 self.load(),
             );
+        }
+    }
+
+    /// Last facing direction chosen by the survivor, if recorded (Wave 17+).
+    pub fn facing(&self) -> Option<Direction> {
+        self.facing
+    }
+
+    /// Whether the survivor's sprite should face left (Wave 17+).
+    pub fn face_left(&self) -> bool {
+        self.face_left
+    }
+
+    pub(in crate::world) fn set_facing(&mut self, dir: Direction) {
+        if !self.in_wave(gates::SURVIVOR_FACING) {
+            return;
+        }
+        self.facing = Some(dir);
+        match dir {
+            Direction::West | Direction::NorthWest | Direction::SouthWest => self.face_left = true,
+            Direction::East | Direction::NorthEast | Direction::SouthEast => self.face_left = false,
+            Direction::North | Direction::South => {}
         }
     }
 

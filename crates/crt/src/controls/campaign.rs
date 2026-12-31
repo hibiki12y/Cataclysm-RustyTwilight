@@ -94,6 +94,14 @@ impl Session<'_> {
             'O' | 'A' | 'C' | 'T' => {
                 self.scenario_controls.map_view.toggle(key);
             }
+            'H' | 'w'
+                if self
+                    .mission
+                    .world
+                    .in_wave(crt_core::gates::UI_OVERMAP_OVERLAYS) =>
+            {
+                self.scenario_controls.map_view.toggle(key);
+            }
             '<' => self.overmap_cursor = Some([x, y, (z + 1).min(10)]),
             '>' => self.overmap_cursor = Some([x, y, (z - 1).max(-10)]),
             _ => {

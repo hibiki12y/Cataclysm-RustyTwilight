@@ -21,10 +21,12 @@ mod reach;
 mod save;
 mod scouted;
 mod traits;
+mod vehicles;
 
 pub(in crate::world) use edges::{EdgeArea, EdgeCache};
 pub use edges::{EdgeCreature, EdgeObjects, EdgeOpening, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
+pub use vehicles::RememberedVehicle;
 
 use std::{
     collections::BTreeMap,
@@ -116,6 +118,9 @@ struct Trace {
     /// Steps and doors of monsters that the survivor heard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     steps: Vec<footfalls::Footfall>,
+    /// Stationary vehicles last seen on remembered squares.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vehicles: BTreeMap<u32, RememberedVehicle>,
 }
 
 #[derive(Clone, Debug)]
@@ -1722,6 +1727,7 @@ impl World<'_> {
                 .as_ref()
                 .is_some_and(|(p, r, u)| *p == self.player && *r == VIEW && u.is_empty())
         {
+            self.update_vehicle_memory(None);
             return;
         }
         let mut pass = self.sight_pass();
@@ -1738,6 +1744,7 @@ impl World<'_> {
             pass.light.as_ref().map_or(0, |light| light.id),
         ));
         if s.observed == key {
+            self.update_vehicle_memory(Some(&pass));
             return;
         }
         s.observed = key;
@@ -1818,6 +1825,7 @@ impl World<'_> {
             }
         }
         self.remember_openings();
+        self.update_vehicle_memory(Some(&pass));
     }
 
     /// Take the scent of the survivor again. BN forgets the old trail when

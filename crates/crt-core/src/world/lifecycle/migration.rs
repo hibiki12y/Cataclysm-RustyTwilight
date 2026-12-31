@@ -3,8 +3,8 @@
 pub(super) mod hordes;
 mod offscreen;
 mod pursuit;
-pub use hordes::HordeSighting;
 pub(super) use hordes::Hordes;
+pub use hordes::{HordeSighting, OvermapHorde};
 pub(super) use offscreen::Offscreen;
 pub use offscreen::{OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};
 

@@ -22,6 +22,8 @@ pub(super) struct SeenArea {
     pub memory: BTreeMap<u32, char>,
     #[serde(default, skip_serializing_if = "Kinds::is_empty")]
     pub kinds: Kinds,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vehicles: BTreeMap<u32, super::RememberedVehicle>,
 }
 
 impl World<'_> {
@@ -55,11 +57,16 @@ impl World<'_> {
         let width = i32::from(self.map.width());
         let height = i32::from(self.map.height());
         let pass = self.sight_pass_at(self.peeked.unwrap_or(self.player));
-        let mut updates = BTreeMap::<Origin, Vec<(u32, char, Cell<'_>)>>::new();
+        let keep_vehicles = self.in_wave(crate::world::gates::SENSES_VEHICLES);
+        let mut updates =
+            BTreeMap::<Origin, Vec<(u32, char, Cell<'_>, Option<super::RememberedVehicle>)>>::new();
         let mut candidates = BTreeSet::new();
         for square in self.visible_scenario_edges_at(&pass, maps) {
             let EdgeSquare::Shown {
-                at: [x, y], cell, ..
+                at: [x, y],
+                cell,
+                objects,
+                ..
             } = square
             else {
                 continue;
@@ -79,10 +86,24 @@ impl World<'_> {
                 candidates.insert(origin);
             }
             let glyph = cell.furniture.map_or(cell.terrain.symbol, |f| f.symbol);
-            updates
-                .entry(origin)
-                .or_default()
-                .push(((row * width + column) as u32, glyph, cell));
+            let vehicle =
+                keep_vehicles
+                    .then_some(objects.vehicle)
+                    .flatten()
+                    .and_then(|(id, at)| {
+                        let v = self.vehicle(id)?;
+                        if v.speed != 0 {
+                            return None;
+                        }
+                        let shown = self.displayed_part(v, at, false)?;
+                        Some(super::RememberedVehicle::from_displayed(v.facing, shown))
+                    });
+            updates.entry(origin).or_default().push((
+                (row * width + column) as u32,
+                glyph,
+                cell,
+                vehicle,
+            ));
         }
 
         let mut changed = false;
@@ -102,9 +123,9 @@ impl World<'_> {
         for (origin, cells) in updates {
             let cells: Vec<_> = cells
                 .into_iter()
-                .map(|(i, glyph, cell)| {
+                .map(|(i, glyph, cell, vehicle)| {
                     near = senses.kind(cell, near);
-                    (i, glyph, near)
+                    (i, glyph, near, vehicle)
                 })
                 .collect();
             let parked = self
@@ -117,9 +138,23 @@ impl World<'_> {
             } else {
                 senses.scouted.entry(origin).or_default()
             };
-            for (i, glyph, kind) in cells {
+            for (i, glyph, kind, vehicle) in cells {
                 if trace.memory.get(&i) != Some(&glyph) || trace.kinds.at(i) != kind {
                     Arc::make_mut(trace).learn(i, glyph, kind);
+                }
+                if keep_vehicles {
+                    match vehicle {
+                        Some(v) => {
+                            if trace.vehicles.get(&i) != Some(&v) {
+                                Arc::make_mut(trace).remember_vehicle(i, v);
+                            }
+                        }
+                        None => {
+                            if trace.vehicles.contains_key(&i) {
+                                Arc::make_mut(trace).clear_vehicle(i);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -195,9 +230,11 @@ impl World<'_> {
             let trace = Trace {
                 memory: area.memory.clone(),
                 kinds: area.kinds.clone(),
+                vehicles: area.vehicles.clone(),
                 ..Trace::default()
             };
             ensure!(kinds_fit(&trace, kinds), "invalid scouted kinds");
+            self.check_remembered_vehicles(&trace.vehicles, &trace.memory, w * h)?;
             result.insert(area.origin, Arc::new(trace));
         }
         Ok(result)
@@ -322,6 +359,7 @@ mod tests {
         let east = [x + 120, y, z];
         let area = |origin, i, glyph| SeenArea {
             kinds: Kinds::default(),
+            vehicles: BTreeMap::new(),
             origin,
             memory: BTreeMap::from([(i, glyph)]),
         };
@@ -331,6 +369,7 @@ mod tests {
         for bad in [
             SeenArea {
                 kinds: Kinds::default(),
+                vehicles: BTreeMap::new(),
                 origin: east,
                 memory: BTreeMap::new(),
             },

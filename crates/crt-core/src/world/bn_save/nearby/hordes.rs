@@ -142,6 +142,24 @@ impl Nearby {
         !self.actors.hordes.is_empty()
     }
 
+    pub(in crate::world::bn_save) fn horde_summaries(&self) -> Vec<crate::OvermapHorde> {
+        let [ox, oy, z] = self.origin;
+        let side = i32::from(crate::overmap::SECTOR_SIZE);
+        self.actors
+            .hordes
+            .iter()
+            .filter(|h| h.size > 0)
+            .map(|h| crate::OvermapHorde {
+                at: [
+                    (ox + i32::from(h.at.x)).div_euclid(side),
+                    (oy + i32::from(h.at.y)).div_euclid(side),
+                    z,
+                ],
+                size: h.size,
+            })
+            .collect()
+    }
+
     /// Spawn every horde that waits on its submap, once. A square is
     /// never shared with a creature, a resident, the player or a vehicle.
     pub(super) fn place_hordes(
