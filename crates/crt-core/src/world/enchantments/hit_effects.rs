@@ -72,11 +72,33 @@ impl World<'_> {
                 out.extend(list.iter().cloned());
             }
         }
+        if self.effect_enchantments_enabled() {
+            self.visit_active_effect_passives(
+                |p| {
+                    if hit_me {
+                        !p.hit_me.is_empty()
+                    } else {
+                        !p.hit_you.is_empty()
+                    }
+                },
+                |passive| {
+                    let list = if hit_me {
+                        &passive.hit_me
+                    } else {
+                        &passive.hit_you
+                    };
+                    out.extend(list.iter().cloned());
+                    false
+                },
+            );
+        }
         out
     }
 
     fn fire_hit_effects(&mut self, hit_me: bool, target_slot: usize, fallback_pos: Option<Point>) {
-        if (!self.in_wave(gates::RELIC_HIT_EFFECTS) && !self.in_wave(gates::MUTATION_HIT_EFFECTS))
+        if (!self.in_wave(gates::RELIC_HIT_EFFECTS)
+            && !self.in_wave(gates::MUTATION_HIT_EFFECTS)
+            && !self.in_wave(gates::EFFECT_BASE_ENCHANTMENTS))
             || !self.combat_enabled()
             || self.hp == 0
         {
