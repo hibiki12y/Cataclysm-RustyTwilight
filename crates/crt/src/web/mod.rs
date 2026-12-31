@@ -267,6 +267,34 @@ impl Viewer {
     }
 }
 
+/// When a synchronous server command (such as a long wait) blocks the event
+/// loop longer than `ws_ping_interval`, advance each viewer's `last_seen_ms`
+/// by the stall duration and schedule an immediate ping so responsive clients
+/// keep their connection (#360).
+pub(in crate::web) fn shift_viewers_after_stall(
+    viewers: &mut BTreeMap<u64, Viewer>,
+    stalled: Duration,
+    after: Instant,
+    started: Instant,
+    timeouts: &ServerTimeouts,
+) {
+    if stalled < timeouts.ws_ping_interval {
+        return;
+    }
+    let stalled_ms = u64::try_from(stalled.as_millis()).unwrap_or(u64::MAX);
+    let after_ms =
+        u64::try_from(after.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX);
+    let due_ping = after
+        .checked_sub(timeouts.ws_ping_interval)
+        .unwrap_or(started);
+    for viewer in viewers.values_mut() {
+        let old = viewer.last_seen_ms.load(Ordering::Acquire);
+        let shifted = old.saturating_add(stalled_ms).min(after_ms);
+        let _ = viewer.last_seen_ms.fetch_max(shifted, Ordering::Release);
+        viewer.last_ping = due_ping;
+    }
+}
+
 impl Drop for Viewer {
     fn drop(&mut self) {
         self.out_tx.take();
@@ -1614,6 +1642,7 @@ fn serve_on_with_timeouts<'a>(
                             // Save and quit obeys the same slot policy as a
                             // disconnect. A resumed autosave has no manual
                             // slot until the player explicitly chooses one.
+                            let before_cmd = Instant::now();
                             let reply = if save_quit {
                                 match flush_saves(game, &slots, storage, config.save_on_exit) {
                                     Ok(()) => {
@@ -1651,6 +1680,14 @@ fn serve_on_with_timeouts<'a>(
                                     )
                                 })
                             };
+                            let after_cmd = Instant::now();
+                            shift_viewers_after_stall(
+                                &mut viewers,
+                                after_cmd.saturating_duration_since(before_cmd),
+                                after_cmd,
+                                started,
+                                &timeouts,
+                            );
                             match reply {
                                 Reply::Refused(refusal) => {
                                     let code = refusal.kind;

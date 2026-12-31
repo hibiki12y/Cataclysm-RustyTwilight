@@ -2383,7 +2383,7 @@ function composingDraft(input, snapshot) {
   return input?.dataset?.composing && input === document.activeElement && !snapshot.question;
 }
 
-function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, clear) {
+function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, clear, onWaitState) {
   const construction = edit === snapshot.construction;
   const diary = typeof edit.editor === 'string' && edit.editor.startsWith('diary:');
   const maxBytes = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_BYTES;
@@ -2400,9 +2400,12 @@ function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, cl
     const invalid = bytes > byteCap || UNPRINTABLE.test(input.value) ||
       chars > (charLimit ?? maxChars);
     input.setAttribute('aria-invalid', String(invalid));
+    const waitLocked = Boolean(snapshot.list?.id === 'wait' && submittedEdits.get(snapshot) === edit);
     const locked = Boolean(input.disabled || input.dataset?.composing || submittedEdits.get(snapshot) === edit);
+    input.readOnly = waitLocked;
     apply.disabled = locked || invalid;
     if (clear) clear.disabled = locked || !input.value;
+    if (onWaitState) onWaitState(waitLocked);
     preview?.(input.value);
   };
   const clearDraft = () => {
@@ -2415,13 +2418,23 @@ function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, cl
   const submit = () => {
     validate();
     if (apply.disabled) return;
+    const waitEditor = snapshot.list?.id === 'wait';
     submittedEdits.set(snapshot, edit);
     // Disabling a focused button would send the next Enter to the map.
     if (document.activeElement === apply) input.focus();
+    if (waitEditor) {
+      input.readOnly = true;
+      input.closest?.('.edit-form')?.setAttribute('data-waiting', '1');
+      if (onWaitState) onWaitState(true);
+    }
     apply.disabled = true;
     if (clear) clear.disabled = true;
     if (handlers.onEditSubmit(previous, input.value) === false) {
       submittedEdits.delete(snapshot);
+      if (waitEditor) {
+        input.readOnly = false;
+        input.closest?.('.edit-form')?.removeAttribute('data-waiting');
+      }
       validate();
     }
   };
@@ -2437,6 +2450,15 @@ function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, cl
   input.addEventListener('input', validate);
   input.addEventListener('keydown', ev => {
     if (input.disabled || input.dataset?.composing || ev.isComposing || ev.keyCode === 229) return;
+    // Once a wait duration is submitted, keep Escape and editor keys scoped
+    // here so they cannot queue a map-mode Back that opens the menu (#357).
+    if (snapshot.list?.id === 'wait' && submittedEdits.get(snapshot) === edit) {
+      if (['Escape', 'Enter'].includes(ev.key) || (!ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      return;
+    }
     // Ctrl+U edits only the local line. Esc can still restore the old rule.
     const erase = clear && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey &&
       /^[uU]$/.test(resolveGameplayKey(ev));
@@ -2487,10 +2509,37 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     const counter = el('span', 'edit-count mono');
     const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
     submitBtn.type = 'button';
-    bindEditor(input, submitBtn, snapshot, list.edit, handlers, counter, preview, clear);
+    const waitingHint = el('span', 'edit-waiting-hint bn-fg-yellow');
+    waitingHint.hidden = true;
+    const waitMsg = tr(lang, '대기 중… 응답을 기다립니다', 'Waiting… please wait for response');
+    let prevNotice = null;
+    const onWaitState = waiting => {
+      waitingHint.hidden = !waiting;
+      waitingHint.textContent = waiting ? waitMsg : '';
+      const notice = typeof document !== 'undefined' ? document.getElementById?.('notice-text') : null;
+      if (notice) {
+        if (waiting) {
+          if (prevNotice === null) prevNotice = notice.textContent;
+          notice.textContent = waitMsg;
+        } else if (prevNotice !== null) {
+          notice.textContent = prevNotice;
+          prevNotice = null;
+        }
+      }
+      const root = listModal.closest?.('.viewport-modal') ?? listModal;
+      if (root?.querySelectorAll) {
+        for (const btn of root.querySelectorAll('button')) {
+          if (btn !== submitBtn && /^(\[?Esc\]?|\[?Enter\]?)\s/.test(btn.textContent || '')) {
+            btn.disabled = waiting || !canMutate;
+          }
+        }
+      }
+    };
+    bindEditor(input, submitBtn, snapshot, list.edit, handlers, counter, preview, clear, onWaitState);
     form.appendChild(input);
     form.appendChild(counter);
     form.appendChild(submitBtn);
+    form.appendChild(waitingHint);
     listModal.appendChild(form);
     if (canMutate && !snapshot.question) {
       queueMicrotask(() => input.focus());
