@@ -312,6 +312,18 @@ impl World<'_> {
                 .fold(self.shell_storage(), u64::saturating_add),
             ..Load::default()
         };
+        if self.in_wave(super::gates::WORN_WEIGHT_CAPACITY_BONUS) {
+            for id in worn.ids() {
+                if let Some(def) = self
+                    .instance(id)
+                    .and_then(|inst| self.item_definition(inst.kind))
+                {
+                    load.capacity_mg = load
+                        .capacity_mg
+                        .saturating_add(def.weight_capacity_bonus_mg);
+                }
+            }
+        }
         for (b, n) in self.installed_bionics() {
             load.capacity_mg = load
                 .capacity_mg
@@ -487,5 +499,62 @@ mod tests {
         assert_eq!((got.weight_mg, got.volume_ml), expected);
         // `rigid_mid` hides `inner` + `rock` volume, while `flex_outer` adds `rigid_mid` volume.
         assert_eq!(expected, (650_000, 2_500));
+    }
+
+    /// Checks `#499`: worn armor and enchanted belts add `weight_capacity_bonus`
+    /// (including `copy-from` overrides) to carry capacity only while worn and
+    /// only in `WORN_WEIGHT_CAPACITY_BONUS`, preserving pre-gate `0.250.0`.
+    #[test]
+    fn worn_weight_capacity_bonus_applies_only_in_wave() {
+        use crate::{Catalog, MapSpec, Point, Survivor, Wave, World};
+        use serde_json::json;
+
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"ARMOR","id":"belt","name":{"str":"belt"},"weight":"200 g","volume":"250 ml",
+                 "covers":["torso"],"coverage":10,"material_thickness":1,"storage":"15 L","weight_capacity_bonus":"10 kg"},
+                {"type":"ARMOR","id":"exo_base","name":{"str":"exo base"},"weight":"5 kg","volume":"10 L",
+                 "covers":["legs"],"coverage":100,"material_thickness":1,"weight_capacity_bonus":"25 kg"},
+                {"type":"ARMOR","id":"exo_heavy","copy-from":"exo_base","name":{"str":"exo heavy"},
+                 "weight_capacity_bonus":"55 kg"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let build = |wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w
+        };
+
+        let mut w = build(Wave::CURRENT);
+        let base_cap = w.load().capacity_mg;
+        let belt = w
+            .give_starting_item(data.item_kind("belt").unwrap())
+            .unwrap();
+        let exo = w
+            .give_starting_item(data.item_kind("exo_heavy").unwrap())
+            .unwrap();
+        assert_eq!(w.load().capacity_mg, base_cap);
+        w.apply(crate::Action::ToggleInstance(belt));
+        assert!(w.worn_armor_ids().any(|id| id == belt));
+        assert_eq!(w.load().capacity_mg, base_cap + 10_000_000);
+        w.apply(crate::Action::ToggleInstance(exo));
+        assert!(w.worn_armor_ids().any(|id| id == exo));
+        assert_eq!(w.load().capacity_mg, base_cap + 65_000_000);
+
+        let mut old = build(Wave::of_release("0.250.0").unwrap());
+        let obelt = old
+            .give_starting_item(data.item_kind("belt").unwrap())
+            .unwrap();
+        old.apply(crate::Action::ToggleInstance(obelt));
+        assert!(old.worn_armor_ids().any(|id| id == obelt));
+        assert_eq!(old.load().capacity_mg, base_cap);
     }
 }

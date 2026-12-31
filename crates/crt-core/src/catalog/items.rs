@@ -329,6 +329,9 @@ pub struct ItemDefinition {
     /// older saves do not know.
     #[serde(rename = "storage_ml")]
     pub(crate) clothes_storage_ml: u64,
+    /// BN `weight_capacity_bonus` on worn armor/belts, kept out of older item fingerprints.
+    #[serde(skip)]
+    pub weight_capacity_bonus_mg: u64,
     /// `rigid: false` in BN: the item grows by the volume of its contents,
     /// with or without a container slot.
     #[serde(skip)]
@@ -1719,6 +1722,15 @@ impl Loaded {
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
             def.clothes_storage_ml = def.storage_ml;
+        }
+        if let Some(mg) = assigned(
+            &record,
+            "weight_capacity_bonus",
+            def.weight_capacity_bonus_mg as i64,
+            weapon::mass_mg,
+        )? {
+            ensure!(mg >= 0, "negative weight_capacity_bonus");
+            def.weight_capacity_bonus_mg = u64::try_from(mg).context("invalid carry bonus")?;
         }
         // BN knows no other slot than the one of the plates.
         for slot in record["provided_slots"].as_array().into_iter().flatten() {

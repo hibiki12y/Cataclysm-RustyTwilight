@@ -105,6 +105,7 @@ pub const ENCHANTMENT_CLIMATE_CONTROL: u16 = 32; // #284 CLIMATE_CONTROL* enchan
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
+pub const WORN_WEIGHT_CAPACITY_BONUS: u16 = OPEN; // #499 worn armor/belt weight_capacity_bonus in carry capacity
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
