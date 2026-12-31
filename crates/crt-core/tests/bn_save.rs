@@ -1016,6 +1016,7 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
     use crt_core::{Action, Outcome};
     for item in [
         json!({"typeid":"bandages","charges":3,"item_tags":["DIRTY"]}),
+        json!({"typeid":"chem_hydrogen_peroxide","charges":3,"item_tags":["HIDDEN_POISON"]}),
         json!({"typeid":"apple","rot":-2147483649_i64}),
         json!({"typeid":"apple","rot":2147483648_u64}),
     ] {
@@ -1023,6 +1024,14 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
         source["player"]["inv"] = json!([item]);
         assert!(BnSave::parse(&encoded(source), data()).is_err(), "{item}");
     }
+    let mut dirty_liquid = fixture();
+    dirty_liquid["player"]["inv"] =
+        json!([{"typeid":"chem_hydrogen_peroxide","charges":3,"item_tags":["DIRTY"]}]);
+    let parsed_liquid = BnSave::parse(&encoded(dirty_liquid), data()).unwrap();
+    assert!(parsed_liquid
+        .warnings()
+        .iter()
+        .any(|w| w.contains("non-food contamination")));
     let mut raw = fixture();
     raw["player"]["inv"] =
         json!([{"typeid":"can_drink","contents":{"items":[{"typeid":"colamdew","charges":1}]}}]);

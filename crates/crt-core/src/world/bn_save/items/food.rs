@@ -127,13 +127,24 @@ impl Inventory<'_> {
                 self.warnings.insert(HALLU_WARNING.into());
             }
         }
+        // BN tags loose ground liquids DIRTY when spawned outside the bubble
+        // (src/map/mapbuffer.cpp:2404-2405), including inedible MED liquids.
+        let dirty_loose_liquid = def.liquid
+            && row.contents.is_empty()
+            && marks
+                == (Marks {
+                    dirty: true,
+                    ..Marks::default()
+                });
         // Gear cannot hold the flags, and must not arrive clean.
         ensure!(
-            edible || water_limit > 0 || marks.is_none(),
+            edible || water_limit > 0 || marks.is_none() || dirty_loose_liquid,
             "contaminated items are not supported: {}",
             row.id
         );
-        if row.tagged(&["FROZEN", "COLD", "HOT", "WET"]) {
+        if (!edible && water_limit == 0 && dirty_loose_liquid)
+            || row.tagged(&["FROZEN", "COLD", "HOT", "WET"])
+        {
             self.warnings.insert(
                 "Temperature, moisture and non-food contamination tags are not simulated.".into(),
             );

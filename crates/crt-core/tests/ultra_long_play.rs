@@ -547,6 +547,13 @@ fn inspect_and_verify_snapshot(
     if let Some(sense_zones) = senses["zones"].as_object() {
         for tr in sense_zones.values() {
             senses_memory += tr["memory"].as_object().map_or(0, serde_json::Map::len);
+            senses_memory += tr["memory_runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|run| run.get(1).and_then(serde_json::Value::as_u64))
+                .map(|count| count as usize)
+                .sum::<usize>();
             senses_trail += tr["trail"].as_object().map_or(0, serde_json::Map::len);
             senses_sounds += tr["sounds"].as_array().map_or(0, Vec::len);
         }
@@ -1202,7 +1209,7 @@ fn two_year_soak_91_day_seasons_reaches_day_730_with_determinism() {
 }
 
 /// What: Benchmark an 8-hour (`28,800` 1-second tick) sleep and multi-day advance with 16 parked
-/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.233.0`
+/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.234.0`
 /// save-byte parity between uninterrupted vs split/reloaded advances.
 /// Why: `LPB-03` must eliminate per-second full scans of unchanged/non-aging parked-zone batches
 /// while remaining 100% behavior-, RNG-, and save-byte-identical on both waves.
@@ -1216,7 +1223,7 @@ fn parked_food_temperature_benchmark_and_parity_across_16_zones() {
 
     for (label, wave) in [
         ("0.209.0", Wave::of_release("0.209.0").unwrap()),
-        ("0.233.0", Wave::CURRENT),
+        ("0.234.0", Wave::CURRENT),
     ] {
         let mut whole = make_campaign_world(calendar, seed, wave);
         let canteen = whole.place_single_by_id(p(3, 4), "canteen").unwrap();

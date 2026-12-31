@@ -463,8 +463,15 @@ fn the_light_of_a_glowing_resident_fills_the_map_memory() {
         .unwrap();
     let known = |w: &World<'_>| {
         let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-        let memory = &state["senses"]["zones"][w.active_zone()]["memory"];
-        memory.as_object().unwrap().len()
+        let trace = &state["senses"]["zones"][w.active_zone()];
+        let legacy = trace["memory"].as_object().map_or(0, serde_json::Map::len);
+        let rle: usize = trace["memory_runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|run| run[1].as_u64().unwrap() as usize)
+            .sum();
+        legacy + rle
     };
     let mut w = start.clone();
     let dark = known(&w);

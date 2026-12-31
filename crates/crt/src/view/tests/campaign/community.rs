@@ -1007,3 +1007,27 @@ fn resident_shot_log_shows_and_hides_gun_and_path() {
         });
     }
 }
+
+/// Neutral residents in the nearby creatures list (`V`) must read "Ignoring"
+/// / "무시" (matching BN `npc_attitude_name`) rather than "Neighbor" / "이웃".
+#[test]
+fn neutral_npc_in_nearby_creatures_is_labeled_ignoring() {
+    let game = neighbors(&["NPC_evac_shelter_survivor"]);
+    let mut menu = crate::controls::PanelMenu {
+        id: crate::controls::look::LIST_ITEMS.id.into(),
+        ..Default::default()
+    };
+    menu.nearby_tab = Some(crate::controls::look::NearbyTab::Creatures);
+    for lang in [Language::Ko, Language::En] {
+        let panel = crate::view::look::list(&game, &menu, lang);
+        let text = panel
+            .rows
+            .iter()
+            .flat_map(|row| row.cells.iter())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(text.contains(lang.text("무시", "Ignoring")), "{text}");
+        assert!(!text.contains(lang.text("이웃", "Neighbor")), "{text}");
+    }
+}

@@ -214,6 +214,11 @@ impl MissionState {
                     .collect();
                 if ids.len() > 1 && opts.threads > 1 {
                     let results = crt_core::parallel::par_map_indexed(&ids, opts, |_, &id| {
+                        if let Some(seed) = crt_core::pocket_zone_seed(id) {
+                            let boundary = self.world.pocket_boundary(id).unwrap_or("t_pd_border");
+                            return crt_core::build_pocket_map(data, boundary, seed)
+                                .map(|w| (w, None));
+                        }
                         campaign.prepare_restore_region(data, id)
                     });
                     let mut map: std::collections::BTreeMap<&str, std::collections::VecDeque<_>> =
@@ -237,6 +242,9 @@ impl MissionState {
                     .and_then(std::collections::VecDeque::pop_front)
                 {
                     campaign.commit_restore_region(res?)?
+                } else if let Some(seed) = crt_core::pocket_zone_seed(id) {
+                    let boundary = self.world.pocket_boundary(id).unwrap_or("t_pd_border");
+                    crt_core::build_pocket_map(data, boundary, seed)?
                 } else {
                     campaign.restore_region(data, id)?
                 };

@@ -349,8 +349,24 @@ fn older_games_and_plain_rain_do_not_change() {
             // New games remember the kind of the ground beside its letter.
             let senses = saved["senses"].as_object_mut().unwrap();
             senses.remove("kinds");
-            let here = &mut senses["zones"]["valley"];
-            here.as_object_mut().unwrap().remove("kinds");
+            let here = senses["zones"]["valley"].as_object_mut().unwrap();
+            here.remove("kinds");
+            // `SENSES_MEMORY_RLE` stores non-empty map memory as delta-RLE runs.
+            if let Some(runs) = here.remove("memory_runs") {
+                let mut decoded = serde_json::Map::new();
+                let mut cursor = 0u64;
+                for run in runs.as_array().unwrap() {
+                    let parts = run.as_array().unwrap();
+                    cursor += parts[0].as_u64().unwrap();
+                    let count = parts[1].as_u64().unwrap();
+                    let glyph = parts[2].clone();
+                    for idx in cursor..cursor + count {
+                        decoded.insert(idx.to_string(), glyph.clone());
+                    }
+                    cursor += count;
+                }
+                here.insert("memory".to_owned(), Value::Object(decoded));
+            }
             // The new rules have their own fingerprint, the senses' too.
             for part in ["environment", "senses"] {
                 saved[part].as_object_mut().unwrap().remove("rules");
