@@ -604,3 +604,108 @@ fn every_line_about_a_creature_has_its_korean_name() {
         assert!(line.text(Language::En).contains(en));
     }
 }
+
+/// One-sided worn armor displays its side (`(left)`/`(right)`, `(왼쪽)`/`(오른쪽)`)
+/// in `own_name`, `Inventory`, `Multidrop`, and `Sort Armor`, while unworn copies
+/// of the same type do not.
+#[test]
+fn one_sided_worn_items_show_their_side_in_lists() {
+    let mut s = hammers_and("worn-side", |save| {
+        save["player"]["worn"] = json!([
+            {"typeid":"wristwatch"},
+            {"typeid":"shield_buckler","item_vars":{"lateral":"2"}},
+        ]);
+        save["player"]["inv"] = json!([
+            {"typeid":"wristwatch"},
+        ]);
+    });
+    let worn_watch = s
+        .mission
+        .world
+        .worn_armor_ids()
+        .find(|&id| {
+            s.mission
+                .world
+                .instance(id)
+                .is_some_and(|it| s.mission.world.item_id(it.kind) == "wristwatch")
+        })
+        .expect("worn wristwatch");
+    let bag_watch = s
+        .mission
+        .world
+        .instances()
+        .find(|it| s.mission.world.item_id(it.kind) == "wristwatch" && it.id != worn_watch)
+        .expect("carried wristwatch")
+        .id;
+    let worn_shield = s.mission.world.shield_instance().expect("worn buckler");
+    for (lang, left, right) in [
+        (Language::Ko, " (왼쪽)", " (오른쪽)"),
+        (Language::En, " (left)", " (right)"),
+    ] {
+        let view = View {
+            language: lang,
+            color: false,
+        };
+        let worn_name = view
+            .own_name(&s.mission.world, worn_watch, "watch")
+            .to_string();
+        let bag_name = view
+            .own_name(&s.mission.world, bag_watch, "watch")
+            .to_string();
+        let shield_name = view
+            .own_name(&s.mission.world, worn_shield, "buckler")
+            .to_string();
+        assert!(worn_name.ends_with(left), "{worn_name}");
+        assert!(
+            !bag_name.contains(left) && !bag_name.contains(right),
+            "{bag_name}"
+        );
+        assert!(shield_name.ends_with(right), "{shield_name}");
+
+        let sorted = crate::view::layers::sort::garments(
+            &s.mission.world,
+            "sort",
+            None,
+            None,
+            Some(worn_watch),
+            None,
+            lang,
+        );
+        let sort_row = sorted
+            .rows
+            .iter()
+            .find(|r| r.id == worn_watch)
+            .expect("watch in Sort Armor");
+        assert!(
+            sort_row.cells.iter().any(|c| c.contains(left)),
+            "{:?}",
+            sort_row.cells
+        );
+        let shield_row = sorted
+            .rows
+            .iter()
+            .find(|r| r.id == worn_shield)
+            .expect("buckler in Sort Armor");
+        assert!(
+            shield_row.cells.iter().any(|c| c.contains(right)),
+            "{:?}",
+            shield_row.cells
+        );
+
+        let layered = crate::view::layers::armor_list(&s.mission.world, "layers", lang);
+        assert!(
+            layered
+                .rows
+                .iter()
+                .find(|r| r.id == worn_watch)
+                .is_some_and(|r| r.cells.iter().any(|c| c.contains(left))),
+            "{:?}",
+            layered.rows
+        );
+    }
+    s.key(';').unwrap();
+    shows(&s, &[(" (왼쪽)", " (left)"), (" (오른쪽)", " (right)")]);
+    s.key(';').unwrap();
+    s.key('i').unwrap();
+    shows(&s, &[(" (왼쪽)", " (left)"), (" (오른쪽)", " (right)")]);
+}

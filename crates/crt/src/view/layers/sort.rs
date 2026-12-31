@@ -71,7 +71,10 @@ fn garment(world: &World, item: u64, owner: Option<u32>, lang: Language) -> Opti
         world.instance(item)?.kind
     };
     let tr = |ko, en| lang.text(ko, en);
-    let name = lang.item_name_of(world, kind);
+    let mut name = lang.item_name_of(world, kind).to_owned();
+    if let Some(side) = super::super::names::worn_side_of(world, item, owner, lang) {
+        name.push_str(side);
+    }
     let Some(profile) = world.armor_instance_profile(item) else {
         // The companion's actual worn list can also contain ordinary clothing.
         return owner.map(|_| {

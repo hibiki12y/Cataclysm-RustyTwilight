@@ -109,9 +109,13 @@ fn garment(
         None => whole(FigureKind::Encumbrance),
     };
     let storage = format!("{:.2}", value(FigureKind::Storage));
+    let mut item_name = lang.item_name_of(world, kind).to_owned();
+    if let Some(side) = super::super::names::worn_side(world, item, lang) {
+        item_name.push_str(side);
+    }
     let mut lines = vec![
         pair(label, storage.clone()),
-        SheetLine::new(lang.item_name_of(world, kind), WHITE),
+        SheetLine::new(item_name, WHITE),
         SheetLine::new(format!("  [{}]", tr("성능", "Properties")), GREEN),
         pair(
             tr("    범위:", "    Coverage:"),

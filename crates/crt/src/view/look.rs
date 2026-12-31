@@ -433,7 +433,7 @@ impl<'w, 'a> Look<'w, 'a> {
         } else if self.world().is_player_ally(npc.id) {
             self.tr("동료", "Ally")
         } else {
-            self.tr("이웃", "Neighbor")
+            self.tr("무시", "Ignoring")
         };
         let name = self.view.inspected_resident(self.mission, &npc.name);
         let mut row = PanelRow::new(
