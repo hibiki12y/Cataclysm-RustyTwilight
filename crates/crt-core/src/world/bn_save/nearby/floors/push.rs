@@ -130,6 +130,12 @@ impl World<'_> {
         (!preview.aligned()).then_some(preview)
     }
 
+    /// Whether an unvisited destination floor may be drawn before checking
+    /// for a hostile blocking an offset landing (`#468`).
+    pub fn can_prepare_stair_push(&self, dir: Vertical) -> bool {
+        self.in_wave(gates::W_UNVISITED_STAIR_PUSH) && self.can_draw_native_floor(dir)
+    }
+
     /// At matching map coordinates the ordinary stair key moves the rider
     /// to the free square beside the blocker, at the same cost as a push.
     pub fn native_stair_bypass(&self, dir: Vertical) -> Option<NativeStairPush> {
@@ -172,5 +178,44 @@ impl World<'_> {
         }
         *self = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{overmap::ScenarioStart, Survivor, Wave};
+
+    /// What: `can_prepare_stair_push` is false on pre-gate `0.258.0` saves and
+    /// true on `Wave::CURRENT` for the unvisited offset stair in #468.
+    /// Why: guarantees older saves/replays keep their original refusal path.
+    #[test]
+    fn pre_gate_0258_disables_unvisited_stair_push_prepare() {
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let characters = data.character_catalog().unwrap();
+        let make = |wave: Wave| {
+            let start = ScenarioStart {
+                seed: 123,
+                location: characters.start_location("sloc_field").unwrap(),
+                bordered: false,
+                map_extra: None,
+                survivor: Survivor::new(data),
+                wave,
+            };
+            let (mut w, _) = World::new_scenario(data, maps, start).unwrap();
+            w.unlock_debug_menu();
+            w.debug_teleport_omt(maps, [44, -57, 0], None).unwrap();
+            let stair = {
+                let m = w.map();
+                (0..m.height())
+                    .flat_map(|y| (0..m.width()).map(move |x| Point { x, y }))
+                    .find(|&p| m.absolute_position(p) == Some([1057, -1359, 0]))
+                    .expect("offset stair (1057, -1359, 0)")
+            };
+            w.debug_teleport_local(stair).unwrap();
+            w
+        };
+        assert!(!make(Wave::of_release("0.258.0").unwrap()).can_prepare_stair_push(Vertical::Down));
+        assert!(make(Wave::CURRENT).can_prepare_stair_push(Vertical::Down));
     }
 }
