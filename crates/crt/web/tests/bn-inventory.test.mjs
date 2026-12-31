@@ -633,8 +633,8 @@ test('selected highlights keep legible contrast and tabs clear the speed badge',
 // exact rules in style.css.
 test('character sheet and crafting tabs reserve room for KO bionics and full tab names', () => {
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.char-sheet\.is-scenario \{ width: 88ch; gap: 0; \}/);
-  assert.match(css, /"skills bionics \." minmax\(0, 1fr\) \/ 27ch 34ch 27ch;/);
+  assert.match(css, /\.char-sheet\.is-scenario \{ width: 90ch; gap: 0; \}/);
+  assert.match(css, /"skills bionics \." minmax\(0, 1fr\) \/ 29ch 34ch 27ch;/);
   assert.match(css, /\.is-scenario > \.char-sheet-grid > \.cs-box \{[^}]*padding-bottom: 4px;/);
   assert.match(css, /\.cs-notes \{[^}]*padding: 4px 1ch;/);
   assert.match(css, /\.viewport-modal:has\(> \.recipe-categories\) \{ --header: 38ch; \}/);
@@ -653,4 +653,18 @@ test('desktop modals stay inside viewport-pane and mobile overmap shows all cont
   assert.match(css, /\.viewport-modal:has\(> \.examine-dialog\) \{ position: absolute; inset: 0; padding: 16px; pointer-events: none; \}/);
   assert.match(css, /\.viewport-modal:has\(> \.inventory-sheet\) \{\s*position: absolute;[^}]*max-width: calc\(100% - 16px\);[^}]*max-height: calc\(100% - 32px\);/);
   assert.match(css, /\.overmap-split\.scenario-chart:has\(\.om-note-tools\) \{\s*grid-template-rows: minmax\(0, 1fr\) min\(45%, 240px\);/);
+});
+
+// What: Crafting (.recipe-tabs) and Options (.bn-options-card) stay clear of
+// the desktop right sidebar, and map-mode refusal status prefers noticeLine
+// over the generic refusal fallback. Why: #404 and #410 overlapped the right
+// sidebar at 1280x800, and #628 masked Said/DriveRefusal notices behind
+// refusalText(). How: assert the style.css and panels.js rules.
+test('crafting and options clear sidebar and refusal banner keeps noticeLine', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const panels = readFileSync(new URL('../panels.js', import.meta.url), 'utf8');
+  assert.match(css, /\.viewport-modal:is\(:has\(> \.recipe-tabs\), :has\(> \.construction-tabs\)\) \{\s*position: absolute; inset: 0 auto 0 50%; transform: translateX\(-50%\);/);
+  assert.match(css, /\.viewport-modal:has\(> \.recipe-tabs\) \{\s*width: min\(calc\(26\.7ch \+ 66\.7vw\), calc\(100% - 16px\)\);/);
+  assert.match(css, /\.bn-options-card \{[^}]*calc\(\(100vw - var\(--opt-side, 352px\)\) \/ 2\)[^}]*max-width: calc\(100vw - var\(--opt-side, 352px\) - 16px\);/);
+  assert.match(panels, /else if \(refusedCode\) \{\s*statusText = noticeLine \|\| refusalText\(refusedCode, lang\);/);
 });
