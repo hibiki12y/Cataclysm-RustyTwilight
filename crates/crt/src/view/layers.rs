@@ -97,9 +97,12 @@ pub(crate) fn armor_list(world: &World, id: &'static str, lang: Language) -> Lis
         let Some(kind) = world.instance(item).map(|it| it.kind) else {
             continue;
         };
-        let name = world
+        let mut name = world
             .item_definition(kind)
             .map_or_else(String::new, |def| lang.item_name(def).to_owned());
+        if let Some(side) = super::names::worn_side(world, item, lang) {
+            name.push_str(side);
+        }
         let layer = world
             .armor_instance_profile(item)
             .map_or("", |p| layer_name(lang, p.layer));

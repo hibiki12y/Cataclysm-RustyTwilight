@@ -10,7 +10,8 @@ use std::{borrow::Cow, fmt};
 use crt_core::{
     annotations::Writing,
     community::{Piece, Speech},
-    Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World,
+    BodySite, Catalog, Described, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named,
+    World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -1053,6 +1054,9 @@ impl View {
             item.name
                 .insert_str(0, self.language.text("고장난 ", "faulty "));
         }
+        if let Some(side) = worn_side(world, id, self.language) {
+            item.tail.push_str(side);
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');
@@ -1160,6 +1164,45 @@ impl View {
         };
         let gone = self.language.text("사라짐", "vanished");
         Some(format!("  {name}{more} {gone}"))
+    }
+}
+
+/// Which single side of a paired limb this worn item covers, if any.
+pub(super) fn worn_side(world: &World, id: u64, lang: Language) -> Option<&'static str> {
+    if !world.worn_armor_ids().any(|worn| worn == id) {
+        return None;
+    }
+    side_from_cover(lang, |site| world.site_cover(id, site))
+}
+
+/// Companion-aware variant of `worn_side` for the armor-sorting window.
+pub(super) fn worn_side_of(
+    world: &World,
+    id: u64,
+    owner: Option<u32>,
+    lang: Language,
+) -> Option<&'static str> {
+    match owner {
+        Some(npc) => side_from_cover(lang, |site| world.companion_armor_cover(npc, id, site)),
+        None => worn_side(world, id, lang),
+    }
+}
+
+fn side_from_cover(
+    lang: Language,
+    cover: impl Fn(BodySite) -> Option<u32>,
+) -> Option<&'static str> {
+    use BodySite::*;
+    let mut left = false;
+    let mut right = false;
+    for (l, r) in [(ArmL, ArmR), (HandL, HandR), (LegL, LegR), (FootL, FootR)] {
+        left |= cover(l).is_some();
+        right |= cover(r).is_some();
+    }
+    match (left, right) {
+        (true, false) => Some(lang.text(" (왼쪽)", " (left)")),
+        (false, true) => Some(lang.text(" (오른쪽)", " (right)")),
+        _ => None,
     }
 }
 
