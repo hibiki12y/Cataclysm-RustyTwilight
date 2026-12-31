@@ -303,6 +303,24 @@ fn around(atlas: &Atlas, [x, y, z]: Abs) -> Neighbors {
     around
 }
 
+/// Rotate `microlab_generic_surface_connector` (marked `NO_ROTATE` in BN data)
+/// to match the directional `microlab_generic_surface_{east,south,west}`
+/// entrance directly above it on `z + 2` so both elevator shafts align (#506).
+fn microlab_connector_id<'a>(
+    id: &'a str,
+    above_surface: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    if id == "microlab_generic_surface_connector" {
+        if let Some(suffix) = above_surface
+            .and_then(|s| s.strip_prefix("microlab_generic_surface"))
+            .filter(|s| matches!(*s, "_east" | "_south" | "_west"))
+        {
+            return std::borrow::Cow::Owned(format!("{id}{suffix}"));
+        }
+    }
+    std::borrow::Cow::Borrowed(id)
+}
+
 /// One overmap terrain square, and its id where CRT cannot draw it.
 fn section<'a>(
     data: &'a Catalog,
@@ -318,7 +336,13 @@ fn section<'a>(
     let [x, y, z] = at.map(|n| u64::from(n as u32));
     let seed =
         Random(seed ^ Random(x | y << 32).next() ^ Random(z ^ 0x756e_7361_7665).next()).next();
-    let id = atlas.label(at);
+    let raw_id = atlas.label(at);
+    let draw_id = if wave.is_some_and(|w| w.reaches(gates::W_MICROLAB_CONNECTOR_ROTATION)) {
+        microlab_connector_id(raw_id, Some(atlas.label([at[0], at[1], at[2] + 2])))
+    } else {
+        std::borrow::Cow::Borrowed(raw_id)
+    };
+    let id = draw_id.as_ref();
     let (base, turns) = turned(id);
     let around = around(atlas, at);
     if let Ok(Some(drawn)) = builtin_section(data, base, &around, seed) {
