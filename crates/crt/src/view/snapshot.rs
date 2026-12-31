@@ -2278,7 +2278,7 @@ fn build_character_sheet(
         if let Some(body) = &controlled {
             (
                 language.resident_name(world, &body.name).to_owned(),
-                language.text("동료", "Companion").to_owned(),
+                String::new(),
                 language
                     .text("동료 몸 조종 중", "Controlling companion")
                     .to_owned(),

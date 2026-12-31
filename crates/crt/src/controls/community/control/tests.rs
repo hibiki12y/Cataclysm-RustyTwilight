@@ -91,6 +91,15 @@ fn control_is_taken_and_returned_from_the_orders_list() {
         Some(format!("{ko_name} · 동료").as_str())
     );
     assert_eq!(ko_snap.character_sheet.as_ref().unwrap().name, ko_name);
+    assert!(
+        ko_snap
+            .character_sheet
+            .as_ref()
+            .unwrap()
+            .profession
+            .is_empty(),
+        "controlling companion header must not repeat Companion"
+    );
     for frame in frames(&game) {
         let is_ko = frame.contains("동료 몸 조종 중");
         let shown = if is_ko { &ko_name } else { &companion_name };

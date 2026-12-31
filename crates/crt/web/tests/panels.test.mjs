@@ -593,6 +593,42 @@ test('the names of the limbs leave room for their bars', (t) => {
   }
 });
 
+test('controlling a companion omits empty profession separator in character header (#304)', (t) => {
+  const { element } = withDocument(t);
+  const modal = element();
+  renderScreenModal(
+    modal,
+    {
+      mode: 'character',
+      overmap_mini: { kind: 'scenario' },
+      hud: {},
+      character_sheet: {
+        name: 'Jackson West',
+        profession: '',
+        scenario: 'Evacuee',
+        location: 'Evac Shelter',
+        sex: 'Controlling companion',
+        age: 23,
+        total_xp: 0,
+        stats: { strength: 7, dexterity: 6, intelligence: 8, perception: 8 },
+        encumbrance: [],
+        speed: { current_speed: 100, move_cost: 100 },
+        skills: [],
+        traits: [],
+        bionics: [],
+        effects: [],
+        notes: { stats: [] },
+      },
+    },
+    'player',
+    'en',
+    {},
+  );
+  const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+  const top = flatten(modal).find((n) => n.className === 'char-sheet-top');
+  assert.equal(top.children[0].textContent, 'Jackson West | Controlling companion');
+});
+
 // What: sidebar HUD and character sheet display effective stats and color them
 // relative to `*_base` (red when lowered, green when boosted, white when equal).
 // Why: issue #180 — verify both panels honor effective-vs-base stat fields from

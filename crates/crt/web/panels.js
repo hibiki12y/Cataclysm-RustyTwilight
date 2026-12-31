@@ -3364,7 +3364,7 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   const shell = el('div', 'char-sheet' + (scenario ? ' is-scenario' : ''));
   const top = el('div', 'char-sheet-top');
   const charTitle = scenario
-    ? `${cs.name} | ${cs.sex} | ${cs.profession}`
+    ? [cs.name, cs.sex, cs.profession].filter(Boolean).join(' | ')
     : cs.profession && cs.profession !== cs.name && !cs.profession.startsWith(`${cs.name} (`)
       ? `${cs.name} (${cs.profession})`
       : cs.profession || cs.name;
