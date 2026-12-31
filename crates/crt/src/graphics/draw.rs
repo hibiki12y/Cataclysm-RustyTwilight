@@ -202,16 +202,36 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         self.text(74, 15, 240, 2, "RUSTY TWILIGHT", WHITE)?;
         self.text(20, 48, 918, 1, objective.trim(), AMBER)?;
+        let season_label = |season: crt_core::Season| match (season, client.language.korean()) {
+            (crt_core::Season::Spring, true) => "봄",
+            (crt_core::Season::Summer, true) => "여름",
+            (crt_core::Season::Autumn, true) => "가을",
+            (crt_core::Season::Winter, true) => "겨울",
+            (crt_core::Season::Spring, false) => "Spr",
+            (crt_core::Season::Summer, false) => "Sum",
+            (crt_core::Season::Autumn, false) => "Aut",
+            (crt_core::Season::Winter, false) => "Win",
+        };
         if let Some(clock) = shown.hud.clock {
             let day = if client.language.korean() {
-                format!("{}일차", clock.day)
+                format!(
+                    "{}년차 {} {}일",
+                    clock.year,
+                    season_label(clock.season),
+                    clock.day
+                )
             } else {
-                format!("DAY {:02}", clock.day)
+                format!(
+                    "Y{} {} D{:02}",
+                    clock.year,
+                    season_label(clock.season),
+                    clock.day
+                )
             };
             self.text(
                 397,
                 15,
-                240,
+                260,
                 1,
                 &format!(
                     "{day}   {:02}:{:02}:{:02}",
@@ -221,11 +241,21 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             )?;
         } else if let Some(approx) = &shown.hud.approx_clock {
             let day = if client.language.korean() {
-                format!("{}일차", approx.day)
+                format!(
+                    "{}년차 {} {}일",
+                    approx.year,
+                    season_label(approx.season),
+                    approx.day
+                )
             } else {
-                format!("DAY {:02}", approx.day)
+                format!(
+                    "Y{} {} D{:02}",
+                    approx.year,
+                    season_label(approx.season),
+                    approx.day
+                )
             };
-            self.text(397, 15, 240, 1, &format!("{day}   {}", approx.label), AQUA)?;
+            self.text(397, 15, 260, 1, &format!("{day}   {}", approx.label), AQUA)?;
         }
         if let Some(seed) = shown.hud.seed {
             self.text(

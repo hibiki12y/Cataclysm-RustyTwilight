@@ -58,6 +58,16 @@ impl Language {
         }
     }
 
+    /// Date with campaign year (e.g. `4년차 봄 1일` / `Year 4 Spring 1`).
+    pub(crate) fn year_date(self, now: ClockReading) -> String {
+        let date = self.calendar_date(now);
+        if self.korean() {
+            format!("{}년차 {date}", now.year)
+        } else {
+            format!("Year {} {date}", now.year)
+        }
+    }
+
     pub(super) fn calendar_date(self, now: ClockReading) -> String {
         let season = self.season_name(now.season);
         format!("{season} {}{}", now.day, self.text("일", ""))
@@ -69,9 +79,23 @@ impl Language {
         let (year, time) = (now.year, wall_time(now));
         let season = self.season_name(now.season);
         match (calendar.eternal_day(moves), self.korean()) {
-            (Some(day), true) => format!("{year}년째, {day}일 {time}"),
+            (Some(day), true) => format!("{year}년차, {day}일 {time}"),
             (Some(day), false) => format!("Year {year}, day {day} {time}"),
-            (None, true) => format!("{year}년째, {season}, {}일 {time}", now.day),
+            (None, true) => format!("{year}년차, {season}, {}일 {time}", now.day),
+            (None, false) => format!("Year {year}, {season}, day {} {time}", now.day),
+        }
+    }
+
+    /// Date with approximate time of day for views when the survivor lacks a watch.
+    pub(crate) fn full_date_approx(self, calendar: Calendar, moves: u64) -> String {
+        let now = calendar.at(moves);
+        let year = now.year;
+        let time = crt_core::World::approx_time_label(now, self.korean());
+        let season = self.season_name(now.season);
+        match (calendar.eternal_day(moves), self.korean()) {
+            (Some(day), true) => format!("{year}년차, {day}일 {time}"),
+            (Some(day), false) => format!("Year {year}, day {day} {time}"),
+            (None, true) => format!("{year}년차, {season}, {}일 {time}", now.day),
             (None, false) => format!("Year {year}, {season}, day {} {time}", now.day),
         }
     }
@@ -125,13 +149,15 @@ impl View {
         } else {
             crt_core::World::approx_time_label(now, self.language.korean()).to_owned()
         };
-        let text = format!("{} {time}{hint}", self.language.calendar_date(now));
+        let text = format!("{} {time}{hint}", self.language.year_date(now));
         let available = usize::from(cols).saturating_sub(" CATACLYSM  RUSTY TWILIGHT    ".len());
         let full = format!("{text}   {seed}");
         if full.width() <= available {
             full
-        } else {
+        } else if text.width() <= available {
             text
+        } else {
+            format!("{} {time}{hint}", self.language.calendar_date(now))
         }
     }
 
@@ -150,7 +176,7 @@ impl View {
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(64))));
         let year = if self.language.korean() {
-            format!("{}년", now.year)
+            format!("{}년차", now.year)
         } else {
             format!("Year {}", now.year)
         };
