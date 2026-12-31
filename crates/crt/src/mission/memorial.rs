@@ -6,7 +6,7 @@
 use std::{fs, io::Write as _, path::Path};
 
 use anyhow::{Context, Result};
-use crt_core::{gates, World};
+use crt_core::gates;
 
 use crate::{
     controls::{Notice, Session},
@@ -22,9 +22,18 @@ fn hash(text: &str) -> u64 {
 }
 
 /// The facts that tell one death from another.
-fn identity(world: &World<'_>) -> String {
+fn identity(session: &Session<'_>) -> String {
+    let world = &session.mission.world;
     let data = world.map().catalog();
     let mut facts = format!("{} {:?}", world.elapsed_moves(), world.player());
+    facts += &format!(
+        " {} {:?} {} {:?} {:?}",
+        world.seconds_played(),
+        session.mission.calendar(),
+        world.active_zone(),
+        session.mission.survivor_name(),
+        world.victory().map(|v| v.sacrificed),
+    );
     facts += &format!(" {} {:?}", world.elevation(), world.training());
     if let Some(stats) = world.statistics() {
         for (id, n) in stats.kills() {
@@ -66,7 +75,7 @@ impl Session<'_> {
         let Some(dir) = self.export_dir().filter(|dir| dir.is_dir()) else {
             return;
         };
-        let name = format!("memorial-{:016x}.txt", hash(&identity(world)));
+        let name = format!("memorial-{:016x}.txt", hash(&identity(self)));
         let path = dir.join(&name);
         if path.exists() {
             return;

@@ -170,8 +170,9 @@ impl Language {
             .filter(|e| !effects::is_hidden(e.id))
             .collect();
         let relic_effects = effects::extra_relic_effects(&game.world);
+        let spell_effects = effects::extra_spell_effects(&game.world, game.world.map().catalog());
         // Blindness has its own entry above.
-        let total = effects.len() + relic_effects.len();
+        let total = effects.len() + relic_effects.len() + spell_effects.len();
         if total > 0 {
             let mut line = format!("E {} {total}", self.text("상태 효과", "Effects"));
             if let Some(first) = effects.iter().find(|e| e.id != "blind") {
@@ -184,6 +185,11 @@ impl Language {
             } else if let Some((id, intensity)) = relic_effects.first() {
                 line += &format!(
                     "   {} ×{intensity}",
+                    effects::relic_name(self, game.world.map().catalog(), id, *intensity)
+                );
+            } else if let Some((id, intensity, secs)) = spell_effects.first() {
+                line += &format!(
+                    "   {} ×{intensity} {secs}s",
                     effects::relic_name(self, game.world.map().catalog(), id, *intensity)
                 );
             }
@@ -503,9 +509,9 @@ impl View {
                     .native_modifiers()
                     .filter(|e| !effects::is_hidden(e.id))
                     .count();
-                for (j, (id, intensity)) in
-                    effects::extra_relic_effects(world).into_iter().enumerate()
-                {
+                let relic_effects = effects::extra_relic_effects(world);
+                let relic_count = relic_effects.len();
+                for (j, (id, intensity)) in relic_effects.into_iter().enumerate() {
                     let i = base_count + j;
                     choices.push(format!(
                         "{} ×{intensity}",
@@ -515,6 +521,24 @@ impl View {
                         details.push(
                             tr("전신  유물 지속 효과", "Whole body  Relic effect").to_owned(),
                         );
+                    }
+                }
+                for (k, (id, intensity, secs)) in
+                    effects::extra_spell_effects(world, world.map().catalog())
+                        .into_iter()
+                        .enumerate()
+                {
+                    let i = base_count + relic_count + k;
+                    choices.push(format!(
+                        "{} ×{intensity} {secs}s",
+                        effects::relic_name(self.language, world.map().catalog(), id, intensity)
+                    ));
+                    if i == menu.index {
+                        details.push(format!(
+                            "{}  {}s",
+                            tr("전신  주문 효과", "Whole body  Spell effect"),
+                            secs
+                        ));
                     }
                 }
                 if world.grabbed() {

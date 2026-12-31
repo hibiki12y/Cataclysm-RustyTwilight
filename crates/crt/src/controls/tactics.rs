@@ -172,6 +172,7 @@ impl TacticsMenu {
                     .filter(|e| !crate::view::effects::is_hidden(e.id))
                     .count()
                     + crate::view::effects::extra_relic_effects(w).len()
+                    + crate::view::effects::extra_spell_effects(w, w.map().catalog()).len()
             }
         }
     }
@@ -346,6 +347,8 @@ impl Session<'_> {
                         .native_modifiers()
                         .any(|e| !crate::view::effects::is_hidden(e.id))
                         || !crate::view::effects::extra_relic_effects(world).is_empty()
+                        || !crate::view::effects::extra_spell_effects(world, world.map().catalog())
+                            .is_empty()
                         || world.grabbed()
                         || world.injuries().is_some_and(|inj| {
                             inj.parts()

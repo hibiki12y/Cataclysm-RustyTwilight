@@ -403,4 +403,9 @@ impl Catalog {
         let early = self.magic.spells.get(id).and_then(|s| s.rules.as_ref());
         early.or_else(|| self.magic.later.spells.get(id)?.spell.rules.as_ref())
     }
+
+    /// Status effect id applied by a timed spell, if any (#536).
+    pub fn spell_effect_status(&self, id: &str) -> Option<&str> {
+        self.effect_rules(id)?.status.as_deref()
+    }
 }
