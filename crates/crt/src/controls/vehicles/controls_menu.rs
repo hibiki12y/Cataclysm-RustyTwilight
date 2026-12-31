@@ -179,6 +179,11 @@ fn nearby_index(world: &World, id: u32) -> Option<usize> {
     VehicleMenu::nearby(world).iter().position(|v| v.id == id)
 }
 
+/// Match `web/sidebar.js` `vehicleSpeed(tiles)` so menu rows and HUD agree.
+fn speed_kmh(tiles: i8) -> i32 {
+    (f64::from(tiles) * 1.78816 * 3.6) as i32
+}
+
 fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
     let game = &session.mission;
     let world = &game.world;
@@ -240,7 +245,7 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
             if stopped {
                 String::new()
             } else {
-                format!("{}{}", tr("속도 ", "speed "), v.speed)
+                format!("{} km/h", speed_kmh(v.speed))
             },
             detail,
             stopped,
@@ -258,7 +263,7 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
         push(
             'h',
             tr("핸드 브레이크 당기기", "Pull handbrake"),
-            format!("{}{}", tr("속도 ", "speed "), v.speed),
+            format!("{} km/h", speed_kmh(v.speed)),
             "",
             true,
         );
@@ -275,7 +280,7 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
         let (label, state) = match world.vehicle_cruise(v.id) {
             Some(speed) => (
                 tr("순항 제어 끄기", "Disable cruise control"),
-                format!("{speed:+}"),
+                format!("{:+} km/h", speed_kmh(speed)),
             ),
             None => (tr("순항 제어 켜기", "Enable cruise control"), String::new()),
         };
@@ -1032,5 +1037,52 @@ mod tests {
             .find(|r| r.shortcut == Some('e'))
             .expect("[e] toggle row");
         assert_eq!(row.cells.join(" ").trim(), "[e] Turn off the engine");
+    }
+
+    /// Vehicle controls rows display km/h matching the HUD instead of raw
+    /// tiles-per-turn integers (`#394`).
+    /// Setup: start a `bicycle`, accelerate to speed `1`, enable cruise at `1`,
+    /// and verify `[s]`, `[h]`, and `[c]` show `6 km/h` / `+6 km/h` in EN and KO.
+    #[test]
+    fn control_vehicle_rows_display_kmh_not_raw_speed_step() {
+        assert_eq!(speed_kmh(0), 0);
+        assert_eq!(speed_kmh(1), 6);
+        assert_eq!(speed_kmh(-2), -12);
+        let (mut game, id) = scenario_lot("bicycle", true);
+        game.scenario_action("control_vehicle").unwrap();
+        game.mission
+            .world
+            .vehicle_action(
+                id,
+                crt_core::vehicles::VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )
+            .unwrap();
+        game.mission.world.set_vehicle_cruise(id, Some(1)).unwrap();
+        assert_eq!(game.mission.world.vehicle(id).unwrap().speed, 1);
+        game.scenario_action("control_vehicle").unwrap();
+        let en = panels::current(&game, Language::En).unwrap();
+        let cell = |k| {
+            en.rows
+                .iter()
+                .find(|r| r.shortcut == Some(k))
+                .unwrap()
+                .cells[2]
+                .clone()
+        };
+        assert_eq!(cell('s'), "6 km/h");
+        assert_eq!(cell('h'), "6 km/h");
+        assert_eq!(cell('c'), "+6 km/h");
+        let ko = panels::current(&game, Language::Ko).unwrap();
+        assert_eq!(
+            ko.rows
+                .iter()
+                .find(|r| r.shortcut == Some('h'))
+                .unwrap()
+                .cells[2],
+            "6 km/h"
+        );
     }
 }
