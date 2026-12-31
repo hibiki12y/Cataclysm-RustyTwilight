@@ -611,3 +611,16 @@ test('numbers of the inventory and names of a narrow list are never cut', () => 
   assert.match(narrow, /\.list-row \{ flex-wrap: wrap;/);
   assert.match(narrow, /\.list-cell-first \{ flex: 1 0 auto;[^}]*white-space: normal;/);
 });
+
+// What: selected inventory/multidrop/dialogue rows and active crafting/building
+// tabs keep white foreground contrast on --bn-select, and scrolling tabs leave
+// a clear gap before the header badge. Why: regressions (#221, #226) painted
+// dark gray/green text on saturated blue and clipped tab labels against the
+// speed readout. How: assert the exact rules in style.css.
+test('selected highlights keep legible contrast and tabs clear the speed badge', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.inventory-sheet \.inventory-row\.selected > \.inventory-bn \* \{ color: inherit; \}/);
+  assert.match(css, /\.dialogue-options \.selected \.dialogue-key \{ color: var\(--bn-white\); \}/);
+  assert.match(css, /\.viewport-modal > :is\(\.recipe-categories, \.construction-tabs\) \{ margin-right: calc\(var\(--header\) \+ 1ch\); border-right: 1px solid var\(--bn-dgray\); \}/);
+  assert.match(css, /:is\(\.recipe-categories \.recipe-tab, \.construction-tab\)\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); \}/);
+});

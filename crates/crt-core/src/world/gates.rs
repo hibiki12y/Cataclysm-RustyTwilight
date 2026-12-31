@@ -31,9 +31,10 @@
 // Release 0.228.0 ended at 912e10d168acda778d3c65da6df792653c818760.
 // Release 0.229.0 ended at a4f07afbbb1c4449950abe575e2775bd9ef87064.
 // Release 0.230.0 ended at f3f971376a72add9abd1e5bd5054d323df9b516e.
+// Release 0.231.0 ended at e44664ec0859058ea8922d4e1fe71446d8b54ade.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 24;
+pub const OPEN: u16 = 25;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05

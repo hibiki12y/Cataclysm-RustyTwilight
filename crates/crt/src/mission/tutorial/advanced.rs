@@ -595,13 +595,13 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "reach",
             text: ["도로 끝 우편함까지 몰기", "Drive to the mailbox at the end of the road"],
             how: [
-                "<press_control_vehicle> 안에서 w(또는 위쪽 화살표)로 속도를 올리고 <press_pause> 키로 계속 굴러갑니다.",
-                "Inside <press_control_vehicle>, press w (or the up arrow) to accelerate, then wait with <press_pause> to roll forward.",
+                "<press_control_vehicle> 안에서 w(또는 위쪽 화살표)로 속도를 올립니다. 메뉴가 닫히므로 다시 <press_control_vehicle> 안에서 <press_pause> 키로 계속 굴러가세요.",
+                "Inside <press_control_vehicle>, press w (or the up arrow) to accelerate. The menu closes afterward, so press <press_control_vehicle> then <press_pause> to keep coasting.",
             ],
             hints: [
                 [
-                    "오른쪽 끝까지 직진 도로입니다. 속도가 너무 빠르면 s 또는 5 키로 줄이세요.",
-                    "The road runs straight east. Press s or 5 to slow down or brake.",
+                    "오른쪽 끝까지 직진 도로입니다. 속도를 줄이려면 <press_control_vehicle> 안에서 s 또는 5 키를 누르세요.",
+                    "The road runs straight east. Press s or 5 inside <press_control_vehicle> to slow down or brake.",
                 ],
                 [
                     "표시된 우편함 부근까지 동쪽으로 운전하세요.",

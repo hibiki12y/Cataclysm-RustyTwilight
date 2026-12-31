@@ -1295,7 +1295,14 @@ impl Language {
             Mode::Vehicle => {
                 let mut tabs = vec![
                     ('g', tr("운전", "Drive")),
-                    ('b', tr("승하차", "Board")),
+                    (
+                        'b',
+                        if world.boarded_vehicle().is_some() {
+                            tr("하차", "Exit")
+                        } else {
+                            tr("승하차", "Board")
+                        },
+                    ),
                     ('e', tr("엔진", "Engine")),
                     ('l', tr("조명", "Lights")),
                     ('o', tr("적재", "Store")),

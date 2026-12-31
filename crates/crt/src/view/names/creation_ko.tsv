@@ -924,7 +924,7 @@ item	Through the Lens	렌즈 너머로
 item	To Serve Man	인간 대접하기
 item	Top Gear magazine	탑 기어 잡지
 item	Uberti Cattleman	우베르티 캐틀맨
-item	V29 laser pistol	V29 레이져 권총
+item	V29 laser pistol	V29 레이저 권총
 item	Walther CCP	발터 CCP
 item	Walther P22	발터 P22
 item	Walther P38	발터 P38
@@ -5266,10 +5266,10 @@ tile_description	'Dry your clothes!' would be what you'd do if electricity was r
 tile_description	A 3D printer connected to an electrical grid.	전력망에 연결된 3D 프린터입니다.
 tile_description	A bale of hay.  You could sleep on it, if desperate.	건초더미입니다. 꼭 필요하다면 이 위에서 잘 수 있습니다.
 tile_description	A bank of heavy metal cylinders connected by large wires.  Could be useful for practicing your Electronics skill.	대형 전선으로 연결된 무거운 금속 원통 묶음입니다.  당신의 전자공학 기술을 연습할 때도 사용할 수 있습니다.
-tile_description	A bare and cold concrete floor with a still-functioning light attached to the ceiling above.	차가운 콘트리트 맨바닥. 천장엔 여전히 작동하는 조명이 있습니다.
-tile_description	A bare and cold concrete floor with a streak of yellow paint, could still insulate from the outdoors but roof collapse is possible if supporting walls are broken down.	노란색 페인트 자국이 있는 차가운 콘트리트 바닥은 외부로부터 냉기를 막아줍니다. 지지하는 벽이 무너진다면 지붕이 붕괴될 수 있습니다.
+tile_description	A bare and cold concrete floor with a still-functioning light attached to the ceiling above.	차가운 콘크리트 맨바닥. 천장엔 여전히 작동하는 조명이 있습니다.
+tile_description	A bare and cold concrete floor with a streak of yellow paint, could still insulate from the outdoors but roof collapse is possible if supporting walls are broken down.	노란색 페인트 자국이 있는 차가운 콘크리트 바닥은 외부로부터 냉기를 막아줍니다. 지지하는 벽이 무너진다면 지붕이 붕괴될 수 있습니다.
 tile_description	A bare and cold concrete floor with a streak of yellow paint.	노란색 페인트가 길게 칠해진, 미포장 상태의 차가운 콘크리트 바닥입니다.
-tile_description	A bare and cold concrete floor with matching roof, could still insulate from the outdoors but roof collapse is possible if supporting walls are broken down.	지붕이 있는 차가운 콘트리트 바닥은 외부로부터 냉기를 막아줍니다. 지지하는 벽이 무너진다면 지붕이 붕괴될 수 있습니다.
+tile_description	A bare and cold concrete floor with matching roof, could still insulate from the outdoors but roof collapse is possible if supporting walls are broken down.	지붕이 있는 차가운 콘크리트 바닥은 외부로부터 냉기를 막아줍니다. 지지하는 벽이 무너진다면 지붕이 붕괴될 수 있습니다.
 tile_description	A bare and cold concrete floor.	딱히 포장되지 않은 차가운 콘크리트 바닥입니다.
 tile_description	A barred window with fancy curtains that have been drawn shut, blocking sunlight and visibility.  The curtains can only be opened on the inside.  If you examined the curtains more closely, you could peek through the drapes or tear down everything.	햇빛과 시야를 차단하는 화려한 커튼이 쳐진 창살로 커튼은 안쪽에서만 열 수 있습니다. 커튼을 조사해 보면 커튼 사이로 엿보거나 혹은 커튼을 해체할 수 있습니다.
 tile_description	A barrier made of glass, it's nothing complicated, and looks extremely fragile.  Some contain glass break sensors or window sensors that trigger if the glass is tampered.	유리로 만든 벽입니다. 복잡한 것 하나 없고, 극도로 연약해보입니다. 어떤 유리는 유리판이 부서지거나 혹은 강제로 들어올려질 경우 이를 감지하는 센서가 설치되어 있습니다.

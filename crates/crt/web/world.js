@@ -1,11 +1,11 @@
 /** The setup of a new world, which comes before its survivor as in BN. It
  * edits a choice in the browser. The server loads the mods at the end. */
-import { box, button, field, input, make, span } from './creation.js?v=cg22';
+import { box, button, field, input, make, span } from './creation.js?v=cg23';
 import {
   MOD_TABS, addMod, blockedMod, changedOptions, conflictsWith, creationRules, fixedOption, indexMods, isPlainWorld, listMods, loadMods,
   modCount, modTitle, moveMod, nameProblem, needsOf, newWorld, optionValue, parseOption, putWorld, readWorlds, removeMod, restoreWorld,
   showOption, stepOption, usableWorld, usesDefaultMods, withOption, worldError,
-} from './world-model.js?v=cg22';
+} from './world-model.js?v=cg23';
 
 const PAGES = Object.freeze([
   ['mods', '모드', 'Mods'],
