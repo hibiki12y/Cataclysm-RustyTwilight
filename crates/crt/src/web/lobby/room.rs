@@ -109,6 +109,17 @@ fn tighten_save_modes(save_dir: &Path) {
             set_mode(&p, 0o600);
         }
     }
+    if let Ok(entries) = fs::read_dir(save_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".recovery.json"))
+            {
+                set_mode(&p, 0o600);
+            }
+        }
+    }
 }
 
 /// Write a label only after the game has been built. Even identical survivor
@@ -551,6 +562,7 @@ fn run_room_with_paths<'a>(
                             *needs_flush = false;
                         }
                         Err(err) => {
+                            tighten_save_modes(save_dir);
                             eprintln!("crt --lobby room {room_id} save failed: {err:#}");
                         }
                     }
@@ -1168,10 +1180,14 @@ fn run_room_with_paths<'a>(
                                         storage: &mut storage,
                                     },
                                 ),
-                                Err(detail) => Reply::Refused(client::Refusal {
-                                    kind: Refused::Slot,
-                                    detail,
-                                }),
+                                Err(detail) => {
+                                    tighten_save_modes(save_dir);
+                                    session.notice = Some(crate::controls::Notice::SaveFailed);
+                                    Reply::Refused(client::Refusal {
+                                        kind: Refused::Slot,
+                                        detail,
+                                    })
+                                }
                             };
                             match reply {
                                 Reply::Refused(refusal) => {
@@ -1380,6 +1396,7 @@ fn run_room_with_paths<'a>(
 
     if needs_flush {
         if let Err(err) = flush_saves(&session, &slots, &storage, true) {
+            tighten_save_modes(save_dir);
             eprintln!("crt --lobby room {room_id} final save failed: {err:#}");
         } else {
             tighten_save_modes(save_dir);

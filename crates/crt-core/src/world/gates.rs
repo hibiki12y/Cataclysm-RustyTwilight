@@ -211,6 +211,7 @@ pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
 pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
 pub const ITEMS_SELL_PILE: u16 = 17; // part of a held pile in item_pricing, unwield ask on full bag
+pub const ITEMS_WIELD_STACK_CHECK: u16 = OPEN; // tighten non-stackable charge-pile validation in snapshot restore
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn

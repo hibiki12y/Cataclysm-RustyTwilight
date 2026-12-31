@@ -509,3 +509,81 @@ fn autosave_save_slot_shares_verified_stamp_cache_and_detects_tampering() {
     assert!(auto.save_slot(&manual, &game).is_err());
     assert_eq!(fs::read(&manual_path).unwrap(), bad);
 }
+
+/// What: a failed save self-check or backup validation error never overwrites
+/// the last valid checkpoint on disk and atomically quarantines the rejected
+/// bytes plus recent command journal to `<save>.recovery.json`.
+/// Why: save-guard must guarantee lossless recovery without corrupting live
+/// checkpoints or growing unbounded sidecars.
+/// How: save a valid checkpoint, run a `WriteJob` with a corrupted checksum,
+/// assert the original file is unchanged and the sidecar matches; then corrupt
+/// `.bak`, attempt a real save, and verify both files stay untouched while the
+/// single sidecar updates atomically.
+#[test]
+fn rejected_save_keeps_original_and_writes_recovery_sidecar() {
+    let tmp = Sandbox::new();
+    let manual_path = tmp.0.join("manual");
+    let backup_path = tmp.0.join("manual.bak");
+    let recovery_path = tmp.0.join("manual.recovery.json");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(23),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    manual.save(&game).unwrap();
+    let original = fs::read(&manual_path).unwrap();
+    assert!(!recovery_path.exists());
+
+    game.replay("55").unwrap();
+    let mut job = manual.prepare(&game, None, "manual").unwrap();
+    let mut corrupted = job.bytes.clone();
+    let tail = corrupted.len().saturating_sub(2);
+    corrupted[tail] = if corrupted[tail] == b'1' { b'2' } else { b'1' };
+    job.bytes = corrupted.clone();
+    job.stamp = Stamp::of(&job.bytes, job.stamp.kind);
+
+    let err = write_job(job, &mut BTreeMap::new()).unwrap_err();
+    assert!(err.to_string().contains("self-check"), "{err:#}");
+    assert_eq!(fs::read(&manual_path).unwrap(), original);
+    assert!(!backup_path.exists());
+    let rec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&recovery_path).unwrap()).unwrap();
+    assert_eq!(rec["format"], quarantine::RECOVERY_FORMAT);
+    assert_eq!(rec["reason"], "manual");
+    assert_eq!(rec["snapshot_truncated"], false);
+    assert_eq!(
+        rec["snapshot"].as_str().unwrap().as_bytes(),
+        corrupted.as_slice()
+    );
+    assert!(rec["recent_commands"].as_str().unwrap().contains("55"));
+
+    // Corrupt `.bak`, attempt a real save, and verify both files stay intact
+    // while the single sidecar is replaced with the valid rejected checkpoint.
+    fs::write(&backup_path, b"not-a-save").unwrap();
+    game.replay("5").unwrap();
+    let expected_rejected = encode(data, &game).unwrap();
+    let auto = Autosave::new(&manual, None, None, &game).unwrap();
+    assert!(auto.save_slot(&manual, &game).is_err());
+    assert_eq!(fs::read(&manual_path).unwrap(), original);
+    assert_eq!(fs::read(&backup_path).unwrap(), b"not-a-save");
+    let rec2: serde_json::Value =
+        serde_json::from_slice(&fs::read(&recovery_path).unwrap()).unwrap();
+    assert_eq!(rec2["reason"], "slot");
+    assert_eq!(rec2["snapshot_truncated"], false);
+    assert_eq!(
+        rec2["snapshot"].as_str().unwrap().as_bytes(),
+        expected_rejected.as_slice()
+    );
+    assert!(rec2["recent_commands"].as_str().unwrap().contains("555"));
+    assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 3);
+}

@@ -579,6 +579,8 @@ impl LobbyState {
         self.broadcast_frame(&frame);
     }
 
+    /// Non-16-hex entries (such as `tutorial/` or `*.recovery.json` quarantine
+    /// sidecars) are ignored so guest 4-save limits are never affected.
     pub(super) fn scan_user_saves(&self, canonical_user: &str) -> Vec<UserSaveInfo> {
         let Ok(entries) = fs::read_dir(self.user_saves(canonical_user)) else {
             return Vec::new();
