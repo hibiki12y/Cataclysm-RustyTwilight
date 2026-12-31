@@ -385,3 +385,124 @@ fn the_menu_of_a_ledge_follows_its_conditions() {
     assert_eq!(hook.ledge_rope(EDGE).map(|f| &*f.id), Some("f_rope_up"));
     assert!(offered(&hook).contains(&"pull_up_rope"));
 }
+
+/// Checks: `prepare_ledge_below` draws unvisited lower floors beneath a real
+/// `sloc_church` (`Z=5`) steeple window before ledge climb/leap checks, keeps
+/// pre-gate waves unchanged, and produces saves that pass validation and
+/// reload cleanly via `redraw_native_areas`.
+#[test]
+fn prepare_ledge_below_draws_unvisited_church_floors() {
+    use crate::{overmap::ScenarioStart, Action, Direction};
+
+    let (data, maps) = crate::catalog::checkout::checkout();
+    let chars = data.character_catalog().unwrap();
+    let location = chars.start_location("sloc_church").unwrap();
+    let make = |wave: Wave| {
+        let (mut w, _) = World::new_scenario(
+            data,
+            maps,
+            ScenarioStart {
+                seed: 42,
+                location,
+                bordered: false,
+                map_extra: None,
+                survivor: Survivor::new(data),
+                wave,
+            },
+        )
+        .unwrap();
+        w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+            .unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    };
+    let walk_to_ledge = |w: &mut World<'static>| -> Point {
+        use std::collections::{BTreeMap, VecDeque};
+        let start = w.player();
+        let active = w.active_zone().to_owned();
+        let map = w.map();
+        let mut parent = BTreeMap::new();
+        let mut queue = VecDeque::from([start]);
+        let mut found = None;
+        'search: while let Some(p) = queue.pop_front() {
+            for dir in Direction::ALL {
+                let Some(n) = p.neighbor(dir) else {
+                    continue;
+                };
+                if w.open_air(&active, n) {
+                    found = Some((p, n));
+                    break 'search;
+                }
+                if !parent.contains_key(&n)
+                    && n != start
+                    && map.at(n).is_some_and(|c| c.move_cost().is_some())
+                {
+                    parent.insert(n, (p, dir));
+                    queue.push_back(n);
+                }
+            }
+        }
+        let (stand, edge) = found.expect("church steeple has an adjacent open-air ledge");
+        let mut steps = Vec::new();
+        let mut cur = stand;
+        while cur != start {
+            let (prev, dir) = parent[&cur];
+            steps.push(dir);
+            cur = prev;
+        }
+        steps.reverse();
+        for dir in steps {
+            w.apply(Action::Step(dir));
+        }
+        assert_eq!(w.player(), stand);
+        edge
+    };
+
+    // Pre-gate waves (`0.238.0`, wave 31 < OPEN) keep the old refusal.
+    let pre_wave = Wave::of_release("0.238.0").unwrap();
+    let mut pre = make(pre_wave);
+    let pre_edge = walk_to_ledge(&mut pre);
+    assert!(pre.elevation() > 0, "expected church steeple start");
+    pre.prepare_ledge_below(maps, pre_edge).unwrap();
+    assert_eq!(pre.visited_zones().count(), 1);
+    assert!(line(&pre, "climb_down", pre_edge, "").unwrap().is_err());
+
+    // Current wave draws unvisited lower floors so climb_down works and reloads cleanly.
+    let mut w = make(Wave::CURRENT);
+    let start_z = w.elevation();
+    assert!(start_z > 0, "expected church steeple start");
+    let edge = walk_to_ledge(&mut w);
+    assert!(line(&w, "climb_down", edge, "").unwrap().is_err());
+
+    w.prepare_ledge_below(maps, edge).unwrap();
+    assert!(w.visited_zones().count() > 1);
+    assert!(line(&w, "climb_down", edge, "").unwrap().is_ok());
+    w.validate_native_floors().unwrap();
+    w.validate_vehicle_zones().unwrap();
+
+    let report = w
+        .start_work("climb_down", order(edge, ""), 100_000)
+        .unwrap();
+    assert!(
+        matches!(report.end, WorkEnd::Finished | WorkEnd::Disturbed),
+        "{report:?}"
+    );
+    assert!(
+        report.said.iter().any(|s| s.en == "You climb down."),
+        "{report:?}"
+    );
+    let landed_z = w.elevation();
+    assert!(landed_z < start_z);
+    w.validate_native_floors().unwrap();
+
+    let snap = w.snapshot().unwrap();
+    let mut fresh = make(Wave::CURRENT);
+    fresh.redraw_native_areas(&snap, maps).unwrap();
+    fresh
+        .restore_snapshot(&snap, |id| anyhow::bail!("unexpected zone {id}"))
+        .unwrap();
+    assert_eq!(fresh.elevation(), landed_z);
+    fresh.validate_native_floors().unwrap();
+    fresh.validate_vehicle_zones().unwrap();
+}

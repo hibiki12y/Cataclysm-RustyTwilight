@@ -365,6 +365,9 @@ impl Session<'_> {
     }
 
     fn jump_at(&mut self, at: Point, confirmed: Option<u64>) -> Result<()> {
+        if confirmed.is_none() {
+            self.mission.prepare_ledge_below(at)?;
+        }
         let Some(offer) = leap(self, at) else {
             self.decline_interaction(
                 "그 칸을 뛰어넘을 수 없습니다.",

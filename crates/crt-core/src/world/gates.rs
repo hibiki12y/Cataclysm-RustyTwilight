@@ -454,6 +454,7 @@ pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow pale
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
 pub const W_LEDGES: u16 = 3; // W17
+pub const W_LEDGE_UNVISITED: u16 = OPEN; // draw unvisited lower floors before ledge climb/leap checks (#346)
 pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09

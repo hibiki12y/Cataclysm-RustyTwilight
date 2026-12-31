@@ -890,6 +890,27 @@ impl<'a> World<'a> {
         zone: &str,
         dir: Vertical,
     ) -> Result<Option<String>> {
+        self.draw_floor_beside_with(maps, zone, dir, false)
+    }
+
+    /// Draw the floor under a visited area for a ledge check, accepting an
+    /// all-open-air slice when `VEH_DECKS` is active so intermediate levels
+    /// stay connected on reload.
+    pub(in crate::world) fn draw_ledge_floor_below(
+        &mut self,
+        maps: &MapLibrary,
+        zone: &str,
+    ) -> Result<Option<String>> {
+        self.draw_floor_beside_with(maps, zone, Vertical::Down, self.in_wave(gates::VEH_DECKS))
+    }
+
+    fn draw_floor_beside_with(
+        &mut self,
+        maps: &MapLibrary,
+        zone: &str,
+        dir: Vertical,
+        for_deck: bool,
+    ) -> Result<Option<String>> {
         let origin = self
             .zone_map(zone)
             .and_then(|m| m.native.as_ref())
@@ -899,7 +920,7 @@ impl<'a> World<'a> {
         let Some((id, origin)) = self.undrawn_area(next) else {
             return Ok(None);
         };
-        self.draw_beside(maps, id.clone(), origin, (None, false))?;
+        self.draw_beside(maps, id.clone(), origin, (None, for_deck))?;
         Ok(Some(id))
     }
 

@@ -149,7 +149,7 @@ impl<'a> World<'a> {
     }
 
     /// What a floor keeps from its first visit on.
-    fn register_drawn(&mut self, id: &str) {
+    pub(in crate::world) fn register_drawn(&mut self, id: &str) {
         let now = self.elapsed_moves;
         let known = self
             .settlement
