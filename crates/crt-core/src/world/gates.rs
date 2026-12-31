@@ -396,6 +396,7 @@ pub const VEH_TURRET_AUTO: u16 = 3; // V03
 pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WATER_START: u16 = OPEN; // starting.rs: require is_in_water for water spawns
+pub const VEH_WATER_START_DEEP: u16 = OPEN; // starting.rs: prefer deep, fully submerged hulls over marsh puddles
 pub const VEH_WIND_ENGINE: u16 = OPEN; // WIND_POWERED sails operate without liquid fuel
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
