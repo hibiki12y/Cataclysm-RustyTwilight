@@ -353,7 +353,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         if zones
             .values()
-            .any(|w| w.map.hub_stop().is_some_and(|i| i > 0))
+            .any(|w| w.map.native.is_none() && w.map.hub_stop().is_some_and(|i| i > 0))
         {
             ensure!(
                 self.community
