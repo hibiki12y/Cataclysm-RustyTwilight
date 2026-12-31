@@ -488,3 +488,5 @@ pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when 
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
+pub const W_NATIVE_LEGACY_BASEMENT: u16 = OPEN; // one-way native ascent from basements below house_31/house_32 (#433)
+pub const W_NATIVE_MANHOLE_LADDER: u16 = OPEN; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
