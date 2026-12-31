@@ -1058,10 +1058,8 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let down = game.can_travel_vertical(Vertical::Down);
         let up = game.can_travel_vertical(Vertical::Up);
-        if game.world.native_mount_stairs_enabled()
-            && game.world.is_riding()
-            && !game.phase.finished()
-        {
+        let riding = game.world.native_mount_stairs_enabled() && game.world.is_riding();
+        if !game.phase.finished() {
             let push_down = game.stair_push_plan(Vertical::Down).is_some();
             let push_up = game.stair_push_plan(Vertical::Up).is_some();
             let pass_down = down && game.world.native_stair_bypass(Vertical::Down).is_some();
@@ -1080,31 +1078,41 @@ impl View {
                 (false, true) => return Some(tr("] 적 통과 확인", "] Check landing")),
                 (false, false) => {}
             }
-            return match (down, up) {
-                (true, true) if pass_down && pass_up => {
-                    Some(tr("[ ] 적 옆으로 통과", "[ ] Ride past enemy"))
-                }
-                (true, true) if pass_down => Some(tr("[ 적 통과  ] 상승", "[ pass  ] up")),
-                (true, true) if pass_up => Some(tr("[ 하강  ] 적 통과", "[ down  ] pass")),
-                (true, false) if pass_down => {
-                    Some(tr("[ 적 옆으로 하강", "[ Ride down past enemy"))
-                }
-                (false, true) if pass_up => Some(tr("] 적 옆으로 상승", "] Ride up past enemy")),
-                (true, true) => Some(tr("[ 기승 하강  ] 상승", "[ ride down  ] up")),
-                (true, false) => Some(tr("[ 기승 하강", "[ Ride down")),
-                (false, true) => Some(tr("] 기승 상승", "] Ride up")),
-                (false, false) => [Vertical::Down, Vertical::Up]
-                    .into_iter()
-                    .find_map(|dir| game.world.mount_stair_block(dir))
-                    .map(|block| match block {
-                        crt_core::MountStairBlock::Stairs => {
-                            tr("계단 앞에서 내리기", "Dismount for stairs")
-                        }
-                        crt_core::MountStairBlock::Ladder => {
-                            tr("사다리 앞에서 내리기", "Dismount for ladder")
-                        }
+            if riding || pass_down || pass_up {
+                return match (down, up) {
+                    (true, true) if pass_down && pass_up => Some(if riding {
+                        tr("[ ] 적 옆으로 통과", "[ ] Ride past enemy")
+                    } else {
+                        tr("[ ] 적 옆으로 통과", "[ ] Pass enemy")
                     }),
-            };
+                    (true, true) if pass_down => Some(tr("[ 적 통과  ] 상승", "[ pass  ] up")),
+                    (true, true) if pass_up => Some(tr("[ 하강  ] 적 통과", "[ down  ] pass")),
+                    (true, false) if pass_down => Some(if riding {
+                        tr("[ 적 옆으로 하강", "[ Ride down past enemy")
+                    } else {
+                        tr("[ 적 옆으로 하강", "[ Pass enemy down")
+                    }),
+                    (false, true) if pass_up => Some(if riding {
+                        tr("] 적 옆으로 상승", "] Ride up past enemy")
+                    } else {
+                        tr("] 적 옆으로 상승", "] Pass enemy up")
+                    }),
+                    (true, true) => Some(tr("[ 기승 하강  ] 상승", "[ ride down  ] up")),
+                    (true, false) => Some(tr("[ 기승 하강", "[ Ride down")),
+                    (false, true) => Some(tr("] 기승 상승", "] Ride up")),
+                    (false, false) => [Vertical::Down, Vertical::Up]
+                        .into_iter()
+                        .find_map(|dir| game.world.mount_stair_block(dir))
+                        .map(|block| match block {
+                            crt_core::MountStairBlock::Stairs => {
+                                tr("계단 앞에서 내리기", "Dismount for stairs")
+                            }
+                            crt_core::MountStairBlock::Ladder => {
+                                tr("사다리 앞에서 내리기", "Dismount for ladder")
+                            }
+                        }),
+                };
+            }
         }
         let lift = game
             .world

@@ -424,8 +424,12 @@ impl Language {
             let leading = animals && super::campaign::led_stair_pet(mission);
             let riding = world.native_mount_stairs_enabled() && world.is_riding();
             if down {
-                let label = if riding && world.native_stair_bypass(Vertical::Down).is_some() {
-                    tr("적 옆으로 하강", "Ride down past enemy")
+                let label = if world.native_stair_bypass(Vertical::Down).is_some() {
+                    if riding {
+                        tr("적 옆으로 하강", "Ride down past enemy")
+                    } else {
+                        tr("적 옆으로 하강", "Pass enemy down")
+                    }
                 } else if leading {
                     tr("아래층 · 목줄로 동행 가능", "Descend · led pets may follow")
                 } else if animals {
@@ -438,8 +442,12 @@ impl Language {
                 items.push(('[', label));
             }
             if up {
-                let label = if riding && world.native_stair_bypass(Vertical::Up).is_some() {
-                    tr("적 옆으로 상승", "Ride up past enemy")
+                let label = if world.native_stair_bypass(Vertical::Up).is_some() {
+                    if riding {
+                        tr("적 옆으로 상승", "Ride up past enemy")
+                    } else {
+                        tr("적 옆으로 상승", "Pass enemy up")
+                    }
                 } else if leading {
                     tr("위층 · 목줄로 동행 가능", "Ascend · led pets may follow")
                 } else if animals {
