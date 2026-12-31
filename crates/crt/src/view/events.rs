@@ -84,6 +84,10 @@ impl View {
                 "  근처에 아이봇이 급강하했습니다!",
                 "  An eyebot swoops down nearby!",
             ),
+            TimedEventNotice::RootsCrumble => self.language.text(
+                "  주변의 뿌리들이 갈라지고 부서지기 시작합니다.",
+                "  The surrounding roots begin to crack and crumble.",
+            ),
         };
         Some(self.paint(DANGER, fit_name(text, cols.into())))
     }

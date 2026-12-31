@@ -84,6 +84,9 @@ pub enum Happening {
     MarlossThreshold,
     ExhumesGrave,
     TriggersAlarm,
+    /// A triffid grove collapsed after its heart died (BN
+    /// `destroys_triffid_grove`, `#485`).
+    DestroysTriffidGrove,
 }
 
 /// Longest id or name in a row, in bytes.
@@ -122,7 +125,8 @@ impl Happening {
             | Self::MycusThreshold
             | Self::MarlossThreshold
             | Self::ExhumesGrave
-            | Self::TriggersAlarm => true,
+            | Self::TriggersAlarm
+            | Self::DestroysTriffidGrove => true,
         }
     }
 }

@@ -185,6 +185,7 @@ fn happening(kind: &str, fields: Data) -> Option<Happening> {
         "crosses_mycus_threshold" => Happening::MycusThreshold,
         "exhumes_grave" => Happening::ExhumesGrave,
         "triggers_alarm" => Happening::TriggersAlarm,
+        "destroys_triffid_grove" => Happening::DestroysTriffidGrove,
         _ => return None,
     })
 }

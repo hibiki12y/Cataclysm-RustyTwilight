@@ -538,6 +538,7 @@ pub const W_NECROPOLIS_CLEARANCE: u16 = 55; // CPT/SFC clearance works in standa
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)
+pub const W_TRIFFID_HEART_NOTICE: u16 = OPEN; // #485 triffid heart crumble notice + destroys_triffid_grove stat
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_SPAWN_NO_FLOOR: u16 = 41; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
 pub const W_MONSTER_SIGHT_SHADOWCAST: u16 = 42; // match can_see_monster to gaze shadowcast and clairvoyance (#363)
