@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::{ClockStart, Mission, PickupMode, Start};
 use crate::{controls::Session, view::Language};
 
+mod advanced;
 mod chapters;
 mod scene;
 

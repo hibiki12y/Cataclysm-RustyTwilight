@@ -2,19 +2,23 @@
 use anyhow::{Context, Result};
 use crt_core::{BodyPart, InjuryKind, World};
 
-use super::{Chapter, Goal, Scene, Spot, Words};
+use super::{
+    advanced::{ALONE, CRAFT, DARK, DRIVE, FIGHT, TRIGGER},
+    Chapter, Goal, Scene, Spot, Words,
+};
 
-pub(crate) static CHAPTERS: &[Chapter] = &[DOOR, PACK, BODY];
+pub(crate) static CHAPTERS: &[Chapter] =
+    &[DOOR, PACK, BODY, FIGHT, TRIGGER, DARK, CRAFT, DRIVE, ALONE];
 
-fn nothing(_: &mut World) -> Result<()> {
+pub(super) fn nothing(_: &mut World) -> Result<()> {
     Ok(())
 }
 
-fn never(_: &Scene) -> Option<Words> {
+pub(super) fn never(_: &Scene) -> Option<Words> {
     None
 }
 
-fn give(world: &mut World, id: &str, count: usize) -> Result<()> {
+pub(super) fn give(world: &mut World, id: &str, count: usize) -> Result<()> {
     let kind = world.map().catalog().item_kind(id);
     let kind = kind.with_context(|| format!("missing {id}"))?;
     for _ in 0..count {
