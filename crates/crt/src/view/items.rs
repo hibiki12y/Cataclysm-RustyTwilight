@@ -232,7 +232,15 @@ impl View {
                 return format!("{charges}/{capacity}");
             }
         }
+        if let Some(charges) = self.pack_amount(world, it.id) {
+            return format!("×{charges}");
+        }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
+    }
+
+    /// BN `item::display_name` tells the charges of a pack: cigarettes (20).
+    pub(super) fn pack_amount(&self, world: &World, id: u64) -> Option<u16> {
+        world.pack_charges(id).filter(|&charges| charges > 1)
     }
 
     /// BN `item::tname` puts the drink or the only thing inside in front of

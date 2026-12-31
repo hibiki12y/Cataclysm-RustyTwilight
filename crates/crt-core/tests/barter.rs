@@ -6,8 +6,8 @@
 use crt_core::{
     character::CharacterProfile,
     community::{CommunityCatalog, Deal, NpcAction, Refusal},
-    Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, Wave, World,
-    WorldNews,
+    Action, Calendar, Catalog, Direction, MapSpec, Outcome, PickupGear, Point, Survivor, Wave,
+    World, WorldNews,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -836,6 +836,71 @@ fn the_held_thing_is_sold_out_of_the_hands() {
     let gone = data().item_definition("hammer").unwrap().weight_for(1);
     assert_eq!(w.load().weight_mg, weight - gone);
     setup.resume(&w);
+}
+
+/// What: a chosen number of packs is sold out of a pile in the hands, and the
+/// rest stays there. Why: BN prices the held stack by its charges and asks how
+/// many go, but no held pile could be sold here. How: hold three packs of
+/// nails and a half, sell two and then the last full one, look at price,
+/// weight and stock, save and load, and confirm release 0.223.0 keeps
+/// `held_packs` disabled.
+#[test]
+fn a_part_of_a_held_pile_is_sold() {
+    let setup = Setup::new("guide");
+    let mut w = setup.start();
+    let price = {
+        let mut other = setup.start();
+        let nails = carry(&mut other, "nail", 1);
+        other.npc_sell_price(ID, nails[0]).unwrap()
+    };
+    let at = w.player().neighbor(Direction::South).unwrap();
+    let nails = [0; 4].map(|_| w.place_single_by_id(at, "nail").unwrap());
+    let full = w.item_units(nails[0]);
+    let id = nails[0];
+    w.wield_materials(id, 3 * full + full / 2, PickupGear::Wield)
+        .unwrap();
+    let id = w.weapon_instance().unwrap_or(id);
+    assert_eq!(w.item_units(id), 3 * full + full / 2);
+    assert_eq!(w.held_packs(id), Some(3));
+    assert_eq!(w.npc_sell_price(ID, id), Some(price));
+    let sell = |packs: u16| Deal {
+        packs: [(id, packs)].into(),
+        forgive: true,
+        ..deal(&[id], &[])
+    };
+    for packs in [0, 4] {
+        assert!(w.trade_quote(ID, &sell(packs), 0).is_err(), "{packs}");
+    }
+    let mut w = {
+        let quote = w.trade_quote(ID, &sell(2), 0).unwrap();
+        assert_eq!(quote.given, 2 * i64::from(price));
+        let weight = w.load().weight_mg;
+        barter(&mut w, sell(2)).unwrap();
+        let def = data().item_definition("nail").unwrap();
+        let gone = def.weight_for(2 * full as u16);
+        assert_eq!(w.load().weight_mg, weight - gone);
+        setup.resume(&w)
+    };
+    assert_eq!(w.held_packs(id), Some(1));
+    barter(&mut w, sell(1)).unwrap();
+    assert_eq!(w.weapon_instance(), Some(id));
+    assert_eq!(w.item_units(id), full / 2);
+    assert_eq!((w.held_packs(id), w.npc_sell_price(ID, id)), (None, None));
+    assert_eq!(w.npc(ID).unwrap().stock["nail"], 3);
+    setup.resume(&w);
+
+    let old_setup = Setup {
+        wave: Wave::of_release("0.223.0").unwrap(),
+        ..Setup::new("guide")
+    };
+    let mut old = old_setup.start();
+    let at = old.player().neighbor(Direction::South).unwrap();
+    let nails = [0; 2].map(|_| old.place_single_by_id(at, "nail").unwrap());
+    let full = old.item_units(nails[0]);
+    old.wield_materials(nails[0], 2 * full, PickupGear::Wield)
+        .unwrap();
+    let id = old.weapon_instance().unwrap_or(nails[0]);
+    assert_eq!(old.held_packs(id), None);
 }
 
 /// What: the barkeeper of the Tacoma ranch sells drinks in full containers.
