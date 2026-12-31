@@ -2982,8 +2982,9 @@ impl Snapshot {
         // The terminal fits a single row. The web map needs the whole
         // warning to substitute the current bindings for both shortcuts.
         if let Some(Notice::Kept(message)) = &game.notice {
+            // Surface `Said` refusals in panels and vehicle controls as well as on the map (#395).
             if web
-                && game.mode == Mode::Move
+                && matches!(game.mode, Mode::Move | Mode::Panel | Mode::Vehicle)
                 && game.refused.flatten().is_none()
                 && message.tone() == Tone::Warn
             {

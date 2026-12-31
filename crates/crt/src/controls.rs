@@ -1491,14 +1491,26 @@ impl<'a> Session<'a> {
         }
         // A rider walks: his keys are those of the map.
         let rider = self.mission.world.rider();
+        // BN `ACTION_SMASH` (`s` -> `'X'`) pulls the handbrake while driving (#391).
+        let drive_key = if original == 'X'
+            && matches!(origin, KeyOrigin::Player)
+            && !self.mission.world.passenger_only()
+        {
+            '5'
+        } else {
+            key
+        };
         if self.mode == Mode::Move
             && !rider
             && self.mission.world.boarded_vehicle().is_some()
-            && matches!(key, 'w' | 's' | 'a' | 'd' | '7' | '9' | '1' | '3' | '5' | '.')
+            && matches!(
+                drive_key,
+                'w' | 's' | 'a' | 'd' | '7' | '9' | '1' | '3' | '5' | '.'
+            )
             // Whoever hangs in the air just waits there.
-            && !(matches!(key, '5' | '.') && self.mission.world.hovers())
+            && !(matches!(drive_key, '5' | '.') && self.mission.world.hovers())
         {
-            return self.vehicle_key(key);
+            return self.vehicle_key(drive_key);
         }
         // At the controls the stair keys change the altitude.
         if self.mode == Mode::Move
