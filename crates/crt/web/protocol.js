@@ -2123,6 +2123,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 'r' || key === 'R') return offered('x') ? character('x') : null;
     }
   }
+  if (snapshot.hud?.finished && snapshot.list?.id === 'victory' && (key === 'r' || key === 'R')) {
+    return command({ cmd: 'restart' });
+  }
   if (['p', 'P', 'r', 'R'].includes(key)) return null;
   return pressDomKey(key);
 }
