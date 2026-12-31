@@ -4404,6 +4404,22 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
   ]) hints.appendChild(el('div', 'om-bn-hint', text));
   const here = at => at.every((v, i) => v === tiles.center[i]);
   const state = mapNotes.get(modal);
+  const travel = overmapTravelCommand(sheet);
+  if (travel) {
+    const repeat = atTravelDestination(sheet);
+    const label = repeat
+      ? t('이동 확인', 'Confirm travel')
+      : t('경로 미리보기', 'Preview route');
+    const row = el('button', 'om-bn-key om-bn-travel' + (repeat ? ' om-bn-on' : ''), `W - ${label}`);
+    row.type = 'button';
+    row.tabIndex = -1;
+    row.disabled = Boolean(handlers.travelPending?.());
+    row.setAttribute('aria-keyshortcuts', 'Shift+W');
+    row.addEventListener('click', () => {
+      if (!row.disabled && !state?.dialog && handlers.onCommand(travel) !== false) row.disabled = true;
+    });
+    hints.appendChild(row);
+  }
   const press = key => () => handlers.onCommand({ cmd: 'key', key });
   // Stay in step with a note tool that is missing or disabled.
   const tool = key => {

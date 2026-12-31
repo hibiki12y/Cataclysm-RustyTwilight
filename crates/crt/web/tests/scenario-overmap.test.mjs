@@ -511,6 +511,39 @@ test('the overmap sidebar measures the active mission and never the waypoint', t
   assert.match(render([-9, -4, 1]), /Distance to active mission:7 tilesAbove us/);
 });
 
+/// What: the wide overmap sidebar exposes a clickable W route/confirm button
+/// because `.modal-footer` is hidden in landscape `.om-bn-side` layouts (#308).
+/// Why: rotating a touch tablet hid `[W] Travel` with no way to tap confirm.
+/// How: render `overmapSidebar` with preview/destination/pending/watch states.
+test('the wide overmap sidebar keeps a clickable W travel button (#308)', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const center = [-16, -4, 0];
+  const sent = [];
+  let pending = false;
+  const render = (travel, role = 'player', lang = 'en') => {
+    snapshot.map_notes = { center, entries: [], explored: [], path: [], player: [-15, -4, 0], travel };
+    snapshot.chart_tiles = { center, size: [63, 29] };
+    renderScreenModal(modal, snapshot, role, lang, {
+      keymap: 'bn', onCommand: cmd => sent.push(cmd), drawChart() {}, travelPending: () => pending,
+    });
+    return find(modal, 'om-bn-travel');
+  };
+  assert.equal(render(), undefined);
+  const preview = render({ serial: 4, path: [], confirm: false });
+  assert.equal(text(preview), 'W - Preview route');
+  assert.equal(preview.attributes['aria-keyshortcuts'], 'Shift+W');
+  const confirm = render({ serial: 5, path: [center], confirm: false }, 'player', 'ko');
+  assert.equal(text(confirm), 'W - 이동 확인');
+  assert.match(confirm.className, /\bom-bn-on\b/);
+  confirm.handlers.click();
+  confirm.handlers.click();
+  assert.deepEqual(sent, [{ cmd: 'map_note', at: center, action: { op: 'travel', serial: 5 } }]);
+  pending = true;
+  assert.equal(render({ serial: 5, path: [center], confirm: false }).disabled, true);
+  assert.equal(render({ serial: 5, path: [center], confirm: false }, 'watch'), undefined);
+});
+
 /// The W button belongs in the footer so the phone's pan and mark rows do
 /// not move. Only a fresh server preview should scroll the legend to it.
 test('overmap travel reuses the shown serial and leaves the phone legend in place', t => {

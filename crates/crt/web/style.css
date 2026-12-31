@@ -4805,6 +4805,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     cursor: pointer;
   }
   .om-bn-key.om-bn-on { color: var(--bn-lmagenta); }
+  .om-bn-key.om-bn-travel.om-bn-on { color: var(--bn-lcyan); font-weight: 700; }
   .om-bn-key:disabled { cursor: default; }
   .om-bn-key:hover:not(:disabled) { background: var(--bn-select); }
   .om-bn-foot { order: 2; margin-top: auto; }
