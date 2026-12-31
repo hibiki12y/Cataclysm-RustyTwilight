@@ -995,3 +995,75 @@ fn taking_aspirin_completes_painkiller_goal_between_ticks() {
     assert!(player.scene().world().native_modifier_active("pkill1"));
     player.met("painkiller");
 }
+
+/// What: terminal tutorial screens show goal instructions and due hints in
+/// 80x24 without overflowing the terminal height. Why: `screen.notice` is
+/// always occupied by the vitals/weather header row, so the old `is_none()`
+/// check never rendered `GoalPanel::advice()`. How: render `View::frame` for
+/// `door` in both KO and EN initially and after 15 waits, asserting the
+/// rendered text includes `advice()` (fitted to 78 cols) in at most 24 lines.
+#[test]
+fn terminal_tutorial_displays_goal_advice_and_due_hints_within_80x24() {
+    let mut player = Player::new("door");
+    for language in [Language::Ko, Language::En] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let panel = GoalPanel::new(&player.game, language, false).unwrap();
+        let prefix: String = panel.advice().replace('\n', " ").chars().take(12).collect();
+        let frame = view.frame(&player.game, 80, 24);
+        assert!(frame.lines().count() <= 24, "{frame}");
+        assert!(frame.contains(&prefix), "missing {prefix:?} in:\n{frame}");
+    }
+    player.keys("555555555555555");
+    for language in [Language::Ko, Language::En] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let panel = GoalPanel::new(&player.game, language, false).unwrap();
+        assert_eq!(panel.level, 1);
+        let prefix: String = panel.advice().replace('\n', " ").chars().take(12).collect();
+        let frame = view.frame(&player.game, 80, 24);
+        assert!(frame.lines().count() <= 24, "{frame}");
+        assert!(
+            frame.contains(&prefix),
+            "missing hint {prefix:?} in:\n{frame}"
+        );
+    }
+}
+
+/// What: tutorial Ch 8 (`drive`, `reach`) tells players to press the vehicle
+/// menu key again before coasting, and the vehicle action bar labels `b` as
+/// Exit/하차 once seated. Why: plain `.` in move mode does not roll a moving
+/// vehicle forward, and showing `[b] Board` while seated contradicts `B exit`.
+/// How: board the car, start its engine, inspect `GoalPanel::text` in KO/EN
+/// and the `Mode::Vehicle` action list for key `'b'`.
+#[test]
+fn drive_chapter_explains_coasting_and_labels_exit_when_seated() {
+    let mut player = Player::new("drive");
+    player.keys("v$b$e");
+    player.met("board");
+    player.met("start");
+    for language in [Language::Ko, Language::En] {
+        let panel = GoalPanel::new(&player.game, language, false).unwrap();
+        assert_eq!(
+            panel.text.matches("<press_control_vehicle>").count(),
+            2,
+            "{}",
+            panel.text
+        );
+        assert!(panel.text.contains("<press_pause>"), "{}", panel.text);
+    }
+    player.keys("$");
+    for (language, expected) in [(Language::Ko, "하차"), (Language::En, "Exit")] {
+        let (_, actions) = language.actions(&player.game);
+        let label = actions
+            .iter()
+            .find(|(key, _)| *key == 'b')
+            .expect("b action")
+            .1;
+        assert_eq!(label, expected);
+    }
+}

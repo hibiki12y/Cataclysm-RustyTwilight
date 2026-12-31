@@ -858,4 +858,16 @@ mod tests {
         let letters = text.chars().filter(|&c| c == '漢').count();
         assert!(letters > 0 && letters <= 128, "{letters} {text}");
     }
+
+    /// What: bundled Korean translation tables spell 콘크리트 and 레이저
+    /// accurately instead of 콘트리트 / 레이져. Why: prevent regressions of
+    /// reported Korean typos across map tile descriptions and laser items.
+    /// How: scan every bundled TSV row returned by `rows()`.
+    #[test]
+    fn bundled_korean_tables_spell_concrete_and_laser_correctly() {
+        for row in super::rows() {
+            assert!(!row.contains("콘트리트"), "typo in row: {row}");
+            assert!(!row.contains("레이져"), "typo in row: {row}");
+        }
+    }
 }

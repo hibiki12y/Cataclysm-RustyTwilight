@@ -360,15 +360,6 @@ impl View {
         let raw = self.frame_content(game, size.0, size.1, draw_map);
         let mut screen = Screen::parse(&raw, game, size);
         self.apply_refusal(&mut screen, game, size);
-        // The terminal has no panel for the goals. Its notice row says how to
-        // reach the one of now while nothing else needs the row.
-        if draw_map && screen.notice.is_none() {
-            if let Some(goals) = super::tutorial::GoalPanel::new(game, self.language, false) {
-                let advice = goals.advice().replace('\n', " ");
-                let text = fit_name(&advice, usize::from(size.0));
-                screen.notice = spans(&self.paint(super::AMBER, text)).0.pop();
-            }
-        }
         screen
     }
 
