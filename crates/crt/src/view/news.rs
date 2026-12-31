@@ -17,10 +17,11 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews, called: Called) -> Optio
     let message = match news {
         WorldNews::Achievement(id) => {
             let name = &catalog.achievements_catalog().ok()?.get(id)?.name;
+            let [ko, en] = said_languages().map(|language| language.data_text("achievement", name));
             Message::new(
                 Tone::Good,
-                &format!("도전과제를 달성했습니다: \"{name}\""),
-                &format!("You completed the achievement \"{name}\"."),
+                &format!("도전과제를 달성했습니다: \"{ko}\""),
+                &format!("You completed the achievement \"{en}\"."),
             )
         }
         WorldNews::Hallu(phase) => {
