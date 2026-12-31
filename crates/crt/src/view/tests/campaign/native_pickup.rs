@@ -192,7 +192,8 @@ fn an_imported_survivor_marks_things_in_the_pickup_window() {
 /// part of a pile that no bag holds asks the same question about that part.
 /// Why: BN keeps the pieces in one item, so its hands never take only one.
 /// How: lay two packs down, hold them with free hands, with a knife that
-/// goes into a backpack and with one that has no pocket, answer, load and replay.
+/// goes into a backpack and with one that has no pocket, and with a glass of
+/// wine, answer, load and replay.
 #[test]
 fn w_in_the_pickup_window_takes_the_whole_pile() {
     let ground = || json!([{"typeid":"jerky","charges":3},{"typeid":"jerky","charges":2}]);
@@ -204,6 +205,12 @@ fn w_in_the_pickup_window_takes_the_whole_pile() {
             5,
         ),
         (json!({"weapon":{"typeid":"pockknife"}}), "gw2", 5),
+        (
+            json!({"weapon":{"typeid":"glass","contents":{"items":[
+                {"typeid":"wine_noir","charges":10}]}}}),
+            "gw2",
+            5,
+        ),
         (json!({}), "g4l\nw", 4),
     ] {
         let start = || survivor(gear.clone(), ground());

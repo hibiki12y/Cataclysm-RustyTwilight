@@ -5,7 +5,7 @@ use crate::{
         tests::{assert_same, shelter, Table},
         Command, Input, Refused,
     },
-    controls::gear_testing::{check_frames, game, give, reload},
+    controls::gear_testing::{check_frames, game, give, packed, reload},
     mission::CampaignRules,
     view::panels::current,
 };
@@ -734,6 +734,91 @@ fn w_on_a_holster_offers_the_pistol_in_it() {
         assert_eq!(world.nested(holster).next().is_none(), draws);
         if draws {
             assert_eq!(world.instance(holster).unwrap().position, place);
+        }
+        let (mut again, ..) = start();
+        again.replay(run.commands()).unwrap();
+        assert_same(&run, &again, "the answer");
+    }
+}
+
+/// What: `w` with a full bag asks where the held item goes, and then takes
+/// the chosen thing of the bag or of the floor. The held item itself can be
+/// put away in the same way.
+/// Why: BN `Character::unwield` lists every place of `dispose_item`. The list
+/// here only said that there is no room.
+/// How: hold a hammer, a satchel or a pistol with its holster on, fill the
+/// bag with rocks, choose the knife, reload the question, answer it and make
+/// the same world again from the history.
+#[test]
+fn w_with_a_full_bag_asks_where_the_held_item_goes() {
+    for (held, key, chosen, lies) in [
+        ("hammer", '2', "pockknife", false),
+        ("hammer", '2', "pockknife", true),
+        ("hammer", '2', "hammer", false),
+        ("fanny", '3', "pockknife", false),
+        ("glock_19", '4', "pockknife", false),
+    ] {
+        let start = || {
+            let (mut run, _, ids) = packed(&["fanny", "bholster"], &[held, "pockknife"]);
+            let world = &mut run.mission.world;
+            assert!(matches!(
+                world.apply(Action::Wield(ids[0])),
+                Outcome::Wielded(_)
+            ));
+            let here = world.player();
+            let at = Direction::ALL
+                .into_iter()
+                .filter_map(|dir| here.neighbor(dir))
+                .find(|&at| world.can_pick_up_at(at) && world.map().standing_cost(at).is_some())
+                .unwrap();
+            if lies {
+                let (id, count, position) = (ids[1], 1, at);
+                let drop = Action::Drop {
+                    id,
+                    count,
+                    position,
+                };
+                assert!(matches!(world.apply(drop), Outcome::Dropped(_)));
+            }
+            loop {
+                let rock = world.place_single_by_id(at, "rock").unwrap();
+                if !matches!(world.apply(Action::Pickup(rock)), Outcome::PickedUp(_)) {
+                    break;
+                }
+            }
+            (run, ids[0], ids[1])
+        };
+        let (mut run, old, knife) = start();
+        let holster = run.mission.world.worn_armor_ids().last().unwrap();
+        let target = if chosen == held { old } else { knife };
+        assert_eq!(run.mission.world.weapon_instance(), Some(old));
+        let mut desk = Table::new(&run);
+        open(&mut desk, &mut run, "wield");
+        assert!(sheet_row(&run, target)["denial"].is_null());
+        select(&mut desk, &mut run, target);
+        let selected = run.menu.id.unwrap();
+        desk.press(Input::Enter, &mut run);
+        let list = current(&run, Language::En).unwrap();
+        assert!(list.title.starts_with("Stop wielding"), "{}", list.title);
+        assert!(!list.rows[0].enabled, "the bag is full");
+        assert!(list.rows[key as usize - '1' as usize].enabled);
+        check_frames(&run, |language| {
+            vec![language.text("물건 버리기", "Drop item").to_owned()]
+        });
+        let mut run = {
+            let copy = reload(&run);
+            assert_same(&run, &copy, "the open question");
+            copy
+        };
+        Table::new(&run).press(Input::Char(key), &mut run);
+        assert_eq!(run.mode, Mode::Move);
+        let world = &run.mission.world;
+        let now = (target != old).then_some(selected);
+        assert_eq!(world.weapon_instance(), now, "{held} {chosen}");
+        match key {
+            '2' => assert_eq!(world.instance(old).unwrap().position, Some(world.player())),
+            '3' => assert!(world.worn_armor_ids().any(|id| id == old)),
+            _ => assert!(world.nested(holster).any(|it| it.id == old)),
         }
         let (mut again, ..) = start();
         again.replay(run.commands()).unwrap();
