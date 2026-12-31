@@ -31,6 +31,10 @@ impl<'a> World<'a> {
             let second = self.elapsed_moves / u64::from(MOVES_PER_TURN);
             self.shorten_effect("darkness", u32::MAX, second);
         }
+        if deaths.contains("RATKING") && self.in_wave(gates::COMBAT_RATKING_CURSE) {
+            let second = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+            self.shorten_effect("rat", u32::MAX, second);
+        }
         if run_breathers && deaths.contains("KILL_BREATHERS") {
             self.death_kill_breathers();
         }

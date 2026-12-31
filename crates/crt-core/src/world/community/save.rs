@@ -453,7 +453,10 @@ impl World<'_> {
             &starting_factions,
             [initial, own.or_else(|| self.training())],
             self.map.catalog(),
-            self.in_wave(super::super::gates::NPC_CLASS_LESSON),
+            super::events::RestoreFlags {
+                class_lessons: self.in_wave(super::super::gates::NPC_CLASS_LESSON),
+                standard_clearance: self.in_wave(super::super::gates::W_NECROPOLIS_CLEARANCE),
+            },
         )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())

@@ -459,3 +459,55 @@ fn necropolis_conversation_gives_one_report() {
     assert!(!offers(&w, captain, ask));
     assert!(w.interact_npc(captain, NpcAction::Talk).is_err());
 }
+
+/// What: in a standard campaign (without `with_necropolis`), CPT blocks
+/// uncredentialed civilians (including `badge_marshal` only carried in a bag)
+/// from accepting `MISSION_OLD_GUARD_NEC_1`, lets a soldier grant clearance
+/// via the normal dialogue reply, lets them accept `LOCATE`, lets SFC hand
+/// over `necropolis_freq`, and reloads cleanly (#482).
+/// Why: `underground_issuer()` previously returned `false` outside preselected
+/// expedition starts, locking credential replies with `TalkLock::Mission`.
+/// How: build a plain `community_catalog()` world with `CAPTAIN` and `COMMO`.
+#[test]
+fn standard_campaign_necropolis_clearance_blocks_civilian_and_unlocks_soldier() {
+    let d = data();
+    let rules = d.data.community_catalog().unwrap();
+    let make_world = |traits: &[&str]| {
+        let mut w = base(rules, CAPTAIN);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(d.data), 0);
+        w.set_survivor(profile.survivor(d.data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_mutations(traits).unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.spawn_npc(COMMO, at(1, 1)).unwrap();
+        w
+    };
+
+    // Uncredentialed civilian with badge only carried (not worn) stays blocked.
+    let mut civ = make_world(&[]);
+    let _badge = civ
+        .give_starting_item(d.data.item_kind("badge_marshal").unwrap())
+        .unwrap();
+    assert_eq!(civ.vault_topic(1), None);
+    assert!(!civ.expedition_offer(1));
+    assert!(civ.interact_npc(1, NpcAction::Accept).is_err());
+
+    // Soldier unlocks clearance through CPT's normal dialogue reply and gets frequencies from SFC.
+    let initial = make_world(&["PROF_MILITARY"]);
+    let mut w = initial.clone();
+    assert_eq!(w.vault_clearance_topic(1), Some(VaultTopic::Military));
+    assert!(!w.expedition_offer(1));
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    let military = "This seems like a military matter to me, I'm here to assist.";
+    assert!(offers(&w, 1, military), "military reply must be unlocked");
+    answer(&mut w, 1, military);
+    assert!(w.expedition_offer(1));
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    assert_eq!(w.vault_topic(2), Some(VaultTopic::Frequencies));
+    let freq = w.interact_npc(2, NpcAction::Talk).unwrap().received;
+    assert_eq!(freq.len(), 1);
+    assert_eq!(w.item_id(w.instance(freq[0]).unwrap().kind), LIST);
+    let _ = resume(&initial, &w, None);
+}

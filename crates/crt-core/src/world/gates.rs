@@ -61,9 +61,10 @@
 // Release 0.258.0 ended at acc5ec423ea1d8e1bf4d4f6111b1ee76e919742d.
 // Release 0.259.0 ended at a3bea34da055c79ff877b78acfe6f4edaddbb6f4.
 // Release 0.260.0 ended at ad139e7d530a16f93056c8cac120b512e02e5f22.
+// Release 0.261.0 ended at 2999fadbb11fd179e872a51b25298276b0579945.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 54;
+pub const OPEN: u16 = 55;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -174,6 +175,7 @@ pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = 3; // C10
 pub const COMBAT_SWARM_ATTACKS: u16 = 3; // C03, C10
+pub const COMBAT_RATKING_CURSE: u16 = OPEN; // RATKING applies 3m rat effect within 10 tiles and clears on death (#493)
 pub const COMBAT_TEMPLE_TRAPS: u16 = 3; // C16
 pub const COMBAT_TIMED_SUMMONS: u16 = 3; // C06, C09
 pub const COMBAT_TOOLS: u16 = 3; // C15
@@ -286,7 +288,7 @@ pub const LUA_PERKS: u16 = 3; // L02
 pub const LUA_WORLD_HOOKS: u16 = 3; // L01
 pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
-pub const MAGIC_ARCANA_EXERTION: u16 = OPEN; // #519 magic_sign_exertion aftermath and Arcana sign spells
+pub const MAGIC_ARCANA_EXERTION: u16 = 54; // #519 magic_sign_exertion aftermath and Arcana sign spells
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)
@@ -516,7 +518,7 @@ pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memo
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
 pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
-pub const W_SRCF_NEIGHBOR_CONTROL: u16 = OPEN; // find and prepare sarcophagus elevator controls in adjacent 120x120 area (#507)
+pub const W_SRCF_NEIGHBOR_CONTROL: u16 = 54; // find and prepare sarcophagus elevator controls in adjacent 120x120 area (#507)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
@@ -524,9 +526,10 @@ pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
+pub const W_NECROPOLIS_CLEARANCE: u16 = OPEN; // CPT/SFC clearance works in standard games too (#482)
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
-pub const W_TRIFFID_HEART_COLLAPSE: u16 = OPEN; // schedule RootsDie 10m after killing triffid heart (#485)
+pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_SPAWN_NO_FLOOR: u16 = 41; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
 pub const W_MONSTER_SIGHT_SHADOWCAST: u16 = 42; // match can_see_monster to gaze shadowcast and clairvoyance (#363)
@@ -538,4 +541,4 @@ pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from base
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
-pub const W_SUBMERGED_BEDS: u16 = OPEN; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)
+pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)
