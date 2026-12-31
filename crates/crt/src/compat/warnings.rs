@@ -448,6 +448,7 @@ mod tests {
             "loot_zones/import.rs",
             "consumption/history.rs",
             "statistics/import.rs",
+            "vehicles/decks/arrivals.rs",
             "../character/training/ledger.rs",
         ]
         .map(|file| fs::read_to_string(core.join(file)).unwrap())

@@ -23,9 +23,10 @@
 // Release 0.220.0 ended at 23c04f1c64cd28ad9fd63a31004bbfa40689f5c2.
 // Release 0.221.0 ended at 7181e94070eea727359eb30e3d46cd02331fabd6.
 // Release 0.222.0 ended at cad79c04fc235412542bc8c4368a5a294c8ae0b6.
+// Release 0.223.0 ended at 3aaba26ac94d00c82949eb05c8a5c2b3d4b4277e.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 16;
+pub const OPEN: u16 = 17;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -132,6 +133,7 @@ pub const COMBAT_UNCANNY_ATTACKS: u16 = 3; // C10
 pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
+pub const FURNITURE_ZONES: u16 = OPEN; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
 pub const F_PLANNED_MODULES: u16 = 3; // shared code
 pub const F_SITE_WORK: u16 = 3; // shared code
@@ -204,6 +206,7 @@ pub const ITEMS_WIELDED_COMPONENT: u16 = 4; // crafting_inventory takes primary_
 pub const ITEMS_WORK_HELPERS: u16 = 3; // I13
 pub const ITEMS_WIELD_ANY: u16 = 5; // Character::can_wield takes every solid item
 pub const ITEMS_WIELD_STACK: u16 = 11; // item::merge_charges, a whole pile in the hands
+pub const ITEMS_SELL_PILE: u16 = OPEN; // part of a held pile in item_pricing, unwield ask on full bag
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
@@ -345,7 +348,7 @@ pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
-pub const VEH_DECKS: u16 = OPEN; // B09, vehicles of several decks (BN 10803)
+pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FUEL_LEAK: u16 = 3; // V17

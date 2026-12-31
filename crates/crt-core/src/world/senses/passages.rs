@@ -53,6 +53,15 @@ impl Passage {
         self.upper == id || self.lower == id
     }
 
+    /// Whether a sound of the other floor arrives at this square.
+    pub(super) fn leads_to_square(&self, id: &str, at: Point) -> bool {
+        let arrives = |from: &str| {
+            self.from(from)
+                .is_some_and(|(_, to, p)| to == id && p == at)
+        };
+        arrives(&self.upper) || arrives(&self.lower)
+    }
+
     fn open(&self, ramps: bool, upper: &Map<'_>, lower: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
             LevelCoord::on_map(&self.upper, upper),

@@ -232,6 +232,8 @@ impl<'a> World<'a> {
         match outcome {
             Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Stowed(_) => None,
             Outcome::TooHeavy => Some(WieldDenial::TooHeavy),
+            // The survivor is asked where the held item goes.
+            Outcome::NoStorage if direct && self.can_dispose_of_weapon() => None,
             Outcome::NoStorage => Some(WieldDenial::NoRoom),
             _ => Some(WieldDenial::Unsuitable),
         }

@@ -740,8 +740,53 @@ fn a_key_without_a_use_does_not_end_a_trip() {
     assert_eq!(game.commands(), commands);
     table.done(Command::Stride {}, &mut game);
     assert!(game.mission.world.elapsed_moves() > moves);
+}
+
+/// What: a trip goes on after the survivor's sheet, the messages or the help
+/// were read. Why: `game::handle_key_blocking_activity` shows these three over
+/// the way, but a window used to end the trip. How: open each one between two
+/// steps. Meanwhile the route is out of sight, a late step does nothing, and
+/// the keys belong to the window. Closing it brings the same route back.
+/// A save from the window ends the trip as before.
+#[test]
+fn a_trip_goes_on_after_a_window_was_read() {
+    let (mut game, mut table) = on_the_way();
+    table.done(Command::Stride {}, &mut game);
+    let route = |table: &Table| status(&table.slots, table.walk.as_ref(), None).route;
+    let panel = |id: &str| Command::Panel { id: id.into() };
+    let press = |key| Command::Press { key };
+    for (open, inside) in [
+        (press(Input::Char('%')), Input::Char(']')),
+        (panel("messages"), Input::Down),
+        (panel("help"), Input::Down),
+    ] {
+        let (before, moves) = (route(&table), game.mission.world.elapsed_moves());
+        assert!(before.as_ref().unwrap().moving);
+        let commands = game.commands().to_owned();
+        table.done(open.clone(), &mut game);
+        assert_ne!(game.mode, Mode::Move, "{open:?}");
+        assert_eq!(route(&table), None, "{open:?}");
+        for late in [
+            Command::Stride {},
+            Command::StrideAhead {},
+            Command::Stop {},
+        ] {
+            assert!(matches!(table.send(late, &mut game), Reply::Ignored));
+        }
+        let _ = table.send(press(inside), &mut game);
+        assert_ne!(game.mode, Mode::Move, "{open:?}");
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move, "{open:?}");
+        assert_eq!(route(&table), before, "{open:?}");
+        assert_eq!(game.mission.world.elapsed_moves(), moves);
+        assert_eq!(game.commands(), commands);
+        table.done(Command::Stride {}, &mut game);
+        assert!(game.mission.world.elapsed_moves() > moves);
+    }
     table.press(Input::Char('%'), &mut game);
-    assert_eq!(game.mode, Mode::Character);
+    let _ = table.send(Command::Save {}, &mut game);
+    table.press(Input::Esc, &mut game);
+    assert!(table.walk.is_none());
 }
 
 /// Leave through a real open door and shut it from the next area so that

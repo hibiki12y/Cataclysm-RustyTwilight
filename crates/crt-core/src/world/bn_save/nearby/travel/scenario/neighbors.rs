@@ -1,5 +1,6 @@
 #[path = "neighbors/doors/tests.rs"]
 mod doors;
+mod furniture;
 mod transfer;
 
 use super::*;

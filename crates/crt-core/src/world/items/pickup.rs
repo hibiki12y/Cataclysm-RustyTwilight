@@ -154,6 +154,25 @@ impl World<'_> {
         worn.filter(move |&holster| self.can_holster(holster, id))
     }
 
+    /// Whether the hands can let go of what they hold now, somewhere else than
+    /// in the bag: BN `can_unwield` and an answer of `dispose_item`.
+    pub fn can_dispose_of_weapon(&self) -> bool {
+        if !self.in_wave(gates::ITEMS_SELL_PILE) {
+            return false;
+        }
+        let held = self.weapon_instance().and_then(|id| self.instance(id));
+        held.is_some_and(|it| {
+            let fixed = |def: &crate::ItemDefinition| def.flags.contains("NO_UNWIELD");
+            let drops = self.can_drop_at(self.player) && self.drop_cost(it.id, it.count).is_ok();
+            self.hp > 0
+                && self.cuffs_locked().is_none()
+                && !self.item_definition(it.kind).is_some_and(fixed)
+                && (drops
+                    || self.worn_holsters_for(it.id).next().is_some()
+                    || matches!(self.wear_change(it.id), Outcome::Worn(_)))
+        })
+    }
+
     /// The moves of BN `Character::dispose_item` for the weapon. They come on
     /// top of those of the pickup.
     pub fn disposal_moves(&self, gear: PickupGear) -> Option<u32> {

@@ -29,6 +29,9 @@ pub(crate) struct Draft {
     /// Filled containers to buy back.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub back: BTreeSet<u64>,
+    /// The packs of a pile in the hands, if more than one goes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub packs: BTreeMap<u64, u16>,
     /// The row of a private lesson that the goods pay for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lesson: Option<usize>,
@@ -38,15 +41,22 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    fn chosen(&self, row: &TradeRow) -> u16 {
+    pub(crate) fn chosen(&self, row: &TradeRow) -> u16 {
         match row.physical {
-            Some(id) => u16::from(self.give.contains(&id) || self.back.contains(&id)),
+            Some(id) if self.give.contains(&id) => self.packs.get(&id).copied().unwrap_or(1),
+            Some(id) => u16::from(self.back.contains(&id)),
             None => self.take.get(&row.name).copied().unwrap_or(0),
         }
     }
 
     /// `buying`: the row is in the list of the resident.
     fn set(&mut self, row: &TradeRow, amount: u16, buying: bool) {
+        if let Some(id) = row.physical {
+            self.packs.remove(&id);
+            if amount > 1 {
+                self.packs.insert(id, amount);
+            }
+        }
         match row.physical {
             Some(id) if amount > 0 && buying => {
                 self.back.insert(id);
@@ -73,6 +83,7 @@ impl Draft {
             take: self.take.clone(),
             give: self.give.clone(),
             back: self.back.clone(),
+            packs: self.packs.clone(),
             forgive,
         }
     }
@@ -179,6 +190,10 @@ impl CommunityMenu {
             .give
             .iter()
             .all(|id| mine.iter().any(|r| r.physical == Some(*id)))
+            && draft.packs.iter().all(|(id, &n)| {
+                let row = mine.iter().find(|r| r.physical == Some(*id));
+                draft.give.contains(id) && n > 1 && row.is_some_and(|r| n <= r.quantity)
+            })
             && draft
                 .back
                 .iter()
@@ -400,7 +415,6 @@ impl Session<'_> {
                 let row = rows.get(menu.index).context("no eligible items")?;
                 let mut draft = menu.draft();
                 let available = u32::from(row.quantity).min(u32::from(u16::MAX));
-                let available = if row.physical.is_some() { 1 } else { available };
                 let amount = match key {
                     // Digits already update the quote and are the legacy
                     // replay encoding. Right accepts that count, or all

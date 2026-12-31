@@ -751,24 +751,57 @@ impl World<'_> {
     /// it and keeps its age. A stronger one stays, unless the piece is pulled
     /// (`game::walk_move`).
     pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point, pulled: bool) {
-        if !self.in_wave(crate::gates::ITEMS_FIRESTARTING) {
-            return;
+        if let Some(fire) = self.lift_fire(from, pulled) {
+            self.set_down_fire(to, fire);
         }
-        let (old, new) = (index(&self.map, from), index(&self.map, to));
-        let Some(e) = &mut self.environment else {
+    }
+
+    /// The same between two visited areas.
+    pub(in crate::world) fn carry_fire_across(
+        &mut self,
+        (zone, from): (&str, Point),
+        (next, to): (&str, Point),
+        pulled: bool,
+    ) {
+        let lifted = if zone == self.active_zone() {
+            self.lift_fire(from, pulled)
+        } else {
+            self.with_parked_area(zone, |world| world.lift_fire(from, pulled))
+                .flatten()
+        };
+        let Some(fire) = lifted else {
             return;
         };
-        let Some(fire) = e
+        if next == self.active_zone() {
+            self.set_down_fire(to, fire);
+        } else {
+            self.with_parked_area(next, |world| world.set_down_fire(to, fire));
+        }
+    }
+
+    fn lift_fire(&mut self, from: Point, pulled: bool) -> Option<Cloud> {
+        if !self.in_wave(crate::gates::ITEMS_FIRESTARTING) {
+            return None;
+        }
+        let old = index(&self.map, from);
+        let e = self.environment.as_mut()?;
+        let fire = e
             .here
             .cloud(old, Fire)
-            .filter(|c| pulled || c.intensity == 1)
-        else {
-            return;
-        };
+            .filter(|c| pulled || c.intensity == 1)?;
         e.here.erase(old, Fire);
-        e.here.cells.entry(new).or_default().insert(Fire, fire);
         e.here.invalidate_fire();
         self.invalidate_visibility();
+        Some(fire)
+    }
+
+    fn set_down_fire(&mut self, to: Point, fire: Cloud) {
+        let new = index(&self.map, to);
+        if let Some(e) = &mut self.environment {
+            e.here.cells.entry(new).or_default().insert(Fire, fire);
+            e.here.invalidate_fire();
+            self.invalidate_visibility();
+        }
     }
 
     pub(in crate::world) fn lay_field(

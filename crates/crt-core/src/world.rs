@@ -1060,7 +1060,7 @@ impl<'a> World<'a> {
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
             failed_drag: self.failed_drag.clone(),
-            drag: self.drag,
+            drag: self.drag.clone(),
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -1251,7 +1251,7 @@ impl<'a> World<'a> {
                 self.grabbed_step(dir)
             }
             Action::Step(dir)
-                if self.furniture_grab().is_some() && self.rc_controller().is_none() =>
+                if self.held_furniture().is_some() && self.rc_controller().is_none() =>
             {
                 self.furniture_step(dir)
             }

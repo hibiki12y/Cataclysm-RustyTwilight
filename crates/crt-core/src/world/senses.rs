@@ -1574,6 +1574,13 @@ impl World<'_> {
         }
     }
 
+    /// Forget memorized overlay on an area that the survivor is not in.
+    pub(in crate::world) fn forget_parked_tile(&mut self, zone: &str, square: u32) {
+        if let Some(trace) = self.senses.as_mut().and_then(|s| s.parked.get_mut(zone)) {
+            std::sync::Arc::make_mut(trace).forget(square);
+        }
+    }
+
     /// Whether a flight of stairs or a ramp that somebody took leads here.
     pub(in crate::world) fn passage_from(&self, id: &str) -> bool {
         self.senses

@@ -330,6 +330,9 @@ impl Session<'_> {
             }
             return Err(error);
         }
+        let outcome = self.mission.last.map_or(Outcome::Moved, |last| last.0);
+        let dragged =
+            crate::controls::vehicles::furniture::report(&mut self.mission.world, outcome);
         if self.mission.world.elapsed_moves() > before {
             if self.guide_stair.take().is_some() {
                 self.guide = false;
@@ -345,6 +348,9 @@ impl Session<'_> {
             self.commands.truncate(self.committed);
             self.commands.push(step_key(dir));
             self.commit_commands();
+            if let Some(message) = dragged {
+                self.tell(message);
+            }
             self.count_elapsed();
         }
         Ok(())

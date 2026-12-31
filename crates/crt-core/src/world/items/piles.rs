@@ -130,7 +130,7 @@ impl World<'_> {
         quantity.carried += carried;
     }
 
-    fn full_pack(&self, kind: Item) -> u16 {
+    pub(super) fn full_pack(&self, kind: Item) -> u16 {
         let def = self.item_definition(kind);
         def.map_or(1, |def| def.default_charges.max(1))
     }

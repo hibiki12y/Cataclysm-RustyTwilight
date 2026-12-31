@@ -212,20 +212,16 @@ impl View {
                 (' ', WATER)
             };
             let display = self.ware_name(world, row);
-            let (chosen, id, name) = match row.physical {
+            let chosen = draft.chosen(row);
+            let (id, name) = match row.physical {
                 Some(id) => {
                     let mut name = self.own_name(world, id, &display).to_string();
                     if world.weapon_instance() == Some(id) {
                         name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
                     }
-                    let chosen = draft.give.contains(&id) || draft.back.contains(&id);
-                    (u16::from(chosen), format!("#{id} "), name)
+                    (format!("#{id} "), name)
                 }
-                None => (
-                    draft.take.get(&row.name).copied().unwrap_or(0),
-                    String::new(),
-                    display,
-                ),
+                None => (String::new(), display),
             };
             let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
             // What a sale takes along with a container.
