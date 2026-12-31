@@ -62,9 +62,10 @@
 // Release 0.259.0 ended at a3bea34da055c79ff877b78acfe6f4edaddbb6f4.
 // Release 0.260.0 ended at ad139e7d530a16f93056c8cac120b512e02e5f22.
 // Release 0.261.0 ended at 2999fadbb11fd179e872a51b25298276b0579945.
+// Release 0.262.0 ended at bd124ae94aac55c0e58e4fadb10260b1c23f9ab4.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 55;
+pub const OPEN: u16 = 56;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -175,7 +176,7 @@ pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = 3; // C10
 pub const COMBAT_SWARM_ATTACKS: u16 = 3; // C03, C10
-pub const COMBAT_RATKING_CURSE: u16 = OPEN; // RATKING applies 3m rat effect within 10 tiles and clears on death (#493)
+pub const COMBAT_RATKING_CURSE: u16 = 55; // RATKING applies 3m rat effect within 10 tiles and clears on death (#493)
 pub const COMBAT_TEMPLE_TRAPS: u16 = 3; // C16
 pub const COMBAT_TIMED_SUMMONS: u16 = 3; // C06, C09
 pub const COMBAT_TOOLS: u16 = 3; // C15
@@ -526,7 +527,7 @@ pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
-pub const W_NECROPOLIS_CLEARANCE: u16 = OPEN; // CPT/SFC clearance works in standard games too (#482)
+pub const W_NECROPOLIS_CLEARANCE: u16 = 55; // CPT/SFC clearance works in standard games too (#482)
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)
