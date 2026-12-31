@@ -267,10 +267,25 @@ impl World<'_> {
         }
     }
 
+    /// BN's submerged bed terrains omit `WATER_CUBE` (`terrain-liquids.json`).
+    pub(in crate::world) fn is_submerged_bed(&self, cell: crate::Cell<'_>) -> bool {
+        self.in_wave(gates::W_SUBMERGED_BEDS)
+            && matches!(
+                cell.terrain.id.as_str(),
+                "t_ocean_bed" | "t_lake_bed_concrete" | "t_lake_bed_concrete_yellow"
+            )
+    }
+
+    /// BN's `t_ocean_bed` omits `SALT_WATER` (`terrain-liquids.json`).
+    pub(in crate::world) fn is_salt_water(&self, cell: crate::Cell<'_>) -> bool {
+        has_flag(cell, "SALT_WATER")
+            || self.in_wave(gates::W_SUBMERGED_BEDS) && cell.terrain.id == "t_ocean_bed"
+    }
+
     fn water_cube(&self) -> bool {
         self.map
             .at(self.player)
-            .is_some_and(|c| has_flag(c, "WATER_CUBE"))
+            .is_some_and(|c| has_flag(c, "WATER_CUBE") || self.is_submerged_bed(c))
     }
 
     fn underwater_stairs(&self) -> bool {
@@ -483,7 +498,7 @@ impl World<'_> {
             && self
                 .map
                 .at(target)
-                .is_some_and(|cell| has_flag(cell, "SALT_WATER"))
+                .is_some_and(|cell| self.is_salt_water(cell))
         {
             self.rust_inventory();
         }
@@ -692,5 +707,80 @@ mod tests {
             .restore_snapshot(&bad_snap, |_| unreachable!())
             .unwrap_err();
         assert_eq!(err.root_cause().to_string(), "invalid breath");
+    }
+
+    /// What: BN's stubbed submerged bed terrains (`t_lake_bed_concrete`,
+    /// `t_lake_bed_concrete_yellow`, `t_ocean_bed`) prevent surfacing
+    /// underwater and keep breath active; `t_ocean_bed` yields `salt_water`;
+    /// pre-gate `0.257.0` keeps legacy behavior and accepts `oxygen: None`.
+    /// Why: BN omits `WATER_CUBE` / `SALT_WATER` on those entries in
+    /// `terrain-liquids.json`, letting swimmers breathe on B4 and gather
+    /// fresh water on B5 (`#489`, `#490`).
+    /// How: step from dry floor onto each bed terrain under `Wave::CURRENT`
+    /// and `0.257.0`, check `surface()`, `oxygen()`, `source_liquid()`, and
+    /// `restore_snapshot`.
+    #[test]
+    fn submerged_beds_require_breath_and_ocean_bed_yields_salt_water() {
+        let data = crate::catalog::checkout::data();
+        let start = Point { x: 2, y: 2 };
+        let make = |wave| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [
+                    ".....",
+                    "..o..",
+                    ".c.y.",
+                    ".....",
+                    "....."
+                ],
+                "terrain": {
+                    ".": "t_floor",
+                    "c": "t_lake_bed_concrete",
+                    "y": "t_lake_bed_concrete_yellow",
+                    "o": "t_ocean_bed"
+                }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), start).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_mobility(8).unwrap();
+            w.enable_settlement(crate::Calendar::new(15, 12, 30).unwrap())
+                .unwrap();
+            w
+        };
+
+        let salt = data.item_kind("salt_water").unwrap();
+        let fresh = data.item_kind("water").unwrap();
+        for (dir, label, expected_liquid) in [
+            (Direction::West, "t_lake_bed_concrete", fresh),
+            (Direction::East, "t_lake_bed_concrete_yellow", fresh),
+            (Direction::North, "t_ocean_bed", salt),
+        ] {
+            let mut w = make(Wave::CURRENT);
+            assert_eq!(w.apply(Action::Step(dir)), Outcome::Moved, "{label}");
+            let pos = w.player();
+            assert_eq!(w.source_liquid(pos), Some(expected_liquid), "{label}");
+            let air = w.oxygen().expect("oxygen must stay active on bed");
+            assert!(air > 0 && air <= w.max_oxygen(), "{label}");
+            assert!(w.surface().is_err(), "{label} must refuse surface()");
+            let mut bad = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            bad["mobility"]["oxygen"] = serde_json::Value::Null;
+            let bad_snap = serde_json::from_value(bad).unwrap();
+            let err = make(Wave::CURRENT)
+                .restore_snapshot(&bad_snap, |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(err.root_cause().to_string(), "invalid breath", "{label}");
+        }
+
+        // Pre-gate 0.257.0 keeps legacy behavior and loads oxygen: None saves.
+        let mut old = make(Wave::of_release("0.257.0").unwrap());
+        assert_eq!(old.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert_eq!(old.oxygen(), None);
+        assert_eq!(old.source_liquid(Point { x: 2, y: 1 }), Some(fresh));
+        let snap = old.snapshot().unwrap();
+        make(Wave::of_release("0.257.0").unwrap())
+            .restore_snapshot(&snap, |_| unreachable!())
+            .expect("legacy oxygen: None on concrete bed must still load");
     }
 }

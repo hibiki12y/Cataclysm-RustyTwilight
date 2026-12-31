@@ -96,12 +96,19 @@ impl World<'_> {
         }
     }
 
-    /// `mdeath::triffid_heart`: request root collapse once (the scheduled
-    /// `TIMED_EVENT_ROOTS_DIE` event itself belongs to W21).
+    /// `mdeath::triffid_heart`: emit the warning noise and schedule
+    /// `TIMED_EVENT_ROOTS_DIE` for ten minutes later.
     fn death_triffid_heart(&mut self, heart_pos: Point) {
-        // W21 owns the actual timed event; emit the warning noise once so
-        // callers observe the heart collapse without crashing or duplicating.
         self.noise(heart_pos, 40, self.elapsed_moves);
+        if self.in_wave(gates::W_TRIFFID_HEART_COLLAPSE)
+            && self.settlement_enabled()
+            && self.hp > 0
+            && self
+                .schedule_event(crate::TimedEventKind::RootsDie, 600)
+                .is_ok()
+        {
+            self.place_last_event(heart_pos);
+        }
     }
 }
 
@@ -244,5 +251,90 @@ mod tests {
         assert!(w.zombies.is_empty());
         let heard = w.sound_at(Point { x: 5, y: 5 });
         assert!(heard >= 40, "expected warning noise >= 40, got {heard}");
+    }
+
+    /// Regression (#485): killing `mon_triffid_heart` schedules
+    /// `TimedEventKind::RootsDie` 600 s later when settlement is enabled,
+    /// withers roughly a third of `t_root_wall` into `t_underbrush` at the
+    /// deadline identically across continuous play and snapshot reload, and
+    /// does not queue the event on pre-gate `0.258.0` worlds.
+    #[test]
+    fn triffid_heart_death_schedules_roots_die_ten_minutes_later() {
+        let heart = Point { x: 5, y: 0 };
+        let player = Point { x: 0, y: 0 };
+        let grove_bare = || {
+            let mut rows = vec!["############"; 12];
+            rows[0] = "............";
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": rows,
+                "fill_ter": "t_dirt",
+                "terrain": { "#": "t_root_wall" },
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data()).unwrap(), player).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w
+        };
+        let grove = |wave: Wave| {
+            let mut w = grove_bare();
+            w.spawn_monster(heart, "mon_triffid_heart").unwrap();
+            w.enable_wave(wave).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(crate::Calendar::default()).unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w
+        };
+        let count_ter = |w: &World<'_>, id: &str| {
+            (0..12)
+                .flat_map(|y| (0..12).map(move |x| Point { x, y }))
+                .filter(|&p| w.map().at(p).is_some_and(|c| c.terrain.id == id))
+                .count()
+        };
+        let walls = 11 * 12;
+
+        // Pre-gate release 0.258.0 preserves old behavior (no event queued).
+        let old_wave = Wave::of_release("0.258.0").unwrap();
+        let mut old = grove(old_wave);
+        assert!(old.kill_monster(0));
+        assert!(old.timed_events().is_empty());
+        old.advance_time(600 * 100).unwrap();
+        assert_eq!(count_ter(&old, "t_root_wall"), walls);
+        assert_eq!(count_ter(&old, "t_underbrush"), 0);
+
+        // Current wave schedules RootsDie for +600s and triggers on time.
+        let mut w = grove(Wave::CURRENT);
+        assert!(w.kill_monster(0));
+        let events = w.timed_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, crate::TimedEventKind::RootsDie);
+        assert_eq!(events[0].until, events[0].since + 600);
+        assert_eq!(events[0].square, heart);
+
+        w.advance_time(600 * 100 - 1).unwrap();
+        assert_eq!(count_ter(&w, "t_root_wall"), walls);
+        assert_eq!(count_ter(&w, "t_underbrush"), 0);
+
+        let saved: crate::WorldSnapshot = serde_json::from_value(save(&w)).unwrap();
+        let mut reloaded = grove(Wave::CURRENT);
+        reloaded
+            .restore_snapshot(&saved, |_| Ok(grove_bare()))
+            .unwrap();
+        assert_eq!(reloaded.timed_events().len(), 1);
+
+        w.advance_time(1).unwrap();
+        reloaded.advance_time(1).unwrap();
+        assert!(w.timed_events().is_empty());
+        assert!(reloaded.timed_events().is_empty());
+
+        let brush = count_ter(&w, "t_underbrush");
+        let reloaded_brush = count_ter(&reloaded, "t_underbrush");
+        assert!(brush > 0 && brush < walls, "unexpected brush count {brush}");
+        assert_eq!(reloaded_brush, brush);
+        assert_eq!(count_ter(&w, "t_root_wall"), walls - brush);
+        assert_eq!(count_ter(&reloaded, "t_root_wall"), walls - brush);
+
+        w.advance_time(60 * 100).unwrap();
+        assert_eq!(count_ter(&w, "t_underbrush"), brush);
     }
 }
