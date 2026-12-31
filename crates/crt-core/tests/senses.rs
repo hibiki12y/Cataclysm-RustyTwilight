@@ -553,3 +553,52 @@ fn passive_lights_hash_stable_ids_and_leave_legacy_rules_untouched() {
     legacy.apply(Wait);
     assert!(legacy.enable_passive_lights().is_err());
 }
+
+/// What: a prone step must keep showing its own quiet sound (`tiles() == 1`,
+/// not silence `3`) even when the 5-second step outlasts `ACOUSTIC_WINDOW`
+/// and another noise lands later in the same action. Why: BN keeps the
+/// action's peak volume (`u.volume`) instead of pruning it mid-action.
+/// How: step east while prone with `enable_environment` and `enable_mobility`,
+/// check `sound_level(before)` alone and after a quiet noise at `before + 350`.
+#[test]
+fn prone_step_reports_its_own_sound_in_tiles() {
+    let mut w = at(data(), "iiiiiiiiiii", 8);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_environment(Calendar::new(0, 8, 30).unwrap(), 42)
+        .unwrap();
+    w.enable_mobility(0).unwrap();
+    w.set_posture(crt_core::Posture::Prone).unwrap();
+    let before = w.elapsed_moves();
+    assert_eq!(w.apply(Step(East)), Outcome::Moved);
+    assert!(w.elapsed_moves() - before >= 500);
+    let level = w.sound_level(before);
+    assert_eq!(level.tiles(), 1, "bare prone step got {level:?}");
+    // Save/reload right after a prone step preserves the action sound.
+    let snap = w.snapshot().unwrap();
+    let mut restored = at(data(), "iiiiiiiiiii", 8);
+    restored.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    restored.set_survivor(Survivor::new(data())).unwrap();
+    restored
+        .enable_environment(Calendar::new(0, 8, 30).unwrap(), 42)
+        .unwrap();
+    restored.enable_mobility(0).unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.sound_level(before).tiles(), 1);
+    // Also simulate a quiet noise arriving > ACOUSTIC_WINDOW (300) into the 5s prone step.
+    let before2 = w.elapsed_moves();
+    assert_eq!(w.apply(Step(East)), Outcome::Moved);
+    w.emit_sound(p(10), 1).unwrap();
+    let level2 = w.sound_level(before2);
+    assert_eq!(
+        level2.tiles(),
+        1,
+        "prone step after late quiet noise got {level2:?}"
+    );
+    // Waiting afterward resets back to silence (3) with no bleed from the prone step.
+    let before_wait = w.elapsed_moves();
+    assert_eq!(w.apply(Wait), Outcome::Waited);
+    assert_eq!(w.sound_level(before_wait).tiles(), 3);
+}

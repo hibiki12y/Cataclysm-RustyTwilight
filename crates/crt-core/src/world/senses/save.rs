@@ -30,6 +30,9 @@ pub(in crate::world) struct SenseSave {
     /// Written only with the rules of imported map memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<super::OvermapNote>,
+    /// Loudest sound heard during the last action (`SM_ACTION_SOUND`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action_sound: Option<(u64, u8)>,
 }
 
 impl World<'_> {
@@ -166,6 +169,9 @@ impl World<'_> {
                 .collect(),
             passages: s.passages.clone(),
             notes: s.notes.clone(),
+            action_sound: s
+                .action_sound
+                .filter(|_| self.in_wave(crate::world::gates::SM_ACTION_SOUND)),
         }))
     }
 
@@ -258,6 +264,15 @@ impl World<'_> {
             s.battery_moves = saved.battery_moves;
             s.light_on = saved.light_on;
         }
+        ensure!(
+            saved
+                .action_sound
+                .map_or(true, |(at, v)| at <= self.elapsed_moves && v > 0),
+            "invalid action sound"
+        );
+        s.action_sound = saved
+            .action_sound
+            .filter(|_| self.in_wave(crate::world::gates::SM_ACTION_SOUND));
         s.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(s);
         self.observe_without_vehicles();

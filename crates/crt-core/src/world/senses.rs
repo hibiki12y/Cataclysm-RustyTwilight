@@ -172,6 +172,10 @@ pub(super) struct Senses {
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
     observed: Option<Observed>,
+    /// Loudest sound that reached the survivor during the current action, so
+    /// long steps (such as crawling prone) do not lose their own sound to
+    /// `ACOUSTIC_WINDOW` pruning before the sidebar reads `sound_level`.
+    action_sound: Option<(u64, u8)>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -244,6 +248,7 @@ impl Senses {
             fov_unrecorded: None,
             light_cache: Arc::default(),
             observed: None,
+            action_sound: None,
         }
     }
 
@@ -1160,6 +1165,14 @@ impl World<'_> {
             .iter()
             .map(|h| self.own_ears(h.volume))
             .chain((since < now).then(|| self.loudest_footfall()))
+            .chain(
+                self.senses
+                    .as_ref()
+                    .filter(|_| self.in_wave(super::gates::SM_ACTION_SOUND))
+                    .and_then(|s| s.action_sound)
+                    .filter(|&(at, _)| at >= since && at < now)
+                    .map(|(_, volume)| self.own_ears(volume)),
+            )
             .filter(|&volume| volume > 0)
             .map(|volume| i32::from(volume) + muffled)
             .max();
@@ -1353,7 +1366,16 @@ impl World<'_> {
         });
     }
 
+    pub(super) fn begin_action_sound(&mut self) {
+        if self.in_wave(super::gates::SM_ACTION_SOUND) {
+            if let Some(s) = &mut self.senses {
+                s.action_sound = None;
+            }
+        }
+    }
+
     fn local_noise(&mut self, noise: Noise, count: u16, attenuation: u8, original: bool) {
+        let keep_action = self.in_wave(super::gates::SM_ACTION_SOUND);
         let Some(s) = &mut self.senses else { return };
         let Noise {
             position,
@@ -1365,6 +1387,13 @@ impl World<'_> {
         let earlier = s.here.sounds.iter().filter(|n| n.at == at).count();
         let arrived = field.get(&self.player).copied();
         let bedside = arrived.unwrap_or(0);
+        if keep_action {
+            if let Some(v) = arrived.filter(|&v| v > 0) {
+                if s.action_sound.map_or(true, |(_, prev)| v >= prev) {
+                    s.action_sound = Some((at, v));
+                }
+            }
+        }
         s.here.record(Noise {
             position,
             volume,

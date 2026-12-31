@@ -1818,6 +1818,7 @@ impl<'a> World<'a> {
         self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
+        self.begin_action_sound();
         self.tend_fuses();
         // ACT_STASH cannot be put on the backlog. Continuing the activity
         // temporarily takes its cursor out while the world clock advances.
