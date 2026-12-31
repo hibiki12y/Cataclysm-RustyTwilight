@@ -565,3 +565,44 @@ fn debug_spawn_vehicle_stocks_turret_ammo() {
     let view = w.turret(turrets[0]).expect("turret view");
     assert!(view.ammo.is_some(), "debug-spawned turret must be stocked");
 }
+
+/// What: detaching from a coasting vehicle (after letting go of controls)
+/// before a debug teleport clears `systems.coast` and `systems.autodrive`
+/// across all decks so the saved checkpoint reloads (`#505`).
+/// Why: `debug_unboard_for_teleport` cleared `boarded`, `speed`, and
+/// `engine_on` but left `systems.coast`, which fails `seats::check`
+/// (`invalid coasting vehicle`) on reload.
+/// How: accelerate and release controls on `at_the_wheel()`, confirm
+/// `passenger_only()` and `coast.is_some()`, call `debug_unboard_for_teleport`,
+/// assert all decks cleared, and reload.
+#[test]
+fn debug_unboard_for_teleport_clears_coast_and_reloads() {
+    let mut w = at_the_wheel();
+    w.vehicle_action(
+        2,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    w.vehicle_action(2, VehicleAction::Release).unwrap();
+    assert!(w.passenger_only());
+    assert!(w.vehicle(1).unwrap().systems.coast.is_some());
+    reload(&w);
+
+    w.debug_unboard_for_teleport();
+    assert!(w.boarded_vehicle().is_none());
+    assert!(!w.passenger_only());
+    for deck in w.decks(1) {
+        assert!(!deck.engine_on, "deck {} engine remained on", deck.id);
+        assert_eq!(deck.speed, 0, "deck {} speed remained nonzero", deck.id);
+        assert!(deck.systems.coast.is_none(), "deck {} kept coast", deck.id);
+        assert!(
+            deck.systems.autodrive.is_none(),
+            "deck {} kept autodrive",
+            deck.id
+        );
+    }
+    reload(&w);
+}
