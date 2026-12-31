@@ -660,16 +660,19 @@ impl PlacedRules {
                 rules.coordinates.extend(Placed::read(layer, row, false));
             }
         }
-        if let Some(Value::Object(symbols)) = object.remove("vehicles") {
-            for (key, value) in symbols {
-                let rows = match &value {
-                    Value::Array(rows) => rows.as_slice(),
-                    row => std::slice::from_ref(row),
-                };
-                rules.symbols.entry(key).or_default().extend(
-                    rows.iter()
-                        .filter_map(|row| Placed::read("vehicles", row, true)),
-                );
+        for (key, layer) in [("vehicles", "vehicles"), ("\0codex_graffiti", "graffiti")] {
+            if let Some(Value::Object(symbols)) = object.remove(key) {
+                for (sym, value) in symbols {
+                    let rows = match &value {
+                        Value::Array(rows) => rows.as_slice(),
+                        row => std::slice::from_ref(row),
+                    };
+                    rules
+                        .symbols
+                        .entry(sym)
+                        .or_default()
+                        .extend(rows.iter().filter_map(|row| Placed::read(layer, row, true)));
+                }
             }
         }
         rules

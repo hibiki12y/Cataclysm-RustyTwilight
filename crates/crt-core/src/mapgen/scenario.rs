@@ -32,11 +32,15 @@ pub(crate) enum LabRules {
     SecurityWing,
     /// Open wave: rotate nested neighbor checks into unrotated record frame (#373).
     NeighborRotation,
+    /// Open wave: Codex mapgen fixes (#424, #428, #429, #430, #431, #434, #436, #448).
+    CodexMapgenFixes,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_NEIGHBOR_ROTATION) {
+        if wave.reaches(gates::W_CODEX_MAPGEN_FIXES) {
+            Self::CodexMapgenFixes
+        } else if wave.reaches(gates::W_NEIGHBOR_ROTATION) {
             Self::NeighborRotation
         } else if wave.reaches(gates::W_SECURITY_FLOOR) {
             Self::SecurityWing
@@ -114,6 +118,7 @@ impl MapLibrary {
                     facing,
                     labs >= LabRules::HiveChunks,
                     labs >= LabRules::NeighborRotation,
+                    labs >= LabRules::CodexMapgenFixes,
                 )
                 .ok()
                 .filter(full)
@@ -322,7 +327,11 @@ mod tests {
             LabRules::of(Wave::of_release("0.243.0").unwrap()),
             LabRules::SecurityWing
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::NeighborRotation);
+        assert_eq!(
+            LabRules::of(Wave::of_release("0.245.0").unwrap()),
+            LabRules::NeighborRotation
+        );
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenFixes);
         Ok(())
     }
 
@@ -451,6 +460,345 @@ mod tests {
             ne.map.at(Point { x: 11, y: 23 }).unwrap().terrain.id,
             "t_door_metal_locked"
         );
+        Ok(())
+    }
+
+    /// Out-of-range placements in `retirement_community_27..=40`, `p_resort_1nw`,
+    /// and `p_resort_pm` are skipped under `CodexMapgenFixes` (`#428`), while
+    /// pre-gate `NeighborRotation` keeps rejecting them.
+    #[test]
+    fn codex_428_out_of_range_placements_preserve_retirement_and_resort() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let mut ids: Vec<String> = (27..=40)
+            .map(|n| format!("retirement_community_{n}_south"))
+            .collect();
+        ids.push("p_resort_1nw_north".into());
+        ids.push("p_resort_pm_north".into());
+        for id in &ids {
+            assert!(
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::NeighborRotation)
+                    .is_err(),
+                "pre-gate must keep rejecting {id}"
+            );
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::CodexMapgenFixes)?;
+            assert_eq!((tile.map.width(), tile.map.height()), (24, 24), "{id}");
+        }
+        let sec35 = maps.scenario_tile(
+            data,
+            "retirement_community_35_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        let brick = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| sec35.map.at(p).unwrap().terrain.id == "t_brick_wall")
+            .count();
+        assert!(
+            brick >= 40,
+            "expected brick walls in section 35, got {brick}"
+        );
+        let resort = maps.scenario_tile(
+            data,
+            "p_resort_pm_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        let doors = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| resort.map.at(p).unwrap().terrain.id == "t_door_metal_locked")
+            .count();
+        assert!(doors >= 8, "expected locked gate doors, got {doors}");
+        Ok(())
+    }
+
+    /// Symbol-keyed graffiti in `park_vending.json` no longer erases
+    /// `vending_park_1`/`vending_park_2` under `CodexMapgenFixes` (`#429`),
+    /// while pre-gate `NeighborRotation` stays unchanged.
+    #[test]
+    fn codex_429_vending_park_draws_with_symbol_graffiti() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let mut fences = 0;
+        let mut atms = 0;
+        let mut graffiti = 0;
+        for id in ["vending_park_1_south", "vending_park_2_south"] {
+            assert!(
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::NeighborRotation)
+                    .is_err(),
+                "pre-gate must keep rejecting {id}"
+            );
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::CodexMapgenFixes)?;
+            for y in 0..24 {
+                for x in 0..24 {
+                    let p = Point { x, y };
+                    match tile.map.at(p).unwrap().terrain.id.as_str() {
+                        "t_chainfence" => fences += 1,
+                        "t_atm" => atms += 1,
+                        _ => {}
+                    }
+                    if tile.map.graffiti_at(p).is_some() {
+                        graffiti += 1;
+                    }
+                }
+            }
+        }
+        assert!(fences > 80, "expected chain-link fence, got {fences}");
+        assert_eq!(atms, 2);
+        assert!(graffiti > 0, "expected symbol graffiti notes to be placed");
+        Ok(())
+    }
+
+    /// Abandoned farm sections with `set` `point: "bash"` draw and apply
+    /// post-row bash damage under `CodexMapgenFixes` (`#430`), while pre-gate
+    /// `NeighborRotation` keeps rejecting them.
+    #[test]
+    fn codex_430_abandoned_farm_sections_draw_with_bash() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        for (id, expected_ter, min_count) in [
+            ("cabin_aban1_north", "t_wall_log", 60),
+            ("car_corner_aban1_north", "t_wall_wood", 10),
+            ("dirtplaza_aban1_north", "t_fence", 10),
+        ] {
+            assert!(
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::NeighborRotation)
+                    .is_err(),
+                "pre-gate must keep rejecting {id}"
+            );
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, 0), LabRules::CodexMapgenFixes)?;
+            let count = (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| tile.map.at(p).unwrap().terrain.id == expected_ter)
+                .count();
+            assert!(
+                count >= min_count,
+                "{id}: expected >= {min_count} {expected_ter}, got {count}"
+            );
+        }
+        // Bash damage actually ran after painting rows on cabin_aban1.
+        let cabin = maps.scenario_tile(
+            data,
+            "cabin_aban1_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        assert_ne!(
+            cabin.map.at(Point { x: 7, y: 7 }).unwrap().terrain.id,
+            "t_window_domestic"
+        );
+        Ok(())
+    }
+
+    /// `cabin_1` draws its walls and 12 rubble piles under `CodexMapgenFixes`
+    /// (`#431`), while pre-gate `NeighborRotation` keeps rejecting it.
+    #[test]
+    fn codex_431_cabin_with_rubble_draws_ground_floor() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "cabin_1_north",
+                &neighbors,
+                (42, 0),
+                LabRules::NeighborRotation
+            )
+            .is_err());
+        let tile = maps.scenario_tile(
+            data,
+            "cabin_1_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        let walls = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| tile.map.at(p).unwrap().terrain.id == "t_wall_log")
+            .count();
+        let rubble = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| {
+                tile.map
+                    .at(p)
+                    .and_then(|c| c.furniture)
+                    .is_some_and(|f| f.id == "f_rubble")
+            })
+            .count();
+        assert!(walls >= 80, "expected cabin log walls, got {walls}");
+        assert_eq!(rubble, 12);
+        Ok(())
+    }
+
+    /// `urban_35_4` replaces the counter at `(19, 2)` with `t_stairs_up` to
+    /// match `urban_35_8`'s down stair under `CodexMapgenFixes` (`#434`), while
+    /// pre-gate `NeighborRotation` keeps the counter.
+    #[test]
+    fn codex_434_urban_hospital_basement_matches_down_stair() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "urban_35_4_north",
+            &neighbors,
+            (42, -1),
+            LabRules::NeighborRotation,
+        )?;
+        let old_cell = old.map.at(Point { x: 19, y: 2 }).unwrap();
+        assert_eq!(old_cell.terrain.id, "t_linoleum_white");
+        assert_eq!(old_cell.furniture.map(|f| f.id.as_str()), Some("f_counter"));
+
+        let fixed = maps.scenario_tile(
+            data,
+            "urban_35_4_north",
+            &neighbors,
+            (42, -1),
+            LabRules::CodexMapgenFixes,
+        )?;
+        let cell = fixed.map.at(Point { x: 19, y: 2 }).unwrap();
+        assert_eq!(cell.terrain.id, "t_stairs_up");
+        assert!(cell.furniture.is_none());
+
+        let upper = maps.scenario_tile(
+            data,
+            "urban_35_8_north",
+            &neighbors,
+            (42, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        assert_eq!(
+            upper.map.at(Point { x: 19, y: 2 }).unwrap().terrain.id,
+            "t_stairs_down"
+        );
+        Ok(())
+    }
+
+    /// `s_gas` spawns 1 physical gasoline item per placement roll (default 250
+    /// charges each) under `CodexMapgenFixes` (`#436`), while pre-gate
+    /// `NeighborRotation` preserves the 250× spawn count.
+    #[test]
+    fn codex_436_gas_station_liquid_does_not_multiply_by_default_charges() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "s_gas_south",
+            &neighbors,
+            (301, 0),
+            LabRules::NeighborRotation,
+        )?;
+        let fixed = maps.scenario_tile(
+            data,
+            "s_gas_south",
+            &neighbors,
+            (301, 0),
+            LabRules::CodexMapgenFixes,
+        )?;
+        let gas_sum = |tile: &GeneratedMap<'_>| -> (usize, u64) {
+            let items: Vec<_> = tile
+                .spawns
+                .iter()
+                .filter(|s| s.kind == SpawnKind::Item && s.id == "gasoline")
+                .collect();
+            (items.len(), items.iter().map(|s| u64::from(s.count)).sum())
+        };
+        let (old_rolls, old_count) = gas_sum(&old);
+        let (new_rolls, new_count) = gas_sum(&fixed);
+        assert!(
+            old_rolls >= 200,
+            "expected gas station rolls, got {old_rolls}"
+        );
+        assert_eq!(old_rolls, new_rolls);
+        assert_eq!(old_count, (old_rolls as u64) * 250);
+        assert_eq!(new_count, new_rolls as u64);
+        Ok(())
+    }
+
+    /// `silo_finale` removes the dead-end down stair at `(19, 22)` under
+    /// `CodexMapgenFixes` (`#424`), while preserving the up stair at `(19, 20)`
+    /// and pre-gate `NeighborRotation` behavior.
+    #[test]
+    fn codex_424_silo_finale_removes_dead_end_down_stair() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let old = maps.scenario_tile(
+            data,
+            "silo_finale_north",
+            &neighbors,
+            (42, -5),
+            LabRules::NeighborRotation,
+        )?;
+        assert_eq!(
+            old.map.at(Point { x: 19, y: 22 }).unwrap().terrain.id,
+            "t_stairs_down"
+        );
+        let fixed = maps.scenario_tile(
+            data,
+            "silo_finale_north",
+            &neighbors,
+            (42, -5),
+            LabRules::CodexMapgenFixes,
+        )?;
+        assert_eq!(
+            fixed.map.at(Point { x: 19, y: 22 }).unwrap().terrain.id,
+            "t_rock_floor"
+        );
+        assert_eq!(
+            fixed.map.at(Point { x: 19, y: 20 }).unwrap().terrain.id,
+            "t_stairs_up"
+        );
+        Ok(())
+    }
+
+    /// All four mutagen lab sections blocked by nested `set` `point: "bash"`
+    /// chunks draw under `CodexMapgenFixes` (`#448`), while pre-gate
+    /// `NeighborRotation` keeps rejecting them.
+    #[test]
+    fn codex_448_mutagen_lab_sections_draw_with_nested_bash() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        for (id, z) in [
+            ("lab_2x2_MUT_tier_1_NW_east", -5),
+            ("lab_2x2_MUT_tier_2_NW_final_flr_east", -6),
+            ("lab_2x2_MUT_tier_2_SE_east", -6),
+            ("lab_2x2_MUT_tier_2_SW_east", -6),
+        ] {
+            assert!(
+                maps.scenario_tile(data, id, &neighbors, (42, z), LabRules::NeighborRotation)
+                    .is_err(),
+                "pre-gate must keep rejecting {id}"
+            );
+            let tile =
+                maps.scenario_tile(data, id, &neighbors, (42, z), LabRules::CodexMapgenFixes)?;
+            assert_eq!((tile.map.width(), tile.map.height()), (24, 24), "{id}");
+            let floors = (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| tile.map.at(p).unwrap().terrain.id != "t_dirt")
+                .count();
+            assert!(floors > 100, "{id}: expected built room, got {floors}");
+        }
+        // Check SE and SW up stairs exist on tier 2 B6 for both seeds 42 and 77.
+        for seed in [42, 77] {
+            for id in ["lab_2x2_MUT_tier_2_SE_east", "lab_2x2_MUT_tier_2_SW_east"] {
+                let tile = maps.scenario_tile(
+                    data,
+                    id,
+                    &neighbors,
+                    (seed, -6),
+                    LabRules::CodexMapgenFixes,
+                )?;
+                let has_up = (0..24)
+                    .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                    .any(|p| tile.map.at(p).unwrap().terrain.id == "t_stairs_up");
+                assert!(has_up, "{id} seed {seed}: missing t_stairs_up");
+            }
+        }
         Ok(())
     }
 }

@@ -47,6 +47,7 @@ impl Damage {
         canvas: &mut Canvas,
         rng: &mut Random,
         budget: &mut usize,
+        inherited: bool,
     ) -> Result<()> {
         let n = self.repeat.pick(rng);
         *budget = budget
@@ -62,11 +63,13 @@ impl Damage {
                 tile.blood = tile.blood.max(level);
                 continue;
             }
-            let Some(bash) = tile
-                .furniture
-                .or(tile.terrain)
-                .and_then(|t| t.site.bash.as_ref())
-            else {
+            let Some(bash) = tile.furniture.or(tile.terrain).and_then(|t| {
+                if inherited {
+                    t.site.whole.bash.as_ref().or(t.site.bash.as_ref())
+                } else {
+                    t.site.bash.as_ref()
+                }
+            }) else {
                 continue;
             };
             if tile.furniture.is_some() {
@@ -82,6 +85,68 @@ impl Damage {
             {
                 tile.terrain = Some(t);
             }
+        }
+        Ok(())
+    }
+}
+
+/// Rubble placements from `place_rubble` gated behind `W_CODEX_MAPGEN_FIXES`.
+#[derive(Debug)]
+pub(super) struct Rubble {
+    x: Range,
+    y: Range,
+    repeat: Range,
+}
+
+impl Rubble {
+    pub(super) fn read(row: &Value) -> Option<Self> {
+        Some(Self {
+            x: serde_json::from_value(row["x"].clone()).ok()?,
+            y: serde_json::from_value(row["y"].clone()).ok()?,
+            repeat: serde_json::from_value(
+                row.get("repeat").cloned().unwrap_or_else(|| Value::from(1)),
+            )
+            .ok()?,
+        })
+    }
+
+    pub(super) fn fits(&self, size: (u16, u16)) -> bool {
+        self.x.check_axis("x", size.0).is_ok() && self.y.check_axis("y", size.1).is_ok()
+    }
+
+    pub(super) fn apply(
+        &self,
+        canvas: &mut Canvas,
+        rng: &mut Random,
+        budget: &mut usize,
+    ) -> Result<()> {
+        let rubble = canvas.catalog.furniture("f_rubble");
+        let n = self.repeat.pick(rng);
+        *budget = budget
+            .checked_sub(usize::from(n))
+            .context("too many rubble placements")?;
+        for _ in 0..n {
+            let p = Point {
+                x: self.x.pick(rng),
+                y: self.y.pick(rng),
+            };
+            let tile = &mut canvas.tiles[index(p, canvas.size.0)];
+            let passable = tile.terrain.is_some_and(|t| {
+                crate::Cell {
+                    terrain: t,
+                    furniture: None,
+                }
+                .move_cost()
+                .is_some()
+            });
+            if !passable {
+                tile.terrain = canvas
+                    .catalog
+                    .terrain("t_floor")
+                    .or_else(|| canvas.catalog.terrain("t_dirt"))
+                    .or(tile.terrain);
+            }
+            tile.furniture = rubble;
         }
         Ok(())
     }
