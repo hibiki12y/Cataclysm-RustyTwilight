@@ -132,15 +132,15 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     let died = mission.clock().map_or_else(
         || format_time(world.elapsed_moves(), language),
         |now| {
+            // Watchless approx_time_label already reports the time of day (#366).
             let time = if world.shows_exact_time() {
-                super::rest::wall_time(now)
+                format!("{} {}", super::rest::wall_time(now), language.daylight(now))
             } else {
                 crt_core::World::approx_time_label(now, language.korean()).to_owned()
             };
             format!(
-                "{} {time} {} ({})",
+                "{} {time} ({})",
                 language.year_date(now),
-                language.daylight(now),
                 format_time(world.elapsed_moves(), language)
             )
         },

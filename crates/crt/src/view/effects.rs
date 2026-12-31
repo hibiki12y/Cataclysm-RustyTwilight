@@ -313,6 +313,11 @@ pub(crate) fn data_name(language: Language, raw: &str) -> String {
     }
 }
 
+/// Internal timers without a player-facing name (e.g. `hallu`, #352).
+pub(crate) fn is_hidden(id: &str) -> bool {
+    id == "hallu"
+}
+
 /// The name of an effect at this level. Checks loaded translation files first,
 /// then the built-in Korean/English table. An unknown effect keeps its id.
 pub(super) fn name(language: Language, id: &str, level: u16) -> &str {
@@ -410,5 +415,15 @@ mod tests {
         assert_eq!(name(Language::En, "drunk", 90), "Dead Drunk");
         assert_eq!(name(Language::En, "from_a_mod", 1), "from_a_mod");
         assert_eq!(part(Language::Ko, "mouth"), "입");
+    }
+
+    /// What: `is_hidden` hides internal effect timers like `hallu` while
+    /// leaving player-facing effects visible. Why: #352 exposed raw `hallu`
+    /// in the Effects UI alongside `visuals`. How: check `is_hidden` directly.
+    #[test]
+    fn hallu_is_hidden_while_visible_effects_remain() {
+        assert!(is_hidden("hallu"));
+        assert!(!is_hidden("visuals"));
+        assert!(!is_hidden("drunk"));
     }
 }
