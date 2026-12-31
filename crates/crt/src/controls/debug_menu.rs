@@ -2,7 +2,7 @@
 //! [`crt_core::DEBUG_UNLOCK_PHRASE`] via `C -> b`.
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Direction, Named, DEBUG_REVEAL_RADIUS};
+use crt_core::{Direction, Named, Point, DEBUG_REVEAL_RADIUS};
 
 use crate::{
     controls::{
@@ -281,8 +281,12 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 ),
                 format!("wave: {}", info.wave.unwrap_or_else(|| "none".into())),
                 format!(
-                    "monsters: {} (hostile={}, friendly={})",
-                    info.monster_count, info.hostile_count, info.friendly_count
+                    "monsters: {} (hostile={}, neutral={}, friendly={})",
+                    info.monster_count,
+                    info.hostile_count,
+                    info.monster_count
+                        .saturating_sub(info.hostile_count + info.friendly_count),
+                    info.friendly_count
                 ),
                 format!("items: {}", info.item_count),
                 format!(
@@ -479,6 +483,87 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     list
 }
 
+fn omt_teleport_notice(
+    game: &Session,
+    requested: [i32; 3],
+    landing: Point,
+    coords: bool,
+) -> Message {
+    let actual = game.mission.debug_mapgen_info().omt_coords;
+    if actual != requested {
+        return Message::new(
+            Tone::Warn,
+            &format!(
+                "({},{},{})에 착지 불가 → 오버맵 ({},{},{}) ({},{}) 이동 완료",
+                requested[0],
+                requested[1],
+                requested[2],
+                actual[0],
+                actual[1],
+                actual[2],
+                landing.x,
+                landing.y
+            ),
+            &format!(
+                "No landing at ({},{},{}); teleported to OMT ({},{},{}) -> ({},{})",
+                requested[0],
+                requested[1],
+                requested[2],
+                actual[0],
+                actual[1],
+                actual[2],
+                landing.x,
+                landing.y
+            ),
+        );
+    }
+    if coords {
+        Message::new(
+            Tone::Good,
+            &format!(
+                "좌표 ({},{},{}) → ({},{}) 이동 완료",
+                requested[0], requested[1], requested[2], landing.x, landing.y
+            ),
+            &format!(
+                "Teleported to ({},{},{}) -> ({},{})",
+                requested[0], requested[1], requested[2], landing.x, landing.y
+            ),
+        )
+    } else {
+        Message::new(
+            Tone::Good,
+            &format!(
+                "오버맵 ({},{},{}) → ({},{}) 이동 완료",
+                requested[0], requested[1], requested[2], landing.x, landing.y
+            ),
+            &format!(
+                "Teleported to OMT ({},{},{}) -> ({},{})",
+                requested[0], requested[1], requested[2], landing.x, landing.y
+            ),
+        )
+    }
+}
+
+fn step_z_notice(game: &Session, dz: i32, requested: [i32; 3], landing: Point) -> Message {
+    if game.mission.debug_mapgen_info().omt_coords != requested {
+        return omt_teleport_notice(game, requested, landing, false);
+    }
+    let z = game.mission.world.elevation();
+    if dz >= 0 {
+        Message::new(
+            Tone::Good,
+            &format!("위층 이동: Z{z:+} ({},{})", landing.x, landing.y),
+            &format!("Moved up to Z{z:+} ({},{})", landing.x, landing.y),
+        )
+    } else {
+        Message::new(
+            Tone::Good,
+            &format!("아래층 이동: Z{z:+} ({},{})", landing.x, landing.y),
+            &format!("Moved down to Z{z:+} ({},{})", landing.x, landing.y),
+        )
+    }
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     ensure!(
         game.mission.world.debug_menu_unlocked(),
@@ -489,17 +574,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             TAG_OMT => {
                 let at = decode_omt(row)?;
                 let landing = game.mission.debug_teleport_omt(at)?;
-                game.tell(Message::new(
-                    Tone::Good,
-                    &format!(
-                        "오버맵 ({},{},{}) → ({},{}) 이동 완료",
-                        at[0], at[1], at[2], landing.x, landing.y
-                    ),
-                    &format!(
-                        "Teleported to OMT ({},{},{}) -> ({},{})",
-                        at[0], at[1], at[2], landing.x, landing.y
-                    ),
-                ));
+                game.tell(omt_teleport_notice(game, at, landing, false));
                 Ok(Step::Changed)
             }
             TAG_VEHICLE => {
@@ -592,17 +667,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let z = game.mission.world.elevation();
             let at = parse_coords(text, z)?;
             let landing = game.mission.debug_teleport_omt(at)?;
-            game.tell(Message::new(
-                Tone::Good,
-                &format!(
-                    "좌표 ({},{},{}) → ({},{}) 이동 완료",
-                    at[0], at[1], at[2], landing.x, landing.y
-                ),
-                &format!(
-                    "Teleported to ({},{},{}) -> ({},{})",
-                    at[0], at[1], at[2], landing.x, landing.y
-                ),
-            ));
+            game.tell(omt_teleport_notice(game, at, landing, true));
             Ok(Step::Changed)
         }
         Deed::Square(target) if row == ROW_MAP_LOCAL => {
@@ -657,23 +722,17 @@ fn choose_fixed(game: &mut Session, row: u64) -> Result<Step> {
             from: game.mission.world.player(),
         }),
         ROW_MAP_UP => {
+            let before = game.mission.debug_mapgen_info().omt_coords;
+            let requested = [before[0], before[1], before[2] + 1];
             let landing = game.mission.debug_step_z(1)?;
-            let z = game.mission.world.elevation();
-            game.tell(Message::new(
-                Tone::Good,
-                &format!("위층 이동: Z{z:+} ({},{})", landing.x, landing.y),
-                &format!("Moved up to Z{z:+} ({},{})", landing.x, landing.y),
-            ));
+            game.tell(step_z_notice(game, 1, requested, landing));
             Ok(Step::Changed)
         }
         ROW_MAP_DOWN => {
+            let before = game.mission.debug_mapgen_info().omt_coords;
+            let requested = [before[0], before[1], before[2] - 1];
             let landing = game.mission.debug_step_z(-1)?;
-            let z = game.mission.world.elevation();
-            game.tell(Message::new(
-                Tone::Good,
-                &format!("아래층 이동: Z{z:+} ({},{})", landing.x, landing.y),
-                &format!("Moved down to Z{z:+} ({},{})", landing.x, landing.y),
-            ));
+            game.tell(step_z_notice(game, -1, requested, landing));
             Ok(Step::Changed)
         }
         ROW_MAP_INSPECT => Ok(Step::Page(PAGE_INSPECT)),

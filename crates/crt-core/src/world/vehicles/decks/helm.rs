@@ -174,23 +174,30 @@ impl World<'_> {
         let base = self.lowest_deck(deck).expect("a deck");
         let (level, ground) = (v.level(), base.zone.clone());
         for level in 1..=level {
-            self.visit_floor_over(&ground, level, at, maps)?;
+            self.visit_floor_over(&ground, level, at, maps, false)?;
         }
         // The visit can give the floor its name.
         self.sync_decks();
         let zone = self.vehicle(deck).expect("a deck").zone.clone();
         let parked_ground = self.active_zone().to_owned();
         self.exchange_floor(&zone).context("driver seat lost")?;
+        self.wake_offscreen(&zone);
         if crossed {
             if let Some(parked) = self.zones.parked.get_mut(&parked_ground) {
                 Arc::make_mut(parked).paused_at = self.elapsed_moves;
             }
             self.note_parked_zone(&parked_ground, self.elapsed_moves);
+            if self.zones.parked.contains_key(&parked_ground) {
+                self.begin_offscreen(parked_ground.clone());
+            }
             if zone != from {
                 if let Some(parked) = self.zones.parked.get_mut(&from) {
                     Arc::make_mut(parked).paused_at = self.elapsed_moves;
                 }
                 self.note_parked_zone(&from, self.elapsed_moves);
+                if self.zones.parked.contains_key(&from) {
+                    self.begin_offscreen(from.clone());
+                }
             }
             self.swap_parked_senses(&zone, &parked_ground);
         } else {

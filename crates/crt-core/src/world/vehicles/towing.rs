@@ -270,23 +270,33 @@ impl World<'_> {
     /// Parts, tank contents and cargo of all decks, and any racked vehicles, as BN
     /// `calc_mass_center` adds them.
     pub(super) fn vehicle_mass_mg(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
+        match &self.fleet {
+            Some(fleet) => self.vehicle_mass_mg_in(&fleet.state, v, data),
+            None => self.own_vehicle_mass_mg(v, data),
+        }
+    }
+
+    pub(super) fn vehicle_mass_mg_in(
+        &self,
+        state: &super::State,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+    ) -> u64 {
         let mut mass = self.own_vehicle_mass_mg(v, data);
         if v.has_decks() {
-            for deck in self.decks(v.id).filter(|deck| deck.id != v.id) {
+            for deck in state.decks(v.id).filter(|deck| deck.id != v.id) {
                 mass = mass.saturating_add(self.own_vehicle_mass_mg(deck, data));
             }
         }
         if self.in_wave(crate::world::gates::VEH_RACK) {
-            if let Some(fleet) = &self.fleet {
-                for other in &fleet.state.vehicles {
-                    if other
-                        .systems
-                        .racked
-                        .as_ref()
-                        .is_some_and(|m| m.carrier == v.id)
-                    {
-                        mass = mass.saturating_add(self.own_vehicle_mass_mg(other, data));
-                    }
+            for other in &state.vehicles {
+                if other
+                    .systems
+                    .racked
+                    .as_ref()
+                    .is_some_and(|m| m.carrier == v.id)
+                {
+                    mass = mass.saturating_add(self.own_vehicle_mass_mg(other, data));
                 }
             }
         }
@@ -331,6 +341,10 @@ impl World<'_> {
     /// The body and gear of the people aboard, as BN `calc_mass_center` adds
     /// the weight of the passenger of each seat.
     pub(super) fn aboard_mass_mg(&self) -> u64 {
+        self.aboard_mass_mg_in(self.fleet.as_ref().map(|f| &f.state))
+    }
+
+    pub(super) fn aboard_mass_mg_in(&self, state: Option<&super::State>) -> u64 {
         // Without the rules of mounts nobody has a height. BN's default.
         let body = |cm: u64| cm * cm * 2500;
         let cm = if self.mounts.is_some() {
@@ -339,7 +353,7 @@ impl World<'_> {
             175
         };
         let mut mass = body(cm).saturating_add(self.load().weight_mg);
-        let seated = self.fleet.iter().flat_map(|f| f.state.passengers.keys());
+        let seated = state.into_iter().flat_map(|s| s.passengers.keys());
         for npc in self.npcs().filter(|n| seated.clone().any(|&id| id == n.id)) {
             let gear = npc.gear.iter().flat_map(|g| g.ids());
             mass = gear

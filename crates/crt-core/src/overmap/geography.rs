@@ -119,6 +119,7 @@ struct Grid {
     special_density: f64,
     landscape: Arc<LandscapeRules>,
     legacy_region: bool,
+    codex_links: bool,
     land: Vec<Land>,
     cities: Vec<City>,
     tiles: BTreeMap<Tile, String>,
@@ -144,6 +145,7 @@ impl Grid {
             special_density: 1.0,
             landscape,
             legacy_region,
+            codex_links: false,
             land: vec![Land::Field; (SIZE * SIZE) as usize],
             cities: Vec::new(),
             tiles: BTreeMap::new(),
@@ -335,10 +337,11 @@ struct Shape {
     special_spacing: i32,
     special_density: f64,
     region_rules: bool,
+    codex_links: bool,
 }
 
 impl Shape {
-    fn of(data: &Catalog, region_rules: bool) -> Self {
+    fn of(data: &Catalog, region_rules: bool, codex_links: bool) -> Self {
         let options = data.options();
         let int =
             |name, default, low, high| options.int(name).unwrap_or(default).clamp(low, high) as i32;
@@ -351,6 +354,7 @@ impl Shape {
                 .unwrap_or(1.0)
                 .clamp(0.01, 10.0),
             region_rules,
+            codex_links,
         }
     }
 }
@@ -453,7 +457,7 @@ impl Geography {
 
     #[cfg(test)]
     fn grid(&self, data: &Catalog, seed: u64, om: Pos) -> Arc<Grid> {
-        self.grid_excluding(data, seed, om, &[], true)
+        self.grid_excluding(data, seed, om, &[], true, true)
     }
 
     fn grid_excluding(
@@ -463,8 +467,9 @@ impl Geography {
         om: Pos,
         excluded: &[String],
         region_rules: bool,
+        codex_links: bool,
     ) -> Arc<Grid> {
-        let shape = Shape::of(data, region_rules);
+        let shape = Shape::of(data, region_rules, codex_links);
         self.cached(shape, seed, om, excluded, |base| {
             let prepared = base.get_or_init(|| self.prepare(shape, seed, om));
             self.draw(prepared.clone(), excluded)
@@ -526,6 +531,7 @@ impl Geography {
             self.sites.landscape()
         };
         let mut grid = Grid::with_landscape(seed, om, landscape, legacy_region);
+        grid.codex_links = shape.codex_links;
         let mut rng = Rng::overmap(seed, om[0], om[1]);
         let (size, spacing) = (shape.city_size, shape.city_spacing);
         grid.special_spacing = shape.special_spacing;
@@ -605,9 +611,12 @@ impl ScenarioMap {
         }
         let seed = self.seed;
         let region_rules = self.region_rules;
+        let codex_links = self
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_B2));
         self.ownership
             .resolve(overmap(self.start), om, |at, excluded| {
-                source.grid_excluding(data, seed, at, excluded, region_rules)
+                source.grid_excluding(data, seed, at, excluded, region_rules, codex_links)
             })
     }
 

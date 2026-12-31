@@ -273,18 +273,29 @@ impl World<'_> {
             .is_some_and(|c| has_flag(c, "WATER_CUBE"))
     }
 
+    fn underwater_stairs(&self) -> bool {
+        self.map.at(self.player).is_some_and(|c| {
+            matches!(
+                c.terrain.id.as_str(),
+                "t_stairs_up_underwater" | "t_stairs_down_underwater"
+            )
+        })
+    }
+
     pub(super) fn enter_water(&mut self) {
         self.douse_in_water();
         if !self.mobility_enabled() {
             return;
         }
         let deep = self.swimming();
-        let sinking = deep && (self.water_cube() || self.swim_cost().is_some_and(|n| n >= 500));
-        if deep {
+        let water_cube = self.water_cube();
+        let submerged = deep || water_cube;
+        let sinking = submerged && (water_cube || self.swim_cost().is_some_and(|n| n >= 500));
+        if submerged {
             self.soak();
         }
         let state = self.mobility.as_mut().expect("enabled");
-        if !deep {
+        if !submerged {
             state.oxygen = None;
         } else if sinking && state.oxygen.is_none() {
             state.oxygen = Some(30 + 2 * self.survivor.expect("swimmer").strength);
@@ -570,11 +581,13 @@ impl World<'_> {
             !self.running || saved.posture == Posture::Standing,
             "cannot run in a low stance"
         );
+        let submerged = self.swimming() || self.water_cube();
         ensure!(
             saved
                 .oxygen
-                .map_or(!self.water_cube(), |n| n <= 30 + 2 * s.strength
-                    && self.swimming()),
+                .map_or(!self.water_cube() || self.underwater_stairs(), |n| n
+                    <= 30 + 2 * s.strength
+                    && submerged),
             "invalid breath"
         );
         if let Some(job) = &saved.job {
@@ -582,5 +595,102 @@ impl World<'_> {
         }
         self.mobility = Some(saved.clone());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Reproduces #417: stepping onto `t_stairs_up_underwater` or
+    /// `t_stairs_down_underwater` (DEEP_WATER + WATER_CUBE without SWIMMABLE)
+    /// must keep/start oxygen without replenishing it and reload cleanly.
+    /// Legacy saves with `oxygen: None` on underwater stairs remain recoverable,
+    /// while `oxygen: None` on `t_water_cube` is still rejected.
+    #[test]
+    fn underwater_stairs_preserve_breath_and_recover_legacy_saves() {
+        let data = crate::catalog::checkout::data();
+        let make = |start: Point| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [
+                    ".....",
+                    "..^..",
+                    ".d.u.",
+                    "..b~.",
+                    "....."
+                ],
+                "fill_ter": "t_floor",
+                "terrain": {
+                    "^": "t_stairs_up",
+                    "d": "t_stairs_down_underwater",
+                    "u": "t_stairs_up_underwater",
+                    "b": "t_lake_bed",
+                    "~": "t_water_cube"
+                }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), start).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_mobility(8).unwrap();
+            w
+        };
+        let reload = |start: Point, w: &World<'_>| {
+            let snap = w.snapshot().expect("snapshot");
+            let mut copy = make(start);
+            copy.restore_snapshot(&snap, |_| unreachable!())
+                .expect("restore snapshot");
+            copy
+        };
+
+        // Dry floor -> underwater stairs up / down starts breath and reloads.
+        for (dir, label) in [(Direction::East, "up"), (Direction::West, "down")] {
+            let mut w = make(Point { x: 2, y: 2 });
+            assert_eq!(w.oxygen(), None);
+            let outcome = w.apply(Action::Step(dir));
+            assert_eq!(outcome, Outcome::Moved, "{label}");
+            let air = w.oxygen().expect("oxygen must stay active on stairs");
+            assert!(air > 0 && air <= w.max_oxygen(), "{label}: air={air}");
+            let copy = reload(Point { x: 2, y: 2 }, &w);
+            assert_eq!(copy.oxygen(), Some(air), "{label}");
+            assert_eq!(copy.player(), w.player(), "{label}");
+        }
+
+        // Lake bed with depleted breath -> underwater stairs up does not clear or replenish.
+        let mut w = make(Point { x: 2, y: 2 });
+        assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+        w.mobility.as_mut().unwrap().oxygen = Some(25);
+        assert_eq!(w.apply(Action::Step(Direction::NorthEast)), Outcome::Moved);
+        let air = w.oxygen().expect("oxygen must not clear from lake bed");
+        assert!(air <= 25 && air > 0, "air must not replenish: {air}");
+        let copy = reload(Point { x: 2, y: 2 }, &w);
+        assert_eq!(copy.oxygen(), Some(air));
+
+        // Legacy checkpoint with missing oxygen on underwater stairs recovers cleanly.
+        let mut legacy = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        legacy["mobility"]["oxygen"] = serde_json::Value::Null;
+        let legacy_snap = serde_json::from_value(legacy).unwrap();
+        let mut recovered = make(Point { x: 2, y: 2 });
+        recovered
+            .restore_snapshot(&legacy_snap, |_| unreachable!())
+            .expect("legacy underwater stairs save must recover");
+        assert_eq!(recovered.oxygen(), None);
+
+        // Corrupted checkpoint with missing oxygen on `t_water_cube` is still rejected.
+        let mut cube = make(Point { x: 2, y: 2 });
+        assert_eq!(
+            cube.apply(Action::Step(Direction::SouthEast)),
+            Outcome::Moved
+        );
+        let mut bad_cube = serde_json::to_value(cube.snapshot().unwrap()).unwrap();
+        bad_cube["mobility"]["oxygen"] = serde_json::Value::Null;
+        let bad_snap = serde_json::from_value(bad_cube).unwrap();
+        let err = make(Point { x: 2, y: 2 })
+            .restore_snapshot(&bad_snap, |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(err.root_cause().to_string(), "invalid breath");
     }
 }

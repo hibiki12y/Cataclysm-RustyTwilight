@@ -18,6 +18,8 @@ pub(super) struct Zones<'a> {
     pub(super) parked: BTreeMap<String, Arc<Zone<'a>>>,
     /// Only while a blow is being resolved on an adjacent map.
     pub(super) edge: Option<Box<super::combat::EdgeCombat<'a>>>,
+    /// Active zone id and native origin temporarily swapped out by `with_parked_area` (#441).
+    pub(super) swapped_home: Option<(String, Option<[i32; 3]>)>,
     /// Creatures that died of lost fractional HP during initial BN catch-up
     /// still occupy source slots when the first checkpoint is regenerated.
     pub(super) initial_losses: Arc<Vec<Monster<'a>>>,
@@ -91,6 +93,14 @@ impl<'a> World<'a> {
         let zone = Arc::make_mut(&mut floor);
         let next = replace(&mut zone.ground, Ground::empty());
         let (home, visit) = self.items.visit_ground(next);
+        // Record the active home zone and origin before swapping maps (#441).
+        let set_home = self.zones.swapped_home.is_none();
+        if set_home {
+            self.zones.swapped_home = Some((
+                self.active_zone().to_owned(),
+                self.map.native.as_ref().map(|n| n.origin),
+            ));
+        }
         self.swap_area_creatures(zone);
         let player = replace(&mut self.player, zone.player);
         let active = self.zones.active.replace(id.to_owned());
@@ -101,6 +111,9 @@ impl<'a> World<'a> {
         self.swap_parked_fields(id);
         self.mounts = mounts;
         self.zones.active = active;
+        if set_home {
+            self.zones.swapped_home = None;
+        }
         self.player = player;
         self.swap_area_creatures(zone);
         zone.ground = self.items.leave_ground(home, visit);

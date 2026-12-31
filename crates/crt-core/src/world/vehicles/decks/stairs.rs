@@ -180,7 +180,7 @@ impl World<'_> {
                 });
             ensure!(clear, "the vehicle stairs lead nowhere");
         } else if next.zone_map(&deck.zone).is_none() {
-            next.visit_floor_over(&base.zone, deck.level(), self.player, maps)?;
+            next.visit_floor_over(&base.zone, deck.level(), self.player, maps, true)?;
             // The new floor can be in the way of the deck.
             next.ensure_decks_fit(&base, false)?;
             ensure!(

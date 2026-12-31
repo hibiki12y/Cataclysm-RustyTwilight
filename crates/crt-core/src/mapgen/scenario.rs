@@ -34,11 +34,15 @@ pub(crate) enum LabRules {
     NeighborRotation,
     /// Open wave: Codex mapgen fixes (#424, #428, #429, #430, #431, #434, #436, #448).
     CodexMapgenFixes,
+    /// Open wave: Codex mapgen batch 2 (#438, #447, #449).
+    CodexMapgenB2,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_CODEX_MAPGEN_FIXES) {
+        if wave.reaches(gates::W_CODEX_MAPGEN_B2) {
+            Self::CodexMapgenB2
+        } else if wave.reaches(gates::W_CODEX_MAPGEN_FIXES) {
             Self::CodexMapgenFixes
         } else if wave.reaches(gates::W_NEIGHBOR_ROTATION) {
             Self::NeighborRotation
@@ -119,17 +123,19 @@ impl MapLibrary {
                     labs >= LabRules::HiveChunks,
                     labs >= LabRules::NeighborRotation,
                     labs >= LabRules::CodexMapgenFixes,
+                    labs >= LabRules::CodexMapgenB2,
                 )
                 .ok()
                 .filter(full)
             {
                 let turns = drawn.map.section.as_ref().map_or(facing, |s| s.turns);
                 (drawn, turns)
-            } else if labs >= LabRules::SecurityWing
+            } else if (labs >= LabRules::SecurityWing
                 && matches!(
                     id,
                     "lab_security_z-1" | "lab_security_z-2" | "lab_security_z-4"
-                )
+                ))
+                || (labs >= LabRules::CodexMapgenB2 && id == "lab_security_z-5")
             {
                 let (mut drawn, local) = self.security_floor(data, id, seed, true)?;
                 nested::rotate_section(&mut drawn, facing)?;
@@ -331,7 +337,7 @@ mod tests {
             LabRules::of(Wave::of_release("0.245.0").unwrap()),
             LabRules::NeighborRotation
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenFixes);
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenB2);
         Ok(())
     }
 
@@ -798,6 +804,133 @@ mod tests {
                     .any(|p| tile.map.at(p).unwrap().terrain.id == "t_stairs_up");
                 assert!(has_up, "{id} seed {seed}: missing t_stairs_up");
             }
+        }
+        Ok(())
+    }
+
+    /// `lab_security_z-5` (training floor) draws under `CodexMapgenB2`
+    /// (`#447`) with stairs aligned to `lab_security_z-4` and B6 in both
+    /// `east` and `south` rotations, while pre-gate `CodexMapgenFixes` rejects it.
+    #[test]
+    fn codex_447_security_training_floor_draws_and_matches_stairs() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        assert!(maps
+            .scenario_tile(
+                data,
+                "lab_security_z-5_east",
+                &neighbors,
+                (42, -5),
+                LabRules::CodexMapgenFixes
+            )
+            .is_err());
+        for (seed, suffix, down_pts, up_pts) in [
+            (
+                42,
+                "east",
+                [Point { x: 4, y: 14 }, Point { x: 19, y: 14 }],
+                [Point { x: 4, y: 15 }, Point { x: 19, y: 15 }],
+            ),
+            (
+                77,
+                "south",
+                [Point { x: 9, y: 4 }, Point { x: 9, y: 19 }],
+                [Point { x: 8, y: 4 }, Point { x: 8, y: 19 }],
+            ),
+        ] {
+            let b4 = maps.scenario_tile(
+                data,
+                &format!("lab_security_z-4_{suffix}"),
+                &neighbors,
+                (seed, -4),
+                LabRules::CodexMapgenB2,
+            )?;
+            let b5 = maps.scenario_tile(
+                data,
+                &format!("lab_security_z-5_{suffix}"),
+                &neighbors,
+                (seed, -5),
+                LabRules::CodexMapgenB2,
+            )?;
+            for p in down_pts {
+                assert_eq!(b4.map.at(p).unwrap().terrain.id, "t_stairs_down");
+                assert_eq!(b5.map.at(p).unwrap().terrain.id, "t_stairs_down");
+            }
+            for p in up_pts {
+                assert_eq!(b4.map.at(p).unwrap().terrain.id, "t_stairs_up");
+                assert_eq!(b5.map.at(p).unwrap().terrain.id, "t_stairs_up");
+            }
+        }
+        Ok(())
+    }
+
+    /// Both Trans-Coast security wings (`lab_security_z0N`/`z0S`) draw under
+    /// `CodexMapgenB2` (`#449`) with rooms, furniture, and weighted
+    /// `id_science` card placement, while pre-gate `CodexMapgenFixes` rejects them.
+    #[test]
+    fn codex_449_security_wings_draw_with_weighted_card() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        for base in ["lab_security_z0N", "lab_security_z0S"] {
+            assert!(maps
+                .scenario_tile(
+                    data,
+                    &format!("{base}_east"),
+                    &neighbors,
+                    (42, 0),
+                    LabRules::CodexMapgenFixes
+                )
+                .is_err());
+            for suffix in ["east", "south"] {
+                let tile = maps.scenario_tile(
+                    data,
+                    &format!("{base}_{suffix}"),
+                    &neighbors,
+                    (42, 0),
+                    LabRules::CodexMapgenB2,
+                )?;
+                let mut terrains = std::collections::BTreeSet::new();
+                let mut furnished = 0;
+                for y in 0..24 {
+                    for x in 0..24 {
+                        let cell = tile.map.at(Point { x, y }).unwrap();
+                        terrains.insert(cell.terrain.id.as_str());
+                        if cell.furniture.is_some() {
+                            furnished += 1;
+                        }
+                    }
+                }
+                assert!(
+                    terrains.len() >= 10,
+                    "{base}_{suffix}: expected >=10 terrains, got {}",
+                    terrains.len()
+                );
+                assert!(
+                    furnished >= 30,
+                    "{base}_{suffix}: expected >=30 furnished tiles, got {furnished}"
+                );
+            }
+            let cards = (0..60)
+                .filter(|&seed| {
+                    maps.scenario_tile(
+                        data,
+                        &format!("{base}_east"),
+                        &neighbors,
+                        (seed, 0),
+                        LabRules::CodexMapgenB2,
+                    )
+                    .ok()
+                    .is_some_and(|tile| {
+                        tile.spawns
+                            .iter()
+                            .any(|s| s.kind == SpawnKind::Item && s.id == "id_science")
+                    })
+                })
+                .count();
+            assert!(
+                (1..60).contains(&cards),
+                "{base}: expected weighted id_science spawn (0 < {cards} < 60)"
+            );
         }
         Ok(())
     }

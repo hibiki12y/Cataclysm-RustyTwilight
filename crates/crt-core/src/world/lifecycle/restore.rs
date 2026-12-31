@@ -410,7 +410,7 @@ impl World<'_> {
                 ensure!(c.revive_at == deadline, "invalid revival deadline");
             }
         }
-        z.validate_parents(initial, now)?;
+        z.validate_parents(initial, now, self.in_wave(gates::COMBAT_SWARM_ATTACKS))?;
         ensure!(
             z.changed.keys().all(|&slot| initial
                 .zombies

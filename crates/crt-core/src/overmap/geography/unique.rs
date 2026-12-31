@@ -150,6 +150,7 @@ mod tests {
         special_spacing: 6,
         special_density: 1.0,
         region_rules: true,
+        codex_links: false,
     };
 
     /// What: worlds with other cities do not share overmaps. Why: rooms of a

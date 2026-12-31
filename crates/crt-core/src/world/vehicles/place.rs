@@ -346,10 +346,21 @@ impl World<'_> {
                         let x = pick(entry.x, &mut rng);
                         let y = pick(entry.y, &mut rng);
                         let angle = entry.angles[rng.below(entry.angles.len() as u64) as usize];
-                        let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
-                        let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
                         let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
                         let model = data.choose(&entry.id, &mut rng).expect("validated group");
+                        let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
+                        // `lake_floating_cargo.json` leaves `rotation: 0`, which puts the
+                        // 49-tile hull perpendicular to the `_east` horizontal special (#442).
+                        let turn = if self.in_wave(crate::world::gates::W_CARGO_SHIP_HEADING)
+                            && tile.map.starts_with("floating_cargo_ship_")
+                            && model == "cargo_ship"
+                            && angle.rem_euclid(360) == 0
+                        {
+                            6
+                        } else {
+                            0
+                        };
+                        let dir = FACINGS[(facing + turn + 2 * usize::from(tile.turns)) % 8];
                         let wear = match entry.status {
                             0 => 100,
                             1 => 20,

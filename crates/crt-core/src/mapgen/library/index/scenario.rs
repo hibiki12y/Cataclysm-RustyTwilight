@@ -260,18 +260,19 @@ impl Index {
         self.nested.add(id, body, weight);
     }
 
-    /// Repaired variants gated behind `W_CODEX_MAPGEN_FIXES` so pre-gate saves
-    /// keep their exact `0.246.0` mapgen results.
+    /// Repaired variants `(template, is_b2)` gated behind `W_CODEX_MAPGEN_FIXES`
+    /// or `W_CODEX_MAPGEN_B2` so earlier saves keep their exact mapgen results.
     pub(super) fn codex_template(
         &self,
         entry: &Extra,
         catalog: &crate::Catalog,
-    ) -> Option<nested::Template> {
+    ) -> Option<(nested::Template, bool)> {
         if self.nested.mode() != nested::Mode::Ruled {
             return None;
         }
         let first = entry.locations.first()?.0.as_str();
         let mut body = entry.body.value();
+        let mut is_b2 = false;
         let changed = match first {
             // #428: drop placements wholly outside the map grid.
             "retirement_community_27" => {
@@ -322,6 +323,23 @@ impl Index {
                 let r2 = redirect_codex_rooms(&mut body);
                 r1 || r2
             }
+            // #449: replace `spawn_location` switch with its weighted distribution.
+            "lab_security_z0N" | "lab_security_z0S" => {
+                is_b2 = true;
+                let dist = if first == "lab_security_z0N" {
+                    json!({ "distribution": [ [ "id_science", 1 ], [ "null", 2 ] ] })
+                } else {
+                    json!({ "distribution": [ [ "id_science", 2 ], [ "null", 1 ] ] })
+                };
+                let rule = body
+                    .get_mut("item")?
+                    .get_mut("s")?
+                    .get_mut(0)?
+                    .as_object_mut()?;
+                rule.insert("item".into(), dist);
+                body.as_object_mut()?.remove("parameters");
+                true
+            }
             _ => false,
         };
         if !changed {
@@ -329,7 +347,7 @@ impl Index {
         }
         let spec = nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)?;
         let known = super::Known::at_load(catalog);
-        (spec.size() == entry.size && self.nested.supports(known, &spec)).then_some(spec)
+        (spec.size() == entry.size && self.nested.supports(known, &spec)).then_some((spec, is_b2))
     }
 
     /// Only scenario_record reads special variants from the ruled index.

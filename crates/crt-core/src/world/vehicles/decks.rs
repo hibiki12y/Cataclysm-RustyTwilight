@@ -35,6 +35,9 @@ pub struct Deck {
     level: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     above: Option<u32>,
+    /// Whether initial shipboard monsters were already rolled for this deck (`#435`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    crew_spawned: bool,
 }
 
 /// How mapgen used up a vehicle. Its upper decks are made like the lowest.
@@ -337,16 +340,10 @@ impl World<'_> {
     /// to which one returns on another floor can be left behind by its vehicle.
     pub(super) fn validate_deck_riders(&self) -> Result<()> {
         let holds = |zone: &str, at| {
-            self.deck_holds(zone, at)
+            self.vehicle_supports_in_air(zone, at)
                 || self
                     .zone_map(zone)
                     .is_some_and(|map| map.standing_cost(at).is_some())
-                || self.in_wave(gates::V_FLIGHT)
-                    && self.zone_map(zone).is_some_and(|map| map.elevation() > 0)
-                    && self
-                        .vehicle_in_zone(zone, at)
-                        .zip(self.fleet.as_ref())
-                        .is_some_and(|(v, f)| v.has_lift(&f.data))
         };
         let mut people = self.npcs().filter(|n| n.alive());
         ensure!(people.all(|n| holds(&n.zone, n.position)), "NPC in the air");
@@ -358,6 +355,17 @@ impl World<'_> {
             "survivor in the air"
         );
         Ok(())
+    }
+
+    /// Whether an upper deck or an aloft lift vehicle holds a person up at `at`.
+    pub(in crate::world) fn vehicle_supports_in_air(&self, zone: &str, at: Point) -> bool {
+        self.deck_holds(zone, at)
+            || self.in_wave(gates::V_FLIGHT)
+                && self.zone_map(zone).is_some_and(|map| map.elevation() > 0)
+                && self
+                    .vehicle_in_zone(zone, at)
+                    .zip(self.fleet.as_ref())
+                    .is_some_and(|(v, f)| v.has_lift(&f.data))
     }
 
     /// Whether a deck holds up who stands on this square, with or without a
@@ -502,7 +510,7 @@ impl World<'_> {
         let Some(deck) = self.vehicle(deck_id).cloned() else {
             return Ok(());
         };
-        if deck.zone != self.active_zone() {
+        if deck.zone != self.active_zone() || deck.systems.deck.is_some_and(|d| d.crew_spawned) {
             return Ok(());
         }
         let data = self.fleet.as_ref().expect("has a vehicle").data.clone();
@@ -512,6 +520,9 @@ impl World<'_> {
         let entries = model.ship_monsters()?;
         if entries.is_empty() {
             return Ok(());
+        }
+        if let Some(meta) = self.vehicle_mut(deck_id).systems.deck.as_mut() {
+            meta.crew_spawned = true;
         }
         let target_z = i16::from(model.lowest) + i16::from(deck.level());
         let zone = deck.zone.clone();
@@ -589,6 +600,7 @@ impl World<'_> {
             base,
             level: level.checked_add(1).context("too many decks")?,
             above: None,
+            crew_spawned: false,
         });
         let below = &mut state.vehicles[below as usize - 1];
         deck.speed = below.speed;
@@ -599,6 +611,7 @@ impl World<'_> {
                 base,
                 level: 0,
                 above: None,
+                crew_spawned: false,
             })
             .above = Some(id);
         state.vehicles.push(deck);
@@ -935,5 +948,428 @@ mod cargo_ship_tests {
             "displaced fish {:?} must sit outside the cargo ship hull",
             fish.position
         );
+    }
+
+    /// What: a moving floating watercraft (`kayak` and `cargo_ship` from its
+    /// bridge) saves and reloads cleanly on deep water, while moving a boat on
+    /// dry ground is still rejected (`#422`).
+    /// Why: `restore_vehicles` checked `v.rolling_limit`, which is `0` for
+    /// wheelless hulls even though `drive` grants floating craft limit `4`.
+    /// How: sail both vessels forward and reverse, round-trip through
+    /// `snapshot` + `restore_snapshot`, and verify a boat placed on dry
+    /// pavement fails restore with `invalid wheel support or drive power`.
+    #[test]
+    fn moving_watercraft_reloads_on_deep_water_and_rejects_dry_ground() {
+        let hazard_world = |wave: Wave| {
+            let mut w = fresh_lake_world(wave);
+            w.enable_traps(42).unwrap();
+            w.enable_vehicle_hazards(42).unwrap();
+            w
+        };
+        let mut w = hazard_world(Wave::CURRENT);
+        w.enter_zone(&LAKE_REGION.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        let hull = w
+            .spawn_vehicle("cargo_ship", Point { x: 55, y: 60 }, Direction::East, 85)
+            .unwrap();
+        let decks: Vec<_> = w.decks(hull).map(|d| d.id).collect();
+        let (deck1, bridge) = (decks[1], decks[2]);
+        w.player = w.vehicle(hull).unwrap().position([-15, -1]).unwrap();
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        w.player = w.vehicle(deck1).unwrap().position([-15, 1]).unwrap();
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        w.player = w.vehicle(bridge).unwrap().position([-13, 0]).unwrap();
+        w.vehicle_action(bridge, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        w.vehicle_action(bridge, crate::vehicles::VehicleAction::Start)
+            .unwrap();
+        for throttle in [1, -1] {
+            if throttle == -1 {
+                w.vehicle_action(bridge, crate::vehicles::VehicleAction::Brake)
+                    .unwrap();
+            }
+            w.vehicle_action(
+                bridge,
+                crate::vehicles::VehicleAction::Drive { steer: 0, throttle },
+            )
+            .unwrap();
+            assert_eq!(w.vehicle(hull).unwrap().speed, throttle);
+            let snap = w.snapshot().unwrap();
+            let mut reloaded = hazard_world(Wave::CURRENT);
+            reloaded
+                .restore_snapshot(&snap, |_| Ok(lake_map_world()))
+                .expect("moving cargo_ship must reload");
+            assert_eq!(reloaded.vehicle(hull).unwrap().speed, throttle);
+        }
+
+        // Single-deck floating kayak moving forward and reverse on deep water.
+        let mut k = hazard_world(Wave::CURRENT);
+        k.enter_zone(&LAKE_REGION.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        let kayak = k
+            .spawn_vehicle("kayak", Point { x: 55, y: 60 }, Direction::East, 100)
+            .unwrap();
+        let seat = k
+            .vehicle(kayak)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|p| k.parts_data().part_def(p).has_flag("CONTROLS"))
+            .unwrap()
+            .offset;
+        k.player = k.vehicle(kayak).unwrap().position(seat).unwrap();
+        k.vehicle_action(kayak, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        k.vehicle_action(kayak, crate::vehicles::VehicleAction::Start)
+            .unwrap();
+        k.vehicle_action(
+            kayak,
+            crate::vehicles::VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(k.vehicle(kayak).unwrap().speed, 1);
+        let snap = k.snapshot().unwrap();
+        let mut reloaded = hazard_world(Wave::CURRENT);
+        reloaded
+            .restore_snapshot(&snap, |_| Ok(lake_map_world()))
+            .expect("moving kayak must reload");
+        assert_eq!(reloaded.vehicle(kayak).unwrap().speed, 1);
+
+        // Moving a wheelless boat onto dry pavement must still fail restore.
+        let dry_map = || {
+            let data = &checkout().0;
+            let flat = Cell {
+                terrain: data.terrain("t_pavement").expect("t_pavement"),
+                furniture: None,
+            };
+            World::new(
+                Map::from_cells(
+                    data,
+                    LAKE_SIDE,
+                    LAKE_SIDE,
+                    vec![flat; usize::from(LAKE_SIDE) * usize::from(LAKE_SIDE)],
+                ),
+                Point { x: 2, y: 2 },
+            )
+            .unwrap()
+        };
+        let mut dry = hazard_world(Wave::CURRENT);
+        dry.enter_zone(&LAKE_REGION.zone_id(), Some(dry_map()))
+            .unwrap();
+        let dry_kayak = dry
+            .spawn_vehicle("kayak", Point { x: 55, y: 60 }, Direction::East, 100)
+            .unwrap();
+        let dry_seat = dry
+            .vehicle(dry_kayak)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|p| dry.parts_data().part_def(p).has_flag("CONTROLS"))
+            .unwrap()
+            .offset;
+        dry.player = dry.vehicle(dry_kayak).unwrap().position(dry_seat).unwrap();
+        dry.vehicle_action(dry_kayak, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        dry.vehicle_action(dry_kayak, crate::vehicles::VehicleAction::Start)
+            .unwrap();
+        dry.vehicle_mut(dry_kayak).speed = 1;
+        let dry_snap = dry.snapshot().unwrap();
+        let mut bad = hazard_world(Wave::CURRENT);
+        let err = bad
+            .restore_snapshot(&dry_snap, |_| Ok(dry_map()))
+            .expect_err("moving kayak on dry pavement must fail");
+        assert!(
+            err.to_string().contains("invalid wheel support"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    /// What: sailing a `cargo_ship` across a region boundary clears any
+    /// off-screen clock for the active bridge floor (`#427`), still accepts
+    /// older saves that carry a valid stale active upper-deck clock (while
+    /// rejecting invalid clocks), and does not duplicate crew on newly created
+    /// upper-deck floors even when `crew_spawned` is false (`#435`).
+    /// Why: `leave_wheels` called `visit_floor_over` (triggering crew spawns)
+    /// and `exchange_floor` without waking the destination zone's clock.
+    /// How: sail east from `LAKE_REGION` into `(2, 0)`, brake, inspect/reload
+    /// the snapshot (plus injected legacy clock and bogus clock cases), then
+    /// clear `crew_spawned` and crew, cross into `(3, 0)`, and assert `0` crew.
+    #[test]
+    fn cargo_ship_border_crossing_wakes_clock_and_keeps_crew_once() {
+        let next_region = crate::overmap::RegionCoord::new(2, 0);
+        let third_region = crate::overmap::RegionCoord::new(3, 0);
+        let mut w = fresh_lake_world(Wave::CURRENT);
+        w.enable_needs().unwrap();
+        w.unlock_debug_menu();
+        w.debug_toggle_god_mode().unwrap();
+        w.enter_zone(&third_region.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        w.enter_zone(&next_region.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        w.enter_zone(&LAKE_REGION.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        let hull = w
+            .spawn_vehicle("cargo_ship", Point { x: 88, y: 60 }, Direction::East, 85)
+            .unwrap();
+        let decks: Vec<_> = w.decks(hull).map(|d| d.id).collect();
+        let (deck1, bridge) = (decks[1], decks[2]);
+        w.player = w.vehicle(hull).unwrap().position([-15, -1]).unwrap();
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        assert_eq!(w.monsters_in(&w.vehicle(deck1).unwrap().zone).len(), 6);
+        w.player = w.vehicle(deck1).unwrap().position([-15, 1]).unwrap();
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        assert_eq!(w.monsters_in(&w.vehicle(bridge).unwrap().zone).len(), 2);
+        w.player = w.vehicle(bridge).unwrap().position([-13, 0]).unwrap();
+        w.vehicle_action(bridge, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        w.vehicle_action(bridge, crate::vehicles::VehicleAction::Start)
+            .unwrap();
+
+        let side = |x| Some(Point { x, y: 60 });
+        let drive_east = crate::vehicles::VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        };
+        let crossed = (0..40).any(|_| {
+            let report = crate::overmap::Frontier::new(42).drive_with_gates(
+                &mut w,
+                &checkout().1,
+                drive_east,
+                |r| {
+                    let east = (r == LAKE_REGION || r == next_region).then(|| side(LAKE_SIDE - 1));
+                    let west = (r == next_region || r == third_region).then(|| side(0));
+                    Some([None, east.flatten(), None, west.flatten()])
+                },
+            );
+            report.unwrap().edge.is_some()
+        });
+        assert!(crossed, "expected cargo_ship to cross into next_region");
+        while w.vehicle(hull).unwrap().speed != 0 {
+            w.vehicle_action(bridge, crate::vehicles::VehicleAction::Brake)
+                .unwrap();
+        }
+        assert_eq!(w.wheels_zone(), next_region.zone_id());
+        assert!(w.faction_fights(), "off-screen clocks must be active");
+        let active = w.active_zone().to_owned();
+        assert!(
+            w.offscreen_turns_left(&active).is_none(),
+            "active bridge floor {active} must have no off-screen clock"
+        );
+        let d1_zone = w.vehicle(deck1).unwrap().zone.clone();
+        let d2_zone = w.vehicle(bridge).unwrap().zone.clone();
+        let z1_count = w.monsters_in(&d1_zone).len();
+        let z2_count = w.monsters_in(&d2_zone).len();
+        assert_eq!(
+            z1_count + z2_count,
+            8,
+            "crossing border must not duplicate upper-deck crew (z1={z1_count}, z2={z2_count})"
+        );
+        for d_id in [deck1, bridge] {
+            let d = w.vehicle(d_id).unwrap();
+            for m in w.monsters_in(&d.zone) {
+                assert!(
+                    d.occupies(m.position),
+                    "crew monster {:?} left deck {}",
+                    m.position,
+                    d.level()
+                );
+            }
+        }
+
+        // Verify clean save/reload, legacy stale clock repair, and bogus clock rejection.
+        let snap = w.snapshot().unwrap();
+        let mut reloaded = fresh_lake_world(Wave::CURRENT);
+        reloaded.enable_needs().unwrap();
+        reloaded
+            .restore_snapshot(&snap, |_| Ok(lake_map_world()))
+            .unwrap();
+        let mut legacy = serde_json::to_value(&snap).unwrap();
+        let ticked =
+            w.elapsed_moves / u64::from(crate::MOVES_PER_TURN) * u64::from(crate::MOVES_PER_TURN);
+        let inject_clock = |val: &mut serde_json::Value, left: u32| {
+            let lifecycle = val
+                .pointer_mut("/lifecycle")
+                .and_then(serde_json::Value::as_object_mut)
+                .expect("lifecycle object");
+            let offscreen = lifecycle
+                .entry("offscreen")
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .expect("offscreen table");
+            offscreen.insert(
+                active.clone(),
+                serde_json::json!({ "ticked": ticked, "left": left }),
+            );
+        };
+        inject_clock(&mut legacy, 120);
+        let legacy_snap = serde_json::from_value(legacy.clone()).unwrap();
+        let mut repaired = fresh_lake_world(Wave::CURRENT);
+        repaired.enable_needs().unwrap();
+        repaired
+            .restore_snapshot(&legacy_snap, |_| Ok(lake_map_world()))
+            .expect("legacy save with valid stale bridge clock must load");
+        assert!(repaired.offscreen_turns_left(&active).is_none());
+
+        inject_clock(&mut legacy, 999);
+        let bogus_snap = serde_json::from_value(legacy).unwrap();
+        let mut rejected = fresh_lake_world(Wave::CURRENT);
+        rejected.enable_needs().unwrap();
+        let err = rejected
+            .restore_snapshot(&bogus_snap, |_| Ok(lake_map_world()))
+            .expect_err("corrupt off-screen clock must still be rejected");
+        assert!(
+            err.to_string().contains("invalid off-screen clock"),
+            "unexpected error: {err:#}"
+        );
+
+        // Also accept a legacy stale clock after stopping and leaving the helm on the bridge.
+        let mut exited = w.clone();
+        exited
+            .vehicle_action(bridge, crate::vehicles::VehicleAction::Stop)
+            .unwrap();
+        exited
+            .vehicle_action(bridge, crate::vehicles::VehicleAction::Exit)
+            .unwrap();
+        let mut exited_val = serde_json::to_value(exited.snapshot().unwrap()).unwrap();
+        inject_clock(&mut exited_val, 120);
+        let exited_snap = serde_json::from_value(exited_val).unwrap();
+        let mut repaired_exited = fresh_lake_world(Wave::CURRENT);
+        repaired_exited.enable_needs().unwrap();
+        repaired_exited
+            .restore_snapshot(&exited_snap, |_| Ok(lake_map_world()))
+            .expect("legacy save standing on bridge without boarding must load");
+        assert!(repaired_exited.offscreen_turns_left(&active).is_none());
+
+        // Simulate a 0.244.0-0.246.0 save where crew_spawned was false on cleared decks.
+        for d_id in [deck1, bridge] {
+            if let Some(meta) = w.vehicle_mut(d_id).systems.deck.as_mut() {
+                meta.crew_spawned = false;
+            }
+        }
+        w.zombies.clear();
+        if let Some(z) = w.zones.parked.get_mut(&d1_zone) {
+            std::sync::Arc::make_mut(z).monsters.clear();
+        }
+        w.vehicle_mut(hull).origin.x = 92;
+        w.sync_decks();
+        let crossed_third = (0..40).any(|_| {
+            let report = crate::overmap::Frontier::new(43).drive_with_gates(
+                &mut w,
+                &checkout().1,
+                drive_east,
+                |r| {
+                    let east = (r == next_region).then(|| side(LAKE_SIDE - 1));
+                    let west = (r == third_region).then(|| side(0));
+                    Some([None, east.flatten(), None, west.flatten()])
+                },
+            );
+            report.unwrap().edge.is_some()
+        });
+        assert!(crossed_third, "expected crossing into third_region");
+        let new_d1 = w.vehicle(deck1).unwrap().zone.clone();
+        let new_d2 = w.vehicle(bridge).unwrap().zone.clone();
+        assert_eq!(w.monsters_in(&new_d1).len(), 0);
+        assert_eq!(w.monsters_in(&new_d2).len(), 0);
+    }
+
+    /// What: `floating_cargo_ship_*` aligns `cargo_ship` with its three marked
+    /// overmap tiles and puts both stair mounts inside those tiles in all four
+    /// orientations (`#442`), while pre-gate waves keep the legacy heading.
+    /// Why: `lake_floating_cargo.json` uses `rotation: 0`, which rotates the
+    /// 49-tile hull perpendicular to the `_east` horizontal special.
+    /// How: populate 3x1 `floating_cargo_ship_{a,b,c}_{dir}` sections for
+    /// `turns = 0..4` and check hull direction, bounds, and stair mounts.
+    #[test]
+    fn floating_cargo_ship_heading_matches_overmap_markers() {
+        let cases = [
+            (
+                0u16,
+                "north",
+                Direction::North,
+                [(48, 72), (48, 48), (48, 24)],
+                (48, 72, 24, 96),
+            ),
+            (
+                1u16,
+                "east",
+                Direction::East,
+                [(24, 48), (48, 48), (72, 48)],
+                (24, 96, 48, 72),
+            ),
+            (
+                2u16,
+                "south",
+                Direction::South,
+                [(48, 24), (48, 48), (48, 72)],
+                (48, 72, 24, 96),
+            ),
+            (
+                3u16,
+                "west",
+                Direction::West,
+                [(72, 48), (48, 48), (24, 48)],
+                (24, 96, 48, 72),
+            ),
+        ];
+        for (turns, dir_name, expected, origins, (min_x, max_x, min_y, max_y)) in cases {
+            let mut w = lake_world(Wave::CURRENT);
+            let sections: Vec<SiteSection> = ["a", "b", "c"]
+                .iter()
+                .zip(origins)
+                .map(|(slot, (x, y))| SiteSection {
+                    map: format!("floating_cargo_ship_{slot}"),
+                    origin: Point { x, y },
+                    turns,
+                })
+                .collect();
+            let spawned = w.populate_vehicle_sections(Some(&sections), 42).unwrap();
+            assert_eq!(spawned.len(), 1);
+            let ship = w.vehicle(spawned[0]).unwrap();
+            assert_eq!(ship.facing, expected, "dir={dir_name}");
+            for p in &ship.parts {
+                let at = ship.position(p.offset).unwrap();
+                assert!(
+                    (min_x..max_x).contains(&at.x) && (min_y..max_y).contains(&at.y),
+                    "dir={dir_name} mount {at:?} left marked tiles"
+                );
+            }
+            for deck in w.decks(ship.id) {
+                for p in &deck.parts {
+                    let def = w.parts_data().part_def(p);
+                    if def.has_flag("VEHICLE_STAIRS_UP") || def.has_flag("VEHICLE_STAIRS_DOWN") {
+                        let at = deck.position(p.offset).unwrap();
+                        assert!(
+                            (min_x..max_x).contains(&at.x) && (min_y..max_y).contains(&at.y),
+                            "dir={dir_name} stair {at:?} left marked tiles"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Pre-gate worlds preserve the legacy perpendicular heading.
+        let mut old = lake_world(Wave::try_from(gates::W_CARGO_SHIP_HEADING - 1).unwrap());
+        let sections = [
+            SiteSection {
+                map: "floating_cargo_ship_a".into(),
+                origin: Point { x: 48, y: 72 },
+                turns: 0,
+            },
+            SiteSection {
+                map: "floating_cargo_ship_b".into(),
+                origin: Point { x: 48, y: 48 },
+                turns: 0,
+            },
+            SiteSection {
+                map: "floating_cargo_ship_c".into(),
+                origin: Point { x: 48, y: 24 },
+                turns: 0,
+            },
+        ];
+        let spawned = old.populate_vehicle_sections(Some(&sections), 42).unwrap();
+        assert_eq!(old.vehicle(spawned[0]).unwrap().facing, Direction::East);
     }
 }

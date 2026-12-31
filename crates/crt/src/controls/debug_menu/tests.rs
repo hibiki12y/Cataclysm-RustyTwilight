@@ -214,11 +214,28 @@ fn all_debug_tools_work_and_round_trip_checkpoint_and_replay() {
     assert_ne!(game.mission.world.active_zone(), start_zone);
     assert_eq!(game.mission.world.atlas_position(), [cx + 15, cy + 15]);
 
-    // Step up (Z+1) and back down (Z-1).
-    game.key('u').unwrap();
-    assert_eq!(game.mission.world.elevation(), 1);
-    game.key('f').unwrap();
+    // Step up (Z+1) over open sky is refused cleanly (#421), keeping Z=0
+    // and leaving the checkpoint reloadable even after probing the sky zone.
+    let sky_err = game.key('u').unwrap_err();
+    assert!(sky_err.to_string().contains("no safe landing"), "{sky_err}");
     assert_eq!(game.mission.world.elevation(), 0);
+    let sky_bytes = checkpoint::encode(data, &game).expect("encode after refused sky step");
+    checkpoint::decode_with_maps(&sky_bytes, data, maps).expect("decode after refused sky step");
+
+    // Step down (Z-1) and back up (Z+1) on the starting shelter work cleanly.
+    game.key('d').unwrap();
+    game.replace_panel_text(&format!("{cx}, {cy}, 0")).unwrap();
+    game.key('\n').unwrap();
+    game.key('f').unwrap();
+    assert_eq!(game.mission.world.elevation(), -1);
+    game.key('u').unwrap();
+    assert_eq!(game.mission.world.elevation(), 0);
+
+    // Return to the open field for local tile teleport and spawning checks.
+    game.key('d').unwrap();
+    game.replace_panel_text(&format!("{}, {}, 0", cx + 15, cy + 15))
+        .unwrap();
+    game.key('\n').unwrap();
 
     // Local tile teleport via Step::Square.
     let target_local = Point {
@@ -455,4 +472,50 @@ fn filtered_out_debug_menu_shortcut_is_rejected() {
     // 'm' belongs to Map & Overmap, which is filtered out.
     assert!(game.key('m').is_err());
     assert!(game.panel().unwrap().pages.is_empty());
+}
+
+/// Checks: `omt_teleport_notice` reports both the requested and actual OMT
+/// coordinates when `pick_debug_landing` lands on a neighboring tile (`#426`).
+/// Why: testers need to know which building's mapgen they landed in.
+/// How: compare a mismatched request against the session's current `omt_coords`.
+#[test]
+fn omt_teleport_notice_reports_redirected_destination() {
+    let (game, _, _) = scenario_session(Wave::CURRENT);
+    let actual = game.mission.debug_mapgen_info().omt_coords;
+    let requested = [actual[0] + 1, actual[1], actual[2]];
+    let landing = game.mission.world.player();
+
+    let redirected = omt_teleport_notice(&game, requested, landing, true);
+    let en = redirected.text(super::Language::En);
+    assert!(en.contains(&format!(
+        "{},{},{}",
+        requested[0], requested[1], requested[2]
+    )));
+    assert!(en.contains(&format!("{},{},{}", actual[0], actual[1], actual[2])));
+    assert_eq!(redirected.tone(), Tone::Warn);
+
+    let exact = omt_teleport_notice(&game, actual, landing, false);
+    assert_eq!(exact.tone(), Tone::Good);
+    assert!(exact
+        .text(super::Language::En)
+        .starts_with("Teleported to OMT"));
+
+    // Step up / down reuse omt_teleport_notice when redirected (#426).
+    let step_up_redir = step_z_notice(&game, 1, [actual[0], actual[1] + 2, actual[2]], landing);
+    assert_eq!(step_up_redir.tone(), Tone::Warn);
+    let step_up_en = step_up_redir.text(super::Language::En);
+    assert!(step_up_en.contains(&format!("{},{},{}", actual[0], actual[1] + 2, actual[2])));
+    assert!(step_up_en.contains(&format!("{},{},{}", actual[0], actual[1], actual[2])));
+    let step_dn_redir = step_z_notice(&game, -1, [actual[0], actual[1] + 2, actual[2]], landing);
+    assert_eq!(step_dn_redir.tone(), Tone::Warn);
+    let step_up_exact = step_z_notice(&game, 1, actual, landing);
+    assert_eq!(step_up_exact.tone(), Tone::Good);
+    assert!(step_up_exact
+        .text(super::Language::En)
+        .starts_with("Moved up to Z"));
+    let step_dn_exact = step_z_notice(&game, -1, actual, landing);
+    assert_eq!(step_dn_exact.tone(), Tone::Good);
+    assert!(step_dn_exact
+        .text(super::Language::En)
+        .starts_with("Moved down to Z"));
 }
