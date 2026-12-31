@@ -259,6 +259,87 @@ fn controls_without_a_shaft_do_not_respond() {
     );
 }
 
+/// What: choosing an elevator floor while standing beside (not on) the cab
+/// instructs the survivor to step onto the elevator instead of saying the
+/// elevator does not respond.
+/// Why: reproduces #432 (`stations.rs` previously called `dead_lift()`).
+/// How: reuse `tower()`, move onto a walkable non-elevator tile next to the
+/// control panel, examine the panel, and pick an enabled floor.
+#[test]
+fn elevator_off_cab_asks_to_stand_on_lift() {
+    let (mut game, toward) = tower();
+    let lift = game.mission.world.player();
+    let dir = Direction::ALL
+        .into_iter()
+        .find(|&d| crate::controls::step_key(d) == toward)
+        .unwrap();
+    let ctrl = lift.neighbor(dir).unwrap();
+    let is_elev = |game: &Session, p| {
+        game.mission
+            .world
+            .map()
+            .at(p)
+            .is_some_and(|c| c.terrain.flags.contains("ELEVATOR"))
+    };
+    let (back, off) = Direction::ALL
+        .into_iter()
+        .filter_map(|d| ctrl.neighbor(d))
+        .find_map(|p| {
+            let back = Direction::ALL
+                .into_iter()
+                .find(|&d| p.neighbor(d) == Some(ctrl))?;
+            (!is_elev(&game, p) && game.mission.world.map().standing_cost(p).is_some())
+                .then_some((back, p))
+        })
+        .unwrap_or_else(|| {
+            let p = Direction::ALL
+                .into_iter()
+                .filter_map(|d| ctrl.neighbor(d))
+                .find(|&p| !is_elev(&game, p))
+                .expect("non-elevator square beside elevator control");
+            set(&mut game, p, "t_floor");
+            let back = Direction::ALL
+                .into_iter()
+                .find(|&d| p.neighbor(d) == Some(ctrl))
+                .unwrap();
+            (back, p)
+        });
+    let zone = game.mission.world.active_zone().to_owned();
+    let other = game
+        .mission
+        .world
+        .visited_zones()
+        .find(|id| *id != zone)
+        .unwrap()
+        .to_owned();
+    let field = {
+        let map = game.mission.world.zone_map(&other).unwrap();
+        (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .filter(|&p| map.standing_cost(p).is_some())
+            .find(|&p| {
+                game.mission
+                    .world
+                    .clone()
+                    .place_in_zone(&other, None, p)
+                    .is_ok()
+            })
+            .unwrap()
+    };
+    game.mission
+        .world
+        .place_in_zone(&other, None, field)
+        .unwrap();
+    game.mission.world.place_in_zone(&zone, None, off).unwrap();
+    assert!(!game.mission.world.on_lift());
+    examine(&mut game, crate::controls::step_key(back));
+    let list = current(&game, Language::En).unwrap();
+    let go = list.rows.iter().find(|r| r.enabled).unwrap();
+    game.key(go.shortcut.unwrap()).unwrap();
+    assert_eq!(message(&game, Language::En), "Stand on the elevator first.");
+    assert_eq!(message(&game, Language::Ko), "먼저 승강기 위에 올라서세요.");
+}
+
 /// What: a shower or a bathtub is used from its own square, with the choices
 /// of BN, and blood has to go first. Why: CRT only said "That is a shower".
 /// How: examine it from beside it, then on it with blood on the floor, clean,

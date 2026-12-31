@@ -863,21 +863,27 @@ impl World<'_> {
             wear: 100,
         };
         self.raise_decks(id, finish)?;
-        let deck_ids = self
+        let deck_ids: Vec<u32> = self
             .fleet
             .as_ref()
             .map(|f| f.state.decks(id).map(|v| v.id).collect())
             .unwrap_or_else(|| vec![id]);
+        self.stock_turrets(&deck_ids, self.scenario_seed().unwrap_or(0))?;
         Ok((id, deck_ids))
     }
 
-    /// Safely unboard any vehicle and stop its engine before a debug teleport.
+    /// Safely unboard any vehicle and stop its engine across all decks before
+    /// a debug teleport (#454).
     pub(in crate::world) fn debug_unboard_for_teleport(&mut self) {
         if let Some(fleet) = self.fleet.as_mut() {
             if let Some(vid) = fleet.state.boarded.take() {
-                if let Some(v) = fleet.state.vehicles.iter_mut().find(|v| v.id == vid) {
-                    v.speed = 0;
-                    v.engine_on = false;
+                if let Some(base) = fleet.state.get(vid).map(Vehicle::base) {
+                    for v in &mut fleet.state.vehicles {
+                        if v.base() == base {
+                            v.speed = 0;
+                            v.engine_on = false;
+                        }
+                    }
                 }
             }
             fleet.state.grab = None;

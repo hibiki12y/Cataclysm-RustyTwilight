@@ -440,3 +440,78 @@ fn watchless_night_memorial_does_not_repeat_time_of_day() {
         .unwrap();
     assert!(watch_ko_died.contains(":00 밤 ("), "{watch_ko_died}");
 }
+
+/// What: memorials list only vital zero-HP parts (`Head`/`Torso`) as fatal
+/// wounds and record `perceived_pain` (omitting Pain when painkillers fully
+/// relieve it). Why: #370 listed a previously broken arm as fatal, and #371
+/// recorded raw pain `30` when painkillers reduced it to `14` or `0`. How:
+/// import BN saves with broken `arm_l` + fatal `torso`, and with `pain=30` and
+/// `pkill=0/16/31`.
+#[test]
+fn memorial_excludes_broken_limbs_from_fatal_and_uses_perceived_pain() {
+    let (data, maps) = checkout();
+    let import = |player: serde_json::Value| {
+        let raw = json!({ "turn": 36000, "player": player });
+        let save = BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                seed: Some(42),
+                bn_import: Some(&save),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        game.mission.phase = Phase::Dead;
+        game
+    };
+
+    let mut broken = import(json!({
+        "name": "June", "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+        "body": {
+            "head": {"hp_cur": 84, "hp_max": 84},
+            "torso": {"hp_cur": 1, "hp_max": 84},
+            "arm_l": {"hp_cur": 0, "hp_max": 84},
+            "arm_r": {"hp_cur": 84, "hp_max": 84},
+            "leg_l": {"hp_cur": 84, "hp_max": 84},
+            "leg_r": {"hp_cur": 84, "hp_max": 84},
+        }
+    }));
+    broken
+        .mission
+        .world
+        .injure_with(crt_core::BodyPart::Torso, 1, crt_core::InjuryKind::Cut)
+        .unwrap();
+    broken.mission.phase = Phase::Dead;
+    let en = memorial::text(&broken, Language::En);
+    assert!(en.contains("Fatal wound: Torso\n"), "{en}");
+    assert!(!en.contains("Fatal wound: Torso, L arm"), "{en}");
+    assert!(en.contains("L arm: 0/84"), "{en}");
+    let ko = memorial::text(&broken, Language::Ko);
+    assert!(ko.contains("치명상: 상체\n"), "{ko}");
+    assert!(!ko.contains("왼팔\n"), "{ko}");
+
+    for (pkill, expected_en, expected_ko) in [
+        (0, Some("Pain (30)"), Some("고통 (30)")),
+        (16, Some("Pain (14)"), Some("고통 (14)")),
+        (31, None, None),
+    ] {
+        let relieved = import(json!({
+            "name": "June", "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+            "stamina": 8000, "pain": 30, "pkill": pkill
+        }));
+        let en = memorial::text(&relieved, Language::En);
+        let ko = memorial::text(&relieved, Language::Ko);
+        match (expected_en, expected_ko) {
+            (Some(pe), Some(pk)) => {
+                assert!(en.contains(pe), "pkill={pkill}\n{en}");
+                assert!(ko.contains(pk), "pkill={pkill}\n{ko}");
+            }
+            _ => {
+                assert!(!en.contains("Pain ("), "pkill={pkill}\n{en}");
+                assert!(!ko.contains("고통 ("), "pkill={pkill}\n{ko}");
+            }
+        }
+    }
+}

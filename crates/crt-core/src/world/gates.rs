@@ -50,9 +50,10 @@
 // Release 0.247.0 ended at 005f140ee36fdc1344ebbc1bbdb072ba9b67a605.
 // Release 0.248.0 ended at 77dfd8e6a9e23d6673dd26935c194e58f54c1b3c.
 // Release 0.249.0 ended at 74a48049636c6ab837602eb316470f019073e10e.
+// Release 0.250.0 ended at cce7ed64cc5e460f883721009e69676b1f22c741.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 43;
+pub const OPEN: u16 = 44;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -446,10 +447,10 @@ pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however fa
 pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
-pub const W_CARGO_SHIP_HEADING: u16 = OPEN; // #442 align floating_cargo_ship_* cargo_ship with its three overmap markers
+pub const W_CARGO_SHIP_HEADING: u16 = 43; // #442 align floating_cargo_ship_* cargo_ship with its three overmap markers
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
 pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434, #436, #448
-pub const W_CODEX_MAPGEN_B2: u16 = OPEN; // #438, #447, #449
+pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
@@ -489,6 +490,7 @@ pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behi
 pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
+pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = OPEN; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
@@ -502,5 +504,5 @@ pub const W_DECK_OPENING_BROKEN_FLOOR: u16 = 42; // show floor below broken uppe
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
-pub const W_NATIVE_LEGACY_BASEMENT: u16 = OPEN; // one-way native ascent from basements below house_31/house_32 (#433)
-pub const W_NATIVE_MANHOLE_LADDER: u16 = OPEN; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
+pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
+pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)

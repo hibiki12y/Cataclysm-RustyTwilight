@@ -82,9 +82,14 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
         Deed::Act(EDIT) => {
             let page = game.mission.diary.page(row).context("no such diary page")?;
+            let label = if page.text.len() > TEXT_LIMIT {
+                ("앞부분 고치기 (뒷부분 유지)", "Edit start (tail kept)")
+            } else {
+                ("글 고치기", "Edit entry")
+            };
             Ok(Step::Text {
                 field: BODY,
-                label: ("글 고치기", "Edit entry"),
+                label,
                 text: prefix_within(&page.text, TEXT_LIMIT),
                 limit: TEXT_LIMIT,
             })
@@ -111,7 +116,20 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             ensure!(text.len() <= TEXT_LIMIT, "text exceeds limit");
             match field.as_str() {
                 BODY => {
-                    game.mission.diary.set_text(row, text.clone())?;
+                    // Preserve any appended tail beyond the single-command UTF-8
+                    // edit prefix (#413).
+                    let page = game.mission.diary.page(row).context("no such diary page")?;
+                    let next = if page.text.len() > TEXT_LIMIT {
+                        let shown = prefix_within(&page.text, TEXT_LIMIT);
+                        if *text == shown {
+                            page.text.clone()
+                        } else {
+                            format!("{text}{}", &page.text[shown.len()..])
+                        }
+                    } else {
+                        text.clone()
+                    };
+                    game.mission.diary.set_text(row, next)?;
                     Ok(Step::Changed)
                 }
                 MORE => {
@@ -497,5 +515,87 @@ mod tests {
         let restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
         assert_eq!(restored.panel().unwrap().read, s.panel().unwrap().read);
         assert!(restored.paged(ID));
+    }
+
+    /// What: editing a diary page longer than `TEXT_LIMIT` preserves the
+    /// hidden appended tail for both unchanged confirmations and edits to the
+    /// visible prefix in ASCII and UTF-8 Korean. Why: #413 truncated pages to
+    /// 2,048 bytes (2,046 bytes in Korean) on Enter. How: create >2,048-byte
+    /// EN and KO pages via `BODY` + `MORE`, open `EDIT`, submit unchanged and
+    /// edited prefixes, and assert the tail stays intact.
+    #[test]
+    fn editing_long_diary_page_preserves_appended_tail() {
+        for (body, tail, replacement, marker) in [
+            (
+                "a".repeat(1500),
+                format!("{}[END]", "b".repeat(600)),
+                "Z",
+                "[END]",
+            ),
+            (
+                "가".repeat(500),
+                format!("{}[끝]", "나".repeat(200)),
+                "끝",
+                "[끝]",
+            ),
+        ] {
+            let mut s = session(true);
+            s.open_panel(ID).unwrap();
+            s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+            let id = s.mission.diary.pages()[0].id;
+            s.choose(
+                ID,
+                id,
+                Deed::Text {
+                    field: BODY.into(),
+                    text: body.clone(),
+                },
+            )
+            .unwrap();
+            s.choose(
+                ID,
+                id,
+                Deed::Text {
+                    field: MORE.into(),
+                    text: tail.clone(),
+                },
+            )
+            .unwrap();
+            let original = s.mission.diary.page(id).unwrap().text.clone();
+            assert!(original.len() > TEXT_LIMIT);
+
+            s.choose(ID, id, Deed::Act(EDIT)).unwrap();
+            let field = s.text_field().unwrap().clone();
+            let (label, shown) = (field.label, field.text);
+            assert!(label[1].contains("tail kept"), "{label:?}");
+            // Confirming unchanged preserves the exact full text.
+            s.choose(
+                ID,
+                id,
+                Deed::Text {
+                    field: BODY.into(),
+                    text: shown.clone(),
+                },
+            )
+            .unwrap();
+            assert_eq!(s.mission.diary.page(id).unwrap().text, original);
+
+            // Editing the last visible character keeps the hidden tail intact.
+            let mut edited = shown;
+            edited.pop();
+            edited.push_str(replacement);
+            s.choose(
+                ID,
+                id,
+                Deed::Text {
+                    field: BODY.into(),
+                    text: edited.clone(),
+                },
+            )
+            .unwrap();
+            let after = &s.mission.diary.page(id).unwrap().text;
+            assert!(after.starts_with(&edited));
+            assert!(after.ends_with(marker), "{after}");
+        }
     }
 }

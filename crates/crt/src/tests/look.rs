@@ -893,3 +893,29 @@ fn seen_bounds_sight_to_max_range_and_keeps_vehicle_tiles_exact() {
         }
     }
 }
+
+/// What: enabling debug clairvoyance must let `Seen` scan the entire map even
+/// when a sight-limiting mutation (`MYOPIC` / `PER_SLIME`) caps
+/// `gaze().max_sight_range()`.
+/// Why: reproduces #452 (creatures rendered across the map while terrain and
+/// items outside `max_sight_range()` stayed pitch black).
+/// How: apply `MYOPIC` (limit 4), place `tuba` at `at(8, 6)` (distance 6),
+/// assert `tuba` is hidden before clairvoyance and visible in `scene_value`
+/// once `debug_toggle_clairvoyance()` is enabled.
+#[test]
+fn clairvoyance_overrides_sight_limit_in_seen() {
+    let rows = ["............."; 9];
+    let game = room(&rows, at(2, 6), |world| {
+        world.enable_mutations(&["MYOPIC"]).unwrap();
+        world.place_item_by_id(at(8, 6), "tuba", 1).unwrap();
+    });
+    assert_eq!(game.mission.world.gaze().max_sight_range(), 4);
+    assert!(!game.mission.world.can_see(at(8, 6)));
+
+    let mut game = game;
+    assert!(game.mission.world.unlock_debug_menu());
+    assert!(game.mission.world.debug_toggle_clairvoyance().unwrap());
+    assert!(game.mission.world.can_see(at(8, 6)));
+    let scene = scene_value(&game);
+    assert!(named(&scene, at(8, 6))["contents"]["item"].is_number());
+}

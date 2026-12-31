@@ -33,6 +33,18 @@ const SQUARES: u32 = (OVERMAP * OVERMAP) as u32;
 /// Areas that a game can hold at once before `V_FLIGHT`. A pre-flight save
 /// may hold at most 2²² squares.
 const MOST_AREAS: usize = 256;
+
+/// Returned by [`World::draw_area`] when a drawn area has zero walkable tiles.
+#[derive(Debug)]
+struct SolidGround;
+
+impl std::fmt::Display for SolidGround {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the ground beyond is solid")
+    }
+}
+
+impl std::error::Error for SolidGround {}
 /// Areas that a flying game (`V_FLIGHT`) can hold at once, covering 1,000+
 /// traversed areas plus upper floors while staying within `WorldSnapshot::MAX_ZONES`.
 const FLIGHT_MOST_AREAS: usize = 2048;
@@ -781,7 +793,7 @@ impl<'a> World<'a> {
             .flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
             .find(|&p| map.standing_cost(p).is_some())
             .or_else(|| for_deck.then(|| super::floors::air(&map))?)
-            .context("the ground beyond is solid")?;
+            .ok_or(SolidGround)?;
         let mut new = World::above_ground(map, at)?;
         new.wave = self.wave;
         new.items.native_inventory = self.items.native_inventory;
