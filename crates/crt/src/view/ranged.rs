@@ -1079,7 +1079,9 @@ impl View {
                     if let Some(stats) = world.fitted_gun_stats(id) {
                         if let Some(&count) = stats.modes.get(mode) {
                             if count > 1 || stats.modes.len() > 1 {
-                                ammo.push_str(&format!("  {mode} ×{count}"));
+                                let label_mode =
+                                    crate::view::snapshot::fire_mode_label(self.language, mode);
+                                ammo.push_str(&format!("  {label_mode} ×{count}"));
                             }
                         }
                     }
@@ -1091,7 +1093,8 @@ impl View {
                     .gun_stats(gun.weapon)
                     .and_then(|g| g.modes.get(mode))
                 {
-                    ammo.push_str(&format!("  {mode} ×{count}"));
+                    let label_mode = crate::view::snapshot::fire_mode_label(self.language, mode);
+                    ammo.push_str(&format!("  {label_mode} ×{count}"));
                 }
             }
             rows.push(label(&ammo));

@@ -404,8 +404,15 @@ impl Session<'_> {
                         let mode_label = world
                             .firing_weapon_id()
                             .and_then(|id| world.fire_mode(id))
-                            .unwrap_or("default");
-                        (mode_label.to_owned(), mode_label.to_owned())
+                            .unwrap_or("DEFAULT");
+                        (
+                            crate::view::snapshot::fire_mode_label(
+                                crate::view::Language::Ko,
+                                mode_label,
+                            )
+                            .to_owned(),
+                            mode_label.to_owned(),
+                        )
                     }
                 };
                 self.notice = Some(super::Notice::Kept(crate::messages::Message::new(

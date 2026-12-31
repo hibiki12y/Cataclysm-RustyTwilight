@@ -283,6 +283,7 @@ pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/reg
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
+pub const W_DIARY_DELETE_CONFIRM: u16 = OPEN; // confirm before deleting a diary page (#509)
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_METERS: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_SURVEY: u16 = 3; // X02
