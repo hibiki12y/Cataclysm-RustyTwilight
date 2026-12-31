@@ -703,10 +703,10 @@ mod tests {
 
     /// What: verifies `NPC_STRIDE_GEAR` applies BN `Character::run_cost`
     /// footwear encumbrance, `SLOWS_MOVEMENT`, and `ROLLER_*` modifiers on road
-    /// and rough ground for NPCs in Wave 17, while keeping `0.223.0` unchanged.
+    /// and rough ground for NPCs in Wave 23, while keeping `0.229.0` unchanged.
     /// Why: matches BN `src/npc.cpp:3137` / `src/character.cpp:12153-12190`.
     /// How: spawns a resident wearing real `data/json` skates/suit/sneakers on
-    /// road (`t_floor`) and rough (`t_grass`) maps across `0.223.0` and `Wave::CURRENT`.
+    /// road (`t_floor`) and rough (`t_grass`) maps across `0.229.0` and `Wave::CURRENT`.
     #[test]
     fn npc_stride_gear_matches_bn_in_wave_17_only() {
         let catalog = data();
@@ -733,7 +733,7 @@ mod tests {
             w.npc_mut(id).gear.get_or_insert_with(Default::default).worn = vec![gear];
             (w, id)
         };
-        let old = Wave::of_release("0.223.0").unwrap();
+        let old = Wave::of_release("0.229.0").unwrap();
         let from = Point { x: 2, y: 1 };
         let to = Point { x: 3, y: 1 };
         for (item, road_delta, rough_delta) in [

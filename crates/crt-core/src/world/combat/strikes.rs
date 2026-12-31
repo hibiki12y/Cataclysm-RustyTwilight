@@ -2009,10 +2009,10 @@ mod tests {
     /// What: verifies `SM_SKATE_BALANCE` divides survivor dodge by 5 (or 2 with
     /// `PROF_SKATER`) on `ROLLER_*` footwear, triggers `LostBalance` + 2 s
     /// `Downed` on melee hit (ignoring throw immunity and `projectile = true`),
-    /// flings on `SEAT_REQUIRES_BALANCE`, and leaves `0.223.0` untouched.
+    /// flings on `SEAT_REQUIRES_BALANCE`, and leaves `0.229.0` untouched.
     /// Why: matches BN `src/melee.cpp:2051-2055` and `src/character.cpp:10171-10198`.
     /// How: builds worlds with real `data/json` skates and a `SEAT_REQUIRES_BALANCE`
-    /// vehicle part on `0.223.0` and `Wave::CURRENT`.
+    /// vehicle part on `0.229.0` and `Wave::CURRENT`.
     #[test]
     fn skates_reduce_dodge_and_knock_down_on_hit_in_wave_17() {
         use crate::{Action, Calendar, Direction, MapSpec, Point, Wave, WorldNews};
@@ -2048,7 +2048,7 @@ mod tests {
             ));
             w
         };
-        let old = Wave::of_release("0.223.0").unwrap();
+        let old = Wave::of_release("0.229.0").unwrap();
         let buffs = Bonuses::default();
         for item in ["roller_blades", "rollerskates", "roller_shoes_on"] {
             let mut w_old = make(old, item, &[]);
@@ -2067,7 +2067,7 @@ mod tests {
                 "{item}: pro={pro} base={base}"
             );
 
-            // Wave 0.223.0 never knocks down on hit.
+            // Wave 0.229.0 never knocks down on hit.
             for seed in 1..=30 {
                 w_old.combat_state().rolls = Random(seed);
                 w_old.check_balance_on_hit(0, false, Combatant::Monster("mon_zombie".into()));
