@@ -60,7 +60,7 @@ pub(crate) struct SlotState {
     /// read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<Action>,
-    /// Which slots have a file. Only known while the slot screen is open.
+    /// Which slots have a file. Cached from startup, slot selection, and I/O.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used: Option<[bool; 4]>,
 }
@@ -83,10 +83,8 @@ pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -
             active: slots.active,
             selected: slots.selected,
             pending: slots.pending,
-            // Looking at the disk for every picture would be a waste.
-            used: slots
-                .selected
-                .map(|_| std::array::from_fn(|i| slots.paths[i].exists())),
+            // Cached on Slots so emitting used never stats the disk per frame.
+            used: Some(slots.used),
         },
         refused: match last {
             Some(Reply::Refused(refusal)) => Some(refusal.kind),
@@ -204,7 +202,10 @@ mod tests {
         for rules in [CampaignRules::default(), CampaignRules::CombatEffects] {
             let mut remote = Remote::new(campaign(rules, None));
             let (fresh, frames) = (encode(&remote.game), remote.frames());
-            assert_eq!(remote.look()["status"], json!({"slots": {"active": 0}}));
+            assert_eq!(
+                remote.look()["status"],
+                json!({"slots": {"active": 0, "used": [false, false, false, false]}})
+            );
             let shown = remote.preview(3);
             let mut route = shown["status"]["route"].clone();
             let target = route["target"].clone();
@@ -222,7 +223,10 @@ mod tests {
 
             // Saving ends the route. Loading asks once and brings no route.
             let shown = remote.send(json!({"cmd": "save"}));
-            assert_eq!(shown["status"], json!({"slots": {"active": 0}}));
+            assert_eq!(
+                shown["status"],
+                json!({"slots": {"active": 0, "used": [true, false, false, false]}})
+            );
             let mut typed = campaign(rules, None);
             typed.replay(remote.game.commands()).unwrap();
             assert_same(&remote.game, &typed, rules);
@@ -231,7 +235,10 @@ mod tests {
             remote.send(json!({"cmd": "slot", "index": 0}));
             remote.send(json!({"cmd": "load"}));
             let shown = remote.send(json!({"cmd": "load"}));
-            assert_eq!(shown["status"], json!({"slots": {"active": 0}}));
+            assert_eq!(
+                shown["status"],
+                json!({"slots": {"active": 0, "used": [true, false, false, false]}})
+            );
 
             for end in ["stop", "back", "walk"] {
                 let shown = remote.click(&target);
@@ -305,14 +312,17 @@ mod tests {
         let start = encode(&remote.game);
         let slots = |shown: &Value| shown["status"]["slots"].clone();
         let choose = |index: u8| json!({"cmd": "slot", "index": index});
-        let empty = [false; 4];
+        let empty = [false, false, false, false];
         let shown = remote.send(choose(1));
         assert_eq!(
             slots(&shown),
             json!({"active": 0, "selected": 1, "used": empty})
         );
         let shown = remote.send(json!({"cmd": "save"}));
-        assert_eq!(slots(&shown), json!({"active": 1}));
+        assert_eq!(
+            slots(&shown),
+            json!({"active": 1, "used": [false, true, false, false]})
+        );
 
         remote.send(json!({"cmd": "key", "key": "5"}));
         let later = encode(&remote.game);
@@ -334,7 +344,10 @@ mod tests {
             assert!(slot == *file);
             remote.send(json!({ "cmd": cmd }));
             let shown = remote.send(json!({ "cmd": cmd }));
-            assert_eq!(slots(&shown), json!({"active": 1}));
+            assert_eq!(
+                slots(&shown),
+                json!({"active": 1, "used": [false, true, false, false]})
+            );
             assert!(encode(&remote.game) == later);
             // Something to lose for the load.
             remote.send(json!({"cmd": "key", "key": "5"}));
@@ -348,7 +361,10 @@ mod tests {
         let shown = remote.send(json!({"cmd": "load"}));
         assert_eq!(shown["status"]["refused"], json!("slot"));
         let shown = remote.send(json!({"cmd": "slot", "index": null}));
-        assert_eq!(shown["status"], json!({"slots": {"active": 1}}));
+        assert_eq!(
+            shown["status"],
+            json!({"slots": {"active": 1, "used": [false, true, true, false]}})
+        );
     }
 
     /// The code of a refusal stays until the next accepted command. An input
@@ -376,6 +392,52 @@ mod tests {
         assert_eq!(shown["status"].get("route"), None);
         assert!(encode(&remote.game) == before);
         let shown = remote.send(json!({"cmd": "key", "key": "5"}));
-        assert_eq!(shown["status"], json!({"slots": {"active": 0}}));
+        assert_eq!(
+            shown["status"],
+            json!({"slots": {"active": 0, "used": [false, false, false, false]}})
+        );
+    }
+
+    /// What: saving into empty slot 1 emits `used[0] == true` immediately on
+    /// the closing snapshot, while cancelling or failing leaves `used[0]` false.
+    /// Why: issue `#298` kept Pause -> Load disabled until reopening F3.
+    /// How: open slot 1, cancel with Back, fail a write by replacing slot 1's
+    /// target with a missing directory path, then restore and save into slot 1.
+    #[test]
+    fn first_slot_save_emits_used_immediately_while_cancel_and_failure_keep_false() {
+        let mut remote = Remote::new(campaign(CampaignRules::default(), None));
+        let slots = |shown: &Value| shown["status"]["slots"].clone();
+        assert_eq!(
+            slots(&remote.look())["used"],
+            json!([false, false, false, false])
+        );
+
+        // Open slot 1 and cancel: used[0] stays false.
+        let shown = remote.send(json!({"cmd": "slot", "index": 0}));
+        assert_eq!(slots(&shown)["used"], json!([false, false, false, false]));
+        let shown = remote.send(json!({"cmd": "back"}));
+        assert_eq!(
+            slots(&shown),
+            json!({"active": 0, "used": [false, false, false, false]})
+        );
+
+        // Save failure on empty slot 1 leaves used[0] false.
+        let orig = remote.table.slots.paths[0].clone();
+        let missing = orig.parent().unwrap().join("missing-dir").join("hero.json");
+        remote.table.slots.paths[0] = missing;
+        remote.send(json!({"cmd": "slot", "index": 0}));
+        let shown = remote.send(json!({"cmd": "save"}));
+        assert_eq!(shown["status"]["refused"], json!("slot"));
+        assert_eq!(slots(&shown)["used"], json!([false, false, false, false]));
+        remote.table.slots.paths[0] = orig;
+        remote.send(json!({"cmd": "back"}));
+
+        // Successful first save updates emitted used[0] immediately with selected cleared.
+        remote.send(json!({"cmd": "slot", "index": 0}));
+        let shown = remote.send(json!({"cmd": "save"}));
+        assert_eq!(
+            slots(&shown),
+            json!({"active": 0, "used": [true, false, false, false]})
+        );
     }
 }
