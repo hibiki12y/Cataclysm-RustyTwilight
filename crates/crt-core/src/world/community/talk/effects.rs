@@ -290,6 +290,14 @@ impl World<'_> {
         let mut wallet = npc.balance();
         out.effects.iter().find_map(|effect| match effect {
             Effect::Add(mission) => self.gift_lock(id, mission),
+            Effect::Set(Who::Player, key, value)
+                if key == super::super::necropolis::CLEARANCE
+                    && value == "yes"
+                    && self.in_wave(gates::W_NECROPOLIS_CLEARANCE)
+                    && self.vault_clearance_topic(id).is_some() =>
+            {
+                None
+            }
             Effect::Set(_, key, _)
                 if topics.shares(key) && self.in_wave(gates::W_SHARED_VARIABLES) =>
             {
@@ -453,6 +461,15 @@ impl World<'_> {
         let now = self.elapsed_moves;
         match effect {
             Effect::Nothing => (),
+            Effect::Set(Who::Player, key, value)
+                if key == super::super::necropolis::CLEARANCE
+                    && value == "yes"
+                    && self.in_wave(gates::W_NECROPOLIS_CLEARANCE)
+                    && self.vault_clearance_topic(id).is_some() =>
+            {
+                let topic = self.vault_clearance_topic(id).expect("checked clearance");
+                self.mission_event(id, super::super::events::Phase::Vault(topic))?;
+            }
             Effect::Set(who, key, value) => {
                 self.talk_variables(id, *who)
                     .insert(key.clone(), value.clone());

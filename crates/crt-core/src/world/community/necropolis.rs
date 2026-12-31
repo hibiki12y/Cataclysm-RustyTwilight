@@ -16,7 +16,7 @@ pub(super) const COMMO: &str = "old_guard_necropolis_commo";
 /// The officers hand out both papers. The game records only who has the list.
 pub(super) const SHEET: &str = "necropolis_datasheet";
 pub(super) const LIST: &str = "necropolis_freq";
-const CLEARANCE: &str = "npctalk_var_dialogue_necropolis_npc_necro_gave_clearance";
+pub(super) const CLEARANCE: &str = "npctalk_var_dialogue_necropolis_npc_necro_gave_clearance";
 
 impl super::CommunityCatalog {
     /// The operator can start a separate chain on the captain's floor.
@@ -43,6 +43,13 @@ impl MissionDefinition {
 
     pub fn underground_issuer(&self) -> bool {
         self.encounter() == Some(Encounter::Necropolis) && Self::vault_resident(&self.id).is_some()
+    }
+
+    /// Whether clearance applies to this mission: expedition encounters always
+    /// require it, and from `W_NECROPOLIS_CLEARANCE` standard games do too (#482).
+    pub(super) fn vault_mission(&self, standard_clearance: bool) -> bool {
+        self.underground_issuer()
+            || (standard_clearance && Self::vault_resident(&self.id).is_some())
     }
 
     pub(super) fn necropolis_map(&self) -> Option<&'static str> {
@@ -98,13 +105,14 @@ impl VaultTopic {
         def: &MissionDefinition,
         resident: &Npc,
         mut actors: impl Iterator<Item = &'b Npc>,
+        standard_clearance: bool,
     ) -> bool {
         let (who, required) = match self {
             Self::Marshal | Self::Military => (CAPTAIN, None),
             Self::Report => (CAPTAIN, Some(LINK)),
             Self::Frequencies => (COMMO, Some(LOCATE)),
         };
-        def.underground_issuer()
+        def.vault_mission(standard_clearance)
             && resident.template == who
             && required.map_or(true, |id| {
                 actors.any(|n| {
@@ -119,8 +127,9 @@ impl MissionVariables {
     fn cleared(&self) -> bool {
         self.player.get(CLEARANCE).is_some_and(|v| v == "yes")
     }
-    pub(super) fn vault_offer(&self, def: &MissionDefinition) -> bool {
-        !def.underground_issuer() || self.cleared() && (def.id != REPEATER || self.has_og_comm_freq)
+    pub(super) fn vault_offer(&self, def: &MissionDefinition, standard_clearance: bool) -> bool {
+        !def.vault_mission(standard_clearance)
+            || self.cleared() && (def.id != REPEATER || self.has_og_comm_freq)
     }
 
     pub(super) fn vault_effect(&mut self, topic: VaultTopic) -> Result<()> {
@@ -144,7 +153,8 @@ impl MissionVariables {
 
 impl World<'_> {
     pub(in crate::world) fn expedition_badge(&self, item: crate::Item) -> bool {
-        self.item_id(item) == "badge_marshal" && self.expedition()
+        self.item_id(item) == "badge_marshal"
+            && (self.expedition() || self.in_wave(super::super::gates::W_NECROPOLIS_CLEARANCE))
     }
 
     /// Whether this campaign has the officers and their jobs.
@@ -155,14 +165,24 @@ impl World<'_> {
 
     /// Keep older rule revisions and the representative's opening offer intact.
     pub fn expedition_offer(&self, id: u32) -> bool {
+        let standard = self.in_wave(super::super::gates::W_NECROPOLIS_CLEARANCE);
         self.npc_quest(id).map_or(true, |d| {
-            !d.underground_issuer() || self.mission_variables().is_some_and(|v| v.vault_offer(d))
+            !d.vault_mission(standard)
+                || self
+                    .mission_variables()
+                    .is_some_and(|v| v.vault_offer(d, standard))
         })
     }
 
+    pub fn vault_clearance_topic(&self, id: u32) -> Option<VaultTopic> {
+        self.vault_topic(id)
+            .filter(|t| matches!(t, VaultTopic::Marshal | VaultTopic::Military))
+    }
+
     pub fn vault_topic(&self, id: u32) -> Option<VaultTopic> {
+        let standard = self.in_wave(super::super::gates::W_NECROPOLIS_CLEARANCE);
         let def = self.npc_quest(id)?;
-        if !def.underground_issuer() {
+        if !def.vault_mission(standard) {
             return None;
         }
         let resident = self.npc(id)?;
@@ -191,7 +211,9 @@ impl World<'_> {
             COMMO if vars.cleared() && !vars.has_og_comm_freq => VaultTopic::Frequencies,
             _ => return None,
         };
-        topic.available(def, resident, self.npcs()).then_some(topic)
+        topic
+            .available(def, resident, self.npcs(), standard)
+            .then_some(topic)
     }
 
     pub(super) fn vault_dialogue(
