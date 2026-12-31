@@ -148,19 +148,25 @@ impl World<'_> {
             return true;
         }
         if let Some(s) = &self.senses {
-            let d = s.optics.shape.between(self.player, monster.position);
-            if d > super::VIEW
-                || self.map.at(monster.position).is_none()
-                || !s.unobstructed(&self.map, self.player, monster.position)
-                || !self
-                    .fleet
-                    .as_ref()
-                    .map_or(true, |f| f.sight.clear(self.player, monster.position))
-                || !self.environment.as_ref().map_or(true, |e| {
-                    e.unobscured(&self.map, self.player, monster.position)
-                })
-            {
-                return false;
+            let unified = self.in_wave(gates::W_MONSTER_SIGHT_SHADOWCAST);
+            let unrestricted = unified && (self.debug_clairvoyance() || self.zones.edge.is_some());
+            if !unrestricted {
+                let d = s.optics.shape.between(self.player, monster.position);
+                if d > super::VIEW || self.map.at(monster.position).is_none() {
+                    return false;
+                }
+                if !(unified && self.casts_light())
+                    && (!s.unobstructed(&self.map, self.player, monster.position)
+                        || !self
+                            .fleet
+                            .as_ref()
+                            .map_or(true, |f| f.sight.clear(self.player, monster.position))
+                        || !self.environment.as_ref().map_or(true, |e| {
+                            e.unobscured(&self.map, self.player, monster.position)
+                        }))
+                {
+                    return false;
+                }
             }
         }
         let pass = self.sight_pass();
@@ -381,5 +387,60 @@ mod tests {
         profile.skills.insert("survival".into(), 5);
         w.enable_training(&profile).unwrap();
         assert_eq!(w.spotting_range(), 10);
+    }
+
+    /// What: `can_see_monster` must match `gaze().sees_creature` on shadowcast
+    /// daylight sight lines where Bresenham `los_ray` disagrees with the
+    /// shadowcast field of view, while pre-gate `0.245.0` keeps the legacy
+    /// `unobstructed` early-out.
+    /// Why: reproduces #363 (visible monster on map missing from sidebar/aim).
+    /// How: place opaque walls around an offset diagonal until a monster tile
+    /// has `gaze().sees_creature(m) != unobstructed`, then compare waves.
+    #[test]
+    fn can_see_monster_agrees_with_gaze_shadowcast() {
+        let day = Calendar::new(0, 12, 14).unwrap();
+        let make = |wave: Wave, rows: Vec<String>, target: Point| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": rows,
+                "fill_ter": "t_grass",
+                "terrain": { ".": "t_grass", "#": "t_wall" },
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 12 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_senses(day).unwrap();
+            w.spawn_monster(target, "mon_zombie").unwrap();
+            w
+        };
+        let target = Point { x: 10, y: 10 };
+        let mut found = None;
+        for wx in 1..10usize {
+            for wy in 10..=12usize {
+                let mut rows = vec![".".repeat(13); 13];
+                rows[wy].replace_range(wx..=wx, "#");
+                let w = make(Wave::CURRENT, rows.clone(), target);
+                let s = w.senses.as_ref().unwrap();
+                let m = &w.monsters()[0];
+                if w.gaze().sees_creature(m) && !s.unobstructed(&w.map, w.player, target) {
+                    found = Some(rows);
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let rows = found.expect("expected a shadowcast vs los_ray split diagonal");
+        let w = make(Wave::CURRENT, rows.clone(), target);
+        assert!(w.gaze().sees_creature(&w.monsters()[0]));
+        assert!(w.can_see_monster(&w.monsters()[0]));
+
+        let old = make(Wave::of_release("0.245.0").unwrap(), rows, target);
+        assert!(old.gaze().sees_creature(&old.monsters()[0]));
+        assert!(!old.can_see_monster(&old.monsters()[0]));
     }
 }

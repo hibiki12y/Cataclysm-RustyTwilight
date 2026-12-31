@@ -171,7 +171,10 @@ impl<'a> World<'a> {
     /// occupied tile (matching BN `map::supports_above` `veh_at(p).has_value()`).
     fn vehicle_hides_below(&self, zone: &str, p: Point) -> bool {
         self.deck_floor_at(zone, p)
-            || self.in_wave(gates::W_VEHICLE_OPENINGS) && self.vehicle_in_zone(zone, p).is_some()
+            || self.in_wave(gates::W_VEHICLE_OPENINGS)
+                && self.vehicle_in_zone(zone, p).is_some_and(|v| {
+                    !self.in_wave(gates::W_DECK_OPENING_BROKEN_FLOOR) || !v.is_upper_deck()
+                })
     }
 
     /// Per-floor openness and opaque fields around `from`. Terrain openness
