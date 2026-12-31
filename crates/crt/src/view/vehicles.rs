@@ -683,7 +683,9 @@ impl View {
                     Some(h) => format!(
                         "#{} {}  {}/{} ml  {}°C",
                         h.part + 1,
-                        lang.lookup_inline(h.name, None, None).unwrap_or(h.name),
+                        v.parts
+                            .get(h.part)
+                            .map_or(h.name, |p| lang.vehicle_part_name(world, &p.part)),
                         h.used_ml,
                         h.capacity_ml,
                         h.temperature.temperature_c
@@ -846,7 +848,9 @@ impl View {
                             h.part + 1,
                             h.watts,
                             h.temperature.temperature_c,
-                            lang.lookup_inline(h.name, None, None).unwrap_or(h.name)
+                            v.parts
+                                .get(h.part)
+                                .map_or(h.name, |p| lang.vehicle_part_name(world, &p.part))
                         ),
                     );
                 }
@@ -884,7 +888,9 @@ impl View {
                         format!(
                             "{liquid}  #{} {} {}°C{age}",
                             h.part + 1,
-                            lang.lookup_inline(h.name, None, None).unwrap_or(h.name),
+                            v.parts
+                                .get(h.part)
+                                .map_or(h.name, |p| lang.vehicle_part_name(world, &p.part)),
                             h.temperature.temperature_c
                         )
                     } else if let Some(cell) = world.battery(id) {

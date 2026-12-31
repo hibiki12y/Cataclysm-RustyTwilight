@@ -226,7 +226,7 @@ func TestAuthenticatedHTTP(t *testing.T) {
 	a.http(t, "GET", "/api/soundpack/Basic", 404)
 	q := "?" + browserAssetQuery
 	a.ws(t, "player&"+browserAssetQuery, 400)
-	for _, path := range []string{"/app.js?v=unknown", "/app.js?v=cg3", "/app.js?v=cg4", "/app.js?v=cg5", "/app.js?v=cg8", "/app.js?v=cg10", "/app.js?v=cg11", "/app.js?v=cg12", "/app.js?v=cg13", "/app.js?v=cg14", "/app.js?v=cg15", "/app.js?v=cg16", "/app.js?v=cg17", "/app.js?v=cg18", "/app.js?v=cg19", "/app.js?v=cg20", "/app.js?v=cg21", "/app.js?v=cg22", "/app.js?v=cg23", "/app.js?v=cg24", "/app.js?v=cg25", "/app.js?v=cg26", "/app.js?v=cg27", "/app.js?v=cg28", "/app.js?v=cg29", "/app.js?v=cg30", "/app.js?v=cg31", "/app.js?v=cg32", "/app.js" + q + "&" + browserAssetQuery, "/app.js?role=watch",
+	for _, path := range []string{"/app.js?v=unknown", "/app.js?v=cg3", "/app.js?v=cg4", "/app.js?v=cg5", "/app.js?v=cg8", "/app.js?v=cg10", "/app.js?v=cg11", "/app.js?v=cg12", "/app.js?v=cg13", "/app.js?v=cg14", "/app.js?v=cg15", "/app.js?v=cg16", "/app.js?v=cg17", "/app.js?v=cg18", "/app.js?v=cg19", "/app.js?v=cg20", "/app.js?v=cg21", "/app.js?v=cg22", "/app.js?v=cg23", "/app.js?v=cg24", "/app.js?v=cg25", "/app.js?v=cg26", "/app.js?v=cg27", "/app.js?v=cg28", "/app.js?v=cg29", "/app.js?v=cg30", "/app.js?v=cg31", "/app.js?v=cg32", "/app.js?v=cg33", "/app.js" + q + "&" + browserAssetQuery, "/app.js?role=watch",
 		"/lobby.js" + q, "/sound/Basic/soundpack.txt" + q, "/gfx/tiles.png" + q,
 		"/" + q, "/auth" + q, "/api/status" + q, "/api/creation" + q} {
 		a.http(t, "GET", path, 400)

@@ -937,6 +937,33 @@ fn scenario_inventory_categories_match_korean_and_english_filters() {
     assert!(copy.commands().is_empty());
 }
 
+/// What: `/` filtering matches mod `ko.po` translated item names as well as
+/// the English name (#524).
+/// Why: `korean_item_alias` previously ignored loaded mod PO catalogs, so `은`
+/// missed `은색 물약` while `silver` matched.
+/// How: scope a synthetic `ko_KR` PO catalog via `Tongue::with_message_korean`
+/// and assert `matches_filter` matches both `"은"` and `"silver"`.
+#[test]
+fn filter_matches_scoped_korean_mod_po_item_name() {
+    let data = crt_core::Catalog::from_json(
+        r#"[{"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"light_gray","move_cost":2},{"type":"GENERIC","id":"test_silver_potion","name":{"str":"silver potion"},"volume":"250 ml","weight":"250 g"}]"#,
+    )
+    .unwrap();
+    let spec: crt_core::MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+    let mut world =
+        crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 }).unwrap();
+    let kind = data.item_kind("test_silver_potion").unwrap();
+    world.give_starting_item(kind).unwrap();
+    let inst = world.instances().next().unwrap();
+    let po = "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\nContent-Transfer-Encoding: 8bit\\n\"\n\nmsgid \"silver potion\"\nmsgstr \"은색 물약\"\n";
+    let modded = Tongue::from_po("ko_KR", po);
+    Tongue::with_message_korean(modded, || {
+        assert!(matches_filter(&world, inst, "은"));
+        assert!(matches_filter(&world, inst, "silver"));
+    });
+}
+
 fn shortcut(run: &Session, key: char) -> Option<Command> {
     let sheet = inventory_sheet(run);
     let wanted = key.to_string();

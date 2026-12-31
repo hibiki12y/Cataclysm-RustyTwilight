@@ -210,6 +210,12 @@ pub(super) fn went_out(game: &Mission, turn: u64) -> Vec<Message> {
 /// Keep the Korean name of starter gear searchable even when reloading
 /// a filtered inventory without the original player's language files.
 pub(crate) fn korean_item_alias<'a>(world: &'a World, kind: Item) -> &'a str {
+    let active = crate::translate::Tongue::message_korean();
+    let translated = active.item_name_of(world, kind);
+    let english = Language::En.item_name_of(world, kind);
+    if translated != english {
+        return translated;
+    }
     let name = Language::Ko.item_name_of(world, kind);
     let context = world
         .item_definition(kind)
@@ -616,7 +622,7 @@ impl Language {
     }
 
     /// Localized mutation / trait display name.
-    pub(super) fn mutation_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+    pub(crate) fn mutation_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         let Some(m) = data.mutation(id) else {
             return id;
         };

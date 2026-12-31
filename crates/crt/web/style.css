@@ -4452,8 +4452,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
-  /* The speed and the counter stand beside the tabs, which scroll in the rest of the row. */
-  .viewport-modal:has(> .recipe-categories) { --header: 38ch; }
+  /* The filter counter stands beside the tabs; the hidden-recipe line spans row 2 (.recipe-subcategories margin-right: 39ch). */
+  .viewport-modal:has(> .recipe-categories) { --header: 22ch; }
   .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
   .viewport-modal > .recipe-categories { gap: 1ch; padding: 0 1ch; }
   .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: calc(var(--header) + 1ch); border-right: 1px solid var(--bn-dgray); }

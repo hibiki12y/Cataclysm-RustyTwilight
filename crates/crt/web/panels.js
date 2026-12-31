@@ -62,11 +62,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg33';
+} from './protocol.js?v=cg34';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg33';
+} from './sidebar.js?v=cg34';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -1075,15 +1075,15 @@ export function renderSidebar(els, state, handlers = {}) {
         speeds.appendChild(el('span', 'bn-fg-lgreen', `${vehicleSpeed(veh.cruise)}`));
       }
       els.bnVehicle.appendChild(speeds);
-      const tank = el('div', 'bn-wield-line');
-      tank.appendChild(el('span', 'bn-fg-gray', tr(lang, '연료: ', 'fuel: ')));
       if (veh.fuel) {
+        const tank = el('div', 'bn-wield-line');
+        tank.appendChild(el('span', 'bn-fg-gray', tr(lang, '연료: ', 'fuel: ')));
         const [needle, color] = veh.fuel;
         tank.appendChild(el('span', 'bn-fg-gray', 'E...F'.slice(0, needle)));
         tank.appendChild(el('span', bnColorClass(color), 'E\\|/F'[needle]));
         tank.appendChild(el('span', 'bn-fg-gray', 'E...F'.slice(needle + 1)));
+        els.bnVehicle.appendChild(tank);
       }
-      els.bnVehicle.appendChild(tank);
       const air = veh.flight;
       if (air) {
         const row = el('div', 'bn-wield-line');

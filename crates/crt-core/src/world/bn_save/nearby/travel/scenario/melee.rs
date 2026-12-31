@@ -472,3 +472,283 @@ fn a_friend_across_the_border_changes_places() -> Result<()> {
     }
     Ok(())
 }
+
+/// What: cross-border reach strikes hit zombies at distance 2-3 (straight and
+/// diagonal) across a scenario seam, preserve the target's spawn slot and
+/// corpse on the parked map across snapshot reload, and stay gated before
+/// `COMBAT_EDGE_REACH`.
+/// Why: BN treats scenario seams as seamless space for reach weapons; CRT
+/// previously clamped the reach cursor to the active map.
+/// How: draw an eastern neighbor, wield a pike at the border, check
+/// `signed_line` parity, gate refusal on 0.256.0, straight & diagonal kills,
+/// reload, and barrier stops on both sides of the seam.
+#[test]
+fn scenario_edge_reach_strikes_across_border_and_respects_gate_and_barriers() -> Result<()> {
+    // 1. signed_line matches Point::line_to across all octants.
+    let origin = Point { x: 20, y: 20 };
+    for dy in -4i16..=4 {
+        for dx in -4i16..=4 {
+            let to = Point {
+                x: (20 + dx) as u16,
+                y: (20 + dy) as u16,
+            };
+            let expected: Vec<[i32; 2]> = origin
+                .line_to(to)
+                .map(|p| [i32::from(p.x), i32::from(p.y)])
+                .collect();
+            let got: Vec<[i32; 2]> = crate::world::combat::signed_line(
+                [i32::from(origin.x), i32::from(origin.y)],
+                [i32::from(to.x), i32::from(to.y)],
+            )
+            .collect();
+            assert_eq!(got, expected, "dx={dx} dy={dy}");
+        }
+    }
+
+    let (mut initial, maps) = shelter(42)?;
+    let noon = Calendar::new(15, 12, 30)?;
+    initial.enable_injuries()?;
+    initial.enable_combat()?;
+    initial.enable_ranged()?;
+    initial.enable_settlement(noon)?;
+    initial.enable_senses(noon)?;
+    initial.enable_lifecycle(42)?;
+    let pike = initial.map.catalog().item_kind("pike").unwrap();
+    let pike_id = initial.give_starting_item(pike)?;
+    initial.wield_starting_item(pike_id)?;
+    let mut w = initial.clone();
+    w.apply(Action::Wait);
+    let shelter_pos = w.player();
+    w.player = Point { x: LAST, y: 60 };
+    let local_slot = w.spawn_tutorial_zombie(shelter_pos)?;
+    w.draw_native_neighbor(maps, East)?;
+    w.travel_native_horizontal(East)?;
+    let east_id = w.active_zone().to_owned();
+    // Pick an open target row and clear a 3-tile corridor across the seam.
+    let target_y = 60u16;
+    let far_east = Point { x: 2, y: target_y };
+    let mid_east = Point { x: 1, y: target_y };
+    let edge_east = Point { x: 0, y: target_y };
+    for p in [
+        edge_east,
+        mid_east,
+        far_east,
+        Point {
+            x: 1,
+            y: target_y - 1,
+        },
+    ] {
+        w.lay_terrain(p, "t_dirt")?;
+    }
+    let far_slot = w.spawn_tutorial_zombie(far_east)?;
+    let diag_target = Point {
+        x: 1,
+        y: target_y - 1,
+    };
+    let diag_slot = w.spawn_tutorial_zombie(diag_target)?;
+    w.travel_native_horizontal(West)?;
+    for x in [LAST - 1, LAST] {
+        w.lay_terrain(Point { x, y: target_y }, "t_dirt")?;
+        w.lay_terrain(Point { x, y: target_y - 1 }, "t_dirt")?;
+    }
+    w.player = Point {
+        x: LAST,
+        y: target_y,
+    };
+    let here = w.player;
+    assert_eq!(w.reach(), 3);
+
+    // Pre-gate refusal (0.255.0).
+    let mut legacy = w.clone();
+    legacy.wave = Wave::of_release("0.255.0");
+    assert_eq!(legacy.reach_neighbor_at([3, 0]), None);
+    let before = legacy.elapsed_moves;
+    assert_eq!(
+        legacy.apply(Action::ReachOffset {
+            offset: [3, 0],
+            resident: None,
+        }),
+        Outcome::OutOfRange
+    );
+    assert_eq!(legacy.elapsed_moves, before);
+
+    // Clear sight & target listing at offset [3, 0] and [2, -1].
+    assert_eq!(
+        w.reach_neighbor_at([3, 0]),
+        Some((east_id.clone(), far_east))
+    );
+    assert!(w.weapon_reaches_offset([3, 0]));
+    assert!(w.weapon_reaches_offset([2, -1]));
+    let listed = w.edge_reach_targets();
+    assert!(listed.iter().any(|&(off, _)| off == [3, 0]), "{listed:?}");
+    assert!(listed.iter().any(|&(off, _)| off == [2, -1]), "{listed:?}");
+
+    // Kill the diagonal zombie at [2, -1] (distance 2) across the border.
+    {
+        let area = Arc::make_mut(w.zones.parked.get_mut(&east_id).unwrap());
+        area.monsters
+            .iter_mut()
+            .find(|m| m.spawn_index() == diag_slot)
+            .unwrap()
+            .hp = 1;
+    }
+    let mut diag_killed = false;
+    for _ in 0..32 {
+        let out = w.apply(Action::ReachOffset {
+            offset: [2, -1],
+            resident: None,
+        });
+        assert_eq!(w.player(), here);
+        assert_eq!(w.active_zone(), "bn/start");
+        if out == Outcome::Killed {
+            diag_killed = true;
+            break;
+        }
+        assert!(matches!(out, Outcome::Missed | Outcome::Hit), "{out:?}");
+    }
+    assert!(diag_killed);
+    assert!(w.monster_index(local_slot).is_some());
+
+    // Source-side wall stops the blow before crossing the border.
+    let mut src_wall = w.clone();
+    src_wall.player = Point {
+        x: LAST - 1,
+        y: target_y,
+    };
+    src_wall.lay_terrain(
+        Point {
+            x: LAST,
+            y: target_y,
+        },
+        "t_brick_wall",
+    )?;
+    assert!(matches!(
+        src_wall.reach_line_offset([3, 0]).stop,
+        Some(crate::ShotStop::Obstacle(p)) if p == Point { x: LAST, y: target_y }
+    ));
+    let before = src_wall.elapsed_moves;
+    assert_eq!(
+        src_wall.apply(Action::ReachOffset {
+            offset: [3, 0],
+            resident: None,
+        }),
+        Outcome::StruckBarrier
+    );
+    assert!(src_wall.elapsed_moves > before);
+
+    // Target-side wall stops the blow inside the east neighbor.
+    let mut dst_wall = w.clone();
+    dst_wall
+        .with_parked_area(&east_id, |ew| ew.lay_terrain(mid_east, "t_brick_wall"))
+        .unwrap()?;
+    let before = dst_wall.elapsed_moves;
+    assert_eq!(
+        dst_wall.apply(Action::ReachOffset {
+            offset: [3, 0],
+            resident: None,
+        }),
+        Outcome::StruckBarrier
+    );
+    assert!(dst_wall.elapsed_moves > before);
+    // far_slot must be unharmed behind the target-side wall.
+    assert!(dst_wall.zones.parked[&east_id]
+        .monsters
+        .iter()
+        .any(|m| m.spawn_index() == far_slot && m.hp > 0));
+
+    // Kill the straight zombie at [3, 0], save, reload, and verify corpse slot on east neighbor.
+    {
+        let area = Arc::make_mut(w.zones.parked.get_mut(&east_id).unwrap());
+        area.monsters
+            .iter_mut()
+            .find(|m| m.spawn_index() == far_slot)
+            .unwrap()
+            .hp = 1;
+    }
+    let mut far_killed = false;
+    for _ in 0..32 {
+        let out = w.apply(Action::ReachOffset {
+            offset: [3, 0],
+            resident: None,
+        });
+        assert_eq!(w.player(), here);
+        if out == Outcome::Killed {
+            far_killed = true;
+            break;
+        }
+        assert!(matches!(out, Outcome::Missed | Outcome::Hit), "{out:?}");
+    }
+    assert!(far_killed);
+    let saved = w.snapshot()?;
+    let mut after = initial;
+    after.redraw_native_areas(&saved, maps)?;
+    after.restore_snapshot(&saved, |_| unreachable!())?;
+    assert!(after.monster_index(local_slot).is_some());
+    after.travel_native_horizontal(East)?;
+    assert_eq!(after.active_zone(), east_id);
+    assert!(after
+        .corpses()
+        .any(|c| c.slot == far_slot && c.position == far_east));
+    assert!(after
+        .corpses()
+        .any(|c| c.slot == diag_slot && c.position == diag_target));
+    Ok(())
+}
+
+/// What: a peaceful resident across a scenario border requires explicit
+/// confirmation, turns hostile after the blow, and computes reach distance
+/// from the survivor rather than the parked reentry square.
+/// Why: BN prompts before attacking a peaceful NPC and evaluates reach combat
+/// against the true cross-border distance.
+/// How: spawn a peaceful broker at offset `[2, 0]` in the east neighbor,
+/// verify refusal without `resident: Some(id)`, then strike with consent.
+#[test]
+fn scenario_edge_reach_peaceful_resident_requires_consent_and_angers() -> Result<()> {
+    let (mut initial, maps) = shelter(42)?;
+    let noon = Calendar::new(15, 12, 30)?;
+    initial.enable_injuries()?;
+    initial.enable_combat()?;
+    initial.enable_ranged()?;
+    initial.enable_settlement(noon)?;
+    initial.enable_senses(noon)?;
+    let community = initial.map.catalog().community_catalog()?;
+    initial.enable_community(community)?;
+    let pike = initial.map.catalog().item_kind("pike").unwrap();
+    let pike_id = initial.give_starting_item(pike)?;
+    initial.wield_starting_item(pike_id)?;
+    let mut w = initial;
+    w.apply(Action::Wait);
+    w.player = Point { x: LAST, y: 60 };
+    w.draw_native_neighbor(maps, East)?;
+    w.travel_native_horizontal(East)?;
+    let east_id = w.active_zone().to_owned();
+    let target = Point { x: 1, y: 60 };
+    w.lay_terrain(Point { x: 0, y: 60 }, "t_dirt")?;
+    w.lay_terrain(target, "t_dirt")?;
+    let npc_id = w.spawn_npc("NPC_homeless_broker", target)?;
+    w.travel_native_horizontal(West)?;
+    w.lay_terrain(Point { x: LAST, y: 60 }, "t_dirt")?;
+    w.player = Point { x: LAST, y: 60 };
+
+    assert_eq!(w.non_enemy_target_offset([2, 0]), Some(npc_id));
+    let before = w.elapsed_moves;
+    assert_eq!(
+        w.apply(Action::ReachOffset {
+            offset: [2, 0],
+            resident: None,
+        }),
+        Outcome::Blocked
+    );
+    assert_eq!(w.elapsed_moves, before);
+    assert!(!w.npc(npc_id).unwrap().hostile);
+    let out = w.apply(Action::ReachOffset {
+        offset: [2, 0],
+        resident: Some(npc_id),
+    });
+    assert_ne!(out, Outcome::Blocked);
+    assert_ne!(out, Outcome::OutOfRange);
+    assert!(w.npc(npc_id).unwrap().hostile);
+    assert_eq!(w.active_zone(), "bn/start");
+    assert_eq!(w.npc(npc_id).unwrap().zone, east_id);
+    Ok(())
+}

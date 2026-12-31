@@ -261,6 +261,8 @@ test('the vehicle panel is the one of BN', t => {
   assert.deepEqual(els.bnVehicle.children.map(line => line.textContent), ['90°   km/h : 19 > 25', 'fuel: E../F']);
   assert.equal(find(els.bnVehicle, 'bn-fg-lred').at(-1).textContent, '/');
   assert.equal(els.bnVehicle.title, 'Car · Engine on');
+  draw({ vehicle_hud: { name: 'Bicycle', facing: 'north', speed: 0, engine_on: false, fuel: null } });
+  assert.deepEqual(els.bnVehicle.children.map(line => line.textContent), ['0°    km/h : 0']);
   draw({});
   assert.equal(els.bnVehicle.hidden, true);
 });

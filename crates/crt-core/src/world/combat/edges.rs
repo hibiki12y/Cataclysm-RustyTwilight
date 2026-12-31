@@ -68,13 +68,80 @@ impl<'a> World<'a> {
 
     /// The position in the neighboring map, in signed local squares.
     fn edge_player_in(&self, id: &str) -> Option<[i32; 2]> {
+        self.edge_player_within(id, 1)
+    }
+
+    fn edge_player_within(&self, id: &str, margin: i32) -> Option<[i32; 2]> {
         let [x, y, z] = self.map.absolute_position(self.player)?;
         let area = self.zones.parked.get(id)?;
         let [ox, oy, oz] = area.map.native.as_ref()?.origin;
         (oz == z
-            && (-1..=i32::from(area.map.width())).contains(&(x - ox))
-            && (-1..=i32::from(area.map.height())).contains(&(y - oy)))
+            && (-margin..=i32::from(area.map.width()) - 1 + margin).contains(&(x - ox))
+            && (-margin..=i32::from(area.map.height()) - 1 + margin).contains(&(y - oy)))
         .then_some([x - ox, y - oy])
+    }
+
+    pub(in crate::world) fn edge_reach_enabled(&self) -> bool {
+        self.in_wave(gates::COMBAT_EDGE_REACH)
+            && self.reaches_squares()
+            && self.scenario_origin().is_some()
+            && self.boarded_vehicle().is_none()
+            && !self.is_riding()
+    }
+
+    /// Resolve a signed coordinate relative to the active map to either the
+    /// active zone (`None`) or an already-parked same-level neighbor zone.
+    pub(in crate::world) fn zone_at_signed(
+        &self,
+        rel: [i32; 2],
+    ) -> Option<(Option<String>, Point)> {
+        if (0..i32::from(self.map.width())).contains(&rel[0])
+            && (0..i32::from(self.map.height())).contains(&rel[1])
+        {
+            return Some((
+                None,
+                Point {
+                    x: rel[0] as u16,
+                    y: rel[1] as u16,
+                },
+            ));
+        }
+        let [sx, sy, z] = self.map.native.as_ref()?.origin;
+        let (ax, ay) = (sx + rel[0], sy + rel[1]);
+        for (id, area) in &self.zones.parked {
+            let Some([ox, oy, oz]) = area.map.native.as_ref().map(|n| n.origin) else {
+                continue;
+            };
+            if oz == z
+                && (0..i32::from(area.map.width())).contains(&(ax - ox))
+                && (0..i32::from(area.map.height())).contains(&(ay - oy))
+            {
+                return Some((
+                    Some(id.clone()),
+                    Point {
+                        x: (ax - ox) as u16,
+                        y: (ay - oy) as u16,
+                    },
+                ));
+            }
+        }
+        None
+    }
+
+    /// Resolve a signed offset from the survivor to a square on an already-parked
+    /// same-level neighbor zone for cross-border reach weapons.
+    pub fn reach_neighbor_at(&self, offset: [i16; 2]) -> Option<(String, Point)> {
+        if !self.edge_reach_enabled() {
+            return None;
+        }
+        let rel = [
+            i32::from(self.player.x) + i32::from(offset[0]),
+            i32::from(self.player.y) + i32::from(offset[1]),
+        ];
+        match self.zone_at_signed(rel)? {
+            (Some(id), at) => Some((id, at)),
+            (None, _) => None,
+        }
     }
 
     /// Unlike a walk, a bump requires an occupant at the exact destination.
@@ -118,8 +185,27 @@ impl<'a> World<'a> {
         id: &str,
         f: impl FnOnce(&mut Self) -> T,
     ) -> Option<T> {
+        let player = self.edge_player_in(id)?;
+        self.with_edge_player(id, player, f)
+    }
+
+    pub(in crate::world) fn with_edge_reach<T>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        let player = self.edge_player_within(id, i32::from(self.reach()).max(1))?;
+        self.with_edge_player(id, player, f)
+    }
+
+    fn with_edge_player<T>(
+        &mut self,
+        id: &str,
+        player: [i32; 2],
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
         let mut edge = Box::new(EdgeCombat {
-            player: self.edge_player_in(id)?,
+            player,
             visible: None,
             area: self.zones.parked.remove(id)?,
             active: Some(id.to_owned()),

@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg33';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg34';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -2122,6 +2122,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (key === 's' || key === 'S') return offered('t') ? character('t') : null;
       if (key === 'r' || key === 'R') return offered('x') ? character('x') : null;
     }
+  }
+  if (snapshot.hud?.finished && snapshot.list?.id === 'victory' && (key === 'r' || key === 'R')) {
+    return command({ cmd: 'restart' });
   }
   if (['p', 'P', 'r', 'R'].includes(key)) return null;
   return pressDomKey(key);

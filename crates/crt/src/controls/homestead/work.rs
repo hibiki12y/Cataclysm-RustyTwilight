@@ -265,7 +265,18 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         game.report_fireplace_attempt(&offer)?;
         return begin(game, offer.job.id, offer.order, u32::MAX);
     }
-    let offers = game.mission.world.nearby_offers();
+    let mut offers = game.mission.world.nearby_offers();
+    if let Some(at) = offers
+        .iter()
+        .find(|o| o.row() == row && o.plan.is_err() && matches!(o.job.id, "climb_down" | "leap"))
+        .and_then(|o| match o.order.target {
+            Target::Square(at) => Some(at),
+            _ => None,
+        })
+    {
+        game.mission.prepare_ledge_below(at)?;
+        offers = game.mission.world.nearby_offers();
+    }
     let work = game.mission.world.current_work().cloned();
     decide(game, offers, work.as_ref(), row, deed)
 }
@@ -1172,5 +1183,50 @@ mod tests {
             assert_same(&game, &copy, "no record");
             assert_same(&game, &reload(&game), "reload");
         }
+    }
+
+    /// What: replaying a recorded `climb_down` (or `leap`) action from a
+    /// window without having opened the ledge menu first must prepare the
+    /// unvisited lower floor before evaluating the offer plan.
+    /// Why: reproduces #478 (`foodplace` seed 77, `6o8o88`, climb down).
+    #[test]
+    fn recorded_climb_down_replays_without_opening_ledge_menu() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "foodplace".into(),
+            profession: "unemployed".into(),
+            location: Some("sloc_restaraunt_foodplace_break_room".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = crate::mission::Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(77),
+            character: Some(&character),
+            survivor: Some(crt_core::Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            unpacked: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        game.replay("6o8o88").unwrap();
+        assert_eq!(game.mission.world.elevation(), 1);
+        assert_eq!(game.mission.world.visited_zones().count(), 1);
+        let row = game
+            .mission
+            .world
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "climb_down")
+            .expect("climb_down offer in window");
+        assert!(row.plan.is_err(), "unvisited floor should start unready");
+        let work_row = row.row();
+        game.replay(&format!("{{work:{work_row}:.}}")).unwrap();
+        assert_eq!(game.mission.world.elevation(), 0);
+        assert!(game.mission.world.visited_zones().count() > 1);
+        assert_same(&game, &reload(&game), "reload after climb_down replay");
     }
 }
