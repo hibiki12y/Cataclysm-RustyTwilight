@@ -289,7 +289,11 @@ impl View {
             vec![
                 self.paint(
                     AMBER,
-                    line(&format!("{}   {}", tr("동료", "Companion"), body.name)),
+                    line(&format!(
+                        "{}   {}",
+                        tr("동료", "Companion"),
+                        self.language.resident_name(&game.world, &body.name)
+                    )),
                 ),
                 line(&person),
                 String::new(),

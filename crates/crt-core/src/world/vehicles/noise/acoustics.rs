@@ -62,7 +62,7 @@ fn fuel_of<'a>(v: &Vehicle, def: &'a PartDefinition, data: &VehicleCatalog) -> O
         .map(String::as_str)
         .find(|&fuel| match fuel {
             "battery" => v.battery_j > 0,
-            "muscle" => true,
+            "muscle" | "wind" => true,
             _ => data.0.fuel_j.contains_key(fuel) && v.fuel(fuel) > 0,
         })
 }
@@ -111,7 +111,7 @@ pub(super) fn alternators<'a>(
 pub(super) fn charging(v: &Vehicle, data: &VehicleCatalog) -> bool {
     engines(v, data).any(|(_, d)| {
         d.flags.contains("E_ALTERNATOR")
-            && fuel_of(v, d, data).is_some_and(|f| f != "battery" && f != "muscle")
+            && fuel_of(v, d, data).is_some_and(|f| f != "battery" && f != "muscle" && f != "wind")
     })
 }
 
@@ -173,7 +173,7 @@ pub(in crate::world::vehicles) fn appetite(
     let mut burnt = BTreeMap::new();
     for (part, def) in engines(v, data) {
         match fuel_of(v, def, data) {
-            None | Some("battery" | "muscle") => {}
+            None | Some("battery" | "muscle" | "wind") => {}
             Some(fuel) => {
                 *burnt.entry(fuel.to_owned()).or_insert(0) += u64::from(def.consumption)
                     * u64::from(crate::world::vehicles::faults::fuel_factor(part))

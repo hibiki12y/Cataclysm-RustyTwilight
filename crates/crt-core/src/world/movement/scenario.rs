@@ -160,7 +160,13 @@ impl World<'_> {
             return None;
         }
         let selected = |p| !approach || tile(p) == origin || tile(p) == goal;
-        let edges = if approach && active(target).is_some() {
+        let map_x0 = i64::from(sx) - i64::from(self.player.x);
+        let map_y0 = i64::from(sy) - i64::from(self.player.y);
+        let view_inside = i32::from(x0) >= 0
+            && i32::from(y0) >= 0
+            && i32::from(x0) + i32::from(SIDE) <= i32::from(self.map.width())
+            && i32::from(y0) + i32::from(SIDE) <= i32::from(self.map.height());
+        let edges = if view_inside || (approach && active(target).is_some()) {
             Vec::new()
         } else {
             self.visible_scenario_edges_at(&pass, maps)
@@ -184,17 +190,48 @@ impl World<'_> {
         let mut cells = vec![blocked; usize::from(SIDE).pow(2)];
         let index = |p: Point| usize::from(p.y) * usize::from(SIDE) + usize::from(p.x);
         let mut goal_blocked = false;
-        for p in crate::world::senses::square(&self.map, pass.player, VIEW) {
-            let at = local(p)?;
+        let mut visit_local = |p: Point| {
+            let Some(at) = local(p) else { return };
             if selected(at) && self.can_see_with(&pass, p) {
                 if approach && at == target && !self.scenario_walkable(p) {
                     goal_blocked = true;
-                    continue;
+                    return;
                 }
-                let cell = self.map.at(p)?;
+                let Some(cell) = self.map.at(p) else { return };
                 if p == self.player || !cell.terrain.flags.contains("DEEP_WATER") {
                     cells[index(at)] = cell;
                 }
+            }
+        };
+        if approach {
+            let side = i64::from(SECTOR_SIZE);
+            let win_x0 = i64::from(pass.player.x.saturating_sub(VIEW));
+            let win_y0 = i64::from(pass.player.y.saturating_sub(VIEW));
+            let win_x1 =
+                (i64::from(pass.player.x) + i64::from(VIEW)).min(i64::from(self.map.width()) - 1);
+            let win_y1 =
+                (i64::from(pass.player.y) + i64::from(VIEW)).min(i64::from(self.map.height()) - 1);
+            let tiles = [origin, goal];
+            let count = if origin == goal { 1 } else { 2 };
+            for t in &tiles[..count] {
+                let tx0 = (t[0] * side - map_x0).max(win_x0);
+                let ty0 = (t[1] * side - map_y0).max(win_y0);
+                let tx1 = (t[0] * side + side - 1 - map_x0).min(win_x1);
+                let ty1 = (t[1] * side + side - 1 - map_y0).min(win_y1);
+                if tx0 <= tx1 && ty0 <= ty1 {
+                    for y in ty0..=ty1 {
+                        for x in tx0..=tx1 {
+                            visit_local(Point {
+                                x: x as u16,
+                                y: y as u16,
+                            });
+                        }
+                    }
+                }
+            }
+        } else {
+            for p in crate::world::senses::square(&self.map, pass.player, VIEW) {
+                visit_local(p);
             }
         }
         for square in edges {
@@ -231,29 +268,37 @@ impl World<'_> {
         // The route search applies Avoid after Deck overrides. Blocking every
         // mount here would remove even the visible, passable vehicle aisles.
         let use_decks = approach && self.in_wave(gates::VEH_ACCESS_DOORS);
+        let keep_local = |p: Point| local(p).filter(|&at| selected(at));
+        let active_zone = self.active_zone();
         let avoid = self
             .known_traps()
-            .map(|(p, _)| p)
-            .filter(|&p| self.trap_on_the_way(p))
-            .chain(ramps)
-            .chain(self.occupied_mounts().filter(|_| !use_decks))
+            .filter_map(|(p, _)| keep_local(p).filter(|_| self.trap_on_the_way(p)))
+            .chain(ramps.into_iter().filter_map(keep_local))
             .chain(
-                self.monsters()
-                    .iter()
-                    .filter(|m| self.can_see_monster_with(&pass, m))
-                    .map(|m| m.position),
+                self.occupied_mounts()
+                    .filter(|_| !use_decks)
+                    .filter_map(keep_local),
             )
+            .chain(self.monsters().iter().filter_map(|m| {
+                keep_local(m.position).filter(|_| self.can_see_monster_with(&pass, m))
+            }))
             .chain(
                 self.npcs()
-                    .filter(|n| n.alive() && n.zone == self.active_zone())
-                    .map(|n| n.position),
-            )
-            .filter_map(local);
+                    .filter(|n| n.alive() && n.zone == active_zone)
+                    .filter_map(|n| keep_local(n.position)),
+            );
         let mut decks = BTreeMap::new();
-        if use_decks {
+        if use_decks
+            && self.vehicles().any(|v| {
+                v.zone == active_zone
+                    && v.parts
+                        .iter()
+                        .filter_map(|p| v.position(p.offset))
+                        .any(|p| keep_local(p).is_some())
+            })
+        {
             for (p, mut deck) in self.vehicle_decks(crate::world::vehicles::Walker::Player) {
-                if let Some(at) = local(p).filter(|&at| selected(at) && self.can_see_with(&pass, p))
-                {
+                if let Some(at) = keep_local(p).filter(|_| self.can_see_with(&pass, p)) {
                     if at == target && goal_blocked {
                         continue;
                     }

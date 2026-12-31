@@ -10,6 +10,7 @@ mod field;
 mod footfalls;
 mod hearing;
 mod kinds;
+mod kinds_pack;
 mod lightmap;
 mod memory_rle;
 mod notes;

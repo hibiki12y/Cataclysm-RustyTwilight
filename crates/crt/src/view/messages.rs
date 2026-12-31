@@ -116,6 +116,10 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
                 } else if game.world.environmental_harm() == Some(crt_core::EnvironmentalHarm::Cold)
                 {
                     view.language.text("저체온증", "Hypothermia")
+                } else if game.world.environmental_harm()
+                    == Some(crt_core::EnvironmentalHarm::Drowning)
+                {
+                    view.language.text("익사", "Drowning")
                 } else {
                     view.language.text("피격", "You")
                 };
@@ -209,7 +213,10 @@ fn bleeding(game: &Mission) -> bool {
 /// Whether the log names the lost health apart, blow by blow or as bleeding.
 /// The line of the action must not count it a second time then.
 fn itemized(game: &Mission) -> bool {
-    blows(game).next().is_some() || unexplained(game) > 0 && bleeding(game)
+    blows(game).next().is_some()
+        || unexplained(game) > 0
+            && (bleeding(game)
+                || game.world.environmental_harm() == Some(crt_core::EnvironmentalHarm::Drowning))
 }
 
 /// The sound of a blow and a tile that it can never break, one message each.

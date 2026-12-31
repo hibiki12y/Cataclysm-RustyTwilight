@@ -10,12 +10,15 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
-use super::{kinds::kinds_fit, memory_rle, points, Kind, Kinds, Noise, Senses, Trace, MAX_NOISES};
+use super::{
+    kinds::kinds_fit, kinds_pack, memory_rle, points, Kind, Kinds, Noise, Senses, Trace, MAX_NOISES,
+};
 use crate::{fingerprint::Fingerprint, World};
 
-/// Wire form of [`Trace`]. Legacy waves emit `memory`; `SENSES_MEMORY_RLE`
-/// saves emit delta-RLE `memory_runs` when non-empty (keeping `memory: {}`
-/// when empty for backward compatibility with older assertions).
+/// Wire form of [`Trace`]. Legacy waves emit `memory` and `kinds`;
+/// `SENSES_MEMORY_RLE` saves emit delta-RLE `memory_runs` when non-empty
+/// (keeping `memory: {}` when empty for backward compatibility with older
+/// assertions); `SENSES_KINDS_PACK` saves emit `kinds_b64` when non-empty.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedTrace {
@@ -25,6 +28,8 @@ struct SavedTrace {
     memory_runs: Vec<memory_rle::Run>,
     #[serde(default, skip_serializing_if = "Kinds::is_empty")]
     kinds: Kinds,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kinds_b64: Option<String>,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -34,16 +39,18 @@ struct SavedTrace {
 }
 
 impl SavedTrace {
-    fn from_trace(trace: &Trace, compact: bool) -> Self {
-        let (memory, memory_runs) = if compact && !trace.memory.is_empty() {
+    fn from_trace(trace: &Trace, compact_memory: bool, compact_kinds: bool) -> Self {
+        let (memory, memory_runs) = if compact_memory && !trace.memory.is_empty() {
             (None, memory_rle::encode(&trace.memory))
         } else {
             (Some(trace.memory.clone()), Vec::new())
         };
+        let (kinds, kinds_b64) = pack_kinds(&trace.kinds, compact_kinds);
         Self {
             memory,
             memory_runs,
-            kinds: trace.kinds.clone(),
+            kinds,
+            kinds_b64,
             trail: trace.trail.clone(),
             sounds: trace.sounds.clone(),
             steps: trace.steps.clone(),
@@ -51,11 +58,12 @@ impl SavedTrace {
         }
     }
 
-    fn to_trace(&self, allow_rle: bool) -> Result<Trace> {
+    fn to_trace(&self, allow_rle: bool, allow_kinds_pack: bool) -> Result<Trace> {
         let memory = decode_memory(&self.memory, &self.memory_runs, allow_rle)?;
+        let kinds = decode_kinds(&self.kinds, self.kinds_b64.as_deref(), allow_kinds_pack)?;
         Ok(Trace {
             memory,
-            kinds: self.kinds.clone(),
+            kinds,
             trail: self.trail.clone(),
             sounds: self.sounds.clone(),
             steps: self.steps.clone(),
@@ -64,7 +72,7 @@ impl SavedTrace {
     }
 }
 
-/// Wire form of [`super::scouted::SeenArea`] supporting legacy and RLE memory.
+/// Wire form of [`super::scouted::SeenArea`] supporting legacy, RLE memory, and packed kinds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedSeenArea {
@@ -75,34 +83,62 @@ struct SavedSeenArea {
     memory_runs: Vec<memory_rle::Run>,
     #[serde(default, skip_serializing_if = "Kinds::is_empty")]
     kinds: Kinds,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kinds_b64: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     vehicles: BTreeMap<u32, super::RememberedVehicle>,
 }
 
 impl SavedSeenArea {
-    fn from_area(origin: [i32; 3], trace: &Trace, compact: bool) -> Self {
-        let (memory, memory_runs) = if compact && !trace.memory.is_empty() {
+    fn from_area(
+        origin: [i32; 3],
+        trace: &Trace,
+        compact_memory: bool,
+        compact_kinds: bool,
+    ) -> Self {
+        let (memory, memory_runs) = if compact_memory && !trace.memory.is_empty() {
             (None, memory_rle::encode(&trace.memory))
         } else {
             (Some(trace.memory.clone()), Vec::new())
         };
+        let (kinds, kinds_b64) = pack_kinds(&trace.kinds, compact_kinds);
         Self {
             origin,
             memory,
             memory_runs,
-            kinds: trace.kinds.clone(),
+            kinds,
+            kinds_b64,
             vehicles: trace.vehicles.clone(),
         }
     }
 
-    fn to_area(&self, allow_rle: bool) -> Result<super::scouted::SeenArea> {
+    fn to_area(&self, allow_rle: bool, allow_kinds_pack: bool) -> Result<super::scouted::SeenArea> {
         let memory = decode_memory(&self.memory, &self.memory_runs, allow_rle)?;
+        let kinds = decode_kinds(&self.kinds, self.kinds_b64.as_deref(), allow_kinds_pack)?;
         Ok(super::scouted::SeenArea {
             origin: self.origin,
             memory,
-            kinds: self.kinds.clone(),
+            kinds,
             vehicles: self.vehicles.clone(),
         })
+    }
+}
+
+fn pack_kinds(kinds: &Kinds, compact: bool) -> (Kinds, Option<String>) {
+    if compact && !kinds.is_empty() {
+        (Kinds::default(), Some(kinds_pack::encode(kinds)))
+    } else {
+        (kinds.clone(), None)
+    }
+}
+
+fn decode_kinds(kinds: &Kinds, packed: Option<&str>, allow_pack: bool) -> Result<Kinds> {
+    if let Some(encoded) = packed {
+        ensure!(allow_pack, "packed remembered kinds need newer rules");
+        ensure!(kinds.is_empty(), "invalid remembered kinds");
+        kinds_pack::decode(encoded)
+    } else {
+        Ok(kinds.clone())
     }
 }
 
@@ -259,9 +295,10 @@ impl World<'_> {
         }
         zones.insert(self.active_zone().to_owned(), s.here.clone());
         let compact = self.in_wave(crate::world::gates::SENSES_MEMORY_RLE);
+        let compact_kinds = self.in_wave(crate::world::gates::SENSES_KINDS_PACK);
         let saved_zones = zones
             .into_iter()
-            .map(|(id, trace)| (id, SavedTrace::from_trace(&trace, compact)))
+            .map(|(id, trace)| (id, SavedTrace::from_trace(&trace, compact, compact_kinds)))
             .collect();
         Ok(Some(SenseSave {
             rules: self.sense_rules(s)?,
@@ -272,7 +309,9 @@ impl World<'_> {
             scouted: s
                 .scouted
                 .iter()
-                .map(|(&origin, trace)| SavedSeenArea::from_area(origin, trace, compact))
+                .map(|(&origin, trace)| {
+                    SavedSeenArea::from_area(origin, trace, compact, compact_kinds)
+                })
                 .collect(),
             passages: s.passages.clone(),
             notes: s.notes.clone(),
@@ -285,6 +324,7 @@ impl World<'_> {
     pub(in crate::world) fn restore_senses(&mut self, saved: Option<&SenseSave>) -> Result<()> {
         let Some(saved) = saved else { return Ok(()) };
         let allow_rle = self.in_wave(crate::world::gates::SENSES_MEMORY_RLE);
+        let allow_kinds_pack = self.in_wave(crate::world::gates::SENSES_KINDS_PACK);
         // The scent spreads again below, with the strength of this survivor.
         let own = self.own_scent();
         let keen = self.keen_senses();
@@ -306,7 +346,7 @@ impl World<'_> {
         let scouted: Vec<_> = saved
             .scouted
             .iter()
-            .map(|area| area.to_area(allow_rle))
+            .map(|area| area.to_area(allow_rle, allow_kinds_pack))
             .collect::<Result<_>>()?;
         s.scouted = self.restore_scouted(&scouted, saved.kinds.len())?;
         s.notes.clone_from(&saved.notes);
@@ -324,7 +364,7 @@ impl World<'_> {
             "invalid remembered zones"
         );
         for (id, saved_trace) in &saved.zones {
-            let trace = saved_trace.to_trace(allow_rle)?;
+            let trace = saved_trace.to_trace(allow_rle, allow_kinds_pack)?;
             let map = self.zone_map(id).context("missing remembered zone")?;
             let size = u32::from(map.width()) * u32::from(map.height());
             let now = self
@@ -398,39 +438,72 @@ impl World<'_> {
 mod tests {
     use super::*;
 
-    /// Checks: `SavedTrace` emits legacy `memory` when `compact=false`, emits
-    /// `memory_runs` (omitting `memory`) when `compact=true` and non-empty,
-    /// keeps `memory: {}` when empty, and rejects both fields or RLE on legacy waves.
-    /// Why: multi-zone pioneer saves spend ~66% of bytes on `Trace::memory`.
+    /// Checks: `SavedTrace` emits legacy `memory`/`kinds` when compact flags
+    /// are false, emits `memory_runs`/`kinds_b64` (omitting legacy fields) when
+    /// true and non-empty, omits both when empty, and rejects compacted fields
+    /// on legacy waves or mixed legacy+compact representations.
+    /// Why: multi-zone pioneer saves spend ~79% of bytes on `memory` + `kinds`.
     #[test]
     fn saved_trace_supports_legacy_and_rle_memory() {
         let mut trace = Trace::default();
-        let empty = SavedTrace::from_trace(&trace, true);
+        let empty = SavedTrace::from_trace(&trace, true, true);
         let empty_json = serde_json::to_value(&empty).unwrap();
         assert_eq!(empty_json["memory"], serde_json::json!({}));
         assert!(empty_json.get("memory_runs").is_none());
-        assert!(empty.to_trace(true).unwrap().memory.is_empty());
+        assert!(empty_json.get("kinds").is_none());
+        assert!(empty_json.get("kinds_b64").is_none());
+        assert!(empty.to_trace(true, true).unwrap().memory.is_empty());
 
         for i in 10..200u32 {
             trace.memory.insert(i, '.');
+            trace.kinds.set(i, if i % 7 == 0 { 2 } else { 1 });
         }
         trace.memory.insert(205, '#');
+        trace.kinds.set(205, 5);
 
-        let legacy = SavedTrace::from_trace(&trace, false);
+        let legacy = SavedTrace::from_trace(&trace, false, false);
         let legacy_json = serde_json::to_value(&legacy).unwrap();
         assert!(legacy_json["memory"].is_object());
         assert!(legacy_json.get("memory_runs").is_none());
-        assert_eq!(legacy.to_trace(false).unwrap().memory, trace.memory);
+        assert!(legacy_json["kinds"].is_array());
+        assert!(legacy_json.get("kinds_b64").is_none());
+        assert_eq!(legacy.to_trace(false, false).unwrap().memory, trace.memory);
+        assert!(legacy
+            .to_trace(false, false)
+            .unwrap()
+            .kinds
+            .known()
+            .eq(trace.kinds.known()));
 
-        let rle = SavedTrace::from_trace(&trace, true);
+        let rle = SavedTrace::from_trace(&trace, true, true);
         let rle_json = serde_json::to_value(&rle).unwrap();
         assert!(rle_json.get("memory").is_none());
         assert!(rle_json["memory_runs"].is_array());
-        assert!(rle.to_trace(false).is_err(), "reject RLE on legacy wave");
-        assert_eq!(rle.to_trace(true).unwrap().memory, trace.memory);
+        assert!(rle_json.get("kinds").is_none());
+        assert!(rle_json["kinds_b64"].is_string());
+        assert!(
+            rle.to_trace(false, true).is_err(),
+            "reject RLE on legacy wave"
+        );
+        assert!(
+            rle.to_trace(true, false).is_err(),
+            "reject packed kinds on legacy wave"
+        );
+        let restored = rle.to_trace(true, true).unwrap();
+        assert_eq!(restored.memory, trace.memory);
+        assert!(restored.kinds.known().eq(trace.kinds.known()));
 
-        let mut both = rle;
-        both.memory = Some(trace.memory.clone());
-        assert!(both.to_trace(true).is_err(), "reject both memory forms");
+        let mut both_mem = rle.clone();
+        both_mem.memory = Some(trace.memory.clone());
+        assert!(
+            both_mem.to_trace(true, true).is_err(),
+            "reject both memory forms"
+        );
+        let mut both_kinds = rle;
+        both_kinds.kinds = trace.kinds.clone();
+        assert!(
+            both_kinds.to_trace(true, true).is_err(),
+            "reject both kinds forms"
+        );
     }
 }

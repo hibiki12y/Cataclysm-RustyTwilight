@@ -1445,3 +1445,77 @@ fn all_scenario_outfits_match_bn_and_reload() {
     }
     assert_eq!(cases, 544);
 }
+
+/// Checks: `SCENARIO_BLACKLIST` whitelist and blacklist records restrict
+/// `Scenario::selectable` and reject excluded starts in `preview`. Why: mods
+/// like `innawoods` rely on `subtype: "whitelist"` (`["wilderness"]`) and
+/// `No_Feral_Humans` relies on `subtype: "blacklist"` per BN
+/// `src/scenario.cpp:255-306`. How: verify synthetic combinations (overlap,
+/// empty whitelist, unknown id, invalid subtype) and the shipped `innawoods` +
+/// `No_Feral_Humans` mods.
+#[test]
+fn scenario_blacklist_filters_whitelist_and_blacklist() {
+    let base = json!([
+        {"type":"start_location","id":"sloc_test","name":"Test","terrain":["field"]},
+        {"type":"profession","id":"p_test","name":"Test","description":"","points":0},
+        {"type":"scenario","id":"s_a","name":"A","description":"","points":0,"allowed_locs":["sloc_test"]},
+        {"type":"scenario","id":"s_b","name":"B","description":"","points":0,"allowed_locs":["sloc_test"]},
+        {"type":"scenario","id":"s_c","name":"C","description":"","points":0,"allowed_locs":["sloc_test"]},
+    ]);
+    let with_rows = |extra: serde_json::Value| {
+        let mut rows = base.as_array().unwrap().clone();
+        rows.extend(extra.as_array().unwrap().clone());
+        CharacterCatalog::from_json(&json!(rows).to_string())
+    };
+    let cat = &checkout().0;
+
+    // Whitelist narrows to {s_a, s_b}; blacklist removes s_b; unknown id is ignored.
+    let filtered = with_rows(json!([
+        {"type":"SCENARIO_BLACKLIST","subtype":"whitelist","scenarios":["s_a","s_b","s_missing"]},
+        {"type":"SCENARIO_BLACKLIST","subtype":"blacklist","scenarios":["s_b","s_missing"]},
+    ]))
+    .unwrap();
+    assert!(filtered.scenarios["s_a"].selectable(cat));
+    assert!(!filtered.scenarios["s_b"].selectable(cat));
+    assert!(!filtered.scenarios["s_c"].selectable(cat));
+
+    // An empty whitelist leaves every scenario eligible except blacklisted ones.
+    let only_black = with_rows(json!([
+        {"type":"SCENARIO_BLACKLIST","subtype":"whitelist","scenarios":[]},
+        {"type":"SCENARIO_BLACKLIST","subtype":"blacklist","scenarios":["s_c"]},
+    ]))
+    .unwrap();
+    assert!(only_black.scenarios["s_a"].selectable(cat));
+    assert!(only_black.scenarios["s_b"].selectable(cat));
+    assert!(!only_black.scenarios["s_c"].selectable(cat));
+
+    // Invalid subtype fails loading as in BN.
+    assert!(with_rows(json!([
+        {"type":"SCENARIO_BLACKLIST","subtype":"bogus","scenarios":["s_a"]},
+    ]))
+    .is_err());
+
+    // Shipped innawoods + No_Feral_Humans keeps only wilderness selectable.
+    let mods_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    let data = crt_core::mods::ModIndex::discover(&mods_root)
+        .unwrap()
+        .resolve_existing(&["innawoods", "No_Ferals"])
+        .unwrap()
+        .load_for_mission()
+        .unwrap();
+    let chars = data.character_catalog().unwrap();
+    assert!(chars.scenarios["wilderness"].selectable(&data));
+    assert!(!chars.scenarios["evacuee"].selectable(&data));
+    assert!(!chars.scenarios["assassination"].selectable(&data));
+    assert!(!chars.scenarios["player_feral"].selectable(&data));
+    let mut evac = options("evacuee", "unemployed");
+    evac.map_start = true;
+    let err = chars
+        .preview(&data, &evac, 42)
+        .err()
+        .expect("evacuee must be rejected");
+    assert!(
+        format!("{err:#}").contains("unavailable scenario evacuee"),
+        "{err:#}"
+    );
+}

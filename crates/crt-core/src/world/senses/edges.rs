@@ -37,6 +37,8 @@ pub struct EdgeObjects<'a> {
     pub monster: Option<ZombieKind<'a>>,
     /// Disambiguate overlapping creatures without exposing the key to clients.
     pub(in crate::world) monster_slot: Option<usize>,
+    /// Deterministic per-actor visual seed matching `Monster::visual_seed`.
+    pub monster_seed: u32,
     pub burning: bool,
     /// The resident's appearance seed and hostility.
     pub resident: Option<(u32, bool)>,
@@ -461,6 +463,7 @@ impl<'a> Window<'a> {
                 let entry = self.objects.entry(slot(at)).or_default();
                 entry.monster = Some(m.kind);
                 entry.monster_slot = Some(m.spawn_index());
+                entry.monster_seed = m.visual_seed();
                 entry.burning = m.burning_until() > world.elapsed_moves();
             }
         }

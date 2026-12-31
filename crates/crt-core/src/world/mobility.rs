@@ -323,11 +323,14 @@ impl World<'_> {
         self.mobility.as_mut().expect("enabled").oxygen = Some(left);
         let drowning = turns.saturating_sub(u64::from(oxygen));
         if self.hp > 0 && drowning > 0 {
+            let before = self.damage_taken;
             self.receive_damage(
                 BodyPart::Torso,
                 drowning.saturating_mul(5).min(u64::from(u16::MAX)) as u16,
                 InjuryKind::Bash,
             );
+            let lost = self.damage_taken.saturating_sub(before);
+            self.note_environmental_harm(super::EnvironmentalHarm::Drowning, lost);
             self.reset_aim();
             if self.hp == 0 {
                 self.running = false;

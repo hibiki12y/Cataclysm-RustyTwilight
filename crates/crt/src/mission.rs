@@ -905,6 +905,11 @@ impl Start<'_> {
                     .is_some_and(crt_core::BnSave::includes_actors)
                 {
                     game.world.enable_training(&profile)?;
+                    if game.world.in_wave(crt_core::gates::STAT_GROWTH_FROM_MOD)
+                        && data.options().bool("STATS_THROUGH_KILLS") == Some(true)
+                    {
+                        game.world.enable_stat_growth(None)?;
+                    }
                 }
                 campaign.character = Some(profile.into());
                 campaign.options = self.character.cloned();
@@ -2356,4 +2361,59 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Po
     };
     world.place_item_by_id(cache, id, *count)?;
     Ok(cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Checks: starting a new campaign with `stats_through_kills` enables
+    /// `World::stat_growth()`, while vanilla `bn` and pre-gate `0.232.0` leave
+    /// it disabled. Why: the mod sets `STATS_THROUGH_KILLS = true`, which new
+    /// campaigns previously ignored. How: build a campaign through `Start::build`
+    /// with both shipped mod plans and an earlier release wave.
+    #[test]
+    fn stats_through_kills_mod_enables_stat_growth_in_new_campaign() {
+        let mods_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let index = crt_core::mods::ModIndex::discover(&mods_root).unwrap();
+        let build = |ids: &[&str], rules: CampaignRules| {
+            let (data, maps) = index
+                .resolve_existing(ids)
+                .unwrap()
+                .load_with_start_maps()
+                .unwrap();
+            let options = crt_core::character::CharacterOptions {
+                name: Some("Kim".into()),
+                scenario: "evacuee".into(),
+                profession: "unemployed".into(),
+                location: Some("sloc_shelter".into()),
+                map_start: true,
+                freeform: true,
+                ..Default::default()
+            };
+            let start = Start {
+                campaign: true,
+                campaign_rules: rules,
+                scenario_world: true,
+                frontier_spawns: Some(false),
+                seed: Some(42),
+                character: Some(&options),
+                survivor: Some(Survivor::new(&data)),
+                ..Default::default()
+            };
+            start
+                .build(&data, Some(&maps))
+                .unwrap()
+                .world
+                .stat_growth()
+                .is_some()
+        };
+        assert!(build(&["stats_through_kills"], CampaignRules::default()));
+        assert!(!build(&["bn"], CampaignRules::default()));
+        assert!(!build(
+            &["stats_through_kills"],
+            CampaignRules::of_release("0.232.0").unwrap()
+        ));
+    }
 }

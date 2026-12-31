@@ -537,7 +537,7 @@ impl View {
                         AMBER,
                         line(if lets_go && cools {
                             tr(
-                                "B 하차 E 시동 L 조명 J 냉장 0 운전대 놓기",
+                                "B 하차 E 시동 L 조명 J 냉장·냉동 0 운전대 놓기",
                                 "B exit  E engine  L lights  J coolers  0 let go",
                             )
                         } else if lets_go {
@@ -605,7 +605,7 @@ impl View {
             // The devices have a list of their own, for the whole crew.
             let count = devices(game, v).count();
             let list = format!("{} {count}", tr("장치", "Devices"));
-            let list = format!("{list}: {}", tr("지도에서 F1", "map, F1"));
+            let list = format!("{list}: Esc→9/F1");
             if world.passenger_only() {
                 if count > 0 {
                     lines.push(line(&list));

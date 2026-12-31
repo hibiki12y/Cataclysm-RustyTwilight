@@ -82,6 +82,16 @@ impl Reach {
         }
     }
 
+    /// Whether a square with this floating-point light shows, avoiding integer truncation.
+    pub(super) fn covers_float(self, light: f32, gap: f32) -> bool {
+        match self {
+            Self::Steps(_) => self.covers(super::radiance::whole(light), gap),
+            Self::Eyes {
+                threshold, haze, ..
+            } => Self::passes(light.max(AMBIENT_LOW), haze, gap, threshold),
+        }
+    }
+
     /// Whether the square is bright enough to show colors (`lit_level::LIT`).
     pub(super) fn colors(self, light: u8, gap: f32) -> bool {
         match self {

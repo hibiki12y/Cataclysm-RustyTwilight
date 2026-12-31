@@ -89,7 +89,7 @@ fn spread(steps: u16) -> u8 {
 }
 
 /// `light_calc`: what is left of a light this far from its source.
-fn shine(power: u16, range: u16) -> f32 {
+pub(super) fn shine(power: u16, range: u16) -> f32 {
     let range = f32::from(range);
     (-OPEN_AIR * range).exp() * f32::from(power) / range.max(1.)
 }

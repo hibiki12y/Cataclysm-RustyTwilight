@@ -282,6 +282,9 @@ impl<'a> World<'a> {
             .iter()
             .map(|id| self.zones.parked.contains_key(id))
             .collect();
+        let use_float = self.casts_light() && self.in_wave(gates::W_OPENINGS_LIGHT);
+        let mut lightmaps: Vec<Option<std::sync::Arc<super::lightmap::LightMap>>> =
+            vec![None; maps.len()];
         let mut lights: Vec<Option<Vec<field::Light>>> = vec![None; maps.len()];
         let mut glows: Vec<Option<Vec<(Point, u8)>>> = vec![None; maps.len()];
         let air = self.floor_air(&floors, &maps, from, limit.min(VIEW));
@@ -305,25 +308,44 @@ impl<'a> World<'a> {
             }
             let (id, map) = (floors[depth].as_str(), maps[depth]);
             let d = pass.shape.between(from, p);
-            let light = self.senses.as_ref().map_or(100, |_| {
-                let lit = lights[depth].get_or_insert_with(|| field::lighting(map, optics).0);
-                let cell = lit[index(map, p) as usize];
-                let mut light = cell.emitted.max(cell.sunlit(skies[depth], pass.sun_up));
-                light = light.max(optics.lamp(lamp, d, field::PORTABLE));
-                if let Some(e) = self.environment.as_ref() {
-                    let sources = glows[depth]
-                        .get_or_insert_with(|| e.parked_glowing_fields(id, map, sight.glow));
-                    if !sources.is_empty() {
-                        let pass = e.parked_light_pass(id, map, sources, optics);
-                        light = light.max(pass(p));
+            let (light, shown) = if let Some(senses) = self.senses.as_ref() {
+                if use_float {
+                    let lm = lightmaps[depth].get_or_insert_with(|| {
+                        let mut scene = self
+                            .ground(id, &[([0, 0], id, map)], &[])
+                            .expect("senses checked");
+                        scene.add_fixtures();
+                        self.light_sources(id, map, [0, 0], sight, &mut scene);
+                        senses.light_cache.light(scene)
+                    });
+                    let mut float_light = lm.at([i32::from(p.x), i32::from(p.y)]);
+                    if lamp > 0 && d <= VIEW {
+                        float_light = float_light.max(super::daylight::shine(lamp, d));
                     }
+                    let shown = d <= pass.reach.near()
+                        || pass.reach.covers_float(float_light, f32::from(d) * penalty);
+                    (super::radiance::whole(float_light), shown)
+                } else {
+                    let lit = lights[depth].get_or_insert_with(|| field::lighting(map, optics).0);
+                    let cell = lit[index(map, p) as usize];
+                    let mut light = cell.emitted.max(cell.sunlit(skies[depth], pass.sun_up));
+                    light = light.max(optics.lamp(lamp, d, field::PORTABLE));
+                    if let Some(e) = self.environment.as_ref() {
+                        let sources = glows[depth]
+                            .get_or_insert_with(|| e.parked_glowing_fields(id, map, sight.glow));
+                        if !sources.is_empty() {
+                            let pass = e.parked_light_pass(id, map, sources, optics);
+                            light = light.max(pass(p));
+                        }
+                    }
+                    let shown =
+                        d <= pass.reach.near() || pass.reach.covers(light, f32::from(d) * penalty);
+                    (light, shown)
                 }
-                light
-            });
-            if self.senses.is_some()
-                && d > pass.reach.near()
-                && !pass.reach.covers(light, f32::from(d) * penalty)
-            {
+            } else {
+                (100, true)
+            };
+            if !shown {
                 continue;
             }
             let sight = Glance {
@@ -741,6 +763,51 @@ mod tests {
             .collect();
         assert!(!after.contains(&(hull, 1)));
         assert!(after.contains(&(beside, 1)));
+        Ok(())
+    }
+
+    /// What: a vehicle headlight on a dark lower floor illuminates squares
+    /// viewed through an opening above when `W_OPENINGS_LIGHT` is active,
+    /// while older waves keep the legacy integer `field::lighting` path
+    /// that ignores vehicle beams. Why: `#206` tracks `openings.rs` still
+    /// using `field::lighting` instead of `LightMap`. How: park a powered
+    /// car facing east at midnight on `z=0`, stand at `(2, 10)` on `z=1`
+    /// bare air, and check a beam-lit square far east of dark-vision range.
+    #[test]
+    fn lower_floor_headlight_lights_opening_on_float_lightmap() -> Result<()> {
+        let (data, _) = checkout();
+        let pavement = Cell {
+            terrain: data.terrain("t_pavement").context("pavement")?,
+            furniture: None,
+        };
+        let target = Point { x: 18, y: 10 };
+        let run = |wave: Wave| -> Result<bool> {
+            let cells = vec![pavement; 30 * 20];
+            let origin = Point { x: 2, y: 10 };
+            let mut world = World::new(Map::from_cells(data, 30, 20, cells), origin)?;
+            world.set_survivor(Survivor::new(data))?;
+            world.enable_wave(wave)?;
+            let night = Calendar::new(60, 0, 30).unwrap();
+            world.enable_environment(night, 42)?;
+            world.enable_senses(night)?;
+            world.enable_settlement(night)?;
+            world.enable_vehicles(data.vehicle_catalog()?, night)?;
+            let id =
+                world.spawn_vehicle("car", Point { x: 6, y: 10 }, crate::Direction::East, 100)?;
+            world.vehicle_mut(id).lights_on = true;
+            world.refresh_vehicle_sight();
+            let ground = world.active_zone().to_owned();
+            let air = world.ensure_floor(&ground, Vertical::Up, FloorSource::Bare)?;
+            world.enter_zone(&air, None)?;
+            Ok(world
+                .gaze()
+                .openings()
+                .into_iter()
+                .any(|o| o.at == target && o.depth == 1))
+        };
+
+        assert!(run(Wave::CURRENT)?);
+        assert!(!run(Wave::of_release("0.233.0").unwrap())?);
         Ok(())
     }
 }

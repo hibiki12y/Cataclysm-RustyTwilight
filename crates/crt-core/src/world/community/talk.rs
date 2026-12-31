@@ -212,6 +212,7 @@ pub enum TalkLock {
     Distrust,
     NothingToGive,
     MissionUnavailable,
+    WorkUnavailable,
     OutOfReach,
 }
 
@@ -227,6 +228,7 @@ impl fmt::Display for TalkLock {
             Self::Distrust => write!(f, "their faction distrusts you"),
             Self::NothingToGive => write!(f, "they have nothing to give"),
             Self::MissionUnavailable => write!(f, "this mission is not available"),
+            Self::WorkUnavailable => write!(f, "they cannot do that work right now"),
             Self::OutOfReach => write!(f, "move closer to do that"),
         }
     }

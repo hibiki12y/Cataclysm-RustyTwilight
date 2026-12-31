@@ -68,7 +68,7 @@ pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
-pub(crate) use vehicles::{devices, install_suffix, VehiclePlan, INSPECTION};
+pub(crate) use vehicles::{devices, install_suffix, VehiclePlan, CONTROLS, INSPECTION};
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
@@ -101,17 +101,21 @@ const MOOD_LEAST_SHOWN: usize = 4;
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one line in `panel_list.rs`.
 #[cfg(not(test))]
-pub(crate) use panel_list::PANELS;
+pub(crate) const PANELS: &[&PanelDef] =
+    &joined::<_, { panel_list::PANELS.len() + 1 }>(panel_list::PANELS, &[&vehicles::CONTROLS]);
 /// The same, and then the entries that only tests have.
 #[cfg(test)]
-pub(crate) const PANELS: &[&PanelDef] = &joined::<_, { panel_list::PANELS.len() + 2 }>(
+pub(crate) const PANELS: &[&PanelDef] = &joined::<_, { panel_list::PANELS.len() + 3 }>(
     panel_list::PANELS,
-    &[&panels::tests::SAMPLE, &panels::tests::WAVE],
+    &[
+        &vehicles::CONTROLS,
+        &panels::tests::SAMPLE,
+        &panels::tests::WAVE,
+    ],
 );
 
 /// `list` and then `more`. Entries that only tests have stay out of the files
 /// that list the others.
-#[cfg(test)]
 const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
     assert!(list.len() + more.len() == N);
     let mut all = [more[0]; N];
@@ -1466,7 +1470,7 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Move
             && !rider
             && self.mission.world.boarded_vehicle().is_some()
-            && matches!(key, 'w' | 's' | 'a' | 'd' | '5' | '.')
+            && matches!(key, 'w' | 's' | 'a' | 'd' | '7' | '9' | '1' | '3' | '5' | '.')
             // Whoever hangs in the air just waits there.
             && !(matches!(key, '5' | '.') && self.mission.world.hovers())
         {

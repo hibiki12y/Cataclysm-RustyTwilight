@@ -71,7 +71,10 @@ impl Starter {
             threshold: def.extra.get::<f32>("backfire_threshold")?.unwrap_or(0.0),
             freq: def.extra.get::<u32>("backfire_freq")?.unwrap_or(1),
             fuelled,
-            combustion: !def.fuels.iter().any(|f| f == "battery" || f == "muscle"),
+            combustion: !def
+                .fuels
+                .iter()
+                .any(|f| f == "battery" || f == "muscle" || f == "wind"),
         })
     }
 

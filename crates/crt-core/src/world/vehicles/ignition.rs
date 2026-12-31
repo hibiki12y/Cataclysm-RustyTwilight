@@ -128,9 +128,10 @@ pub(super) fn lockable(v: &Vehicle, data: &VehicleCatalog) -> bool {
     })
 }
 
-fn engine_fuelled(v: &Vehicle, def: &PartDefinition) -> bool {
+fn engine_fuelled(v: &Vehicle, def: &PartDefinition, wind: bool) -> bool {
     def.fuels.iter().any(|fuel| match fuel.as_str() {
         "muscle" => true,
+        "wind" => wind,
         "battery" => v.battery_j > 0,
         _ => v.fuel(fuel) > 0,
     })
@@ -239,11 +240,12 @@ impl World<'_> {
         let v = self.whole(&base).into_owned();
         let temp = self.ignition_temp_f();
         let mut moves = MIN_START_MOVES;
+        let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         for (part, def) in v
             .working(&data)
             .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
         {
-            let fuelled = engine_fuelled(&v, def);
+            let fuelled = engine_fuelled(&v, def, wind);
             let starter = Starter::of(part, def, fuelled, faults(part))?;
             moves = moves.max(starter.moves(temp));
         }
@@ -359,12 +361,13 @@ impl World<'_> {
         let mut drawn_j = 0u64;
         let mut banged = false;
 
+        let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         for part_idx in engine_parts {
             let cur = next.vehicle(id).expect("checked");
             let cur = next.whole(cur).into_owned();
             let part = &cur.parts[part_idx];
             let def = &data.parts()[&part.part];
-            let fuelled = engine_fuelled(&cur, def);
+            let fuelled = engine_fuelled(&cur, def, wind);
             if !fuelled {
                 last_fail = Start::Fault;
                 continue;
@@ -475,6 +478,9 @@ mod tests {
                 {"type":"vehicle_part","id":"pedal","item":"plate","symbol":"*","durability":100,
                     "power":150,"energy_consumption":0,"fuel_type":"muscle",
                     "flags":["ENGINE","MUSCLE_LEGS","E_STARTS_INSTANTLY"]},
+                {"type":"vehicle_part","id":"sail_test","item":"plate","symbol":"M","durability":150,
+                    "power":4000,"energy_consumption":0,"fuel_type":"wind",
+                    "flags":["ENGINE","CONTROLS","WIND_POWERED","E_STARTS_INSTANTLY"]},
                 {"type":"vehicle","id":"car","name":"car","parts":[
                     {"x":0,"y":0,"parts":["frame","desk","siren","cell","wheel"]},
                     {"x":1,"y":0,"parts":["frame","wheel"]}]},
@@ -482,7 +488,10 @@ mod tests {
                     {"x":0,"y":0,"parts":["frame","desk","pedal","wheel"]},
                     {"x":1,"y":0,"parts":["frame","wheel"]}]},
                 {"type":"vehicle","id":"cart","name":"cart","parts":[
-                    {"x":0,"y":0,"parts":["frame","wheel"]}]}
+                    {"x":0,"y":0,"parts":["frame","wheel"]}]},
+                {"type":"vehicle","id":"sloop","name":"sloop","parts":[
+                    {"x":0,"y":0,"parts":["frame","desk","sail_test","wheel"]},
+                    {"x":1,"y":0,"parts":["frame","wheel"]}]}
             ])
             .to_string(),
         )
@@ -555,5 +564,46 @@ mod tests {
         assert!((340..=460).contains(&sm1), "{sm1}");
         assert!((150..=260).contains(&s1), "{s1}");
         assert!((340..=460).contains(&broken_m1), "{broken_m1}");
+    }
+
+    /// What: a `WIND_POWERED` sail engine starts without liquid fuel or
+    /// battery, moves the craft, and stays valid across snapshot reload; waves
+    /// before `VEH_WIND_ENGINE` reject it.
+    /// Why: `sail` and `sail_large` specify `fuel_type: "wind"`, which
+    /// `power.rs::source` and `ignition.rs::engine_fuelled` omitted (`#255`).
+    /// How: board `sloop`, verify `start_engine` + `Drive` + reload on
+    /// `Wave::CURRENT`, and confirm `0.232.0` cannot start it.
+    #[test]
+    fn wind_powered_sail_starts_and_moves_on_current_wave() {
+        let mut w = test_world();
+        let id = w
+            .spawn_vehicle("sloop", Point { x: 4, y: 5 }, East, 0)
+            .unwrap();
+        w.vehicle_action(id, VehicleAction::Board).unwrap();
+        assert!(w.can_start_engine(id));
+        w.start_engine(id).unwrap();
+        assert!(w.vehicle(id).unwrap().engine_on);
+        let drive = VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        };
+        w.vehicle_action(id, drive).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+        let snap = w.snapshot().unwrap();
+        let mut restored = test_world();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert!(restored.vehicle(id).unwrap().engine_on);
+        assert_eq!(restored.vehicle(id).unwrap().speed, 1);
+
+        let mut old = test_world();
+        old.wave = Some(Wave::of_release("0.232.0").unwrap());
+        let old_id = old
+            .spawn_vehicle("sloop", Point { x: 4, y: 5 }, East, 0)
+            .unwrap();
+        old.vehicle_action(old_id, VehicleAction::Board).unwrap();
+        assert!(!old.can_start_engine(old_id));
+        assert!(old.start_engine(old_id).is_err());
     }
 }

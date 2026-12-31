@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg24';
+} from './protocol.js?v=cg25';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg24';
+} from './sidebar.js?v=cg25';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -1006,8 +1006,11 @@ export function renderSidebar(els, state, handlers = {}) {
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
     const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
-    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [placeLabel, zoneLabel, ...(hud?.status_words ?? [])]) ? '' : cleanedObjective;
+    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [
+      placeLabel, zoneLabel, ...(hud?.status_words ?? []), ...(hud?.oxygen ? [hud.oxygen] : []),
+    ]) ? '' : cleanedObjective;
     const pills = [
+      [hud?.oxygen, ''],
       [snapshot?.grabbed, ''],
       [snapshot?.flames, ''],
       [snapshot?.trap, ''],
@@ -2951,7 +2954,8 @@ function renderDialogue(modal, list, canMutate, lang, handlers) {
     history.appendChild(el('div', 'dialogue-past', previous.map(turn =>
       list.title + ': ' + turn.speech + '\n' + you + ': ' + turn.reply).join('\n\n')));
   }
-  const speech = el('div', 'dialogue-speech', list.passage.paragraphs.join('\n\n'));
+  const speech = el('div', 'dialogue-speech',
+    `${list.title}: "${list.passage.paragraphs.join('\n\n')}"`);
   history.appendChild(speech);
   body.appendChild(history);
 

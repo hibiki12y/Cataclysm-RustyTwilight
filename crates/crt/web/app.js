@@ -6,9 +6,9 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg24';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg24';
-import { GoalClock, LIT, renderGoals } from './goals.js?v=cg24';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg25';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg25';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg25';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg24';
+} from './panels.js?v=cg25';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -100,9 +100,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg24';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg24';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg24';
+} from './protocol.js?v=cg25';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg25';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg25';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -282,6 +282,220 @@ const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let renderDirty = true;
 // Newer panels wait for the next frame to be measured.
 let panelsDirty = true;
+let mapRenderForced = true;
+/** @type {Record<string, any> | null} */
+let lastMapRenderState = null;
+
+function sameJsonOrRef(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameSceneContent(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || b.isFull !== false) return false;
+  if ((b.changedCells?.length ?? 0) > 0 || (b.removedKeys?.length ?? 0) > 0) return false;
+  if (b.below !== a.below || (b.ids?.length ?? 0) !== (a.ids?.length ?? 0)) return false;
+  if (b.looks && Object.keys(b.looks).length > 0) return false;
+  return (
+    a.zone === b.zone &&
+    a.floor === b.floor &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.guided === b.guided &&
+    sameJsonOrRef(a.window, b.window) &&
+    sameJsonOrRef(a.player, b.player) &&
+    sameJsonOrRef(a.focus, b.focus) &&
+    sameJsonOrRef(a.monsters, b.monsters) &&
+    sameJsonOrRef(a.npcs, b.npcs) &&
+    sameJsonOrRef(a.bodies, b.bodies) &&
+    sameJsonOrRef(a.marks, b.marks) &&
+    sameJsonOrRef(a.flashes, b.flashes)
+  );
+}
+
+function captureMapRenderState() {
+  const nearbyAt = snapshot?.list?.id === 'listitems' ? snapshot.list.nearby?.at : null;
+  return {
+    scene: snapshot?.scene ?? null,
+    sceneIdsLen: snapshot?.scene?.ids?.length ?? 0,
+    mode: snapshot?.mode ?? null,
+    aim: snapshot?.aim ?? null,
+    route: snapshot?.status?.route ?? null,
+    slotSelected: snapshot?.status?.slots?.selected ?? null,
+    question: snapshot?.question ?? null,
+    nearbyX: nearbyAt?.x ?? null,
+    nearbyY: nearbyAt?.y ?? null,
+    zoom: prefs.zoom,
+    zoomSteps: prefs.zoom_steps,
+    fixedCamera: prefs.fixed_camera,
+    tileset: prefs.tileset,
+    atlas: renderer.atlas,
+    coming: renderer.coming,
+    held: Boolean(renderer.held),
+    goalLevel,
+    goalMark: snapshot?.goals?.mark ?? null,
+    moving: Boolean(renderer.moving),
+    map: Boolean(snapshot?.map),
+    weather: snapshot?.env?.weather_id ?? '',
+    season: snapshot?.env?.season ?? '',
+    nearby: snapshot?.nearby ?? null,
+  };
+}
+
+function mapRenderStateChanged(prev, next) {
+  if (!prev) return true;
+  if (
+    prev.mode !== next.mode ||
+    prev.slotSelected !== next.slotSelected ||
+    prev.nearbyX !== next.nearbyX ||
+    prev.nearbyY !== next.nearbyY ||
+    prev.zoom !== next.zoom ||
+    prev.zoomSteps !== next.zoomSteps ||
+    prev.fixedCamera !== next.fixedCamera ||
+    prev.tileset !== next.tileset ||
+    prev.atlas !== next.atlas ||
+    prev.coming !== next.coming ||
+    prev.held !== next.held ||
+    prev.goalLevel !== next.goalLevel ||
+    prev.moving !== next.moving ||
+    prev.map !== next.map ||
+    prev.weather !== next.weather ||
+    prev.season !== next.season
+  ) {
+    return true;
+  }
+  if (
+    !sameJsonOrRef(prev.aim, next.aim) ||
+    !sameJsonOrRef(prev.route, next.route) ||
+    !sameJsonOrRef(prev.question, next.question) ||
+    !sameJsonOrRef(prev.goalMark, next.goalMark) ||
+    !sameJsonOrRef(prev.nearby, next.nearby)
+  ) {
+    return true;
+  }
+  if (prev.scene !== next.scene || prev.sceneIdsLen !== next.sceneIdsLen) {
+    if (prev.sceneIdsLen !== next.sceneIdsLen) return true;
+    return !sameSceneContent(prev.scene, next.scene);
+  }
+  return false;
+}
+
+const SELECTABLE_ROW_SELECTOR =
+  '.list-row, .screen-row, .frame-row, .rules-row, .help-topic, .power-row, .inventory-row';
+const OPTIMISTIC_NAV_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+  'j',
+  'k',
+]);
+
+function rowIsSelected(row) {
+  if (row?.classList?.contains) return row.classList.contains('selected');
+  return typeof row?.className === 'string' && row.className.split(/\s+/).includes('selected');
+}
+
+function setRowSelected(row, active) {
+  if (!row) return;
+  if (row.classList?.toggle) {
+    row.classList.toggle('selected', active);
+  } else if (typeof row.className === 'string') {
+    const parts = row.className.split(/\s+/).filter(Boolean).filter((c) => c !== 'selected');
+    if (active) parts.push('selected');
+    row.className = parts.join(' ');
+  }
+  const ariaCurrent = row.getAttribute?.('aria-current');
+  if (ariaCurrent === 'true' || ariaCurrent === 'false') {
+    row.setAttribute('aria-current', active ? 'true' : 'false');
+  }
+  const ariaPressed = row.getAttribute?.('aria-pressed');
+  if (ariaPressed === 'true' || ariaPressed === 'false') {
+    row.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  const listCursor = row.querySelector?.('.list-cursor');
+  if (listCursor) listCursor.textContent = active ? '»' : ' ';
+  const rulesCursor = row.querySelector?.('.rules-cursor');
+  if (rulesCursor) rulesCursor.textContent = active ? '>> ' : '   ';
+}
+
+/**
+ * Moves the visual `.selected` highlight synchronously on keyboard navigation
+ * inside open `listModal` / `screenModal` rows before WebSocket RTT arrives.
+ * The next server snapshot reconciles the authoritative selection.
+ * @param {KeyboardEvent} ev
+ * @param {any} command
+ */
+function optimisticMoveSelection(ev, command) {
+  const key = ev?.key;
+  if (
+    !OPTIMISTIC_NAV_KEYS.has(key) ||
+    ev.ctrlKey ||
+    ev.altKey ||
+    ev.metaKey ||
+    ev.shiftKey ||
+    !snapshot ||
+    snapshot.editing ||
+    snapshot.question ||
+    !command ||
+    ['choose', 'action', 'panel', 'craft'].includes(command.cmd)
+  ) {
+    return;
+  }
+  if (
+    (key === 'j' || key === 'k') &&
+    (snapshot.inventory ||
+      snapshot.list?.dialogue ||
+      snapshot.list?.npc_confirmation ||
+      snapshot.list?.id === 'fire' ||
+      snapshot.list?.id === 'reload-item' ||
+      snapshot.list?.rows?.some((r) => r?.shortcut === key))
+  ) {
+    return;
+  }
+  const modal =
+    els.listModal && !els.listModal.hidden && snapshot.list
+      ? els.listModal
+      : els.screenModal && !els.screenModal.hidden && !snapshot.map
+        ? els.screenModal
+        : null;
+  if (!modal || typeof modal.querySelectorAll !== 'function') return;
+  const rows = Array.from(modal.querySelectorAll(SELECTABLE_ROW_SELECTOR));
+  if (rows.length < 2) return;
+  const cur = rows.findIndex(rowIsSelected);
+  if (cur < 0) return;
+  let next = cur;
+  switch (key) {
+    case 'ArrowDown':
+    case 'j':
+      next = Math.min(rows.length - 1, cur + 1);
+      break;
+    case 'ArrowUp':
+    case 'k':
+      next = Math.max(0, cur - 1);
+      break;
+    case 'PageDown':
+      next = Math.min(rows.length - 1, cur + 10);
+      break;
+    case 'PageUp':
+      next = Math.max(0, cur - 10);
+      break;
+    case 'Home':
+      next = 0;
+      break;
+    case 'End':
+      next = rows.length - 1;
+      break;
+  }
+  if (next === cur) return;
+  setRowSelected(rows[cur], false);
+  setRowSelected(rows[next], true);
+  rows[next].scrollIntoView?.({ block: 'nearest' });
+}
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
@@ -1021,7 +1235,14 @@ function updateUI() {
     onCommand: localQuestion ? answerLocalQuestion : sendCommand,
   });
 
-  scheduleRender();
+  const nextMapState = captureMapRenderState();
+  if (mapRenderForced || mapRenderStateChanged(lastMapRenderState, nextMapState)) {
+    mapRenderForced = false;
+    lastMapRenderState = nextMapState;
+    scheduleRender(true);
+  } else {
+    scheduleRender(false);
+  }
 }
 
 /**
@@ -1076,12 +1297,16 @@ async function loadTileset(name, again = false) {
         if (error) return failTileset(chosen, error);
         // The panels hold pictures too: the small map and the chart.
         const { waits } = (renderer.coming ?? renderer.atlas).pictures;
-        if (needed && !waits) updateUI();
+        if (needed && !waits) {
+          mapRenderForced = true;
+          updateUI();
+        }
         else followPictures();
       },
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
     renderer.coming = atlas;
+    mapRenderForced = true;
     updateUI();
   } catch (err) {
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
@@ -1270,6 +1495,7 @@ function setKeymapMode(next) {
   prefs.keymap = normalizeKeymapMode(next);
   syncCursorCamera();
   storePreferences();
+  mapRenderForced = true;
   updateUI();
 }
 
@@ -1604,6 +1830,7 @@ function handleServerMessage(msg) {
       soundCursor.reset();
       sceneReconstructor.reset();
       renderer.resetMemory();
+      mapRenderForced = true;
       activeLang = resolveInitialLanguage(prefs, msg.snapshot?.language);
       document.documentElement.lang = htmlLangTag(activeLang);
       applySnapshot(msg.snapshot, null);
@@ -2468,6 +2695,7 @@ function dispatchLocalAction(action) {
     if (!canSendCommand(role) || !renderer.aimView) return;
     renderer.moveAimView(action, snapshot.scene);
     clearHover();
+    mapRenderForced = true;
     updateUI();
     return;
   }
@@ -2791,7 +3019,9 @@ window.addEventListener('keydown', (ev) => {
   ev.preventDefault();
   if (mapped.kind === 'local') dispatchLocalAction(mapped.action);
   // A held key must not pile up steps on a slow connection.
-  else if (!ev.repeat || unanswered.count < MAX_UNANSWERED_REPEATS) sendCommand(mapped.command);
+  else if (!ev.repeat || unanswered.count < MAX_UNANSWERED_REPEATS) {
+    if (sendCommand(mapped.command)) optimisticMoveSelection(ev, mapped.command);
+  }
 });
 
 window.addEventListener('resize', () => {

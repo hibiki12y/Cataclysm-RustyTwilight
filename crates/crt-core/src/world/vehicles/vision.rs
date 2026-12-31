@@ -2,6 +2,8 @@
 //! from working mounts. Cache them per zone so movement, combat, LOS, and the
 //! map renderer use O(1) lookups instead of scanning the fleet.
 
+use std::collections::BTreeMap;
+
 use super::{
     lamps::{self, Beam, Spread},
     VehicleCatalog, VehiclePart, World,
@@ -117,6 +119,7 @@ impl Lamp {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct VehicleSight {
+    zone: String,
     width: u16,
     height: u16,
     has_opaque: bool,
@@ -127,6 +130,10 @@ pub(in crate::world) struct VehicleSight {
     panels: Vec<Point>,
     /// Lamps of worlds whose light follows BN, see `beacons`.
     pub(super) lanterns: Vec<super::beacons::Lantern>,
+    /// Active-zone tile indices per vehicle id, to detect moved/turned hulls.
+    footprints: BTreeMap<u32, Vec<u32>>,
+    /// Former tile indices of vehicles that moved or turned since `observe()`.
+    pub(in crate::world) moved_from: BTreeMap<u32, Vec<u32>>,
 }
 
 impl VehicleSight {
@@ -173,7 +180,10 @@ impl World<'_> {
         let optics = self.optics();
         let width = self.map.width();
         let height = self.map.height();
+        let active = self.active_zone();
+        let track_moved = self.in_wave(crate::world::gates::W_VEHICLE_HULL_MEM);
         let mut sight = VehicleSight {
+            zone: active.to_owned(),
             width,
             height,
             has_opaque: false,
@@ -181,14 +191,16 @@ impl World<'_> {
             tiles: vec![None; usize::from(width) * usize::from(height)],
             lamps: Vec::new(),
             panels: Vec::new(),
-            lanterns: self.lanterns(self.active_zone()),
+            lanterns: self.lanterns(active),
+            footprints: BTreeMap::new(),
+            moved_from: BTreeMap::new(),
         };
         let data = &fleet.data;
-        let active = self.active_zone();
         for v in self.vehicles().filter(|v| v.zone == active) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
             let first = sight.lamps.len();
+            let mut footprint = Vec::new();
             for (i, part) in v.parts.iter().enumerate() {
                 let Some(at) = v.position(part.offset) else {
                     continue;
@@ -199,6 +211,9 @@ impl World<'_> {
                         sight.panels.push(at);
                     }
                     let idx = usize::from(at.y) * usize::from(width) + usize::from(at.x);
+                    if track_moved {
+                        footprint.push(idx as u32);
+                    }
                     match &mut sight.tiles[idx] {
                         None => {
                             let mount = part.offset;
@@ -247,10 +262,49 @@ impl World<'_> {
                 }
             }
             Lamp::join(&mut sight.lamps[first..]);
+            if track_moved && !footprint.is_empty() {
+                footprint.sort_unstable();
+                footprint.dedup();
+                sight.footprints.insert(v.id, footprint);
+            }
         }
-        self.fleet.as_mut().expect("enabled").sight = sight;
+        let fleet = self.fleet.as_mut().expect("enabled");
+        let old = std::mem::replace(&mut fleet.sight, sight);
+        if track_moved && old.zone == fleet.sight.zone {
+            let mut moved = old.moved_from;
+            for (vid, old_tiles) in old.footprints {
+                if let Some(new_tiles) = fleet.sight.footprints.get(&vid) {
+                    if old_tiles != *new_tiles {
+                        moved.entry(vid).or_default().extend(old_tiles);
+                    }
+                }
+            }
+            fleet.sight.moved_from = moved;
+        }
         self.bump_topology_epoch();
         self.invalidate_visibility();
+    }
+
+    pub(in crate::world) fn has_moved_vehicle_tiles(&self) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| !f.sight.moved_from.is_empty())
+    }
+
+    pub(in crate::world) fn moved_vehicle_footprint(&self, id: u32) -> Option<&[u32]> {
+        self.fleet
+            .as_ref()?
+            .sight
+            .footprints
+            .get(&id)
+            .map(Vec::as_slice)
+    }
+
+    pub(in crate::world) fn take_moved_vehicle_tiles(&mut self) -> BTreeMap<u32, Vec<u32>> {
+        self.fleet
+            .as_mut()
+            .map(|f| std::mem::take(&mut f.sight.moved_from))
+            .unwrap_or_default()
     }
 
     pub fn vehicle_opaque(&self, p: Point) -> bool {

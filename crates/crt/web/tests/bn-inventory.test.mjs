@@ -624,3 +624,33 @@ test('selected highlights keep legible contrast and tabs clear the speed badge',
   assert.match(css, /\.viewport-modal > :is\(\.recipe-categories, \.construction-tabs\) \{ margin-right: calc\(var\(--header\) \+ 1ch\); border-right: 1px solid var\(--bn-dgray\); \}/);
   assert.match(css, /:is\(\.recipe-categories \.recipe-tab, \.construction-tab\)\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); \}/);
 });
+
+// What: wide character sheet notes/bionics clear borders without clipping
+// long Korean bionic names, and crafting category/subcategory tabs fit
+// ANIMALS and MAGAZINES at 1280x800 with clean arrows and white active tab.
+// Why: regressions (#262, #263) overlapped stat descriptions on Encumbrance,
+// clipped bionic names, and truncated crafting tab labels. How: assert the
+// exact rules in style.css.
+test('character sheet and crafting tabs reserve room for KO bionics and full tab names', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.char-sheet\.is-scenario \{ width: 88ch; gap: 0; \}/);
+  assert.match(css, /"skills bionics \." minmax\(0, 1fr\) \/ 27ch 34ch 27ch;/);
+  assert.match(css, /\.is-scenario > \.char-sheet-grid > \.cs-box \{[^}]*padding-bottom: 4px;/);
+  assert.match(css, /\.cs-notes \{[^}]*padding: 4px 1ch;/);
+  assert.match(css, /\.viewport-modal:has\(> \.recipe-categories\) \{ --header: 38ch; \}/);
+  assert.match(css, /\.viewport-modal > \.recipe-categories \{ gap: 1ch; padding: 0 1ch; \}/);
+  assert.match(css, /\.recipe-subcategories \{ gap: 0\.5ch; margin-right: 39ch; padding: 0 0\.5ch; border: 0; \}/);
+  assert.match(css, /\.recipe-subcategories \.recipe-tab\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); box-shadow: none; \}/);
+});
+
+// What: desktop inventory/drop and examine modals stay inside #viewport-pane
+// instead of covering the right sidebar, and phone overmap keeps all 8 note
+// buttons visible without clipping the last row. Why: #207 overlapped the KO
+// sidebar at 1440x900, examine-dialog clipped sidebar text (#297), and 192px
+// cut off the bottom button row at 390x844. How: assert the style.css rules.
+test('desktop modals stay inside viewport-pane and mobile overmap shows all controls', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.viewport-modal:has\(> \.examine-dialog\) \{ position: absolute; inset: 0; padding: 16px; pointer-events: none; \}/);
+  assert.match(css, /\.viewport-modal:has\(> \.inventory-sheet\) \{\s*position: absolute;[^}]*max-width: calc\(100% - 16px\);[^}]*max-height: calc\(100% - 32px\);/);
+  assert.match(css, /\.overmap-split\.scenario-chart:has\(\.om-note-tools\) \{\s*grid-template-rows: minmax\(0, 1fr\) min\(45%, 240px\);/);
+});

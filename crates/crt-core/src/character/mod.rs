@@ -47,6 +47,7 @@ const KINDS: &[&str] = &[
     "skill",
     "profession_item_substitutions",
     "item_group",
+    "SCENARIO_BLACKLIST",
 ];
 
 /// A BN profession may grant several companions of the same species.
@@ -166,12 +167,17 @@ pub struct Scenario {
     pub forced_traits: BTreeSet<String>,
     #[serde(default)]
     pub forbidden_traits: BTreeSet<String>,
+    /// Excluded by a mod's `SCENARIO_BLACKLIST` whitelist/blacklist rules.
+    #[serde(skip)]
+    pub blacklisted: bool,
 }
 
 impl Scenario {
-    /// A world without cities cannot offer a scenario that requires one.
+    /// A world without cities cannot offer a scenario that requires one, and
+    /// active `SCENARIO_BLACKLIST` records restrict the remaining choices.
     pub fn selectable(&self, data: &Catalog) -> bool {
-        !self.flags.contains("CITY_START") || data.options().int("CITY_SIZE") != Some(0)
+        !self.blacklisted
+            && (!self.flags.contains("CITY_START") || data.options().int("CITY_SIZE") != Some(0))
     }
 
     /// This controls the extra resident. A profession's own group is independent.
@@ -511,6 +517,8 @@ impl CharacterCatalog {
     fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut data = Self::default();
         let mut tables = BTreeMap::<String, BTreeMap<String, Value>>::new();
+        let mut scenario_whitelist = BTreeSet::<String>::new();
+        let mut scenario_blacklist = BTreeSet::<String>::new();
         for (index, mut row) in rows.into_iter().enumerate() {
             let kind = row["type"]
                 .as_str()
@@ -522,6 +530,19 @@ impl CharacterCatalog {
                 "mutation_type" => {
                     if row["mandatory_one"] == true {
                         data.mandatory.insert(optional::id(&row)?.to_owned());
+                    }
+                }
+                "SCENARIO_BLACKLIST" => {
+                    let subtype = row["subtype"]
+                        .as_str()
+                        .context("missing SCENARIO_BLACKLIST subtype")?;
+                    let target = match subtype {
+                        "whitelist" => &mut scenario_whitelist,
+                        "blacklist" => &mut scenario_blacklist,
+                        other => anyhow::bail!("invalid SCENARIO_BLACKLIST subtype {other}"),
+                    };
+                    if !row["scenarios"].is_null() {
+                        target.extend(crate::catalog::string_set(&row["scenarios"])?);
                     }
                 }
                 _ => {
@@ -637,6 +658,10 @@ impl CharacterCatalog {
                     scenario.id
                 );
             }
+        }
+        for (id, scenario) in &mut data.scenarios {
+            let allowed = scenario_whitelist.is_empty() || scenario_whitelist.contains(id);
+            scenario.blacklisted = !allowed || scenario_blacklist.contains(id);
         }
         Ok(data)
     }

@@ -141,7 +141,7 @@ fn a_vehicle_without_devices_shows_no_list() {
         assert_eq!(labels.iter().any(|item| item.label == "Devices"), found);
         game.key('$').unwrap();
         for frame in frames(game) {
-            let hint = ["장치 5: 지도에서 F1", "Devices 5: map, F1"];
+            let hint = ["장치 5: Esc→9/F1", "Devices 5: Esc→9/F1"];
             assert_eq!(
                 hint.iter().any(|text| frame.contains(text)),
                 found,

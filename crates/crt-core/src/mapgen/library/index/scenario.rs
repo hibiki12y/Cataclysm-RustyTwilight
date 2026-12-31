@@ -10,6 +10,12 @@ fn scenario_chunk(id: &str) -> Option<String> {
         id,
         "NC_res_backyard_3X3"
             | "res_backyard_kayaks"
+            | "convention_up_left_gunshow"
+            | "convention_up_right_gunshow"
+            | "convention_down_left_gunshow"
+            | "convention_down_right_gunshow"
+            | "radio_tower_wasp"
+            | "stream_8x8_ll_01"
             | "lab_maintenance_3x3_NS_open"
             | "lab_spawn_7x7_wall_sw"
             | "lab_spawn_7x7_wall_nw"
@@ -34,7 +40,7 @@ fn placements<'a>(body: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mu
         .flatten()
 }
 
-fn redirect_rooms(body: &mut Value) -> bool {
+pub(in crate::mapgen) fn redirect_rooms(body: &mut Value) -> bool {
     let mut redirected = false;
     for key in ["place_nested", "nested"] {
         let nests: Vec<_> = match body.get_mut(key) {
@@ -99,6 +105,41 @@ impl Index {
         if let Some(alias) = scenario_chunk(id) {
             let mut copy = body.value();
             match id {
+                "convention_up_left_gunshow"
+                | "convention_up_right_gunshow"
+                | "convention_down_left_gunshow"
+                | "convention_down_right_gunshow"
+                    if copy["mapgensize"] == json!([19, 19]) =>
+                {
+                    // Spawn range ends one tile past the 19×19 room.
+                    for spawn in placements(&mut copy, "place_monsters") {
+                        for axis in ["x", "y"] {
+                            if spawn[axis] == json!([0, 19]) {
+                                spawn[axis][1] = 18.into();
+                            }
+                        }
+                    }
+                }
+                "radio_tower_wasp" if copy["mapgensize"] == json!([5, 5]) => {
+                    // Spawn range ends one tile past the 5×5 room.
+                    for spawn in placements(&mut copy, "place_monster") {
+                        for axis in ["x", "y"] {
+                            if spawn[axis] == json!([0, 5]) {
+                                spawn[axis][1] = 4.into();
+                            }
+                        }
+                    }
+                }
+                "stream_8x8_ll_01" if copy["mapgensize"] == json!([8, 8]) => {
+                    // Spawn range ends one tile past the 8×8 chunk.
+                    for spawn in placements(&mut copy, "place_monster") {
+                        for axis in ["x", "y"] {
+                            if spawn[axis] == json!([0, 8]) {
+                                spawn[axis][1] = 7.into();
+                            }
+                        }
+                    }
+                }
                 "res_backyard_kayaks" if copy["mapgensize"] == json!([3, 3]) => {
                     omit_outside(&mut copy, "place_loot", "y", 3);
                     omit_outside(&mut copy, "place_vehicles", "y", 3);

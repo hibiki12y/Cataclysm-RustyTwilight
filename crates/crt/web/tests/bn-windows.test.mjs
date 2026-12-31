@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { buildPauseMenuItems, messageAge, powerInput, powerKey, renderListModal, renderScreenModal, ruleColumnKey, scrollSheetText } from '../panels.js';
 import { noItemsToShow, sanitizePreferences, translateDomKey } from '../protocol.js';
@@ -339,4 +340,17 @@ test('the text of a recipe and of a construction moves by one page', () => {
   assert.equal(scrollSheetText(modal, build(1), key('d')), false);
   assert.equal(scrollSheetText(modal, build(2), key('d')), true);
   assert.equal(pane.scrollTop, 100);
+});
+
+// What: framed desktop modals (rules/AUTO PICKUP MANAGER, help, armor, powers,
+// uilist, popup) stay inside #viewport-pane instead of positioning off 50vw.
+// Why: at 1280x800, position: fixed centered on 50vw sliced 32px of the right
+// sidebar under AUTO PICKUP MANAGER. How: assert the style.css rules.
+test('framed desktop modals anchor inside viewport-pane without covering the sidebar', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.viewport-modal\[data-uilist="true"\] \{\s*inset: 50% auto auto 50%;\s*position: absolute;/);
+  assert.match(css, /\.viewport-modal:is\(\[data-frame="columns"\], \[data-frame="scores"\], \[data-frame="morale"\], \[data-frame="powers"\], \[data-frame="armor"\], \[data-frame="rules"\], \[data-frame="help"\], \[data-frame="mods"\]\) \{\s*position: absolute;\s*inset: 50% auto auto 50%;/);
+  assert.match(css, /\.viewport-modal\[data-frame="armor"\] \{ width: min\(calc\(20ch \+ 75vw\), calc\(100% - 16px\)\);/);
+  assert.match(css, /\.viewport-modal\[data-frame="powers"\] \{ width: min\(calc\(40ch \+ 50vw\), calc\(100% - 16px\)\);/);
+  assert.match(css, /\.viewport-modal\[data-frame="popup"\] \{\s*position: absolute; inset: auto; top: 50%; left: 50%;/);
 });

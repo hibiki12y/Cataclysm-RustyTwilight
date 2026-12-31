@@ -78,12 +78,24 @@ fn control_is_taken_and_returned_from_the_orders_list() {
         snap.character_sheet.as_ref().unwrap().stats,
         expected_companion_block
     );
+    let ko_name = Language::Ko
+        .resident_name(&game.mission.world, &companion_name)
+        .to_owned();
+    let ko_snap = crate::view::snapshot::Snapshot::new(
+        &game,
+        crate::client::status::Status::default(),
+        Language::Ko,
+    );
+    assert_eq!(
+        ko_snap.hud.survivor.as_deref(),
+        Some(format!("{ko_name} · 동료").as_str())
+    );
+    assert_eq!(ko_snap.character_sheet.as_ref().unwrap().name, ko_name);
     for frame in frames(&game) {
-        assert!(frame.contains(&companion_name), "{frame}");
-        assert!(
-            frame.contains("동료 몸 조종 중") || frame.contains("Controlling companion"),
-            "{frame}"
-        );
+        let is_ko = frame.contains("동료 몸 조종 중");
+        let shown = if is_ko { &ko_name } else { &companion_name };
+        assert!(frame.contains(shown), "{frame}");
+        assert!(is_ko || frame.contains("Controlling companion"), "{frame}");
         assert!(
             !frame.contains(&format!("({})", companion_stats.strength)),
             "companion stats must not show player base diff:\n{frame}"

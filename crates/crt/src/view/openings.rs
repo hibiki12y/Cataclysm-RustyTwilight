@@ -156,6 +156,7 @@ impl Seen<'_, '_> {
             monster: o.monster.as_ref().map(|m| Creature {
                 at,
                 id: ids.id(m.kind.id()),
+                seed: m.visual_seed(),
                 glyph: view.enemy(self.mission(), m.kind).0,
                 burning: on_fire(self.world(), m),
             }),

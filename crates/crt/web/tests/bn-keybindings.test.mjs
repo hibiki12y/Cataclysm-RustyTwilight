@@ -122,7 +122,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
     V: 'listitems', I: 'compare', g: 'pickup', '\\': 'haul', '_': 'pick_style', '[': 'mutations',
     ']': 'cast_spell', p: 'bionics', v: 'morale', '"': 'open_movement', '$': 'sleep', '!': 'safemode',
     Tab: 'autoattack', F: 'select_fire_mode', '*': 'construct', o: 'open', c: 'close',
-    r: 'reload_item', U: 'unload', a: 'apply',
+    r: 'reload_item', U: 'unload', a: 'apply', '^': 'control_vehicle',
     ' ': 'jump', "'": 'ignore_enemy', '~': 'whitelist_enemy', '&': 'craft', '-': 'recraft',
   };
   for (const [key, id] of Object.entries(actions)) assert.deepEqual(input(key), action(id), key);
@@ -136,7 +136,7 @@ test('BN item selectors, directions, powers, interaction and camera shortcuts ar
   assert.deepEqual(input({ key: 'm', ctrlKey: true }), action('auto_travel_mode'));
   assert.deepEqual(input({ key: 'Tab', shiftKey: true }), action('toggle_manual_combat_mode'));
   const native = {
-    f: '*', s: 'X', '^': '$',
+    f: '*', s: 'X',
     '@': '%', M: 'M', m: 'm', '<': ']', '>': '[', '.': '.', 5: '.',
   };
   for (const [key, value] of Object.entries(native)) assert.deepEqual(input(key), char(value), key);
@@ -296,6 +296,19 @@ test('the overmap and missions have their own directional and tab controls', () 
   assert.deepEqual(input('ArrowRight', mission), press('right'));
   assert.deepEqual(input('ArrowUp', mission), press('up'));
   assert.equal(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), null);
+});
+
+/// Pressing Space, q or Q in Trade (`mode: 'community'`) must not silently
+/// send `esc` and discard the open draft (BN only exits on CONFIRM/QUIT).
+test('trade ignores Space, q and Q instead of exiting silently', () => {
+  const trade = {
+    mode: 'community', map: false, scrollable: true,
+    navigation: ['[', ']', '/', '!', '<', '>'].map(key => ({ key })),
+  };
+  for (const key of [' ', 'q', 'Q']) {
+    assert.equal(input(key, trade), null, key);
+  }
+  assert.deepEqual(input('Escape', trade), press('esc'));
 });
 
 /// Both presses of BN's destination shortcut request the inspected square.

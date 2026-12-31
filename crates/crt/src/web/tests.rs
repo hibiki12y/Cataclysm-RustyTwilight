@@ -4293,3 +4293,189 @@ fn serve_static_with_range_streams_mp3_bytes_and_rejects_past_eof() {
         "{bad_head}"
     );
 }
+
+/// What: `?role=watch` wire JSON includes each visible monster's deterministic
+/// `seed` while continuing to omit `hud.seed` and the decimal world seed.
+/// Why: Spectators need stable monster sprites and facing without learning the
+/// world PRNG seed.
+/// How: Start a campaign with a 15-digit seed, spawn two visible `mon_zombie`
+/// actors, encode Player and Watch snapshots through `SceneEncoder`, and verify
+/// both roles carry identical distinct `seed`s with zero world-seed leakage.
+#[test]
+fn watcher_receives_stable_monster_seed_without_world_seed() {
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+        web::delta::SceneEncoder,
+    };
+    let seed = 987_654_321_012_345u64;
+    let seed_str = seed.to_string();
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(seed),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let here = game.mission.world.player();
+    let mut spawned = 0;
+    for dy in -4i32..=4 {
+        for dx in -4i32..=4 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let (Ok(x), Ok(y)) = (
+                u16::try_from(i32::from(here.x) + dx),
+                u16::try_from(i32::from(here.y) + dy),
+            ) else {
+                continue;
+            };
+            let pos = crt_core::Point { x, y };
+            if game.mission.world.can_see(pos)
+                && game.mission.world.spawn_monster(pos, "mon_zombie").is_ok()
+            {
+                spawned += 1;
+                if spawned == 2 {
+                    break;
+                }
+            }
+        }
+        if spawned == 2 {
+            break;
+        }
+    }
+    assert_eq!(spawned, 2, "expected two open visible tiles near player");
+
+    let snap = Snapshot::for_web(&game, Status::default(), Language::En);
+    let mut p_enc = SceneEncoder::new();
+    let mut w_enc = SceneEncoder::new();
+    let p_json = serde_json::to_value(p_enc.encode_for_role(&snap, false)).unwrap();
+    let w_json = serde_json::to_value(w_enc.encode_for_role(&snap, true)).unwrap();
+
+    assert_eq!(p_json["hud"]["seed"], seed);
+    assert!(w_json["hud"].get("seed").is_none());
+    let w_text = w_json.to_string();
+    assert!(!w_text.contains(&seed_str), "world seed leaked to watcher");
+
+    let p_monsters = p_json["scene"]["monsters"].as_array().unwrap();
+    let w_monsters = w_json["scene"]["monsters"].as_array().unwrap();
+    assert!(w_monsters.len() >= 2);
+    assert_eq!(p_monsters, w_monsters);
+    let mut distinct = std::collections::BTreeSet::new();
+    for m in w_monsters {
+        let mseed = m["seed"].as_u64().expect("monster seed must be integer");
+        distinct.insert(mseed);
+    }
+    assert!(
+        distinct.len() >= 2,
+        "expected distinct seeds for two mon_zombie actors: {w_monsters:?}"
+    );
+}
+
+/// What: `SnapshotCache` preserves `Scene.gen` across menu cursor steps when
+/// the world state is unchanged, invalidates on `clear_all`, and `SceneEncoder`
+/// emits an `O(1)` empty-cell delta when `scene.gen` matches.
+/// Why: Eliminates redundant world-view rebuilds and 14,400-57,600 cell scans
+/// on every menu navigation step.
+/// How: Build two cached snapshots across a mode toggle (`Move` -> `Character`),
+/// encode both via `SceneEncoder`, confirm `gen` matches and delta has zero
+/// `cells`/`mem`/`removed`, then call `clear_all` and verify `gen` advances.
+#[test]
+fn snapshot_cache_reuses_scene_gen_and_delta_encoder_skips_cell_scan() {
+    use crate::{
+        client::slots::Slots,
+        controls::Mode,
+        view::Language,
+        web::{delta::SceneEncoder, SnapshotCache},
+    };
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let dir = TempDir::new("scene-gen-cache");
+    let slots = Slots::new(&dir.path().join("manual.save"));
+    let mut cache = SnapshotCache::new(Arc::new(AtomicUsize::new(0)));
+    let mut enc = SceneEncoder::new();
+
+    // Enter Character menu and establish baseline cached world view.
+    game.mode = Mode::Character;
+    let first_snap = cache.get_or_build(&game, &slots, None, None, Language::En);
+    let gen1 = first_snap.scene.gen;
+    assert_ne!(gen1, 0);
+    let full = serde_json::to_value(enc.encode_for_role(first_snap, false)).unwrap();
+    assert_eq!(full["scene"]["delta"], serde_json::Value::Null);
+    assert!(first_snap.character_sheet.is_some());
+
+    // Move cursor inside Character menu (same world state and mode).
+    cache.clear();
+    game.character_offset = 1;
+    let second_snap = cache.get_or_build(&game, &slots, None, None, Language::En);
+    let gen2 = second_snap.scene.gen;
+    assert_eq!(gen2, gen1, "unchanged world view should reuse scene.gen");
+    assert!(second_snap.character_sheet.is_some());
+    let delta = serde_json::to_value(enc.encode_for_role(second_snap, false)).unwrap();
+    assert_eq!(delta["scene"]["delta"], true);
+    assert_eq!(delta["scene"]["cells"], serde_json::json!([]));
+    assert!(delta["scene"].get("mem").is_none());
+    assert!(delta["scene"].get("removed").is_none());
+
+    // `clear_all` drops the cached world view so the next build allocates a new gen.
+    cache.clear_all();
+    let third_snap = cache.get_or_build(&game, &slots, None, None, Language::En);
+    assert_ne!(third_snap.scene.gen, gen1);
+}
+
+/// What: `RecipeFreshCache` produces the exact same `RecipeSheet` as uncached
+/// `View::recipe_sheet`, including unread tab dots after marking a recipe read
+/// and hiding a recipe.
+/// Why: Avoiding full recipe catalog rescans on crafting cursor steps must not
+/// alter unread dots or tab metadata.
+/// How: Open the scenario recipe browser, compare cached vs uncached output,
+/// mark one recipe read and hide another, and verify identical sheets again.
+#[test]
+fn recipe_fresh_cache_matches_uncached_sheet_after_read_and_hide() {
+    use crate::view::{snapshot::RecipeFreshCache, Language, View};
+    let mut game = crate::client::tests::shelter();
+    game.scenario_action("craft").unwrap();
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let mut cache = RecipeFreshCache::default();
+    let uncached_1 = view.recipe_sheet(&game);
+    assert!(uncached_1.is_some(), "recipe browser should be open");
+    let cached_1 = view.recipe_sheet_cached(&game, Some(&mut cache));
+    assert_eq!(cached_1, uncached_1);
+
+    // Move to a populated category tab (`CC_WEAPON`) so we read and hide real recipes.
+    let _ = game.key(']');
+    let first_id = game
+        .crafting
+        .display_rows(&game)
+        .first()
+        .map(|r| r.id.clone());
+    assert!(first_id.is_some(), "CC_WEAPON should have recipes");
+    let id = first_id.unwrap();
+    game.scenario_controls.read_recipes.insert(id.clone());
+    let uncached_2 = view.recipe_sheet(&game);
+    let cached_2 = view.recipe_sheet_cached(&game, Some(&mut cache));
+    assert_eq!(cached_2, uncached_2);
+
+    game.scenario_controls.hidden_recipes.insert(id);
+    let uncached_3 = view.recipe_sheet(&game);
+    let cached_3 = view.recipe_sheet_cached(&game, Some(&mut cache));
+    assert_eq!(cached_3, uncached_3);
+}

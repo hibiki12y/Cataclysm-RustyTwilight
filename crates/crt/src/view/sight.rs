@@ -650,6 +650,7 @@ impl<'s, 'a> Seen<'s, 'a> {
             .map(move |m| Creature {
                 at: m.position,
                 id: ids.id(m.kind.id()),
+                seed: m.visual_seed(),
                 glyph: view.enemy(&self.game.mission, m.kind).0,
                 burning: on_fire(self.world(), m),
             })

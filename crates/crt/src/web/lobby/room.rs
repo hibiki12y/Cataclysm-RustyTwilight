@@ -593,7 +593,7 @@ fn run_room_with_paths<'a>(
                         }
                     }
                 }
-                snapshot_cache.clear();
+                snapshot_cache.clear_all();
             }
             publish_summary(viewers, *player_id, game, true);
         };
@@ -1211,6 +1211,9 @@ fn run_room_with_paths<'a>(
                             } else {
                                 Ok(command)
                             };
+                            let resets_world = command.as_ref().is_ok_and(|cmd| {
+                                SnapshotCache::command_resets_world(cmd, &session, &slots)
+                            });
                             let reply = match command {
                                 Ok(command) => window::apply(
                                     command,
@@ -1353,7 +1356,11 @@ fn run_room_with_paths<'a>(
                                         needs_flush = true;
                                     }
                                     last_reply = Some(other);
-                                    snapshot_cache.clear();
+                                    if resets_world {
+                                        snapshot_cache.clear_all();
+                                    } else {
+                                        snapshot_cache.clear();
+                                    }
                                     let urgent_phase = code == ReplyCode::Quit
                                         || (!recorded_morgue
                                             && matches!(

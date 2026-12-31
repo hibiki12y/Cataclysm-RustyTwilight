@@ -26,6 +26,7 @@ impl World<'_> {
         let data = &self.fleet.as_ref()?.data;
         let items = self.map.catalog();
         let flight = self.in_wave(crate::world::gates::V_FLIGHT);
+        let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         let held = |fuel: &str| match fuel {
             "battery" => v.capacity(data, items),
             _ => (v.working(data))
@@ -47,7 +48,7 @@ impl World<'_> {
         let (fuel, room) = burnt
             .chain(stored)
             .chain(["battery"])
-            .filter(|&fuel| fuel != "muscle")
+            .filter(|&fuel| fuel != "muscle" && !(wind && fuel == "wind"))
             .map(|fuel| (fuel, held(fuel)))
             .find(|&(_, room)| room > 0)?;
         let left = match fuel {
@@ -94,6 +95,7 @@ pub(super) enum Source {
     Liquid(String, u32),
     Pedals,
     Animal,
+    Wind,
 }
 impl Vehicle {
     pub(super) fn capacity(&self, data: &VehicleCatalog, items: &Catalog) -> u64 {
@@ -137,7 +139,16 @@ impl Vehicle {
         }
     }
     pub(super) fn source(&self, data: &VehicleCatalog, tile_cost: u16) -> Option<Source> {
+        self.source_with_wind(data, tile_cost, false)
+    }
+    pub(super) fn source_with_wind(
+        &self,
+        data: &VehicleCatalog,
+        tile_cost: u16,
+        wind: bool,
+    ) -> Option<Source> {
         let mut pedals = None;
+        let mut wind_src = None;
         for (part, engine) in self
             .working(data)
             .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
@@ -150,6 +161,8 @@ impl Vehicle {
             for fuel in &engine.fuels {
                 match fuel.as_str() {
                     "muscle" => pedals = Some(Source::Pedals),
+                    "wind" if wind => wind_src = Some(Source::Wind),
+                    "wind" => {}
                     "animal" if self.has_harnessed_animal(data) => return Some(Source::Animal),
                     "animal" => {}
                     "battery" if self.battery_j >= demand => return Some(Source::Battery(demand)),
@@ -165,7 +178,7 @@ impl Vehicle {
                 }
             }
         }
-        pedals
+        wind_src.or(pedals)
     }
     /// BN `is_alternator_on`: a broken drive belt stops the alternator of its
     /// engine.
@@ -208,7 +221,7 @@ impl Vehicle {
                     s.stamina = s.stamina.checked_sub(burn).context("too tired to pedal")?;
                 }
             }
-            Source::Animal => {}
+            Source::Animal | Source::Wind => {}
         }
         let alternator: u64 = self
             .working(data)
@@ -480,6 +493,7 @@ impl World<'_> {
         if !self.vehicle_refrigeration_enabled() {
             self.advance_vehicle_power(start);
         }
+        let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         if let Some(mut fleet) = self.fleet.take() {
             // Accessories can spend the last charge needed for motion
             // after the driving action paid for its own engine work.
@@ -489,7 +503,10 @@ impl World<'_> {
                     let v = &state.vehicles[i];
                     if v.speed != 0
                         && !v.is_upper_deck()
-                        && state.whole(v).source(&fleet.data, 2).is_none()
+                        && state
+                            .whole(v)
+                            .source_with_wind(&fleet.data, 2, wind)
+                            .is_none()
                     {
                         let v = &mut state.vehicles[i];
                         v.speed = 0;

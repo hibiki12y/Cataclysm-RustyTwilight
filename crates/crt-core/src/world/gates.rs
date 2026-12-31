@@ -34,12 +34,13 @@
 // Release 0.231.0 ended at e44664ec0859058ea8922d4e1fe71446d8b54ade.
 // Release 0.232.0 ended at b8dbd18c04714b8bb479bdf6e62ed25dbf027bcd.
 // Release 0.233.0 ended at 026c9d87a517d6ad50f006acea50b9aa705cdc42.
+// Release 0.234.0 ended at bdf2480d2d7dfe43610956830cf7b5ea9e45274e.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 27;
+pub const OPEN: u16 = 28;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
-pub const BOOK_CHAPTERS: u16 = OPEN; // track remaining book chapters and halve fun when finished (#229)
+pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
 pub const ANIMAL_CARRIER: u16 = 3; // A05
 pub const ANIMAL_CARRIER_IMPORT: u16 = 3; // A05
 pub const ANIMAL_CARRIER_VEHICLE: u16 = 3; // A05
@@ -142,7 +143,7 @@ pub const COMBAT_TIMED_SUMMONS: u16 = 3; // C06, C09
 pub const COMBAT_TOOLS: u16 = 3; // C15
 pub const COMBAT_UNCANNY_ATTACKS: u16 = 3; // C10
 pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
-pub const COMBAT_WHIP_DISARM: u16 = OPEN; // Character::reach_attack WHIP_DISARM
+pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
@@ -279,6 +280,7 @@ pub const NPC_RANDOM: u16 = 3; // N11
 pub const NPC_STARTING_GEAR: u16 = 3; // N04, N08
 pub const NPC_STRIDE_GEAR: u16 = 23; // Character::run_cost footwear, SLOWS_MOVEMENT, ROLLER_* for NPCs
 pub const NPC_SURVIVAL: u16 = 3; // N08
+pub const NPC_TALK_LABOR: u16 = OPEN; // TALK_ACTIVITIES camp-work orders
 pub const NPC_THEFT_RECORDS: u16 = 12; // Older games lack the record of a stolen thing and are not refused
 pub const NPC_TRADE_BARTER: u16 = 3; // N02
 pub const NPC_TRADE_LIQUIDS: u16 = 9; // item::in_its_container of npc::shop_restock
@@ -298,8 +300,9 @@ pub const ROBOT_NEW_GAMES: u16 = 8; // mechs and pets of a start without BN impo
 pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
+pub const SENSES_KINDS_PACK: u16 = OPEN; // varint+base64 save packing for remembered square kinds
 pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
-pub const SENSES_MEMORY_RLE: u16 = OPEN; // delta-RLE save encoding for remembered map glyphs
+pub const SENSES_MEMORY_RLE: u16 = 27; // delta-RLE save encoding for remembered map glyphs
 pub const SENSES_VEHICLES: u16 = 18; // cata_tiles::draw_vpart map memory
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
@@ -327,7 +330,7 @@ pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
 pub const SM_ACTION_SOUND: u16 = 25; // Keep peak heard sound of a long action past ACOUSTIC_WINDOW
 pub const SM_NATURAL_BODY: u16 = 3; // M06
 pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quality
-pub const SM_NO_THIRST: u16 = OPEN; // NO_THIRST and M_DEPENDENT reset thirst to 0 per BN update_stomach
+pub const SM_NO_THIRST: u16 = 27; // NO_THIRST and M_DEPENDENT reset thirst to 0 per BN update_stomach
 pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
@@ -344,6 +347,7 @@ pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_START_THIRST: u16 = 25; // New survivors start at thirst 1 (Hydrated) per BN start_game
 pub const SM_STAT_GROWTH: u16 = 3; // S12
+pub const STAT_GROWTH_FROM_MOD: u16 = OPEN; // #222 STATS_THROUGH_KILLS mod enables stat growth
 pub const SM_STRIDE_GEAR: u16 = 12; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
 pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
 pub const SM_TRAIT_MODIFIERS: u16 = 4; // recalc_hp and hearing_ability of traits
@@ -391,6 +395,8 @@ pub const VEH_TOW: u16 = 3; // V04
 pub const VEH_TURRET_AUTO: u16 = 3; // V03
 pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
+pub const VEH_WATER_START: u16 = OPEN; // starting.rs: require is_in_water for water spawns
+pub const VEH_WIND_ENGINE: u16 = OPEN; // WIND_POWERED sails operate without liquid fuel
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
 pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and the winch
@@ -424,8 +430,11 @@ pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09
 pub const W_MAPGEN_RULES: u16 = 3; // W09
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
-pub const W_NANOFAB_LIQUID: u16 = OPEN; // iexamine::nanofab liquid_handler container selection
+pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler container selection
 pub const W_OPEN_VIEW: u16 = 3; // W10
+pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
+pub const W_VEHICLE_HULL_MEM: u16 = OPEN; // clear moved vehicle ghost memory behind bulkheads
+pub const W_OPENINGS_LIGHT: u16 = OPEN; // float LightMap for floor openings
 pub const W_VEHICLE_OPENINGS: u16 = OPEN; // map::supports_above veh_at(p) in floor openings
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster

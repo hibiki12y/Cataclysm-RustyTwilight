@@ -433,7 +433,10 @@ impl World<'_> {
             }
         }
         // A moving vehicle needs the fuel of its next turn.
-        if v.speed != 0 && v.source(data, 2).is_none() {
+        if v.speed != 0
+            && v.source_with_wind(data, 2, self.in_wave(gates::VEH_WIND_ENGINE))
+                .is_none()
+        {
             self.stall(id);
         }
     }
