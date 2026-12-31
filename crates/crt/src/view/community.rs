@@ -1613,23 +1613,65 @@ impl View {
                         close,
                     ];
                 }
-                return vec![
-                    title,
-                    rule,
-                    line(id),
-                    line(&format!(
-                        "{} ({},{}) ×{total}",
-                        tr("장소", "Location"),
-                        at.x,
-                        at.y
-                    )),
-                    line(tr("E 현장 행동   . 확정", "E field action   . confirm")),
-                    line(tr(
-                        "단말, 구조 대상 또는 비적대 표적에 접근하세요.",
-                        "Approach the terminal, animal or peaceful target.",
-                    )),
-                    close,
-                ];
+                let info = world.field_site_info();
+                let heading = world
+                    .mission_definition(id)
+                    .map(|def| lang.dialogue_text(&def.name))
+                    .unwrap_or_else(|| id.to_owned());
+                let mut lines = vec![title, rule, line(&heading)];
+                match info.and_then(|i| i.hunt) {
+                    Some((remaining, hunt_total, true)) => {
+                        lines.push(line(&format!(
+                            "{} ({},{}) · {}",
+                            tr("장소", "Location"),
+                            at.x,
+                            at.y,
+                            tr("보고 가능", "Ready to report")
+                        )));
+                        if remaining > 0 {
+                            lines.push(line(&format!(
+                                "{} {remaining}/{hunt_total}",
+                                tr("남은 표적", "Targets left")
+                            )));
+                        }
+                        lines.push(line(tr(
+                            "의뢰인에게 돌아가 보고하세요.",
+                            "Return to the giver to report.",
+                        )));
+                    }
+                    Some((remaining, hunt_total, false)) => {
+                        lines.push(line(&format!(
+                            "{} ({},{}) · {remaining}/{hunt_total}",
+                            tr("장소", "Location"),
+                            at.x,
+                            at.y
+                        )));
+                        lines.push(line(tr(
+                            "지정된 표적을 처치하세요.",
+                            "Defeat the marked target.",
+                        )));
+                    }
+                    None => {
+                        lines.push(line(&format!(
+                            "{} ({},{}) ×{total}",
+                            tr("장소", "Location"),
+                            at.x,
+                            at.y
+                        )));
+                        if info.map_or(true, |i| i.actionable) {
+                            lines.push(line(tr(
+                                "E 현장 행동   . 확정",
+                                "E field action   . confirm",
+                            )));
+                            lines.push(line(tr(
+                                "단말, 구조 대상 또는 비적대 표적에 접근하세요.",
+                                "Approach the terminal, animal or peaceful target.",
+                            )));
+                        }
+                    }
+                }
+                lines.push(close);
+                return lines;
             }
         }
         let refuge = world.refuge_mission().map(|q| {

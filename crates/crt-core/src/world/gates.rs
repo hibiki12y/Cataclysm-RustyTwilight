@@ -449,6 +449,7 @@ pub const W_EMIT: u16 = 3; // W19
 pub const W_EXTRAS_CORE: u16 = 3; // W11
 pub const W_EXTRAS_NATURE: u16 = 3; // W11
 pub const W_EXTRAS_WRECKS: u16 = 3; // W11
+pub const W_COMPANION_WATER_REACH: u16 = OPEN; // require open walkable path for companion water (#356)
 pub const W_FIRE_FUEL: u16 = 3; // W12
 pub const W_FLOATING_CARGO_SHIP: u16 = 32; // 3x1 multi-deck floating cargo ship vehicle and lake special
 pub const W_FLUID_FIXTURES: u16 = 3; // W15
