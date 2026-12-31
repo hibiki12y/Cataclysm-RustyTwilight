@@ -71,10 +71,18 @@ impl Language {
 
 impl View {
     pub(super) fn trap_feedback(&self, game: &Mission, place: impl Into<Place>) -> Option<String> {
+        self.trap_event_feedback(game, game.world.trap_event()?, place)
+    }
+
+    pub(super) fn trap_event_feedback(
+        &self,
+        game: &Mission,
+        event: &crt_core::TrapEvent,
+        place: impl Into<Place>,
+    ) -> Option<String> {
         let place = place.into();
         let width = place.width();
         use TrapOutcome::*;
-        let event = game.world.trap_event()?;
         let trap = game.world.map().catalog().trap(&event.id)?;
         let tr = |ko, en| self.language.text(ko, en);
         let (mut color, what) = match event.outcome {

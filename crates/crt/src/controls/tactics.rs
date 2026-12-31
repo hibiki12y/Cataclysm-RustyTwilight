@@ -167,10 +167,12 @@ impl TacticsMenu {
             }
             TacticsPage::Manuals => Self::manuals(w).len(),
             TacticsPage::Weapons => 1 + w.weapon_attacks().count(),
-            TacticsPage::Effects => w
-                .native_modifiers()
-                .filter(|e| !crate::view::effects::is_hidden(e.id))
-                .count(),
+            TacticsPage::Effects => {
+                w.native_modifiers()
+                    .filter(|e| !crate::view::effects::is_hidden(e.id))
+                    .count()
+                    + crate::view::effects::extra_relic_effects(w).len()
+            }
         }
     }
 
@@ -343,6 +345,7 @@ impl Session<'_> {
                     world
                         .native_modifiers()
                         .any(|e| !crate::view::effects::is_hidden(e.id))
+                        || !crate::view::effects::extra_relic_effects(world).is_empty()
                         || world.grabbed()
                         || world.injuries().is_some_and(|inj| {
                             inj.parts()

@@ -160,6 +160,9 @@ pub(super) struct State {
     wheels: Option<wheels::WheelState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     utilities: Option<utilities::Effects>,
+    /// All traps newly spotted during the most recent `search_traps` scan (#388).
+    #[serde(skip)]
+    spotted: Vec<TrapEvent>,
     // Derived once from the same recipe catalog used for this campaign.
     #[serde(skip)]
     shovels: Option<std::sync::Arc<std::collections::BTreeSet<crate::Item>>>,
@@ -181,6 +184,7 @@ impl State {
     }
     pub(super) fn clear(&mut self) {
         self.last = None;
+        self.spotted.clear();
         if let Some(w) = &mut self.wheels {
             w.last = None;
         }
@@ -228,6 +232,7 @@ impl<'a> World<'a> {
             last: None,
             wheels: None,
             utilities: None,
+            spotted: Vec::new(),
             shovels: None,
             preview: false,
         });
@@ -269,6 +274,11 @@ impl<'a> World<'a> {
 
     pub fn trap_event(&self) -> Option<&TrapEvent> {
         self.traps.as_ref()?.last.as_ref()
+    }
+
+    /// All traps spotted during the latest `search_traps` scan (#388).
+    pub fn spotted_traps(&self) -> &[TrapEvent] {
+        self.traps.as_ref().map_or(&[], |s| &s.spotted)
     }
 
     pub(super) fn trap_comfort_at(&self, at: Point) -> Option<i16> {
@@ -590,7 +600,7 @@ impl<'a> World<'a> {
         {
             return;
         }
-        state.last = Some(TrapEvent {
+        let event = TrapEvent {
             zone: None,
             attempted_from: None,
             position,
@@ -599,16 +609,21 @@ impl<'a> World<'a> {
             monster,
             recovered,
             effect,
-        });
+        };
+        if outcome == TrapOutcome::Spotted {
+            state.spotted.push(event.clone());
+        }
+        state.last = Some(event);
     }
 
     /// character_funcs::search_surroundings and trap::detect_trap scan
     /// nearby visible squares after moving or waiting, excluding the feet.
     pub(super) fn search_traps(&mut self) {
-        if !self.traps.as_ref().is_some_and(|s| !s.preview)
-            || self.hp == 0
-            || self.boarded_vehicle().is_some()
-        {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview) {
+            return;
+        }
+        self.traps.as_mut().expect("enabled").spotted.clear();
+        if self.hp == 0 || self.boarded_vehicle().is_some() {
             return;
         }
         let mut pass = None;

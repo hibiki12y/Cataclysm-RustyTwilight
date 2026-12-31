@@ -2466,6 +2466,14 @@ fn build_character_sheet(
                 .map(|secs| super::needs::format_duration(language, secs)),
         })
         .collect();
+    for (id, intensity) in super::effects::extra_relic_effects(world) {
+        effects.push(EffectRow {
+            name: super::effects::relic_name(language, data, &id, intensity),
+            part: None,
+            intensity,
+            duration: None,
+        });
+    }
     if let Some(addictions) = world.addictions() {
         for entry in addictions.values().filter(|e| world.has_addiction(&e.kind)) {
             let Some(name) = language.addiction_name(data, &entry.kind) else {
