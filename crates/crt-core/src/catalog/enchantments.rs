@@ -196,7 +196,7 @@ const OTHER: [&str; 9] = [
     "flags",
 ];
 
-fn read_hit_spells(value: &Value) -> Vec<HitSpell> {
+pub(super) fn read_hit_spells(value: &Value) -> Vec<HitSpell> {
     let mut out = Vec::new();
     for row in value.as_array().into_iter().flatten() {
         let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else {
@@ -451,6 +451,13 @@ impl Catalog {
             .chain(self.bionic_enchantments.values())
             .flatten()
             .any(matches_entry)
+            || self.mutations().any(|m| {
+                m.traits
+                    .hit_you
+                    .iter()
+                    .chain(m.traits.hit_me.iter())
+                    .any(|h| h.id == id && (h.min_level..=h.max_level).contains(&level))
+            })
     }
 }
 

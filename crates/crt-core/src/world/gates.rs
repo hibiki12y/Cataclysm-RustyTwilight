@@ -40,9 +40,10 @@
 // Release 0.237.0 ended at cdfbb9457be8d1a2eacc4ab98b131771e24c5648.
 // Release 0.238.0 ended at b42c6f7d8e05695b20ec47e09043c2f5bce1b393.
 // Release 0.239.0 ended at 1e87b52fb477abfd18e964a1ba6a4880e628c8c4.
+// Release 0.240.0 ended at b4605717a21b3af4a725fb4605f55b6e3ec6a6af.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 33;
+pub const OPEN: u16 = 34;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -268,6 +269,7 @@ pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
+pub const MUTATION_HIT_EFFECTS: u16 = OPEN; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
 pub const MUTATION_NO_CBM_ON_BP: u16 = 30; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
 pub const MUTATION_WATER_WEAKNESS: u16 = 30; // #275 mutation weakness_to_water damages wet body parts per minute
 pub const MONSTER_SHIPBOARD: u16 = 30; // onboard creature hull acoustics, dormancy, and anti-scuttling
@@ -305,7 +307,7 @@ pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
-pub const RELIC_HIT_EFFECTS: u16 = OPEN; // #322 enchantment hit_you_effect and hit_me_effect triggers
+pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
@@ -371,7 +373,7 @@ pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
-pub const SPELL_LEARN_SPELLS: u16 = OPEN; // #319 SPELL learn_spells unlocks linked spells on level-up
+pub const SPELL_LEARN_SPELLS: u16 = 33; // #319 SPELL learn_spells unlocks linked spells on level-up
 pub const SURVIVOR_FACING: u16 = 18; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
@@ -388,6 +390,7 @@ pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
 pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution defaults in a new game
 pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above every place
+pub const VEH_FLIGHT_TERRAIN_SUPPORT: u16 = OPEN; // flight/climb.rs: ignore impassable ground furniture when checking z-1 support (#340)
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
@@ -397,7 +400,7 @@ pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to 
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
-pub const VEH_BOAT_DECK_WALK: u16 = OPEN; // decks.rs: floating watercraft decks are walkable over deep water (#330)
+pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
@@ -460,13 +463,14 @@ pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floo
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads
 pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
-pub const W_SRCF_ELEVATOR_UNVISITED: u16 = OPEN; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
+pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
+pub const W_SCOUTED_PRUNE: u16 = OPEN; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06

@@ -259,6 +259,7 @@ pub use crate::world::EdgeObjects;
 pub use crate::world::EdgeOpening;
 pub use crate::world::EdgeSquare;
 pub use crate::world::EdgeSubject;
+pub use crate::world::EdgeVehicleIndex;
 pub use crate::world::EffectSymptoms;
 pub use crate::world::EnvironmentalHarm;
 pub use crate::world::EnvironmentalProtection;

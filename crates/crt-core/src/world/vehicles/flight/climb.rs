@@ -128,10 +128,19 @@ impl Vehicle {
 impl World<'_> {
     /// Whether a floor or something on the floor below carries a vehicle on
     /// this square (BN `has_floor_or_support`).
-    fn holds_up(&self, map: &Map<'_>, below: Option<&str>, p: Point) -> bool {
+    pub(super) fn holds_up(&self, map: &Map<'_>, below: Option<&str>, p: Point) -> bool {
         map.at(p).map_or(true, |c| map.supported(c))
             || below.is_some_and(|id| {
-                let solid = |m: &Map<'_>| m.at(p).is_some_and(|c| c.move_cost().is_none());
+                let ter_support = self.in_wave(crate::world::gates::VEH_FLIGHT_TERRAIN_SUPPORT);
+                let solid = |m: &Map<'_>| {
+                    m.at(p).is_some_and(|c| {
+                        if ter_support {
+                            c.terrain.cost <= 0
+                        } else {
+                            c.move_cost().is_none()
+                        }
+                    })
+                };
                 self.zone_map(id).is_some_and(solid) || self.vehicle_in_zone(id, p).is_some()
             })
     }

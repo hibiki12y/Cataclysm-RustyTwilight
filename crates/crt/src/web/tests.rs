@@ -4503,7 +4503,8 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
             .to_owned()
     };
 
-    // Build exact #296 starting files: hero="..", hero.bak=".", slot2="..11.1.", auto="..11.1.".
+    // Build exact #296 starting files: hero="..", hero.bak=".", slot2=".......", auto=".......".
+    // Use waits instead of directional steps so shelter orientation changes never block setup.
     let mut setup = crate::client::tests::shelter_of(42);
     let manual = Slot {
         path: &hero,
@@ -4514,7 +4515,7 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
     manual.save(&setup).unwrap();
     setup.replay(".").unwrap();
     manual.save(&setup).unwrap();
-    setup.replay("11.1.").unwrap();
+    setup.replay(".....").unwrap();
     let slot2_handle = Slot {
         path: &slot2,
         data_dir: &data_dir,
@@ -4532,8 +4533,8 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
     let slot2_bytes = fs::read(&slot2).unwrap();
     assert_eq!(actions_of(&hero), "..");
     assert_eq!(actions_of(&hero_bak), ".");
-    assert_eq!(actions_of(&slot2), "..11.1.");
-    assert_eq!(actions_of(&auto), "..11.1.");
+    assert_eq!(actions_of(&slot2), ".......");
+    assert_eq!(actions_of(&auto), ".......");
 
     fn run_server<'a>(
         game: &mut Session<'a>,
@@ -4650,7 +4651,7 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
     assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
     assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
     assert_eq!(fs::read(&slot2).unwrap(), slot2_bytes);
-    assert_eq!(actions_of(&auto), "..11.1...");
+    assert_eq!(actions_of(&auto), ".........");
 
     // Round 2: resumed from autosave, explicit F3 -> 2 -> p -> Enter redirects save_quit to slot 2.
     let mut r2 = crate::checkpoint::restore_authorized(
@@ -4672,8 +4673,8 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
     assert_eq!(w2["active"], 0);
     assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
     assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
-    assert_eq!(actions_of(&slot2), "..11.1....");
-    assert_eq!(actions_of(&auto), "..11.1....");
+    assert_eq!(actions_of(&slot2), "..........");
+    assert_eq!(actions_of(&auto), "..........");
 
     // Round 3: resumed from slot 2 (#320); active slot starts at 1 and save_quit updates slot 2.
     let mut r3 = crate::checkpoint::restore_authorized(
@@ -4695,6 +4696,6 @@ fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
     assert_eq!(w3["active"], 1);
     assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
     assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
-    assert_eq!(actions_of(&slot2), "..11.1.....");
-    assert_eq!(actions_of(&auto), "..11.1.....");
+    assert_eq!(actions_of(&slot2), "...........");
+    assert_eq!(actions_of(&auto), "...........");
 }

@@ -28,7 +28,7 @@ mod vehicles;
 pub(in crate::world) use edges::{EdgeArea, EdgeCache};
 pub use edges::{EdgeCreature, EdgeObjects, EdgeOpening, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
-pub use vehicles::RememberedVehicle;
+pub use vehicles::{EdgeVehicleIndex, RememberedVehicle};
 
 use std::{
     collections::BTreeMap,
@@ -1764,6 +1764,7 @@ impl World<'_> {
         if let Some(s) = &mut self.senses {
             s.parked.remove(id);
         }
+        self.prune_orphaned_scouted();
     }
 
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
