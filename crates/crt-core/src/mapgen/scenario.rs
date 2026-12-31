@@ -15,6 +15,51 @@ fn orientation(id: &str) -> (&str, u16) {
         .unwrap_or((id, 0))
 }
 
+/// Map linear `ants_*`/`acid_ants_*` IDs emitted by mutable anthill expansion
+/// onto their `data/json/mapgen/bugs/ants.json` base templates and clockwise
+/// quarter-turn rotations (`0..4`).
+fn ants_linear_template(id: &str) -> Option<(&'static str, u16)> {
+    let (acid, suffix) = if let Some(rest) = id.strip_prefix("acid_ants") {
+        (true, rest)
+    } else {
+        let rest = id.strip_prefix("ants")?;
+        (false, rest)
+    };
+    let (shape, turns) = match suffix {
+        "_ns" => (0, 0),
+        "_ew" => (0, 1),
+        "_end_north" => (1, 0),
+        "_end_east" => (1, 1),
+        "_end_south" => (1, 2),
+        "_end_west" => (1, 3),
+        "_es" => (2, 0),
+        "_sw" => (2, 1),
+        "_wn" => (2, 2),
+        "_ne" => (2, 3),
+        "_esw" => (3, 0),
+        "_nsw" => (3, 1),
+        "_new" => (3, 2),
+        "_nes" => (3, 3),
+        "_nesw" => (4, 0),
+        _ => return None,
+    };
+    const ANTS: [&str; 5] = [
+        "ants_straight",
+        "ants_end",
+        "ants_curved",
+        "ants_tee",
+        "ants_four_way",
+    ];
+    const ACID_ANTS: [&str; 5] = [
+        "acid_ants_straight",
+        "acid_ants_end",
+        "acid_ants_curved",
+        "acid_ants_tee",
+        "acid_ants_four_way",
+    ];
+    Some((if acid { ACID_ANTS[shape] } else { ANTS[shape] }, turns))
+}
+
 /// The rooms that the laboratories of a game have. Earlier games keep the
 /// ground that they had, and each rule has all rooms of the one before it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd)]
@@ -40,11 +85,15 @@ pub(crate) enum LabRules {
     CodexMapgenW2B1,
     /// Open wave: Codex wave-2 mapgen batch 2 (#462 #466 #475 #476 #479 #480).
     CodexMapgenW2B2,
+    /// Open wave: resolve linear ants_*/acid_ants_* shapes to ants.json templates (#516).
+    AntsLinearMapgen,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_CODEX_MAPGEN_W2_B2) {
+        if wave.reaches(gates::W_ANTS_LINEAR_MAPGEN) {
+            Self::AntsLinearMapgen
+        } else if wave.reaches(gates::W_CODEX_MAPGEN_W2_B2) {
             Self::CodexMapgenW2B2
         } else if wave.reaches(gates::W_CODEX_MAPGEN_W2_B1) {
             Self::CodexMapgenW2B1
@@ -92,7 +141,12 @@ impl MapLibrary {
         (seed, z): (u64, i32),
         labs: LabRules,
     ) -> Result<GeneratedMap<'a>> {
-        let (id, facing) = if data.geography()?.is_linear(terrain) {
+        let (id, facing) = if let Some((template, turns)) = (labs >= LabRules::AntsLinearMapgen)
+            .then(|| ants_linear_template(terrain))
+            .flatten()
+        {
+            (template, turns)
+        } else if data.geography()?.is_linear(terrain) {
             (terrain, 0)
         } else {
             orientation(terrain)
@@ -218,6 +272,90 @@ impl MapLibrary {
 mod tests {
     use super::*;
     use crate::{catalog::checkout::checkout, SpawnKind};
+
+    /// What: expanded linear `ants_*` and `acid_ants_*` IDs must resolve to
+    /// their `bugs/ants.json` templates rotated so open tunnels match the
+    /// suffix directions, `above: anthill` / `acid_anthill` places return
+    /// slopes on `*_nesw`, and pre-gate `CodexMapgenW2B2` remains unchanged.
+    /// Why: reproduces #516 (`case524-v255ah-ah_b1.png`).
+    #[test]
+    fn ants_and_acid_ants_linear_tunnels_draw_and_rotate() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let shapes = [
+            ("_ns", [true, false, true, false]),
+            ("_ew", [false, true, false, true]),
+            ("_end_north", [false, false, true, false]),
+            ("_end_east", [false, false, false, true]),
+            ("_end_south", [true, false, false, false]),
+            ("_end_west", [false, true, false, false]),
+            ("_es", [false, true, true, false]),
+            ("_sw", [false, false, true, true]),
+            ("_wn", [true, false, false, true]),
+            ("_ne", [true, true, false, false]),
+            ("_esw", [false, true, true, true]),
+            ("_nsw", [true, false, true, true]),
+            ("_new", [true, true, false, true]),
+            ("_nes", [true, true, true, false]),
+            ("_nesw", [true, true, true, true]),
+        ];
+        for prefix in ["ants", "acid_ants"] {
+            for (suffix, [want_n, want_e, want_s, want_w]) in shapes {
+                let id = format!("{prefix}{suffix}");
+                let drawn = maps.scenario_tile(
+                    data,
+                    &id,
+                    &neighbors,
+                    (42, -1),
+                    LabRules::AntsLinearMapgen,
+                )?;
+                let has_open = |pts: &[(u16, u16)]| {
+                    pts.iter().any(|&(x, y)| {
+                        drawn
+                            .map
+                            .at(Point { x, y })
+                            .is_some_and(|c| c.terrain.id != "t_rock")
+                    })
+                };
+                let n: Vec<_> = (0..24).map(|x| (x, 0)).collect();
+                let s: Vec<_> = (0..24).map(|x| (x, 23)).collect();
+                let w: Vec<_> = (0..24).map(|y| (0, y)).collect();
+                let e: Vec<_> = (0..24).map(|y| (23, y)).collect();
+                assert_eq!(has_open(&n), want_n, "{id} north");
+                assert_eq!(has_open(&e), want_e, "{id} east");
+                assert_eq!(has_open(&s), want_s, "{id} south");
+                assert_eq!(has_open(&w), want_w, "{id} west");
+            }
+        }
+        for (id, above) in [
+            ("ants_nesw", "anthill_north"),
+            ("acid_ants_nesw", "acid_anthill_north"),
+        ] {
+            let under_hill = Neighbors::default().with("above", above);
+            let drawn =
+                maps.scenario_tile(data, id, &under_hill, (42, -1), LabRules::AntsLinearMapgen)?;
+            let slopes = (0..24)
+                .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+                .filter(|&p| {
+                    drawn
+                        .map
+                        .at(p)
+                        .is_some_and(|c| c.terrain.id == "t_slope_up")
+                })
+                .count();
+            assert_eq!(slopes, 4, "{id} under {above} should place return slopes");
+        }
+        assert!(maps
+            .scenario_tile(
+                data,
+                "ants_es",
+                &neighbors,
+                (42, -1),
+                LabRules::CodexMapgenW2B2,
+            )
+            .is_err());
+        Ok(())
+    }
 
     /// A steeple is a rotating building even though its name ends in
     /// "end". A dead-end road keeps its direction in the terrain ID.
@@ -384,7 +522,7 @@ mod tests {
             LabRules::of(Wave::of_release("0.245.0").unwrap()),
             LabRules::NeighborRotation
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenW2B2);
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::AntsLinearMapgen);
         Ok(())
     }
 

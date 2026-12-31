@@ -1160,6 +1160,8 @@ impl Session<'_> {
             super::pickup_rules::next_row(&self.mission.world, row, &deed)
         } else if panel == crate::safe_mode::PANEL.id && self.mission.scenario_world() {
             crate::safe_mode::next_row(&self.safe_mode, row, &deed)
+        } else if panel == crate::view::diary::ID {
+            super::diary::next_row(&self.mission.diary, &self.panel, row, &deed)
         } else {
             row
         };

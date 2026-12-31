@@ -1208,7 +1208,14 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
             let fire_mode = if selected.is_some() {
                 None
             } else {
-                world.wielded_fire_mode().map(str::to_owned)
+                world.wielded_fire_mode().map(|m| {
+                    if m == "DEFAULT" {
+                        m
+                    } else {
+                        fire_mode_label(view.language, m)
+                    }
+                    .to_owned()
+                })
             };
             return Some(WieldedInfo {
                 name: view.name_of(&game.mission, part, kind).to_string(),
@@ -3402,9 +3409,16 @@ pub(crate) struct CachedWorldView {
     log_now: Option<u64>,
 }
 
-fn fire_mode_label(language: Language, mode: &str) -> &str {
-    if language.korean() && mode == "DEFAULT" {
-        "단발"
+pub(crate) fn fire_mode_label(language: Language, mode: &str) -> &str {
+    if language.korean() {
+        match mode {
+            "DEFAULT" => "단발",
+            "AUTO" => "연사",
+            "BURST" | "burst" => "점사",
+            "DOUBLE" => "2연발",
+            "MULTI" => "다연발",
+            _ => mode,
+        }
     } else {
         mode
     }
@@ -3497,5 +3511,11 @@ mod aim_tests {
         assert!(aim_line_blocked(Some(&Ok(hit))));
         assert_eq!(fire_mode_label(Language::Ko, "DEFAULT"), "단발");
         assert_eq!(fire_mode_label(Language::En, "DEFAULT"), "DEFAULT");
+        assert_eq!(fire_mode_label(Language::Ko, "AUTO"), "연사");
+        assert_eq!(fire_mode_label(Language::En, "AUTO"), "AUTO");
+        assert_eq!(fire_mode_label(Language::Ko, "BURST"), "점사");
+        assert_eq!(fire_mode_label(Language::Ko, "burst"), "점사");
+        assert_eq!(fire_mode_label(Language::Ko, "DOUBLE"), "2연발");
+        assert_eq!(fire_mode_label(Language::Ko, "MULTI"), "다연발");
     }
 }

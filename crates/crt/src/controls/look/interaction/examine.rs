@@ -998,6 +998,12 @@ impl Session<'_> {
                     "\"등록되지 않은 얼굴입니다. 돌아가주십시오.\"",
                     "\"Your face is inadequate.  Please go away.\"",
                 ));
+            } else if action == "vending" && world.cash_card_balance() == 0 {
+                self.observe_message(super::Message::new(
+                    super::Tone::Plain,
+                    "물건을 구매하려면 현금이나 현금카드가 있어야 합니다.",
+                    "You need some money on a cash card to buy things.",
+                ));
             }
             self.panel.cursor = None;
             self.panel.pages.push(Page {

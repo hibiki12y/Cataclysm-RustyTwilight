@@ -5,13 +5,14 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::gates;
 
 use super::{
-    panels::{Deed, Said, Step, TEXT_LIMIT},
+    panels::{Deed, PanelMenu, Said, Step, NO_ROW, TEXT_LIMIT},
     PanelDef, Session,
 };
 use crate::{
     messages::Message,
+    mission::Diary,
     view::{
-        diary::{content, EXPORT, ID},
+        diary::{content, EXPORT, ID, KEEP_ROW},
         marks::Tone,
     },
 };
@@ -22,6 +23,23 @@ const NEW: char = 'n';
 const EDIT: char = 'e';
 const APPEND: char = 'a';
 const DELETE: char = 'd';
+
+pub(crate) fn next_row(diary: &Diary, menu: &PanelMenu, row: u64, deed: &Deed) -> u64 {
+    if matches!(deed, Deed::Act('.')) && menu.pages.last().is_some() {
+        if row == KEEP_ROW {
+            return 0;
+        }
+        let pages = diary.pages();
+        if let Some(idx) = pages.iter().position(|p| p.id == row) {
+            return pages
+                .get(idx + 1)
+                .or_else(|| idx.checked_sub(1).and_then(|i| pages.get(i)))
+                .map_or(0, |p| p.id);
+        }
+        return 0;
+    }
+    row
+}
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: ID,
@@ -52,12 +70,14 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 .mission
                 .diary
                 .new_page(&game.mission.world, profile.as_ref());
+            if game.panel().is_some_and(|p| p.id == ID) {
+                game.panel.row = Some(id);
+            }
             game.tell(Message::new(
                 Tone::Good,
                 "새 쪽을 썼습니다.",
                 "Added a diary page.",
             ));
-            let _ = id;
             Ok(Step::Changed)
         }
         Deed::Act(EXPORT) => {
@@ -104,7 +124,46 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             })
         }
         Deed::Act(DELETE) => {
+            if game.mission.world.in_wave(gates::W_DIARY_DELETE_CONFIRM)
+                && game
+                    .panel()
+                    .is_some_and(|p| p.id == ID && p.pages.is_empty())
+            {
+                let _ = game.mission.diary.page(row).context("no such diary page")?;
+                return Ok(Step::Page(row));
+            }
             game.mission.diary.delete_page(row)?;
+            game.tell(Message::new(
+                Tone::Plain,
+                "쪽을 지웠습니다.",
+                "Deleted the diary page.",
+            ));
+            Ok(Step::Changed)
+        }
+        Deed::Act('.') => {
+            let diary_open = game.panel().is_some_and(|p| p.id == ID);
+            if row == KEEP_ROW {
+                ensure!(
+                    diary_open && !game.panel.pages.is_empty(),
+                    "no delete confirmation is open"
+                );
+                let page = game.panel.pages.pop().context("no confirmation page")?;
+                game.panel.row = Some(page.row).filter(|&r| r != NO_ROW);
+                game.panel.read = 0;
+                return Ok(Step::Free);
+            }
+            if diary_open && !game.panel.pages.is_empty() {
+                ensure!(
+                    game.panel.pages.last().is_some_and(|p| p.key == row),
+                    "confirmation page mismatch"
+                );
+            }
+            game.mission.diary.delete_page(row)?;
+            if diary_open {
+                game.panel.pages.pop();
+                game.panel.row = None;
+                game.panel.read = 0;
+            }
             game.tell(Message::new(
                 Tone::Plain,
                 "쪽을 지웠습니다.",
@@ -232,8 +291,101 @@ mod tests {
             to: 1,
         }));
 
+        // Deleting requires confirmation on the active wave (#509).
         s.choose(ID, p1, Deed::Act(DELETE)).unwrap();
+        assert_eq!(s.mission.diary.pages().len(), 1);
+        s.choose(ID, p1, Deed::Act('.')).unwrap();
         assert_eq!(s.mission.diary.pages().len(), 0);
+    }
+
+    /// What: creating a new diary page selects it immediately so Append/Edit
+    /// target the new page (#508), and Delete opens a BN-style Yes/No
+    /// confirmation defaulting to No where cancelling preserves the entry and
+    /// confirming deletes and selects a neighbor (#509). Older-wave replays of
+    /// `Deed::Act(DELETE)` still delete directly.
+    /// Why: BN `src/diary_ui.cpp:349-360` selects new pages and confirms delete.
+    /// How: drive the panel through `choose` and `view::panels::answering`.
+    #[test]
+    fn new_page_selects_created_row_and_delete_requires_confirmation() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let p1 = s.mission.diary.pages()[0].id;
+        assert_eq!(s.panel().unwrap().row, Some(p1));
+        s.choose(
+            ID,
+            p1,
+            Deed::Text {
+                field: BODY.into(),
+                text: "Arrived.".into(),
+            },
+        )
+        .unwrap();
+
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let p2 = s.mission.diary.pages()[1].id;
+        assert_eq!(s.panel().unwrap().row, Some(p2));
+        // Appending using the currently selected row writes to page 2, not page 1.
+        let selected = s.panel().unwrap().row.unwrap();
+        s.choose(
+            ID,
+            selected,
+            Deed::Text {
+                field: MORE.into(),
+                text: "Packed bandages.".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(s.mission.diary.page(p1).unwrap().text, "Arrived.");
+        assert_eq!(s.mission.diary.page(p2).unwrap().text, "Packed bandages.");
+
+        // First `d` opens confirmation page defaulting to No without deleting.
+        s.choose(ID, p2, Deed::Act(DELETE)).unwrap();
+        assert_eq!(s.mission.diary.pages().len(), 2);
+        let confirm_ko = panels::current(&s, Language::Ko).expect("confirm ko");
+        assert_eq!(confirm_ko.title, "이 쪽을 일지에서 지울까요?");
+        assert_eq!(
+            confirm_ko.rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![p2, KEEP_ROW]
+        );
+        let confirm_en = panels::current(&s, Language::En).expect("confirm en");
+        assert_eq!(confirm_en.title, "Delete this page from the diary?");
+        assert_eq!(panels::selected(&s), Some(KEEP_ROW));
+
+        // Esc via production `answering` keeps page 2 and restores selection.
+        let cmd = panels::answering(&s, crate::client::Command::Back {});
+        match cmd {
+            crate::client::Command::Choose { panel, row, action } => {
+                s.pick(&panel, row, action).unwrap();
+            }
+            other => panic!("expected Choose cancel, got {other:?}"),
+        }
+        assert_eq!(s.mission.diary.pages().len(), 2);
+        assert!(s.panel().unwrap().pages.is_empty());
+        assert_eq!(s.panel().unwrap().row, Some(p2));
+
+        // Re-open confirmation and confirm with 'y' via `answering`.
+        s.choose(ID, p2, Deed::Act(DELETE)).unwrap();
+        let cmd = panels::answering(&s, crate::client::Command::Key { key: 'y' });
+        match cmd {
+            crate::client::Command::Choose { panel, row, action } => {
+                s.pick(&panel, row, action).unwrap();
+            }
+            other => panic!("expected Choose confirm, got {other:?}"),
+        }
+        assert_eq!(s.mission.diary.pages().len(), 1);
+        assert_eq!(s.mission.diary.pages()[0].id, p1);
+        assert!(s.panel().unwrap().pages.is_empty());
+        assert_eq!(s.panel().unwrap().row, Some(p1));
+
+        // Outside the open panel (as during replay), `Deed::Act(DELETE)` still deletes.
+        s.cancel();
+        let def = &PANEL;
+        assert_eq!(
+            (def.choose)(&mut s, p1, &Deed::Act(DELETE)).unwrap(),
+            Step::Changed
+        );
+        assert!(s.mission.diary.is_empty());
     }
 
     /// Korean free text can be entered and edited, and pages longer than 2048

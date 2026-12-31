@@ -57,9 +57,10 @@
 // Release 0.254.0 ended at d8288c6d56b174425ec48e010a0f7e7d4f831770.
 // Release 0.255.0 ended at 58e60cf207aa8b08e3d16178bab8cf0ee51e364b.
 // Release 0.256.0 ended at 83a99619d5e2517fa04f12a8d5e5271ab94714ff.
+// Release 0.257.0 ended at 3f37cda2b12678cad0d3dd18817769f14383fb41.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 50;
+pub const OPEN: u16 = 51;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -234,7 +235,7 @@ pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
-pub const ITEMS_CAST_SPELL: u16 = OPEN; // #502 BN cast_spell_actor item use_action
+pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
@@ -282,6 +283,7 @@ pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/reg
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
+pub const W_DIARY_DELETE_CONFIRM: u16 = OPEN; // confirm before deleting a diary page (#509)
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_METERS: u16 = 3; // X02
 pub const MISC_INSTRUMENTS_SURVEY: u16 = 3; // X02
@@ -467,6 +469,7 @@ pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434,
 pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
 pub const W_CODEX_MAPGEN_W2_B1: u16 = 47; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
 pub const W_CODEX_MAPGEN_W2_B2: u16 = 48; // #462, #466, #475, #476, #479, #480
+pub const W_ANTS_LINEAR_MAPGEN: u16 = OPEN; // resolve linear ants_*/acid_ants_* shapes to ants.json templates (#516)
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
