@@ -583,3 +583,74 @@ fn magazine_ejection_keeps_the_selected_pouch_and_round_ids() {
         assert_eq!(after.nested(5).map(|it| it.id).collect::<Vec<_>>(), [3]);
     }
 }
+
+/// What: a worn `WORN_GUN` (`briefcase_smg`) can be aimed, fired, reloaded,
+/// and have its preferred ammo selected with empty hands or while holding a
+/// non-gun, yields to a wielded gun, reloads cleanly from snapshot, and stays
+/// inert on pre-gate waves (`#227`).
+/// Why: `firing_weapon_id`, `consume_round`, and `select_default_ammo` checked
+/// only `weapon_instance()`, ignoring worn guns.
+/// How: equip `briefcase_smg` with `mp5mag`/`9mm`, test reload, `shot_preview`,
+/// `consume_round`, `select_default_ammo`, wielding `pockknife` vs `glock_19`,
+/// snapshot restore, and `Wave::try_from(gates::WORN_GUN - 1)`.
+#[test]
+fn worn_gun_fires_reloads_and_respects_gate() {
+    let build = |wave| {
+        let floor = Cell {
+            terrain: data().terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data(), 8, 5, vec![floor; 40]);
+        let mut w = World::new(map, Point { x: 1, y: 2 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.seed_combat(42);
+        for id in ["briefcase_smg", "mp5mag", "9mm", "pockknife", "glock_19"] {
+            w.give_starting_item(kind(id)).unwrap();
+        }
+        w
+    };
+
+    let start = build(Wave::CURRENT);
+    let mut w = start.clone();
+    assert_eq!(
+        w.apply(Action::Wear(1)),
+        Outcome::Worn(kind("briefcase_smg"))
+    );
+    assert_eq!(w.firing_weapon_id(), Some(1));
+    assert_eq!(w.wielded_ranged().unwrap().weapon, kind("briefcase_smg"));
+    assert!(w.select_default_ammo(3).unwrap());
+    w.reload_selected(2, 3, Some(10)).unwrap();
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 10);
+    assert!(w.shot_preview(Point { x: 4, y: 2 }).is_ok());
+    assert_eq!(w.consume_round(), Some(kind("9mm")));
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 9);
+
+    let restored = resume(&start, &w);
+    assert_eq!(restored.firing_weapon_id(), Some(1));
+    assert_eq!(restored.wielded_ranged().unwrap().rounds, 9);
+
+    assert_eq!(
+        w.apply(Action::ToggleInstance(4)),
+        Outcome::Wielded(kind("pockknife"))
+    );
+    assert_eq!(w.firing_weapon_id(), Some(1));
+    assert_eq!(
+        w.apply(Action::ToggleInstance(5)),
+        Outcome::Wielded(kind("glock_19"))
+    );
+    assert_eq!(w.firing_weapon_id(), Some(5));
+
+    let pre = Wave::try_from(crate::world::gates::WORN_GUN - 1).unwrap();
+    let mut old = build(pre);
+    assert_eq!(
+        old.apply(Action::Wear(1)),
+        Outcome::Worn(kind("briefcase_smg"))
+    );
+    assert_eq!(old.firing_weapon_id(), None);
+    assert!(old.wielded_ranged().is_none());
+}

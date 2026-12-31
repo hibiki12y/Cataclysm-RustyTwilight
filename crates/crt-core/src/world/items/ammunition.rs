@@ -414,7 +414,10 @@ impl World<'_> {
     /// Picking the marked source again clears the preference. This action
     /// never draws ammunition, advances time or changes the weapon's load.
     pub fn select_default_ammo(&mut self, source: u64) -> Result<bool> {
-        let weapon = self.weapon_instance().context("no wielded gun")?;
+        let weapon = self
+            .firing_weapon_id()
+            .filter(|&id| id != 0)
+            .context("no wielded gun")?;
         ensure!(
             self.default_ammo_sources().iter().any(|s| s.id == source),
             "unavailable ammunition"
@@ -736,8 +739,9 @@ impl World<'_> {
             added =
                 added.saturating_add(self.item_definition(mag).expect("magazine").weight_for(1));
         }
-        // Turrets and the integral arm have no carried weapon to support.
+        // Turrets, worn guns, and the integral arm have no carried weapon to support.
         if weapon != 0
+            && self.weapon_instance() == Some(weapon)
             && self.hands_restricted()
             && !self.items.mounted.is_some_and(|m| m.0 == weapon)
         {
@@ -1115,7 +1119,7 @@ impl World<'_> {
             self.set_shotgun_shells(ammo, rounds.checked_sub(required)?);
             return Some(ammo);
         }
-        let weapon = self.weapon_instance()?;
+        let weapon = self.firing_weapon_id().filter(|&id| id != 0)?;
         let gun = self.fitted_gun_stats(weapon)?;
         let drain = self.ups_drain(weapon);
         if drain > self.gun_power() {
