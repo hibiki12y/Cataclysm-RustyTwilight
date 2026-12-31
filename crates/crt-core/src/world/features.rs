@@ -52,4 +52,5 @@ subsystems! {
     settings: super::settings::Settings,
     victory: super::worksite::portal::Victory,
     pocket_dims: super::pocket_dim::PocketDimensions,
+    book_chapters: super::items::BookChapters,
 }

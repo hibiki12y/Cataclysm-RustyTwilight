@@ -990,3 +990,73 @@ fn a_book_gives_the_mood_of_bn() {
         assert!(moods.iter().all(|&points| points <= Some(30)));
     }
 }
+
+/// What: per-copy chapter tracking halves `fun` (> 1) after all chapters are
+/// read (`BOOK_CHAPTERS`, `#229`). Why: matches BN `get_book_fun_for` for mod
+/// books like Aftershock's `afs_librarian_book` (`chapters: 30, fun: 6`).
+/// How: read a 2-chapter fun-6 book twice (still 6), verify a third read halves
+/// to 3, a second unread copy stays 6, snapshot round-trips, and `0.230.0` stays 6.
+#[test]
+fn book_fun_halves_after_reading_all_chapters() {
+    use crt_core::{
+        character::CharacterProfile,
+        crafting::{ItemWork, RecipeCatalog},
+        Catalog, MapSpec, Survivor, Wave,
+    };
+    let records = serde_json::json!([
+        {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+        {"type":"morale_type","id":"morale_book","text":"Enjoyed reading %s"},
+        {"type":"BOOK","id":"mod_novel","name":{"str":"Housefly"},"symbol":"?",
+         "weight":"700 g","volume":"750 ml","intelligence":8,"time":1,"chapters":2,"fun":6}
+    ]);
+    let temp = std::env::temp_dir().join(format!("crt-book-chapters-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    std::fs::write(temp.join("books.json"), records.to_string()).unwrap();
+    let data = Catalog::load_for_mission(&temp).unwrap();
+    let recipes = RecipeCatalog::load(&temp).unwrap();
+    let make = |wave: Wave| {
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(&data), 15);
+        w.set_survivor(profile.survivor(&data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        let a = w
+            .give_starting_item(data.item_kind("mod_novel").unwrap())
+            .unwrap();
+        let b = w
+            .give_starting_item(data.item_kind("mod_novel").unwrap())
+            .unwrap();
+        (w, a, b)
+    };
+    let study = |w: &mut World<'_>, id: u64| {
+        w.item_work_for(&recipes, id, ItemWork::Study, u32::MAX, &Default::default())
+            .unwrap()
+    };
+
+    let (mut w, a, b) = make(Wave::CURRENT);
+    assert_eq!(w.book_fun_for(&recipes, a, "mod_novel"), 6);
+    assert!(study(&mut w, a).completed);
+    assert_eq!(w.book_fun_for(&recipes, a, "mod_novel"), 6);
+    assert!(study(&mut w, a).completed);
+    assert_eq!(w.book_fun_for(&recipes, a, "mod_novel"), 3);
+    assert_eq!(w.book_fun_for(&recipes, b, "mod_novel"), 6);
+
+    let snap = w.snapshot().unwrap();
+    let (mut restored, _, _) = make(Wave::CURRENT);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.book_fun_for(&recipes, a, "mod_novel"), 3);
+    assert_eq!(restored.book_fun_for(&recipes, b, "mod_novel"), 6);
+
+    let (mut old, old_a, _) = make(Wave::of_release("0.230.0").unwrap());
+    assert!(study(&mut old, old_a).completed);
+    assert!(study(&mut old, old_a).completed);
+    assert_eq!(old.book_fun_for(&recipes, old_a, "mod_novel"), 6);
+    let _ = std::fs::remove_dir_all(&temp);
+}

@@ -22,6 +22,7 @@ mod crafting;
 pub(in crate::world) use crafting::salvage::{CUT_UP, CUT_UP_ALL};
 /// BN's obsolete fault "Dusty". Only a save holds it and it changes no shot.
 pub(in crate::world) const DUSTY: &str = "fault_gun_clogged";
+pub(in crate::world) use crafting::BookChapters;
 pub(in crate::world) use crafting::ItemProgress;
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};

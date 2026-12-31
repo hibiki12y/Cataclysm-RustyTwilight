@@ -63,6 +63,15 @@ pub(in crate::world) struct PocketDimensions {
     entries: BTreeMap<u64, PocketEntry>,
 }
 
+impl PocketDimensions {
+    pub(in crate::world) fn boundary_for(&self, zone: &str) -> Option<&str> {
+        self.entries
+            .values()
+            .find(|entry| entry.zone == zone)
+            .map(|entry| entry.boundary_terrain.as_str())
+    }
+}
+
 impl Subsystem for PocketDimensions {
     fn wave() -> u16 {
         gates::ITEMS_POCKET_DIMENSION
@@ -486,5 +495,60 @@ mod tests {
         let ok = old.give_starting_item(key_kind).unwrap();
         assert!(!old.pocket_dimension_enabled());
         assert!(old.use_pocket_dimension(ok).is_err());
+    }
+
+    /// Checks `#216`: `WorldSnapshot::pocket_boundary` preserves a modded
+    /// pocket dimension's custom `boundary_terrain` instead of forcing `t_pd_border`.
+    #[test]
+    fn custom_boundary_terrain_round_trips_through_snapshot() {
+        let records = json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+            {"type":"terrain","id":"t_rock","name":"rock","symbol":"#","move_cost":0},
+            {"type":"terrain","id":"t_rock_floor","name":"rock floor","symbol":".","move_cost":2},
+            {"type":"terrain","id":"t_pd_border","name":"border","symbol":"%","move_cost":0},
+            {"type":"terrain","id":"t_mod_border","name":"mod border","symbol":"X","move_cost":0},
+            {"type":"TOOL","id":"custom_key","name":{"str":"custom key"},"symbol":",",
+             "volume":"50 ml","weight":"10 g",
+             "use_action":[{"type":"pocket_dimension","pocket_name":"Mod Vault",
+                 "entry_mapgen":"Cave","boundary_terrain":"t_mod_border"}]}
+        ]);
+        let data = Catalog::from_json(&records.to_string()).unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".".repeat(12); 12],
+            "fill_ter": "t_dirt"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 5, y: 5 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        let key = w
+            .give_starting_item(data.item_kind("custom_key").unwrap())
+            .unwrap();
+        let PocketOutcome::Entered { zone, .. } = w.use_pocket_dimension(key).unwrap() else {
+            panic!("expected Entered");
+        };
+        assert_eq!(
+            w.map().at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_mod_border"
+        );
+
+        let snap = w.snapshot().unwrap();
+        assert_eq!(snap.pocket_boundary(&zone), Some("t_mod_border"));
+        let mut restored = World::new(spec.build(&data).unwrap(), Point { x: 5, y: 5 }).unwrap();
+        restored.enable_wave(Wave::CURRENT).unwrap();
+        restored.set_survivor(Survivor::new(&data)).unwrap();
+        restored.enable_injuries().unwrap();
+        restored
+            .restore_snapshot(&snap, |id| {
+                let seed = pocket_zone_seed(id).unwrap();
+                let boundary = snap.pocket_boundary(id).unwrap_or("t_pd_border");
+                Ok(build_pocket_map(&data, boundary, seed).unwrap())
+            })
+            .unwrap();
+        assert_eq!(
+            restored.map().at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_mod_border"
+        );
     }
 }

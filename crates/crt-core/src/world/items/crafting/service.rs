@@ -7,6 +7,33 @@ use crate::{
     Direction, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Per-item completed chapter count (`src/item.cpp:8113-8127`), persisted only
+/// when at least one chaptered book has been read in Wave `BOOK_CHAPTERS`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct BookChapters {
+    read: BTreeMap<u64, u32>,
+}
+
+impl crate::world::features::subsystem::Subsystem for BookChapters {
+    fn wave() -> u16 {
+        crate::world::gates::BOOK_CHAPTERS
+    }
+
+    fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+        ensure!(!self.read.is_empty(), "empty book chapter state");
+        for (&id, &count) in &self.read {
+            ensure!(
+                (1..=world.items.last_id).contains(&id) && count > 0,
+                "invalid read chapter record"
+            );
+        }
+        Ok(())
+    }
+}
 
 impl World<'_> {
     pub fn item_work(
@@ -104,8 +131,7 @@ impl World<'_> {
     }
 
     /// The joy of reading a book of this kind, `get_book_fun_for`. Older games
-    /// read without any. CRT does not count the chapters of a book, which only
-    /// a mod can give it.
+    /// read without any.
     pub fn book_fun(&self, recipes: &RecipeCatalog, kind: &str) -> i32 {
         let data = self.map.catalog();
         let book = recipes.chapter(kind).zip(data.item_definition(kind));
@@ -123,17 +149,64 @@ impl World<'_> {
         fun + 2 * i32::from(spiritual) + i32::from(self.knows_trait("LOVES_BOOKS"))
     }
 
+    /// Remaining unread chapters of `item` (`src/item.cpp:8113-8117`).
+    pub fn remaining_chapters(&self, item: u64, book: &Chapter) -> u32 {
+        let done = self
+            .features
+            .book_chapters
+            .as_deref()
+            .and_then(|s| s.read.get(&item))
+            .copied()
+            .unwrap_or(0);
+        book.chapters.saturating_sub(done)
+    }
+
+    /// `get_book_fun_for` for a specific book copy, halving `fun` when > 1 and
+    /// all `chapters` have been read (`src/character_functions.cpp:223-225`).
+    pub fn book_fun_for(&self, recipes: &RecipeCatalog, item: u64, kind: &str) -> i32 {
+        let fun = self.book_fun(recipes, kind);
+        if fun > 1 && self.in_wave(crate::world::gates::BOOK_CHAPTERS) {
+            if let Some(book) = recipes.chapter(kind) {
+                if book.chapters > 0 && self.remaining_chapters(item, book) == 0 {
+                    return fun / 2;
+                }
+            }
+        }
+        fun
+    }
+
+    fn mark_chapter_read(&mut self, recipes: &RecipeCatalog, item: u64, kind: &str) {
+        if !self.in_wave(crate::world::gates::BOOK_CHAPTERS) {
+            return;
+        }
+        let Some(total) = recipes.chapter(kind).map(|b| b.chapters).filter(|&n| n > 0) else {
+            return;
+        };
+        let state = self
+            .features
+            .book_chapters
+            .get_or_insert_with(Default::default);
+        let entry = state.read.entry(item).or_insert(0);
+        if *entry < total {
+            *entry += 1;
+        }
+    }
+
     /// The mood of a chapter. `avatar::read` keeps what is left of earlier
     /// chapters for the `opened` moves of this one, and `avatar::do_read` adds
     /// to it at the end, up to three times as much.
     pub(super) fn enjoy_book(
         &mut self,
         recipes: &RecipeCatalog,
+        item: u64,
         kind: &str,
         opened: Option<u32>,
     ) -> Result<()> {
-        let fun = self.book_fun(recipes, kind);
+        let fun = self.book_fun_for(recipes, item, kind);
         if fun == 0 || self.elapsed_moves == 0 {
+            if opened.is_none() && self.elapsed_moves != 0 {
+                self.mark_chapter_read(recipes, item, kind);
+            }
             return Ok(());
         }
         let (bonus, fades) = match opened {
@@ -148,7 +221,11 @@ impl World<'_> {
             lasts: fades + 30 * 60,
             fades,
             capped: opened.is_none(),
-        })
+        })?;
+        if opened.is_none() {
+            self.mark_chapter_read(recipes, item, kind);
+        }
+        Ok(())
     }
 
     /// The first tool that is missing to take an item of this kind apart. The
