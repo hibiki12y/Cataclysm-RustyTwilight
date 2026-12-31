@@ -38,7 +38,7 @@ impl World<'_> {
                 || !rules
                     .modifiers
                     .as_ref()
-                    .is_some_and(|m| !m.periodic.is_empty()))
+                    .is_some_and(|m| !m.periodic.is_empty() || !m.ticks.is_empty()))
             && (!matches!(
                 spell.effect,
                 Some(SpellEffect::Recover(SpellEnergy::Fatigue))

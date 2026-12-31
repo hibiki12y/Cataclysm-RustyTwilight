@@ -309,6 +309,30 @@ impl World<'_> {
         }
     }
 
+    fn apply_need_mod(&mut self, name: &str, value: i32) -> bool {
+        let Some(n) = &mut self.needs else {
+            return false;
+        };
+        match name {
+            "fatigue" => n.charge_needs(0, 0, value),
+            "hunger" => n.charge_needs(value, 0, 0),
+            "thirst" => n.charge_needs(0, value, 0),
+            "health" => n.health = n.health.saturating_add(value).clamp(-200, 200),
+            "vomit" => {
+                n.vomit();
+                self.vomit_drugs();
+            }
+            "pain" => self.spell_pain(-i64::from(value)),
+            "stamina" => self.modify_energy(super::SpellEnergy::Stamina, i64::from(value)),
+            _ => unreachable!("validated physical modifier"),
+        }
+        if self.needs.as_ref().is_some_and(|n| n.death.is_some()) {
+            self.die_from_needs();
+            return false;
+        }
+        true
+    }
+
     /// Roll once per elapsed second of each active modifier, keeping the
     /// spell RNG stream identical across waits, activities and save/resume.
     fn spell_metabolism(&mut self, turns: u64) {
@@ -320,12 +344,18 @@ impl World<'_> {
             .spell_effects()
             .iter()
             .filter_map(|e| {
-                let rows = &e.rules(data).modifiers.as_ref()?.periodic;
-                (!rows.is_empty()).then_some((turns.min(u64::from(e.seconds)), rows))
+                let mods = e.rules(data).modifiers.as_ref()?;
+                (!mods.periodic.is_empty() || !mods.ticks.is_empty()).then_some((
+                    turns.min(u64::from(e.seconds)),
+                    &mods.periodic,
+                    &mods.ticks,
+                ))
             })
             .collect();
-        for second in 0..active.iter().map(|(time, _)| *time).max().unwrap_or(0) {
-            for &(duration, rows) in &active {
+        let base_sec = (self.elapsed_moves / 100).saturating_sub(turns);
+        for second in 0..active.iter().map(|(time, _, _)| *time).max().unwrap_or(0) {
+            let abs_sec = base_sec + second + 1;
+            for &(duration, rows, ticks) in &active {
                 if second >= duration {
                     continue;
                 }
@@ -341,26 +371,12 @@ impl World<'_> {
                     {
                         continue;
                     }
-                    let Some(n) = &mut self.needs else {
+                    if !self.apply_need_mod(name, *value) {
                         return;
-                    };
-                    match name.as_str() {
-                        "fatigue" => n.charge_needs(0, 0, *value),
-                        "hunger" => n.charge_needs(*value, 0, 0),
-                        "thirst" => n.charge_needs(0, *value, 0),
-                        "health" => n.health = n.health.saturating_add(*value).clamp(-200, 200),
-                        "vomit" => {
-                            n.vomit();
-                            self.vomit_drugs();
-                        }
-                        "pain" => self.spell_pain(-i64::from(*value)),
-                        "stamina" => {
-                            self.modify_energy(super::SpellEnergy::Stamina, i64::from(*value))
-                        }
-                        _ => unreachable!("validated physical modifier"),
                     }
-                    if self.needs.as_ref().is_some_and(|n| n.death.is_some()) {
-                        self.die_from_needs();
+                }
+                for (name, value, interval) in ticks {
+                    if abs_sec % u64::from(*interval) == 0 && !self.apply_need_mod(name, *value) {
                         return;
                     }
                 }
@@ -433,5 +449,166 @@ impl World<'_> {
             let credit = crate::world::death::KillCredit::Shared;
             self.apply_monster_hit(index, u32::from(damage), credit);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Action, Cell, Map, Survivor};
+    use serde_json::json;
+    use std::path::Path;
+
+    /// What: Arcana sign spells backed by `arcana_aftermath_magic_sign_exertion_*`
+    /// become playable behind `MAGIC_ARCANA_EXERTION`, stay hidden on `0.257.0`,
+    /// and tick `fatigue_tick: [25]` deterministically once every 25 seconds
+    /// identically across single-turn and multi-turn waits.
+    /// Why: `#519` (`P2`) — `arcanist_summoner` and other Arcana casters began
+    /// with `0/0` spells because `magic_sign_exertion` was absent from the
+    /// magic effect resolver and `{stat}_tick` was ignored.
+    /// How: build a catalog containing `magic_sign_exertion`,
+    /// `mon_shadow_summoned`, `arcana_aftermath_magic_sign_exertion_5`, and
+    /// `arcana_magic_summon_shadow`, enable `MagicalNights` spell effects, cast
+    /// the exertion spell with needs enabled, and compare 25x1s vs 1x25s waits.
+    #[test]
+    fn arcana_magic_sign_exertion_unblocks_sign_spells_and_ticks_deterministically() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dir = std::env::temp_dir().join(format!("crt-b25-exertion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"MONSTER","id":"mon_shadow_summoned","name":{"str":"summoned shadow"},"default_faction":"player","species":["NETHER"],"hp":40,"speed":100,"symbol":"S","color":"dark_gray"},
+                {"type":"effect_type","id":"magic_sign_exertion","name":["Magic Sign Exertion"],
+                 "max_duration":"200 m","max_intensity":200,"int_dur_factor":"1 m",
+                 "base_mods":{"fatigue_min":[1],"fatigue_tick":[25]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spells = json!([
+            {
+                "id": "arcana_aftermath_magic_sign_exertion_5",
+                "type": "SPELL",
+                "name": {"str": "Magic Sign Exertion 5"},
+                "description": "exertion",
+                "valid_targets": ["self"],
+                "message": "",
+                "flags": ["NO_EXPLOSION_VFX", "SILENT"],
+                "effect_str": "magic_sign_exertion",
+                "effect": "target_attack",
+                "max_level": 10,
+                "min_duration": 30000,
+                "max_duration": 10000,
+                "duration_increment": -1500
+            },
+            {
+                "id": "arcana_magic_summon_shadow",
+                "type": "SPELL",
+                "name": {"str": "Sign: Summon Shadow"},
+                "description": "summon",
+                "message": "cast",
+                "valid_targets": ["ground"],
+                "flags": ["NO_EXPLOSION_VFX", "NO_HANDS", "NO_LEGS", "VERBAL", "NO_FAIL", "BRAWL"],
+                "extra_effects": [{"id": "arcana_aftermath_magic_sign_exertion_5", "hit_self": true, "max_level": 10}],
+                "effect": "summon",
+                "effect_str": "mon_shadow_summoned",
+                "energy_source": "STAMINA",
+                "difficulty": 5,
+                "skill": "magic",
+                "max_level": 10,
+                "min_damage": 1,
+                "max_damage": 1,
+                "min_range": 3,
+                "max_range": 8,
+                "range_increment": 0.5,
+                "base_casting_time": 240,
+                "final_casting_time": 120,
+                "casting_time_increment": -12,
+                "base_energy_cost": 3000,
+                "final_energy_cost": 1500,
+                "energy_increment": -150,
+                "min_duration": 600000,
+                "max_duration": 1200000,
+                "duration_increment": 60000
+            }
+        ]);
+        std::fs::write(dir.join("spells.json"), spells.to_string()).unwrap();
+        data.load_spells(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        data.enable_spell_effects(&root.join("mods/MagicalNights"))
+            .unwrap();
+        assert!(data.monster_definition("mon_shadow_summoned").is_some());
+        assert!(
+            data.playable_spell("arcana_magic_summon_shadow", |_| true)
+                .is_some(),
+            "faults: {:?} / {:?}",
+            data.spell_fault("arcana_magic_summon_shadow"),
+            data.spell_fault("arcana_aftermath_magic_sign_exertion_5")
+        );
+        let make = |wave, known: &[(&str, u8)]| {
+            let floor = Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let map = Map::from_cells(&data, 6, 1, vec![floor; 6]);
+            let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_magic(8, known).unwrap();
+            w
+        };
+        let old = make(crate::Wave::of_release("0.256.0").unwrap(), &[]);
+        assert!(old.playable_spell("arcana_magic_summon_shadow").is_none());
+        let mut step_by_step = make(crate::Wave::CURRENT, &[("arcana_magic_summon_shadow", 1)]);
+        assert!(step_by_step
+            .playable_spell("arcana_magic_summon_shadow")
+            .is_some());
+        assert!(
+            step_by_step
+                .cast_spell("arcana_magic_summon_shadow", Point { x: 2, y: 0 })
+                .unwrap()
+                .success
+        );
+        assert!(step_by_step.has_spell_effect("magic_sign_exertion"));
+        let mut baseline = make(crate::Wave::CURRENT, &[]);
+        baseline
+            .advance_time(step_by_step.elapsed_moves() as u32)
+            .unwrap();
+        let f0 = step_by_step.needs().unwrap().fatigue;
+        let b0 = baseline.needs().unwrap().fatigue;
+        let waits_before_tick = 24 - (step_by_step.elapsed_moves() / 100);
+        for _ in 0..waits_before_tick {
+            step_by_step.apply(Action::Wait);
+            baseline.apply(Action::Wait);
+        }
+        assert_eq!(
+            step_by_step.needs().unwrap().fatigue - f0,
+            baseline.needs().unwrap().fatigue - b0
+        );
+        step_by_step.apply(Action::Wait);
+        baseline.apply(Action::Wait);
+        assert_eq!(
+            step_by_step.needs().unwrap().fatigue - f0,
+            baseline.needs().unwrap().fatigue - b0 + 1
+        );
+        let mut chunked = make(crate::Wave::CURRENT, &[("arcana_magic_summon_shadow", 1)]);
+        assert!(
+            chunked
+                .cast_spell("arcana_magic_summon_shadow", Point { x: 2, y: 0 })
+                .unwrap()
+                .success
+        );
+        chunked
+            .advance_time(((waits_before_tick + 1) * 100) as u32)
+            .unwrap();
+        assert_eq!(
+            chunked.needs().unwrap().fatigue,
+            step_by_step.needs().unwrap().fatigue
+        );
     }
 }

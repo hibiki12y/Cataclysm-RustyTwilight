@@ -64,6 +64,8 @@ pub struct SpellRules {
 pub(crate) struct PhysicalEffect {
     pub(crate) cap: u32,
     pub(crate) periodic: Vec<(String, i32, u32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) ticks: Vec<(String, i32, u32)>,
 }
 
 impl PhysicalEffect {
@@ -78,12 +80,21 @@ impl PhysicalEffect {
             .unwrap_or(u32::MAX);
         let base = &mods["base_mods"];
         let mut periodic = Vec::new();
+        let mut ticks = Vec::new();
         for stat in [
             "fatigue", "hunger", "thirst", "health", "stamina", "pain", "vomit",
         ] {
             let amount = base[format!("{stat}_min")][0].as_i64();
             let chance = base[format!("{stat}_chance")][0].as_u64();
-            if amount.is_some() || chance.is_some() {
+            let tick = base[format!("{stat}_tick")][0].as_u64();
+            if let Some(interval) = tick.filter(|_| chance.is_none()) {
+                ensure!(interval > 0, "invalid effect tick");
+                ticks.push((
+                    stat.to_owned(),
+                    i32::try_from(amount.unwrap_or(1))?,
+                    u32::try_from(interval)?,
+                ));
+            } else if amount.is_some() || chance.is_some() {
                 let denominator = u32::try_from(chance.unwrap_or(1))?;
                 ensure!(denominator > 0, "invalid effect probability");
                 periodic.push((
@@ -93,7 +104,11 @@ impl PhysicalEffect {
                 ));
             }
         }
-        Ok(Self { cap, periodic })
+        Ok(Self {
+            cap,
+            periodic,
+            ticks,
+        })
     }
 }
 
@@ -241,8 +256,18 @@ impl Catalog {
         if extended {
             super::chains::validate(&mut spells);
             self.load_later_summons(root)?;
+            let mut later_effects = effects.clone();
+            if let Some(raw) = self
+                .effect_types
+                .get("magic_sign_exertion")
+                .and_then(|e| e.spell_mods.as_ref())
+            {
+                later_effects
+                    .entry("magic_sign_exertion".to_owned())
+                    .or_insert_with(|| raw.clone());
+            }
             let pack = Expansion {
-                effects: &effects,
+                effects: &later_effects,
                 recipes: &recipes,
                 arcana: Some(&*self),
                 extended,
@@ -541,6 +566,9 @@ impl Spell {
                         {
                             mods = effects.get(effect_str).context("missing self effect")?;
                         }
+                        "magic_sign_exertion" if later && own => {
+                            mods = effects.get(effect_str).context("missing exertion effect")?;
+                        }
                         _ => return Ok(()),
                     }
                     if duration.base >= 100 {
@@ -599,6 +627,7 @@ impl Spell {
                         | "bio_weave"
                         | "adventure_cure"
                         | "biomancer_visceral_side_effects"
+                        | "magic_sign_exertion"
                 ))
             .then(|| PhysicalEffect::read(mods).map(Box::new))
             .transpose()?,

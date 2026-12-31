@@ -257,10 +257,25 @@ impl Roster {
 
     fn add_spell(&mut self, spells: &Spells, spell: &Spell, pack: &Expansion<'_>) -> Result<()> {
         let list = spell.flags.contains("WONDER");
-        if spell.supported() || !list && spell.original.get("min_accuracy").is_none() {
+        let exertion = !list
+            && spell.original.get("min_accuracy").is_none()
+            && spell.original["extra_effects"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r["id"].as_str().is_some_and(|id| {
+                            id.starts_with("arcana_aftermath_magic_sign_exertion_")
+                        })
+                    })
+                });
+        if spell.supported() || !list && !exertion && spell.original.get("min_accuracy").is_none() {
             return Ok(());
         }
-        let later = resolve(spell, pack, None)?;
+        let later = match resolve(spell, pack, None) {
+            Ok(later) => later,
+            Err(_) if exertion => return Ok(()),
+            Err(e) => return Err(e),
+        };
         let mut children = Vec::new();
         for step in &later.rules.as_ref().expect("resolved").followups {
             let child = spells
@@ -268,8 +283,11 @@ impl Roster {
                 .with_context(|| format!("unknown extra spell {}", step.id))?;
             let mut effect = child.effect;
             if effect.is_none() {
-                let child = resolve(child, pack, None)
-                    .with_context(|| format!("extra spell {}", step.id))?;
+                let child = match resolve(child, pack, None) {
+                    Ok(child) => child,
+                    Err(_) if exertion => return Ok(()),
+                    Err(e) => return Err(e).with_context(|| format!("extra spell {}", step.id)),
+                };
                 let rules = child.rules.as_ref().expect("resolved");
                 ensure!(
                     rules.followups.is_empty(),
@@ -289,14 +307,22 @@ impl Roster {
                 SpellEffect::Summon => list,
                 _ => false,
             };
+            if exertion && !known {
+                return Ok(());
+            }
             ensure!(known, "extra spell {} cannot be cast", step.id);
         }
+        let since = if exertion {
+            crate::world::gates::MAGIC_ARCANA_EXERTION
+        } else {
+            RULES
+        };
         for child in children {
             if !self.spells.contains_key(&child.id) {
-                self.insert(RULES, false, child);
+                self.insert(since, false, child);
             }
         }
-        self.insert(RULES, true, later);
+        self.insert(since, true, later);
         Ok(())
     }
 
