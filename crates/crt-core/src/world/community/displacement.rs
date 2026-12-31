@@ -51,7 +51,7 @@ impl World<'_> {
         let (target, dir) = self.adjacent_ally(id)?;
         (self.boarded_vehicle().is_none()
             && self.vehicle_grab().is_none()
-            && self.furniture_grab().is_none()
+            && self.held_furniture().is_none()
             && self.rc_controller().is_none()
             && !self.swimming()
             && !self.grabbed()

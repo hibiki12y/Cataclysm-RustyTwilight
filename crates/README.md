@@ -552,7 +552,9 @@ cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236
 의뢰의 `objective_supported`는 목표를 판정할 수 있는지 표시합니다. 빈 의뢰 `MISSION_NULL`을 제외한 176건에서 물품·기술·처치·방문·인물·경과일·현장 상호작용 또는 복합 조건을 해석합니다.
 전체 대화 트리에서 답변을 고르는 화면과 일부 의뢰의 고유 지형·완료 이벤트는 아직 없습니다. 거래는 실물과 판매 재고를 갱신하며 호감도에 따라 가격이 달라집니다.
 [주민 행동](crt-core/src/world/community/turns.rs)은 근접전, 문 열기, 인근 채집과 식량 소비를 처리합니다. 다른 구역에 있을 때도 물과 음식이 줄어듭니다.
-전투 피해와 거래 가격 배율, 캠프 운영은 CRT 규칙을 사용합니다.
+전투 피해와 거래 가격 배율, 캠프 운영은 CRT 규칙을 사용합니다. (BN `src/`에는 `faction_camp.cpp`/`basecamp.cpp`가 없으며 `src/recipe.cpp:492`, `src/recipe.h:135` 주석, `src/map/mapdata.cpp:1018,1141`·`src/map/mapdata.h:838`의 `f_camp_chair`, `src/mapgen/map_extras.cpp:1380,1385`, `src/npctalk_funcs.cpp:629,637,661,669`의 `ranch_camp_67`, `src/overmap/overmap.cpp:6543-6545`, `src/iuse_software_kitten.cpp:131`만 확인되었습니다.)
+차량 회전은 Wave 19(`VEH_REVERSE_STEER`)부터 BN `vehicle::turn`(`src/vehicle/vehicle_move.cpp:331`)처럼 후진 중 조향을 반전합니다. 45도 정수 격자 회전(`turned`, `crt-core/src/world/vehicles/mod.rs:433`)과 바퀴 지지 기반 속도 상한(`rolling_limit`, `hazards.rs:58`)은 BN의 15도 `tileray`(`src/vehicle/vehicle_move.cpp:329-336, 1590-1615`), 연속 접지력 `k_traction(map::vehicle_wheel_traction)`(`vehicle_move.cpp:148, 176, 1524-1526, 1765-1820`), 미끄러짐·조향 실수(`vehicle_move.cpp:1030-1036, 1300-1399`)와 의도적으로 다릅니다.
+Wave 19(`0.226.0`)에는 `VEH_PATROL`(60칸 안 `VEHICLE_PATROL` 구역 순찰 시작 및 자동 조종 장치 순환), `VEH_FLUID_PUMP`(수원·배관 탱크→차량 탱크, 차량↔차량·배관 탱크 펌핑), `SM_PORTABLE_MINIGAMES`(`portable_game` 6종 메뉴·점수 매핑), `ITEMS_POCKET_DIMENSION`(`pocket_dimension_key`), Lua `mapgen_functions`의 `MapLibrary::has_ruled` 연결이 추가되었습니다(게스트 로비 Lua는 계속 꺼 둡니다).
 
 ## 자세를 바꾸고 작업 이어가기
 

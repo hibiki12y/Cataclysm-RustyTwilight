@@ -19,7 +19,13 @@ impl Scene {
         let mut past = seen.past();
         seen.world().remembered_plane(floor, |pos, glyph, kind| {
             if let Some(at) = window.project(pos) {
-                let cell = past.cell(at, glyph, kind, &mut ids);
+                let mut cell = past.cell(at, glyph, kind, &mut ids);
+                if let Cell::Memory { vehicle, .. } = &mut cell {
+                    *vehicle = seen
+                        .world()
+                        .remembered_edge_vehicle(pos, floor)
+                        .and_then(|v| seen.remembered_vehicle_tile(v, &mut ids));
+                }
                 cells.insert((at.y, at.x), cell);
             }
         });

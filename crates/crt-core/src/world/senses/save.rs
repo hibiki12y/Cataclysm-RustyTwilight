@@ -161,6 +161,7 @@ impl World<'_> {
                     origin,
                     memory: trace.memory.clone(),
                     kinds: trace.kinds.clone(),
+                    vehicles: trace.vehicles.clone(),
                 })
                 .collect(),
             passages: s.passages.clone(),
@@ -219,6 +220,7 @@ impl World<'_> {
                 "invalid map memory"
             );
             ensure!(kinds_fit(trace, saved.kinds.len()), "invalid map memory");
+            self.check_remembered_vehicles(&trace.vehicles, &trace.memory, size)?;
             ensure!(
                 trace.trail.iter().all(|(&i, &at)| i < size && at <= now),
                 "invalid scent trail"
@@ -227,9 +229,7 @@ impl World<'_> {
                 trace.sounds.len() <= MAX_NOISES
                     && trace.sounds.iter().all(|n| {
                         let after_departure = n.at <= self.elapsed_moves
-                            && s.passages
-                                .iter()
-                                .any(|l| l.from(id).is_some_and(|(at, _, _)| at == n.position));
+                            && s.passages.iter().any(|l| l.leads_to_square(id, n.position));
                         (n.at <= now || after_departure)
                             && n.volume > 0
                             && map.at(n.position).is_some()
@@ -260,7 +260,7 @@ impl World<'_> {
         }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(s);
-        self.observe();
+        self.observe_without_vehicles();
         Ok(())
     }
 }

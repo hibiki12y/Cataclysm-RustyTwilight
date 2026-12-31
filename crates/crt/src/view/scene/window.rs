@@ -155,7 +155,14 @@ impl Scene {
         for square in edges {
             let cell = match square {
                 EdgeSquare::Memory { at, glyph, kind } => {
-                    past.cell(position(at), glyph, kind, &mut ids)
+                    let mut cell = past.cell(position(at), glyph, kind, &mut ids);
+                    if let Cell::Memory { vehicle, .. } = &mut cell {
+                        *vehicle = seen
+                            .world()
+                            .remembered_edge_vehicle(at, seen.world().elevation())
+                            .and_then(|v| seen.remembered_vehicle_tile(v, &mut ids));
+                    }
+                    cell
                 }
                 EdgeSquare::Shown {
                     at,

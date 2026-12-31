@@ -71,6 +71,7 @@ mod propulsion;
 pub use propulsion::{PropulsionMode, WaterMetrics};
 mod rack;
 mod refrigeration;
+pub(in crate::world) use refrigeration::HoldSnapshot;
 pub use refrigeration::{CargoHold, Cooling, CoolingUnit};
 mod riders;
 mod save;
@@ -92,7 +93,7 @@ mod tanks;
 pub use tanks::TankLiquid;
 mod towing;
 mod transfer;
-pub use transfer::TankOption;
+pub use transfer::{FluidPumpDest, FluidPumpOption, TankOption};
 mod travel;
 mod turrets;
 pub(super) use turrets::TurretGun;
@@ -266,6 +267,8 @@ pub(super) struct Fleet {
     helm: Option<decks::helm::Helm>,
     /// The fall of the last action. Not saved.
     plunge: Option<flight::Plunge>,
+    /// Incremented whenever a vehicle's cargo list may have changed. Not saved.
+    cargo_epoch: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -516,6 +519,7 @@ impl World<'_> {
             rolled: None,
             helm: None,
             plunge: None,
+            cargo_epoch: 0,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -546,8 +550,14 @@ impl World<'_> {
             .vehicles
             .get(id.checked_sub(1)? as usize)
     }
+    pub(in crate::world) fn cargo_epoch(&self) -> u64 {
+        self.fleet.as_ref().map_or(0, |f| f.cargo_epoch)
+    }
+
     pub(in crate::world) fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
-        &mut self.fleet.as_mut().expect("enabled").state.vehicles[id as usize - 1]
+        let fleet = self.fleet.as_mut().expect("enabled");
+        fleet.cargo_epoch = fleet.cargo_epoch.wrapping_add(1);
+        &mut fleet.state.vehicles[id as usize - 1]
     }
     pub(in crate::world) fn occupied_mounts(&self) -> impl Iterator<Item = Point> + '_ {
         self.vehicles()
@@ -632,6 +642,24 @@ impl World<'_> {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
             vehicle.working(data).any(|(_, def)| def.has_flag(flag))
         })
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn set_vehicle_speed_for_test(&mut self, speed: i8) {
+        if let Some(v) = self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.state.vehicles.first_mut())
+        {
+            v.speed = speed;
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn clear_vehicles_for_test(&mut self) {
+        if let Some(f) = self.fleet.as_mut() {
+            f.state.vehicles.clear();
+        }
     }
 
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {

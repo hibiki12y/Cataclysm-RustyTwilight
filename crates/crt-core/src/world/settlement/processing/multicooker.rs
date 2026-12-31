@@ -160,11 +160,21 @@ impl World<'_> {
     /// its job.
     pub(in crate::world) fn carry_cooker(&mut self, from: Point, to: Point) {
         let zone = self.active_zone().to_owned();
+        self.carry_cooker_across((&zone, from), (&zone, to));
+    }
+
+    /// The same between two visited areas.
+    pub(in crate::world) fn carry_cooker_across(
+        &mut self,
+        (zone, from): (&str, Point),
+        (next, to): (&str, Point),
+    ) {
         let Some(state) = self.features.cookers.as_deref_mut() else {
             return;
         };
         for job in &mut state.jobs {
             if job.zone == zone && job.at == from {
+                job.zone = next.to_owned();
                 job.at = to;
             }
         }

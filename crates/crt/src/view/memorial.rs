@@ -139,7 +139,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             };
             format!(
                 "{} {time} {} ({})",
-                language.calendar_date(now),
+                language.year_date(now),
                 language.daylight(now),
                 format_time(world.elapsed_moves(), language)
             )

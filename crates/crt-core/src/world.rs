@@ -70,6 +70,7 @@ mod option_rules;
 mod ownership;
 mod parasites;
 mod perks;
+mod pocket_dim;
 mod ranged;
 mod recreation;
 mod rules;
@@ -555,6 +556,11 @@ pub struct World<'a> {
     /// The direction of the throw that [`Action::Hurl`] chose. Not saved: it
     /// lives only while that action runs.
     throw_aim: Option<Direction>,
+    /// Last horizontal facing chosen by the survivor (Wave 18+).
+    facing: Option<Direction>,
+    face_left: bool,
+    /// Imported BN overmap monster horde markers (Wave 18+).
+    overmap_hordes: Vec<lifecycle::OvermapHorde>,
     /// The start of the action whose time the mood ledger has not counted
     /// yet. Only set while the clock of that action runs.
     ledger_clock: Option<u64>,
@@ -742,6 +748,9 @@ impl<'a> World<'a> {
             zombies: Vec::new(),
             airborne: None,
             throw_aim: None,
+            facing: None,
+            face_left: false,
+            overmap_hordes: Vec::new(),
             ledger_clock: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
@@ -1041,6 +1050,9 @@ impl<'a> World<'a> {
             zombies,
             airborne: self.airborne,
             throw_aim: self.throw_aim,
+            facing: self.facing,
+            face_left: self.face_left,
+            overmap_hordes: Vec::new(),
             ledger_clock: self.ledger_clock,
             drop_rolls: self.drop_rolls,
             unplaced_monsters: self.unplaced_monsters,
@@ -1060,7 +1072,7 @@ impl<'a> World<'a> {
             blocked_damage: self.blocked_damage,
             moves_charged: self.moves_charged,
             failed_drag: self.failed_drag.clone(),
-            drag: self.drag,
+            drag: self.drag.clone(),
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -1251,12 +1263,18 @@ impl<'a> World<'a> {
                 self.grabbed_step(dir)
             }
             Action::Step(dir)
-                if self.furniture_grab().is_some() && self.rc_controller().is_none() =>
+                if self.held_furniture().is_some() && self.rc_controller().is_none() =>
             {
                 self.furniture_step(dir)
             }
             _ => self.apply_action(action, true),
         };
+        if let Action::Step(dir) | Action::Open(dir) | Action::Close(dir) = action {
+            // A refused action that spends nothing must leave facing untouched.
+            if outcome != Outcome::Blocked || self.elapsed_moves > before {
+                self.set_facing(dir);
+            }
+        }
         self.settle_vehicle_grab();
         self.settle_furniture_grip();
         self.minirose_dead_mans_switch();
@@ -1915,6 +1933,28 @@ impl<'a> World<'a> {
                 self.elapsed_cost(symptom_delay),
                 self.load(),
             );
+        }
+    }
+
+    /// Last facing direction chosen by the survivor, if recorded (Wave 18+).
+    pub fn facing(&self) -> Option<Direction> {
+        self.facing
+    }
+
+    /// Whether the survivor's sprite should face left (Wave 18+).
+    pub fn face_left(&self) -> bool {
+        self.face_left
+    }
+
+    pub(in crate::world) fn set_facing(&mut self, dir: Direction) {
+        if !self.in_wave(gates::SURVIVOR_FACING) {
+            return;
+        }
+        self.facing = Some(dir);
+        match dir {
+            Direction::West | Direction::NorthWest | Direction::SouthWest => self.face_left = true,
+            Direction::East | Direction::NorthEast | Direction::SouthEast => self.face_left = false,
+            Direction::North | Direction::South => {}
         }
     }
 

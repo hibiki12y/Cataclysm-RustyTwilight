@@ -1204,6 +1204,7 @@ mod tests {
                 | UseRule::DeployTent(_)
                 | UseRule::DelayedTransform(_)
                 | UseRule::Bomb(_)
+                | UseRule::PocketDimension(_)
                 | UseRule::Untyped
                 | UseRule::Invalid(_) => return None,
             };
@@ -1446,6 +1447,7 @@ mod tests {
                         | UseRule::DeployTent(_)
                         | UseRule::DelayedTransform(_)
                         | UseRule::Bomb(_)
+                        | UseRule::PocketDimension(_)
                         | UseRule::Untyped
                         | UseRule::Invalid(_) => return false,
                     };

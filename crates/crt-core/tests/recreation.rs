@@ -266,3 +266,47 @@ fn tampered_recreation_snapshots_are_rejected() {
         assert!(r.restore_snapshot(&snap, |_| unreachable!()).is_err());
     }
 }
+
+/// What: Wave 19 `SM_PORTABLE_MINIGAMES` exposes all six BN `portable_game`
+/// entries, scores them deterministically on completion, and keeps `0.225.0`
+/// on the legacy single `"Play anything for a while"` choice.
+#[test]
+fn portable_game_offers_bn_minigames_from_wave_17() {
+    let mut w = world(Wave::CURRENT, room());
+    let portable = data().item_kind("portable_game").unwrap();
+    let id = w.give_starting_item(portable).unwrap();
+    let choices: Vec<_> = w
+        .nearby_offers()
+        .into_iter()
+        .filter(|o| o.job.id == "portable_game" && o.order.target == Target::Item(id))
+        .map(|o| o.order.pick)
+        .collect();
+    assert_eq!(
+        choices,
+        vec![
+            "robot_finds_kitten",
+            "snake_game",
+            "sokoban_game",
+            "minesweeper_game",
+            "lightson_game",
+            ""
+        ]
+    );
+    // Charge the integrated battery so the 15-minute session runs through to finish.
+    w.set_initial_charge(id, 30).unwrap();
+    let mut ord = order(Target::Item(id));
+    ord.pick = "robot_finds_kitten".into();
+    let report = w.start_work("portable_game", ord, u32::MAX).unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert!(morale(&w, "morale_game") > 0);
+
+    let mut old = world(Wave::of_release("0.225.0").unwrap(), room());
+    let oid = old.give_starting_item(find_item("PORTABLE_GAME")).unwrap();
+    let old_choices: Vec<_> = old
+        .nearby_offers()
+        .into_iter()
+        .filter(|o| o.job.id == "portable_game" && o.order.target == Target::Item(oid))
+        .map(|o| o.order.pick)
+        .collect();
+    assert_eq!(old_choices, vec![""]);
+}

@@ -88,6 +88,8 @@ pub(crate) enum Cell {
         terrain: Option<Sprite>,
         #[serde(skip_serializing_if = "Option::is_none")]
         furniture: Option<Sprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        vehicle: Option<VehicleTile>,
     },
     Shown {
         at: Point,
@@ -294,6 +296,10 @@ pub(crate) struct Creature {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Avatar {
     pub at: Point,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facing: Option<Direction>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub face_left: bool,
     #[serde(flatten)]
     pub figure: Figure<Id>,
 }

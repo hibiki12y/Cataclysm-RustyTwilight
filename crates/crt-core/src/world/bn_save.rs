@@ -1773,6 +1773,12 @@ impl World<'_> {
         if !save.has_world() {
             next.tend_fuses();
         }
+        if next.in_wave(super::gates::UI_OVERMAP_OVERLAYS) {
+            next.overmap_hordes = save
+                .native_areas()
+                .flat_map(nearby::Nearby::horde_summaries)
+                .collect();
+        }
         // Last, so that the starting skills do not count twice.
         let counted = save.in_wave(super::gates::MISC_STATISTICS_EVENTS);
         next.import_statistics(save.statistics.as_ref().filter(|_| counted));

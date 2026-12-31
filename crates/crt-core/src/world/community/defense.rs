@@ -241,7 +241,89 @@ impl World<'_> {
                 .filter(|&(t, _)| t == turn)
                 .map_or(0, |(_, n)| n);
         }
+        if self.in_wave(crate::world::gates::SM_SKATE_BALANCE) {
+            agility.skates = self.resident_wears_flag(id, "ROLLER_INLINE")
+                || self.resident_wears_flag(id, "ROLLER_QUAD")
+                || self.resident_wears_flag(id, "ROLLER_ONE");
+            agility.skater = self.resident_has_trait(id, "PROF_SKATER");
+        }
         rules::agility(&agility)
+    }
+
+    pub(in crate::world) fn resident_wears_flag(&self, id: u32, flag: &str) -> bool {
+        self.npc(id)
+            .and_then(|npc| npc.gear.as_ref())
+            .is_some_and(|gear| gear.worn.iter().any(|&w| self.instance_has_flag(w, flag)))
+    }
+
+    pub(in crate::world) fn resident_has_trait(&self, id: u32, trait_id: &str) -> bool {
+        self.npc(id)
+            .and_then(super::Npc::profile)
+            .is_some_and(|p| p.mutations.get(trait_id).is_some_and(|m| m.current))
+    }
+
+    /// BN `Character::on_hit` balance check for residents hit in melee.
+    fn check_resident_balance_on_hit(
+        &mut self,
+        id: u32,
+        now: u64,
+        witnessed: bool,
+        attacker: Combatant,
+    ) {
+        if !self.in_wave(crate::world::gates::SM_SKATE_BALANCE)
+            || !self.npc(id).is_some_and(super::Npc::alive)
+            || self.is_hallu_npc_id(id)
+        {
+            return;
+        }
+        let downed = self
+            .resident_ails(id)
+            .contains_key(&super::ResidentAil::Downed)
+            || self.npc(id).and_then(super::Npc::profile).is_some_and(|p| {
+                p.afflictions
+                    .iter()
+                    .any(|a| a.id == "downed" && a.lasts(now))
+            });
+        if downed {
+            return;
+        }
+        let Some(at) = self.npc(id).map(|n| n.position) else {
+            return;
+        };
+        let in_skater_vehicle =
+            self.npc_in_vehicle(id) && self.vehicle_mount_flag(at, "SEAT_REQUIRES_BALANCE");
+        if !self.resident_wears_flag(id, "REQUIRES_BALANCE") && !in_skater_vehicle {
+            return;
+        }
+        let mut rolls: i32 = 4;
+        if self.resident_wears_flag(id, "ROLLER_ONE") && !in_skater_vehicle {
+            rolls += 2;
+        }
+        if self.resident_has_trait(id, "PROF_SKATER") {
+            rolls -= 1;
+        }
+        if self.resident_has_trait(id, "DEFT") {
+            rolls -= 1;
+        }
+        let strength = self.npc(id).map_or(8, |n| n.strength);
+        let stability = f32::from(self.resident_skill(id, "melee"))
+            + f32::from(strength)
+            + f32::from(self.resident_perception(id)) / 3.0
+            + self.resident_dexterity(id) as f32 / 4.0;
+        let rolled: u64 = (0..rolls.max(0))
+            .map(|_| 1 + self.combat_state().rolls.below(10))
+            .sum();
+        if stability < rolled as f32 {
+            if witnessed {
+                if let Some(name) = self.npc(id).map(|n| n.name.clone()) {
+                    self.tell_news(crate::WorldNews::LostBalance { who: Some(name) });
+                }
+            }
+            if in_skater_vehicle {
+                self.fling_for_balance(Target::Resident(id), now, attacker);
+            }
+            self.afflict_resident(id, super::ResidentAil::Downed, 2);
+        }
     }
 
     /// Weighs one melee attack against a resident, spends a dodge and picks
@@ -338,9 +420,11 @@ impl World<'_> {
         };
         report.damage = self.resident_guard(id, part, swings);
         let lost = self.wound(id, &mut report, savage, now);
+        let attacker = report.attacker.clone();
         if let Some(cost) = shock {
             self.finish_shock(cost, &report, None);
         }
+        self.check_resident_balance_on_hit(id, now, witnessed, attacker);
         self.release_dead_riders();
         if witnessed {
             self.record_blow(report);

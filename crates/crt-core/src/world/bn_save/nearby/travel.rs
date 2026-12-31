@@ -643,13 +643,15 @@ impl World<'_> {
         let diagonal = self.scenario_diagonal(dir).is_some();
         let mut next = self.clone();
         let elapsed = next.transfer_mount(&id, None, to)?;
+        let effort = next.finish_drag();
+        let effort = self.elapsed_cost(effort);
         let elapsed = if diagonal {
             let base = self.native_step_cost(&id, to, true)?;
             self.elapsed_cost(self.movement_cost(base, true, false))
         } else {
             elapsed
         };
-        next.advance_travel(elapsed)?;
+        next.advance_travel(elapsed.saturating_add(effort))?;
         *self = next;
         Ok(())
     }
@@ -685,7 +687,9 @@ impl World<'_> {
             base
         };
         let stopped = scenario && self.running && next.stopped_running;
-        next.advance_travel(self.elapsed_cost(cost))?;
+        // Held furniture has its own price, without the breath of the walk.
+        let effort = next.finish_drag();
+        next.advance_travel(self.elapsed_cost(cost.saturating_add(effort)))?;
         next.stopped_running |= stopped;
         *self = next;
         Ok(())

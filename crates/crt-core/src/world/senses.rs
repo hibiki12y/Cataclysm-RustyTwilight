@@ -21,10 +21,12 @@ mod reach;
 mod save;
 mod scouted;
 mod traits;
+mod vehicles;
 
 pub(in crate::world) use edges::{EdgeArea, EdgeCache};
 pub use edges::{EdgeCreature, EdgeObjects, EdgeOpening, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
+pub use vehicles::RememberedVehicle;
 
 use std::{
     collections::BTreeMap,
@@ -116,6 +118,9 @@ struct Trace {
     /// Steps and doors of monsters that the survivor heard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     steps: Vec<footfalls::Footfall>,
+    /// Stationary vehicles last seen on remembered squares.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vehicles: BTreeMap<u32, RememberedVehicle>,
 }
 
 #[derive(Clone, Debug)]
@@ -1574,6 +1579,13 @@ impl World<'_> {
         }
     }
 
+    /// Forget memorized overlay on an area that the survivor is not in.
+    pub(in crate::world) fn forget_parked_tile(&mut self, zone: &str, square: u32) {
+        if let Some(trace) = self.senses.as_mut().and_then(|s| s.parked.get_mut(zone)) {
+            std::sync::Arc::make_mut(trace).forget(square);
+        }
+    }
+
     /// Whether a flight of stairs or a ramp that somebody took leads here.
     pub(in crate::world) fn passage_from(&self, id: &str) -> bool {
         self.senses
@@ -1688,6 +1700,16 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn observe(&mut self) {
+        self.observe_inner(true);
+    }
+
+    /// Rebuild transient sight caches during snapshot restore without mutating
+    /// persisted vehicle memory that was absent from the loaded snapshot.
+    pub(in crate::world) fn observe_without_vehicles(&mut self) {
+        self.observe_inner(false);
+    }
+
+    fn observe_inner(&mut self, update_vehicles: bool) {
         // The adjacent map's reserved return square is not an observer.
         // The action will refresh the real sight after restoring the map.
         if self.senses.is_none() || self.zones.edge.is_some() {
@@ -1722,6 +1744,9 @@ impl World<'_> {
                 .as_ref()
                 .is_some_and(|(p, r, u)| *p == self.player && *r == VIEW && u.is_empty())
         {
+            if update_vehicles {
+                self.update_vehicle_memory(None);
+            }
             return;
         }
         let mut pass = self.sight_pass();
@@ -1738,6 +1763,9 @@ impl World<'_> {
             pass.light.as_ref().map_or(0, |light| light.id),
         ));
         if s.observed == key {
+            if update_vehicles {
+                self.update_vehicle_memory(Some(&pass));
+            }
             return;
         }
         s.observed = key;
@@ -1818,6 +1846,9 @@ impl World<'_> {
             }
         }
         self.remember_openings();
+        if update_vehicles {
+            self.update_vehicle_memory(Some(&pass));
+        }
     }
 
     /// Take the scent of the survivor again. BN forgets the old trail when

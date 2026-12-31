@@ -875,6 +875,7 @@ impl World<'_> {
         let batch = self.restore_outer(rec, ids)?;
         // What lies inside the item is in no hand.
         self.items.upright = false;
+        self.items.restoring_weapon = false;
         self.restore_contents(rec, batch, 0, ids)?;
         Ok(batch)
     }
@@ -1040,9 +1041,13 @@ impl World<'_> {
                             && data.definition_for_item(batch.kind).is_some_and(|d| {
                                 d.count_by_charges
                                     && (rounds <= d.default_charges
-                                        || self.in_wave(gates::ITEMS_WIELD_STACK)
                                         || (self.in_wave(gates::W_MAPGEN_RULES)
-                                            && super::found::is_charge_stackable(data, batch.kind)))
+                                            && super::found::is_charge_stackable(data, batch.kind))
+                                        || (self.in_wave(gates::ITEMS_WIELD_STACK)
+                                            && (!self.in_wave(gates::ITEMS_WIELD_STACK_CHECK)
+                                                || (self.items.restoring_weapon
+                                                    && !d.liquid
+                                                    && batch.position.is_none()))))
                             })))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
@@ -1228,6 +1233,7 @@ impl World<'_> {
             last_id: self.items.last_id,
             ..Default::default()
         };
+        empty.items.restoring_weapon = self.items.weapon == Some(id);
         empty.restore_record(&record, &mut Ids::default()).map(drop)
     }
 
@@ -1241,6 +1247,7 @@ impl World<'_> {
         for rec in records {
             let position = rec.object.position.context("missing ground position")?;
             ensure!(map.at(position).is_some(), "item outside zone");
+            self.items.restoring_weapon = false;
             let batch = self.restore_record(rec, ids)?;
             temp.insert_batch(rec.object.id, batch);
         }
@@ -1303,7 +1310,9 @@ impl World<'_> {
                 rec.object.position.is_none(),
                 "carried item has a ground position"
             );
-            self.items.upright = saved.weapon == Some(rec.object.id);
+            let held = saved.weapon == Some(rec.object.id);
+            self.items.upright = held;
+            self.items.restoring_weapon = held;
             let batch = self.restore_record(rec, ids)?;
             self.items.insert_batch(rec.object.id, batch);
         }
@@ -1313,6 +1322,7 @@ impl World<'_> {
             }
             // `check_held_drinks` asks for the hand once the residents are here.
             self.items.upright = true;
+            self.items.restoring_weapon = false;
             let b = self.restore_record(rec, ids)?;
             self.items.mounted = None;
             ensure!(

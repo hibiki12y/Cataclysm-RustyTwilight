@@ -233,15 +233,6 @@ impl Overflow {
     }
 }
 
-/// What waits for the drink in the hands.
-fn next_in_hand(id: u64, things: Vec<(u64, u32)>) -> look::Next {
-    if things.is_empty() {
-        look::Next::Pickup(id)
-    } else {
-        look::Next::PickupGroup(id, things)
-    }
-}
-
 /// What one move takes.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Batch {
@@ -1402,11 +1393,12 @@ impl Session<'_> {
     }
 
     /// Take the item in hand once the drink that was there has its place. The
-    /// empty vessel goes into the bag, unless it was dropped. A bag brings the
-    /// `things` around it that still lie there.
+    /// empty vessel goes into the bag, unless it was dropped. A pile comes
+    /// whole, and a bag brings the `things` around it that still lie there.
     pub(in crate::controls) fn hold_pickup(
         &mut self,
         id: u64,
+        pile: Option<u32>,
         things: &[(u64, u32)],
     ) -> Result<()> {
         let world = &self.mission.world;
@@ -1414,6 +1406,13 @@ impl Session<'_> {
             Some(_) => PickupGear::StowAndWield,
             None => PickupGear::Wield,
         };
+        if let Some(amount) = pile {
+            if world.material_wield_choices(id, amount).contains(&gear) {
+                let key = if gear == PickupGear::Wield { 'w' } else { '1' };
+                self.wield_pile(id, amount, key)?;
+            }
+            return Ok(());
+        }
         if !matches!(world.pickup_equip_preview(id, gear), Outcome::Wielded(_)) {
             return Ok(());
         }
@@ -1490,7 +1489,7 @@ impl Session<'_> {
                 return Ok(false);
             }
             // A drink in the hands first needs another place.
-            if self.ask_to_dispose(next_in_hand(id, row.things.clone())) {
+            if self.ask_to_dispose(look::Next::listed(id, pile, &row.things)) {
                 return Ok(true);
             }
             if !ready {
@@ -1558,7 +1557,7 @@ impl Session<'_> {
                     true => list.things_of(world, id),
                     false => Vec::new(),
                 };
-                if self.ask_to_dispose(next_in_hand(id, things)) {
+                if self.ask_to_dispose(look::Next::listed(id, choice.materials, &things)) {
                     return Ok(());
                 }
                 self.menu.pickup.as_mut().unwrap().overflow = Some(Overflow {
@@ -2149,7 +2148,12 @@ impl Session<'_> {
         if hand_reach(world) {
             // A drink in the hands first needs another place.
             let next = look::Next::Hold(id);
-            if !self.ask_to_dispose(next.clone()) && !self.ask_to_draw(id, next) {
+            let change = world.pickup_equip_preview(id, PickupGear::Hold);
+            let full = change == Outcome::NoStorage;
+            if !self.ask_to_dispose(next.clone())
+                && !(full && self.ask_without_room(next.clone()))
+                && !self.ask_to_draw(id, next)
+            {
                 self.reach_for(id, PickupGear::Hold)?;
             }
             return Ok(());

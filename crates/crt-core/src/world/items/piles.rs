@@ -130,7 +130,7 @@ impl World<'_> {
         quantity.carried += carried;
     }
 
-    fn full_pack(&self, kind: Item) -> u16 {
+    pub(super) fn full_pack(&self, kind: Item) -> u16 {
         let def = self.item_definition(kind);
         def.map_or(1, |def| def.default_charges.max(1))
     }
@@ -145,7 +145,7 @@ impl World<'_> {
 
     /// Food and medicine that leave the hands become packs again, which is
     /// how a shop and a meal know them.
-    pub(super) fn part_pile(&mut self, id: u64) {
+    pub(in crate::world) fn part_pile(&mut self, id: u64) {
         let Some(it) = self.instance(id) else { return };
         if !self.holds_piles() || !self.counted(it.kind) || self.piles_anywhere(it.kind) {
             return;

@@ -8,7 +8,7 @@
 use anyhow::{ensure, Context, Result};
 
 use super::World;
-use crate::{overmap::Vertical, world::gates, Cell, Point};
+use crate::{catalog::flags::TileFlags, overmap::Vertical, world::gates, Cell, Point};
 
 /// The two ends of a ramp. A crossing needs both, side by side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,10 +53,10 @@ pub struct RampReport {
 /// BN reads the flag of the terrain or of the furniture.
 pub(in crate::world) fn has_ramp(cell: Cell<'_>, dir: Vertical) -> bool {
     let flag = match dir {
-        Vertical::Up => "RAMP_UP",
-        Vertical::Down => "RAMP_DOWN",
+        Vertical::Up => TileFlags::RAMP_UP,
+        Vertical::Down => TileFlags::RAMP_DOWN,
     };
-    cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+    cell.terrain.flag_bits.has(flag) || cell.furniture.is_some_and(|f| f.flag_bits.has(flag))
 }
 
 impl<'a> World<'a> {
@@ -68,7 +68,7 @@ impl<'a> World<'a> {
                 .is_some(),
             "cannot build a ramp past the map height limit"
         );
-        match self.floor_beside(self.active_zone(), Vertical::Up) {
+        match self.floor_joined(self.active_zone(), Vertical::Up) {
             Some(zone) => Ok(zone),
             None => self.floor_to_raise(Vertical::Up, None),
         }
@@ -160,14 +160,32 @@ impl<'a> World<'a> {
         self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS) && has_ramp(cell, dir)
     }
 
+    /// The visited floor right above or below this one, for a ramp. In a world
+    /// that BN's rules lay out, the origins of the areas tell which one it is.
+    pub(in crate::world) fn floor_joined(&self, zone: &str, dir: Vertical) -> Option<String> {
+        if self.in_wave(gates::FURNITURE_ZONES) {
+            self.floor_past_ledge(zone, dir)
+        } else {
+            self.floor_beside(zone, dir)
+        }
+    }
+
+    /// The way that a step onto this square goes, up or down.
+    pub(in crate::world) fn ramp_way(&self, cell: Cell<'_>) -> Option<Vertical> {
+        [Vertical::Up, Vertical::Down]
+            .into_iter()
+            .find(|&dir| self.ramp_connects(cell, dir))
+    }
+
     /// The floor that a step onto `target` leads to. `None` is a plain step.
     /// CRT makes no floor on a walk, so the floor must have been visited.
     pub(in crate::world) fn ramp_exit(&self, target: Point) -> Option<String> {
-        let cell = self.map.at(target)?;
-        let dir = [Vertical::Up, Vertical::Down]
-            .into_iter()
-            .find(|&dir| self.ramp_connects(cell, dir))?;
-        self.floor_beside(self.active_zone(), dir)
+        self.ramp_leads(self.active_zone(), self.map.at(target)?)
+    }
+
+    /// The same for a square of any visited floor.
+    pub(in crate::world) fn ramp_leads(&self, zone: &str, cell: Cell<'_>) -> Option<String> {
+        self.floor_joined(zone, self.ramp_way(cell)?)
     }
 
     /// The squares that a route must not pass through, for a step onto one
@@ -176,7 +194,7 @@ impl<'a> World<'a> {
         let joined = self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
             && [Vertical::Up, Vertical::Down]
                 .into_iter()
-                .any(|dir| self.floor_beside(self.active_zone(), dir).is_some());
+                .any(|dir| self.floor_joined(self.active_zone(), dir).is_some());
         if !joined {
             return Vec::new();
         }

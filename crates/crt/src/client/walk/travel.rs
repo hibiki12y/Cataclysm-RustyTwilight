@@ -45,6 +45,17 @@ pub(super) struct Itinerary {
     warned: Option<u64>,
     /// What the next step compares to find out what is new.
     known: Vigil,
+    /// The time at which the player opened a window that BN shows on the way.
+    /// The trip waits until it is closed.
+    reading: Option<u64>,
+}
+
+/// Whether a window is open that `handle_key_blocking_activity` shows.
+fn reads(game: &Session) -> bool {
+    game.mode == Mode::Character
+        || game
+            .panel()
+            .is_some_and(|menu| matches!(menu.id.as_str(), "messages" | "help"))
 }
 
 /// Whether BN ignores a command on the way. `handle_key_blocking_activity`
@@ -110,6 +121,14 @@ impl Walk {
     ) -> Option<Reply> {
         let route = walk.as_mut()?;
         let trip = route.trip.as_mut()?;
+        if trip.reading.is_some() {
+            // The keys belong to the window. A late one of the walk has no use.
+            let late = matches!(
+                cmd,
+                Command::Stride {} | Command::StrideAhead {} | Command::Walk {} | Command::Stop {}
+            );
+            return late.then_some(Reply::Ignored);
+        }
         if let Some(serial) = trip.confirm_stop.as_ref().map(|asked| asked.serial) {
             let stop = match *cmd {
                 Command::Quit {} => return None,
@@ -174,6 +193,56 @@ impl Walk {
         }
     }
 
+    /// The route, unless a window covers it that the player reads meanwhile.
+    pub(crate) fn shown(walk: Option<&Self>) -> Option<&Self> {
+        let reading = |walk: &Self| walk.trip.as_ref().is_some_and(|t| t.reading.is_some());
+        walk.filter(|walk| !reading(walk))
+    }
+
+    /// Take a trip off the desk for a command that opens such a window or
+    /// belongs to it. Files and the end of the game end a trip, as any other
+    /// command does.
+    pub(in crate::client) fn put_aside(
+        walk: &mut Option<Self>,
+        game: &Session,
+        cmd: &Command,
+    ) -> Option<Self> {
+        let trip = walk.as_ref()?.trip.as_ref()?;
+        let moves = game.mode == Mode::Move && game.question.is_none();
+        let ends = matches!(
+            cmd,
+            Command::Walk {}
+                | Command::Stride {}
+                | Command::Stop {}
+                | Command::Save {}
+                | Command::SaveQuit {}
+                | Command::Load {}
+                | Command::Slot { .. }
+                | Command::Restart {}
+                | Command::Quit {}
+        );
+        let kept = !ends && (trip.reading.is_some() || moves && !ignored(game, cmd));
+        kept.then(|| walk.take()).flatten()
+    }
+
+    /// Go on with the trip once the window is closed. Another window, a
+    /// question or a turn that passed ends it.
+    pub(in crate::client) fn take_up(mut self, game: &Session) -> Option<Self> {
+        let now = game.mission.world.elapsed_moves();
+        let trip = self.trip.as_mut()?;
+        if *trip.reading.get_or_insert(now) != now {
+            return None;
+        }
+        if reads(game) {
+            self.due = None;
+            return Some(self);
+        }
+        let free = game.mode == Mode::Move && game.panel().is_none() && game.question.is_none();
+        trip.reading = None;
+        self.due = Some(Instant::now());
+        free.then_some(self)
+    }
+
     /// The cursor, route revision and current map must still agree at each
     /// stage. Neither the preview nor answering the question costs a turn.
     pub(crate) fn request_travel(
@@ -228,6 +297,7 @@ impl Walk {
             confirm_stop: None,
             warned: None,
             known: Vigil::new(game),
+            reading: None,
         });
         // A refused leg must return to the same cursor, with the map open.
         game.mode = Mode::Move;

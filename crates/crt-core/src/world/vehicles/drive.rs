@@ -640,6 +640,13 @@ impl World<'_> {
         let mut cost = 2;
         let mut candidate = v.clone();
         if steer != 0 {
+            // BN `vehicle::turn` (`src/vehicle/vehicle_move.cpp:331`) flips
+            // steering direction while reversing unless REVERSE_STEERING is set.
+            let steer = if speed < 0 && self.in_wave(crate::world::gates::VEH_REVERSE_STEER) {
+                -steer
+            } else {
+                steer
+            };
             // Keep the original quarter-turn controls for local callers.
             for _ in 0..if route.is_some() { 1 } else { 2 } {
                 heading = (heading + 8).wrapping_add_signed(isize::from(steer)) % 8;

@@ -412,7 +412,7 @@ impl World<'_> {
         if self.is_riding()
             || self.boarded_vehicle().is_some()
             || self.vehicle_grab().is_some()
-            || self.furniture_grab().is_some()
+            || self.held_furniture().is_some()
             || self.rc_controller().is_some()
             || self.swimming()
             || self.webbed() > 0
@@ -889,6 +889,11 @@ impl World<'_> {
             .npc(id)
             .ok_or_else(|| anyhow::anyhow!("nobody"))?
             .clone();
+        if self.in_wave(gates::ITEMS_WIELD_STACK_CHECK) {
+            if let Some(weapon) = self.weapon_instance() {
+                self.part_pile(weapon);
+            }
+        }
         let own = self.capture_body()?;
         self.stow_outfit();
         let mut given = self.body_of(&original, &own)?;
@@ -960,6 +965,11 @@ impl World<'_> {
             .npc(slot)
             .ok_or_else(|| anyhow::anyhow!("nobody"))?
             .clone();
+        if self.in_wave(gates::ITEMS_WIELD_STACK_CHECK) {
+            if let Some(weapon) = self.weapon_instance() {
+                self.part_pile(weapon);
+            }
+        }
         let current = self.capture_body()?;
         let no_npc_food = !self.map.catalog().resident_food();
 

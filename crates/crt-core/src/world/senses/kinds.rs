@@ -85,6 +85,7 @@ impl Trace {
     pub(super) fn forget(&mut self, square: u32) {
         self.memory.remove(&square);
         self.kinds.set(square, 0);
+        self.vehicles.remove(&square);
     }
 }
 
@@ -149,6 +150,16 @@ impl<'a> World<'a> {
     pub fn remembered_kind(&self, p: Point) -> u16 {
         let senses = self.senses.as_ref().filter(|_| self.map.at(p).is_some());
         senses.map_or(0, |s| s.here.kinds.at(index(&self.map, p)))
+    }
+
+    /// Remembered squares in ascending row-major index order `(idx, glyph, kind)`.
+    pub fn remembered_entries(&self) -> impl Iterator<Item = (u32, char, u16)> + '_ {
+        self.senses.as_ref().into_iter().flat_map(|s| {
+            s.here
+                .memory
+                .iter()
+                .map(|(&i, &glyph)| (i, glyph, s.here.kinds.at(i)))
+        })
     }
 
     /// Kinds that a save names must exist, once each.

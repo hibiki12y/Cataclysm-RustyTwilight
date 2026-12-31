@@ -77,6 +77,7 @@ mod shedding;
 pub use shedding::{BagDrop, DropPlan, PlannedDrop};
 pub(super) mod snapshot;
 mod sums;
+pub(super) use sums::Sum;
 use sums::{Sums, Tracked};
 mod tailoring;
 mod temperature;
@@ -413,6 +414,9 @@ pub(super) struct Items {
     /// While a save is read: somebody may hold the next item in the hands,
     /// so an open vessel can be full. Never saved.
     upright: bool,
+    /// While a save is read: true only for the survivor's wielded item itself
+    /// (not nested children or cargo), so held charge piles validate tightly.
+    restoring_weapon: bool,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
     /// Construction only. The start of a save from before garments could
@@ -624,7 +628,9 @@ impl Items {
     pub(super) fn index_batch(&mut self, id: u64, kind: Item, position: Option<Point>) {
         match position {
             Some(pos) => {
-                self.ground.entry(pos).or_default().batches.insert(id);
+                let tile = self.ground.entry(pos).or_default();
+                tile.insert_id(id, kind);
+                tile.ensure_by_kind(&self.batches);
             }
             None => self.carried.insert(id, kind),
         }
@@ -634,7 +640,7 @@ impl Items {
         match position {
             Some(pos) => {
                 if let Some(tile) = self.ground.get_mut(&pos) {
-                    tile.batches.remove(&id);
+                    tile.remove_id(id, kind);
                     if tile.is_empty() {
                         self.ground.remove(&pos);
                     }
@@ -650,11 +656,9 @@ impl Items {
         debug_assert!(previous.is_none(), "duplicate batch id {id}");
         match batch.position {
             Some(pos) => {
-                self.ground.entry(pos).or_default().insert_batch(
-                    id,
-                    batch.kind,
-                    u32::from(batch.count),
-                );
+                let tile = self.ground.entry(pos).or_default();
+                tile.insert_batch(id, batch.kind, u32::from(batch.count));
+                tile.ensure_by_kind(&self.batches);
             }
             None => self.carried.insert(id, batch.kind),
         }
@@ -697,10 +701,9 @@ impl Items {
         }
         match to {
             Some(pos) => {
-                self.ground
-                    .entry(pos)
-                    .or_default()
-                    .insert_batch(id, kind, count);
+                let tile = self.ground.entry(pos).or_default();
+                tile.insert_batch(id, kind, count);
+                tile.ensure_by_kind(&self.batches);
             }
             None => self.carried.insert(id, kind),
         }
@@ -712,6 +715,20 @@ impl Items {
             .get(&pos)
             .into_iter()
             .flat_map(|tile| tile.batches.iter().map(|&id| (id, self.batches[&id])))
+    }
+
+    /// Iterate batches of `kind` on `pos`, using the lazy per-kind index on crowded tiles.
+    pub(super) fn ground_batches_of(
+        &self,
+        pos: Point,
+        kind: Item,
+    ) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        let tile = self.ground.get(&pos);
+        let ids = tile.and_then(|t| t.batches_of(kind));
+        let all = tile.filter(|_| ids.is_none()).map(|t| &t.batches);
+        ids.into_iter()
+            .chain(all)
+            .flat_map(|set| set.iter().map(|&id| (id, self.batches[&id])))
     }
 
     /// Assert that `carried` and all `GroundTile::batches` partition
@@ -828,10 +845,7 @@ impl Items {
         if !kept_batches.is_empty() {
             self.ground.insert(
                 pos,
-                GroundTile {
-                    stacks: kept_stacks,
-                    batches: kept_batches,
-                },
+                GroundTile::from_parts(kept_stacks, kept_batches, &self.batches),
             );
         }
         for &(kind, count) in &stacks {

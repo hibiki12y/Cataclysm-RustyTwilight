@@ -76,6 +76,19 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews, called: Called) -> Optio
             "바닥에 쓰러졌습니다!",
             "You're knocked to the floor!",
         ),
+        WorldNews::LostBalance { who: None } => Message::new(
+            Tone::Danger,
+            "공격을 받다가 균형을 잃었습니다!",
+            "You lose your balance while being hit!",
+        ),
+        WorldNews::LostBalance { who: Some(name) } => {
+            let ko = called(name);
+            Message::new(
+                Tone::Warn,
+                &format!("{ko}이(가) 공격을 받다가 균형을 잃었습니다!"),
+                &format!("{name} loses their balance while being hit!"),
+            )
+        }
         WorldNews::Barbs => Message::new(
             Tone::Plain,
             "가시를 쏘아 보냅니다.",

@@ -380,3 +380,54 @@ fn only_a_trader_opens_the_trade() {
     old.replay(&format!("{open}b")).unwrap();
     old.mission.world.interact_npc(id, bandage()).unwrap();
 }
+
+/// What: a number typed at the row of a held pile sells that many of its
+/// packs. Why: BN asks how many charges of the stack go, and a pile in the
+/// hands was no ware at all. How: hold three packs of cigarettes as one pile,
+/// type 2, look at both screens, reload, confirm and replay the history.
+#[test]
+fn a_typed_number_sells_a_part_of_the_held_pile() {
+    let start = || {
+        let (mut game, trader, _) = at_trader();
+        let packs = [0; 3].map(|_| crate::controls::gear_testing::give(&mut game, "cig"));
+        let world = &mut game.mission.world;
+        world.apply(crt_core::Action::Wield(packs[0]));
+        assert_eq!(world.weapon_instance(), Some(packs[0]));
+        assert_eq!(world.item_units(packs[0]), 60);
+        (game, trader, packs[0])
+    };
+    let (mut game, trader, pile) = start();
+    let mut table = Table::new(&game);
+    let partner = CommunityMenu::neighbors(&game.mission.world)
+        .position(|n| n.id == trader)
+        .unwrap();
+    table.type_keys(&format!("\"{}s", "]".repeat(partner)), &mut game);
+    let world = &game.mission.world;
+    let goods = game.community.goods(world, world.npc(trader).unwrap());
+    let row = goods.iter().position(|r| r.physical == Some(pile)).unwrap();
+    assert_eq!(goods[row].quantity, 3);
+    for _ in 0..row {
+        table.press(Input::Down, &mut game);
+    }
+    table.press(Input::Char('2'), &mut game);
+    let mut game = {
+        let copy = reload(&game);
+        assert_same(&game, &copy, "two packs of three");
+        copy
+    };
+    assert_eq!(game.community.draft().packs[&pile], 2);
+    for frame in frames(&game) {
+        assert!(frame.contains("[2]") && frame.contains("×3"), "{frame}");
+    }
+    let mut table = Table::new(&game);
+    while game.mode == Mode::Community {
+        table.press(Input::Enter, &mut game);
+    }
+    let world = &game.mission.world;
+    assert_eq!(world.item_units(pile), 20);
+    assert_eq!(world.weapon_instance(), Some(pile));
+    assert_eq!(world.npc(trader).unwrap().stock["cig"], 2);
+    let (mut again, ..) = start();
+    again.replay(game.commands()).unwrap();
+    assert_same(&game, &again, "the recorded sale");
+}

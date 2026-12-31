@@ -1514,6 +1514,17 @@ impl<'a> Session<'a> {
         {
             return self.scenario_action("pickup");
         }
+        if !scenario
+            && self.mode == Mode::Move
+            && original == 'G'
+            && self.mission.imported_world()
+            && matches!(origin, KeyOrigin::Player)
+        {
+            if self.release_grab()? {
+                return Ok(());
+            }
+            return self.begin_grab();
+        }
         let key = match (scenario, self.mode, original) {
             (true, Mode::Open | Mode::Close, '.' | '5') => {
                 self.door_here();
@@ -2097,7 +2108,7 @@ impl<'a> Session<'a> {
             }
         }
         ensure!(
-            !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),
+            keys.is_empty() || !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),
             "expected a direction after o, c or /"
         );
         Ok(())

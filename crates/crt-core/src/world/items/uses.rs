@@ -309,6 +309,11 @@ const RULES: &[Rule] = &[
         label: "Play a video game",
     },
     Rule {
+        action: "pocket_dimension",
+        wave: gates::ITEMS_POCKET_DIMENSION,
+        label: "Open pocket dimension",
+    },
+    Rule {
         action: "musical_instrument",
         wave: gates::SM_RECREATION,
         label: "Play music",
@@ -512,6 +517,7 @@ const LATE: &[&str] = &[
     ARROW,
     SPLICER,
     "install_bionic",
+    "pocket_dimension",
 ];
 
 /// One line of the use menu.
@@ -759,6 +765,17 @@ impl<'a> World<'a> {
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),
             UseRule::Bomb(_) => self.fuse_burning(id).then_some(Err(UseDenial::Ticking)),
+            UseRule::PocketDimension(spec) => {
+                if self.pocket_dimension_collapsed(id) {
+                    Some(Err(UseDenial::Incompatible))
+                } else if spec.need_charges > 0
+                    && self.power(id).map_or(0, |(_, level)| level) < spec.need_charges
+                {
+                    Some(Err(UseDenial::NeedsCharges(spec.need_charges)))
+                } else {
+                    None
+                }
+            }
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -870,6 +887,7 @@ impl<'a> World<'a> {
                         action.action.as_str(),
                         "PLAY_GAME"
                             | "PORTABLE_GAME"
+                            | "pocket_dimension"
                             | "musical_instrument"
                             | "MP3_ON"
                             | "MEDITATE"

@@ -30,7 +30,8 @@ pub(super) fn takes(action: &str) -> bool {
 }
 
 /// Start the job, or go on with it. Practice first asks for its hours, as BN
-/// does, unless it only goes on.
+/// does, and Wave 19 `PORTABLE_GAME` asks which minigame to play, unless it
+/// only goes on.
 fn work(game: &mut Session, item: u64, job: &str, deed: &Deed) -> Result<Step> {
     let mut order = Order {
         worker: Worker::Survivor,
@@ -42,6 +43,8 @@ fn work(game: &mut Session, item: u64, job: &str, deed: &Deed) -> Result<Step> {
     let world = &game.mission.world;
     let paused = world.current_work();
     let goes_on = paused.is_some_and(|work| work.continues(job, &order));
+    let asks_game =
+        job == "portable_game" && world.in_wave(crt_core::gates::SM_PORTABLE_MINIGAMES) && !goes_on;
     match deed {
         Deed::Act('.') if job == "item_train" && !goes_on => {
             // A tool that cannot be used says why before any question.
@@ -58,8 +61,30 @@ fn work(game: &mut Session, item: u64, job: &str, deed: &Deed) -> Result<Step> {
                 limit: 3,
             });
         }
+        Deed::Act('.') if asks_game => {
+            let offers = world.nearby_offers();
+            let offer = offers
+                .into_iter()
+                .find(|offer| offer.job.id == job && offer.order.target == order.target)
+                .context("the device cannot be used now")?;
+            offer.plan.map_err(anyhow::Error::new)?;
+            return Ok(Step::Text {
+                field: "game",
+                label: (
+                    "게임 (1:고양이 2:스네이크 3:소코반 4:지뢰찾기 5:라이츠온 6:아무거나)",
+                    "Game (1:Kitten 2:Snake 3:Sokoban 4:Mines 5:Lights 6:Any)",
+                ),
+                text: String::new(),
+                limit: 24,
+            });
+        }
         Deed::Act('.') => {}
         Deed::Text { field, text } if field == "hours" => order.answer = Answer::Text(text.clone()),
+        Deed::Text { field, text } if field == "game" => {
+            let selected = crt_core::portable_game_from_pick(text.trim())
+                .context("choose 1-6 or a game name")?;
+            order.pick = selected.to_owned();
+        }
         _ => bail!("no such action"),
     }
     begin(game, job, order, u32::MAX)

@@ -22,7 +22,7 @@ use std::{
     sync::Arc,
 };
 
-pub use sightings::HordeSighting;
+pub use sightings::{HordeSighting, OvermapHorde};
 use underground::Tunnels;
 
 pub(in crate::world::lifecycle) const ORIGIN: &str = "horde";

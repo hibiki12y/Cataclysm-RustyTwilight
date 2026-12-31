@@ -429,7 +429,10 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) | UseRule::ChangeScent(_) => None,
         UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
         UseRule::Bomb(_) => None,
-        UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
+        UseRule::Firestarter(_)
+        | UseRule::PocketDimension(_)
+        | UseRule::Untyped
+        | UseRule::Invalid(_) => None,
     }
 }
 

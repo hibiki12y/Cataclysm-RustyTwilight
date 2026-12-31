@@ -852,8 +852,14 @@ export function renderSidebar(els, state, handlers = {}) {
     const dateRow = el('div', 'bn-loc-row');
     dateRow.appendChild(el('span', 'bn-lbl', tr(lang, '날짜:', 'Date : ')));
     const dayNum = env?.day ?? hud?.clock?.day ?? hud?.approx_clock?.day ?? 1;
-    const dateText = env?.season
+    const yearNum = env?.year ?? hud?.clock?.year ?? hud?.approx_clock?.year ?? null;
+    const seasonDate = env?.season
       ? `${seasonLabel(env.season, lang)}, ${tr(lang, `${dayNum}일`, `day ${dayNum}`)}`
+      : null;
+    const dateText = seasonDate
+      ? yearNum != null
+        ? tr(lang, `${yearNum}년차 ${seasonDate}`, `Year ${yearNum}, ${seasonDate}`)
+        : seasonDate
       : tr(lang, `${dayNum}일차`, `day ${dayNum}`);
     dateRow.appendChild(el('span', 'bn-fg-gray', dateText));
     els.bnEnv.appendChild(dateRow);
@@ -3329,7 +3335,12 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
 
   const shell = el('div', 'char-sheet' + (scenario ? ' is-scenario' : ''));
   const top = el('div', 'char-sheet-top');
-  top.appendChild(el('span', 'bn-fg-white', scenario ? `${cs.name} | ${cs.sex} | ${cs.profession}` : `${cs.name} (${cs.profession})`));
+  const charTitle = scenario
+    ? `${cs.name} | ${cs.sex} | ${cs.profession}`
+    : cs.profession && cs.profession !== cs.name && !cs.profession.startsWith(`${cs.name} (`)
+      ? `${cs.name} (${cs.profession})`
+      : cs.profession || cs.name;
+  top.appendChild(el('span', 'bn-fg-white', charTitle));
   const height = cs.height_cm ? ' · ' + cs.height_cm + ' cm' : '';
   top.appendChild(el('span', 'cs-extra bn-fg-gray', `${cs.sex} · ${tr(lang, '나이', 'Age')} ${cs.age}${height} · ${cs.scenario} / ${cs.location}`));
   top.appendChild(el('span', 'cs-extra bn-fg-lcyan', `XP ${cs.total_xp}`));
@@ -3626,6 +3637,30 @@ function markChart(chart, sheet, showNotes, travel, tiles) {
   // BN overlays the manual path on explored terrain. Only player notes
   // can cover fog. The survivor and mission target take priority.
   for (const at of sheet.explored ?? []) mark(at, { fg: 8 });
+  const weather = tiles?.weather;
+  if (weather && z >= 0) {
+    const [wx, wy] = weather.origin;
+    const r2 = weather.range * weather.range;
+    const halfW = Math.floor(chart.width / 2);
+    const halfH = Math.floor(chart.grid.length / 2);
+    for (let row = 0; row < chart.grid.length; row += 1) {
+      const ny = y + row - halfH;
+      for (let col = 0; col < chart.width; col += 1) {
+        const nx = x + col - halfW;
+        const dx = nx - wx;
+        const dy = ny - wy;
+        if (dx * dx + dy * dy > r2) continue;
+        if (sheet.player && nx === sheet.player[0] && ny === sheet.player[1] && z === sheet.player[2]) continue;
+        if (!marks.has(row)) marks.set(row, new Map());
+        marks.get(row).set(col, { fg: weather.fg, text: weather.glyph, ...(weather.bg != null ? { bg: weather.bg } : {}) });
+      }
+    }
+  }
+  if (!bare && !tiles?.view?.no_hordes) {
+    for (const horde of tiles?.hordes ?? []) {
+      mark(horde.at, { fg: 2, text: horde.size > 6 ? 'Z' : 'z' });
+    }
+  }
   for (const at of bare ? [] : sheet.path ?? []) mark(at, { fg: 12, text: '!' });
   // A travel preview takes precedence over manual path marks. Use the
   // viewed floor's visibility and leave a highlighted search result intact.
@@ -3657,9 +3692,10 @@ function markChart(chart, sheet, showNotes, travel, tiles) {
         const paint = columns.get(i++);
         const text = paint?.text ?? glyph;
         const fg = paint?.fg ?? span.fg;
+        const bg = paint?.bg ?? span.bg;
         const last = line.at(-1);
-        if (last && last.fg === fg && last.bg === span.bg) last.text += text;
-        else line.push({ ...span, fg, text });
+        if (last && last.fg === fg && last.bg === bg) last.text += text;
+        else line.push({ ...span, fg, bg, text });
       }
     }
     chart.grid[row].line = line;
@@ -4381,6 +4417,8 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
       ['A', t('지형 코드 사용 설정', 'Toggle Land Use Codes'), press('A'), tiles.view.land_use],
       ['C', t('도시 라벨 설정', 'Toggle City Labels'), press('C'), !tiles.view.no_cities],
       ['T', t('숲속 오솔길 표시', 'Toggle Forest Trails'), press('T'), !tiles.view.no_trails],
+      ['H', t('무리 표시 설정', 'Toggle Hordes'), press('H'), !tiles.view.no_hordes],
+      ['w', t('보이는 날씨 표시', 'Toggle Visible Weather'), press('w'), Boolean(tiles.view.show_weather)],
     ] : []),
     ['.', t('지도 기본 레벨 0 고정 토글', 'Toggle Map Defaulting to Level 0'), press('.')],
     ['c', t('커스텀 웨이포인트 활성화/비활성화', 'Toggle Custom Waypoint'), tool('c'), Boolean(sheet.waypoint)],
@@ -6237,6 +6275,8 @@ function screenBindings(lang, snapshot, projection) {
         ['A', tr(lang, '지형 코드 사용 설정', 'Toggle land use codes')],
         ['C', tr(lang, '도시 라벨 설정', 'Toggle city labels')],
         ['T', tr(lang, '숲속 오솔길 표시', 'Toggle forest trails')],
+        ['H', tr(lang, '무리 표시 설정', 'Toggle hordes')],
+        ['w', tr(lang, '보이는 날씨 표시', 'Toggle visible weather')],
       ] : []),
       ['M', tr(lang, '임무', 'Missions')],
       [BN_OVERMAP_CLOSE, tr(lang, '지도 닫기', 'Close map')],

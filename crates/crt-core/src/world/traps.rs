@@ -475,9 +475,25 @@ impl<'a> World<'a> {
     /// Every trap on a square, hidden and benign ones too, also while the
     /// trap rules are off.
     pub(super) fn traps_on(&self, p: Point) -> impl Iterator<Item = &Trap> {
-        let cell = self.map.at(p);
-        let placed = if let Some(area) = self.trap_area() {
-            let key = index(&self.map, p);
+        self.traps_at(self.trap_area(), &self.map, p)
+    }
+
+    /// Whether anything of the kind lies on a square of any visited area.
+    pub(super) fn trap_lies(&self, zone: &str, map: &Map<'_>, p: Point) -> bool {
+        let area = self.traps.as_ref().and_then(|s| s.areas.get(zone));
+        let mut traps = self.traps_at(area.map(std::sync::Arc::as_ref), map, p);
+        traps.next().is_some()
+    }
+
+    fn traps_at<'s>(
+        &'s self,
+        area: Option<&'s Area>,
+        map: &'s Map<'_>,
+        p: Point,
+    ) -> impl Iterator<Item = &'s Trap> {
+        let cell = map.at(p);
+        let placed = if let Some(area) = area {
+            let key = index(map, p);
             area.markers.get(&key).map(String::as_str).or_else(|| {
                 area.removed
                     .binary_search(&key)
@@ -486,8 +502,7 @@ impl<'a> World<'a> {
                     .flatten()
             })
         } else {
-            self.map
-                .initial_traps()
+            map.initial_traps()
                 .iter()
                 .find(|t| t.position == p)
                 .map(|t| t.id)

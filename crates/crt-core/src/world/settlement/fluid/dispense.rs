@@ -79,6 +79,18 @@ impl World<'_> {
     fn fill_from_tank(&mut self, order: &Order) -> Result<u32> {
         let at = square(order).map_err(|e| anyhow!(e.en))?;
         let (kind, liquid, held) = self.tank_supply(at).map_err(|e| anyhow!(e.en))?;
+        if let Some((vehicle, part)) = World::parse_vehicle_pump_pick(&order.pick) {
+            anyhow::ensure!(
+                self.vehicle_fluid_pump_enabled(),
+                "vehicle fluid pumping disabled"
+            );
+            let mut next = self.clone();
+            let taken = next.fill_vehicle_tank(vehicle, part, &liquid, held)?;
+            let drained = next.fluid_drain_liquid_charges(next.fluid_omt_of(at), &liquid, taken)?;
+            anyhow::ensure!(drained == taken, "the tank ran dry");
+            *self = next;
+            return Ok(taken);
+        }
         let (vessel, kind, amount) = self
             .vessel_of_order(order, kind, held)
             .map_err(|e| anyhow!(e.en))?;
@@ -213,15 +225,33 @@ pub(in crate::world) const FILL: Job = Job {
     interruption: Interruption::Restart,
     choices: |world, worker, target| match source(world, worker, target) {
         Some((_, liquid, _)) => match world.map.catalog().item_kind(&liquid) {
-            Some(kind) => world.vessel_choices(kind, &liquid),
+            Some(kind) => {
+                let mut choices = world.vessel_choices(kind, &liquid);
+                choices.extend(world.vehicle_pump_choices(&liquid));
+                choices
+            }
             None => Vec::<Choice>::new(),
         },
         None => Vec::new(),
     },
     plan: |world, order| {
         let at = square(order)?;
-        let (kind, _, held) = world.tank_supply(at)?;
-        world.vessel_of_order(order, kind, held)?;
+        let (kind, liquid, held) = world.tank_supply(at)?;
+        if let Some((vehicle, part)) = World::parse_vehicle_pump_pick(&order.pick) {
+            if !world.vehicle_fluid_pump_enabled()
+                || !world
+                    .pump_tanks(&liquid)
+                    .into_iter()
+                    .any(|t| t.vehicle == vehicle && t.part == part)
+            {
+                return Err(words(
+                    "담을 차량 탱크가 없습니다.",
+                    "No compatible vehicle tank in reach.",
+                ));
+            }
+        } else {
+            world.vessel_of_order(order, kind, held)?;
+        }
         Ok(Plan {
             moves: FILL_MOVES,
             ..Plan::default()

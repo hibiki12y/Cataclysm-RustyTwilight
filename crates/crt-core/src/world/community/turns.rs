@@ -853,6 +853,7 @@ impl World<'_> {
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
         let decks = self.vehicle_decks(Walker::Npc);
         let extra = self.order_avoid_squares(id, from, to, true);
+        let pricer = self.resident_pricer(id);
         let Some(direction) = self
             .map
             .route_with(
@@ -862,7 +863,7 @@ impl World<'_> {
                 MOVES_PER_TURN,
                 self.occupied_mounts().filter(|_| !doors).chain(extra),
                 self.in_wave(crate::world::gates::W_LOCKS),
-                |cost, _, _| cost,
+                pricer,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
@@ -914,11 +915,7 @@ impl World<'_> {
             return;
         }
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
-        let cost = if doors {
-            self.walk_cost(from, step)
-        } else {
-            self.map.step_cost(from, step, self.distance)
-        };
+        let cost = self.resident_step_cost(id, from, step);
         if let Some(cost) = cost {
             if !self.npc_can_enter(step) {
                 self.spoil_aim(id);

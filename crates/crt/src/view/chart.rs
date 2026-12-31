@@ -22,6 +22,25 @@ pub(crate) struct ChartLook {
     pub fg: u8,
 }
 
+/// One horde marker visible on the overmap (`HORDE_VISIBILITY_SIZE = 3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ChartHorde {
+    pub at: [i32; 3],
+    pub size: u16,
+}
+
+/// Active weather overlay projected onto sky-visible overmap squares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ChartWeather {
+    pub id: String,
+    pub glyph: char,
+    pub fg: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg: Option<u8>,
+    pub origin: [i32; 2],
+    pub range: u16,
+}
+
 /// The squares around the cursor, row by row from the northwest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ChartTiles {
@@ -40,6 +59,12 @@ pub(crate) struct ChartTiles {
     /// The known cities and their names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cities: Vec<([i32; 2], &'static str)>,
+    /// Visible monster hordes on the current floor (Wave 18+, `H`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hordes: Vec<ChartHorde>,
+    /// Active weather overlay (Wave 18+, `w`, `z >= 0`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather: Option<ChartWeather>,
     /// The switches of the player that are not as BN has them at first.
     pub view: MapView,
     /// The terrain under the cursor, if known.
@@ -64,7 +89,49 @@ impl ChartTiles {
         let size @ [cols, rows] = game.web_overmap_grid();
         let atlas = ScenarioAtlas::charted(game);
         let view = game.scenario_controls.map_view;
-        let data = game.mission.world.map().catalog();
+        let world = &game.mission.world;
+        let data = world.map().catalog();
+        let overlays = world.in_wave(crt_core::gates::UI_OVERMAP_OVERLAYS);
+        let [px, py, _] = game.overmap_player();
+        let sight = world.overmap_sight_range();
+        let hordes = if overlays && !view.bare && !view.no_hordes {
+            let half_x = i32::from(cols / 2);
+            let half_y = i32::from(rows / 2);
+            world
+                .overmap_hordes(z)
+                .into_iter()
+                .filter(|h| {
+                    let dx = h.at[0].abs_diff(px);
+                    let dy = h.at[1].abs_diff(py);
+                    h.at[0].abs_diff(center[0]) <= half_x as u32
+                        && h.at[1].abs_diff(center[1]) <= half_y as u32
+                        && dx * dx + dy * dy <= u32::from(sight) * u32::from(sight)
+                        && atlas.known_id(h.at).is_some()
+                })
+                .map(|h| ChartHorde {
+                    at: h.at,
+                    size: h.size,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let weather = if overlays && view.show_weather && z >= 0 {
+            world.weather().and_then(|w| {
+                let (glyph, color) = data.weather_map_display(&w.id)?;
+                let (fg, bg) = map_colors(color);
+                Some(ChartWeather {
+                    id: w.id.clone(),
+                    glyph,
+                    fg,
+                    bg,
+                    origin: [px, py],
+                    range: sight.saturating_mul(2),
+                })
+            })
+        } else {
+            None
+        };
         let mut looks = Vec::new();
         let mut known = BTreeMap::new();
         let mut value = |at: [i32; 3]| {
@@ -122,7 +189,13 @@ impl ChartTiles {
             looks,
             floors,
             mission: (game.mission.world.scenario_mission_targets().next()).filter(|_| !view.bare),
-            cities: atlas.cities(language, z),
+            cities: if weather.is_some() {
+                Vec::new()
+            } else {
+                atlas.cities(language, z)
+            },
+            hordes,
+            weather,
             view,
             place: ScenarioAtlas::new(&game.mission)
                 .tile_at(language, center, 0, 0)

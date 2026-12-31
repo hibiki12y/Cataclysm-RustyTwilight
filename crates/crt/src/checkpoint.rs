@@ -1,9 +1,12 @@
 //! Save the active survivor and every visited area without replaying a long
 //! action history. Rebuild pre-snapshot releases with their original rules.
 
+mod quarantine;
 mod slot;
 mod state;
 
+#[cfg(test)]
+pub(crate) use quarantine::MAX_RECOVERY_BYTES;
 pub(crate) use slot::latest_save;
 pub use slot::{protect_inputs, Autosave, Slot};
 

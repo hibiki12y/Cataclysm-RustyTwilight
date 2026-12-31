@@ -535,6 +535,9 @@ impl<'a> Campaign<'a> {
         data: &'a Catalog,
         id: &str,
     ) -> Result<(World<'a>, Option<(RegionCoord, String)>)> {
+        if let Some(seed) = crt_core::pocket_zone_seed(id) {
+            return crt_core::build_pocket_map(data, "t_pd_border", seed).map(|w| (w, None));
+        }
         ensure!(!self.imported, "BN neighborhood has no generated regions");
         if self.rules >= CampaignRules::Levels {
             if let Some(stairs) = self.stairs().filter(|s| {
@@ -803,10 +806,15 @@ impl Mission<'_> {
     }
 
     /// Whether a step to `dir` would leave held furniture on a passage that
-    /// the earlier campaigns need. BN lets it stand anywhere.
+    /// the earlier campaigns need, or on another floor of theirs, where nobody
+    /// looks after the passages. BN lets it stand anywhere.
     pub(crate) fn furniture_would_block(&self, dir: Direction) -> bool {
-        if self.campaign.is_none() || self.scenario_world() {
+        let free = self.scenario_world() || self.imported_world() && self.world.drags_far();
+        if self.campaign.is_none() || free {
             return false;
+        }
+        if self.world.moves_furniture_out(dir) {
+            return true;
         }
         let Some((to, furniture)) = self.world.furniture_destination(dir) else {
             return false;
@@ -816,6 +824,36 @@ impl Mission<'_> {
             self.check_access(cell.move_cost().is_some(), cell, to)
                 .is_err()
         })
+    }
+
+    /// Whether held furniture, or the survivor who leads it, comes to the
+    /// border of the area with this step. BN has one map for all of it.
+    pub(crate) fn furniture_meets_border(&self, dir: Direction) -> bool {
+        let joined = self.scenario_world() || self.imported_world();
+        joined && self.world.furniture_meets_border(dir)
+    }
+
+    /// A copy of the game with the ground beyond that border.
+    pub(crate) fn with_drawn_way(&self, dir: Direction) -> Self {
+        let mut next = self.clone();
+        if let Some(campaign) = &next.campaign {
+            next.world.draw_furniture_way(campaign.maps, dir);
+        }
+        next
+    }
+
+    /// Take the step in this copy of `game`. Only a step that takes time
+    /// becomes a record, so without one the ground stays undrawn.
+    pub(crate) fn lead_furniture(mut self, game: &mut Self, dir: Direction) -> Outcome {
+        let before = self.world.elapsed_moves();
+        let zone = self.world.active_zone().to_owned();
+        let outcome = self.world.apply(crt_core::Action::Step(dir));
+        let settled = self.world.active_zone() == zone || self.populate_residents().is_ok();
+        if self.world.elapsed_moves() == before || !settled {
+            return Outcome::Blocked;
+        }
+        *game = self;
+        outcome
     }
 
     pub fn one_way_ascent(&self) -> bool {
@@ -1355,6 +1393,21 @@ impl Mission<'_> {
             self.world.active_explosives().is_empty(),
             "wait for the active explosive"
         );
+        // Held furniture goes along over the border. A failed push or pull
+        // takes its time here, and the survivor stays.
+        if self.furniture_meets_border(dir) {
+            let drawn = self.with_drawn_way(dir);
+            if drawn.world.leads_furniture_out(dir) {
+                self.clear_work_reports();
+                let before = self.world.elapsed_moves();
+                let outcome = drawn.lead_furniture(self, dir);
+                self.last = Some((outcome, self.world.elapsed_moves() - before));
+                if self.world.hp() == 0 {
+                    self.phase = Phase::Dead;
+                }
+                return Ok(());
+            }
+        }
         // A map is only a valid destination once every resident is
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();

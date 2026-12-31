@@ -535,51 +535,68 @@ fn a_tree_over_the_border_blocks_the_step() {
     assert_eq!(game.world.visited_zones().count(), areas);
 }
 
-/// At the border of an area a step to the side of held furniture moves the
-/// piece, so it must not leave the area. Over the border the piece has no
-/// room. A step away from the piece does leave, and opens the hand, since
-/// furniture stays in its area. Hold a dresser at the east edge and try both.
+/// What: a dresser in the hand goes around the survivor and with them over the
+/// border of an area, by keys alone. Why: BN has one map, and the browser takes
+/// such a step for a way out of the area. How: stand at the east edge, lead the
+/// dresser from the north to the east, push it on, pull it back, and push it
+/// into a wall. The save must open and play on after every key.
 #[test]
-fn furniture_in_hand_stays_behind_at_the_border() {
+fn furniture_in_hand_goes_along_over_the_border() {
     let mut game = shelter(42);
     let (edge, landing) = game.mission.world.native_exit(Direction::East).unwrap();
     walk_to(&mut game, edge);
-    let north = edge.neighbor(Direction::North).unwrap();
-    let west = edge.neighbor(Direction::West).unwrap();
+    let (_, maps) = checkout();
     let world = &mut game.mission.world;
-    for at in [north, west] {
-        world.place_test_terrain("bn/start", at, "t_floor").unwrap();
+    world.draw_native_neighbor(maps, Direction::East).unwrap();
+    let there = |id: &&str| {
+        let at = Point { x: 0, y: edge.y };
+        world.zone_map(id).unwrap().absolute_position(at) == Some(landing)
+    };
+    let east = world.visited_zones().find(there).unwrap().to_owned();
+    for y in edge.y - 1..=edge.y + 1 {
+        for x in 0..3 {
+            let at = Point { x: edge.x - x, y };
+            world.place_test_terrain("bn/start", at, "t_floor").unwrap();
+            let at = Point { x, y };
+            world.place_test_terrain(&east, at, "t_floor").unwrap();
+        }
     }
+    let north = edge.neighbor(Direction::North).unwrap();
     world.place_test_furniture(north, "f_dresser").unwrap();
-    for key in ['G', '.', '6'] {
+    for key in ['G', '.'] {
         game.key(key).unwrap();
     }
     let last = |game: &Session<'_>| {
         let (_, line) = game.visible_messages().next().unwrap();
         line.message.text(Language::En).to_owned()
     };
+    let held = |game: &Session<'_>| game.mission.world.held_furniture().map(|(side, _)| side);
+    for (key, side) in [('6', Direction::NorthEast), ('2', Direction::East)] {
+        game.key(key).unwrap();
+        assert_eq!(last(&game), "You move the dresser.");
+        assert_eq!(game.mission.world.player(), edge);
+        assert_eq!(held(&game), Some(side));
+        game = reload(&game);
+    }
+    let [x, y, z] = landing;
+    for (key, at) in [('6', x), ('6', x + 1), ('4', x), ('4', x - 1), ('4', x - 2)] {
+        game.key(key).unwrap();
+        assert_eq!(position(&game), [at, y, z]);
+        assert_eq!(held(&game), Some(Direction::East));
+        game = reload(&game);
+    }
+
+    // The dresser hits a wall beyond the border. The try takes its time.
+    game.key('6').unwrap();
+    let wall = Point { x: 1, y: edge.y };
+    let world = &mut game.mission.world;
+    world.place_test_terrain(&east, wall, "t_wall").unwrap();
+    let before = game.mission.world.elapsed_moves();
+    game.key('6').unwrap();
     assert_eq!(last(&game), "The dresser collides with something.");
     assert_eq!(game.mission.world.player(), edge);
-
-    game.key('7').unwrap();
-    let held = |game: &Session<'_>| game.mission.world.furniture_grab().map(|(at, _)| at);
-    assert_eq!(held(&game), None, "the corner is out of reach");
-    game.mission
-        .world
-        .place_test_furniture(west, "f_dresser")
-        .unwrap();
-    for key in ['G', '.'] {
-        game.key(key).unwrap();
-    }
-    assert_eq!(held(&game), Some(west));
-    let mut game = reload(&game);
-    game.key('6').unwrap();
-    assert_eq!(position(&game), landing);
-    let mut log = game.visible_messages();
-    let line = "You let go of the grabbed object.";
-    assert!(log.any(|(_, entry)| entry.message.text(Language::En) == line));
-    drop(log);
-    assert!(reload(&game).mission.world.furniture_grab().is_none());
+    assert!(game.mission.world.elapsed_moves() > before);
+    reload(&game);
 }
 
 /// Walk across the shelter border with the ocular implant closed. Neither
