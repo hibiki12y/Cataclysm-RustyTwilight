@@ -425,6 +425,15 @@ impl World<'_> {
                 }
             }
             if self.vehicle_hazards_enabled() && v.speed != 0 && !v.is_upper_deck() {
+                let mass_kg = self.saved_propulsion_mass_kg(saved, v, data);
+                let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+                    && (v.is_in_deep_water(map) || v.is_in_water(map))
+                    && v.can_float(data, mass_kg);
+                let limit = if watercraft {
+                    4
+                } else {
+                    v.rolling_limit(data, map.catalog())
+                };
                 ensure!(
                     (flight
                         && saved.decks(v.id).any(|d| {
@@ -432,7 +441,7 @@ impl World<'_> {
                                 .iter()
                                 .any(|p| super::flight::lifts(data.part_def(p)))
                         })
-                        || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
+                        || v.speed.abs() <= limit)
                         && saved
                             .whole(v)
                             .source_with_flags(

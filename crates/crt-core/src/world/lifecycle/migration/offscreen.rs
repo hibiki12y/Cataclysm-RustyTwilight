@@ -51,10 +51,42 @@ impl<'a> World<'a> {
 
     /// The survivor leaves the active place for `to`.
     pub(in crate::world) fn park_offscreen(&mut self, to: &str) {
-        if let Some(state) = &mut self.lifecycle {
-            state.offscreen.remove(to);
-        }
+        self.wake_offscreen(to);
         self.begin_offscreen(self.active_zone().to_owned());
+    }
+
+    /// Clear any off-screen clock for `id` when it becomes the active floor.
+    pub(in crate::world) fn wake_offscreen(&mut self, id: &str) {
+        if let Some(state) = &mut self.lifecycle {
+            state.offscreen.remove(id);
+        }
+    }
+
+    /// Drop a stale off-screen clock on the active upper-deck floor written by
+    /// earlier `leave_wheels` saves (`#427`), only if the clock values are valid.
+    pub(in crate::world) fn clear_active_deck_offscreen(&mut self) {
+        if !self.offscreen_runs() {
+            return;
+        }
+        let on_deck = self
+            .boarded_vehicle()
+            .is_some_and(crate::world::vehicles::Vehicle::is_upper_deck)
+            || self
+                .vehicle_at(self.player)
+                .is_some_and(crate::world::vehicles::Vehicle::is_upper_deck);
+        if !on_deck {
+            return;
+        }
+        let active = self.active_zone().to_owned();
+        let now = self.elapsed_moves;
+        if let Some(state) = &mut self.lifecycle {
+            let valid_clock = state.offscreen.get(&active).is_some_and(|o| {
+                o.ticked % SECOND == 0 && o.ticked <= now && (1..=OFFSCREEN_TURNS).contains(&o.left)
+            });
+            if valid_clock {
+                state.offscreen.remove(&active);
+            }
+        }
     }
 
     /// A newly visible neighboring area starts its own clock. It does not

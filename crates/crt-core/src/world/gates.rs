@@ -440,6 +440,7 @@ pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however fa
 pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
+pub const W_CARGO_SHIP_HEADING: u16 = OPEN; // #442 align floating_cargo_ship_* cargo_ship with its three overmap markers
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
