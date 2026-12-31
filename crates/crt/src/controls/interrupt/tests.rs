@@ -439,3 +439,57 @@ fn a_hidden_enemy_asks_nothing() {
     assert_eq!(title(&game, Language::En), None);
     assert_eq!(lying(&game, &rags, here), RAGS);
 }
+
+/// What: the Distractions manager lists all 8 BN toggles in exact order in
+/// English and Korean and persists toggles of Conversation, Asthma, and
+/// Weather change across save/reload. Why: #302 omitted the last three rows.
+/// How: open `distractions`, verify names, toggle rows 6..=8, and reload.
+#[test]
+fn manager_lists_all_eight_bn_distractions_and_persists_toggles() {
+    let mut game = crate::client::tests::shelter();
+    game.open_panel(MANAGER_PANEL.id).unwrap();
+    let names = |game: &Session, lang| {
+        current(game, lang)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|r| r.cells[0].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&game, Language::En),
+        vec![
+            "Noise",
+            "Pain",
+            "Attacked",
+            "Hostile Spotted",
+            "Hostile Dangerously Close",
+            "Conversation",
+            "Asthma",
+            "Weather change",
+        ]
+    );
+    assert_eq!(
+        names(&game, Language::Ko),
+        vec![
+            "소음",
+            "고통",
+            "공격받음",
+            "적대적 개체 확인됨",
+            "적대적 개체 접근",
+            "대화",
+            "천식",
+            "날씨 변화",
+        ]
+    );
+    for row in [6, 7, 8] {
+        assert_eq!(
+            game.perform(&MANAGER_PANEL, row, Deed::Act('.')).unwrap(),
+            Step::Changed
+        );
+    }
+    let expected: BTreeSet<_> = [TalkedTo, Asthma, WeatherChange].into();
+    assert_eq!(game.scenario_controls.ignored_distractions, expected);
+    let restored = reload(&game);
+    assert_eq!(restored.scenario_controls.ignored_distractions, expected);
+}
