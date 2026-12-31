@@ -364,6 +364,7 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
         "PATHFINDING_RANGE_MULT",
         "RESTOCK_DELAY_MULT",
         "STATS_THROUGH_KILLS",
+        "UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE",
     ];
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
         let loaded = small(&[row(name, "string", json!("fast"))]);
