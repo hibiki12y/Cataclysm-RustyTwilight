@@ -20,8 +20,30 @@ impl World<'_> {
 
     fn active_hit_effects(&self, hit_me: bool) -> Vec<HitSpell> {
         let mut out = Vec::new();
-        if self.relics_count() {
-            self.visit_carried_relics(
+        if self.in_wave(gates::RELIC_HIT_EFFECTS) {
+            if self.relics_count() {
+                self.visit_carried_relics(
+                    |p| {
+                        if hit_me {
+                            !p.hit_me.is_empty()
+                        } else {
+                            !p.hit_you.is_empty()
+                        }
+                    },
+                    |id| {
+                        for passive in self.item_passives(id) {
+                            let list = if hit_me {
+                                &passive.hit_me
+                            } else {
+                                &passive.hit_you
+                            };
+                            out.extend(list.iter().cloned());
+                        }
+                        false
+                    },
+                );
+            }
+            self.visit_installed_bionic_passives(
                 |p| {
                     if hit_me {
                         !p.hit_me.is_empty()
@@ -29,42 +51,35 @@ impl World<'_> {
                         !p.hit_you.is_empty()
                     }
                 },
-                |id| {
-                    for passive in self.item_passives(id) {
-                        let list = if hit_me {
-                            &passive.hit_me
-                        } else {
-                            &passive.hit_you
-                        };
-                        out.extend(list.iter().cloned());
-                    }
+                |_, passive| {
+                    let list = if hit_me {
+                        &passive.hit_me
+                    } else {
+                        &passive.hit_you
+                    };
+                    out.extend(list.iter().cloned());
                     false
                 },
             );
         }
-        self.visit_installed_bionic_passives(
-            |p| {
-                if hit_me {
-                    !p.hit_me.is_empty()
-                } else {
-                    !p.hit_you.is_empty()
-                }
-            },
-            |_, passive| {
+        if self.in_wave(gates::MUTATION_HIT_EFFECTS) {
+            for m in self.mutations() {
                 let list = if hit_me {
-                    &passive.hit_me
+                    &m.traits.hit_me
                 } else {
-                    &passive.hit_you
+                    &m.traits.hit_you
                 };
                 out.extend(list.iter().cloned());
-                false
-            },
-        );
+            }
+        }
         out
     }
 
     fn fire_hit_effects(&mut self, hit_me: bool, target_slot: usize, fallback_pos: Option<Point>) {
-        if !self.in_wave(gates::RELIC_HIT_EFFECTS) || !self.combat_enabled() || self.hp == 0 {
+        if (!self.in_wave(gates::RELIC_HIT_EFFECTS) && !self.in_wave(gates::MUTATION_HIT_EFFECTS))
+            || !self.combat_enabled()
+            || self.hp == 0
+        {
             return;
         }
         let entries = self.active_hit_effects(hit_me);
@@ -204,5 +219,42 @@ mod tests {
         old.trigger_hit_you_effects(oslot, Point { x: 2, y: 1 });
         assert_eq!(old.zombies[0].hp, 100);
         assert_eq!(old.mana(), 100);
+    }
+
+    /// Checks: mutation `enchantments` and `mut_enchantments` trigger
+    /// `hit_you_effect` (`MANA_SIPHON`) and `hit_me_effect` (`INK_GLANDS`)
+    /// spells in-wave while staying inactive on pre-gate `0.237.0`.
+    /// Why: `#354`. How: load named + inline mutation enchantments and invoke
+    /// both callbacks across `Wave::CURRENT` and `0.237.0`.
+    #[test]
+    fn mutation_hit_effects_trigger_mana_siphon_and_retaliation() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"MONSTER","id":"dummy","name":"dummy","default_faction":"zombie","aggression":100,"morale":100,"hp":100,"speed":100,"symbol":"Z","color":"green","melee_skill":10,"melee_dice":1,"melee_dice_sides":4,"flags":["SEES"]},
+                {"type":"SPELL","id":"zap_hit","name":"Zap","description":"x","effect":"target_attack","energy_source":"NONE","damage_type":"electric","valid_targets":["hostile"],"max_level":5,"min_damage":12,"max_damage":12,"min_range":1,"max_range":3,"base_energy_cost":0,"final_energy_cost":0,"base_casting_time":0,"final_casting_time":0},
+                {"type":"SPELL","id":"siphon_mana","name":"Mana","description":"x","effect":"recover_energy","effect_str":"MANA","energy_source":"NONE","valid_targets":["self"],"max_level":5,"min_damage":25,"max_damage":25,"min_range":0,"max_range":0,"base_energy_cost":0,"final_energy_cost":0,"base_casting_time":0,"final_casting_time":0},
+                {"type":"enchantment","id":"ench_siphon","hit_you_effect":[{"id":"siphon_mana","hit_self":true}]},
+                {"type":"mutation","id":"TEST_SIPHON","name":"Siphon","points":1,"description":"x","enchantments":["ench_siphon"]},
+                {"type":"mutation","id":"TEST_INK","name":"Ink","points":1,"description":"x","mut_enchantments":[{"hit_me_effect":[{"id":"zap_hit"}]}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let (mut w, slot) = setup(&data, Wave::CURRENT, true);
+        w.enable_mutations(&["TEST_SIPHON", "TEST_INK"]).unwrap();
+        w.set_mana_for_test(100);
+        w.trigger_hit_you_effects(slot, Point { x: 2, y: 1 });
+        assert_eq!(w.mana(), 125);
+        w.trigger_hit_me_effects(slot);
+        assert!(w.zombies[0].hp < 100);
+
+        let (mut old, oslot) = setup(&data, Wave::of_release("0.237.0").unwrap(), true);
+        old.enable_mutations(&["TEST_SIPHON", "TEST_INK"]).unwrap();
+        old.set_mana_for_test(100);
+        old.trigger_hit_you_effects(oslot, Point { x: 2, y: 1 });
+        old.trigger_hit_me_effects(oslot);
+        assert_eq!(old.mana(), 100);
+        assert_eq!(old.zombies[0].hp, 100);
     }
 }
