@@ -149,6 +149,21 @@ impl PartialEq for PartCache {
 
 impl Eq for PartCache {}
 
+/// Read-only overview stats for `e -> Examine vehicle` (`#528`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleOverview {
+    /// `(part_id, power_watts, working, fuel_id)`.
+    pub engines: Vec<(String, i32, bool, Option<String>)>,
+    pub battery_count: usize,
+    pub seats_total: usize,
+    pub seats_working: usize,
+    pub wheels_total: usize,
+    pub wheels_working: usize,
+    pub mass_kg: f64,
+    /// `(part_id, hp, max_hp)` of the lowest-HP-ratio damaged part.
+    pub most_damaged: Option<(String, u16, u16)>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VehiclePart {
@@ -770,6 +785,81 @@ impl World<'_> {
         }
         let item = self.map.catalog().item_definition(&def.item)?;
         Some((item.name.as_str(), item.name_context.as_deref()))
+    }
+    /// Display description of a vehicle part (falling back to its underlying item).
+    pub fn vehicle_part_description(&self, part_id: &str) -> Option<&str> {
+        let def = self.fleet.as_ref()?.data.parts().get(part_id)?;
+        if let Some(desc) = def.description() {
+            return Some(desc);
+        }
+        self.map
+            .catalog()
+            .description(crate::Described::Item, &def.item)
+            .filter(|s| !s.is_empty())
+    }
+    /// Read-only overview stats for the vehicle examine screen (`#528`).
+    pub fn vehicle_overview(&self, id: u32) -> Option<VehicleOverview> {
+        let fleet = self.fleet.as_ref()?;
+        let data = &fleet.data;
+        let v = self.vehicle(id)?;
+        let mut engines = Vec::new();
+        let mut battery_count = 0usize;
+        let mut seats_total = 0usize;
+        let mut seats_working = 0usize;
+        let mut wheels_total = 0usize;
+        let mut wheels_working = 0usize;
+        let mut most_damaged: Option<(String, u16, u16, f64)> = None;
+        let items = self.map.catalog();
+        for deck in fleet.state.decks(v.base()) {
+            for p in &deck.parts {
+                let def = data.part_def(p);
+                let max_hp = def.durability;
+                let working = p.hp > 0;
+                if def.has_flag("ENGINE") {
+                    let fuel = p.fuel.clone().or_else(|| def.fuels.first().cloned());
+                    engines.push((p.part.clone(), def.power, working, fuel));
+                }
+                if working
+                    && items
+                        .item_definition(&def.item)
+                        .is_some_and(|it| it.battery.is_some())
+                {
+                    battery_count += 1;
+                }
+                if def.has_flag("SEAT") {
+                    seats_total += 1;
+                    if working {
+                        seats_working += 1;
+                    }
+                }
+                if def.has_flag("WHEEL") {
+                    wheels_total += 1;
+                    if working {
+                        wheels_working += 1;
+                    }
+                }
+                if max_hp > 0 && p.hp < max_hp {
+                    let ratio = f64::from(p.hp) / f64::from(max_hp);
+                    if most_damaged
+                        .as_ref()
+                        .map_or(true, |&(_, _, _, best)| ratio < best)
+                    {
+                        most_damaged = Some((p.part.clone(), p.hp, max_hp, ratio));
+                    }
+                }
+            }
+        }
+        let mass_kg = self.vehicle_mass_mg(v, data) as f64 / 1_000_000.0;
+        Some(VehicleOverview {
+            engines,
+            battery_count,
+            seats_total,
+            seats_working,
+            wheels_total,
+            wheels_working,
+            mass_kg,
+            most_damaged: most_damaged.map(|(part, hp, max_hp, _)| (part, hp, max_hp)),
+        })
     }
     pub fn vehicle_capacity(&self, id: u32) -> Option<u64> {
         let v = self.whole(self.vehicle(id)?);

@@ -196,6 +196,13 @@ impl PartDefinition {
             .filter(|s| !s.is_empty())?;
         Some((text, raw["ctxt"].as_str()))
     }
+    /// Explicit BN description from JSON `description`, if declared on the part.
+    pub fn description(&self) -> Option<&str> {
+        let raw = self.extra.0.get("description")?;
+        raw.as_str()
+            .or_else(|| raw["str"].as_str())
+            .filter(|s| !s.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]

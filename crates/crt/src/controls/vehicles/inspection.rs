@@ -364,6 +364,15 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 notes.push(tr(fault.name_ko, fault.name_en).to_owned());
             }
         }
+        if !new_deck {
+            if let Some(desc) = world.vehicle_part_description(&p.part) {
+                notes.push(
+                    lang.lookup_inline(desc, None, None)
+                        .unwrap_or(desc)
+                        .to_owned(),
+                );
+            }
+        }
         slot.parts.push(Part {
             name: lang.vehicle_part_name(world, &p.part).to_owned(),
             hp: p.hp,
@@ -434,12 +443,91 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         )
         .to_owned(),
     ];
+    let overview = world.vehicle_overview(v.id);
+    if let Some(ov) = &overview {
+        if !ov.engines.is_empty() {
+            let items: Vec<String> = ov
+                .engines
+                .iter()
+                .map(|(part_id, watts, working, fuel)| {
+                    let pname = lang.vehicle_part_name(world, part_id);
+                    if !*working {
+                        format!("{pname} ({})", tr("고장", "broken"))
+                    } else if let Some(fuel_id) = fuel.as_deref() {
+                        let fname = lang.item_name_by_id(world.map().catalog(), fuel_id);
+                        format!("{pname} ({:.1} kW, {fname})", *watts as f64 / 1000.0)
+                    } else {
+                        format!("{pname} ({:.1} kW)", *watts as f64 / 1000.0)
+                    }
+                })
+                .collect();
+            summary.push(format!("{} {}", tr("엔진:", "Engines:"), items.join(", ")));
+        }
+    }
     if let Some(total) = world.vehicle_capacity(v.id).filter(|&n| n > 0) {
+        let extra = overview.as_ref().map_or(String::new(), |ov| {
+            if ov.battery_count > 0 {
+                format!(" ({})", ov.battery_count)
+            } else {
+                String::new()
+            }
+        });
         summary.push(format!(
-            "{} {}/{total} kJ",
+            "{} {}/{total} kJ{extra}",
             tr("전력", "Battery"),
             world.vehicle_charge(v.id)
         ));
+    }
+    let turrets = world.vehicle_turrets(v.id);
+    if !turrets.is_empty() {
+        let items: Vec<String> = turrets
+            .iter()
+            .filter_map(|&t| {
+                let tv = world.turret(t)?;
+                let gname = lang.item_name_of(world, tv.gun);
+                Some(format!("{gname} ({})", tv.rounds))
+            })
+            .collect();
+        if !items.is_empty() {
+            summary.push(format!("{} {}", tr("포탑:", "Turrets:"), items.join(", ")));
+        }
+    }
+    if let Some(ov) = &overview {
+        if ov.seats_total > 0 {
+            summary.push(format!(
+                "{} {}/{}",
+                tr("좌석:", "Seats:"),
+                ov.seats_working,
+                ov.seats_total
+            ));
+        }
+        if ov.wheels_total > 0 {
+            summary.push(format!(
+                "{} {}/{}",
+                tr("바퀴:", "Wheels:"),
+                ov.wheels_working,
+                ov.wheels_total
+            ));
+        }
+        summary.push(format!("{} {:.1} kg", tr("질량:", "Mass:"), ov.mass_kg));
+        if let Some(drag) = world.vehicle_effective_drag(v.base()) {
+            summary.push(format!("{} {drag:.2}", tr("저항:", "Drag:")));
+        }
+        if let Some(limit) = world.vehicle_speed_limit(v.base()) {
+            summary.push(format!(
+                "{} {limit} {}",
+                tr("제한 속도:", "Speed limit:"),
+                tr("칸/턴", "tiles/turn")
+            ));
+        }
+        if let Some((part_id, hp, max_hp)) = &ov.most_damaged {
+            let pct = u32::from(*hp) * 100 / u32::from(*max_hp);
+            summary.push(format!(
+                "{} {} ({pct}%)",
+                tr("최대 손상:", "Most damaged:"),
+                lang.vehicle_part_name(world, part_id)
+            ));
+        }
     }
     if let Some((used, total)) = world.vehicle_storage(v.id).filter(|&(_, total)| total > 0) {
         summary.push(format!(
