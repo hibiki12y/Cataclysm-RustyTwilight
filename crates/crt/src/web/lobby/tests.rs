@@ -29,6 +29,8 @@ use crate::{
     web::{AllowedHosts, ServerTimeouts, StaticRoots},
 };
 
+mod tutorial;
+
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")
 }
@@ -1422,7 +1424,6 @@ fn seed_16_longplay_lobby_saves() {
         mission.world.set_pickup_limit_capacity(true).unwrap();
         let mut session = crate::controls::Session::new(mission);
         session.set_export_language(Language::Ko);
-        session.teach();
         let prev_manual_pickup = session.mission.world.manual_pickup();
         session.mission.world.set_manual_pickup(true);
         let surface_monsters = session.mission.world.monsters().len();

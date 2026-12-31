@@ -236,11 +236,14 @@ impl Session<'_> {
 /// as from the list of food. A bottle only shows the medicine in it.
 pub(crate) fn consumed_use<'a>(world: &'a World, id: u64) -> Option<&'a UseActions> {
     let it = world.instance(id).filter(|it| it.position.is_none())?;
-    world.food(id)?;
+    let food = world.food(id)?;
     let data = world.map().catalog();
-    let inside = world.contents(id).map(|contents| contents.kind);
     let medicine = |kind| data.food_details(kind).is_some_and(|d| d.category == "MED");
-    let kind = inside.filter(|&kind| medicine(kind)).unwrap_or(it.kind);
+    let kind = if food.kind != it.kind && medicine(food.kind) {
+        food.kind
+    } else {
+        it.kind
+    };
     let uses = &world.item_definition(kind)?.uses;
     (!uses.is_empty()).then_some(uses)
 }

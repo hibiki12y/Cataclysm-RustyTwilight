@@ -170,11 +170,11 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     assert_eq!(second, encode(data, &game).unwrap());
     assert_eq!(
         auto.verified.lock().unwrap().get(&path).copied(),
-        Some(Stamp::of(&second, false))
+        Some(Stamp::of(&second, Kind::Game))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&backup).copied(),
-        Some(Stamp::of(&first, false))
+        Some(Stamp::of(&first, Kind::Game))
     );
 
     // Same-length corruption of backup must miss the stamp cache and fail.
@@ -495,11 +495,11 @@ fn autosave_save_slot_shares_verified_stamp_cache_and_detects_tampering() {
     assert_eq!(fs::read(&manual_bak).unwrap(), first);
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_path).copied(),
-        Some(Stamp::of(&second, false))
+        Some(Stamp::of(&second, Kind::Game))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_bak).copied(),
-        Some(Stamp::of(&first, false))
+        Some(Stamp::of(&first, Kind::Game))
     );
 
     let mut bad = second.clone();

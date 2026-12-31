@@ -7,7 +7,7 @@
 
 use std::{
     cell::Cell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     net::TcpStream,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -26,7 +26,7 @@ use crt_core::{Catalog, MapLibrary, Point};
 
 use super::{
     auth::{fill_random, hex_encode, set_mode, unix_now, write_atomic_private},
-    state::{LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
+    state::{tutorial_player, LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
     worlds::WorldLabel,
 };
 use crate::{
@@ -38,7 +38,7 @@ use crate::{
         Desk, Refused, Reply,
     },
     controls::Session,
-    mission::Phase,
+    mission::{tutorial::Course, Phase},
     translate::{Languages, Locale, LOCALES},
     view::{
         creation::{RunInfo, Survivor},
@@ -248,6 +248,41 @@ pub(super) fn load_session<'a>(
     Ok(session)
 }
 
+/// The tutorial goes on where the player left it. A folder that this version
+/// cannot read is put aside, which costs at most the current chapter.
+pub(super) fn load_tutorial<'a>(
+    data: &'a Catalog,
+    maps: &'a MapLibrary,
+    dir: &Path,
+    done: BTreeSet<String>,
+    lang: Language,
+) -> Result<(Session<'a>, Option<PathBuf>)> {
+    let saved = latest_save(dir).map(|(path, _)| (checkpoint::load(&path), path));
+    let (saved, load) = match saved {
+        Some((Ok(saved), path)) => (Some(saved), Some(path)),
+        Some((Err(error), _)) => {
+            eprintln!("crt --lobby put a tutorial aside: {error:#}");
+            let aside = dir.with_file_name("tutorial-unreadable");
+            let _ = fs::remove_dir_all(&aside);
+            fs::rename(dir, aside)?;
+            (None, None)
+        }
+        None => (None, None),
+    };
+    fs::create_dir_all(dir)?;
+    let game = saved.map(|saved| client::tutorial::resume(saved, data, maps));
+    let mut game = match game.transpose()?.flatten() {
+        Some(game) => game,
+        None => Course {
+            done,
+            ..Course::default()
+        }
+        .start(data, maps)?,
+    };
+    game.set_export_language(lang);
+    Ok((game, load))
+}
+
 /// Use the same two catalogs as character creation. Keep these handles for
 /// the life of the room so publishing a turn never locks the language cache.
 pub(super) fn summary_languages(languages: &Mutex<Languages>) -> [Language; 2] {
@@ -367,7 +402,8 @@ fn run_room_with_paths<'a>(
     let labels = summary_languages(&p.languages);
     let started_epoch = unix_now();
     let started = Instant::now();
-    let mut recorded_morgue = false;
+    // What happens in the tutorial is nobody's history.
+    let mut recorded_morgue = tutorial_player(&room_id).is_some();
 
     let slot = checkpoint::Slot {
         path: manual_path,

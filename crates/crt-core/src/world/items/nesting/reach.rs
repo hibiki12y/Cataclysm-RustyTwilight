@@ -241,7 +241,7 @@ impl World<'_> {
         let outer_rotten = outer.contents.is_none()
             && self
                 .food_for_npc(id)
-                .is_some_and(|f| f.freshness == crate::Freshness::Rotten);
+                .is_some_and(|f| f.id == id && f.freshness == crate::Freshness::Rotten);
         if !outer_rotten {
             let count = self
                 .pack_charges_for(outer.instance(id, false))

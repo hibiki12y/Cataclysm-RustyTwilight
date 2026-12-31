@@ -54,6 +54,21 @@ pub(super) fn valid_save_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// The tutorial of a player has a room of its own beside the campaign. The
+/// sign is in no account name.
+const TUTORIAL: &str = "~tutorial";
+/// Each player has one game of the tutorial, so it needs no key of its own.
+pub(super) const TUTORIAL_SAVE: &str = "0000000000000000";
+
+pub(super) fn tutorial_room(user: &str) -> String {
+    format!("{user}{TUTORIAL}")
+}
+
+/// The player of a tutorial room.
+pub(super) fn tutorial_player(room: &str) -> Option<&str> {
+    room.strip_suffix(TUTORIAL)
+}
+
 #[derive(Serialize)]
 pub(super) struct ActiveRoom {
     pub room_id: String,
@@ -213,6 +228,12 @@ struct Inner {
 }
 
 impl Inner {
+    /// The games that the lobby shows. Nobody watches a learner.
+    fn public(&self) -> impl Iterator<Item = &RoomSummary> {
+        let rooms = self.rooms.values().map(|room| &room.summary);
+        rooms.filter(|room| tutorial_player(&room.room_id).is_none())
+    }
+
     /// Resolve a player's save and its room under the same lock. A delayed
     /// browser tab must never be redirected to the account's next survivor.
     fn room(&self, id: &str, save_id: Option<&str>) -> Option<&RoomHandle> {
@@ -265,6 +286,14 @@ impl LobbyState {
                 dirty_broadcast: false,
             }),
         }
+    }
+
+    /// Where the tutorial of a player is kept inside their save folder, under
+    /// a fixed non-hex name so [`Self::scan_user_saves`] never lists it or
+    /// counts it toward a guest's 4-save limit, and a guest's temporary folder
+    /// cleans it up automatically on expiry.
+    pub(super) fn tutorial_save_dir(&self, user: &str) -> PathBuf {
+        self.user_saves(user).join("tutorial")
     }
 
     pub(super) fn user_saves(&self, canonical_user: &str) -> PathBuf {
@@ -328,7 +357,7 @@ impl LobbyState {
             let mut inner = self.inner.lock().ok()?;
             let id = inner.next_sub_id;
             inner.next_sub_id += 1;
-            let rooms: Vec<&RoomSummary> = inner.rooms.values().map(|r| &r.summary).collect();
+            let rooms: Vec<&RoomSummary> = inner.public().collect();
             let chat: Vec<&ChatMessage> = inner.chat.iter().collect();
             let morgue: Vec<&MorgueEntry> = inner.morgue.iter().collect();
             let payload = serde_json::json!({
@@ -366,7 +395,7 @@ impl LobbyState {
         let Ok(inner) = self.inner.lock() else {
             return (0, 0, 0, Vec::new());
         };
-        let rooms: Vec<RoomSummary> = inner.rooms.values().map(|r| r.summary.clone()).collect();
+        let rooms: Vec<RoomSummary> = inner.public().cloned().collect();
         let specs: usize = rooms.iter().map(|r| r.spectators).sum();
         (inner.connected_users, rooms.len(), specs, rooms)
     }
@@ -413,6 +442,12 @@ impl LobbyState {
             return Err("room_active");
         }
         if inner.rooms.len() + inner.starting.len() >= self.max_users {
+            return Err("lobby_full");
+        }
+        // Learners never take the last places of those who have a campaign.
+        let rooms = inner.rooms.keys().chain(&inner.starting);
+        let learners = rooms.filter(|id| tutorial_player(id).is_some()).count();
+        if tutorial_player(user).is_some() && learners >= self.max_users.div_ceil(2) {
             return Err("lobby_full");
         }
         inner.starting.insert(user.to_owned());
@@ -581,7 +616,7 @@ impl LobbyState {
         inner.last_broadcast = Some(Instant::now());
         UpdateSnapshot {
             connected_users: inner.connected_users,
-            rooms: inner.rooms.values().map(|r| r.summary.clone()).collect(),
+            rooms: inner.public().cloned().collect(),
             morgue: inner.morgue.iter().cloned().collect(),
         }
     }

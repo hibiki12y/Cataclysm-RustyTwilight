@@ -467,7 +467,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
   els.viewportPane?.setAttribute('aria-label', tr(lang, '게임 화면', 'Game viewport'));
   els.bnSidebar?.setAttribute('aria-label', tr(lang, '상태 사이드바', 'Status sidebar'));
   const scenario = canMutate && prefs?.keymap !== 'crt' && snapshot?.overmap_mini?.kind === 'scenario';
-  const prompt = scenario && (snapshot.question || snapshot.lesson);
+  const prompt = scenario && snapshot.question;
   const choices = scenario && scenarioMoveChoices(snapshot);
   const blockedKeys = snapshot?.editing || snapshot?.status?.slots?.selected != null;
   const shortcut = scenario && snapshot.map && snapshot.mode === 'move' && !snapshot.list &&
@@ -511,7 +511,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
     const survivor = snapshot?.hud?.survivor;
     els.survivorRow.hidden = !survivor;
     if (survivor) {
-      const blocked = !canMutate || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null ||
+      const blocked = !canMutate || snapshot.question || snapshot.status?.slots?.selected != null ||
         (scenario && (snapshot.editing || snapshot.hud.finished));
       els.btnCharacter.disabled = Boolean(blocked || choices || !['move', 'character'].includes(snapshot.mode));
       const charKey = scenario && els.btnCharacter.disabled ? '' : prefs?.keymap === 'crt' ? '%'
@@ -995,7 +995,8 @@ export function renderSidebar(els, state, handlers = {}) {
   // 8) Real warnings/alerts only (suppress pure place+pace duplicate)
   if (els.bnAlerts) {
     els.bnAlerts.textContent = '';
-    const rawObjective =
+    // The panel of the tutorial shows the goal already.
+    const rawObjective = snapshot?.goals ? '' :
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
     const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
@@ -1170,13 +1171,13 @@ const nearbyViews = new WeakMap();
 function nearbyEditor(snapshot) {
   const { list } = snapshot;
   if (!snapshot.editing || snapshot.overmap_mini?.kind !== 'scenario' || list?.id !== 'listitems' ||
-      !list.nearby || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return null;
+      !list.nearby || snapshot.question || snapshot.status?.slots?.selected != null) return null;
   return /^listitems:\d+:(\/|nearby-high|nearby-low)$/.exec(list.edit?.editor)?.[1] ?? null;
 }
 
 function nearbyEntries(snapshot) {
   const { list, navigation } = snapshot;
-  if (snapshot.editing || list.edit || snapshot.question || snapshot.lesson ||
+  if (snapshot.editing || list.edit || snapshot.question ||
       snapshot.status?.slots?.selected != null) return [];
   const choices = Array.isArray(list.actions) ? list.actions.filter(item =>
     item?.pick && nearbyChoice(list, item.key) === item.pick) : [];
@@ -2053,7 +2054,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     nearbyViews.set(listModal, view);
     const { onCommand, onBack, onEditSubmit } = handlers;
     const active = () => nearbyViews.get(listModal) === view && canMutate &&
-      !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null;
+      !snapshot.question && snapshot.status?.slots?.selected == null;
     handlers = {
       ...handlers,
       onCommand: pick => {
@@ -2134,7 +2135,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(ev.key)) ev.stopPropagation();
     });
     listModal.appendChild(description);
-    if (canMutate && !snapshot.question && !snapshot.lesson &&
+    if (canMutate && !snapshot.question &&
         (!document.activeElement || document.activeElement === document.body)) description.focus();
     return;
   }
@@ -2341,7 +2342,7 @@ function matchingEditor(input, edit) {
 }
 
 function composingDraft(input, snapshot) {
-  return input?.dataset?.composing && input === document.activeElement && !snapshot.question && !snapshot.lesson;
+  return input?.dataset?.composing && input === document.activeElement && !snapshot.question;
 }
 
 function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, clear) {
@@ -2448,7 +2449,7 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     form.appendChild(counter);
     form.appendChild(submitBtn);
     listModal.appendChild(form);
-    if (canMutate && !snapshot.question && !snapshot.lesson) {
+    if (canMutate && !snapshot.question) {
       queueMicrotask(() => input.focus());
     }
   }
@@ -2556,7 +2557,7 @@ function renderVehiclePlan(modal, snapshot, canMutate, lang, handlers) {
   const previous = vehicleViews.get(modal);
   const view = { zoom: previous?.zoom ?? 1 };
   vehicleViews.set(modal, view);
-  const enabled = canMutate && !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null;
+  const enabled = canMutate && !snapshot.question && snapshot.status?.slots?.selected == null;
   const active = () => enabled && vehicleViews.get(modal) === view;
   const button = (cls, label, command) => {
     const control = el('button', cls, label);
@@ -4622,7 +4623,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     modal.appendChild(el('div', 'recipe-hint bn-fg-gray', title(
       'c:재료  t:도구  Q:기능  s:기술  p:주 기술  m:습득 여부  -제외',
       'c:component  t:tool  Q:quality  s:skill  p:primary skill  m:memorized  -exclude')));
-    if (canMutate && !snapshot.question && !snapshot.lesson) queueMicrotask(() => input.focus?.());
+    if (canMutate && !snapshot.question) queueMicrotask(() => input.focus?.());
   } else if (!sheet.result && sheet.filter) {
     modal.appendChild(el('div', 'recipe-hint bn-fg-lcyan', title('필터', 'Filter') + ' · ' + sheet.filter));
   }
@@ -5112,7 +5113,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     bar.appendChild(input);
     bar.appendChild(apply);
     root.appendChild(bar);
-    if (!snapshot.question && !snapshot.lesson) queueMicrotask(() => input.focus());
+    if (!snapshot.question) queueMicrotask(() => input.focus());
   } else if (pickup) {
     const bar = el('div', 'inventory-tools');
     bar.appendChild(shortcut('/', t('필터', 'Filter'), pickupKey('/')));
@@ -5509,7 +5510,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   if (previous?.stop != null) resetTravelDialog(screenModal);
   const showNotes = snapshot?.mode === 'overmap' && snapshot.overmap_mini?.kind === 'scenario' &&
     snapshot.map_notes && handlers.keymap !== 'crt' && canSendCommand(role) && !snapshot.map && !snapshot.list &&
-    !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null;
+    !snapshot.question && snapshot.status?.slots?.selected == null;
   const notes = mapNotes.get(screenModal);
   // An atlas load can redraw the previous snapshot before Locate returns.
   // Only consume a pending dialog when a fresh note sheet arrives.
@@ -5591,7 +5592,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const keepLegend = noteButtons && notes && !searching && !notes.sheet.search;
   const legendTop = keepLegend ? screenModal.querySelector('.overmap-legend')?.scrollTop : 0;
   const tradeEdit = canMutate && snapshot.mode === 'community' && snapshot.editing &&
-    !snapshot.question && !snapshot.lesson && snapshot.trade_edit;
+    !snapshot.question && snapshot.trade_edit;
   const oldSearch = tradeEdit && matchingEditor(screenModal.querySelector('.trade-search'), tradeEdit);
   if (composingDraft(oldSearch, snapshot)) return;
   const typed = oldSearch && oldSearch === document.activeElement ? oldSearch.value : null;
@@ -5727,7 +5728,7 @@ function isDead(snapshot) {
 
 export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   const slots = snapshot?.status?.slots;
-  if (!slots || slots.selected == null || snapshot?.question || snapshot?.lesson) {
+  if (!slots || slots.selected == null || snapshot?.question) {
     slotModal.hidden = true;
     slotModal.textContent = '';
     return;
@@ -5780,35 +5781,6 @@ export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   closeBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'slot', index: null }));
   card.appendChild(closeBtn);
   slotModal.appendChild(card);
-}
-
-export function renderLessonModal(lessonModal, snapshot, role, handlers) {
-  const lesson = snapshot?.lesson;
-  if (!lesson || snapshot?.question) {
-    lessonModal.hidden = true;
-    lessonModal.textContent = '';
-    return;
-  }
-  const canMutate = canSendCommand(role);
-  lessonModal.hidden = false;
-  lessonModal.textContent = '';
-
-  const card = el('div', 'dialog-card dialog-card-wide');
-  card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-modal', 'true');
-  card.appendChild(el('h2', 'dialog-title', lesson.title ?? ''));
-  card.appendChild(el('p', 'dialog-detail dialog-body-wrap', lesson.text ?? ''));
-
-  const actions = el('div', 'dialog-single-action');
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'control-btn dialog-btn btn-accent';
-  btn.disabled = !canMutate;
-  btn.textContent = lesson.hint ?? '';
-  btn.addEventListener('click', () => handlers.onCommand({ cmd: 'back' }));
-  actions.appendChild(btn);
-  card.appendChild(actions);
-  lessonModal.appendChild(card);
 }
 
 export function renderQuestionModal(questionModal, snapshot, role, handlers) {
@@ -6472,7 +6444,7 @@ function renderScenarioHelp(modal, lang, cb) {
       ['}', tr(lang, '사이드바 스타일 전환', 'Cycle sidebar style')],
       ['Esc', tr(lang, '메뉴', 'Menu')],
     ].filter(([key]) => resolveWatcherKeyAction({ key: key === 'Esc' ? 'Escape' : key.split(' / ')[0] }, snapshot))]];
-  } else if (slots?.selected != null && !snapshot.question && !snapshot.lesson) {
+  } else if (slots?.selected != null && !snapshot.question) {
     const entries = [
       ['↑ / ↓', tr(lang, '이전 / 다음 슬롯', 'Previous / next slot')],
       ['1 – 4', tr(lang, '슬롯 선택', 'Select a slot')],
@@ -6854,6 +6826,12 @@ function boundAction(snapshot, lang, [id, ko, en], bindings) {
   return { id, key, label: tr(lang, ko, en), pick, local };
 }
 
+/** One entry of the menu, for a front end part that names an action. */
+export function gameAction(id, snapshot, lang, bindings) {
+  const entry = ACTION_BY_ID.get(id);
+  return entry ? boundAction(snapshot, lang, entry, bindings) : null;
+}
+
 /** The active level of the menu, shared by pointer and keyboard navigation. */
 export function buildActionMenuItems(snapshot, lang, category = '', keymap = 'bn', bindings) {
   const actions = Array.isArray(snapshot?.actions) ? snapshot.actions : [];
@@ -6865,7 +6843,7 @@ export function buildActionMenuItems(snapshot, lang, category = '', keymap = 'bn
   // Keep prompts (including theft, blocked stairs and driving) contextual.
   if (keymap !== 'bn' || !snapshot?.map || snapshot.mode !== 'move' || !bnAction('action_menu', snapshot)
     || !actions.length || actions.some(row => row.pick?.cmd === 'key')) return actions;
-  if (snapshot.question || snapshot.lesson || snapshot.editing || snapshot.status?.slots?.selected != null
+  if (snapshot.question || snapshot.editing || snapshot.status?.slots?.selected != null
     || snapshot.status?.route) return [];
 
   const bind = entry => boundAction(snapshot, lang, entry, bindings);
@@ -7049,7 +7027,7 @@ export function buildPauseMenuItems(state, handlers) {
   const showLogout = state.showLogout !== undefined ? Boolean(state.showLogout) : Boolean(state.gateway);
 
   const game = state.snapshot;
-  const interactive = canMutate && hasSnapshot && !game.question && !game.lesson && slots?.selected == null;
+  const interactive = canMutate && hasSnapshot && !game.question && slots?.selected == null;
   const available = id => game?.actions?.some(row => row.pick?.cmd === 'panel' && row.pick.id === id);
   // BN puts help, configuration and game actions before saving. Keep the
   // server's account and save-slot controls together below the game menu.

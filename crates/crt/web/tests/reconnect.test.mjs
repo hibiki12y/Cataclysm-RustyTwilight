@@ -67,7 +67,7 @@ async function client(t, prefs) {
     }
   }
   const elements = new Map([
-    'map-canvas', 'cursor-banner', 'list-modal', 'screen-modal', 'slot-modal', 'lesson-modal',
+    'map-canvas', 'cursor-banner', 'list-modal', 'screen-modal', 'slot-modal', 'goal-panel',
     'question-modal', 'status-banner', 'look-overlay', 'zoom-value', 'role-badge', 'btn-lobby',
   ].map(id => [id, new Node()]));
   const document = Object.assign(new Events(), {

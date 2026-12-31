@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crt_core::{FigureKind, ItemInstance, Named, World};
 use serde::Serialize;
 
-use super::{comparison::ComparedItem, vessel_drink};
+use super::comparison::ComparedItem;
 use crate::{
     client::Command,
     controls::{
@@ -368,14 +368,13 @@ impl View {
                     0 => self.language.text("무한", "indefinite").to_owned(),
                     seconds => self.shelf_life(seconds),
                 };
-                // BN measures one serving, and of a drink without its vessel.
-                let drink = vessel_drink(world, it.id);
-                let of_drink = drink.and_then(|(kind, servings)| {
-                    let def = world.item_definition(kind)?;
-                    Some((def.volume_for(servings), servings.into()))
+                // BN measures one serving, and of contained food without its vessel.
+                let of_inside = food.filter(|f| f.id != it.id).and_then(|f| {
+                    let def = world.item_definition(f.kind)?;
+                    Some((def.volume_for(f.portions), u32::from(f.portions)))
                 });
                 let (ml, servings) =
-                    of_drink.unwrap_or_else(|| (world.dimensions(it).1, world.pickup_units(it)));
+                    of_inside.unwrap_or_else(|| (world.dimensions(it).1, world.pickup_units(it)));
                 let volume = ml as f64 / 1000. / f64::from(servings.max(1));
                 return vec![
                     kcal.map_or_else(String::new, |(kcal, _)| signed(kcal)),

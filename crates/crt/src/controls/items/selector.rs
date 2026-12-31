@@ -37,6 +37,10 @@ pub(in crate::controls) fn matches_filter(world: &World, it: ItemInstance, filte
         aliases.push('\n');
         aliases.push_str(&names(world, stack.kind));
     }
+    for inside in world.nested(it.id).filter(|n| n.depth == 1) {
+        aliases.push('\n');
+        aliases.push_str(&names(world, inside.kind));
+    }
     let Some(item) = world.loot_item(it.id) else {
         return false;
     };

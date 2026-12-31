@@ -1898,7 +1898,7 @@ button.cs-box-title {
   overflow-wrap: anywhere;
 }
 
-/* === Floating curses overlays (Pause, Options, Help, Log, Action Menu, Slots, Lesson, Question) === */
+/* === Floating curses overlays (Pause, Options, Help, Log, Action Menu, Slots, Question) === */
 .overlay-backdrop {
   position: fixed;
   inset: 0;
@@ -1911,7 +1911,6 @@ button.cs-box-title {
 }
 
 .overlay-top { z-index: 60; }
-.overlay-lesson { z-index: 55; }
 .overlay-menu { z-index: 45; }
 .overlay-help { z-index: 50; }
 .overlay-log { z-index: 48; }
@@ -4720,7 +4719,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal[data-nearby="true"] {
     position: fixed; inset: 0 0 0 auto; width: var(--sidebar-w); height: 100dvh; padding: 8px; border: 1px solid var(--bn-white);
   }
-  .sidebar:has(> .look-sheet:not([hidden])) > :not(.look-sheet, .bn-map) { display: none; }
+  .sidebar:has(> .look-sheet:not([hidden])) > :not(.look-sheet, .goal-panel, .bn-map) { display: none; }
   .app-shell:has(.look-sheet:not([hidden])) :is(#cursor-banner, #look-overlay) { display: none; }
   .look-sheet-title {
     position: absolute;
@@ -4798,4 +4797,33 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .om-bn-key:disabled { cursor: default; }
   .om-bn-key:hover:not(:disabled) { background: var(--bn-select); }
   .om-bn-foot { order: 2; margin-top: auto; }
+}
+
+/* The tutorial stands above the sidebar, so it never covers the map. */
+.goal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  padding: 6px 8px;
+  border: 1px solid var(--bn-yellow);
+  background: var(--bn-black);
+  color: var(--bn-white);
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.goal-panel p { margin: 0; }
+.goal-head { display: flex; align-items: center; gap: 6px; }
+.goal-chapter { flex: 1 1 auto; min-width: 0; color: var(--bn-yellow); }
+.goal-list { margin: 0; padding: 0; list-style: none; color: var(--bn-gray); }
+.goal-now { display: grid; gap: 2px; }
+.goal-panel .goal-text { color: var(--bn-lgreen); font-weight: 700; }
+.goal-panel .goal-failed { color: var(--bn-lred); }
+.goal-hint { color: var(--bn-lcyan); }
+.goal-hint-mark { color: var(--bn-yellow); }
+.goal-action { align-self: flex-start; }
+.goal-panel .goal-action.is-lit { background: var(--bn-yellow); color: var(--bn-black); }
+@media (max-width: 680px) {
+  .goal-panel { margin: 0 -9px; padding: 4px 9px 6px; border-width: 0 0 1px; }
 }

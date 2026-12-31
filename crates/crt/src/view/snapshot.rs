@@ -54,9 +54,9 @@ pub(crate) struct Snapshot {
     /// save, load, slot and quit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Prompt>,
-    /// The tutorial lesson that covers the game.
+    /// The goals of the tutorial beside the game.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lesson: Option<tutorial::Card>,
+    pub goals: Option<tutorial::GoalPanel>,
     /// The route, the save slots and the last refusal of this front end.
     pub status: Status,
     /// Draw the scene. Otherwise the screen replaces it.
@@ -2060,14 +2060,24 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
         } else {
             "scen_desc_male"
         };
-        if let Some(intro) = game.character_notes().intro.as_deref() {
+        // A chapter of the tutorial tells its own story.
+        let chapter = game.course.as_ref().map(|course| course.current().intro);
+        let intro = game.character_notes().intro.as_deref();
+        let text = match (chapter, intro) {
+            (Some([ko, en]), _) => Some(language.text(ko, en).to_owned()),
+            (None, Some(intro)) => {
+                Some(language.creation_description("scenario", intro, Some(context), female))
+            }
+            (None, None) => None,
+        };
+        if let Some(text) = text {
             entries.push(LogEntry {
                 id: 0,
                 at: 0,
                 count: 1,
                 tone: Tone::Plain,
                 age: Age::of(0, began, now),
-                text: language.creation_description("scenario", intro, Some(context), female),
+                text,
             });
         }
     }
@@ -2605,6 +2615,8 @@ impl Snapshot {
         };
         let mut scene = Scene::new(&seen);
         scene.flashes = Flashes::new(&seen, &view);
+        // The browser has a clock of its own for the hints.
+        scene.marks.extend(panels::goal_mark(game).filter(|_| !web));
         scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         let actions = language.choices_with(game, prepared.list.as_ref());
@@ -2743,7 +2755,7 @@ impl Snapshot {
             mode: game.mode,
             action: game.action_number(),
             question: question::prompt(game, language).or_else(|| view.meal_question(game)),
-            lesson: tutorial::card(game, language),
+            goals: tutorial::GoalPanel::new(game, language, web),
             status,
             map: map_mode(game),
             editing: game.editing(),

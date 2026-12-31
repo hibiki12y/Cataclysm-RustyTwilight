@@ -2,7 +2,7 @@
 import {
   STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
   indexCatalog, keepValid, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
-  purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, validName, validSeed,
+  purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, suggestCharacter, stepStat, validName, validSeed,
 } from './creation-model.js';
 import { horizon } from './horizon.js';
 import { NEW_GAME_ITEMS } from './lobby-protocol.js';
@@ -163,7 +163,7 @@ export class CharacterCreator {
     this.refusal = null;
     this.notice = this.lost = '';
     this.confirming = false;
-    this.step = roll || method === 'resume' ? 'overview' : 'points';
+    this.step = roll || ['resume', 'beginner'].includes(method) ? 'overview' : 'points';
     this.sortByName = { scenario: false, profession: false };
     this.pickingPreset = method === 'preset';
     this.resetSelection();
@@ -182,6 +182,11 @@ export class CharacterCreator {
       }
       if (guest) this.copyGuestPreset();
       if (roll) rollCharacter(catalog, this.draft, method === 'default');
+      if (method === 'beginner') {
+        suggestCharacter(catalog, this.draft.character);
+        this.notice = this.tr('첫 생존자로 무난한 조합입니다. 무엇이든 바꿀 수 있습니다.',
+          'A good first survivor. You can change anything.');
+      }
       if (!direct) this.shell();
       this.refresh(0, roll, direct);
     } catch {

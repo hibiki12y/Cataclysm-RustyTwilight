@@ -79,7 +79,7 @@ impl World<'_> {
                 ..Default::default()
             })?;
         }
-        if scene.starting_resident(self.map.catalog()) {
+        if scene.starting_resident(self.map.catalog()) && !self.on_practice_ground() {
             if self.scenario_origin().is_some() {
                 self.start_scenario_resident(seed, landing)?;
             } else {

@@ -345,7 +345,6 @@ impl Session<'_> {
                 || !can_drop
                 || self.mission.phase.finished()
                 || self.mode != Mode::Move
-                || !self.lessons.is_empty()
             {
                 return Ok(());
             }

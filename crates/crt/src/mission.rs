@@ -16,8 +16,6 @@ mod ranged;
 mod refuge;
 mod sector;
 pub(crate) mod tutorial;
-#[cfg(feature = "graphics")]
-pub(crate) use tutorial::{save_path as tutorial_path, session as tutorial_session};
 mod unfinished;
 
 use campaign::Campaign;
@@ -191,8 +189,8 @@ pub struct Start<'s> {
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
-    /// The tutorial game, which is a campaign in its own house.
-    pub tutorial: bool,
+    /// A chapter of the tutorial, a scenario world of its own.
+    pub(crate) tutorial: Option<&'static tutorial::Chapter>,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
     pub sector: Option<&'s str>,
@@ -231,7 +229,6 @@ impl Start<'_> {
         self.frontier_spawns.unwrap_or_else(|| {
             self.campaign
                 && !self.scenario_world
-                && !self.tutorial
                 && crt_core::overmap::Frontier::supports_frontier_spawns(self.campaign_rules.wave())
         })
     }
@@ -268,7 +265,6 @@ impl Start<'_> {
                     && crt_core::overmap::Frontier::supports_frontier_spawns(
                         self.campaign_rules.wave()
                     )
-                    && !self.tutorial
                     && !legacy_start
                     && self.bn_import.is_none()
                     && self.site.is_none()
@@ -288,7 +284,6 @@ impl Start<'_> {
         ensure!(
             self.frontier_spawns != Some(true)
                 || (self.campaign
-                    && !self.tutorial
                     && crt_core::overmap::Frontier::supports_frontier_spawns(
                         self.campaign_rules.wave(),
                     )),
@@ -638,15 +633,10 @@ impl Start<'_> {
                 }
                 Some(profile)
             } else if self.campaign_rules >= CampaignRules::Character {
-                let mut profile = crt_core::character::CharacterProfile::valley(
+                Some(crt_core::character::CharacterProfile::valley(
                     self.survivor.context("missing campaign survivor")?,
                     beginning.day,
-                );
-                if self.tutorial {
-                    profile.skills.insert("gun".into(), 5);
-                    profile.traits.insert("QUICK".into());
-                }
-                Some(profile)
+                ))
             } else {
                 None
             };
@@ -660,23 +650,30 @@ impl Start<'_> {
             };
             let (mut game, generated) = if let Some(location) = location {
                 let scene = &origin.as_ref().context("missing scenario")?.0;
-                let (mut world, site) = World::new_scenario_with_outfits(
-                    data,
-                    maps.context("missing scenario maps")?,
-                    crt_core::overmap::ScenarioStart {
-                        seed,
-                        location: &location,
-                        bordered,
-                        map_extra: scene.map_extra.as_deref(),
-                        survivor: self.survivor.context("missing survivor")?,
-                        wave: self
-                            .campaign_rules
-                            .wave()
-                            .context("missing scenario rules")?,
-                    },
-                    version != StartVersion::LooseNpcOutfits,
-                    self.single_layers,
-                )?;
+                let maps = maps.context("missing scenario maps")?;
+                let survivor = self.survivor.context("missing survivor")?;
+                let wave = self.campaign_rules.wave();
+                let wave = wave.context("missing scenario rules")?;
+                let (mut world, site) = match self.tutorial {
+                    Some(chapter) => {
+                        let ground = chapter.ground()?;
+                        World::new_practice(data, maps, ground, (seed, survivor, wave))?
+                    }
+                    None => World::new_scenario_with_outfits(
+                        data,
+                        maps,
+                        crt_core::overmap::ScenarioStart {
+                            seed,
+                            location: &location,
+                            bordered,
+                            map_extra: scene.map_extra.as_deref(),
+                            survivor,
+                            wave,
+                        },
+                        version != StartVersion::LooseNpcOutfits,
+                        self.single_layers,
+                    )?,
+                };
                 world.set_weapon_wear(self.weapon_wear);
                 self.pickup.configure(&mut world);
                 let game = Mission {
@@ -791,7 +788,7 @@ impl Start<'_> {
                 self.campaign_rules,
                 // Absolute maps cross their actual edges. Only the older
                 // region generator needs a gate pointing to each road.
-                nearby.is_some() || self.tutorial || self.scenario_world,
+                nearby.is_some() || self.scenario_world,
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.scenario_world = self.scenario_world;
@@ -801,9 +798,7 @@ impl Start<'_> {
                 .and_then(|start| start.building.as_ref())
                 .map(|start| start.building.clone());
             campaign.start_site = start_site;
-            if self.tutorial {
-                campaign.tutorial();
-            }
+            campaign.tutorial = self.tutorial;
             if let Some(id) = self.site.or(shaft.then_some("water_tower")) {
                 ensure!(
                     campaign.start_site.is_none(),
@@ -928,7 +923,7 @@ impl Start<'_> {
                         game.world.enable_parasites()?;
                     }
                 }
-                if nearby.is_none() && campaign.start_site.is_none() && !self.tutorial {
+                if nearby.is_none() && campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
                 }
             }
@@ -950,7 +945,7 @@ impl Start<'_> {
                         .learned
                         .extend(save.learned_recipes().map(str::to_owned));
                 }
-                if origin.is_none() && nearby.is_none() && !self.tutorial {
+                if origin.is_none() && nearby.is_none() {
                     let home = game
                         .valley
                         .as_ref()
@@ -1089,7 +1084,7 @@ impl Start<'_> {
                 if !game.world.senses_enabled() {
                     game.world.enable_senses(calendar)?;
                 }
-                if (self.tutorial || game.scenario_world() || game.imported_world())
+                if (game.scenario_world() || game.imported_world())
                     && game.world.in_wave(crt_core::gates::B_OWN_LIGHT)
                 {
                     game.world.withhold_lamp()?;
@@ -1120,13 +1115,10 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::TankLiquids {
                     game.world.enable_tank_liquids()?;
                 }
-                if self.tutorial {
-                    game.world.populate_vehicle_sections(Some(&[]), seed)?;
-                }
             }
-            let companions = nearby.is_some()
-                || !self.tutorial && game.world.in_wave(crt_core::gates::ROBOT_NEW_GAMES);
-            if self.campaign_rules >= CampaignRules::Community && !self.tutorial {
+            let companions =
+                nearby.is_some() || game.world.in_wave(crt_core::gates::ROBOT_NEW_GAMES);
+            if self.campaign_rules >= CampaignRules::Community {
                 if let Some(save) = nearby {
                     match maps.filter(|maps| maps.has_rules()) {
                         Some(maps) => save.populate_nearby_drawing(&mut game.world, maps, seed)?,
@@ -1137,7 +1129,7 @@ impl Start<'_> {
                 } else {
                     let opening = origin
                         .as_ref()
-                        .filter(|_| self.quest_giver.is_none())
+                        .filter(|_| self.quest_giver.is_none() && self.tutorial.is_none())
                         .map(|(scene, job)| scene.opening_missions(job, data))
                         .unwrap_or_default();
                     let primary = opening.first().map(|q| q.id.as_str());
@@ -1302,7 +1294,7 @@ impl Start<'_> {
                 game.world.start_random_npcs(self.random_npcs, seed)?;
             }
             if self.campaign_rules >= CampaignRules::Traps {
-                if game.campaign.as_ref().is_some_and(Campaign::starts_away) || self.tutorial {
+                if game.campaign.as_ref().is_some_and(Campaign::starts_away) {
                     game.world.prepare_traps(seed)?;
                 } else {
                     game.world.enable_traps(seed)?;
@@ -1321,7 +1313,7 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::WebFields {
                 game.world.enable_web_fields()?;
-                if self.campaign_rules >= CampaignRules::ResidentWebs && !self.tutorial {
+                if self.campaign_rules >= CampaignRules::ResidentWebs {
                     game.world.enable_resident_webs()?;
                 }
                 if self.campaign_rules >= CampaignRules::AnimalMounts {
@@ -1378,6 +1370,9 @@ impl Start<'_> {
                 game.world
                     .apply_scenario_start(&scene, &job, seed, landing)?;
                 game.world.apply_profession_start(&job)?;
+            }
+            if let Some(chapter) = self.tutorial {
+                chapter.prepare(&mut game.world)?;
             }
             game.tell_known_recipes();
             if let Some(save) = nearby {
@@ -1580,22 +1575,14 @@ impl<'a> Mission<'a> {
             "a shelter kit requires survival without a separate shelter item"
         );
         let region = Overmap::new(seed);
-        let (start, battery, relay) = if options.tutorial {
-            (tutorial::PLAYER, tutorial::PLAYER, tutorial::STAIRS)
-        } else {
-            (
-                region.landmark(Site::Shelter).context("no shelter")?,
-                region.landmark(Site::Depot).context("no depot")?,
-                region.landmark(Site::Tower).context("no tower")?,
-            )
-        };
+        let start = region.landmark(Site::Shelter).context("no shelter")?;
+        let battery = region.landmark(Site::Depot).context("no depot")?;
+        let relay = region.landmark(Site::Tower).context("no tower")?;
         let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
         let nearby = options.bn_import.filter(|s| s.has_world());
         let scenario = options.character.is_some_and(|o| o.map_start);
         let mut world = if let Some(save) = nearby {
             save.build_nearby_with_seed(catalog, seed)?
-        } else if options.tutorial {
-            tutorial::ground(catalog)?
         } else {
             let mut map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
                 region.generate_layered(catalog)?
@@ -1632,14 +1619,11 @@ impl<'a> Mission<'a> {
                 Some(save) => world.import_survivor(save)?,
                 None => world.set_survivor(player)?,
             }
-            if !homestead && !options.tutorial {
+            if !homestead {
                 world.set_charger(start)?;
             }
             world.set_weapon_wear(weapon_wear);
-            if options.tutorial {
-                tutorial::stock(&mut world)?;
-                (None, None)
-            } else if nearby.is_some() {
+            if nearby.is_some() {
                 if world.in_wave(crt_core::gates::B_IMPORT_SEED) {
                     world.seed_combat(seed);
                 }

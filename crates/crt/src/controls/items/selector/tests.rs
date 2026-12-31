@@ -210,6 +210,86 @@ fn filtered_nearby_meal_keeps_its_warning_and_source() {
     assert_same(&copy, &replayed, "meal history");
 }
 
+/// What: sealed canned food (`can_beans` nested in `can_medium` by real mapgen)
+/// appears in the `E` eat selector, matches English and Korean content filters,
+/// unseals on the first serving, and survives checkpoint save/restore.
+/// Why: BN lists containers holding comestibles in `Consume item` and unseals
+/// them on the first bite without requiring a can opener.
+/// How: start tutorial chapter 3 (`body`), step beside the table with
+/// mapgen-spawned `can_beans` inside `can_medium`, filter the `eat` selector by
+/// `"beans"` and `"콩"`, eat one serving, reload the checkpoint, and eat the
+/// final serving leaving empty `can_medium_unsealed`.
+#[test]
+fn canned_solid_food_appears_in_eat_selector_filters_and_reloads() {
+    let (data, maps) = crate::client::tests::checkout();
+    let chapter = crate::mission::tutorial::Chapter::find("body").unwrap();
+    let mut run = Box::new(chapter.session(data, maps, Default::default()).unwrap());
+    let mut desk = Table::new(&run);
+    // Walk from (11,10) to (14,11), adjacent to the table at (15,11).
+    for key in [Input::Down, Input::Right, Input::Right, Input::Right] {
+        desk.press(key, &mut run);
+    }
+    let can = crate::mission::tutorial::Scene::new(&run)
+        .find("can_beans", true)
+        .expect("mapgen must place can_beans on the table");
+    assert_eq!(
+        run.mission
+            .world
+            .item_id(run.mission.world.instance(can).unwrap().kind),
+        "can_medium"
+    );
+
+    // Must appear in the `eat` selector and match content filters in EN and KO.
+    desk.done(Command::Action { id: "eat".into() }, &mut run);
+    assert!(
+        run.menu
+            .rows(&run.mission.world, run.mode)
+            .iter()
+            .any(|it| it.id == can),
+        "sealed can of beans must appear in eat selector"
+    );
+    for query in ["beans", "콩"] {
+        desk.press(Input::Char('/'), &mut run);
+        desk.done(Command::Text { text: query.into() }, &mut run);
+        desk.press(Input::Enter, &mut run);
+        assert!(
+            run.menu
+                .rows(&run.mission.world, run.mode)
+                .iter()
+                .any(|it| it.id == can),
+            "eat filter {query:?} must match canned beans"
+        );
+    }
+    desk.press(Input::Esc, &mut run);
+
+    // Eat 1st serving -> unseals can_medium into can_medium_unsealed with 1 serving left.
+    select(&mut desk, &mut run, "eat", can);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(
+        run.mission
+            .world
+            .item_id(run.mission.world.instance(can).unwrap().kind),
+        "can_medium_unsealed"
+    );
+    assert_eq!(run.mission.world.food(can).unwrap().portions, 1);
+
+    // Checkpoint round-trip preserves the half-eaten unsealed can.
+    let bytes = crate::checkpoint::encode(data, &run).unwrap();
+    let mut copy = Box::new(crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap());
+    assert_same(&run, &copy, "half-eaten canned beans");
+
+    // Eat 2nd serving -> leaves empty can_medium_unsealed, no longer in eat selector.
+    select(&mut desk, &mut copy, "eat", can);
+    desk.press(Input::Enter, &mut copy);
+    assert!(copy.mission.world.food(can).is_none());
+    assert_eq!(
+        copy.mission
+            .world
+            .item_id(copy.mission.world.instance(can).unwrap().kind),
+        "can_medium_unsealed"
+    );
+}
+
 /// What: Enter at the question before a meal answers No, and Y eats. Why: BN's
 /// `query_yn` starts on No. How: a new survivor is not thirsty, so an apple
 /// asks; answer with each key.

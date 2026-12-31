@@ -33,7 +33,10 @@ import { creationError } from './creation-model.js';
 import { WorldMaker } from './world.js';
 import { WorldRefused, loadMods, worldError } from './world-model.js';
 import { horizon } from './horizon.js';
-import { getSafeStorage, loadPreferences, resolveInitialLanguage, savePreferences, validSaveId } from './protocol.js';
+import {
+  getSafeStorage, loadPreferences, loadTutorial, resolveInitialLanguage, savePreferences, saveTutorial,
+  tutorialRoom, validSaveId,
+} from './protocol.js';
 
 const LANG_KEY = 'crt_lobby_lang';
 
@@ -109,6 +112,16 @@ const els = {
   btnResumeRoom: document.getElementById('btn-resume-room'),
   savedCharacters: document.getElementById('saved-characters'),
   loadError: document.getElementById('load-error'),
+  tutorialCard: document.getElementById('tutorial-card'),
+  tutorialTitle: document.getElementById('tutorial-title'),
+  tutorialText: document.getElementById('tutorial-text'),
+  tutorialError: document.getElementById('tutorial-error'),
+  btnTutorialStart: document.getElementById('btn-tutorial-start'),
+  btnTutorialCreate: document.getElementById('btn-tutorial-create'),
+  tutorialOffer: document.getElementById('tutorial-offer'),
+  tutorialOfferText: document.getElementById('tutorial-offer-text'),
+  btnOfferStart: document.getElementById('btn-offer-start'),
+  btnOfferDecline: document.getElementById('btn-offer-decline'),
   resumeEmpty: document.getElementById('resume-empty'),
   playCard: document.getElementById('play-card'),
   playTitle: document.getElementById('play-title'),
@@ -183,10 +196,15 @@ const accountKey = () => currentUser ? 'account.' + currentUser.id : 'guest';
 const hasDraft = () => pendingDrafts.has(accountKey());
 let loadingSave = false;
 let loadAfterLogin = false;
+let tutorialAfterLogin = false;
+let startingTutorial = false;
+let guestMinutes = 0;
 let statusVersion = 0;
 
 // BN main-menu state: only one submenu popup visible above the menu bar; Esc reveals stark title.
-let activeMenu = { '#load': 'load', '#runs': 'runs', '#watch': 'watch' }[window.location.hash] ?? 'play';
+let activeMenu = {
+  '#load': 'load', '#runs': 'runs', '#watch': 'watch', '#tutorial': 'tutorial',
+}[window.location.hash] ?? 'play';
 let popupOpen = true;
 let selectedChoice = 0;
 /** @type {number | null} */
@@ -412,6 +430,7 @@ function renderPopupVisibility() {
   els.motdPanel.hidden = !show('motd');
   els.playCard.hidden = !show('play');
   els.resumeCard.hidden = !show('load');
+  els.tutorialCard.hidden = !show('tutorial');
   els.gamesPanel.hidden = !show('watch');
   els.chatPanel.hidden = !show('chat');
   els.morguePanel.hidden = !show('runs');
@@ -473,6 +492,7 @@ function renderMotdContent() {
     ['← / →', tr('메뉴 이동', 'Move menu')],
     ['M', tr('공지 열기', 'Open MOTD')],
     ['N', tr('새 게임 · 캐릭터 생성', 'New Game / Character creation')],
+    ['T', tr('튜토리얼', 'Tutorial')],
     ['L', tr('이어하기 / 방 복귀', 'Load / resume room')],
     ['W', tr('실시간 관전 목록', 'Live games list')],
     ['C', tr('로비 채팅 입력', 'Lobby chat')],
@@ -537,6 +557,92 @@ function renderResumeCard() {
     login.addEventListener('click', signInToLoad);
     els.resumeEmpty.replaceChildren(login);
   }
+}
+
+/** The way into the tutorial. */
+function renderTutorial() {
+  const { offered, done } = loadTutorial(getSafeStorage(window));
+  els.tutorialTitle.textContent = tr('튜토리얼', 'TUTORIAL');
+  els.tutorialText.textContent = guestMinutes
+    ? tr(
+      '걷기부터 살아남기까지, 짧은 장으로 나누어 직접 해 보며 배웁니다. 가입하지 않아도 되고, 여기서는 죽어도 잃는 것이 없습니다.',
+      'From the first steps to staying alive, in short chapters that you play yourself. No account needed, and nothing is lost when you die here.',
+    )
+    : tr(
+      '걷기부터 살아남기까지, 짧은 장으로 나누어 직접 해 보며 배웁니다. 여기서는 죽어도 잃는 것이 없습니다.',
+      'From the first steps to staying alive, in short chapters that you play yourself. Nothing is lost when you die here.',
+    );
+  els.btnTutorialStart.textContent = startingTutorial ? tr('여는 중…', 'Opening…')
+    : done.length ? tr('이어서 배우기', 'Go on learning') : tr('튜토리얼 시작', 'Start the tutorial');
+  els.btnTutorialCreate.textContent = tr('내 캐릭터 만들기', 'Make my own survivor');
+  // Only a browser without any trace of a campaign gets the first-visit offer.
+  els.tutorialOffer.hidden = offered || Boolean(activeRoom) || saves.length > 0 || pendingDrafts.size > 0;
+  els.tutorialOfferText.textContent = guestMinutes
+    ? tr('이 게임이 처음인가요? 가입 없이 바로 배울 수 있습니다.',
+      'New to this game? You can learn it right away, without an account.')
+    : tr('이 게임이 처음인가요? 짧은 튜토리얼로 조작을 익힐 수 있습니다.',
+      'New to this game? Learn the controls in short tutorial chapters.');
+  els.btnOfferStart.textContent = startingTutorial ? tr('여는 중…', 'Opening…') : tr('튜토리얼 시작', 'Start the tutorial');
+  els.btnOfferDecline.textContent = tr('괜찮습니다', 'No, thanks');
+  els.btnTutorialStart.disabled = els.btnOfferStart.disabled = startingTutorial;
+}
+
+function declineTutorial() {
+  const storage = getSafeStorage(window);
+  saveTutorial(storage, { ...loadTutorial(storage), offered: true });
+  renderTutorial();
+  els.creationList.querySelector('.is-selected')?.focus();
+}
+
+function signInForTutorial() {
+  tutorialAfterLogin = true;
+  loadAfterLogin = false;
+  setAuthMode('login');
+  selectMenu('account', true);
+}
+
+async function startTutorial() {
+  if (startingTutorial || creator.isOpen) return;
+  if (!currentUser && !guestMinutes) return signInForTutorial();
+  startingTutorial = true;
+  setBanner(els.tutorialError, '');
+  selectMenu('tutorial');
+  const storage = getSafeStorage(window);
+  const known = loadTutorial(storage);
+  saveTutorial(storage, { ...known, offered: true });
+  renderTutorial();
+  try {
+    const res = await fetch('/api/lobby/play', {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'tutorial', done: known.done, expected_user: currentUser?.id ?? null }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && !guestMinutes) {
+      startingTutorial = false;
+      currentUser = null;
+      await fetchStatus();
+      return signInForTutorial();
+    }
+    if (!res.ok || !data.ok || !tutorialRoom(data.room_id) || !validSaveId(data.save_id)) {
+      throw new Error(data.error || 'offline');
+    }
+    navigateTo(`/play?room=${encodeURIComponent(data.room_id)}&role=player&save_id=${data.save_id}`);
+  } catch (error) {
+    if (error.message === 'account_changed') fetchStatus();
+    setBanner(els.tutorialError, () => (['account_changed', 'lobby_full'].includes(error.message)
+      ? creationError(error.message, lang)
+      : tr('튜토리얼을 열지 못했습니다. 잠시 후 다시 시도하세요.', 'Could not open the tutorial. Please try again later.')));
+  } finally {
+    startingTutorial = false;
+    renderTutorial();
+  }
+}
+
+/** After the tutorial: a survivor that is good for a beginner. */
+function openSuggestion() {
+  if (activeRoom || hasDraft()) return openCreation(0);
+  creator.open({ lang, account: accountKey(), method: 'beginner' });
 }
 
 function renderChoices() {
@@ -711,6 +817,7 @@ function renderAll() {
   renderStaticText();
   renderHeader();
   renderResumeCard();
+  renderTutorial();
   renderMenuBar();
   renderChoices();
   renderRooms();
@@ -735,6 +842,7 @@ function selectMenu(id, activate = false, toggleIfSame = false) {
     if (!currentUser) return signInToLoad();
   }
   if (id === 'play' && activate) return openCreation(selectedChoice);
+  if (id === 'tutorial' && activate) return startTutorial();
   renderMenuBar();
   renderFooter();
   if (id === 'watch' && activate) {
@@ -797,6 +905,8 @@ async function fetchStatus() {
     connectedUsers = Number(data.connected_users) || 0;
     maxUsers = Number(data.max_users) || DEFAULT_MAX_USERS;
     motd = typeof data.motd === 'string' ? data.motd : '';
+    guestMinutes = Number.isFinite(data.guest_idle_seconds) && data.guest_idle_seconds > 0
+      ? Math.ceil(data.guest_idle_seconds / 60) : 0;
     const previousUser = currentUser?.id;
     currentUser = data.user && typeof data.user.id === 'string' ? data.user : null;
     // A login in another tab changes the shared cookie, not the identity
@@ -823,6 +933,7 @@ async function fetchStatus() {
     }
     if (maker.isOpen && maker.user && maker.user !== currentUser?.id) maker.close();
     renderHeader();
+    renderTutorial();
     renderMenuBar();
     renderRooms();
     if (!els.resumeCard.contains(document.activeElement) || previousUser !== currentUser?.id ||
@@ -934,6 +1045,7 @@ function setAuthMode(mode) {
 
 function signInToLoad() {
   loadAfterLogin = true;
+  tutorialAfterLogin = false;
   setAuthMode('login');
   selectMenu('account', true);
 }
@@ -944,6 +1056,7 @@ function returnToDraft() {
   if (!pending) return;
   pendingDrafts.delete(owner);
   loadAfterLogin = false;
+  tutorialAfterLogin = false;
   activeMenu = 'play';
   popupOpen = true;
   setAuthMode('login');
@@ -992,15 +1105,19 @@ async function submitAuth() {
       pendingDrafts.delete('guest');
     }
     setAuthMode('login');
-    activeMenu = loadAfterLogin ? 'load' : 'play';
+    const launchTutorial = tutorialAfterLogin && !hasDraft();
+    activeMenu = launchTutorial ? 'tutorial' : loadAfterLogin ? 'load' : 'play';
     loadAfterLogin = false;
+    tutorialAfterLogin = false;
     popupOpen = true;
     saves = Array.isArray(data.saves) ? data.saves : [];
     activeRoom = data.active_room ?? null;
     renderAll();
     await fetchStatus();
     connectLobbyWs();
-    if (hasDraft() && currentUser) {
+    if (launchTutorial && currentUser) {
+      startTutorial();
+    } else if (hasDraft() && currentUser) {
       returnToDraft();
     } else if (activeRoom) selectMenu('load');
   } catch {
@@ -1116,6 +1233,8 @@ for (const btn of menuButtons) {
   btn.addEventListener('click', () => {
     const id = btn.dataset.menu || '';
     if (!id) return;
+    // One click is all it takes to start learning.
+    if (id === 'tutorial') return startTutorial();
     selectMenu(id, false, true);
   });
 }
@@ -1154,6 +1273,10 @@ els.btnLogout.addEventListener('click', doLogout);
 els.btnAccountLogout.addEventListener('click', doLogout);
 
 els.btnResumeRoom.addEventListener('click', resumeRoom);
+els.btnTutorialStart.addEventListener('click', startTutorial);
+els.btnTutorialCreate.addEventListener('click', openSuggestion);
+els.btnOfferStart.addEventListener('click', startTutorial);
+els.btnOfferDecline.addEventListener('click', declineTutorial);
 
 els.filterInput.addEventListener('input', renderRooms);
 els.btnChatSend.addEventListener('click', sendChat);
@@ -1234,5 +1357,11 @@ window.addEventListener('pageshow', (e) => {
 });
 
 renderAll();
-fetchStatus().then(() => connectLobbyWs());
+fetchStatus().then(() => {
+  connectLobbyWs();
+  if (window.location.hash !== '#create') return;
+  // A reload must not throw away what the player has changed since.
+  window.history.replaceState(null, '', '/');
+  openSuggestion();
+});
 window.setInterval(fetchStatus, 15_000);
