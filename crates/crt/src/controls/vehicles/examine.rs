@@ -80,7 +80,7 @@ impl PanelMenu {
     }
 }
 
-fn working_at(world: &World, v: &Vehicle, at: Point, flag: &str) -> bool {
+pub(super) fn working_at(world: &World, v: &Vehicle, at: Point, flag: &str) -> bool {
     let Ok(data) = world.map().catalog().vehicle_catalog() else {
         return false;
     };

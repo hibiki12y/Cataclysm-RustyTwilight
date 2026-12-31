@@ -112,7 +112,7 @@ impl Session<'_> {
         }
         ensure!(
             !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
-                || matches!(id, "morale" | "safemode")
+                || matches!(id, "morale" | "safemode" | "control_vehicle")
                 || matches!(id, "examine" | "examine_manual") && !world.passenger_only(),
             "brake first"
         );
@@ -189,6 +189,7 @@ impl Session<'_> {
             "toggle_manual_combat_mode" => self.toggle_combat(),
             "craft" => self.begin_recipe_browser(),
             "recraft" => self.recraft(),
+            "control_vehicle" => self.control_vehicle_action(),
             "autoattack" => self.attack_in_reach(),
             _ => bail!("unknown scenario action"),
         }

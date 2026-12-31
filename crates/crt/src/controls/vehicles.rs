@@ -2,6 +2,8 @@
 //! actions are recorded. Cargo and batteries retain their physical item ids.
 
 mod autodrive;
+mod controls_menu;
+pub(crate) use controls_menu::CONTROLS;
 mod device_list;
 mod doors;
 mod examine;
@@ -958,10 +960,19 @@ impl Mission<'_> {
                         '5' => Brake,
                         // The keys of BN for the floor above and below.
                         '<' | '>' => Climb { up: key == '<' },
-                        'w' | 's' | 'a' | 'd' | '.' => Drive {
-                            steer: i8::from(key == 'd') - i8::from(key == 'a'),
-                            throttle: i8::from(key == 'w') - i8::from(key == 's'),
-                        },
+                        'w' | 's' | 'a' | 'd' | '7' | '9' | '1' | '3' | '.' => {
+                            let (steer, throttle) = match key {
+                                '7' => (-1, 1),
+                                '9' => (1, 1),
+                                '1' => (-1, -1),
+                                '3' => (1, -1),
+                                _ => (
+                                    i8::from(key == 'd') - i8::from(key == 'a'),
+                                    i8::from(key == 'w') - i8::from(key == 's'),
+                                ),
+                            };
+                            Drive { steer, throttle }
+                        }
                         _ => bail!("unknown driving action"),
                     }
                 } else if menu.input == Coolers {
@@ -1261,7 +1272,8 @@ impl Session<'_> {
             '\u{8}' if menu.amount.is_some() => {
                 menu.amount = menu.amount.filter(|&n| n > 0).map(|n| n / 10)
             }
-            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0' | '<' | '>'
+            '.' | 'w' | 's' | 'a' | 'd' | '7' | '9' | '1' | '3' | '5' | 'b' | 'e' | 'l' | 'y'
+            | 'k' | '0' | '<' | '>'
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);

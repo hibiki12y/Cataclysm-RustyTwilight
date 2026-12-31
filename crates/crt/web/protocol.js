@@ -112,7 +112,7 @@ export function nextZoom(index, steps, direction, wrap = true) {
   if (wrap) return (next + last + 1) % (last + 1);
   return Math.max(0, Math.min(last, next));
 }
-export const STRIDE_INTERVAL_MS = 165;
+export const STRIDE_INTERVAL_MS = 28;
 export const PREFS_STORAGE_KEY = 'crt.web.prefs.v1';
 const WATCH_PREFS_STORAGE_KEY = 'crt.web.watch.prefs.v1';
 export const SIDEBAR_STYLES = Object.freeze(['labels', 'compact', 'classic', 'narrow']);
@@ -1001,7 +1001,7 @@ const BN_ACTIONS = new Map([
   ['construct', '*'],
   ['disassemble', '('],
   ['sleep', '$'],
-  ['control_vehicle', '^', character('$')],
+  ['control_vehicle', '^'],
   ['auto_travel_mode', 'Ctrl+M'],
   ['safemode', '!'],
   ['ignore_enemy', "'"],
@@ -1095,7 +1095,8 @@ export function bnAction(id, snapshot, overrides) {
   const binding = BN_ACTIONS.get(id);
   if (!binding) return null;
   const key = primaryKey(id, overrides);
-  if (id === 'pause' && snapshot.hud?.pace?.by === 'driving') return { key, ...character('5') };
+  if (id === 'pause' && snapshot.hud?.pace?.by === 'driving') return { key, ...character('.') };
+  if (id === 'jump' && snapshot.hud?.pace?.by === 'driving') return { key, ...character('5') };
   return binding.key === key ? binding : { ...binding, key };
 }
 
@@ -1422,7 +1423,9 @@ function directionKey(key, projection = 'square', driving = false) {
   if (ARROWS.has(key)) return pressDomKey(key);
   if (!REPEATABLE_MOVE_CHARS.has(key)) return null;
   if (!driving) return character(key);
-  // Driving takes four arrows, not literal vi letters or digits.
+  // Driving takes four cardinal arrows plus four diagonal steer+throttle keys.
+  const diagonal = { 7: '7', y: '7', 9: '9', u: '9', 1: '1', b: '1', 3: '3', n: '3' }[key];
+  if (diagonal) return character(diagonal);
   const direction = LIST_DIRECTIONS.get(key) ?? { k: 'up', j: 'down', h: 'left', l: 'right' }[key];
   return direction ? press(direction) : null;
 }
@@ -1824,6 +1827,16 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   }
   if (!map && mode === 'panel' && dialogueReplies(snapshot.list)) {
     return dialogueKey(key, event, snapshot.list);
+  }
+
+  if (!map && mode === 'panel' && snapshot.list?.id === 'vehicle-controls') {
+    if (event.repeat) return local('noop');
+    if (key === 'Escape' || key === ' ') return press('esc');
+    const row = snapshot.list.rows?.find(entry => entry.shortcut === key.toLowerCase());
+    if (row) return row.enabled ? command({ cmd: 'choose', panel: 'vehicle-controls', row: row.id, action: '.' }) : local('noop');
+    if (['q', 'Q'].includes(key)) return press('esc');
+    if (['ArrowUp', 'ArrowDown', 'Enter', 'j', 'k'].includes(key)) return pressDomKey(key);
+    return null;
   }
 
   if (!map && mode === 'panel' && snapshot.list?.id === 'interrupted') {
@@ -2282,8 +2295,10 @@ export function translateDomKey(event, snapshot, opts = {}) {
       return { kind: 'local', action: 'toggle_slots' };
     }
     if (effectiveKey === '.' || effectiveKey === '5') {
-      const driving = snapshot?.hud?.pace?.by === 'driving';
-      return { kind: 'command', command: { cmd: 'press', key: { char: driving ? '5' : '.' } } };
+      return { kind: 'command', command: { cmd: 'press', key: { char: '.' } } };
+    }
+    if (effectiveKey === ' ' && snapshot?.hud?.pace?.by === 'driving') {
+      return character('5');
     }
     if (effectiveKey === '>') return character(opts.onStairsDown ? '[' : '>');
     if (effectiveKey === '<') return character(opts.onStairsUp ? ']' : '<');
@@ -3323,7 +3338,7 @@ export function onFoot(snapshot) {
 /** Key repeats wait once this many commands have no reply yet. */
 export const MAX_UNANSWERED_REPEATS = 10;
 /** An auto-walk waits once this many of its strides have no reply yet. */
-export const MAX_UNANSWERED_STRIDES = 6;
+export const MAX_UNANSWERED_STRIDES = 10;
 /** A reply that takes longer than this no longer moves the picture ahead. */
 const REPLY_PATIENCE_MS = 5000;
 
