@@ -47,7 +47,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
                 paragraphs.push(
                     changes
                         .iter()
-                        .map(|c| format_change(c, language))
+                        .map(|c| format_change(c, language, data))
                         .collect::<Vec<_>>()
                         .join(", "),
                 );
