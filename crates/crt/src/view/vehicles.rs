@@ -106,12 +106,17 @@ impl Language {
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
         let lead = world.lead_deck(v);
+        let pedal_only = world.vehicle_is_pedal_only(v.id);
         let engine = if lead.locked() {
             tr("잠김", "Locked")
         } else if lead.alarm() {
             tr("경보", "ALARM")
+        } else if lead.engine_on && pedal_only {
+            tr("페달 밟는 중", "Pedaling")
         } else if lead.engine_on {
             tr("시동 켬", "Engine on")
+        } else if pedal_only {
+            tr("정지", "Stopped")
         } else {
             tr("시동 끔", "Engine off")
         };
@@ -142,13 +147,21 @@ impl Language {
         } else {
             "   "
         };
-        let mut line = format!(
-            "{first}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
-            arrow(v.facing),
-            v.speed,
-            world.vehicle_charge(v.id),
-            world.vehicle_capacity(v.id).unwrap_or_default()
-        );
+        let mut line = if pedal_only {
+            format!(
+                "{first}{} {:+}{gap}{engine}{gap}{lights}",
+                arrow(v.facing),
+                v.speed
+            )
+        } else {
+            format!(
+                "{first}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
+                arrow(v.facing),
+                v.speed,
+                world.vehicle_charge(v.id),
+                world.vehicle_capacity(v.id).unwrap_or_default()
+            )
+        };
         if world.cruise_enabled() {
             use crt_core::vehicles::AutopilotMode;
             if let Some(target) = world.vehicle_cruise(v.id) {
@@ -260,7 +273,9 @@ impl View {
             }
             if let Some(start) = report.ignition {
                 use crt_core::vehicles::Start;
+                let pedal_only = world.vehicle_is_pedal_only(v.id);
                 let text = match start {
+                    Start::Started if pedal_only => tr("페달 시작", "Started pedaling"),
                     Start::Started => tr("시동 걸림", "Engine started"),
                     Start::Partly => tr("일부 엔진만 시동", "Only some engines started"),
                     Start::NoPower => tr("배터리 부족, 시동 실패", "Battery too weak to start"),
@@ -268,10 +283,12 @@ impl View {
                     Start::Fault => tr("엔진 결함, 시동 실패", "Engine fault, no start"),
                     Start::Interrupted => tr("시동이 중단됨", "Start interrupted"),
                 };
-                return Some(fit_name(
-                    &format!("{key}{text}   {time}s   {} kJ", world.vehicle_charge(v.id)),
-                    width,
-                ));
+                let line = if pedal_only {
+                    format!("{key}{text}   {time}s")
+                } else {
+                    format!("{key}{text}   {time}s   {} kJ", world.vehicle_charge(v.id))
+                };
+                return Some(fit_name(&line, width));
             }
             if let Some(tank) = report.tank {
                 let action = if tank.drain {
@@ -975,6 +992,10 @@ impl View {
                 Some('b') if moving => tr(
                     "달리는 차량에서 내릴 수 없습니다.",
                     "You cannot leave a moving vehicle.",
+                ),
+                Some('b') if world.vehicle_is_pedal_only(v.id) => tr(
+                    "페달을 멈추기 전에는 내릴 수 없습니다.",
+                    "Stop pedaling before you leave.",
                 ),
                 Some('b') => tr(
                     "시동을 끄기 전에는 내릴 수 없습니다.",
