@@ -1715,7 +1715,7 @@ body {
     padding: 4px;
   }
   .overmap-split.scenario-chart:has(.om-note-tools) {
-    grid-template-rows: minmax(0, 1fr) min(45%, 192px);
+    grid-template-rows: minmax(0, 1fr) min(45%, 240px);
   }
 }
 
@@ -4342,7 +4342,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal[data-uilist="true"][data-panel="sleep-question"] .modal-footer { position: static; margin-top: 8px; }
   .viewport-modal[data-uilist="true"][data-panel="sleep-question"] .scenario-controls .legend-btn[data-key="."] { display: inline-block; }
   /* The same menu for the choices of `e` and `C`. */
-  .viewport-modal:has(> .examine-dialog) { position: fixed; inset: 0; padding: 16px; pointer-events: none; }
+  .viewport-modal:has(> .examine-dialog) { position: absolute; inset: 0; padding: 16px; pointer-events: none; }
   .examine-dialog {
     position: relative;
     display: flex;
@@ -4516,15 +4516,15 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 
   /* `inventory_selector`: a white frame, one column per place. */
   .viewport-modal:has(> .inventory-sheet) {
-    position: fixed;
+    position: absolute;
     inset: 50% auto auto 50%;
     transform: translate(-50%, -50%);
     width: max-content;
     min-width: 66ch;
-    max-width: calc(100vw - 16px);
+    max-width: calc(100% - 16px);
     height: max-content;
     min-height: min(384px, 90vh);
-    max-height: calc(100vh - 32px);
+    max-height: calc(100% - 32px);
     padding: 16px 9px;
     border: 0;
     outline: 1px solid var(--bn-white);
