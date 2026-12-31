@@ -1086,6 +1086,15 @@ impl Mission<'_> {
         }
     }
 
+    pub(crate) fn prepare_ledge_below(&mut self, at: Point) -> Result<()> {
+        if let Some(c) = self.campaign.as_ref().filter(|c| c.imported) {
+            if !self.phase.finished() {
+                self.world.prepare_ledge_below(c.maps, at)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn ride_lift(&mut self, z: i8) -> Result<()> {
         ensure!(!self.phase.finished(), "the game is over");
         let mut next = self.clone();

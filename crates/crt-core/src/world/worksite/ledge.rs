@@ -13,7 +13,7 @@ use crate::{
         work::{Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work, Worker},
         World,
     },
-    BodyPart, DamageType, DamageUnit, Definition, InjuryKind, Item, Point,
+    BodyPart, DamageType, DamageUnit, Definition, InjuryKind, Item, MapLibrary, Point,
 };
 
 /// BN `jump_over_tile_base_move_cost`.
@@ -64,6 +64,58 @@ impl World<'_> {
                     && m.at(p)
                         .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
             })
+    }
+
+    /// Draw unvisited lower floors beneath a ledge (and beneath an open-air
+    /// leap landing) so `footing` and `leap_path` can inspect them without
+    /// walking down stairs first.
+    pub fn prepare_ledge_below(&mut self, maps: &MapLibrary, p: Point) -> Result<()> {
+        if !self.in_wave(gates::W_LEDGE_UNVISITED)
+            || !self.ledge_active(Worker::Survivor)
+            || self.map.native.is_none()
+            || self.unsaved.is_none()
+        {
+            return Ok(());
+        }
+        let mut need = Vec::new();
+        let active = self.active_zone();
+        if self.open_air(active, p) {
+            need.push(p);
+        }
+        if self.leap_offered(p) {
+            let far = |from: u16, by: u16| u16::try_from(i32::from(by) * 2 - i32::from(from)).ok();
+            if let Some(to) = far(self.player.x, p.x)
+                .zip(far(self.player.y, p.y))
+                .map(|(x, y)| Point { x, y })
+                .filter(|&to| to != p && self.map.at(to).is_some() && self.open_air(active, to))
+            {
+                need.push(to);
+            }
+        }
+        if need.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.clone();
+        let mut zone = next.active_zone().to_owned();
+        for _ in 0..10 {
+            need.retain(|&sq| next.open_air(&zone, sq));
+            if need.is_empty() {
+                break;
+            }
+            let below = match next.floor_past_ledge(&zone, Vertical::Down) {
+                Some(id) => id,
+                None => match next.draw_ledge_floor_below(maps, &zone) {
+                    Ok(Some(id)) => {
+                        next.register_drawn(&id);
+                        id
+                    }
+                    Ok(None) | Err(_) => break,
+                },
+            };
+            zone = below;
+        }
+        *self = next;
+        Ok(())
     }
 
     fn footing(&self, p: Point) -> Result<Footing, Words> {
