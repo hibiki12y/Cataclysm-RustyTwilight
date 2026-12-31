@@ -555,10 +555,10 @@ pub struct World<'a> {
     /// The direction of the throw that [`Action::Hurl`] chose. Not saved: it
     /// lives only while that action runs.
     throw_aim: Option<Direction>,
-    /// Last horizontal facing chosen by the survivor (Wave 17+).
+    /// Last horizontal facing chosen by the survivor (Wave 18+).
     facing: Option<Direction>,
     face_left: bool,
-    /// Imported BN overmap monster horde markers (Wave 17+).
+    /// Imported BN overmap monster horde markers (Wave 18+).
     overmap_hordes: Vec<lifecycle::OvermapHorde>,
     /// The start of the action whose time the mood ledger has not counted
     /// yet. Only set while the clock of that action runs.
@@ -1932,12 +1932,12 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Last facing direction chosen by the survivor, if recorded (Wave 17+).
+    /// Last facing direction chosen by the survivor, if recorded (Wave 18+).
     pub fn facing(&self) -> Option<Direction> {
         self.facing
     }
 
-    /// Whether the survivor's sprite should face left (Wave 17+).
+    /// Whether the survivor's sprite should face left (Wave 18+).
     pub fn face_left(&self) -> bool {
         self.face_left
     }

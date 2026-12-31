@@ -163,7 +163,7 @@ mod overlay_tests {
     /// and `overmap_hordes` surfaces only hordes at or above
     /// `HORDE_VISIBILITY_SIZE = 3`. Why: `H` and `w` overlays must reflect real
     /// BN data without inventing markers. How: inspect checkout weather types,
-    /// add a 2-zombie (hidden) and 4-zombie (visible) horde on a Wave 17 world,
+    /// add a 2-zombie (hidden) and 4-zombie (visible) horde on a Wave 18 world,
     /// check `overmap_hordes`, and confirm snapshot round-trip preserves them.
     #[test]
     fn weather_display_and_overmap_hordes_match_bn_rules() -> Result<()> {

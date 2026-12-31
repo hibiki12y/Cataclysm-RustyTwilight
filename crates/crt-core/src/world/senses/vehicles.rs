@@ -290,7 +290,7 @@ mod tests {
     /// What: a parked vehicle stays in memory across reload and while out of
     /// sight, and clears once the square is seen vacated or moving. Why: BN
     /// `draw_vpart` keeps parked vehicle tiles in map memory. How: place a
-    /// bicycle beside a Wave 17 survivor, reload, verify memory survives,
+    /// bicycle beside a Wave 18 survivor, reload, verify memory survives,
     /// remove the bicycle out of sight (blindfolded) verifying memory stays,
     /// remove blindfold so `observe()` sees the vacated tile and clears memory,
     /// and check that moving vehicles clear memory instead of memorizing.
@@ -331,12 +331,12 @@ mod tests {
         Ok(())
     }
 
-    /// What: saves from <= 0.223.0 neither record nor emit remembered vehicles
+    /// What: saves from <= 0.224.0 neither record nor emit remembered vehicles
     /// or survivor facing. Why: released wave behavior must remain
-    /// byte-identical. How: run Wave 16 (0.223.0) and inspect the JSON save.
+    /// byte-identical. How: run Wave 17 (0.224.0) and inspect the JSON save.
     #[test]
     fn wave_223_omits_remembered_vehicles_and_facing() -> Result<()> {
-        let (mut world, bike_at) = shelter_with_bike(Wave::of_release("0.223.0").unwrap())?;
+        let (mut world, bike_at) = shelter_with_bike(Wave::of_release("0.224.0").unwrap())?;
         world.set_facing(Direction::West);
         assert!(world.remembered_vehicle(bike_at).is_none());
         assert_eq!(world.facing(), None);
@@ -362,7 +362,7 @@ mod tests {
     }
 
     /// What: survivor facing direction (and horizontal flip across N/S steps)
-    /// persists across save/reload on Wave 17. Why: refreshing the browser or
+    /// persists across save/reload on Wave 18. Why: refreshing the browser or
     /// reloading a save previously reset the sprite to face right. How: turn
     /// west, then north, snapshot, restore, verify both facing and face_left.
     #[test]

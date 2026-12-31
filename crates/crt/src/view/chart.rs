@@ -59,10 +59,10 @@ pub(crate) struct ChartTiles {
     /// The known cities and their names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cities: Vec<([i32; 2], &'static str)>,
-    /// Visible monster hordes on the current floor (Wave 17+, `H`).
+    /// Visible monster hordes on the current floor (Wave 18+, `H`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hordes: Vec<ChartHorde>,
-    /// Active weather overlay (Wave 17+, `w`, `z >= 0`).
+    /// Active weather overlay (Wave 18+, `w`, `z >= 0`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weather: Option<ChartWeather>,
     /// The switches of the player that are not as BN has them at first.
