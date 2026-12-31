@@ -1,7 +1,8 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
 use super::{
-    afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES, NO_PACKAGE,
+    afloat, bunker_capacity, systems::Case, tank_capacity, State, World, AIR_SPEEDS, MAX_PARTS,
+    MAX_VEHICLES, NO_PACKAGE,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -157,6 +158,9 @@ impl World<'_> {
         } else {
             BTreeSet::new()
         };
+        // The wreck of an aircraft can have lost what made it fast.
+        let flight = self.in_wave(crate::world::gates::V_FLIGHT);
+        let speeds = if flight { AIR_SPEEDS } else { -2..=4 };
         for (i, v) in saved.vehicles.iter().enumerate() {
             // Nobody may have been on the floor of an upper deck yet. The
             // squares of the lowest one are its bounds then.
@@ -196,7 +200,7 @@ impl World<'_> {
                     && (custom || template.is_some_and(|model| !model.parts.is_empty()))
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()
-                    && (-2..=4).contains(&v.speed)
+                    && speeds.contains(&v.speed)
                     && (v.speed == 0 || ground.engine_on),
                 "invalid vehicle identity or motion"
             );
@@ -390,12 +394,18 @@ impl World<'_> {
                 }
                 if let Some(fuel) = &p.fuel {
                     let reactor = self.reactor_room(d, fuel);
-                    let cap = reactor.unwrap_or_else(|| tank_capacity(map.catalog(), d, fuel));
+                    let bunker = (flight && reactor.is_none())
+                        .then(|| bunker_capacity(map.catalog(), data, d, fuel))
+                        .filter(|&cap| cap > 0);
+                    let cap = reactor
+                        .or(bunker)
+                        .unwrap_or_else(|| tank_capacity(map.catalog(), d, fuel));
                     ensure!(
                         cap > 0
                             && p.charges <= cap
                             && (p.hp > 0 || p.charges == 0)
                             && (reactor.is_some()
+                                || bunker.is_some()
                                 || !saved.tank_liquids
                                 || p.charges == 0
                                 || d.accepts_liquid(fuel)),
@@ -407,7 +417,13 @@ impl World<'_> {
             }
             if self.vehicle_hazards_enabled() && v.speed != 0 && !v.is_upper_deck() {
                 ensure!(
-                    v.speed.abs() <= v.rolling_limit(data, map.catalog())
+                    (flight
+                        && saved.decks(v.id).any(|d| {
+                            d.parts
+                                .iter()
+                                .any(|p| super::flight::lifts(data.part_def(p)))
+                        })
+                        || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
                         && saved.whole(v).source(data, 2).is_some(),
                     "invalid wheel support or drive power"
                 );

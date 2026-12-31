@@ -1,7 +1,7 @@
 //! Native vehicle seats link three saved records. The passenger id alone
 //! can outlive an unboarding and must never confer control of the vehicle.
 use super::*;
-use crt_core::vehicles::VehicleAction::{Board, Brake, Drive, Exit, Start, Stop};
+use crt_core::vehicles::VehicleAction::{Board, Brake, Climb, Drive, Exit, Start, Stop};
 use crt_core::Wave;
 
 fn vehicle() -> Value {
@@ -534,5 +534,133 @@ fn a_native_resident_keeps_their_saved_dexterity() {
         let state = w.snapshot().unwrap();
         w = start(&old);
         w.restore_snapshot(&state, |_| unreachable!()).unwrap();
+    }
+}
+
+/// A small electric helicopter two floors above a field. For a pilot the
+/// floor between is missing, as BN does not save plain air. A follower sits
+/// behind the first seat.
+fn helicopter(control: bool) -> Files {
+    let part =
+        |id: &str, item: &str, x| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":0});
+    let mut parts = vec![
+        part("frame_cross", "frame", 0),
+        part("seat", "seat", 0),
+        part("controls", "vehicle_controls", 0),
+        part("frame_cross", "frame", -1),
+        part("engine_electric_large", "motor_large", -1),
+        part("small_civilian_rotors", "small_helicopter_rotor", -1),
+        part("storage_battery", "storage_battery", -1),
+        part("frame_cross", "frame", -2),
+        part("seat", "seat", -2),
+    ];
+    for (seat, person) in [(1, 1), (8, 2)] {
+        parts[seat]["passenger_id"] = json!(person);
+        parts[seat]["flags"] = json!(1);
+    }
+    parts[6]["base"]["charges"] = json!(50_000);
+    let craft = json!({"type":"SmallFlier1","name":"Wasp","posx":5,"posy":5,
+        "faceDir":0,"velocity":1788,"engine_on":true,"flying":true,"parts":parts});
+    let f = source(vehicle(), control, true);
+    let people = f.0.join("o.-1.-1");
+    let text = fs::read_to_string(&people).unwrap();
+    let (header, body) = text.split_at(text.find('{').unwrap());
+    let mut people_there: Value = serde_json::from_str(body).unwrap();
+    people_there["npcs"][0]["abs_pos"] = json!([-9, -7, 2]);
+    fs::write(&people, format!("{header}{people_there}")).unwrap();
+    for z in (0..=2).filter(|&z| z != 1 || !control) {
+        let ground = if z == 0 { "t_grass" } else { "t_open_air" };
+        for (x, y) in (-2_i32..=1).flat_map(|x| (-2..=1).map(move |y: i32| (x, y))) {
+            let mut quad: Vec<Value> = [[0, 0], [0, 1], [1, 0], [1, 1]]
+                .iter()
+                .map(|[dx, dy]| {
+                    json!({"version":30,"coordinates":[2 * x + dx, 2 * y + dy, z],
+                        "terrain":[[ground, 144]]})
+                })
+                .collect();
+            if (x, y, z) == (-1, -1, 2) {
+                quad[3]["vehicles"] = json!([craft]);
+            }
+            let (east, south) = (x.div_euclid(32), y.div_euclid(32));
+            let folder = f.0.join(format!("maps/{east}.{south}.{z}"));
+            fs::create_dir_all(&folder).unwrap();
+            let quad = Value::from(quad).to_string();
+            fs::write(folder.join(format!("{x}.{y}.{z}.map")), quad).unwrap();
+        }
+    }
+    f.write(
+        "test.sav",
+        json!({"turn":43200,"player":{"id":1,"name":"Pilot","abs_pos":[-7,-7,2],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_missions":[7],
+            "in_vehicle":true,"controlling_vehicle":control,
+            "inv":vec![json!({"typeid":"log"}); 3]}}),
+    );
+    f
+}
+
+/// Like `start`, with the rules that open air and construction share.
+fn start_aloft(save: &BnSave) -> World<'static> {
+    let mut w = save.build_nearby(data()).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    w.enable_settlement(save.calendar()).unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    w
+}
+
+/// What: a BN save made in the air opens in the air, with the speed and the
+/// running engine of the helicopter, and it flies on after a reload. Why: a
+/// vehicle that arrives without them falls in its first turn. How: load a
+/// pilot at 1788 cm/s, ten squares in a turn, two floors up, then brake and
+/// save. A passenger whose autopilot steers keeps the engine too. The saved
+/// ground below must come along although no stair joins it: the logs that do
+/// not fit into the pockets fell there, and the pilot can land beside them.
+/// The follower keeps the seat all the way down.
+#[test]
+fn a_save_from_the_air_opens_in_the_air() {
+    for control in [true, false] {
+        let save = helicopter(control).load().unwrap();
+        let mut w = start_aloft(&save);
+        assert_eq!(w.map().elevation(), 2);
+        let floors: &[i32] = if control { &[0, 2] } else { &[0, 1, 2] };
+        assert_eq!(save.floor_heights(), floors);
+        let car = w.boarded_vehicle().unwrap();
+        assert_eq!((car.id, car.engine_on, car.speed), (1, true, 10));
+        let report = w.flight_report(1).unwrap();
+        assert!(report.flying && report.lift > report.weight, "{report:?}");
+        assert_eq!(w.passenger_only(), !control);
+        let river = |w: &World| {
+            let n = w.npcs().find(|n| n.name == "River").unwrap();
+            let gap = (n.position.x + 2, n.position.y) == (w.player().x, w.player().y);
+            (n.zone == w.active_zone(), gap, w.is_vehicle_passenger(n.id))
+        };
+        assert_eq!(river(&w), (true, true, true));
+        let below = w.player();
+        assert!(w.items_at(below).is_empty());
+        if control {
+            w.drive_native_vehicle(Brake).unwrap();
+            assert_eq!(w.map().elevation(), 2);
+        }
+        let mut restored = start_aloft(&save);
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(snapshot(&restored), snapshot(&w));
+        if control {
+            while w.boarded_vehicle().unwrap().speed != 0 {
+                w.drive_native_vehicle(Brake).unwrap();
+            }
+            for z in [1, 0] {
+                w.drive_native_vehicle(Climb { up: false }).unwrap();
+                assert_eq!(w.map().elevation(), z);
+                assert_eq!(river(&w), (true, true, true));
+            }
+            assert_eq!(w.map().at(w.player()).unwrap().terrain.id, "t_grass");
+            assert!(w
+                .items_at(below)
+                .iter()
+                .any(|&(i, _)| w.item_id(i) == "log"));
+        }
     }
 }

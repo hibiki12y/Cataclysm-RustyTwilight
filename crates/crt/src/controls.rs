@@ -1469,8 +1469,20 @@ impl<'a> Session<'a> {
             && !rider
             && self.mission.world.boarded_vehicle().is_some()
             && matches!(key, 'w' | 's' | 'a' | 'd' | '5' | '.')
+            // Whoever hangs in the air just waits there.
+            && !(matches!(key, '5' | '.') && self.mission.world.hovers())
         {
             return self.vehicle_key(key);
+        }
+        // At the controls the stair keys change the altitude.
+        if self.mode == Mode::Move
+            && !rider
+            && matches!(key, '[' | ']')
+            && self.mission.world.flight_enabled()
+            && self.mission.world.boarded_vehicle().is_some()
+            && !self.mission.world.passenger_only()
+        {
+            return self.vehicle_key(if key == '[' { '>' } else { '<' });
         }
         if self
             .mission
@@ -2129,6 +2141,10 @@ fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
         SeatRefusal::Moving => (
             "달리는 차량에서 내릴 수 없습니다.",
             "You cannot leave a moving vehicle.",
+        ),
+        SeatRefusal::InTheAir => (
+            "공중에 떠 있는 차량에서 내릴 수 없습니다.",
+            "You cannot leave a vehicle in the air.",
         ),
         SeatRefusal::EngineOn => (
             "시동을 끄기 전에는 내릴 수 없습니다.",

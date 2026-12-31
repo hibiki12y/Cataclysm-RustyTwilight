@@ -650,6 +650,17 @@ impl<'a> World<'a> {
         Self::above_ground(map, player)
     }
 
+    /// The same for somebody whom a vehicle may hold up in the air. The
+    /// fleet checks the seat.
+    pub(in crate::world) fn new_aboard(map: Map<'a>, player: Point) -> Result<Self> {
+        let open = |cell: Cell<'_>| cell.move_cost().is_some();
+        ensure!(
+            map.elevation() > 0 && map.resident(player).is_some_and(open),
+            "invalid starting position {player:?}"
+        );
+        Self::above_ground(map, player)
+    }
+
     /// Also a floor where only the deck of a vehicle holds somebody.
     fn above_ground(map: Map<'a>, player: Point) -> Result<Self> {
         ensure!(map.at(player).is_some(), "invalid position {player:?}");

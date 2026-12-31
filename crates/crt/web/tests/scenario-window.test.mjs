@@ -451,3 +451,22 @@ test('strides ahead follow the route of the last reply', () => {
   for (let i = 0; i < 3; i += 1) queue.answered(null);
   assert.equal(queue.strides, 0);
 });
+
+/// From the air the ground fills the frame, so later frames name only what
+/// changed. Send a row of ground, nothing, one new square with two hidden ones
+/// and a new floor. The browser must hold what a full frame would show, and
+/// keep the same list while nothing changes, because the map caches it.
+test('ground below is kept between frames', () => {
+  const wire = new SceneReconstructor();
+  const frame = extra => ({ ...edge('bn/start', 2, 0, [0, 0]), width: 10, height: 10, ids: ['t_grass'], cells: [], ...extra });
+  const ground = { depth: 2, terrain: { id: 0, glyph: '.' } };
+  const at = scene => scene.below.map(b => `${b.at.x},${b.at.y},${b.depth}`).sort();
+  const full = wire.apply(frame({ below: [{ ...ground, squares: [10, -3] }] }));
+  assert.deepEqual(at(full), ['0,1,2', '1,1,2', '2,1,2', '3,1,2']);
+  const same = wire.apply(frame({ delta: true }));
+  assert.equal(same.below, full.below);
+  const step = wire.apply(frame({ delta: true, below: [{ ...ground, depth: 1, at: { x: 0, y: 1 } }], below_removed: [12, -1] }));
+  assert.deepEqual(at(step), ['0,1,1', '1,1,2']);
+  assert.equal('below_removed' in step, false);
+  assert.deepEqual(at(wire.apply(frame({}))), []);
+});

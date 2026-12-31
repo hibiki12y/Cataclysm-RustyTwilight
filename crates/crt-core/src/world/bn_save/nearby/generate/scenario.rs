@@ -155,12 +155,14 @@ impl<'a> World<'a> {
     ) -> Option<Arc<crate::world::senses::EdgeArea>> {
         let source = self.unsaved.as_ref()?;
         source.atlas.scenario.as_ref()?;
-        source.previews.area(origin, self.optics(), || {
-            let area = Nearby::blank(origin);
-            let mut map = area.map(self.map.catalog(), true).ok()?;
-            area.draw(&mut map, maps, &source.atlas, source.seed).ok()?;
-            Some(map)
-        })
+        source
+            .previews
+            .area(origin, self.optics(), self.elevation(), || {
+                let area = Nearby::blank(origin);
+                let mut map = area.map(self.map.catalog(), true).ok()?;
+                area.draw(&mut map, maps, &source.atlas, source.seed).ok()?;
+                Some(map)
+            })
     }
 
     /// Origin key used throughout travel, snapshots and lifecycle accounting.

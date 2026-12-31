@@ -38,7 +38,13 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        let mut world = if zone_index > 0 && save.in_wave(gates::VEH_DECKS) {
+        let above =
+            zone_index > 0 && (save.in_wave(gates::VEH_DECKS) || save.in_wave(gates::V_FLIGHT));
+        let mut world = if self.boarding.is_some() && self.origin[2] > 0 {
+            // The seat of an aircraft.
+            World::new_aboard(map, at)?
+        } else if above {
+            // A floor with nothing but air, or with the deck of a vehicle.
             World::above_ground(map, at)?
         } else {
             World::new(map, at)?
@@ -194,7 +200,14 @@ impl Nearby {
         }
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
-            .or_else(|| save.in_wave(gates::VEH_DECKS).then(|| air(&map))?)
+            .or_else(|| {
+                // Below an aircraft there can be nothing but air.
+                let sky = save.in_wave(gates::V_FLIGHT) && self.origin[2] > 0;
+                let open = |p: &Point| map.at(*p).is_some_and(|c| c.move_cost().is_some());
+                squares()
+                    .find(|p| sky && !occupied.contains(p) && open(p))
+                    .or_else(|| save.in_wave(gates::VEH_DECKS).then(|| air(&map)).flatten())
+            })
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
@@ -237,8 +250,14 @@ impl BnSave {
                 "invalid native floors"
             );
             let zs = self.floor_heights();
+            // BN does not save the plain air between an aircraft and the ground.
+            let top = self.nearby.as_ref().map_or(0, |start| start.origin[2]);
+            let air = |low: i32, high: i32| {
+                self.in_wave(gates::V_FLIGHT) && low >= 0 && low < high && high <= top
+            };
             ensure!(
-                zs.windows(2).all(|p| p[0].checked_add(1) == Some(p[1])),
+                zs.windows(2)
+                    .all(|p| p[0].checked_add(1) == Some(p[1]) || air(p[0], p[1])),
                 "missing or duplicate BN floor"
             );
         }

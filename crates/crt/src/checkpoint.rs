@@ -1991,6 +1991,11 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Radiation)
                     && key == '#')
                 || (vehicles && matches!(key, '$' | 'e'))
+                // Up and down at the controls of an aircraft.
+                || (matches!(key, '<' | '>')
+                    && game.campaign_rules.is_some_and(|r| {
+                        r >= crate::mission::CampaignRules::Wave(crt_core::Wave::CURRENT)
+                    }))
                 || (game.powers.smart_purifier && key == 'p')
                 // The buyer of a supply drop can be persuaded.
                 || (game

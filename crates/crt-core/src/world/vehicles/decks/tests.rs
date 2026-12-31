@@ -168,12 +168,12 @@ fn a_flat_vehicle_writes_nothing_new() {
 }
 
 /// What: a game that began before decks never gets one and refuses any save
-/// containing deck state. Why: released worlds (including 0.219.0) must keep
+/// containing deck state. Why: released worlds (including 0.220.0) must keep
 /// their pre-deck rules and reject forged deck fields. How: check spawning on
-/// 0.210.0 and 0.219.0, and load a Wave::CURRENT deck snapshot into a 0.219.0 world.
+/// 0.210.0 and 0.220.0, and load a Wave::CURRENT deck snapshot into a 0.220.0 world.
 #[test]
 fn an_older_game_has_no_vehicle_with_decks() {
-    for rel in ["0.210.0", "0.219.0"] {
+    for rel in ["0.210.0", "0.220.0"] {
         let wave = Wave::of_release(rel).unwrap();
         let mut w = yard(wave);
         assert!(w.spawn_vehicle("bus", HOME, Direction::East, 0).is_err());
@@ -181,7 +181,7 @@ fn an_older_game_has_no_vehicle_with_decks() {
     }
     let (w, _) = parked(Wave::CURRENT);
     let snap = w.snapshot().unwrap();
-    let mut old = yard(Wave::of_release("0.219.0").unwrap());
+    let mut old = yard(Wave::of_release("0.220.0").unwrap());
     let err = format!(
         "{:#}",
         old.restore_snapshot(&snap, |_| unreachable!()).unwrap_err()

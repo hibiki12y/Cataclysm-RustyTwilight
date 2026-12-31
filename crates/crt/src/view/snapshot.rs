@@ -588,6 +588,21 @@ pub(crate) struct VehicleHud {
     pub water_w: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactor_w: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight: Option<FlightHud>,
+}
+
+/// The instruments of an aircraft. Speeds in km/h.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct FlightHud {
+    pub altitude: i8,
+    pub flying: bool,
+    /// Lift in percent of the weight, now and of the balloons alone.
+    pub lift: u32,
+    pub idle: u32,
+    pub takeoff: u32,
+    pub safe: u32,
+    pub top: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1522,6 +1537,21 @@ fn build_vehicle_hud(world: &crt_core::World<'_>, language: Language) -> Option<
         wind_w: to_i32(sources.and_then(|s| s.wind)),
         water_w: to_i32(sources.and_then(|s| s.water_wheel)),
         reactor_w: to_i32(sources.and_then(|s| s.reactor)),
+        flight: world.flight_report(v.id).map(|craft| {
+            let share = |lift: u32| {
+                (u64::from(lift) * 100 / u64::from(craft.weight.max(1))).min(9999) as u32
+            };
+            let kmh = |cmps: u32| (u64::from(cmps) * 36 / 1000) as u32;
+            FlightHud {
+                altitude: craft.altitude,
+                flying: craft.flying,
+                lift: share(craft.lift),
+                idle: share(craft.idle_lift),
+                takeoff: (f64::from(craft.takeoff) * 4.0 * 1.609) as u32,
+                safe: kmh(craft.safe_speed),
+                top: kmh(craft.max_speed),
+            }
+        }),
     })
 }
 
@@ -2628,7 +2658,11 @@ impl Snapshot {
         nearby.truncate(MAX_SNAPSHOT_NEARBY);
         if web {
             let highlights = game.edge_targets(&edges);
-            scene.extend_for_web(&seen, &mut status, edges);
+            let lower = game
+                .mission
+                .scenario_maps()
+                .map_or_else(Vec::new, |maps| seen.gaze().edge_openings(maps, &edges));
+            scene.extend_for_web(&seen, &mut status, edges, &lower);
             scene.connect_memory(seen.mission().world.map().catalog());
             if let Some(window) = scene.window {
                 scene.marks.extend(

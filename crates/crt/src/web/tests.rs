@@ -2206,6 +2206,68 @@ fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transiti
     assert_eq!(zone_val["scene"]["zone"], "shelter");
 }
 
+/// What: a frame names the ground below only where it changed. Why: from the
+/// air it is nine tenths of the frame, and the browser waits for each step.
+/// How: put a row of ground below, repeat it, change one square, hide two
+/// others and compare the entries.
+#[test]
+fn lower_floors_are_sent_once() {
+    use super::delta::SceneEncoder;
+    use crate::{
+        client::status::Status,
+        view::{
+            scene::{Below, Cell},
+            snapshot::Snapshot,
+            Language,
+        },
+    };
+
+    let (_, _, game) = new_campaign();
+    let mut frame = Snapshot::new(&game, Status::default(), Language::En);
+    let terrain = frame
+        .scene
+        .cells
+        .iter()
+        .find_map(|cell| match cell {
+            Cell::Shown { terrain, .. } => Some(*terrain),
+            Cell::Memory { .. } => None,
+        })
+        .expect("ground in sight");
+    frame.scene.below = (0..6)
+        .map(|x| Below {
+            at: crt_core::Point { x, y: 1 },
+            depth: 2,
+            terrain,
+            furniture: None,
+            vehicle: None,
+            item: None,
+            more_items: false,
+            body: None,
+            npc: None,
+            monster: None,
+        })
+        .collect();
+    let width = i64::from(frame.scene.width);
+    let mut encoder = SceneEncoder::new();
+    let mut send = |frame: &mut Snapshot| {
+        frame.action += 1;
+        serde_json::to_value(encoder.encode(frame)).unwrap()["scene"].clone()
+    };
+    let full = send(&mut frame);
+    assert_eq!(full["below"].as_array().unwrap().len(), 6);
+    let same = send(&mut frame);
+    assert_eq!(same["delta"], true);
+    assert!(same.get("below").is_none() && same.get("below_removed").is_none());
+    frame.scene.below[1].depth = 1;
+    frame.scene.below.drain(4..);
+    let step = send(&mut frame);
+    let sent = step["below"].as_array().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["at"], json!({"x": 1, "y": 1}));
+    assert_eq!(sent[0]["depth"], 1);
+    assert_eq!(step["below_removed"], json!([width + 4, -1]));
+}
+
 /// Verifies over a live loopback WebSocket that incremental turns transmit
 /// compact deltas with exact Player/Watcher reconstruction parity, while
 /// initial connect, late-joining watcher, and reconnect always get full scenes.

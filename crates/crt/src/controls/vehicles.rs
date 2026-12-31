@@ -6,6 +6,7 @@ mod device_list;
 mod doors;
 mod examine;
 mod fittings;
+mod flight;
 pub(super) mod furniture;
 mod generators;
 pub(super) mod grab;
@@ -554,8 +555,9 @@ impl VehicleMenu {
             .filter(|it| match self.input {
                 Store => !it.equipped && it.position.map_or(true, |p| world.can_access_items(p)),
                 Refuel => {
-                    world.contents(it.id).is_some()
-                        && it.position.map_or(true, |p| world.can_access_items(p))
+                    (world.contents(it.id).is_some()
+                        && it.position.map_or(true, |p| world.can_access_items(p)))
+                        || world.solid_fuel_item(v.id, it.id)
                 }
                 Charge | Discharge => {
                     it.position.is_none()
@@ -953,6 +955,8 @@ impl Mission<'_> {
                         'y' => ToggleCooling(Cooling::Fridge),
                         'k' => ToggleCooling(Cooling::Freezer),
                         '5' => Brake,
+                        // The keys of BN for the floor above and below.
+                        '<' | '>' => Climb { up: key == '<' },
                         'w' | 's' | 'a' | 'd' | '.' => Drive {
                             steer: i8::from(key == 'd') - i8::from(key == 'a'),
                             throttle: i8::from(key == 'w') - i8::from(key == 's'),
@@ -998,7 +1002,9 @@ impl Mission<'_> {
                     }
                 };
                 match action {
-                    VehicleAction::Drive { .. } | VehicleAction::Brake => self.drive(action)?,
+                    VehicleAction::Drive { .. }
+                    | VehicleAction::Brake
+                    | VehicleAction::Climb { .. } => self.drive(action)?,
                     VehicleAction::Start => self.world.start_engine(id)?,
                     _ => self.world.vehicle_action(id, action)?,
                 }
@@ -1254,7 +1260,7 @@ impl Session<'_> {
             '\u{8}' if menu.amount.is_some() => {
                 menu.amount = menu.amount.filter(|&n| n > 0).map(|n| n / 10)
             }
-            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0'
+            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0' | '<' | '>'
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);
@@ -1295,6 +1301,13 @@ impl Session<'_> {
                 );
                 let look = super::rest::Look::new(&self.mission.world);
                 if let Err(err) = self.mission.use_vehicle(menu, key) {
+                    if let Some(why) = err.downcast_ref::<crt_core::vehicles::ClimbRefusal>() {
+                        // As for a door that stays shut: the words are the
+                        // answer, and no time passes.
+                        let message = flight::refusal(&self.mission.world, why);
+                        self.observe_message(message);
+                        return Ok(());
+                    }
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
                         menu.refused = Some(key);
@@ -1319,6 +1332,9 @@ impl Session<'_> {
                 self.commit_commands();
                 if drove && !matches!(key, '.' | 'l' | 'y' | 'k' | '0') {
                     self.count_elapsed();
+                }
+                if matches!(key, '<' | '>') {
+                    self.tell_climb(key == '<');
                 }
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();
@@ -1364,6 +1380,9 @@ impl Session<'_> {
 
     /// What happened to a vehicle that nobody drives: the worst of it.
     pub(super) fn tell_rolled(&mut self) {
+        if self.tell_plunge() {
+            return;
+        }
         let Some(news) = self.mission.world.rolled() else {
             return;
         };

@@ -558,6 +558,21 @@ def ride_upstairs(press, tr, save, before):
     press("m")
 
 
+def fly_helicopter(press, tr, save, before):
+    """The instruments and the log follow the helicopter from floor to floor."""
+
+    def altitude(floor):
+        return tr(f"고도 {floor}", f"Altitude {floor}")
+
+    lift = tr("양력", "Lift")
+    press("5", lift, altitude(2))
+    press("]", altitude(3), tr("상승시킵니다", "into an ascent"))
+    for floor in (2, 1, 0):
+        press("[", altitude(floor), tr("하강시킵니다", "into a descent"))
+    press("$", "Wasp", lift, tr("< 상승", "< ascend"))
+    press("\x1b")
+
+
 def change_decks(press, tr, save, before):
     """The stairs of a bus lead to its upper deck. The window names the decks."""
     lower, upper = tr("갑판 +0", "Deck +0"), tr("갑판 +1", "Deck +1")
@@ -2435,6 +2450,19 @@ def check(binary, data, directory, jobs):
                 raise RuntimeError(f"{name} spent time or lost the rider")
 
         add(take(rides, name), "42", keys, scenario, verify)
+    demo["airborne"](directory / "airborne" / "world")
+
+    def verify(report, _):
+        (craft,) = report["vehicles"]
+        if (
+            report["bn_import"]["current_position"][2] != 0
+            or craft["speed"] != 0
+            or not craft["engine_on"]
+        ):
+            raise RuntimeError("the helicopter did not land with a running engine")
+
+    add(directory / "airborne", "42", "5][[[", fly_helicopter, verify)
+
     demo["double_decker"](directory / "decks" / "world")
 
     def verify(report, _):

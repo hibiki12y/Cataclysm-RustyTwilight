@@ -251,6 +251,16 @@ impl World<'_> {
         }
     }
 
+    /// Whether any upper deck lies on `zone`.
+    pub(in crate::world) fn zone_has_upper_deck(&self, zone: &str) -> bool {
+        self.fleet.as_ref().is_some_and(|f| {
+            f.state
+                .vehicles
+                .iter()
+                .any(|v| v.is_upper_deck() && v.zone == zone)
+        })
+    }
+
     /// Whether the floor of an upper deck lies on this square.
     pub(in crate::world) fn deck_floor_at(&self, zone: &str, at: Point) -> bool {
         self.fleet.as_ref().is_some_and(|f| {

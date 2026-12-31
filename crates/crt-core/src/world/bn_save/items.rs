@@ -56,6 +56,8 @@ pub(super) struct Inventory<'a> {
     pub(super) keep_resident_gear: bool,
     /// Whether `gates::B_VEHICLE_CONTENTS` imports non-fuel vehicle part contents.
     pub(super) vehicle_contents_enabled: bool,
+    /// Whether `gates::V_FLIGHT` imports solid-fuel bunker contents as fuel.
+    pub(super) flight_enabled: bool,
     /// Whether `gates::B_ACTIVE_TOOLS` imports running tools and non-food timers.
     pub(super) active_tools_enabled: bool,
     /// Whether `gates::ITEMS_RUNNING_EFFECTS` lets an armed canister go on.

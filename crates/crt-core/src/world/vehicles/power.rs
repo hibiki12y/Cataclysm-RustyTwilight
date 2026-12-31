@@ -1,6 +1,8 @@
 //! A vehicle battery charge is one kJ. Keep fractional charges in joules.
 //! The drive consumes one simulated second of power per driving action.
-use super::{noise, systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
+use super::{
+    bunker_capacity, noise, systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World,
+};
 use crate::{overmap::LevelCoord, Catalog, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
@@ -23,11 +25,20 @@ impl World<'_> {
         let v = &*self.whole(self.vehicle(id)?);
         let data = &self.fleet.as_ref()?.data;
         let items = self.map.catalog();
+        let flight = self.in_wave(crate::world::gates::V_FLIGHT);
         let held = |fuel: &str| match fuel {
             "battery" => v.capacity(data, items),
             _ => (v.working(data))
                 .filter(|(part, _)| part.fuel.as_deref().map_or(true, |held| held == fuel))
-                .map(|(_, def)| u64::from(tank_capacity(items, def, fuel)))
+                .map(|(_, def)| {
+                    let cap = tank_capacity(items, def, fuel);
+                    let cap = if cap > 0 || !flight {
+                        cap
+                    } else {
+                        bunker_capacity(items, data, def, fuel)
+                    };
+                    u64::from(cap)
+                })
                 .sum(),
         };
         let engines = v.working(data).filter(|(_, d)| d.has_flag("ENGINE"));
@@ -44,6 +55,37 @@ impl World<'_> {
             _ => v.fuel(fuel),
         };
         Some((fuel.to_owned(), left, room))
+    }
+
+    /// Whether `item` is an accessible solid-fuel stack that a working bunker
+    /// on `vehicle` can hold for one of its working engines.
+    pub fn solid_fuel_item(&self, vehicle: u32, item: u64) -> bool {
+        if !self.in_wave(crate::world::gates::V_FLIGHT) {
+            return false;
+        }
+        let Some(v) = self.vehicle(vehicle) else {
+            return false;
+        };
+        let Some(fleet) = self.fleet.as_ref() else {
+            return false;
+        };
+        let data = &fleet.data;
+        let Some(it) = self.instance(item) else {
+            return false;
+        };
+        if it.equipped
+            || self.contents(item).is_some()
+            || !it.position.map_or(true, |p| self.can_access_items(p))
+            || self.pack_charges(item).unwrap_or(0) == 0
+        {
+            return false;
+        }
+        let fuel = self.item_id(it.kind);
+        data.0.fuel_j.contains_key(fuel)
+            && v.working(data)
+                .any(|(_, d)| d.has_flag("ENGINE") && d.fuels.iter().any(|f| f == fuel))
+            && v.working(data)
+                .any(|(_, d)| bunker_capacity(self.map.catalog(), data, d, fuel) > 0)
     }
 }
 
@@ -209,7 +251,52 @@ impl Vehicle {
         item: u64,
         amount: u16,
     ) -> Result<u32> {
-        let liquid = world.contents(item).context("expected a filled vessel")?;
+        let Some(liquid) = world.contents(item) else {
+            ensure!(
+                world.in_wave(crate::world::gates::V_FLIGHT),
+                "expected a filled vessel"
+            );
+            let it = world.instance(item).context("expected a filled vessel")?;
+            ensure!(
+                !it.equipped && it.position.map_or(true, |p| world.can_access_items(p)),
+                "inaccessible fuel"
+            );
+            let available = world
+                .pack_charges(item)
+                .filter(|&c| c > 0)
+                .context("expected a filled vessel")?;
+            let fuel = world.item_id(it.kind).to_owned();
+            ensure!(
+                data.0.fuel_j.contains_key(&fuel)
+                    && self
+                        .working(data)
+                        .any(|(_, d)| d.has_flag("ENGINE") && d.fuels.iter().any(|f| f == &fuel)),
+                "incompatible engine fuel"
+            );
+            let wanted = u32::from(amount.min(available));
+            let mut left = wanted;
+            for part in &mut self.parts {
+                if left == 0 {
+                    break;
+                }
+                if part.hp == 0
+                    || (part.charges != 0 && part.fuel.as_deref() != Some(fuel.as_str()))
+                {
+                    continue;
+                }
+                let def = &data.parts()[&part.part];
+                let capacity = bunker_capacity(world.map.catalog(), data, def, &fuel);
+                let transfer = left.min(capacity.saturating_sub(part.charges));
+                if transfer > 0 {
+                    part.fuel = Some(fuel.clone());
+                    part.charges += transfer;
+                    left -= transfer;
+                }
+            }
+            ensure!(left < wanted, "no compatible tank space");
+            world.drain_solid_fuel(item, (wanted - left) as u16)?;
+            return Ok(wanted - left);
+        };
         let fuel = world.item_id(liquid.kind);
         ensure!(
             data.0.fuel_j.contains_key(fuel)

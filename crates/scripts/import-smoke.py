@@ -146,6 +146,7 @@ CASES = {
     "tank_water": ("$-2*8", ".$-2*3.", ["--seed", "42"]),
     "driver": ("", "5", ["--seed", "42"]),
     "passenger": ("", "$b$b", ["--seed", "42"]),
+    "airborne": ("", "5[[$e", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
     "radiation": ("#g", "sb#", []),
     "wounds": ("", ".", []),
@@ -1757,6 +1758,26 @@ def check_seats(initial, continued, driving):
         raise RuntimeError("a passenger failed to leave the stationary vehicle")
 
 
+def check_airborne(initial, continued):
+    """A save from the air stays there, and its pilot lands and stops."""
+    (craft,) = initial["vehicles"]
+    (after,) = continued["vehicles"]
+    if not (
+        initial["elapsed_moves"] == 0
+        and initial["boarded_vehicle"] == craft["id"] == 1
+        and initial["bn_import"]["current_position"][2] == 2
+        and craft["engine_on"]
+        and craft["speed"] == 2
+        and continued["bn_import"]["current_position"][2] == 0
+        and continued["boarded_vehicle"] == 1
+        and not after["engine_on"]
+        and after["speed"] == 0
+        and after["battery_j"] < craft["battery_j"]
+        and all(part["hp"] > 0 for part in after["parts"])
+    ):
+        raise RuntimeError("the imported helicopter fell or did not land")
+
+
 def check_farm_lesson(initial, continued):
     """The first job pays for tuition. The second grants credit after class."""
     partial = initial["mission_lessons"]["1"]
@@ -3135,6 +3156,8 @@ def check_world(binary, data, directory, source, log=print):
         check_seats(initial, continued, name == "driver")
     if name == "bike_border":
         check_bike_border(initial, continued)
+    if name == "airborne":
+        check_airborne(initial, continued)
     if name == "rider":
         check_mounted_travel(initial, continued)
     if name == "taming":

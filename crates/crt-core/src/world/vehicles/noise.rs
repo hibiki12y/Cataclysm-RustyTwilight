@@ -12,7 +12,7 @@ use super::{
     BrokenPart, PartDefinition, State, Vehicle, VehicleCatalog, VehiclePart, World,
 };
 use crate::{random::Random, world::gates, FieldKind, Point, MOVES_PER_TURN};
-pub(super) use acoustics::{appetite, sip};
+pub(super) use acoustics::{appetite, electric_watts, sip, skilled};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -410,6 +410,8 @@ impl World<'_> {
         let Some(load) = acoustics::idle_load(&self.whole(v), data) else {
             return self.stall(id);
         };
+        let load = self.hover_second(id, data, load);
+        let Some(v) = self.vehicle(id) else { return };
         if v.has_decks() {
             let mut v = v.clone();
             self.on_whole(&mut v, |_, whole| whole.idle_fuel(data, load, second));

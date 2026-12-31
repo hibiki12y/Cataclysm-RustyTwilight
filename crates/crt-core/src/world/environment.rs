@@ -380,6 +380,21 @@ impl World<'_> {
         }
     }
 
+    /// Whether no smoke, fire or fallout has reached this zone.
+    pub(in crate::world) fn environment_untouched(&self, id: &str) -> bool {
+        self.environment.as_ref().map_or(true, |e| {
+            e.parked.get(id).map_or(true, |f| f.cells.is_empty())
+                && e.radiation.as_ref().map_or(true, |r| r.untouched(id))
+        })
+    }
+
+    pub(in crate::world) fn forget_environment(&mut self, id: &str) {
+        if let Some(e) = &mut self.environment {
+            e.parked.remove(id);
+            e.parked_at.remove(id);
+        }
+    }
+
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
         let layered = self.layered_floors_enabled();
         let fuel = self.burns_fuel();

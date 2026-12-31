@@ -178,6 +178,15 @@ impl Vehicle {
     }
 }
 
+/// Which power of the engines is asked for.
+#[derive(Clone, Copy)]
+pub(super) struct Gauge {
+    /// Only engines that have fuel now.
+    pub fueled: bool,
+    /// What the engines give without harm to them.
+    pub safe: bool,
+}
+
 impl World<'_> {
     /// The vehicle that `id` pulls, if any.
     pub(super) fn towed_by_vehicle(&self, id: u32) -> Option<&Vehicle> {
@@ -185,16 +194,17 @@ impl World<'_> {
         self.vehicle(line.towed)
     }
 
-    /// BN `total_power_w` with a running engine.
-    fn tow_power(&self, v: &Vehicle, data: &VehicleCatalog) -> u64 {
+    /// BN `total_power_w` with a running engine, or `ideal_engine_power`.
+    pub(super) fn engine_power(&self, v: &Vehicle, data: &VehicleCatalog, gauge: Gauge) -> u64 {
         let mut power = 0_i64;
         let mut decaying = 0_i64;
         let fueled = |def: &super::PartDefinition| {
-            def.fuels.iter().any(|fuel| match fuel.as_str() {
-                "muscle" => true,
-                "battery" => v.battery_j > 0,
-                _ => v.fuel(fuel) > 0,
-            })
+            !gauge.fueled
+                || def.fuels.iter().any(|fuel| match fuel.as_str() {
+                    "muscle" => true,
+                    "battery" => v.battery_j > 0,
+                    _ => v.fuel(fuel) > 0,
+                })
         };
         for (part, def) in v.working(data) {
             // BN `is_alternator_on`: only beside an engine that can run.
@@ -231,9 +241,14 @@ impl World<'_> {
                 .flatten()
                 .unwrap_or(0.0);
             let health = f64::from(part.hp) / f64::from(def.durability);
+            // BN `engine_m2c`: the share of the power that does no harm.
+            let share: i64 = def.extra.get("m2c").ok().flatten().unwrap_or(1);
+            let share = if gauge.safe { share } else { 100 };
             power += (watts as f64
                 * (floor + (1.0 - floor) * health)
-                * super::faults::power_factor(part)) as i64;
+                * super::faults::power_factor(part)) as i64
+                * share
+                / 100;
             decaying += i64::from(!def.has_flag("E_NO_POWER_DECAY"));
         }
         power = power.max(0);
@@ -338,7 +353,11 @@ impl World<'_> {
         if self.is_aboard(id) {
             mass = mass.saturating_add(self.aboard_mass_mg());
         }
-        Some((self.tow_power(&self.whole(v), data), mass))
+        let gauge = Gauge {
+            fueled: true,
+            safe: false,
+        };
+        Some((self.engine_power(&self.whole(v), data, gauge), mass))
     }
 
     /// Whether the vehicle pulls too much to gain speed.

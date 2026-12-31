@@ -119,6 +119,7 @@ impl Candidate {
             carriers_enabled: inv.carriers_enabled,
             keep_resident_gear: inv.keep_resident_gear,
             vehicle_contents_enabled: inv.vehicle_contents_enabled,
+            flight_enabled: inv.flight_enabled,
             active_tools_enabled: inv.active_tools_enabled,
             emitters_enabled: inv.emitters_enabled,
             suits_enabled: inv.suits_enabled,
@@ -221,6 +222,7 @@ impl Nearby {
         inv: &mut Inventory,
         terminals_enabled: bool,
         atlas: Option<&mut Atlas>,
+        aloft: bool,
         opts: crate::parallel::Options,
     ) -> Result<Vec<Self>> {
         let links = self
@@ -239,6 +241,22 @@ impl Nearby {
         let mut floors = vec![];
         let mut capped = false;
         let draws = atlas.is_some();
+        if aloft {
+            // BN leaves out floors with nothing but air, so gaps are normal.
+            let [x, y, top] = self.origin;
+            for z in (0..top).rev() {
+                let to = [x, y, z];
+                let Some(below) = Candidate::read(source, to, inv, terminals_enabled, opts)? else {
+                    continue;
+                };
+                inv.items.take(below.items)?;
+                inv.warnings.extend(below.warnings);
+                included.insert(to);
+                enqueue(&mut pending, to, below.connections);
+                decks.extend(over(&below.area));
+                floors.push(below.area);
+            }
+        }
         loop {
             let deck = decks.pop();
             let Some((origin, side, mask)) = deck
@@ -337,13 +355,92 @@ impl World<'_> {
         }
     }
 
+    /// Where the area with this id lies. The inverse of `native_zone_name`.
+    pub(in crate::world) fn native_zone_origin(&self, id: &str) -> Option<Abs> {
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let mut rest = id.strip_prefix("bn/")?.split('/').map(str::parse::<i32>);
+        let first = rest.next()?.ok()?;
+        let origin = match (rest.next(), rest.next()) {
+            (None, _) => [start[0], start[1], first],
+            (Some(y), Some(z)) => [first, y.ok()?, z.ok()?],
+            _ => return None,
+        };
+        let aligned = (0..2).all(|i| {
+            origin[i].unsigned_abs() <= 2_000_000_000
+                && origin[i].abs_diff(start[i]) % u32::from(SIDE) == 0
+        });
+        (aligned && (-10..=10).contains(&origin[2]) && self.native_zone_name(origin, start) == id)
+            .then_some(origin)
+    }
+
+    /// The places from just under an area above the ground down to the ground.
+    fn column_below([x, y, z]: Abs) -> impl Iterator<Item = Abs> {
+        (0..z).rev().map(move |z| [x, y, z])
+    }
+
+    /// Somebody aboard an aircraft has no floor for what does not fit into
+    /// their pockets. It falls to the first floor that BN saved below.
+    pub(super) fn drop_native_overflow(&mut self) {
+        let (map, at) = (&self.map, self.player);
+        let hangs = map.elevation() > 0 && map.at(at).is_some_and(|c| !map.supported(c));
+        let Some(native) = map.native.as_ref().filter(|_| hangs) else {
+            return;
+        };
+        if !self.in_wave(crate::world::gates::V_FLIGHT) {
+            return;
+        }
+        let start = native.origin;
+        let landing = Self::column_below(start)
+            .map(|below| self.native_zone_name(below, start))
+            .find(|id| {
+                let floor = self.zone_map(id);
+                floor.is_some_and(|m| m.at(at).is_some_and(|c| m.supported(c)))
+            });
+        if let Some(landing) = landing {
+            let zone = self.active_zone().to_owned();
+            self.drop_ground((&zone, at), (&landing, at));
+        }
+    }
+
+    /// The id of the area over or under a visited one, visited or not.
+    pub(in crate::world) fn native_floor_id(&self, zone: &str, dir: Vertical) -> Option<String> {
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let origin = self.zone_map(zone)?.native.as_ref()?.origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        (-10..=10)
+            .contains(&next[2])
+            .then(|| self.native_zone_name(next, start))
+    }
+
+    /// Whether somebody can have come to this area through the air. The
+    /// borders and the stairs of the others must join them to the start.
+    fn reached_by_air(&self, id: &str, origin: Abs) -> bool {
+        self.in_wave(crate::world::gates::V_FLIGHT)
+            && (self.is_bare_floor(id) || self.drew_area(origin))
+    }
+
     pub(crate) fn validate_native_floors(&self) -> Result<()> {
+        self.join_native_floors(None)
+    }
+
+    /// `walked` is a new area that nobody can fly to yet, so only its own
+    /// stairs and borders can join it to the others.
+    pub(super) fn join_native_floors(&self, walked: Option<Abs>) -> Result<()> {
         let start = self
             .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
         let mut maps = BTreeMap::new();
+        let mut flown = BTreeSet::new();
         for id in self.visited_zones() {
             let map = self.zone_map(id).context("missing BN floor")?;
             let area = map.native.as_ref().context("missing BN origin")?;
@@ -353,9 +450,16 @@ impl World<'_> {
                     && maps.insert(area.origin, area.connections).is_none(),
                 "invalid BN area"
             );
+            if self.reached_by_air(id, area.origin) {
+                flown.insert(area.origin);
+            }
         }
         let mut seen = BTreeSet::from([start]);
-        let mut pending = vec![start];
+        // An import in the air has the floors below it, but no way down.
+        if self.in_wave(crate::world::gates::V_FLIGHT) {
+            seen.extend(Self::column_below(start).filter(|at| maps.contains_key(at)));
+        }
+        let mut pending: Vec<_> = seen.iter().copied().collect();
         let scenario = self.scenario_origin().is_some();
         while let Some(origin) = pending.pop() {
             for (side, &mask) in maps[&origin].iter().enumerate() {
@@ -367,10 +471,13 @@ impl World<'_> {
                 } else {
                     mask
                 };
+                let by_air = (flown.contains(&origin) || flown.contains(&to))
+                    && walked != Some(origin)
+                    && walked != Some(to);
                 let deck = side < 2 && self.floor_for_decks(origin[2].max(to[2]));
                 if maps
                     .get(&to)
-                    .is_some_and(|links| deck || mask & links[side ^ 1] != 0)
+                    .is_some_and(|links| deck || mask & links[side ^ 1] != 0 || by_air)
                     && seen.insert(to)
                 {
                     pending.push(to);

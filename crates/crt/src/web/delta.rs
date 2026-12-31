@@ -33,7 +33,7 @@ mod chat;
 #[cfg(test)]
 mod nearby;
 
-use alike::{Remembered, Shown};
+use alike::{Lower, Remembered, Shown};
 
 /// Upper bound on a connection's append-only id table before resetting with a
 /// full snapshot so `u16` indices can never overflow in marathon sessions.
@@ -713,8 +713,13 @@ struct WireScene<'a> {
     removed: Vec<(u16, u16)>,
     bodies: Vec<WireBody>,
     npcs: Vec<WireResident>,
+    /// In delta frames only what changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    below: Vec<WireBelow>,
+    below: Vec<Lower>,
+    /// Squares, counted as in `Shown::Alike`, that no longer show a lower
+    /// floor.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    below_removed: Vec<i64>,
     monsters: Vec<WireCreature>,
     player: WireAvatar,
     marks: &'a [Mark],
@@ -789,7 +794,7 @@ struct WireVehicleTile {
     open: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct WireTrap {
     id: u16,
     glyph: char,
@@ -1109,6 +1114,14 @@ fn shown_entries(cells: Vec<WireCell>, scene: &Scene) -> Vec<Shown> {
     }
 }
 
+fn lower_entries(below: Vec<WireBelow>, scene: &Scene) -> Vec<Lower> {
+    if scene.window.is_some() {
+        alike::group_lower(below, scene.width)
+    } else {
+        below.into_iter().map(Lower::One).collect()
+    }
+}
+
 impl WireCell {
     /// The ground and the furniture, as far as this cell names them.
     fn kind(&self) -> (Option<WireSprite>, Option<WireSprite>) {
@@ -1138,6 +1151,8 @@ pub(super) struct SceneEncoder {
     ids: Vec<String>,
     id_index: BTreeMap<String, u16>,
     cells: Vec<Option<WireCell>>,
+    /// The squares of lower floors, by row and column.
+    below: BTreeMap<(u16, u16), WireBelow>,
     has_state: bool,
     /// The bulky parts that rarely change, as this connection last got them.
     actions: Vec<ActionItem>,
@@ -1155,6 +1170,7 @@ impl SceneEncoder {
             ids: Vec::new(),
             id_index: BTreeMap::new(),
             cells: Vec::new(),
+            below: BTreeMap::new(),
             has_state: false,
             actions: Vec::new(),
             overmap: None,
@@ -1320,6 +1336,23 @@ impl SceneEncoder {
             self.cells[*idx] = None;
         }
         self.last_action = action;
+        let below: BTreeMap<_, _> = scene
+            .below
+            .iter()
+            .map(|b| ((b.at.y, b.at.x), map_below(b, &remap)))
+            .collect();
+        let mut hidden: Vec<_> = self
+            .below
+            .keys()
+            .filter(|key| !below.contains_key(key))
+            .map(|&(y, x)| Point { x, y })
+            .collect();
+        let lower = below
+            .iter()
+            .filter(|(key, b)| self.below.get(key) != Some(b))
+            .map(|(_, b)| b.clone())
+            .collect();
+        self.below = below;
 
         Some(WireScene {
             delta: true,
@@ -1336,7 +1369,8 @@ impl SceneEncoder {
             removed: removed.into_iter().map(|(_, pt)| pt).collect(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),
-            below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
+            below: lower_entries(lower, scene),
+            below_removed: alike::squares(&mut hidden, scene.width),
             monsters: scene
                 .monsters
                 .iter()
@@ -1394,6 +1428,12 @@ impl SceneEncoder {
             self.has_state = false;
         }
 
+        let below: Vec<_> = scene.below.iter().map(|b| map_below(b, &remap)).collect();
+        self.below = below
+            .iter()
+            .map(|b| ((b.at.y, b.at.x), b.clone()))
+            .collect();
+
         // Build the baseline from every cell before compacting the wire
         // copy, so the next step can hide, reveal or remove any memory.
         let mut mem = Vec::new();
@@ -1417,7 +1457,8 @@ impl SceneEncoder {
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: scene.npcs.iter().map(|n| map_npc(n, &remap)).collect(),
-            below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
+            below: lower_entries(below, scene),
+            below_removed: Vec::new(),
             monsters: scene
                 .monsters
                 .iter()

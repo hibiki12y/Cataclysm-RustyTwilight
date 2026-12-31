@@ -201,7 +201,9 @@ impl World<'_> {
                         && (low..=high).contains(&n.strength)
                         && n.hp <= n.max_hp()
                         && map.at(n.position).is_some()
-                        && (!n.alive() || self.stands_or_rides(map, n.position)),
+                        && (!n.alive()
+                            || self.stands_or_rides(map, n.position)
+                            || self.may_hover(map, n.position)),
                     "invalid hallucination resident"
                 );
                 case.check()?;
@@ -303,7 +305,9 @@ impl World<'_> {
             kills += u64::from(n.kills);
             ensure!(
                 map.at(n.position).is_some()
-                    && (!n.alive() || self.stands_or_rides(map, n.position)),
+                    && (!n.alive()
+                        || self.stands_or_rides(map, n.position)
+                        || self.may_hover(map, n.position)),
                 "invalid NPC position"
             );
             if n.alive() {

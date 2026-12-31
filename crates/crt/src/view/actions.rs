@@ -247,8 +247,8 @@ impl Language {
             let key = match key {
                 'z' if current && game.mode == Mode::Aim => 'a',
                 '!' if current && game.homestead.browsing() => 'r',
-                '[' if !current && game.mission.scenario_world() => '>',
-                ']' if !current && game.mission.scenario_world() => '<',
+                '[' if (!current || seated) && game.mission.scenario_world() => '>',
+                ']' if (!current || seated) && game.mission.scenario_world() => '<',
                 _ => key,
             };
             item(Some(key).filter(|&key| current || free(key)), label, pick)
@@ -780,18 +780,30 @@ impl Language {
                 ('i', tr("소지품", "Inventory")),
                 ('#', tr("날씨", "Weather")),
             ],
-            Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => vec![
-                ('w', tr("가속", "Accelerate")),
-                ('s', tr("감속·후진", "Reverse")),
-                ('a', tr("좌회전", "Turn left")),
-                ('d', tr("우회전", "Turn right")),
-                ('5', tr("제동", "Brake")),
-                ('.', tr("관성 주행", "Coast")),
-                ('$', tr("차량", "Vehicle")),
-                ('m', tr("지역 지도", "Overmap")),
-                ('i', tr("소지품", "Inventory")),
-                ('#', tr("날씨", "Weather")),
-            ],
+            Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => {
+                let mut keys = vec![
+                    ('w', tr("가속", "Accelerate")),
+                    ('s', tr("감속·후진", "Reverse")),
+                    ('a', tr("좌회전", "Turn left")),
+                    ('d', tr("우회전", "Turn right")),
+                    ('5', tr("제동", "Brake")),
+                    ('.', tr("관성 주행", "Coast")),
+                    ('$', tr("차량", "Vehicle")),
+                    ('m', tr("지역 지도", "Overmap")),
+                    ('i', tr("소지품", "Inventory")),
+                    ('#', tr("날씨", "Weather")),
+                ];
+                let craft = world
+                    .boarded_vehicle()
+                    .and_then(|v| world.flight_report(v.id));
+                if craft.is_some() && world.flight_enabled() {
+                    keys.splice(
+                        5..5,
+                        [(']', tr("상승", "Ascend")), ('[', tr("하강", "Descend"))],
+                    );
+                }
+                keys
+            }
             Mode::Homestead if game.homestead.placing() => {
                 let rows = game.homestead.projects(game);
                 let chosen = rows.get(game.homestead.index);
