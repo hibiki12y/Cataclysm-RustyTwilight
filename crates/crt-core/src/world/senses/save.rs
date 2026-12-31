@@ -10,8 +10,115 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
-use super::{kinds::kinds_fit, points, Kind, Senses, Trace, MAX_NOISES};
+use super::{kinds::kinds_fit, memory_rle, points, Kind, Kinds, Noise, Senses, Trace, MAX_NOISES};
 use crate::{fingerprint::Fingerprint, World};
+
+/// Wire form of [`Trace`]. Legacy waves emit `memory`; `SENSES_MEMORY_RLE`
+/// saves emit delta-RLE `memory_runs` when non-empty (keeping `memory: {}`
+/// when empty for backward compatibility with older assertions).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedTrace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory: Option<BTreeMap<u32, char>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    memory_runs: Vec<memory_rle::Run>,
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    kinds: Kinds,
+    trail: BTreeMap<u32, u64>,
+    sounds: Vec<Noise>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<super::footfalls::Footfall>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vehicles: BTreeMap<u32, super::RememberedVehicle>,
+}
+
+impl SavedTrace {
+    fn from_trace(trace: &Trace, compact: bool) -> Self {
+        let (memory, memory_runs) = if compact && !trace.memory.is_empty() {
+            (None, memory_rle::encode(&trace.memory))
+        } else {
+            (Some(trace.memory.clone()), Vec::new())
+        };
+        Self {
+            memory,
+            memory_runs,
+            kinds: trace.kinds.clone(),
+            trail: trace.trail.clone(),
+            sounds: trace.sounds.clone(),
+            steps: trace.steps.clone(),
+            vehicles: trace.vehicles.clone(),
+        }
+    }
+
+    fn to_trace(&self, allow_rle: bool) -> Result<Trace> {
+        let memory = decode_memory(&self.memory, &self.memory_runs, allow_rle)?;
+        Ok(Trace {
+            memory,
+            kinds: self.kinds.clone(),
+            trail: self.trail.clone(),
+            sounds: self.sounds.clone(),
+            steps: self.steps.clone(),
+            vehicles: self.vehicles.clone(),
+        })
+    }
+}
+
+/// Wire form of [`super::scouted::SeenArea`] supporting legacy and RLE memory.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedSeenArea {
+    origin: [i32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory: Option<BTreeMap<u32, char>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    memory_runs: Vec<memory_rle::Run>,
+    #[serde(default, skip_serializing_if = "Kinds::is_empty")]
+    kinds: Kinds,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vehicles: BTreeMap<u32, super::RememberedVehicle>,
+}
+
+impl SavedSeenArea {
+    fn from_area(origin: [i32; 3], trace: &Trace, compact: bool) -> Self {
+        let (memory, memory_runs) = if compact && !trace.memory.is_empty() {
+            (None, memory_rle::encode(&trace.memory))
+        } else {
+            (Some(trace.memory.clone()), Vec::new())
+        };
+        Self {
+            origin,
+            memory,
+            memory_runs,
+            kinds: trace.kinds.clone(),
+            vehicles: trace.vehicles.clone(),
+        }
+    }
+
+    fn to_area(&self, allow_rle: bool) -> Result<super::scouted::SeenArea> {
+        let memory = decode_memory(&self.memory, &self.memory_runs, allow_rle)?;
+        Ok(super::scouted::SeenArea {
+            origin: self.origin,
+            memory,
+            kinds: self.kinds.clone(),
+            vehicles: self.vehicles.clone(),
+        })
+    }
+}
+
+fn decode_memory(
+    memory: &Option<BTreeMap<u32, char>>,
+    runs: &[memory_rle::Run],
+    allow_rle: bool,
+) -> Result<BTreeMap<u32, char>> {
+    if !runs.is_empty() {
+        ensure!(allow_rle, "compact map memory needs newer rules");
+        ensure!(memory.is_none(), "invalid map memory");
+        memory_rle::decode(runs)
+    } else {
+        memory.clone().context("missing map memory")
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,9 +129,9 @@ pub(in crate::world) struct SenseSave {
     /// What the squares of the memory name by number.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     kinds: Vec<Kind>,
-    zones: BTreeMap<String, Trace>,
+    zones: BTreeMap<String, SavedTrace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    scouted: Vec<super::scouted::SeenArea>,
+    scouted: Vec<SavedSeenArea>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passages: Vec<super::passages::Passage>,
     /// Written only with the rules of imported map memory.
@@ -151,21 +258,21 @@ impl World<'_> {
             }
         }
         zones.insert(self.active_zone().to_owned(), s.here.clone());
+        let compact = self.in_wave(crate::world::gates::SENSES_MEMORY_RLE);
+        let saved_zones = zones
+            .into_iter()
+            .map(|(id, trace)| (id, SavedTrace::from_trace(&trace, compact)))
+            .collect();
         Ok(Some(SenseSave {
             rules: self.sense_rules(s)?,
             light_on: s.light_on,
             battery_moves: s.battery_moves,
             kinds: s.kinds.as_deref().cloned().unwrap_or_default(),
-            zones,
+            zones: saved_zones,
             scouted: s
                 .scouted
                 .iter()
-                .map(|(&origin, trace)| super::scouted::SeenArea {
-                    origin,
-                    memory: trace.memory.clone(),
-                    kinds: trace.kinds.clone(),
-                    vehicles: trace.vehicles.clone(),
-                })
+                .map(|(&origin, trace)| SavedSeenArea::from_area(origin, trace, compact))
                 .collect(),
             passages: s.passages.clone(),
             notes: s.notes.clone(),
@@ -177,6 +284,7 @@ impl World<'_> {
 
     pub(in crate::world) fn restore_senses(&mut self, saved: Option<&SenseSave>) -> Result<()> {
         let Some(saved) = saved else { return Ok(()) };
+        let allow_rle = self.in_wave(crate::world::gates::SENSES_MEMORY_RLE);
         // The scent spreads again below, with the strength of this survivor.
         let own = self.own_scent();
         let keen = self.keen_senses();
@@ -195,7 +303,12 @@ impl World<'_> {
         if let Some(kinds) = &mut s.kinds {
             *kinds = Arc::new(saved.kinds.clone());
         }
-        s.scouted = self.restore_scouted(&saved.scouted, saved.kinds.len())?;
+        let scouted: Vec<_> = saved
+            .scouted
+            .iter()
+            .map(|area| area.to_area(allow_rle))
+            .collect::<Result<_>>()?;
+        s.scouted = self.restore_scouted(&scouted, saved.kinds.len())?;
         s.notes.clone_from(&saved.notes);
         s.passages.clone_from(&saved.passages);
         ensure!(
@@ -210,7 +323,8 @@ impl World<'_> {
                 .eq(self.visited_zones()),
             "invalid remembered zones"
         );
-        for (id, trace) in &saved.zones {
+        for (id, saved_trace) in &saved.zones {
+            let trace = saved_trace.to_trace(allow_rle)?;
             let map = self.zone_map(id).context("missing remembered zone")?;
             let size = u32::from(map.width()) * u32::from(map.height());
             let now = self
@@ -225,7 +339,7 @@ impl World<'_> {
                     .all(|(&i, &c)| i < size && !c.is_control() && c.width() == Some(1)),
                 "invalid map memory"
             );
-            ensure!(kinds_fit(trace, saved.kinds.len()), "invalid map memory");
+            ensure!(kinds_fit(&trace, saved.kinds.len()), "invalid map memory");
             self.check_remembered_vehicles(&trace.vehicles, &trace.memory, size)?;
             ensure!(
                 trace.trail.iter().all(|(&i, &at)| i < size && at <= now),
@@ -250,9 +364,9 @@ impl World<'_> {
                 "invalid heard step"
             );
             if id == self.active_zone() {
-                s.here = trace.clone();
+                s.here = trace;
             } else {
-                s.parked.insert(id.clone(), Arc::new(trace.clone()));
+                s.parked.insert(id.clone(), Arc::new(trace));
             }
         }
         ensure!(
@@ -277,5 +391,46 @@ impl World<'_> {
         self.senses = Some(s);
         self.observe_without_vehicles();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checks: `SavedTrace` emits legacy `memory` when `compact=false`, emits
+    /// `memory_runs` (omitting `memory`) when `compact=true` and non-empty,
+    /// keeps `memory: {}` when empty, and rejects both fields or RLE on legacy waves.
+    /// Why: multi-zone pioneer saves spend ~66% of bytes on `Trace::memory`.
+    #[test]
+    fn saved_trace_supports_legacy_and_rle_memory() {
+        let mut trace = Trace::default();
+        let empty = SavedTrace::from_trace(&trace, true);
+        let empty_json = serde_json::to_value(&empty).unwrap();
+        assert_eq!(empty_json["memory"], serde_json::json!({}));
+        assert!(empty_json.get("memory_runs").is_none());
+        assert!(empty.to_trace(true).unwrap().memory.is_empty());
+
+        for i in 10..200u32 {
+            trace.memory.insert(i, '.');
+        }
+        trace.memory.insert(205, '#');
+
+        let legacy = SavedTrace::from_trace(&trace, false);
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        assert!(legacy_json["memory"].is_object());
+        assert!(legacy_json.get("memory_runs").is_none());
+        assert_eq!(legacy.to_trace(false).unwrap().memory, trace.memory);
+
+        let rle = SavedTrace::from_trace(&trace, true);
+        let rle_json = serde_json::to_value(&rle).unwrap();
+        assert!(rle_json.get("memory").is_none());
+        assert!(rle_json["memory_runs"].is_array());
+        assert!(rle.to_trace(false).is_err(), "reject RLE on legacy wave");
+        assert_eq!(rle.to_trace(true).unwrap().memory, trace.memory);
+
+        let mut both = rle;
+        both.memory = Some(trace.memory.clone());
+        assert!(both.to_trace(true).is_err(), "reject both memory forms");
     }
 }

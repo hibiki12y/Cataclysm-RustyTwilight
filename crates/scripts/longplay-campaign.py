@@ -69,7 +69,10 @@ def inspect_checkpoint(path: Path) -> dict[str, Any]:
         actions = ""
     senses = world.get("senses", {})
     senses_zones = senses.get("zones", {})
-    mem_tiles = sum(len(z.get("memory", {})) for z in senses_zones.values())
+    mem_tiles = sum(
+        len(z.get("memory", {})) + sum(int(run[1]) for run in z.get("memory_runs", []) if len(run) >= 2)
+        for z in senses_zones.values()
+    )
     trail_tiles = sum(len(z.get("trail", {})) for z in senses_zones.values())
     sound_count = sum(len(z.get("sounds", [])) for z in senses_zones.values())
     zones = world.get("zones", [])

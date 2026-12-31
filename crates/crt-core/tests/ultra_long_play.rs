@@ -547,6 +547,13 @@ fn inspect_and_verify_snapshot(
     if let Some(sense_zones) = senses["zones"].as_object() {
         for tr in sense_zones.values() {
             senses_memory += tr["memory"].as_object().map_or(0, serde_json::Map::len);
+            senses_memory += tr["memory_runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|run| run.get(1).and_then(serde_json::Value::as_u64))
+                .map(|count| count as usize)
+                .sum::<usize>();
             senses_trail += tr["trail"].as_object().map_or(0, serde_json::Map::len);
             senses_sounds += tr["sounds"].as_array().map_or(0, Vec::len);
         }

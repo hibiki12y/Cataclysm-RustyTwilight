@@ -11,6 +11,7 @@ mod footfalls;
 mod hearing;
 mod kinds;
 mod lightmap;
+mod memory_rle;
 mod notes;
 mod openings;
 mod overmap;
