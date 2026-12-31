@@ -1,5 +1,5 @@
 //! What the goals of a chapter can ask about a game.
-use crt_core::{ItemInstance, Needs, Point, World};
+use crt_core::{AttackSource, Combatant, HitResult, ItemInstance, Needs, Point, World};
 
 use super::Spot;
 use crate::controls::Session;
@@ -118,22 +118,41 @@ impl<'s, 'a> Scene<'s, 'a> {
             .is_some_and(|s| s.stamina >= world.stamina_max())
     }
 
-    pub(crate) fn any_monster_hurt(&self) -> bool {
-        self.world().monsters().iter().any(|m| m.hp < m.max_hp())
+    /// Whether the last action landed a firearm (non-thrown) projectile hit.
+    pub(crate) fn shot_hit(&self) -> bool {
+        let world = self.world();
+        world
+            .ranged_report()
+            .is_some_and(|report| report.thrown.is_none())
+            && world.combat_report().is_some_and(|report| {
+                report.attacks.iter().any(|attack| {
+                    attack.source == AttackSource::Projectile
+                        && attack.attacker == Combatant::Player
+                        && matches!(attack.result, HitResult::Hit | HitResult::Critical)
+                })
+            })
     }
 
     pub(crate) fn loaded_rounds(&self) -> u32 {
         self.world().wielded_ranged().map_or(0, |r| r.rounds.into())
     }
 
+    /// Whether the last action threw an item of type `id` that landed at `x >= min_x`.
     pub(crate) fn thrown_beyond(&self, id: &str, min_x: i32) -> bool {
-        self.world().instances().any(|it| {
-            self.is(&it, id)
-                && it
-                    .position
-                    .and_then(|p| self.spot(p))
-                    .is_some_and(|[x, _, _]| x >= min_x)
-        })
+        let Some(report) = self.world().ranged_report() else {
+            return false;
+        };
+        report.thrown.is_some()
+            && report.projectile == id
+            && self.spot(report.impact).is_some_and(|[x, _, _]| x >= min_x)
+    }
+
+    /// Whether the survivor controls a vehicle that has reached `min_x`.
+    pub(crate) fn boarded_vehicle_beyond(&self, min_x: i32) -> bool {
+        self.world()
+            .boarded_vehicle()
+            .and_then(|v| self.spot(v.origin))
+            .is_some_and(|[x, _, _]| x >= min_x)
     }
 
     pub(crate) fn carried_or_lying(&self, id: &str) -> bool {

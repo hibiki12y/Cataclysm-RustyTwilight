@@ -333,6 +333,30 @@ fn request(
                 *actions = None;
                 Some(Command::Save {})
             }
+            KeyCode::Char('t' | 'T')
+                if menu.is_main()
+                    && !small
+                    && !key.modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                    ) =>
+            {
+                let Some(Pick::Cmd(cmd)) = menu
+                    .entries
+                    .iter()
+                    .find(|entry| {
+                        matches!(
+                            &entry.pick,
+                            Pick::Cmd(Command::Panel { id })
+                                if id == crate::controls::tutorial::PANEL.id
+                        )
+                    })
+                    .map(|entry| entry.pick.clone())
+                else {
+                    return None;
+                };
+                *actions = None;
+                Some(cmd)
+            }
             code => {
                 menu.navigate(code, size.1);
                 None
@@ -1099,6 +1123,93 @@ mod tests {
                 &list,
                 SIZE
             ));
+        }
+    }
+
+    /// What: pressing T or t on the Esc main menu inside a tutorial lesson
+    /// opens Tutorial chapters, while campaigns still go through
+    /// `picks_tutorial`. Why: the in-lesson menu prints `T` beside Tutorial
+    /// chapters (`Pick::Cmd(Command::Panel)`), so ignoring it left the shortcut
+    /// dead (#318). How: open `Actions::main` for the `door` chapter and a
+    /// campaign in both KO and EN and test `T`, `t`, `Ctrl+T`, submenus, and
+    /// small screens.
+    #[test]
+    fn main_menu_t_shortcut_opens_tutorial_chapters_in_lesson() {
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let (data, maps) = crate::client::tests::checkout();
+        let chapter = crate::mission::tutorial::Chapter::find("door").unwrap();
+        let lesson = chapter.session(data, maps, Default::default()).unwrap();
+        let campaign =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        let expected = Command::Panel {
+            id: crate::controls::tutorial::PANEL.id.into(),
+        };
+        for language in [Language::Ko, Language::En] {
+            for (code, mods) in [
+                (KeyCode::Char('T'), KeyModifiers::SHIFT),
+                (KeyCode::Char('t'), KeyModifiers::NONE),
+            ] {
+                let mut main = Some(Actions::main(language, &lesson));
+                assert!(!picks_tutorial(KeyEvent::new(code, mods), &main, SIZE));
+                let cmd = request(
+                    KeyEvent::new(code, mods),
+                    &mut main,
+                    &lesson,
+                    language,
+                    SIZE,
+                );
+                assert_eq!(cmd, Some(expected.clone()));
+                assert!(main.is_none());
+
+                let mut camp_menu = Some(Actions::main(language, &campaign));
+                assert!(picks_tutorial(KeyEvent::new(code, mods), &camp_menu, SIZE));
+                assert_eq!(
+                    request(
+                        KeyEvent::new(code, mods),
+                        &mut camp_menu,
+                        &campaign,
+                        language,
+                        SIZE
+                    ),
+                    None
+                );
+                assert!(camp_menu.is_some());
+            }
+
+            let mut main = Some(Actions::main(language, &lesson));
+            assert_eq!(
+                request(
+                    KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+                    &mut main,
+                    &lesson,
+                    language,
+                    SIZE
+                ),
+                None
+            );
+            assert!(main.is_some());
+            assert_eq!(
+                request(
+                    KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                    &mut main,
+                    &lesson,
+                    language,
+                    (40, 10)
+                ),
+                None
+            );
+            assert!(main.is_some());
+            let mut list = Actions::list(language, &lesson);
+            assert_eq!(
+                request(
+                    KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                    &mut list,
+                    &lesson,
+                    language,
+                    SIZE
+                ),
+                None
+            );
         }
     }
 
