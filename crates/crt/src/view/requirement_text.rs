@@ -253,6 +253,49 @@ impl Language {
         lines
     }
 
+    /// `Origin:` header line above construction stages (per-tile mod origin is
+    /// not yet stored on `Catalog`, so default matches BN's base catalog).
+    pub(super) fn construction_origin_line(self) -> TextLine {
+        vec![(
+            format!(
+                "{} '{}'",
+                self.text("출처:", "Origin:"),
+                self.text("Bright Nights", "Bright Nights")
+            ),
+            LIGHT_BLUE,
+        )]
+    }
+
+    fn construction_speed_text(self, game: &Mission) -> Vec<TextLine> {
+        let percent = |n: f32| (n * 100.).round() as i32;
+        let (assistants, traits, game_option) = game.world.construction_speed_factors();
+        let total = assistants * traits * game_option;
+        let causes: Vec<_> = [
+            (("조수", "Assistants"), assistants),
+            (("특성", "Traits"), traits),
+            (("게임 설정", "Game option"), game_option),
+        ]
+        .into_iter()
+        .filter(|&(_, n)| percent(n) != 100)
+        .collect();
+        let label = self.text("속도 수정치:", "Speed modifiers:");
+        if causes.is_empty() && percent(total) == 100 {
+            return vec![pair(label, self.text("없음", "none"), CYAN)];
+        }
+        let mut lines = vec![plain(label)];
+        for ((ko, en), n) in std::iter::once((("총합", "Total"), total)).chain(causes) {
+            let n = percent(n);
+            let fg = match n.cmp(&100) {
+                std::cmp::Ordering::Less => RED,
+                std::cmp::Ordering::Equal => GRAY,
+                std::cmp::Ordering::Greater => GREEN,
+            };
+            let label = format!("> {}:", self.text(ko, en));
+            lines.push(pair(&label, format!("{n}%"), fg));
+        }
+        lines
+    }
+
     /// One stage of `construction_menu`, from its name to its components.
     pub(super) fn stage_text(
         self,
@@ -277,6 +320,11 @@ impl Language {
                 lines.push(pair(&label, self.terrain_or_furniture_name(def), LIGHT_RED));
                 let cost = def.cost.to_string();
                 lines.push(pair(tr("이동력 소모:", "Move cost:"), cost, CYAN));
+                let bash = match &def.site.bash {
+                    Some(bash) => format!("{} - {}", bash.min, bash.max),
+                    None => tr("파괴 불가", "Indestructible").to_owned(),
+                };
+                lines.push(pair(tr("파괴 강도:", "Bash str:"), bash, CYAN));
                 if let Some(about) = self.catalog_description(data, kind, &def.id) {
                     lines.push(pair(tr("결과:", "Result:"), about, CYAN));
                 }
@@ -329,6 +377,7 @@ impl Language {
             self.long_duration(moves),
             CYAN,
         ));
+        lines.extend(self.construction_speed_text(game));
         if let Some(req) = game
             .recipes()
             .and_then(|r| r.resolve(stage.requirements()).ok())

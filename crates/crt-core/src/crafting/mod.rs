@@ -415,6 +415,10 @@ impl RecipeCatalog {
     pub fn requirements(&self, id: &str) -> Option<&Requirements> {
         self.requirements.get(id)
     }
+    /// Whether this recipe can be taken back apart (`reversible: true` or an `uncraft` recipe).
+    pub fn is_reversible(&self, id: &str) -> bool {
+        self.reversible.contains(id)
+    }
     pub fn quality(&self, item: &str, quality: &str) -> Option<i16> {
         self.tools.qualities.get(item)?.get(quality).copied()
     }

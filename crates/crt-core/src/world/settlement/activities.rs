@@ -120,6 +120,31 @@ impl World<'_> {
     pub fn construction_time(&self, moves: u32) -> u32 {
         self.worked_moves(self.build_total(moves))
     }
+    /// `(assistants, traits, game_option)` speed multipliers for construction display.
+    pub fn construction_speed_factors(&self) -> (f32, f32, f32) {
+        let assistants = if self.in_wave(gates::ITEMS_WORK_HELPERS) {
+            let helpers = self.work_helpers(u32::MAX).len();
+            1.0 / crate::world::work::helpers::construction_assistant_multiplier(helpers)
+        } else {
+            1.0
+        };
+        #[allow(unused_mut)]
+        let mut traits = 1.0_f32;
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.has_rpg_trait("RPG_TRAIT_MASTER_CRAFTSMAN"))
+        {
+            traits = self.maximum_construction_rate() as f32 / 100.0;
+        }
+        let scaling = self.world_options().construction;
+        let game_option = if scaling == 0 {
+            9999.0
+        } else {
+            100.0 / f32::from(scaling)
+        };
+        (assistants, traits, game_option)
+    }
     /// The moves of a whole project after CONSTRUCTION_SCALING.
     pub(in crate::world) fn build_total(&self, moves: u32) -> u32 {
         self.world_options().construction_moves(moves)

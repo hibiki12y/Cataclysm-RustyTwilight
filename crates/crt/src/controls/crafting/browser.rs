@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     crafting::{Recipe, RecipeCatalog, RecipeCategory},
-    Named,
+    DamageType, Described, Named,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,12 +77,141 @@ fn legal_query(s: &str) -> bool {
     s.len() <= 64 && !s.chars().any(unprintable)
 }
 
-/// Apply comma-separated tests in order. A leading minus excludes matching
-/// results. Component and tool queries use the same ids as the requirements.
+#[derive(Clone, Copy)]
+enum Cmp {
+    Eq,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+}
+
+impl Cmp {
+    fn test_i64(self, left: i64, right: i64) -> bool {
+        match self {
+            Self::Eq => left == right,
+            Self::Gt => left > right,
+            Self::Ge => left >= right,
+            Self::Lt => left < right,
+            Self::Le => left <= right,
+        }
+    }
+
+    fn test(self, left: i32, right: i32) -> bool {
+        self.test_i64(i64::from(left), i64::from(right))
+    }
+}
+
+fn known_filter_prefix(prefix: &str) -> bool {
+    matches!(
+        prefix,
+        "t" | "c"
+            | "Q"
+            | "s"
+            | "p"
+            | "r"
+            | "m"
+            | "q"
+            | "b"
+            | "dt"
+            | "db"
+            | "dc"
+            | "dp"
+            | "pb"
+            | "pc"
+            | "pbl"
+            | "pa"
+            | "pf"
+            | "pe"
+            | "w"
+            | "st"
+            | "en"
+            | "d"
+    )
+}
+
+type FilterTerm<'a> = (&'a str, &'a str, Option<(Cmp, i32)>);
+
+fn parse_filter_term(term: &str) -> Option<FilterTerm<'_>> {
+    let prefix_len = term.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
+    if !(1..=3).contains(&prefix_len) {
+        return None;
+    }
+    let (prefix, rest) = term.split_at(prefix_len);
+    if !known_filter_prefix(prefix) {
+        return None;
+    }
+    let (txt, tail) = match rest.strip_prefix(':') {
+        Some(after_colon) => {
+            if let Some((pos, op, op_len)) = find_cmp(after_colon) {
+                let rhs = &after_colon[pos + op_len..];
+                if let Some(num) = parse_cmp_num(rhs) {
+                    return Some((prefix, after_colon[..pos].trim(), Some((op, num))));
+                }
+            }
+            (after_colon.trim(), "")
+        }
+        None => ("", rest),
+    };
+    let cmp = if tail.is_empty() {
+        None
+    } else {
+        let (pos, op, op_len) = find_cmp(tail)?;
+        if pos != 0 {
+            return None;
+        }
+        let num = parse_cmp_num(&tail[op_len..])?;
+        Some((op, num))
+    };
+    if txt.is_empty() && cmp.is_none() {
+        return None;
+    }
+    Some((prefix, txt, cmp))
+}
+
+fn find_cmp(s: &str) -> Option<(usize, Cmp, usize)> {
+    let bytes = s.as_bytes();
+    for i in 0..bytes.len() {
+        let hit = match bytes[i] {
+            b'>' if bytes.get(i + 1) == Some(&b'=') => Some((Cmp::Ge, 2)),
+            b'<' if bytes.get(i + 1) == Some(&b'=') => Some((Cmp::Le, 2)),
+            b'>' => Some((Cmp::Gt, 1)),
+            b'<' => Some((Cmp::Lt, 1)),
+            b'=' => Some((Cmp::Eq, 1)),
+            _ => None,
+        };
+        if let Some((op, len)) = hit {
+            if parse_cmp_num(&s[i + len..]).is_some() {
+                return Some((i, op, len));
+            }
+        }
+    }
+    None
+}
+
+fn parse_cmp_num(s: &str) -> Option<i32> {
+    let s = s.trim();
+    if s.is_empty() || s.len() > 9 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+fn query_is_yes(value: &str) -> bool {
+    matches!(
+        value.to_lowercase().as_str(),
+        "y" | "yes" | "true" | "1" | "예"
+    )
+}
+
+/// Apply comma-separated BN crafting filters in order. A leading minus
+/// excludes matching results. Prefixes stay case-sensitive so `Q:` checks
+/// required qualities while `q:` checks resulting-item qualities.
 fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
     let data = mission.world.map().catalog();
+    let recipes = mission.recipes();
     let en = Language::En;
-    let ko = Tongue::bundled_korean();
+    let ko = Tongue::message_korean();
     query
         .split(',')
         .map(str::trim)
@@ -91,8 +220,12 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
             let (reject, term) = part
                 .strip_prefix('-')
                 .map_or((false, part), |s| (true, s.trim()));
-            let (prefix, value) = term.split_once(':').unwrap_or(("", term));
-            let text = |s: &str| s.to_lowercase().contains(value);
+            let parsed = parse_filter_term(term);
+            let value_lower = parsed.map_or(term, |(_, txt, _)| txt).to_lowercase();
+            let value = value_lower.as_str();
+            let cmp = parsed.and_then(|(_, _, c)| c);
+            let cmp_ok = |n: i32| cmp.map_or(true, |(op, rhs)| op.test(n, rhs));
+            let text = |s: &str| value.is_empty() || s.to_lowercase().contains(value);
             let source =
                 |id: &str| text(id) || data.item_definition(id).is_some_and(|def| text(&def.name));
             let item = |id: &str| source(id) || text(ko.item_name_by_id(data, id));
@@ -108,32 +241,102 @@ fn matches_query(mission: &Mission, recipe: &Recipe, query: &str) -> bool {
                     || text(en.named(data, Named::Quality, id))
                     || text(ko.named(data, Named::Quality, id))
             };
-            let found = match prefix {
-                "t" => recipe
+            let def = data.item_definition(&recipe.result);
+            let kind = data.item_kind(&recipe.result);
+            let num_cmp = |n: i32| cmp.is_some_and(|(op, rhs)| op.test(n, rhs));
+            let guard = |hit: DamageType| {
+                kind.and_then(|k| mission.world.armor_profile(k))
+                    .is_some_and(|p| num_cmp(i32::from(p.resistance(hit, 0))))
+            };
+            let found = match parsed.map(|(prefix, _, _)| prefix) {
+                Some("t") => recipe
                     .requirements
                     .tools
                     .iter()
                     .flatten()
-                    .any(|c| item(&c.id)),
-                "c" => recipe
+                    .any(|c| item(&c.id) && cmp_ok(c.count)),
+                Some("c") => recipe
                     .requirements
                     .components
                     .iter()
                     .flatten()
-                    .any(|c| item(&c.id)),
-                "q" => recipe
+                    .any(|c| item(&c.id) && cmp_ok(c.count)),
+                Some("Q") => recipe
                     .requirements
                     .qualities
                     .iter()
                     .flatten()
-                    .any(|q| quality(&q.id)),
-                "p" => recipe.skill_used.as_deref().is_some_and(skill),
-                "s" => {
-                    recipe.skill_used.as_deref().is_some_and(skill)
-                        || recipe.required_skills.keys().any(|id| skill(id))
+                    .any(|q| quality(&q.id) && cmp_ok(i32::from(q.level))),
+                Some("q") => recipes.is_some_and(|cat| {
+                    cat.qualities(&recipe.result)
+                        .any(|(id, level)| quality(id) && cmp_ok(i32::from(level)))
+                }),
+                Some("b") => recipe
+                    .byproducts
+                    .iter()
+                    .any(|(id, &n)| item(id) && cmp_ok(n.min(i32::MAX as u32) as i32)),
+                Some("p") => recipe
+                    .skill_used
+                    .as_deref()
+                    .is_some_and(|id| skill(id) && cmp_ok(i32::from(recipe.difficulty))),
+                Some("s") => {
+                    recipe
+                        .skill_used
+                        .as_deref()
+                        .is_some_and(|id| skill(id) && cmp_ok(i32::from(recipe.difficulty)))
+                        || recipe
+                            .required_skills
+                            .iter()
+                            .any(|(id, &level)| skill(id) && cmp_ok(i32::from(level)))
                 }
-                "m" => {
-                    mission.knows_recipe(&recipe.id) == matches!(value, "y" | "yes" | "true" | "1")
+                Some("r") => {
+                    recipes.is_some_and(|cat| cat.is_reversible(&recipe.id)) == query_is_yes(value)
+                }
+                Some("m") => mission.knows_recipe(&recipe.id) == query_is_yes(value),
+                Some("dt") => def.is_some_and(|d| num_cmp(d.bashing + d.cutting)),
+                Some("db") => def.is_some_and(|d| num_cmp(d.bashing)),
+                Some("dc") => def.is_some_and(|d| {
+                    let cut = if d.edge_type() == DamageType::Cut {
+                        d.cutting
+                    } else {
+                        0
+                    };
+                    num_cmp(cut)
+                }),
+                Some("dp") => def.is_some_and(|d| {
+                    let pierce = if d.edge_type() == DamageType::Stab {
+                        d.cutting
+                    } else {
+                        0
+                    };
+                    num_cmp(pierce)
+                }),
+                Some("pb") => guard(DamageType::Bash),
+                Some("pc") => guard(DamageType::Cut),
+                Some("pbl") => guard(DamageType::Bullet),
+                Some("pa") => guard(DamageType::Acid),
+                Some("pf") => guard(DamageType::Heat),
+                Some("pe") => kind
+                    .and_then(|k| mission.world.armor_profile(k))
+                    .is_some_and(|p| num_cmp(i32::from(p.environmental_protection(0)))),
+                Some("w") => {
+                    kind.and_then(|k| mission.world.armor_stats(k)).is_some()
+                        && def.is_some_and(|d| num_cmp(i32::from(d.warmth)))
+                }
+                Some("st") => def.is_some_and(|d| {
+                    cmp.is_some_and(|(op, rhs)| {
+                        op.test_i64(d.storage_ml as i64, i64::from(rhs) * 1000)
+                    })
+                }),
+                Some("en") => kind
+                    .and_then(|k| mission.world.armor_stats(k))
+                    .is_some_and(|s| num_cmp(i32::from(s.encumbrance))),
+                Some("d") => {
+                    en.catalog_description(data, Described::Item, &recipe.result)
+                        .is_some_and(|desc| text(&desc))
+                        || ko
+                            .catalog_description(data, Described::Item, &recipe.result)
+                            .is_some_and(|desc| text(&desc))
                 }
                 _ => {
                     text(&recipe.id)
@@ -216,13 +419,13 @@ impl CraftMenu {
         let mut rows = self.recipe_choices(mission);
         let sub = browser.subcategory.as_str();
         let hidden = hidden != (self.filter.is_empty() && sub == "CSC_*_HIDDEN");
-        let query = self.filter.to_lowercase();
+        let query = self.filter.trim();
         rows.retain(|recipe| {
             if prefs.hidden_recipes.contains(&recipe.id) != hidden {
                 return false;
             }
             if !query.is_empty() {
-                return matches_query(mission, recipe, &query);
+                return matches_query(mission, recipe, query);
             }
             match sub {
                 "CSC_*_FAVORITE" => prefs.favorite_recipes.contains(&recipe.id),
@@ -237,7 +440,7 @@ impl CraftMenu {
         if query.is_empty() && sub == "CSC_*_RECENT" {
             rows.sort_by_key(|r| prefs.recent_recipes.iter().position(|id| id == &r.id));
         } else if !query.is_empty() {
-            if let Some(i) = rows.iter().position(|r| r.id.eq_ignore_ascii_case(&query)) {
+            if let Some(i) = rows.iter().position(|r| r.id.eq_ignore_ascii_case(query)) {
                 rows[..=i].rotate_right(1);
             }
         }
@@ -675,6 +878,104 @@ mod issue_tests {
         assert!(combo.contains(&"sheet".to_owned()));
         let excluded = ids(&mut desk, &mut game, "p:Tailoring,-Q:cutting");
         assert!(!excluded.contains(&"sheet".to_owned()));
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert_eq!(game.commands(), "");
+    }
+
+    /// What: crafting filter supports case-sensitive `Q:` (required quality)
+    /// vs `q:` (resulting-item quality), numeric comparison operators
+    /// (`=`, `>`, `<`, `>=`, `<=`), and the BN prefixes `r:`, `b:`,
+    /// `dt`/`db`/`dc`/`dp`, `pb`/`pc`/`pbl`/`pa`/`pf`/`pe`, `w`, `st`, `en`,
+    /// and `d:` (#526).
+    /// Why: `matches_query` previously lowercased the whole query, matched `q:`
+    /// against required qualities, ignored numeric operators, and dropped 10
+    /// BN filter prefixes.
+    /// How: show unavailable recipes in the shelter and assert exact hits and
+    /// exclusions across each prefix family without advancing time.
+    #[test]
+    fn recipe_filters_support_case_sensitive_qualities_ops_and_bn_prefixes() {
+        let mut game = shelter();
+        let before = game.mission.world.elapsed_moves();
+        let mut desk = Table::new(&game);
+        desk.done(Command::Action { id: "craft".into() }, &mut game);
+        desk.press(Input::Char('u'), &mut game);
+
+        let ids = |desk: &mut Table, game: &mut Session<'static>, query: &str| {
+            search(desk, game, query);
+            game.crafting
+                .display_rows(game)
+                .into_iter()
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let req_sew = ids(&mut desk, &mut game, "Q:sewing>=1");
+        assert!(!req_sew.is_empty());
+        {
+            let data = game.mission.world.map().catalog();
+            assert!(req_sew.iter().all(|id| {
+                game.mission
+                    .recipes()
+                    .and_then(|c| c.get(id))
+                    .is_some_and(|r| {
+                        r.requirements.qualities.iter().flatten().any(|q| {
+                            q.level >= 1
+                                && (q.id.contains("SEW")
+                                    || crate::view::Language::En
+                                        .named(data, crt_core::Named::Quality, &q.id)
+                                        .to_lowercase()
+                                        .contains("sewing"))
+                        })
+                    })
+            }));
+        }
+
+        let res_cut = ids(&mut desk, &mut game, "q:cutting");
+        assert!(!res_cut.is_empty());
+        let q_cut = ids(&mut desk, &mut game, "Q:cutting");
+        let rev = ids(&mut desk, &mut game, "r:yes");
+        let non_rev = ids(&mut desk, &mut game, "r:no");
+        let high_dt = ids(&mut desk, &mut game, "dt>15");
+        let recipes = game.mission.recipes().unwrap();
+        let data = game.mission.world.map().catalog();
+        assert!(res_cut.iter().all(|id| {
+            let r = recipes.get(id).unwrap();
+            recipes.qualities(&r.result).any(|(q, _)| {
+                q.contains("CUT")
+                    || crate::view::Language::En
+                        .named(data, crt_core::Named::Quality, q)
+                        .to_lowercase()
+                        .contains("cutting")
+            })
+        }));
+        assert_ne!(res_cut, q_cut);
+        assert!(!rev.is_empty());
+        assert!(!non_rev.is_empty());
+        assert!(rev.iter().all(|id| recipes.is_reversible(id)));
+        assert!(non_rev.iter().all(|id| !recipes.is_reversible(id)));
+        assert!(!high_dt.is_empty());
+        assert!(high_dt.iter().all(|id| {
+            let r = recipes.get(id).unwrap();
+            data.item_definition(&r.result)
+                .is_some_and(|d| d.bashing + d.cutting > 15)
+        }));
+
+        assert!(!ids(&mut desk, &mut game, "db>10").is_empty());
+        assert!(!ids(&mut desk, &mut game, "dc>10").is_empty());
+        assert!(!ids(&mut desk, &mut game, "dp>5").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pb>5").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pc>5").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pbl>1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pa>1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pf>1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "pe>=1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "w<=20").is_empty());
+        assert!(!ids(&mut desk, &mut game, "st>=15").is_empty());
+        assert!(!ids(&mut desk, &mut game, "en<=1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "b:cracklins").is_empty());
+        assert!(!ids(&mut desk, &mut game, "d:easy reach").is_empty());
+        assert!(!ids(&mut desk, &mut game, "p:tailoring=1").is_empty());
+        assert!(!ids(&mut desk, &mut game, "s:tailoring>=1,-r:yes").is_empty());
         assert_eq!(game.mission.world.elapsed_moves(), before);
         assert_eq!(game.commands(), "");
     }

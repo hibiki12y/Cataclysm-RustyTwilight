@@ -170,6 +170,72 @@ fn physical_doses_preserve_empty_flasks() {
     replayed(initial, &s);
 }
 
+/// What: the character sheet (`@`) trait count, trait list, and shared
+/// `survivor_trait_ids` helper reflect acquired and purified mutations (#531).
+/// Why: `character.rs` and `snapshot.rs` previously read only `profile.traits`,
+/// hiding mutations gained during play and keeping purified ones listed.
+/// How: drink `mutagen_beast`, open `@` and the Traits page, assert the
+/// acquired mutation appears in both EN and KO, then drink `purifier` and
+/// assert it disappears.
+#[test]
+fn character_sheet_tracks_acquired_and_purified_mutations() {
+    let mut initial = laboratory(&[], &[]);
+    let profile = initial.character().expect("profile").clone();
+    let w = &mut initial.world;
+    w.enable_training(&profile).unwrap();
+    for dose in ["mutagen_beast", "purifier"] {
+        let id = w
+            .place_single_by_id(w.player().neighbor(Direction::East).unwrap(), "flask_glass")
+            .unwrap();
+        let kind = w.map().catalog().item_kind(dose).unwrap();
+        w.place_liquid(id, kind, 1).unwrap();
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    }
+    let mut s = Session::new(initial);
+    s.replay("0d.").unwrap();
+    let acquired = s
+        .mission
+        .world
+        .mutations()
+        .next()
+        .expect("acquired mutation")
+        .id
+        .clone();
+    let profile = s.mission.character().expect("profile");
+    assert!(!profile.traits.contains(&acquired));
+    assert!(
+        crate::view::character::survivor_trait_ids(&s.mission.world, profile)
+            .contains(&acquired.as_str())
+    );
+
+    s.key('%').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(&format!("{} 1", lang.text("특성", "Traits"))),
+            "{screen}"
+        );
+    });
+    s.key('[').unwrap();
+    let data = s.mission.world.map().catalog();
+    screens(&s, |lang, screen| {
+        let name = lang.mutation_name(data, &acquired);
+        assert!(screen.contains(name), "{name:?} missing in {screen}");
+    });
+    s.key('%').unwrap();
+
+    s.replay("0d.").unwrap();
+    assert_eq!(s.mission.world.mutations().count(), 0);
+    let profile = s.mission.character().expect("profile");
+    assert!(crate::view::character::survivor_trait_ids(&s.mission.world, profile).is_empty());
+    s.key('%').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(&format!("{} 0", lang.text("특성", "Traits"))),
+            "{screen}"
+        );
+    });
+}
+
 /// A physical install consumes only that CBM, a typed transfer drains
 /// exactly four cell charges, and the installed lamp becomes switchable.
 #[test]

@@ -380,7 +380,7 @@ impl View {
                 .collect();
             let problem = (directions.is_empty() || menu.blocked)
                 .then(|| lang.construction_problem(session, plan));
-            let mut requirements: Vec<TextLine> = Vec::new();
+            let mut requirements: Vec<TextLine> = vec![lang.construction_origin_line()];
             let mut detail = 0;
             for (i, &stage) in project.stages().iter().enumerate() {
                 if i > 0 {
@@ -422,5 +422,62 @@ impl View {
             active_job: world.current_build().map(|job| name(&job.blueprint)),
             details,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+
+    /// What: construction detail sheets emit `Origin: 'Bright Nights'`,
+    /// `Bash str` ranges, and `Speed modifiers: none` matching BN (#527).
+    /// Why: `stage_text` omitted bash strength, speed modifiers, and origin.
+    /// How: open Construction in the shelter, filter for `Build Brick Wall`,
+    /// and inspect the serialized detail requirement lines.
+    #[test]
+    fn construction_details_show_origin_bash_str_and_speed_modifiers() {
+        let mut game = shelter();
+        let mut desk = Table::new(&game);
+        desk.done(
+            Command::Action {
+                id: "construct".into(),
+            },
+            &mut game,
+        );
+        desk.press(Input::Char('/'), &mut game);
+        desk.done(
+            Command::Text {
+                text: "Build Brick Wall".into(),
+            },
+            &mut game,
+        );
+        desk.press(Input::Enter, &mut game);
+        let sheet = View {
+            language: Language::En,
+            color: false,
+        }
+        .construction_sheet(&game)
+        .expect("construction sheet");
+        let lines: Vec<String> = sheet
+            .details
+            .expect("details")
+            .requirements
+            .into_iter()
+            .map(|segs| segs.into_iter().map(|(text, _)| text).collect::<String>())
+            .collect();
+        assert!(
+            lines.iter().any(|l| l == "Origin: 'Bright Nights'"),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|l| l == "Bash str: 60 - 160"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "Bash str: 30 - 100"), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l == "Speed modifiers: none"),
+            "{lines:?}"
+        );
     }
 }
