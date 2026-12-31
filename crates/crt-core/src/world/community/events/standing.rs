@@ -101,6 +101,12 @@ impl EventState {
     pub(in crate::world::community) fn standing_gain(&self, faction: &str) -> Option<i32> {
         Some(*self.standing.as_ref()?.gains.get(faction).unwrap_or(&0))
     }
+
+    pub(in crate::world::community) fn is_independent(&self, faction: &str) -> bool {
+        self.standing
+            .as_ref()
+            .is_some_and(|s| s.independent.contains(faction))
+    }
 }
 
 impl World<'_> {

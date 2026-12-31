@@ -469,6 +469,62 @@ impl Language {
         self.region_bearing(game.region_coord(), at)
     }
 
+    /// Resolve a campaign mission's direction from the player's current region
+    /// and floor rather than always printing East (#349).
+    fn mission_bearing(
+        self,
+        game: &Mission,
+        def: &crt_core::community::MissionDefinition,
+        delivery: Option<(&str, i8)>,
+    ) -> &'static str {
+        let Some(campaign) = game.campaign.as_ref() else {
+            return self.text("동쪽", "East");
+        };
+        let found = delivery
+            .and_then(|(map, z)| {
+                campaign
+                    .field_route
+                    .iter()
+                    .find_map(|(&coord, site)| (site.id == map).then_some((coord, z)))
+            })
+            .or_else(|| {
+                let target = def.encounter_map().filter(|_| def.underground_issuer());
+                if let Some(target) = target {
+                    return campaign.field_route.iter().find_map(|(&coord, site)| {
+                        site.elevations().find_map(|z| {
+                            site.sections(z)?
+                                .iter()
+                                .any(|s| s.map == target)
+                                .then_some((coord, z))
+                        })
+                    });
+                }
+                campaign.field_route.iter().find_map(|(&coord, site)| {
+                    if def.route_maps().contains(&site.id) {
+                        return Some((coord, 0));
+                    }
+                    site.elevations().find_map(|z| {
+                        site.sections(z)?
+                            .iter()
+                            .any(|s| def.route_maps().contains(&s.map))
+                            .then_some((coord, z))
+                    })
+                })
+            });
+        let Some((coord, z)) = found else {
+            return self.text("동쪽", "East");
+        };
+        let here = game.region_coord();
+        if coord != here {
+            return self.region_bearing(here, coord);
+        }
+        match z.cmp(&game.world.elevation()) {
+            std::cmp::Ordering::Less => self.text("아래층", "Below"),
+            std::cmp::Ordering::Greater => self.text("위층", "Above"),
+            std::cmp::Ordering::Equal => self.text("현재 구역", "Here"),
+        }
+    }
+
     fn scenario_bearing(self, game: &Mission, id: &str) -> &'static str {
         let Some([_, _, z]) = game.world.scenario_marker(id) else {
             return self.text("위치 미상", "Unknown location");
@@ -2486,7 +2542,7 @@ impl View {
                     }
                     let prefix =
                         if native.is_none() && menu.quest_index == 0 && world.quest_ready(npc.id) {
-                            tr("보고 가능  ", "Report ready  ")
+                            tr("보고 가능  ", "Report ready  ").to_owned()
                         } else if (delivery.is_some()
                             || underground.is_some()
                             || matches!(
@@ -2498,9 +2554,12 @@ impl View {
                                     && c.quest_giver.as_ref() == Some(&npc.template)
                             })
                         {
-                            tr("동쪽  ", "East  ")
+                            format!(
+                                "{}  ",
+                                lang.mission_bearing(&session.mission, def, delivery)
+                            )
                         } else {
-                            ""
+                            String::new()
                         };
                     lines.push(line(&format!("{prefix}{goal}")));
                 } else {
