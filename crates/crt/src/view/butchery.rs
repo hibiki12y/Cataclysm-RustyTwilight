@@ -52,6 +52,11 @@ struct Entry {
     deliberate: Option<Offer>,
 }
 
+/// Whether at least one corpse in reach has a butchery offer (`#411`).
+pub(crate) fn has_bodies(game: &Session) -> bool {
+    !entries(game).is_empty()
+}
+
 fn entries(game: &Session) -> Vec<Entry> {
     let world = &game.mission.world;
     let mut rows = Vec::new();
@@ -483,5 +488,29 @@ mod tests {
         let mut replay = Session::new(initial);
         replay.replay(game.commands()).unwrap();
         assert_same(&game, &replay, "replayed");
+    }
+
+    /// What: opening `butchery` with no corpses in reach logs BN's warning and
+    /// leaves the player on the live map instead of opening an empty modal.
+    /// Why: #411 showed an empty `Butcher a body: no body in reach` window.
+    /// How: send `Command::Panel { id: "butchery" }` with no corpse nearby.
+    #[test]
+    fn opening_butchery_without_corpses_logs_and_stays_on_map() {
+        let mut game = Session::new(game());
+        let mut table = Table::new(&game);
+        let open: Command =
+            serde_json::from_value(json!({"cmd": "panel", "id": "butchery"})).unwrap();
+        table.done(open, &mut game);
+        assert_eq!(game.mode, crate::controls::Mode::Move);
+        assert!(game.panel().is_none());
+        let report = game.report.as_ref().unwrap();
+        assert_eq!(
+            report.text(Language::En),
+            "There are no corpses here to butcher."
+        );
+        assert_eq!(
+            report.text(Language::Ko),
+            "이곳에는 해체할 시체가 없습니다."
+        );
     }
 }

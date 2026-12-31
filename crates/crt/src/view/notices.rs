@@ -25,7 +25,7 @@ impl Session<'_> {
     /// a replay writes the same bytes whatever the player looked at since.
     /// The answer to a key that did nothing is only a `notice`.
     pub(crate) fn announce(&mut self, notice: Notice) {
-        let [(tone, ko), (_, en)] = [Tongue::bundled_korean(), Language::En].map(|language| {
+        let [(tone, ko), (_, en)] = [Tongue::message_korean(), Language::En].map(|language| {
             let color = false;
             View { language, color }.notice(&self.mission, &notice)
         });

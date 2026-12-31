@@ -514,7 +514,9 @@ impl Client {
             walk: &mut self.walk,
             storage,
         };
-        let reply = client::apply_window(cmd, game, desk);
+        let reply = crate::translate::Tongue::with_message_korean(self.language, || {
+            client::apply_window(cmd, game, desk)
+        });
         let mut silent = false;
         match &reply {
             Reply::Quit | Reply::Menu => return reply,
