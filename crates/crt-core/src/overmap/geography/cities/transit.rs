@@ -7,7 +7,7 @@ use super::super::{
 use super::{add, interior, Grid, Land, Pos, Tile, DIRS};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap},
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
 };
 
 #[derive(Clone, Copy)]
@@ -156,6 +156,7 @@ fn dry_patches(grid: &Grid) -> Vec<u16> {
 pub(super) fn generate(grid: &mut Grid) {
     let mut sewers = Vec::new();
     let mut tracks: BTreeMap<i32, Vec<(Pos, usize)>> = BTreeMap::new();
+    let mut stubs: BTreeMap<i32, Vec<Pos>> = BTreeMap::new();
     for (&[x, y, z], id) in &grid.tiles {
         let p = [x, y];
         if z == -1 && SEWER.mask(id).is_some_and(|mask| mask.count_ones() < 2) {
@@ -172,10 +173,16 @@ pub(super) fn generate(grid: &mut Grid) {
                 .entry(z)
                 .or_default()
                 .extend([(p, axis), (p, axis + 2)]);
+        } else if grid.codex_links
+            && (Line { name: "subway", z })
+                .mask(id)
+                .is_some_and(|mask| mask.count_ones() == 1)
+        {
+            stubs.entry(z).or_default().push(p);
         }
     }
-    let patches =
-        (!tracks.is_empty() && grid.land.contains(&Land::Lake)).then(|| dry_patches(grid));
+    let patches = ((!tracks.is_empty() || !stubs.is_empty()) && grid.land.contains(&Land::Lake))
+        .then(|| dry_patches(grid));
     for at in sewers {
         let Some(center) = grid
             .cities
@@ -189,10 +196,11 @@ pub(super) fn generate(grid: &mut Grid) {
             SEWER.connect(grid, center, at);
         }
     }
-    for (z, stations) in tracks {
+    let depths: BTreeSet<i32> = tracks.keys().chain(stubs.keys()).copied().collect();
+    for z in depths {
         let line = Line { name: "subway", z };
         let mut previous: Vec<(Pos, Pos)> = Vec::new();
-        for (station, dir) in stations {
+        for (station, dir) in tracks.remove(&z).unwrap_or_default() {
             let exit = add(station, DIRS[dir]);
             if !line.open(grid, exit) {
                 continue;
@@ -216,6 +224,25 @@ pub(super) fn generate(grid: &mut Grid) {
                 }
             }
             previous.push((station, exit));
+        }
+        for exit in stubs.remove(&z).unwrap_or_default() {
+            if !line.open(grid, exit) {
+                continue;
+            }
+            previous.sort_by_key(|&(_, q)| distance(exit, q));
+            for &(_, target) in previous.iter().filter(|(other, _)| *other != exit).take(11) {
+                if z >= -5
+                    && patches
+                        .as_ref()
+                        .is_some_and(|ids| ids[index(exit)] != ids[index(target)])
+                {
+                    continue;
+                }
+                if line.connect(grid, exit, target) {
+                    break;
+                }
+            }
+            previous.push((exit, exit));
         }
     }
 }

@@ -420,6 +420,13 @@ fn orientation(grid: &Grid, rng: &mut Rng, sites: &Sites, plan: &Plan, at: Pos) 
 
 fn connect(grid: &mut Grid, plan: &Plan, at: Pos, turns: usize, city: Option<City>) {
     for link in &plan.connections {
+        if grid.codex_links
+            && link.at[2] < 0
+            && matches!(link.kind.as_str(), "sewer_tunnel" | "subway_tunnel")
+        {
+            super::cities::reserve_link(grid, link, at, turns);
+            continue;
+        }
         if link.at[2] != 0 || link.kind != "local_road" {
             continue;
         }
@@ -566,5 +573,60 @@ mod tests {
         let layout = grid.tiles.clone();
         assert!(!place(&mut grid, &mut rng, plan, sites));
         assert_eq!(grid.tiles, layout);
+    }
+
+    /// Underground specials (`Mine Entrance`, `Central Lab`) reserve and link
+    /// declared `subway_tunnel`/`sewer_tunnel` stubs when `codex_links`
+    /// (`W_CODEX_MAPGEN_FIXES`) is enabled (`#438`), while keeping pre-gate
+    /// overmaps unchanged (`empty_rock`).
+    #[test]
+    fn codex_438_underground_specials_preserve_declared_tunnel_links() {
+        let catalog = data();
+        let geo = catalog.geography().unwrap();
+        let plan = geo.sites.plan("Mine Entrance").unwrap();
+        let link = plan
+            .connections
+            .iter()
+            .find(|c| c.kind == "subway_tunnel")
+            .expect("mine subway_tunnel");
+        for turns in 0..4 {
+            let mut old_grid = Grid::new(42, [0, 0]);
+            connect(&mut old_grid, plan, [80, 80], turns, None);
+            let outlet = link.pos([80, 80], turns);
+            assert_eq!(old_grid.label([outlet[0], outlet[1], -2]), "empty_rock");
+
+            let mut new_grid = Grid::new(42, [0, 0]);
+            new_grid.codex_links = true;
+            connect(&mut new_grid, plan, [80, 80], turns, None);
+            assert!(
+                new_grid
+                    .label([outlet[0], outlet[1], -2])
+                    .starts_with("subway_"),
+                "turns={turns}: expected subway stub at {outlet:?}"
+            );
+        }
+
+        // Verify real Central Lab depot on seed 301 at [0, -1] gets an adjacent subway tile.
+        let old = geo.grid_excluding(catalog, 301, [0, -1], &[], true, false);
+        let new = geo.grid_excluding(catalog, 301, [0, -1], &[], true, true);
+        let depot = old
+            .tiles
+            .iter()
+            .find_map(|(&tile, id)| (id == "central_lab_train_depot").then_some(tile))
+            .expect("central lab depot");
+        let adj = |grid: &Grid| {
+            [(0, -1), (1, 0), (0, 1), (-1, 0)]
+                .into_iter()
+                .filter(|&(dx, dy)| {
+                    grid.label([depot[0] + dx, depot[1] + dy, depot[2]])
+                        .starts_with("subway_")
+                })
+                .count()
+        };
+        assert_eq!(adj(&old), 0, "pre-gate must keep depot unlinked");
+        assert!(
+            adj(&new) >= 1,
+            "expected subway link next to depot {depot:?}"
+        );
     }
 }

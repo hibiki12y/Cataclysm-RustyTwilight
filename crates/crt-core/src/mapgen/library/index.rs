@@ -27,8 +27,9 @@ struct Extra {
     repair: Repair,
     body: Body,
     state: OnceLock<State>,
-    /// Repaired template used only when `W_CODEX_MAPGEN_FIXES` is active.
-    codex: OnceLock<Option<nested::Template>>,
+    /// Repaired template `(template, is_b2)` used only when `W_CODEX_MAPGEN_FIXES`
+    /// (or `W_CODEX_MAPGEN_B2` when `is_b2`) is active.
+    codex: OnceLock<Option<(nested::Template, bool)>>,
 }
 
 /// How to treat a projected record that needs more than its own section.
@@ -266,20 +267,27 @@ impl Index {
         self.select(catalog, id, |state| matches!(state, State::Wave28(_)))
     }
 
-    fn codex_spec<'a>(&self, entry: &'a Extra, catalog: &Catalog) -> Option<&'a nested::Template> {
+    fn codex_spec<'a>(
+        &self,
+        entry: &'a Extra,
+        catalog: &Catalog,
+        allow_b2: bool,
+    ) -> Option<&'a nested::Template> {
         self.nested.check_catalog(catalog);
-        entry
+        let (spec, is_b2) = entry
             .codex
             .get_or_init(|| self.codex_template(entry, catalog))
-            .as_ref()
+            .as_ref()?;
+        (!*is_b2 || allow_b2).then_some(spec)
     }
 
-    /// Variants admitted only when `W_CODEX_MAPGEN_FIXES` is active, excluding
-    /// records already present in `Supported`, `Special`, or `Wave28`.
+    /// Variants admitted only when `W_CODEX_MAPGEN_FIXES` (or `W_CODEX_MAPGEN_B2`)
+    /// is active, excluding records already present in `Supported`, `Special`, or `Wave28`.
     pub(super) fn codex_only<'a>(
         &'a self,
         catalog: &'a Catalog,
         id: &str,
+        allow_b2: bool,
     ) -> impl Iterator<Item = (Section, u32)> + 'a {
         self.sections
             .get(id)
@@ -290,7 +298,7 @@ impl Index {
                 !matches!(
                     self.state(section.record, catalog),
                     State::Supported(_) | State::Special(_) | State::Wave28(_)
-                ) && self.codex_spec(entry, catalog).is_some()
+                ) && self.codex_spec(entry, catalog, allow_b2).is_some()
             })
             .map(|&section| (section, self.extra[section.record].weight))
     }
@@ -356,10 +364,11 @@ impl Index {
         turns: u16,
         rotate_neighbors: bool,
         codex_fixes: bool,
+        codex_b2: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
         let spec = if codex_fixes {
-            self.codex_spec(entry, catalog)
+            self.codex_spec(entry, catalog, codex_b2)
         } else {
             None
         };
