@@ -264,6 +264,24 @@ impl World<'_> {
         }
         Ok(())
     }
+    /// Take `n` charges from an accessible loose solid-fuel stack (such as coal
+    /// or charcoal) when loading a vehicle fuel bunker.
+    pub(in crate::world) fn drain_solid_fuel(&mut self, id: u64, n: u16) -> Result<()> {
+        let it = self.instance(id).context("missing fuel")?;
+        ensure!(
+            !it.equipped && it.position.map_or(true, |p| self.can_access_items(p)),
+            "inaccessible fuel"
+        );
+        let available = self.pack_charges(id).context("not a solid fuel stack")?;
+        ensure!(n > 0 && n <= available, "insufficient fuel");
+        self.items.isolate(id);
+        if n == available {
+            self.items.consume_one(id);
+        } else {
+            self.items.portions.insert(id, available - n);
+        }
+        Ok(())
+    }
 }
 
 impl World<'_> {

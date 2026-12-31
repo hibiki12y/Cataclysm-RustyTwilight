@@ -316,6 +316,20 @@ impl<'a> World<'a> {
         }
     }
 
+    /// A vehicle comes down on the ground, which may give way. Whether it did.
+    pub(in crate::world) fn press_ground(
+        &mut self,
+        p: Point,
+        force: u16,
+        rolls: &mut Random,
+    ) -> bool {
+        let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) else {
+            return false;
+        };
+        self.deal(wreck.hurts);
+        wreck.broken
+    }
+
     /// Pressure tests only solid cover, once per wave. Apply the minimum
     /// breaking force and scatter the debris with the rolls of the blast,
     /// without spending the survivor's bashing rolls.
@@ -906,8 +920,9 @@ impl<'a> World<'a> {
         let aligned = next.width() == map.width()
             && next.height() == map.height()
             && next.native.is_some() == map.native.is_some()
-            && next.floor_sections.is_empty()
-            && map.floor_sections.is_empty()
+            // The sections of a drawn area line up with those above it.
+            && (map.native.is_some() && self.in_wave(super::gates::V_FLIGHT)
+                || next.floor_sections.is_empty() && map.floor_sections.is_empty())
             && self
                 .settlement
                 .as_ref()

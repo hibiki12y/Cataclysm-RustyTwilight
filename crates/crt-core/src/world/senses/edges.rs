@@ -2,9 +2,11 @@
 //! Geometry comes from the parked map when available and otherwise from a
 //! deterministic preview. Looking never registers a visit or creates actors.
 
+mod below;
 mod creatures;
 mod lighting;
 
+pub use below::EdgeOpening;
 pub use creatures::{EdgeCreature, EdgeSubject};
 
 use std::{
@@ -75,12 +77,17 @@ pub enum EdgeSquare<'a> {
 /// when walking around a corner. Visited maps cache static light separately.
 const CACHE_LIMIT: usize = 4;
 
+/// From above, each neighbor shows all its floors down to the ground.
+fn cache_room(elevation: i8) -> usize {
+    CACHE_LIMIT * (1 + usize::from(elevation.max(0).unsigned_abs()))
+}
+
 #[derive(Debug)]
 pub(in crate::world) struct EdgeArea {
     origin: [i32; 3],
     optics: Optics,
     width: u16,
-    palette: Vec<(String, Option<String>)>,
+    pub(in crate::world) palette: Vec<(String, Option<String>)>,
     cells: Vec<u16>,
     lights: Vec<Light>,
     plan: Arc<Plan>,
@@ -126,7 +133,13 @@ struct ParkedLight {
 impl EdgeCache {
     /// Static light depends on exposure, opacity and light sources only.
     /// Smoke, fire, personal light and vehicles are superimposed per view.
-    fn parked_lights(&self, origin: [i32; 3], map: &Map<'_>, optics: Optics) -> Arc<Vec<Light>> {
+    fn parked_lights(
+        &self,
+        origin: [i32; 3],
+        map: &Map<'_>,
+        optics: Optics,
+        elevation: i8,
+    ) -> Arc<Vec<Light>> {
         let mut parked = self.parked.lock().unwrap_or_else(|e| e.into_inner());
         let inputs = || super::points(map).map(|p| LightInput::at(map, p));
         if let Some(i) = parked.iter().position(|entry| entry.origin == origin) {
@@ -144,7 +157,7 @@ impl EdgeCache {
             inputs: inputs().collect(),
             lights: lights.clone(),
         });
-        parked.truncate(CACHE_LIMIT);
+        parked.truncate(cache_room(elevation));
         lights
     }
 
@@ -152,6 +165,7 @@ impl EdgeCache {
         &self,
         origin: [i32; 3],
         optics: Optics,
+        elevation: i8,
         draw: impl FnOnce() -> Option<Map<'a>>,
     ) -> Option<Arc<EdgeArea>> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -192,7 +206,7 @@ impl EdgeCache {
             })
         };
         entries.push_front(area.clone());
-        entries.truncate(CACHE_LIMIT);
+        entries.truncate(cache_room(elevation));
         Some(area)
     }
 }
@@ -805,7 +819,12 @@ impl<'a> World<'a> {
                     let lights = if self.casts_light() {
                         Arc::default()
                     } else {
-                        (source.previews).parked_lights(origin, &area.map, self.optics())
+                        source.previews.parked_lights(
+                            origin,
+                            &area.map,
+                            self.optics(),
+                            self.elevation(),
+                        )
                     };
                     window.fill(self, pass, &patch, &area.map, &lights, Some(id));
                     neighbors.push((id, patch));

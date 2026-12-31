@@ -51,6 +51,22 @@ pub(super) fn read(
         }
         return Ok(());
     }
+    if inv.flight_enabled && contents.len() == 1 {
+        let fuel = &contents[0];
+        if let Some(id) = fuel["typeid"].as_str() {
+            let data = inv.data.vehicle_catalog()?;
+            let cap = crate::world::vehicles::bunker_capacity(inv.data, data, def, id);
+            if cap > 0 {
+                ensure!(valid_id(id), "invalid BN bunker fuel id");
+                let charges = inv.child_charges(fuel, cap)?;
+                if part.hp > 0 && charges > 0 {
+                    part.fuel = Some(id.to_owned());
+                    part.charges = charges;
+                }
+                return Ok(());
+            }
+        }
+    }
     let is_turret = def.flags.contains("TURRET");
     let mut unsupported = false;
     let mut rows: Vec<&Value> = contents.iter().rev().collect();

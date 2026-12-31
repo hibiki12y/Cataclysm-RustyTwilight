@@ -923,6 +923,29 @@ impl World<'_> {
         }
     }
 
+    /// Whether nothing ever lived, died or was born in this zone.
+    pub(in crate::world) fn lifecycle_untouched(&self, id: &str) -> bool {
+        self.lifecycle.as_ref().map_or(true, |s| {
+            !s.pursuits.contains_key(id)
+                && s.zones.get(id).map_or(true, |p| {
+                    p.spores.is_none()
+                        && p.deployments.is_empty()
+                        && p.broods.is_empty()
+                        && p.births.is_empty()
+                        && p.bodies.is_empty()
+                        && p.changed.is_empty()
+                        && p.visitors.is_empty()
+                })
+        })
+    }
+
+    pub(in crate::world) fn forget_lifecycle(&mut self, id: &str) {
+        if let Some(s) = &mut self.lifecycle {
+            s.zones.remove(id);
+            s.offscreen.remove(id);
+        }
+    }
+
     pub(super) fn advance_lifecycle(&mut self, start: u64, reenter: bool) {
         let Some(mut s) = self.lifecycle.take() else {
             return;

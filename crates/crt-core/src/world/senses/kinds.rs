@@ -89,6 +89,18 @@ impl Trace {
 }
 
 impl Senses {
+    /// Whether `index` in `kinds` already names `cell`. True without the rules.
+    pub(super) fn same_kind(&self, index: u16, cell: Cell<'_>) -> bool {
+        let Some(kinds) = &self.kinds else {
+            return true;
+        };
+        let furniture = cell.furniture.map(|f| f.id.as_str());
+        index > 0
+            && kinds
+                .get(usize::from(index) - 1)
+                .is_some_and(|(t, f)| *t == cell.terrain.id && f.as_deref() == furniture)
+    }
+
     /// The place of a kind in the list. Squares alike lie side by side, so
     /// `near` is asked first. Zero without the rules, or with a full list.
     pub(super) fn kind(&mut self, cell: Cell<'_>, near: u16) -> u16 {

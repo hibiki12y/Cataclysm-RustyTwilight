@@ -118,6 +118,26 @@ impl World<'_> {
         index
     }
 
+    /// Send a creature of the active area to a parked one.
+    pub(in crate::world) fn send_monster(&mut self, slot: usize, to: &str, at: Point) {
+        let from = self.active_zone().to_owned();
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
+        let mut actor = self.zombies.remove(index);
+        self.lifecycle
+            .as_mut()
+            .expect("creature migration enabled")
+            .migrate(&from, to, &mut actor);
+        self.move_drop_state(&from, slot, to, actor.spawn_index);
+        actor.position = at;
+        let area = std::sync::Arc::make_mut(self.zones.parked.get_mut(to).expect("next area"));
+        let index = area
+            .monsters
+            .partition_point(|m| m.spawn_index < actor.spawn_index);
+        area.monsters.insert(index, actor);
+    }
+
     /// Whether a save can find the origin of every body on this square again
     /// after it has fallen to another map. The targets, gifts and guards of
     /// a job stay on record where they died, and so does a parent whose

@@ -2,8 +2,10 @@
 //! Every traversed square is checked, even at top speed or in reverse.
 use super::{
     afloat,
+    flight::ROTOR_BLOW,
     hazards::Sweep,
     systems::{Ride, Step},
+    travel::Route,
     BrokenPart, Vehicle, VehicleCatalog, World, FACINGS,
 };
 use crate::{BodyPart, Direction, InjuryKind, Outcome, Point, MOVES_PER_TURN};
@@ -24,6 +26,10 @@ pub enum VehicleAction {
         throttle: i8,
     },
     Brake,
+    /// Fly to the floor above or below.
+    Climb {
+        up: bool,
+    },
     Store(u64),
     StoreAt {
         item: u64,
@@ -135,7 +141,8 @@ impl World<'_> {
             && aboard.is_none()
             && matches!(action, Start | Stop | Brake | Drive { .. });
         ensure!(
-            !self.passenger_only() || !matches!(action, Start | Stop | Brake | Drive { .. }),
+            !self.passenger_only()
+                || !matches!(action, Start | Stop | Brake | Drive { .. } | Climb { .. }),
             "passenger seat has no driving controls"
         );
         ensure!(
@@ -151,7 +158,7 @@ impl World<'_> {
         let rider = self.rider() && aboard == Some(v.id);
         ensure!(
             v.speed == 0
-                || matches!(action, Drive { .. } | Brake | Release)
+                || matches!(action, Drive { .. } | Brake | Climb { .. } | Release)
                 || rider && matches!(action, Board),
             "brake first"
         );
@@ -249,7 +256,7 @@ impl World<'_> {
                     "unknown action"
                 );
                 ensure!(aboard == Some(id) && !self.passenger_only(), "not driving");
-                if v.engine_on {
+                if v.engine_on || self.aloft(&v, &data).is_some() {
                     next.fleet.as_mut().expect("enabled").state.passenger_only = true;
                     v.systems.coast = (v.speed != 0).then(|| super::seats::Coast::new(v.speed));
                 } else {
@@ -280,6 +287,10 @@ impl World<'_> {
                     (aboard == Some(id) || remote) && v.engine_on,
                     "engine stopped"
                 );
+                ensure!(
+                    !self.aloft(&v, &data).is_some_and(|f| f.needs_rotors()),
+                    "the rotors hold the vehicle in the air"
+                );
                 v.engine_on = false;
                 v.stop_autopilot_if_active();
             }
@@ -303,6 +314,11 @@ impl World<'_> {
                 } else {
                     turns = next.drive(&mut v, &data, Push::Brake, &mut report, route)?;
                 }
+            }
+            Climb { up } => {
+                ensure!(aboard == Some(id), "no driver");
+                self.ensure_nobody_stands_in(&v)?;
+                turns = next.change_altitude(&mut v, &data, up, &mut report, route)?;
             }
             Drive { steer, throttle } => {
                 ensure!(
@@ -434,7 +450,7 @@ impl World<'_> {
         }
         let load = next.load();
         let elapsed = (turns * MOVES_PER_TURN).saturating_add(next.trap_delay());
-        if matches!(action, Drive { .. } | Brake) {
+        if matches!(action, Drive { .. } | Brake | Climb { .. }) {
             let done_sec =
                 (next.elapsed_moves.saturating_add(u64::from(elapsed))) / u64::from(MOVES_PER_TURN);
             next.vehicle_mut(id).note_driven_second(done_sec);
@@ -510,16 +526,33 @@ impl World<'_> {
         let watercraft =
             self.in_wave(crate::world::gates::VEH_WATERCRAFT) && self.is_watercraft_ready(v, data);
         let drone = unattended && v.is_remote() && v.has_drone_rotors(data);
-        let limit = if watercraft || !hazards {
+        let wheels = if watercraft || !hazards {
             4
         } else {
             v.rolling_limit(data, self.map.catalog())
         };
+        let craft = self.aircraft(v, data);
+        let flying = craft.is_some() && self.adrift(v);
+        // Wings need more speed than a road does, and carry no propeller
+        // over the ground without wheels.
+        let craft = craft.filter(|f| flying || wheels > 0 && f.frame.wing > 0.0);
+        let limit = craft.map_or(wheels, |f| f.limits().0.max(i8::from(flying)));
         ensure!(limit > 0, "vehicle has insufficient wheel support");
         let speed = match push {
             // Service brakes remove two squares per turn, without driving
             // the motor. A fast vehicle still has a stopping distance.
-            Push::Brake | Push::RemoteBrake { .. } => v.speed.signum() * (v.speed.abs() - 2).max(0),
+            Push::Brake | Push::RemoteBrake { .. } => {
+                // From the speed of an aircraft, BN brakes by a third.
+                let slower = (v.speed.abs() / 3).clamp(2, 5);
+                v.speed.signum() * (v.speed.abs() - slower).max(0)
+            }
+            Push::Pedals { throttle, .. } if craft.is_some() => {
+                craft.map_or(0, |f| f.next_speed(throttle, flying))
+            }
+            Push::Cruise { speed, .. } | Push::Autopilot { speed, .. } if craft.is_some() => {
+                let (forward, reverse) = craft.map_or((0, 0), |f| f.limits());
+                speed.clamp(-reverse, forward)
+            }
             Push::Pedals { .. } => (v.speed + throttle).clamp(-limit.min(2), limit),
             Push::Cruise { speed, .. } | Push::Autopilot { speed, .. } => {
                 speed.clamp(-limit.min(2), limit)
@@ -532,6 +565,7 @@ impl World<'_> {
             self.tow_limited_speed(v.id, v.speed, speed)?
         };
         ensure!(speed != 0 || v.speed != 0, "no movement requested");
+        let before = v.speed;
         v.speed = speed;
         if speed == 0 {
             return Ok(1);
@@ -540,6 +574,7 @@ impl World<'_> {
             (hazards
                 || drone
                 || watercraft
+                || flying
                 || v.working(data).filter(|(_, d)| d.has_flag("WHEEL")).count() >= 2)
                 && (unattended || self.berth(v, data) == Some(self.player)),
             "vehicle cannot roll"
@@ -548,6 +583,7 @@ impl World<'_> {
             steer == 0
                 || drone
                 || watercraft
+                || flying
                 || v.working(data).any(|(_, d)| d.has_flag("STEERABLE")),
             "steering unavailable"
         );
@@ -604,6 +640,17 @@ impl World<'_> {
                 break;
             }
             if self.crosses_edge(v, direction) {
+                let direction = if flying {
+                    self.straight_across(v, direction)
+                } else {
+                    direction
+                };
+                // The floors over the regions of the old campaign end there.
+                let route = route.filter(|route| match route {
+                    Route::Native(maps) if flying => self.open_air_beside(*maps, direction).is_ok(),
+                    Route::Native(_) => true,
+                    Route::Roads(_) => !flying,
+                });
                 if let Some(route) = route {
                     let crossed =
                         self.transfer_vehicle(v, data, direction, route, &mut cost, report)?;
@@ -611,8 +658,19 @@ impl World<'_> {
                     if crossed > 0 {
                         systems.step(self, v, &mut Ride { data, report }, Step::Crossing)?;
                     }
+                    if flying {
+                        self.sweep_air();
+                        if crossed > 0 && self.adrift(v) {
+                            candidate.clone_from(v);
+                            continue;
+                        }
+                    }
                 } else {
-                    v.speed = 0;
+                    if !flying {
+                        v.speed = 0;
+                    }
+                    // Whatever is in the air circles there until it turns:
+                    // the edge of the map must not bring a plane down.
                     report.edge = Some(direction);
                 }
                 break;
@@ -640,6 +698,9 @@ impl World<'_> {
             if stop {
                 break;
             }
+            if flying && wheels == 0 && !self.adrift(v) {
+                break;
+            }
             if self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
                 && v.zone == self.active_zone()
             {
@@ -655,10 +716,18 @@ impl World<'_> {
                 }
             }
         }
+        if flying && wheels == 0 && impact.is_none() && !self.adrift(v) {
+            // Skids stay where they touch a roof, also behind a border.
+            v.speed = 0;
+        }
         let turns = u32::from(report.moved)
             .div_ceil(u32::from(speed.unsigned_abs()))
             .max(1);
-        if powered_move && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some()) {
+        if let (true, Some(craft)) = (powered_move, craft.filter(|_| flying || self.adrift(v))) {
+            self.burn_aloft(v, data, craft.throttle(before, speed))?;
+        } else if powered_move
+            && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some())
+        {
             for _ in 0..turns {
                 // A mine can destroy the engine or the fuel tank on the
                 // paid move. Never roll back the detonation in that case.
@@ -680,9 +749,11 @@ impl World<'_> {
         if !unattended && !self.wheel_hit().is_some_and(|hit| hit.exploded) {
             self.player = self.crew_square(v, data).context("driver seat lost")?;
         }
+        let running = v.engine_on;
         if let Some((i, point)) = impact {
             let severity = u16::from(speed.unsigned_abs()).pow(2);
-            let damage = severity * 10;
+            let damage = severity.saturating_mul(10);
+            let rotor = craft.is_some() && self.rotor_strikes(v, data, i);
             if let Some(at) = point {
                 if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
                     // Older games resolve the death around the place that
@@ -692,7 +763,14 @@ impl World<'_> {
                     }
                     let by = crate::world::mood::Culprit::Character;
                     let hit = self.land_harm(index, by, |world| {
-                        world.finish_strike(index, u32::from(damage) * 2)
+                        world.finish_strike(
+                            index,
+                            if rotor {
+                                ROTOR_BLOW
+                            } else {
+                                u32::from(damage) * 2
+                            },
+                        )
                     });
                     ensure!(hit != Outcome::Blocked, "blocked collision loot");
                 }
@@ -708,7 +786,13 @@ impl World<'_> {
                     *self.vehicle_mut(id) = other;
                 }
             }
-            if !unattended {
+            if rotor {
+                // BN: the blade alone takes the hit, and nobody is shaken.
+                self.break_rotor(v, data, i);
+            } else if craft.is_some() && speed.unsigned_abs() > 4 && !unattended {
+                self.crash_vehicle(v, data, i, damage);
+                self.crash_riders(v, data, speed);
+            } else if !unattended {
                 let belt = v.working(data).any(|(p, d)| {
                     d.has_flag("SEATBELT") && v.position(p.offset) == Some(self.player)
                 });
@@ -734,6 +818,9 @@ impl World<'_> {
             } else {
                 self.crash_vehicle(v, data, i, damage);
             }
+            // A crash does not stop an engine in BN, and here it would drop
+            // whatever hangs on its rotors.
+            v.engine_on |= flying && running && v.source(data, 2).is_some();
             report.collision = true;
         } else if v.source(data, 2).is_none() {
             v.engine_on = false;

@@ -183,6 +183,17 @@ pub(in crate::world::vehicles) fn appetite(
     burnt
 }
 
+/// Summed `energy_consumption` in watts of the engines that run on a battery.
+pub(in crate::world::vehicles) fn electric_watts(v: &Vehicle, data: &VehicleCatalog) -> u64 {
+    engines(v, data)
+        .filter(|(_, d)| fuel_of(v, d, data) == Some("battery"))
+        .map(|(part, def)| {
+            u64::from(def.consumption)
+                * u64::from(crate::world::vehicles::faults::fuel_factor(part))
+        })
+        .sum()
+}
+
 /// Whole charges that leave the tank in one second of the game. The sum over a
 /// span does not depend on how it is cut, so nothing is kept between seconds.
 pub(in crate::world::vehicles) fn sip(watts: u64, load: u32, joules: u32, second: u64) -> u32 {
@@ -293,14 +304,15 @@ pub(super) fn load(before: i8, after: i8, electric: bool) -> Option<u32> {
     if new > old {
         Some(if after < 0 && !electric { 600 } else { 1000 })
     } else if after == before && new > 0 {
-        Some(u32::from(new) * 250)
+        // An aircraft is faster than the four squares of a road.
+        Some((u32::from(new) * 250).min(1000))
     } else {
         None
     }
 }
 
 /// BN spares up to a quarter of the load for a skilled driver.
-pub(super) fn skilled(load: u32, driving: u8) -> u32 {
+pub(in crate::world::vehicles) fn skilled(load: u32, driving: u8) -> u32 {
     let cost = ((100.0 - 2.5 * f32::from(driving)) / 100.0).max(0.75);
     ((load as f32 * cost) as u32).max(10)
 }

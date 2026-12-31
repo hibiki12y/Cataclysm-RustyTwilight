@@ -38,7 +38,13 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        let mut world = World::new(map, at)?;
+        // The seat of an aircraft, or a parked floor with nothing but air.
+        let hangs = self.boarding.is_some() || save.in_wave(gates::V_FLIGHT) && zone_index > 0;
+        let mut world = if self.origin[2] > 0 && hangs {
+            World::new_aboard(map, at)?
+        } else {
+            World::new(map, at)?
+        };
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
         // installed gun parts and wear as the survivor. Select the rules
@@ -190,6 +196,12 @@ impl Nearby {
         }
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
+            .or_else(|| {
+                // Below an aircraft there can be nothing but air.
+                let sky = save.in_wave(gates::V_FLIGHT) && self.origin[2] > 0;
+                let open = |p: &Point| map.at(*p).is_some_and(|c| c.move_cost().is_some());
+                squares().find(|p| sky && !occupied.contains(p) && open(p))
+            })
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
@@ -225,8 +237,14 @@ impl BnSave {
                 "invalid native floors"
             );
             let zs = self.floor_heights();
+            // BN does not save the plain air between an aircraft and the ground.
+            let top = self.nearby.as_ref().map_or(0, |start| start.origin[2]);
+            let air = |low: i32, high: i32| {
+                self.in_wave(gates::V_FLIGHT) && low >= 0 && low < high && high <= top
+            };
             ensure!(
-                zs.windows(2).all(|p| p[0].checked_add(1) == Some(p[1])),
+                zs.windows(2)
+                    .all(|p| p[0].checked_add(1) == Some(p[1]) || air(p[0], p[1])),
                 "missing or duplicate BN floor"
             );
         }
@@ -533,7 +551,11 @@ impl<'a> World<'a> {
             return Ok(start);
         }
         let z = self.zones.parked.get(id).context("unknown native floor")?;
-        let mut initial = Self::new(z.map.clone(), z.player)?;
+        let mut initial = if self.may_hover(&z.map, z.player) {
+            Self::new_aboard(z.map.clone(), z.player)?
+        } else {
+            Self::new(z.map.clone(), z.player)?
+        };
         initial.zombies = z.monsters.clone();
         initial.unplaced_monsters = z.unplaced;
         initial.charger = z.charger;

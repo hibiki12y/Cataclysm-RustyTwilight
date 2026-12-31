@@ -29,6 +29,9 @@ mod drive;
 mod farming;
 mod faults;
 mod fittings;
+mod flight;
+pub(in crate::world) use flight::AIR_SPEEDS;
+pub use flight::{Blocker, ClimbRefusal, FlightReport, Plunge};
 mod foldables;
 pub(crate) use foldables::UnfoldVehicle;
 mod generators;
@@ -256,6 +259,8 @@ pub(super) struct Fleet {
     /// See `World::crew_square`. Only set while a drive is under way.
     crew: Option<[i16; 2]>,
     rolled: Option<seats::Rolled>,
+    /// The fall of the last action. Not saved.
+    plunge: Option<flight::Plunge>,
 }
 
 #[derive(Clone, Debug)]
@@ -453,6 +458,7 @@ impl World<'_> {
     pub(super) fn clear_rolled(&mut self) {
         if let Some(fleet) = &mut self.fleet {
             fleet.rolled = None;
+            fleet.plunge = None;
         }
     }
 
@@ -502,6 +508,7 @@ impl World<'_> {
             starting: None,
             crew: None,
             rolled: None,
+            plunge: None,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -792,21 +799,31 @@ impl World<'_> {
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
         let mut vehicle = Vehicle::new(0, prototype, self.active_zone(), origin, facing);
+        let flight = self.in_wave(crate::world::gates::V_FLIGHT);
+        let room = |def: &PartDefinition, fuel: &str| {
+            let liquid = tank_capacity(self.map.catalog(), def, fuel);
+            if liquid > 0 {
+                liquid
+            } else if flight {
+                bunker_capacity(self.map.catalog(), &fleet.data, def, fuel)
+            } else {
+                0
+            }
+        };
         for mount in &template.parts {
             let def = &fleet.data.parts()[&mount.part];
-            let fuel = mount
-                .fuel
-                .as_deref()
-                .filter(|fuel| tank_capacity(self.map.catalog(), def, fuel) > 0);
+            let fuel = mount.fuel.as_deref().filter(|fuel| room(def, fuel) > 0);
             let charges = fuel.map_or(0, |fuel| {
-                u64::from(tank_capacity(self.map.catalog(), def, fuel)) * u64::from(fuel_pct) / 100
+                u64::from(room(def, fuel)) * u64::from(fuel_pct) / 100
             });
             vehicle.parts.push(VehiclePart {
                 part_id: PartCache(fleet.data.part_id(&mount.part)),
                 fuel: fuel.map(str::to_owned),
                 charges: charges as u32,
                 liquid: fuel
-                    .filter(|_| charges != 0 && fleet.state.tank_liquids)
+                    .filter(|_| {
+                        charges != 0 && fleet.state.tank_liquids && def.has_flag("FLUIDTANK")
+                    })
                     .and_then(|id| TankLiquid::fresh(self.map.catalog(), id, self.tank_turn())),
                 ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
@@ -833,6 +850,47 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
     let capacity = u128::from(container.capacity_ml) * u128::from(liquid.stack_size)
         / liquid.volume_ml as u128;
     u32::try_from(capacity).unwrap_or(u32::MAX)
+}
+
+/// Capacity of a solid-fuel bunker (a non-battery, non-turret `MAGAZINE`
+/// vehicle part such as `fuel_bunker`) for solid fuel `fuel`, or zero.
+pub(in crate::world) fn bunker_capacity(
+    items: &Catalog,
+    data: &VehicleCatalog,
+    def: &PartDefinition,
+    fuel: &str,
+) -> u32 {
+    if def.has_flag("FLUIDTANK") || def.has_flag("REACTOR") || def.has_flag("TURRET") {
+        return 0;
+    }
+    if !data.0.fuel_j.contains_key(fuel) {
+        return 0;
+    }
+    let Some(part_kind) = items.item_kind(&def.item) else {
+        return 0;
+    };
+    let Some(mag) = items.magazine_stats(part_kind) else {
+        return 0;
+    };
+    let Some(fuel_kind) = items.item_kind(fuel) else {
+        return 0;
+    };
+    if !items
+        .item_definition(fuel)
+        .is_some_and(|d| !d.liquid && d.count_by_charges)
+    {
+        return 0;
+    }
+    let Some(ammo) = items.ammo_stats(fuel_kind) else {
+        return 0;
+    };
+    if !mag.accepts_ammo(ammo) {
+        return 0;
+    }
+    if !def.fuels.is_empty() && !def.fuels.iter().any(|f| f == fuel || f == "null") {
+        return 0;
+    }
+    u32::from(mag.capacity)
 }
 
 impl World<'_> {

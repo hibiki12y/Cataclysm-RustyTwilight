@@ -58,17 +58,19 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             ),
             chosen: None,
         }),
-        Question::Step(_) | Question::Attack(_) | Question::ReadRecipes => Some(Prompt {
-            id,
-            title: String::new(),
-            detail: String::new(),
-            answers: [
-                answer('y', tr("예", "Yes"), true),
-                answer('n', tr("아니오", "No"), false),
-            ],
-            hint: "",
-            chosen: None,
-        }),
+        Question::Step(_) | Question::Attack(_) | Question::LetGo(_) | Question::ReadRecipes => {
+            Some(Prompt {
+                id,
+                title: String::new(),
+                detail: String::new(),
+                answers: [
+                    answer('y', tr("예", "Yes"), true),
+                    answer('n', tr("아니오", "No"), false),
+                ],
+                hint: "",
+                chosen: None,
+            })
+        }
     })?;
     // Both warnings use the same answers. Describe the current tile or resident.
     match prompt.id {
@@ -79,6 +81,13 @@ pub(crate) fn prompt(game: &Session, language: Language) -> Option<Prompt> {
             prompt.title =
                 tr("정말로 %s을(를) 공격하시겠습니까?", "Really attack %s?").replace("%s", name);
             prompt.hint = tr("Enter 키를 누르면 취소합니다.", "Enter cancels.");
+        }
+        Question::LetGo(_) => {
+            prompt.title = tr(
+                "비행 중에 조작판에서 손을 뗍니까? 추락사고가 일어나게 될 것입니다.",
+                "Really let go of controls while flying?  This will result in a crash.",
+            )
+            .into();
         }
         Question::ReadRecipes => prompt.title = recipes_title(game, language),
         Question::Restart | Question::Meal => {}

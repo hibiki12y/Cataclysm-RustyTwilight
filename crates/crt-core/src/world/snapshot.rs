@@ -21,6 +21,16 @@ use super::{
 use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
+/// Tile budget from `V_FLIGHT` on, matching `FLIGHT_MOST_AREAS` (2,048 120×120 areas).
+const FLIGHT_MAX_TILES: usize = 1 << 25;
+
+fn max_tiles(wave: Option<super::rules::Wave>) -> usize {
+    if wave.is_some_and(|w| w.reaches(super::gates::V_FLIGHT)) {
+        FLIGHT_MAX_TILES
+    } else {
+        MAX_TILES
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -304,6 +314,11 @@ impl WorldSnapshot {
         self.zones.iter().map(|area| area.id.as_str())
     }
 
+    /// Whether no map describes this floor. Its record rebuilds it.
+    fn made(&self, id: &str) -> bool {
+        self.settlement.as_ref().is_some_and(|s| s.made(id))
+    }
+
     pub fn elapsed_moves(&self) -> u64 {
         self.elapsed_moves
     }
@@ -365,7 +380,7 @@ impl<'a> World<'a> {
                 total.checked_add(usize::from(map.width()) * usize::from(map.height()))
             })
             .context("zone area overflow")?;
-        ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+        ensure!(tiles <= max_tiles(self.wave), "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             wave: self.wave,
@@ -565,7 +580,11 @@ impl<'a> World<'a> {
             "changed BN animal follower rules"
         );
         ensure!(
-            !native || self.visited_zones().eq(s.visited_zones()),
+            !native
+                || self
+                    .visited_zones()
+                    .filter(|id| !self.is_bare_floor(id))
+                    .eq(s.visited_zones().filter(|id| !s.made(id))),
             "changed BN floor set"
         );
         // A save from Wave 14+ without scripts keeps working across data edits
@@ -667,10 +686,12 @@ impl<'a> World<'a> {
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
             let slot = prepared.next().flatten();
-            let initial = if native {
-                self.native_source(&area.id)?
-            } else if let Some(made) = next.bare_floor_world(&area.id)? {
+            let initial = if let Some(made) =
+                next.bare_floor_world(&area.id, self.native_zone_origin(&area.id))?
+            {
                 made
+            } else if native {
+                self.native_source(&area.id)?
             } else if area.id == initial_zone {
                 self.clone()
             } else {
@@ -703,7 +724,7 @@ impl<'a> World<'a> {
             tiles = tiles
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;
-            ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+            ensure!(tiles <= max_tiles(s.wave), "too many loaded tiles");
             // A phantasm neither lives nor dies, so it is no part of the kill count.
             generated += initial
                 .zombies
@@ -818,6 +839,7 @@ impl<'a> World<'a> {
         next.validate_conjurations()?;
         next.check_held_drinks()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.check_footing()?;
         next.validate_companion_orders()?;
         next.validate_carriers()?;
         if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {
@@ -1265,5 +1287,75 @@ mod parallel_tests {
                 assert_eq!(err_run(opts), base_err, "threads={threads} order={order:?}");
             }
         }
+    }
+
+    /// Checks: `FLIGHT_MAX_TILES` (`1 << 25`) raises the snapshot save/restore
+    /// tile cap only from `V_FLIGHT` on, leaving `0.220.0` at `MAX_TILES`
+    /// (`1 << 22`) while fitting 2,048 120×120 areas. Why: flying across
+    /// 1,000+ areas exceeds 2²² tiles, while pre-flight saves keep the older
+    /// limit. How: assert `max_tiles` and capacity math, then save and restore
+    /// 257 zones of 128×128 tiles (4,210,688 > 2²²) at `0.220.0` and `CURRENT`.
+    #[test]
+    fn flight_tile_budget_gates_save_and_restore() {
+        let pre = Wave::of_release("0.220.0").unwrap();
+        assert_eq!(max_tiles(None), MAX_TILES);
+        assert_eq!(max_tiles(Some(pre)), MAX_TILES);
+        assert_eq!(max_tiles(Some(Wave::CURRENT)), FLIGHT_MAX_TILES);
+        assert_eq!(FLIGHT_MAX_TILES, 1 << 25);
+        const _: () = assert!(2048 * 120 * 120 <= FLIGHT_MAX_TILES);
+
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".".repeat(128); 128],
+            "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let big = spec.build(data).unwrap();
+        let zone = Arc::new(crate::world::zones::Zone {
+            map: big.clone(),
+            player: Point { x: 0, y: 0 },
+            ground: crate::world::items::Ground::empty(),
+            monsters: Vec::new(),
+            unplaced: 0,
+            charger: None,
+            paused_at: 0,
+        });
+        let make = |wave: Wave| {
+            let mut w = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            for i in 0..256 {
+                w.zones.parked.insert(format!("z{i}"), Arc::clone(&zone));
+            }
+            w
+        };
+
+        let old = make(pre);
+        let err = old.snapshot().unwrap_err().to_string();
+        assert!(err.contains("too many loaded tiles"), "{err}");
+
+        let flying = make(Wave::CURRENT);
+        let snap = flying.snapshot().unwrap();
+        let mut into = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+        into.enable_wave(Wave::CURRENT).unwrap();
+        into.restore_snapshot(&snap, |_| {
+            let mut z = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+            z.enable_wave(Wave::CURRENT).unwrap();
+            Ok(z)
+        })
+        .unwrap();
+
+        let mut old_into = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+        old_into.enable_wave(pre).unwrap();
+        let mut downgraded = snap;
+        downgraded.wave = Some(pre);
+        let rerr = old_into
+            .restore_snapshot(&downgraded, |_| {
+                let mut z = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+                z.enable_wave(pre).unwrap();
+                Ok(z)
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(rerr.contains("too many loaded tiles"), "{rerr}");
     }
 }
