@@ -46,6 +46,27 @@ fn found(game: &Mission, vehicle: u32, part: Option<usize>, device: u8) -> Optio
         .find(|f| Some(f.part) == part && listed(device, f.kind))
 }
 
+fn held_animal_name(
+    game: &Mission,
+    vehicle: u32,
+    kind: FittingKind,
+    part: usize,
+    lang: Language,
+    fallback: String,
+) -> String {
+    let monster = match kind {
+        FittingKind::Harness => game.world.harnessed_animal(vehicle, part).and_then(|slot| {
+            game.world
+                .monsters()
+                .iter()
+                .find(|m| m.spawn_index() == slot)
+        }),
+        FittingKind::Carrier => game.world.vehicle_animal(vehicle, part),
+        _ => None,
+    };
+    monster.map_or(fallback, |m| lang.creature_name(&game.world, m).to_owned())
+}
+
 fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Language) -> DeviceRow {
     use FittingKind::*;
     let tr = |ko: &'static str, en: &'static str| lang.text(ko, en).to_owned();
@@ -78,7 +99,10 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
                 "Loads a narrow vehicle beside it",
             ),
         ),
-        (Harness, Some(held)) => (held, tr("마구를 풉니다", "Unharnesses the animal")),
+        (Harness, Some(held)) => (
+            held_animal_name(game, v.id, f.kind, f.part, lang, held),
+            tr("마구를 풉니다", "Unharnesses the animal"),
+        ),
         (Harness, None) => (
             tr("비어있음", "empty"),
             tr(
@@ -86,7 +110,10 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
                 "Choose a tame animal beside you",
             ),
         ),
-        (Carrier, Some(held)) => (held, tr("풀어 줄 칸을 고릅니다", "Choose where to release")),
+        (Carrier, Some(held)) => (
+            held_animal_name(game, v.id, f.kind, f.part, lang, held),
+            tr("풀어 줄 칸을 고릅니다", "Choose where to release"),
+        ),
         (Carrier, None) => (
             tr("비어있음", "empty"),
             tr("옆의 동물을 고릅니다", "Choose a creature beside you"),
