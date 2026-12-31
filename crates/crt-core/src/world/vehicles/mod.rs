@@ -699,6 +699,22 @@ impl World<'_> {
         }
         self.vehicles().find(|v| v.zone == zone && v.occupies(p))
     }
+    pub(in crate::world) fn vehicle_in_zone_has_flag(
+        &self,
+        zone: &str,
+        p: Point,
+        flag: &str,
+    ) -> bool {
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        let Some(vehicle) = self.vehicle_in_zone(zone, p) else {
+            return false;
+        };
+        vehicle
+            .flagged(&fleet.data, flag)
+            .any(|part| vehicle.position(part.offset) == Some(p))
+    }
     /// BN allows an avatar to sit in a vehicle without taking the controls.
     pub fn passenger_only(&self) -> bool {
         self.fleet.as_ref().is_some_and(|f| f.state.passenger_only)
