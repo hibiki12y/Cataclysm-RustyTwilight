@@ -528,3 +528,4 @@ pub const ZOMBIE_THRALLS: u16 = 3; // A06
 pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
+pub const W_SUBMERGED_BEDS: u16 = OPEN; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)

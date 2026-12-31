@@ -691,7 +691,7 @@ impl<'a> World<'a> {
         dir == Vertical::Up
             && self.map().native.is_some()
             && self.in_wave(gates::W_SWIM_UP_WATER_CUBE)
-            && crate::world::items::has_flag(cell, "WATER_CUBE")
+            && (crate::world::items::has_flag(cell, "WATER_CUBE") || self.is_submerged_bed(cell))
             && cell.move_cost().is_some()
     }
 
