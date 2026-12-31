@@ -206,7 +206,14 @@ impl World<'_> {
                             })
                         });
                     if !all_solid {
-                        next.draw_neighbor(maps, id, origin, false)?;
+                        if let Err(err) = next.draw_neighbor(maps, id, origin, false) {
+                            if !(next
+                                .in_wave(crate::world::gates::W_SRCF_ELEVATOR_SOLID_INTERMEDIATE)
+                                && err.is::<super::SolidGround>())
+                            {
+                                return Err(err);
+                            }
+                        }
                     }
                 }
                 None => {}
@@ -374,5 +381,78 @@ mod tests {
             start,
             &[start, [start[0], start[1], -2]]
         ));
+    }
+
+    /// What: an elevator bridging `0F -> -2F` must skip an intermediate `Z=-1`
+    /// area whose OMT label is outside `SOLID` when that area has zero walkable
+    /// tiles, while pre-gate `0.246.0` keeps failing with `SolidGround`.
+    /// Why: reproduces #432 (SRCF elevator blocked when `nuclear_plant` shares
+    /// the `5x5` `Z=-1` area).
+    /// How: place `nuclear_plant_13_0_-1` filled with `t_rock` at `[0, 0, -1]`,
+    /// run `ride_lift(maps, -2)` on `Wave::CURRENT` and `0.246.0`.
+    #[test]
+    fn srcf_elevator_skips_non_solid_empty_intermediate_floor() {
+        use crate::{overmap::PracticeGround, Survivor, Wave};
+        use serde_json::json;
+
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let mut rows = vec![vec!['.'; 24]; 24];
+        rows[12][12] = 'E';
+        rows[13][12] = 'e';
+        let text =
+            |r: Vec<Vec<char>>| -> Vec<String> { r.into_iter().map(String::from_iter).collect() };
+        let make = |wave: Wave| {
+            let ground = PracticeGround::read(
+                &json!({
+                    "start": { "x": 12, "y": 12 },
+                    "tiles": [
+                        {
+                            "at": [0, 0, 0],
+                            "terrain": "haz_sar_1_4",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(rows.clone()),
+                                "terrain": { "E": "t_elevator", "e": "t_elevator_control" }
+                            }
+                        },
+                        {
+                            "at": [0, 0, -1],
+                            "terrain": "nuclear_plant_13_0_-1",
+                            "map": {
+                                "fill_ter": "t_rock",
+                                "rows": text(vec![vec!['#'; 24]; 24]),
+                                "terrain": { "#": "t_rock" }
+                            }
+                        },
+                        {
+                            "at": [0, 0, -2],
+                            "terrain": "haz_sar_b_4",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(rows.clone()),
+                                "terrain": { "E": "t_elevator", "e": "t_elevator_control" }
+                            }
+                        }
+                    ]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let (mut world, _) =
+                World::new_practice(data, maps, ground, (42, Survivor::new(data), wave)).unwrap();
+            world.enable_settlement(crate::Calendar::default()).unwrap();
+            world.enable_lifecycle(42).unwrap();
+            world
+        };
+
+        let mut cur = make(Wave::CURRENT);
+        cur.ride_lift(maps, -2).unwrap();
+        assert_eq!(cur.elevation(), -2);
+        cur.validate_native_floors().unwrap();
+
+        let mut old = make(Wave::of_release("0.246.0").unwrap());
+        let err = old.ride_lift(maps, -2).unwrap_err();
+        assert!(err.is::<super::super::SolidGround>(), "{err:#}");
+        assert_eq!(err.to_string(), "the ground beyond is solid");
     }
 }
