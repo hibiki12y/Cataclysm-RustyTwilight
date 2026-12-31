@@ -1,10 +1,10 @@
-//! Periodic fake spells triggered by enchantment `intermittent_activation`
-//! entries on active relics, installed bionics, and active effect passives
-//! (BN `enchantment::activate_passive`, `src/enchantments/enchantment.cpp:714`).
-//! Uses a pure per-`(second, spell_id, occurrence)` RNG stream so long waits,
-//! 1-second waits, and save/reload produce identical rolls with zero saved state.
+//! Periodic fake spells (`intermittent_activation`) and field emissions
+//! (`emitter`) triggered by active relics, installed bionics, and active
+//! effect passives (BN `enchantment::activate_passive`,
+//! `src/enchantments/enchantment.cpp:714-725`).
+//! Uses pure per-second RNG streams so save/reload stays exact with zero saved state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{gates, World};
 use crate::{catalog::enchantments::HitSpell, random::Random, MOVES_PER_TURN};
@@ -66,17 +66,60 @@ impl World<'_> {
         out
     }
 
-    /// Run BN `one_in(frequency_seconds)` intermittent enchantment triggers
-    /// for every whole second in `start / SECOND + 1..=now / SECOND`.
+    fn active_emitters(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        if self.relics_count() {
+            self.visit_carried_relics(
+                |p| !p.emitters.is_empty(),
+                |id| {
+                    for passive in self.item_passives(id) {
+                        out.extend(passive.emitters.iter().cloned());
+                    }
+                    false
+                },
+            );
+        }
+        self.visit_installed_bionic_passives(
+            |p| !p.emitters.is_empty(),
+            |_, passive| {
+                out.extend(passive.emitters.iter().cloned());
+                false
+            },
+        );
+        if self.effect_enchantments_enabled() {
+            self.visit_active_effect_passives(
+                |p| !p.emitters.is_empty(),
+                |passive| {
+                    out.extend(passive.emitters.iter().cloned());
+                    false
+                },
+            );
+        }
+        out
+    }
+
+    /// Run BN `emitter` field puffs and `one_in(frequency_seconds)`
+    /// intermittent enchantment triggers for every whole second in
+    /// `start / SECOND + 1..=now / SECOND`.
     pub(in crate::world) fn advance_intermittent_enchantments(&mut self, start: u64) {
-        if !self.in_wave(gates::RELIC_INTERMITTENT_ACTIVATION)
-            || !self.combat_enabled()
-            || self.hp == 0
-        {
+        if self.hp == 0 {
             return;
         }
-        let entries = self.active_intermittent_effects();
-        if entries.is_empty() {
+        let emitters = if self.in_wave(gates::RELIC_EMITTER)
+            && self.in_wave(gates::W_EMIT)
+            && self.environment.is_some()
+        {
+            self.active_emitters()
+        } else {
+            BTreeSet::new()
+        };
+        let entries = if self.in_wave(gates::RELIC_INTERMITTENT_ACTIVATION) && self.combat_enabled()
+        {
+            self.active_intermittent_effects()
+        } else {
+            Vec::new()
+        };
+        if emitters.is_empty() && entries.is_empty() {
             return;
         }
         let end = self.elapsed_moves / SECOND;
@@ -87,6 +130,9 @@ impl World<'_> {
         for second in first..=end {
             if self.hp == 0 {
                 return;
+            }
+            for emitter in &emitters {
+                self.emit_field_at(self.player, emitter, 1.0, second);
             }
             let mut ordinals: BTreeMap<&str, u64> = BTreeMap::new();
             for (freq, entry) in &entries {
@@ -202,5 +248,59 @@ mod tests {
             long_wait.injuries().unwrap().part(BodyPart::Torso).hp,
             stepped.injuries().unwrap().part(BodyPart::Torso).hp
         );
+    }
+
+    /// Regression: enchantment `emitter` (`ENCH_SHADOW_CLOUD`,
+    /// `ENCH_GAS_REMOVER_CLOUD`, `AEP_SMOKE`) puffs its declared field at the
+    /// survivor's tile each second, clears `"emitter"` from
+    /// `unsupported_relic_values`, stops immediately when dropped, and stays
+    /// inactive on pre-gate `0.262.0`.
+    #[test]
+    fn emitter_puffs_fields_and_respects_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"field_type","id":"fd_shadow","intensity_levels":[{"name":"shadow","light_override":3.7}],"half_life":"10 seconds","percent_spread":50},
+                {"type":"emit","id":"emit_shadow_field","field":"fd_shadow","intensity":1,"qty":10,"chance":100},
+                {"type":"TOOL","id":"shadow_charm","name":"shadow charm","symbol":";","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],"emitter":"emit_shadow_field"}
+                 ]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |wave: Wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["...","...","..."],"fill_ter":"floor"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_environment(crate::Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            let id = w
+                .give_starting_item(data.item_kind("shadow_charm").unwrap())
+                .unwrap();
+            (w, id)
+        };
+
+        let (mut old, oid) = make(Wave::of_release("0.262.0").unwrap());
+        assert_eq!(old.unsupported_relic_values(oid), vec!["emitter"]);
+        old.advance_time(5 * 100).unwrap();
+        assert_eq!(
+            old.field_at(Point { x: 1, y: 1 }, crate::FieldKind::Shadow),
+            0
+        );
+
+        let (mut cur, cid) = make(Wave::CURRENT);
+        assert!(cur.unsupported_relic_values(cid).is_empty());
+        cur.advance_time(100).unwrap();
+        assert_eq!(
+            cur.field_at(Point { x: 1, y: 1 }, crate::FieldKind::Shadow),
+            1
+        );
+        cur.drop_item(cid, 1, Point { x: 1, y: 1 });
+        assert!(cur.active_emitters().is_empty());
     }
 }

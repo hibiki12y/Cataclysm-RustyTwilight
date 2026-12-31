@@ -118,6 +118,9 @@ pub(crate) struct Passive {
     /// BN `intermittent_activation` fake spells triggered periodically while active.
     #[serde(skip)]
     pub(crate) intermittent: Vec<IntermittentEffect>,
+    /// BN `emitter` field emission IDs puffed each second while active.
+    #[serde(skip)]
+    pub(crate) emitters: BTreeSet<String>,
     /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
     #[serde(skip)]
     pub(crate) effects: BTreeMap<String, i32>,
@@ -397,6 +400,9 @@ fn one(effect: &Value) -> Passive {
     passive.hit_you = read_hit_spells(&effect["hit_you_effect"]);
     passive.hit_me = read_hit_spells(&effect["hit_me_effect"]);
     passive.intermittent = read_intermittent(&effect["intermittent_activation"]);
+    if let Some(id) = effect["emitter"].as_str().filter(|id| !id.is_empty()) {
+        passive.emitters.insert(id.to_owned());
+    }
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -444,6 +450,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.hit_you.extend(next.hit_you);
                 same.hit_me.extend(next.hit_me);
                 same.intermittent.extend(next.intermittent);
+                same.emitters.extend(next.emitters);
                 for (id, intensity) in next.effects {
                     same.effects
                         .entry(id)
