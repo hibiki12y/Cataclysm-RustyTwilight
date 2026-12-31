@@ -83,7 +83,8 @@ impl World<'_> {
         } else {
             let foe = zone.monsters.iter().find(|m| m.position == at)?;
             if self.native_animal_following(foe).is_some()
-                || foe.attitude(at) != MonsterAttitude::Attack
+                || (!self.in_wave(gates::W_NEUTRAL_STAIR_PUSH)
+                    && foe.attitude(at) != MonsterAttitude::Attack)
             {
                 return None;
             }
@@ -184,7 +185,8 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{overmap::ScenarioStart, Survivor, Wave};
+    use crate::{overmap::PracticeGround, overmap::ScenarioStart, Survivor, Wave};
+    use serde_json::json;
 
     /// What: `can_prepare_stair_push` is false on pre-gate `0.258.0` saves and
     /// true on `Wave::CURRENT` for the unvisited offset stair in #468.
@@ -217,5 +219,133 @@ mod tests {
         };
         assert!(!make(Wave::of_release("0.258.0").unwrap()).can_prepare_stair_push(Vertical::Down));
         assert!(make(Wave::CURRENT).can_prepare_stair_push(Vertical::Down));
+    }
+
+    /// What: a neutral non-following monster (e.g. `mon_rabbit`) standing on an
+    /// already visited staircase lets the survivor bypass an aligned landing or
+    /// confirm Push past on an offset landing for 120 moves, while pre-gate
+    /// `0.258.0` keeps refusing it and following pets still step aside free.
+    /// Why: reproduces #481 vs BN `6643f8feb1:src/game.cpp:15007-15014`.
+    #[test]
+    fn neutral_monster_allows_stair_bypass_and_offset_push() {
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let text =
+            |r: Vec<Vec<char>>| -> Vec<String> { r.into_iter().map(String::from_iter).collect() };
+        let make = |wave: Wave, dx: usize, monster: &str| {
+            let mut floor0 = vec![vec!['.'; 24]; 24];
+            floor0[12][12] = '<';
+            let mut floor1 = vec![vec!['.'; 24]; 24];
+            floor1[12][12 + dx] = '>';
+            let ground = PracticeGround::read(
+                &json!({
+                    "start": { "x": 12, "y": 12 },
+                    "tiles": [
+                        {
+                            "at": [0, 0, 0],
+                            "terrain": "house",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(floor0),
+                                "terrain": { "<": "t_stairs_up" }
+                            }
+                        },
+                        {
+                            "at": [0, 0, 1],
+                            "terrain": "house_second",
+                            "map": {
+                                "fill_ter": "t_floor",
+                                "rows": text(floor1),
+                                "terrain": { ">": "t_stairs_down" }
+                            }
+                        }
+                    ]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let (mut w, _) =
+                World::new_practice(data, maps, ground, (42, Survivor::new(data), wave)).unwrap();
+            w.enable_settlement(crate::Calendar::default()).unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.draw_native_floor(maps, Vertical::Up).unwrap();
+            let start = w
+                .zone_map(w.initial_zone_id())
+                .unwrap()
+                .native
+                .as_ref()
+                .unwrap()
+                .origin;
+            let above = w.native_zone_name([start[0], start[1], 1], start);
+            let landing = Point {
+                x: w.player.x + dx as u16,
+                y: w.player.y,
+            };
+            w.with_parked_area(&above, |w| w.spawn_monster(landing, monster))
+                .unwrap()
+                .unwrap();
+            (w, above, landing)
+        };
+
+        // Pre-gate 0.258.0 refuses a neutral rabbit on both aligned and offset stairs.
+        for dx in [0, 1] {
+            let (old, _, _) = make(Wave::of_release("0.258.0").unwrap(), dx, "mon_rabbit");
+            assert!(old.native_stair_bypass(Vertical::Up).is_none());
+            assert!(old.native_stair_push(Vertical::Up).is_none());
+            assert!(!old.can_travel_native(Vertical::Up));
+        }
+
+        // Aligned stair (dx = 0): neutral rabbit bypasses directly onto a free neighbor for 120 moves.
+        let (mut aligned, _, landing0) = make(Wave::CURRENT, 0, "mon_rabbit");
+        let landing0_abs = aligned.zones.parked[&aligned.native_zone_name(
+            {
+                let s = aligned
+                    .zone_map(aligned.initial_zone_id())
+                    .unwrap()
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .origin;
+                [s[0], s[1], 1]
+            },
+            aligned
+                .zone_map(aligned.initial_zone_id())
+                .unwrap()
+                .native
+                .as_ref()
+                .unwrap()
+                .origin,
+        )]
+            .map
+            .absolute_position(landing0)
+            .unwrap();
+        let bypass = aligned
+            .native_stair_bypass(Vertical::Up)
+            .expect("aligned bypass");
+        assert_eq!(bypass.blocker, "mon_rabbit");
+        assert_eq!(bypass.moves, 120);
+        assert!(aligned.can_travel_native(Vertical::Up));
+        aligned.travel_native(Vertical::Up).unwrap();
+        assert_eq!(aligned.elevation(), 1);
+        assert_eq!(
+            aligned.map().absolute_position(aligned.player),
+            Some(bypass.to)
+        );
+        assert_ne!(bypass.to, landing0_abs);
+        assert_eq!(aligned.elapsed_moves(), u64::from(bypass.elapsed_moves));
+
+        // Offset stair (dx = 1): neutral rabbit opens Push past and crosses on confirm for 120 moves.
+        let (mut offset, _, _) = make(Wave::CURRENT, 1, "mon_rabbit");
+        assert!(!offset.can_travel_native(Vertical::Up));
+        let push = offset
+            .native_stair_push(Vertical::Up)
+            .expect("offset push plan");
+        assert_eq!(push.blocker, "mon_rabbit");
+        assert_eq!(push.moves, 120);
+        offset
+            .confirm_native_stair_push(Vertical::Up, &push)
+            .unwrap();
+        assert_eq!(offset.elevation(), 1);
+        assert_eq!(offset.map().absolute_position(offset.player), Some(push.to));
+        assert_eq!(offset.elapsed_moves(), u64::from(push.elapsed_moves));
     }
 }
