@@ -378,7 +378,7 @@ impl World<'_> {
                             // folds can have unfolded under the survivor.
                             // On a parked floor it is the square to which one
                             // returns, and vehicle stairs leave it inside.
-                            !active && v.has_decks()
+                            !active && (v.has_decks() || still && !self.is_riding() && stands())
                                 || active
                                     && (aboard
                                         || still && !self.is_riding() && stands()

@@ -476,3 +476,92 @@ fn cargo_ship_on_deep_water_reports_watercraft_limit_and_sails_from_bridge() {
     assert!(w.vehicle(hull).unwrap().speed > 0);
     assert!(w.vehicle(hull).unwrap().origin.x > before.x);
 }
+
+/// What: detaching from an upper-deck helm before a debug teleport stops the
+/// engine and speed on every deck so the resulting checkpoint reloads (`#454`).
+/// Why: `debug_unboard_for_teleport` previously cleared only the boarded upper
+/// deck, leaving the base hull with `engine_on = true` (`unattended engine`).
+/// How: board and start `bus_double_decker` from upstairs controls, call
+/// `debug_unboard_for_teleport`, assert all decks stopped, and reload.
+#[test]
+fn debug_unboard_for_teleport_stops_hull_and_decks_and_reloads() {
+    let mut w = at_the_wheel();
+    assert!(w.vehicle(1).unwrap().engine_on);
+    assert_eq!(w.boarded_vehicle().unwrap().id, 2);
+    w.debug_unboard_for_teleport();
+    assert!(w.boarded_vehicle().is_none());
+    for deck in w.decks(1) {
+        assert!(!deck.engine_on, "deck {} engine remained on", deck.id);
+        assert_eq!(deck.speed, 0, "deck {} speed remained nonzero", deck.id);
+    }
+    reload(&w);
+}
+
+/// What: teleporting away while standing on a stationary single-deck vehicle
+/// foothold leaves a reloadable parked zone, while a non-foothold tile on that
+/// parked vehicle is still rejected (`#461`).
+/// Why: `restore_vehicles` previously allowed parked player overlap only when
+/// `v.has_decks()`, rejecting legal seats and aisles on single-deck boats.
+/// How: spawn a single-deck `car` in `REGION`, stand on its seat, switch to
+/// `NEXT` (leaving `player` stored in parked `REGION`), assert `reload` passes,
+/// then move the parked square onto a non-boardable frame and assert failure.
+#[test]
+fn parked_single_deck_vehicle_allows_legal_foothold_and_rejects_wall_on_reload() {
+    let mut w = road(&[]);
+    let car = w.spawn_vehicle("car", START, Direction::East, 100).unwrap();
+    let seat = w.vehicle(car).unwrap().seat(w.parts_data()).unwrap();
+    let solid = w
+        .vehicle(car)
+        .unwrap()
+        .parts
+        .iter()
+        .find(|p| {
+            let at = w.vehicle(car).unwrap().position(p.offset).unwrap();
+            w.vehicle_foothold(&w.map, w.vehicle(car).unwrap(), at)
+                .is_none()
+                && !w
+                    .vehicle(car)
+                    .unwrap()
+                    .left_behind_a_door(w.parts_data(), p.offset)
+        })
+        .map(|p| w.vehicle(car).unwrap().position(p.offset).unwrap())
+        .expect("non-foothold part on car");
+    w.enter_zone(&NEXT.zone_id(), Some(region(&[]))).unwrap();
+    // Mirror `debug_tools.rs` leaving the legal departure seat stored on the parked map.
+    if let Some(parked) = w.zones.parked.get_mut(&REGION.zone_id()) {
+        std::sync::Arc::make_mut(parked).player = seat;
+    }
+    assert!(!w.vehicle(car).unwrap().has_decks());
+    reload(&w);
+
+    // Moving the parked departure position onto a non-foothold tile must fail.
+    if let Some(parked) = w.zones.parked.get_mut(&REGION.zone_id()) {
+        std::sync::Arc::make_mut(parked).player = solid;
+    }
+    let snap = w.snapshot().unwrap();
+    let mut next = valley();
+    let err = next
+        .restore_snapshot(&snap, |_| Ok(region(&[])))
+        .expect_err("parked non-foothold vehicle overlap must fail");
+    assert!(
+        err.to_string().contains("vehicle overlaps player"),
+        "unexpected error: {err:#}"
+    );
+}
+
+/// What: `spawn_debug_vehicle` stocks blueprint turret magazines (`#463`).
+/// Why: debug spawning called `set_down_vehicle` and `raise_decks` without
+/// calling `stock_turrets`, leaving turrets at `0/N`.
+/// How: spawn `turret_test` (`ammo: 100`, `mounted_m240`, `762_51`) through
+/// `spawn_debug_vehicle` and assert its turret has ammo loaded.
+#[test]
+fn debug_spawn_vehicle_stocks_turret_ammo() {
+    let mut w = road(&[]);
+    let (id, _) = w
+        .spawn_debug_vehicle("turret_test", Direction::East)
+        .unwrap();
+    let turrets = w.vehicle_turrets(id);
+    assert!(!turrets.is_empty(), "turret_test must have a turret");
+    let view = w.turret(turrets[0]).expect("turret view");
+    assert!(view.ammo.is_some(), "debug-spawned turret must be stocked");
+}
