@@ -79,6 +79,20 @@ fn an_underbarrel_gun_is_selected_loaded_fired_and_unloaded() {
     // Semi, then automatic, then the shotgun.
     keys(&mut game, "*mm");
     assert!(game.mission.world.selected_auxiliary(gun).is_some());
+    // Selected auxiliary barrel never leaks `AUX:<id>` in notice, HUD, or aim (#293).
+    let notice = format!("{:?}", game.notice);
+    assert!(!notice.contains("AUX:"), "{notice}");
+    let snap_empty = crate::view::snapshot::Snapshot::for_web(
+        &game,
+        crate::client::status::Status::default(),
+        crate::view::Language::Ko,
+    );
+    let wielded = snap_empty.hud.wielded.expect("wielded");
+    assert_eq!(wielded.fire_mode, None);
+    assert_eq!(wielded.ammo.as_deref(), Some("0/4"));
+    let aim = snap_empty.aim.expect("aim");
+    assert_eq!(aim.fire_mode, None);
+    assert_eq!(aim.ammo.as_deref(), Some("0/4"));
     frames(&game, |_| "0/4".into());
     let time = game.mission.world.elapsed_moves();
     keys(&mut game, ":");
