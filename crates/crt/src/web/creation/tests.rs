@@ -1768,3 +1768,135 @@ fn the_preview_tells_what_each_ability_gives() {
     assert_eq!(ko[0], "독서 시간: 72%");
     assert_eq!(game.mission.world.reading_minute(0), 72 * 60);
 }
+
+/// Checks: browser campaigns with `MagicalNights` or `Arcana` enable mana and
+/// grant playable profession/trait starting spells without requiring
+/// `--magical-nights` or giving a free `wizard_beginner`, survive checkpoint
+/// save/reload, and leave vanilla `bn` magic disabled. Why: `#213` and `#214`.
+/// How: load shipped mod plans through `PowerOptions::prepare_mod_magic`,
+/// build via `web::creation::start`, and inspect `magic_enabled`, `max_mana`,
+/// `known_spells`, and checkpoint round-trip.
+#[test]
+fn web_magic_mods_enable_mana_and_grant_starting_spells() {
+    let mods_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    let index = crt_core::mods::ModIndex::discover(&mods_root).unwrap();
+
+    // Vanilla bn stays non-magical.
+    let (vanilla_data, vanilla_maps) = checkout();
+    let vanilla_opts = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        location: Some("sloc_shelter".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let vanilla = Session::new(
+        start(vanilla_data, 42, &vanilla_opts)
+            .build(vanilla_data, Some(vanilla_maps))
+            .unwrap(),
+    );
+    assert!(!vanilla.mission.world.magic_enabled());
+
+    // MagicalNights enables magic, grants STORMSHAPER +500 mana and starting spells,
+    // does not hand out a free wizard_beginner, and round-trips through checkpoint.
+    let mn_plan = index.resolve_existing(&["MagicalNights"]).unwrap();
+    let (mut mn_data, mn_maps) = mn_plan.load_with_start_maps().unwrap();
+    mn_data.enable_implant_rules();
+    crate::mission::PowerOptions::prepare_mod_magic(&mut mn_data, Some(&mn_plan)).unwrap();
+    let mn_opts = CharacterOptions {
+        name: Some("Storm".into()),
+        scenario: "magic_basement".into(),
+        profession: "novice_stormshaper".into(),
+        location: Some("sloc_magic_basement".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut mn_mission = start(&mn_data, 42, &mn_opts)
+        .build(&mn_data, Some(&mn_maps))
+        .unwrap();
+    let mn_compat = crate::compat::Options::default()
+        .setup(&mn_data, Some(&mn_plan), None)
+        .unwrap();
+    crate::compat::activate_with_maps(&mut mn_mission, &mn_data, mn_compat, &[], Some(&mn_maps))
+        .unwrap();
+    let mn_game = Session::new(mn_mission);
+    let world = &mn_game.mission.world;
+    assert!(world.magic_enabled());
+    assert!(world.max_mana() >= 1500, "got {}", world.max_mana());
+    let known: Vec<&str> = world
+        .known_spells()
+        .map(|(spell, _)| spell.id.as_str())
+        .collect();
+    assert!(
+        !known.is_empty(),
+        "expected novice_stormshaper starting spells"
+    );
+    assert!(
+        world
+            .instances()
+            .all(|it| world.item_id(it.kind) != "wizard_beginner"),
+        "web start must not grant a free wizard_beginner"
+    );
+    let bytes = crate::checkpoint::encode(&mn_data, &mn_game).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["game"]["powers"]["mod_magic"], serde_json::json!(true));
+    assert_eq!(
+        json["game"]["powers"]["magical_nights"],
+        serde_json::json!(false)
+    );
+    let restored = crate::checkpoint::decode_with_maps(&bytes, &mn_data, &mn_maps).unwrap();
+    assert!(restored.mission.world.magic_enabled());
+
+    // Arcana alone enables magic without MagicalNights or wizard_beginner.
+    let arc_plan = index.resolve_existing(&["Arcana"]).unwrap();
+    let (mut arc_data, arc_maps) = arc_plan.load_with_start_maps().unwrap();
+    arc_data.enable_implant_rules();
+    crate::mission::PowerOptions::prepare_mod_magic(&mut arc_data, Some(&arc_plan)).unwrap();
+    let arc_opts = CharacterOptions {
+        name: Some("Arc".into()),
+        scenario: "arcane_seeker".into(),
+        profession: "arcanist_apprentice".into(),
+        location: Some("sloc_shelter".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let arc_chars = arc_data.character_catalog().unwrap();
+    let loc = arc_chars.scenarios["arcane_seeker"].allowed_locs[0].clone();
+    let arc_opts = CharacterOptions {
+        location: Some(loc),
+        ..arc_opts
+    };
+    let mut arc_mission = start(&arc_data, 42, &arc_opts)
+        .build(&arc_data, Some(&arc_maps))
+        .unwrap();
+    let arc_compat = crate::compat::Options::default()
+        .setup(&arc_data, Some(&arc_plan), None)
+        .unwrap();
+    crate::compat::activate_with_maps(
+        &mut arc_mission,
+        &arc_data,
+        arc_compat,
+        &[],
+        Some(&arc_maps),
+    )
+    .unwrap();
+    let arc_game = Session::new(arc_mission);
+    assert!(arc_game.mission.world.magic_enabled());
+    let arc_bytes = crate::checkpoint::encode(&arc_data, &arc_game).unwrap();
+    let arc_json: serde_json::Value = serde_json::from_slice(&arc_bytes).unwrap();
+    assert_eq!(
+        arc_json["game"]["powers"]["mod_magic"],
+        serde_json::json!(true)
+    );
+    assert_eq!(
+        arc_json["game"]["powers"]["spell_progression"],
+        serde_json::Value::Null
+    );
+    let arc_restored =
+        crate::checkpoint::decode_with_maps(&arc_bytes, &arc_data, &arc_maps).unwrap();
+    assert!(arc_restored.mission.world.magic_enabled());
+}

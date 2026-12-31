@@ -1898,27 +1898,50 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid advanced implant rules"
     );
     ensure!(
-        game.powers.spell_effects
-            == (game.powers.magical_nights
-                && game
-                    .campaign_rules
-                    .is_some_and(|r| r >= crate::mission::CampaignRules::SpellEffects)),
+        if game.powers.mod_magic {
+            !game.powers.spell_effects
+                || (game.powers.arcana
+                    && game
+                        .campaign_rules
+                        .is_some_and(|r| r >= crate::mission::CampaignRules::SpellEffects))
+        } else {
+            game.powers.spell_effects
+                == (game.powers.magical_nights
+                    && game
+                        .campaign_rules
+                        .is_some_and(|r| r >= crate::mission::CampaignRules::SpellEffects))
+        },
         "invalid extended spell rules"
     );
     ensure!(
-        game.powers.arcana
-            == (game.powers.magical_nights
-                && game
-                    .campaign_rules
-                    .is_some_and(|r| r >= crate::mission::CampaignRules::Arcana)),
+        if game.powers.mod_magic {
+            !game.powers.arcana
+                || (game.powers.spell_progression
+                    && game
+                        .campaign_rules
+                        .is_some_and(|r| r >= crate::mission::CampaignRules::Arcana))
+        } else {
+            game.powers.arcana
+                == (game.powers.magical_nights
+                    && game
+                        .campaign_rules
+                        .is_some_and(|r| r >= crate::mission::CampaignRules::Arcana))
+        },
         "invalid arcana rules"
     );
     ensure!(
-        game.powers.spell_progression
-            == (game.powers.magical_nights
-                && game
+        if game.powers.mod_magic {
+            !game.powers.spell_progression
+                || game
                     .campaign_rules
-                    .is_some_and(|r| r >= crate::mission::CampaignRules::Spellcraft)),
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Spellcraft)
+        } else {
+            game.powers.spell_progression
+                == (game.powers.magical_nights
+                    && game
+                        .campaign_rules
+                        .is_some_and(|r| r >= crate::mission::CampaignRules::Spellcraft))
+        },
         "invalid spell progression rules"
     );
     ensure!(

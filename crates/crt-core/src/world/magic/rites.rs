@@ -61,6 +61,13 @@ impl<'a> World<'a> {
             .or_else(|| data.spell(id))
     }
 
+    /// The playable definition of `id` in this campaign's wave, if supported.
+    pub fn playable_spell(&self, id: &str) -> Option<&'a Spell> {
+        self.map
+            .catalog()
+            .playable_spell(id, |wave| self.in_wave(wave))
+    }
+
     /// Every spell that a character of this campaign can know.
     pub fn playable_spells(&self) -> impl Iterator<Item = &'a Spell> + '_ {
         let data = self.map.catalog();

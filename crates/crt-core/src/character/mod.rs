@@ -65,6 +65,13 @@ pub struct StartingAddiction {
     pub intensity: i32,
 }
 
+/// A BN profession's starting spell entry (`{"id": ..., "level": ...}`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct StartingSpell {
+    pub id: String,
+    pub level: u8,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Profession {
     #[serde(alias = "ident")]
@@ -116,6 +123,8 @@ pub struct Profession {
     pub bionics: Vec<String>,
     #[serde(default)]
     pub skills: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing)]
+    pub spells: Vec<StartingSpell>,
     #[serde(default, skip_serializing)]
     items: BTreeMap<String, Value>,
 }
@@ -244,6 +253,8 @@ pub struct Trait {
     pub prereqs: BTreeSet<String>,
     #[serde(default)]
     pub changes_to: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub spells_learned: Vec<(String, u8)>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
