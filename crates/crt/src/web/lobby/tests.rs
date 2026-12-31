@@ -29,6 +29,8 @@ use crate::{
     web::{AllowedHosts, ServerTimeouts, StaticRoots},
 };
 
+mod tutorial;
+
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")
 }
@@ -1423,7 +1425,6 @@ fn seed_16_longplay_lobby_saves() {
         mission.world.set_pickup_limit_capacity(true).unwrap();
         let mut session = crate::controls::Session::new(mission);
         session.set_export_language(Language::Ko);
-        session.teach();
         let prev_manual_pickup = session.mission.world.manual_pickup();
         session.mission.world.set_manual_pickup(true);
         let surface_monsters = session.mission.world.monsters().len();
@@ -2262,5 +2263,101 @@ mod guest_tests {
         );
         assert_eq!(code, 200, "{body}");
         assert!(body.contains("mma_battle_angel"));
+    }
+
+    /// What: an anonymous guest starts the tutorial without an account, and a
+    /// guest who already holds four regular saves can still start the tutorial
+    /// without counting it against `GUEST_SAVE_LIMIT`.
+    /// Why: tutorial saves live in non-hex `tutorial/` directories and must
+    /// never block regular play or expose a guest save slot.
+    #[test]
+    fn guest_tutorial_works_anonymously_and_bypasses_save_limit() {
+        let lobby = GuestLobby::start(Duration::from_secs(90), 4);
+        let tut = serde_json::json!({ "action": "tutorial", "done": [] }).to_string();
+        let (code, headers, body) =
+            http_req(lobby.addr, "POST", "/api/lobby/play", None, Some(&tut));
+        assert_eq!(code, 200, "{body}");
+        let cookie = cookie_pair(&headers);
+        let res: Value = serde_json::from_str(&body).unwrap();
+        let tut_room = res["room_id"].as_str().unwrap().to_owned();
+        let guest_id = super::super::tutorial_player(&tut_room).expect("tutorial room suffix");
+        assert!(guest_id.starts_with("guest-"));
+        assert!(lobby.status(&cookie)["saves"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // Quit tutorial socket before starting regular saves.
+        let path = format!(
+            "/ws/room/{tut_room}?role=player&save_id={}",
+            res["save_id"].as_str().unwrap()
+        );
+        let mut ws = WsClient::connect(lobby.addr, &path, Some(&cookie)).unwrap();
+        assert_eq!(ws.recv_json()["role"], "player");
+        ws.send_text(r#"{"type":"command","command":{"cmd":"save_quit"}}"#);
+        assert_eq!(ws.recv_json()["reply"], "quit");
+        eventually("tutorial room closed", || {
+            lobby.status(&cookie)["active_room"].is_null()
+        });
+        assert!(lobby.status(&cookie)["saves"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // Fill all 4 regular guest save slots.
+        let start = serde_json::json!({
+            "action": "new", "expected_user": guest_id,
+            "draft": {"seed": "77", "character": {"name": "Min"}}
+        })
+        .to_string();
+        for _ in 0..4 {
+            let (code, _, body) = http_req(
+                lobby.addr,
+                "POST",
+                "/api/lobby/play",
+                Some(&cookie),
+                Some(&start),
+            );
+            assert_eq!(code, 200, "{body}");
+            let r: Value = serde_json::from_str(&body).unwrap();
+            let p = format!(
+                "/ws/room/{guest_id}?role=player&save_id={}",
+                r["save_id"].as_str().unwrap()
+            );
+            let mut s = WsClient::connect(lobby.addr, &p, Some(&cookie)).unwrap();
+            assert_eq!(s.recv_json()["role"], "player");
+            s.send_text(r#"{"type":"command","command":{"cmd":"save_quit"}}"#);
+            assert_eq!(s.recv_json()["reply"], "quit");
+            eventually("regular room closed", || {
+                lobby.status(&cookie)["active_room"].is_null()
+            });
+        }
+        assert_eq!(lobby.status(&cookie)["saves"].as_array().unwrap().len(), 4);
+        // 5th regular save is refused, yet tutorial still opens.
+        let (code, _, body) = http_req(
+            lobby.addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&cookie),
+            Some(&start),
+        );
+        assert_eq!(code, 409, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            "guest_save_limit"
+        );
+        let tut_again =
+            serde_json::json!({ "action": "tutorial", "done": [], "expected_user": guest_id })
+                .to_string();
+        let (code, _, body) = http_req(
+            lobby.addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&cookie),
+            Some(&tut_again),
+        );
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["room_id"],
+            tut_room
+        );
     }
 }

@@ -306,8 +306,18 @@ impl World<'_> {
         let kind = self.stored_item(id)?.kind;
         let inside = self
             .contents(id)
-            .or_else(|| self.items.cargo.get(&id)?.contents);
-        Some(inside.map_or(kind, |stack| stack.kind))
+            .or_else(|| self.items.cargo.get(&id)?.contents)
+            .map(|stack| stack.kind)
+            .or_else(|| {
+                self.in_wave(crate::gates::ITEMS_EAT_CONTAINED)
+                    .then(|| {
+                        self.item_definition(kind)
+                            .filter(|def| def.container.is_some())?;
+                        self.first_nested_kind(id)
+                    })
+                    .flatten()
+            });
+        Some(inside.unwrap_or(kind))
     }
 
     /// The inventory category of an observed item type. A distant bottle

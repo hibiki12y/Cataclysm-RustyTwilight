@@ -8,6 +8,7 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg18';
 import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg18';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg18';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -22,7 +23,6 @@ import {
   overmapScrollTarget,
   renderActionMenuModal,
   renderHelpModal,
-  renderLessonModal,
   renderListModal,
   renderLookSheet,
   renderLogModal,
@@ -57,6 +57,9 @@ import {
   isKorean,
   KeyRepeatGuard,
   loadPreferences,
+  loadTutorial,
+  saveTutorial,
+  tutorialRoom,
   LOCALES,
   localizeInspectText,
   lookCursorFocus,
@@ -162,6 +165,7 @@ const els = {
   bnMana: document.getElementById('bn-mana'),
   bnSound: document.getElementById('bn-sound'),
   lookSheet: document.getElementById('look-sheet'),
+  goalPanel: document.getElementById('goal-panel'),
   bnMap: /** @type {HTMLCanvasElement | null} */ (document.getElementById('bn-map')),
   bnLogSection: document.getElementById('bn-log-section'),
   bnVehicle: document.getElementById('bn-vehicle'),
@@ -172,13 +176,13 @@ const els = {
   menuModal: document.getElementById('menu-modal'),
   logModal: document.getElementById('log-modal'),
   actionMenuModal: document.getElementById('action-menu-modal'),
-  lessonModal: document.getElementById('lesson-modal'),
   questionModal: document.getElementById('question-modal'),
 };
 
 const framed = isFramedWindow(window);
 const requestedRole = parseRole(window.location.search);
 const roomEndpoints = buildRoomEndpoints(window.location.search, requestedRole);
+const inTutorial = tutorialRoom(roomEndpoints.roomId);
 let role = requestedRole;
 let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
@@ -193,6 +197,11 @@ const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 const unanswered = new Unanswered();
+const goalClock = new GoalClock();
+let goalTimer = null;
+let goalLevel = 0;
+// Wide pages have room for the finished goals.
+let goalsOpen = !window.matchMedia?.('(max-width: 680px)').matches;
 
 let serverTilesets = [...TILESETS];
 let serverSoundpacks = [];
@@ -539,7 +548,7 @@ function hasLocalOverlay() {
 }
 
 function canUseMapPointer() {
-  return snapshot?.map && !hasLocalOverlay() && !snapshot.question && !snapshot.lesson &&
+  return snapshot?.map && !hasLocalOverlay() && !snapshot.question &&
     snapshot.status?.route?.confirm_stop == null &&
     snapshot.status?.slots?.selected == null;
 }
@@ -547,7 +556,7 @@ function canUseMapPointer() {
 // Reading a menu must not silently spend turns on an outstanding route.
 function canStride() {
   return canSendCommand(role) && connected && welcomed && !quitReceived && !pendingStopSuppress &&
-    !hasLocalOverlay() && !snapshot?.question && !snapshot?.lesson &&
+    !hasLocalOverlay() && !snapshot?.question &&
     snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
 }
 
@@ -652,6 +661,7 @@ function scheduleRender(map = true) {
       zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
       lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
+      goal: goalLevel >= LIT ? snapshot?.goals?.mark : null,
       steps: onFoot(snapshot) ? unanswered.steps() : [],
       still: calmMotion?.matches === true,
       nowMs,
@@ -670,6 +680,46 @@ function scheduleRender(map = true) {
     }
   };
   rafId = window.requestAnimationFrame(frame);
+}
+
+/** Hints come by the clock, so the panel wakes itself up for the next one. */
+function paintGoals() {
+  const goals = snapshot?.goals;
+  if (goalTimer !== null) window.clearTimeout(goalTimer);
+  goalTimer = null;
+  const now = performance.now();
+  goalLevel = goalClock.level(goals, now);
+  renderGoals(els.goalPanel, snapshot, {
+    lang: activeLang,
+    level: goalLevel,
+    bindings: prefs.bindings,
+    canMutate: canSendCommand(role) && connected,
+    open: goalsOpen,
+  }, {
+    onToggle: () => {
+      goalsOpen = !goalsOpen;
+      paintGoals();
+    },
+    onChapters: () => sendCommand({ cmd: 'panel', id: 'tutorial' }),
+    onAction: (item) => {
+      if (item.local) dispatchLocalAction(item.local);
+      else sendCommand(item.pick);
+    },
+    onBack: () => sendCommand({ cmd: 'back' }),
+  });
+  if (!goals) return;
+  const wait = goalClock.next(now);
+  if (wait !== null) {
+    goalTimer = window.setTimeout(() => {
+      paintGoals();
+      scheduleRender();
+    }, wait + 50);
+  }
+  const storage = getSafeStorage(window);
+  const known = loadTutorial(storage);
+  if (goals.finished.some(id => !known.done.includes(id))) {
+    saveTutorial(storage, { offered: true, done: [...new Set([...known.done, ...goals.finished])] });
+  }
 }
 
 /**
@@ -726,6 +776,7 @@ function updateUI() {
     },
   );
 
+  paintGoals();
   renderSidebar(els, sidebarState(), sidebarHandlers);
   paintLookSheet();
   panelsDirty = true;
@@ -799,7 +850,7 @@ function updateUI() {
 
   renderActionMenuModal(
     els.actionMenuModal,
-    actionMenuOpen && !snapshot?.question && !snapshot?.lesson && canSendCommand(role),
+    actionMenuOpen && !snapshot?.question && canSendCommand(role),
     snapshot,
     role,
     activeLang,
@@ -814,7 +865,7 @@ function updateUI() {
   );
 
   const menuState = {
-    open: menuOpen && !snapshot?.question && !snapshot?.lesson,
+    open: menuOpen && !snapshot?.question,
     menuView,
     sidebarCursor,
     menuIndex,
@@ -965,10 +1016,6 @@ function updateUI() {
   lastMenuState = menuState;
   lastMenuHandlers = menuHandlers;
   renderMenuModal(els.menuModal, menuState, menuHandlers);
-
-  renderLessonModal(els.lessonModal, snapshot, role, {
-    onCommand: sendCommand,
-  });
 
   renderQuestionModal(els.questionModal, localQuestion ?? snapshot, role, {
     onCommand: localQuestion ? answerLocalQuestion : sendCommand,
@@ -1401,7 +1448,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   if (refusedCode || ignored || nextSnapshot?.map_notes?.travel?.serial !== pendingTravelSerial) {
     pendingTravelSerial = null;
   }
-  if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.lesson || nextSnapshot?.hud?.finished) {
+  if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.hud?.finished) {
     localQuestion = null;
   }
   const previousOrigin = snapshot?.scene?.window?.origin;
@@ -1435,7 +1482,6 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
     !snapshot?.map ||
       snapshot?.list ||
       snapshot?.question ||
-      snapshot?.lesson ||
       snapshot?.status?.slots?.selected != null,
   );
   if (
@@ -1454,7 +1500,7 @@ function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
   hadModalOpen = modalOpen;
   // sendCommand already consumed the previous LOOK preview. A language
   // refresh or a delayed reply must keep any newer pointer on this map.
-  if (!snapshot?.map || snapshot?.question || snapshot?.lesson || snapshot.status?.slots?.selected != null) {
+  if (!snapshot?.map || snapshot?.question || snapshot.status?.slots?.selected != null) {
     renderer.hovered = null;
   }
   if (snapshot?.status?.route?.moving === true) {
@@ -1586,7 +1632,8 @@ function handleServerMessage(msg) {
       }
       if (msg.reply === 'quit') {
         if (roomEndpoints.roomId !== null && !gateway) {
-          const target = role === 'watch' || msg.snapshot?.hud?.finished ? '/#runs' : '/#load';
+          const exit = msg.snapshot?.goals?.exit;
+          const target = exit ? (exit === 'create' ? '/#create' : '/#tutorial') : role === 'watch' || msg.snapshot?.hud?.finished ? '/#runs' : '/#load';
           performLobbyNav(target);
           return;
         }
@@ -1650,6 +1697,9 @@ function handleServerMessage(msg) {
 /** Remove the old game from sight and keep this page disconnected. */
 function endAccess(message) {
   if (accessEnded) return;
+  // A guest has no account to sign in to, and loses nothing.
+  if (inTutorial) message = isKorean(activeLang) ? '튜토리얼 연결이 끊겼습니다. 로비에서 이어서 할 수 있습니다.'
+    : 'The tutorial was disconnected. You can go on from the lobby.';
   accessEnded = true;
   stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
@@ -1690,7 +1740,7 @@ function endAccess(message) {
   document.body.replaceChildren(panel);
 }
 
-function performLobbyNav(target = role === 'watch' ? '/#watch' : '/#load') {
+function performLobbyNav(target = role === 'watch' ? '/#watch' : inTutorial ? '/#tutorial' : '/#load') {
   quitReceived = true;
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -2358,7 +2408,7 @@ function handleActionMenuKey(ev, key = ev.key) {
 // Both forms of quitting end the session immediately. Confirm locally so
 // cancelling cannot write a slot or answer a server-side question.
 function askQuit(cmd) {
-  if (!canSendCommand(role) || !connected || localQuestion || !snapshot || snapshot.question || snapshot.lesson ||
+  if (!canSendCommand(role) || !connected || localQuestion || !snapshot || snapshot.question ||
       snapshot.hud?.finished || snapshot.status?.slots?.selected != null) return;
   const ko = isKorean(activeLang);
   helpOpen = logOpen = menuOpen = actionMenuOpen = false;
@@ -2376,7 +2426,7 @@ function askQuit(cmd) {
 // supplied this offer may authorize the purchase, even across a reconnect.
 function askSkillPurchase(sheet) {
   if (!canSendCommand(role) || !connected || localQuestion || snapshot?.character_sheet !== sheet ||
-      snapshot.question || snapshot.lesson || snapshot.hud?.finished || !sheet.can_train ||
+      snapshot.question || snapshot.hud?.finished || !sheet.can_train ||
       sheet.page !== 1 || !sheet.skill_prompt?.question || !sheet.skills?.[sheet.offset]) return;
   askLocalQuestion(sheet.skills[sheet.offset].name, sheet.skill_prompt.question, { skill: sheet });
 }
@@ -2635,7 +2685,7 @@ window.addEventListener('keydown', (ev) => {
 
   const player = canSendCommand(role);
   const prompt = localQuestion ?? snapshot;
-  if (player && (prompt?.question || prompt?.lesson)) {
+  if (player && prompt?.question) {
     ev.preventDefault();
     if (keyRepeatGuard.shouldIgnore(ev, prompt)) return;
     const mapped = translateDomKey(ev, prompt, { keymap: prefs.keymap });

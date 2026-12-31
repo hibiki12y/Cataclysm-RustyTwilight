@@ -1635,7 +1635,6 @@ impl Session<'_> {
             && !slept
             && self.mode == Mode::Move
             && !self.mission.phase.finished()
-            && self.lessons.is_empty()
             && world.player() == at
             && world.active_zone() == zone
             && matches!(
@@ -1804,7 +1803,6 @@ impl Session<'_> {
                     || self.mission.phase.finished()
                     || self.mode != Mode::Move
                     || world.hp() == 0
-                    || !self.lessons.is_empty()
                     || !(transfer::PANEL.available)(self)
                 {
                     return Ok(false);
@@ -1875,7 +1873,6 @@ impl Session<'_> {
                     || self.mission.phase.finished()
                     || self.mode != Mode::Move
                     || world.hp() == 0
-                    || !self.lessons.is_empty()
                 {
                     return Ok(false);
                 }
@@ -2038,7 +2035,6 @@ impl Session<'_> {
                                 != Some(place)
                             || self.mission.phase.finished()
                             || self.mode != Mode::Move
-                            || !self.lessons.is_empty()
                         {
                             return Ok(false);
                         }
@@ -2139,7 +2135,6 @@ impl Session<'_> {
         Ok(!slept
             && self.mode == Mode::Move
             && !self.mission.phase.finished()
-            && self.lessons.is_empty()
             && self.mission.last.as_ref().is_some_and(|(it, _)| taken(it))
             && self
                 .mission

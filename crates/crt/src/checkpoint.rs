@@ -709,6 +709,9 @@ pub(crate) struct Checkpoint {
     /// The tutorial game. Such a save never takes the place of a campaign.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tutorial: bool,
+    /// The progress in the tutorial. The first tutorial had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) course: Option<crate::mission::tutorial::Course>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -857,6 +860,8 @@ struct CheckpointRef<'a> {
     campaign: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     tutorial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    course: Option<&'a crate::mission::tutorial::Course>,
     #[serde(skip_serializing_if = "Option::is_none")]
     campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1594,6 +1599,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         );
     }
     ensure!(
+        game.course.is_none() || game.tutorial,
+        "progress of a tutorial in another game"
+    );
+    ensure!(
         !game.wandering_hordes
             || game
                 .campaign_rules
@@ -1608,7 +1617,6 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid random survivor setting"
     );
     let campaign_mapgen = game.campaign
-        && !game.tutorial
         && crt_core::overmap::Frontier::supports_frontier_spawns(
             game.campaign_rules.and_then(|r| r.wave()),
         );
@@ -2091,6 +2099,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
 
 /// Decide which data to load from the verified file. A valley save may use
 /// a partial catalog without any mapgen groups.
+impl Checkpoint {
+    /// A game of the tutorial that this one replaced. It cannot go on.
+    pub(crate) fn first_tutorial(&self) -> bool {
+        self.tutorial && self.course.is_none()
+    }
+}
+
 pub fn load(path: &Path) -> Result<Checkpoint> {
     slot::load(path)
 }
@@ -2183,6 +2198,15 @@ pub fn restore_authorized<'a>(
         )
         .into());
     }
+    let chapter = saved.course.as_ref().map(|course| {
+        let chapter = crate::mission::tutorial::Chapter::find(&course.chapter);
+        chapter.context("unknown chapter of the tutorial")
+    });
+    let chapter = chapter.transpose()?;
+    ensure!(
+        saved.tutorial == chapter.is_some(),
+        "this save is from the tutorial before the current one"
+    );
     // The candidate may replace the current map scripts long before its
     // saved maps, rule fingerprint and UI state have passed validation.
     #[cfg(feature = "lua")]
@@ -2198,7 +2222,7 @@ pub fn restore_authorized<'a>(
         loose_magazines: saved.starting_pouches.is_empty(),
         loose_cells: saved.starting_cells.is_empty(),
         reject_overfilled_guns: saved.capped_loads.is_empty(),
-        tutorial: saved.tutorial,
+        tutorial: chapter,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
         frontier_spawns: Some(saved.frontier_spawns),
@@ -2303,6 +2327,7 @@ pub fn restore_authorized<'a>(
         "save data mismatch for the starting outfit"
     );
     let mut session = Session::new(mission);
+    session.course = saved.course.take();
     ensure!(
         session.initial.starting_holsters() == saved.starting_holsters,
         "changed starting holsters"
@@ -2480,6 +2505,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
         tutorial: session.initial.tutorial().is_some(),
+        course: session.course.as_ref(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         random_npcs: session.initial.world.random_npcs_chosen(),

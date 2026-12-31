@@ -142,15 +142,26 @@ impl World<'_> {
         if !self.in_wave(gates::B_TAINTED_FOOD) {
             return TaintTags::default();
         }
-        let kind = self
-            .contents(id)
-            .map(|stack| stack.kind)
-            .or_else(|| self.instance(id).map(|it| it.kind))
-            .or_else(|| self.cargo_item(id).map(|it| it.kind));
+        let (target, kind) = if let Some(stack) = self.contents(id) {
+            (id, Some(stack.kind))
+        } else if let Some((child_id, child)) = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| self.nested_food(id, batch))
+        {
+            (child_id, Some(child.kind))
+        } else {
+            (
+                id,
+                self.instance(id)
+                    .map(|it| it.kind)
+                    .or_else(|| self.cargo_item(id).map(|it| it.kind)),
+            )
+        };
         let Some(kind) = kind.filter(|&kind| self.map.catalog().food_stats(kind).is_some()) else {
             return TaintTags::default();
         };
-        self.marks_of(id, kind).seen(self.skill("survival"))
+        self.marks_of(target, kind).seen(self.skill("survival"))
     }
 
     /// Give a physical item, or the liquid with the stack id `id`, its poison

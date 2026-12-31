@@ -68,7 +68,7 @@ test('BN front-page title art, menu items, capacity bar, and survival tips are v
   }
   assert.deepEqual(
     LOBBY_MENU_ITEMS.map((i) => i.key),
-    ['m', 'n', 'l', 'w', 'c', 'h', 'a'],
+    ['m', 'n', 't', 'l', 'w', 'c', 'h', 'a'],
   );
   assert.deepEqual(formatCapacityBar(0, 32, 20), {
     bar: '[....................]',
@@ -298,7 +298,7 @@ test('both new-game pages use strict CSP and avoid unsafe DOM/form/script surfac
     assert.equal(scripts[0][2].trim(), '');
   }
 
-  for (const name of ['lobby.js', 'create.js', 'lobby-protocol.js', 'creation.js', 'creation-model.js', 'horizon.js']) {
+  for (const name of ['lobby.js', 'create.js', 'lobby-protocol.js', 'creation.js', 'creation-model.js', 'horizon.js', 'goals.js']) {
     const src = fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
     assert.doesNotMatch(
       src,

@@ -391,7 +391,7 @@ pub(super) struct WireSnapshot<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     question: &'a Option<Prompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    lesson: &'a Option<tutorial::Card>,
+    goals: &'a Option<tutorial::GoalPanel>,
     status: std::borrow::Cow<'a, Status>,
     map: bool,
     editing: bool,
@@ -483,7 +483,7 @@ impl<'a> WireSnapshot<'a> {
             mode,
             action,
             question,
-            lesson,
+            goals,
             status,
             map,
             editing,
@@ -585,7 +585,7 @@ impl<'a> WireSnapshot<'a> {
             mode: if private_panel { Mode::Move } else { *mode },
             action: *action,
             question,
-            lesson,
+            goals,
             status: if redact_seed && status.private_route {
                 std::borrow::Cow::Owned(Status {
                     route: None,

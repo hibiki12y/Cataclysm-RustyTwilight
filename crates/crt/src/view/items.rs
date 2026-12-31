@@ -248,9 +248,11 @@ impl View {
             match *inside.as_slice() {
                 [] => {}
                 [only] => {
-                    let kind = self
-                        .language
-                        .counted_item(world, only.kind, only.count.into());
+                    let count = world
+                        .food(it.id)
+                        .filter(|food| food.id == only.id)
+                        .map_or(only.count, |food| food.portions);
+                    let kind = self.language.counted_item(world, only.kind, count.into());
                     name.fill(&self.own_name(world, only.id, &kind).to_string());
                 }
                 _ => name.hold(self.language, inside.len()),

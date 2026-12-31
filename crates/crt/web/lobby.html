@@ -88,8 +88,25 @@
             </div>
             <p id="guest-notice" class="guest-notice" hidden></p>
             <div class="popup-scroll">
+              <div id="tutorial-offer" class="tutorial-offer" hidden>
+                <p id="tutorial-offer-text"></p>
+                <button id="btn-offer-start" class="btn btn-accent btn-sm" type="button"></button>
+                <button id="btn-offer-decline" class="btn btn-sm" type="button"></button>
+              </div>
               <div id="creation-list" class="choice-list"></div>
               <div id="play-error" class="inline-error" role="alert" hidden></div>
+            </div>
+          </section>
+
+          <section id="tutorial-card" class="bn-popup bn-popup-menu" hidden>
+            <span id="tutorial-title" class="bn-frame-title">튜토리얼</span>
+            <div class="popup-scroll">
+              <p id="tutorial-text" class="tutorial-text"></p>
+              <div class="tutorial-actions">
+                <button id="btn-tutorial-start" class="btn btn-accent btn-block" type="button"></button>
+                <button id="btn-tutorial-create" class="btn btn-block" type="button"></button>
+              </div>
+              <div id="tutorial-error" class="inline-error" role="alert" hidden></div>
             </div>
           </section>
 
@@ -221,6 +238,9 @@
           </button>
           <button class="bn-menu-btn" type="button" data-menu="play">
             <span class="bn-hotkey">[N]</span> <span class="bn-menu-label">새 게임</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="tutorial">
+            <span class="bn-hotkey">[T]</span> <span class="bn-menu-label">튜토리얼</span>
           </button>
           <button class="bn-menu-btn" type="button" data-menu="load">
             <span class="bn-hotkey">[L]</span> <span class="bn-menu-label">이어하기</span>

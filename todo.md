@@ -1934,7 +1934,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] 월드: 인접 칸 작업, 자물쇠와 금고, 채집과 벌목, 불이 태우는 물건, 단말기와 해킹·Amigara(`W13:actions`, `W21:amigara`), 절차적 다층 배치(`W09:levels`), 열린 공간 층간 시야(`W10:view`), 지도 특수 요소, 생성된 차량, 필드를 내뿜는 가구를 넣었다.
 - [x] 차량과 동물: 차량 문, 전리품, 소음과 경적, 견인, 발전 장치, 동물 운반함과 번식을 넣었다.
 - [x] 생존: 잠들기와 수면 부족, 식단과 알레르기, 소독·부목·소작, 생체 생존 장치, 추위 피해(`ColdHarm`)·패혈증(`Sepsis`)·소지품 신선도 태그와 초장기 플레이 안정화를 넣었다.
-- [x] 주민과 화면: 물물교환과 재입고, 주민의 부위별 상처, 전체 대화 화면(`u_male`/`u_female` 성별 조건 포함), 동료 직접 조종(`N09:control`), 무작위 주민(`N11`), 지역 밖 동료·의뢰(`N06`), 고급 인벤토리와 물품 끌기, 둘러보기, 전리품 자동 정리, BN 튜토리얼(`X04:tutorial`), Lua 훅의 등록과 호출 순서를 넣었다.
+- [x] 주민과 화면: 물물교환과 재입고, 주민의 부위별 상처, 전체 대화 화면(`u_male`/`u_female` 성별 조건 포함), 동료 직접 조종(`N09:control`), 무작위 주민(`N11`), 지역 밖 동료·의뢰(`N06`), 고급 인벤토리와 물품 끌기, 둘러보기, 전리품 자동 정리, Lua 훅의 등록과 호출 순서를 넣었다.
 - [x] 다국어 번역 (`ui-translation-apply` / `U03:apply`, 325번째 묶음): 저장소·모드 `lang/`의 `.po`/`.mo` 파일을 오프라인으로 읽어 13개 언어 전체에 물품·몬스터·특성·생체 장치·주문·효과(누락 18종 + `mutating` 1~3·`smoke` `msgctxt="inhaled"`)·함정·지형/가구·차량·세력·대사를 적용하고, 화면의 내부 ID 노출을 제거했다. 한국어 HUD `Vitals`를 `생명력`으로 바로잡았고 56×21·80×24 CJK 정렬과 언어 전환 시 저장·리플레이 바이트 동일성을 검증했다.
 - [x] 순수 Rust 웹 클라이언트(`crt --web`)와 보안 강화: 외부 프레임워크 없는 HTTP/1.1 + RFC 6455 WebSocket 서버·Canvas2D 브라우저 클라이언트(`MSX++UnDeadPeopleEdition` 기본 타일셋, 13개 언어, `?role=watch` 관전자 시드 가림, 증분 WS 장면 델타)와 `Host`/`Origin`·CSP·유계 큐·타임아웃·`/tests/` 차단·`safeStorage` 보안을 완료했다.
 - [x] 최적화와 결정적 병렬화: `crates/crt-kernel`(기본 `#![forbid(unsafe_code)]` 스칼라 + `--features asm-kernels` AVX2/BMI2, `CRT_KERNEL_BACKEND=scalar`), `crt_core::parallel::SessionPool`(`CRT_THREADS`), Wave O1/O2 CoW `Arc`·점유 격자·지상 색인·차량/작업 구역 캐시·정지 식품 온도 캐시·에포크 검증 투기적 AI·비동기 자동 저장을 완료했다.
@@ -2008,7 +2008,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 | 비활성 층과 구역의 몬스터 계산 (C19:floors)                   | 완료(`combat-offscreen-floors`): 가까운 구역만, 절대 시각에 맞춘 간격으로, 정한 상한 안에서 계산한다.                                      |
 | 유물 발동, 재충전과 legacy artifact (I14:active, X03:enchant) | 완료(`items-relic-active`): 가져온 유물과 데이터에 정의된 유물만 쓴다. 새 게임에서 무작위로 만들지 않는다.                                 |
 | 물품·차량 소유권과 절도 목격 (I22)                            | 완료(`items-ownership`): BN handle_theft_witnesses의 목격 판정과 반응을 따른다.                                                            |
-| 튜토리얼 (X04:tutorial)                                       | 완료(`misc-tutorial`): BN 튜토리얼 지도와 안내를 쓰고 `--tutorial` 옵션(터미널·SDL·웹)으로 연다.                                           |
+| 튜토리얼 (X04:tutorial)                                       | BN의 튜토리얼 대신 CRT의 새 튜토리얼([설계](docs/notes/tutorial/design.md))을 쓴다. 웹 로비, SDL 제목 화면, `--tutorial`로 연다.          |
 | 절차적 다층 배치 (W09:levels)                                 | 완료(`w-mapgen-levels`): 하수도, 지하철, 동굴 순서로 만들고 오버맵 한 칸을 24×24 구역 하나로 둔다.                                         |
 | 열린 공간으로 다른 층 보기 (W10:view)                         | 완료(`w-open-view`): 멈춘 층은 마지막 상태로 보이고, 만들지 않은 층은 빈 공간으로 표시한다.                                                |
 | 무작위 주민 생성 (N11)                                        | 완료(`npc-random`): BN처럼 기본으로 끄고(`--random-npcs`), 시드와 생성 시각을 저장해 복원한다.                                             |
@@ -2490,7 +2490,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - CRT: VOLTMETER로 전력망을 잇고 끊는 기능은 가져온 저장에서만 작동한다.
 - [x] **X03** [기타 활동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp)을 이식한다 (`misc-activities`, `items-power-armor`, `items-relic-active`). BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
   - CRT: 정해진 시간, 일출·일몰과 자정까지 기다리기, 숨 고르기와 날씨가 바뀔 때까지 기다리기는 된다.
-- [x] **X04** [일지](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/diary.cpp)와 [튜토리얼](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/gamemode_tutorial.cpp)을 이식한다 (`misc-diary`, `misc-tutorial`).
+- [x] **X04** [일지](src/diary.cpp)를 이식한다 (`misc-diary`). 튜토리얼은 이식하지 않고 [새로 만든다](docs/notes/tutorial/design.md).
   - 일지의 쪽과 내보낸 파일은 BN처럼 해, 계절, 날과 시각을 표시한다. 달력이 없는 게임은 시작한 뒤의 날을 센다.
 
 ### 의도적으로 다르게 두는 규칙

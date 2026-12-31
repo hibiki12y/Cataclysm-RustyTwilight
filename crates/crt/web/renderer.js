@@ -3098,12 +3098,13 @@ export class MapRenderer {
       }
     }
 
+    if (opts.goal && !otherFloor) this.drawBrackets(view.square(opts.goal), PALETTE.amber, 3);
+
     if (
       this.hovered &&
       !opts.lookPointer &&
       snapshot.map &&
       !snapshot.question &&
-      !snapshot.lesson &&
       snapshot.status?.slots?.selected == null
     ) {
       this.strokeOutline(view.square(this.hovered), PALETTE.white, 1.5);

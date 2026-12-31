@@ -10,6 +10,7 @@ mod restart_tests;
 pub(crate) mod slots;
 pub(crate) mod sounds;
 pub(crate) mod status;
+pub(crate) mod tutorial;
 pub(crate) mod walk;
 
 use std::{fmt, time::Instant};
@@ -407,6 +408,14 @@ fn meal_answer(cmd: Command, chosen: bool) -> Command {
 
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    if game.course.is_some() {
+        tutorial::apply(cmd, game, desk)
+    } else {
+        dispatch(cmd, game, desk)
+    }
+}
+
+fn dispatch<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
     // While the owner's travel question is visible, a click or held key
     // from the previous view cannot select another destination.
     if game.map_travel.confirm
@@ -436,7 +445,6 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         Command::StrideAhead {}
             if game.mode == Mode::Move
                 && game.question.is_none()
-                && game.lessons.is_empty()
                 && desk.slots.selected.is_none()
                 && desk.walk.as_ref().is_some_and(|walk| walk.due.is_some()) =>
         {
@@ -452,7 +460,6 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
                 || panel == crate::controls::look::LIST_ITEMS.id)
                 && (desk.slots.selected.is_some()
                     || game.question.is_some()
-                    || !game.lessons.is_empty()
                     || !game.panel().is_some_and(|menu| menu.id == *panel)) =>
         {
             return Reply::Ignored;
@@ -466,11 +473,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         {
             return Reply::Ignored;
         }
-        Command::SubmitEdit { .. }
-            if desk.slots.selected.is_some()
-                || game.question.is_some()
-                || !game.lessons.is_empty() =>
-        {
+        Command::SubmitEdit { .. } if desk.slots.selected.is_some() || game.question.is_some() => {
             return Reply::Ignored;
         }
         Command::StartLook {
@@ -487,8 +490,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             at: [x, y],
             key,
         } => {
-            if desk.slots.selected.is_some() || game.question.is_some() || !game.lessons.is_empty()
-            {
+            if desk.slots.selected.is_some() || game.question.is_some() {
                 return Reply::Ignored;
             }
             let Some(command) = look::resolve(game, origin, Point { x, y }, key) else {
@@ -498,26 +500,6 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         other => other,
     };
-    if !game.lessons.is_empty() {
-        // A lesson ends a route and covers the game until it is closed.
-        *desk.walk = None;
-        match cmd {
-            Command::Save {}
-            | Command::SaveQuit {}
-            | Command::Load {}
-            | Command::Slot { .. }
-            | Command::Quit {} => {}
-            Command::Press {
-                key: Input::Enter | Input::Esc | Input::Char(' '),
-            }
-            | Command::Key { key: ' ' | '\n' }
-            | Command::Back {} => {
-                game.lessons.pop_front();
-                return Reply::Done;
-            }
-            _ => return Reply::Ignored,
-        }
-    }
     let cmd = if game.question.is_some() {
         answering(cmd)
     } else if game.menu.confirm_meal && game.mode.item_list() {

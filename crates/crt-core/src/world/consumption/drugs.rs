@@ -1025,13 +1025,13 @@ impl<'a> World<'a> {
         let item = self.instance(id)?;
         let def = self.item_definition(item.kind)?;
         let food = self.food(id);
-        let action = if let Some(details) = self
-            .map
-            .catalog()
-            .food_details(item.kind)
-            .filter(|_| food.is_some())
-        {
-            drug_action_of(def, &details.category)?
+        let action = if let Some((food_def, details)) = food.and_then(|f| {
+            Some((
+                self.item_definition(f.kind)?,
+                self.map.catalog().food_details(f.kind)?,
+            ))
+        }) {
+            drug_action_of(food_def, &details.category)?
         } else {
             def.uses.values().find(|a| {
                 matches!(a.rule, UseRule::Drug(_))

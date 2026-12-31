@@ -249,7 +249,6 @@ impl<'a> Creator<'a> {
         }
         let mut session = Session::new(mission);
         session.set_export_language(lang);
-        session.teach();
         Ok(session)
     }
 

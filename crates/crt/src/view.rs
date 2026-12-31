@@ -658,13 +658,11 @@ impl View {
             && !phase.finished();
         let compact = show_toggle && cols < 64;
         let location;
+        let goals = tutorial::GoalPanel::new(session, self.language, false);
         let (color, text) = match phase {
-            _ if game.tutorial().is_some() && !phase.finished() => {
-                location = format!(
-                    "{}  Z{:+}",
-                    tr("튜토리얼", "Tutorial"),
-                    game.world.elevation()
-                );
+            _ if goals.is_some() && !phase.finished() => {
+                let goals = goals.expect("checked goals");
+                location = format!("{}  {}", tr("튜토리얼", "Tutorial"), goals.headline());
                 (WATER, location.as_str())
             }
             Phase::FindBattery | Phase::ReachRelay if game.in_sector() => {

@@ -352,7 +352,44 @@ export function parseRoomId(search = '') {
     return '';
   }
   const id = values[0];
-  return /^[a-z0-9][a-z0-9_-]{1,23}$/.test(id) ? id : '';
+  // The tutorial has a room of its own beside the campaign, for both accounts
+  // and existing public guests (`guest-<16hex>`).
+  return /^[a-z0-9][a-z0-9_-]{1,23}(?:~tutorial)?$/.test(id) ? id : '';
+}
+
+/** Whether a room is a tutorial. Its game is not a campaign. */
+export function tutorialRoom(id) {
+  return typeof id === 'string' && id.endsWith('~tutorial');
+}
+
+const TUTORIAL_KEY = 'crt_tutorial';
+
+/**
+ * What this browser knows of the tutorial: the finished chapters, and
+ * whether it was offered. The lobby can lose a guest at any time.
+ * @param {Storage | null} storage
+ * @returns {{ offered: boolean, done: string[] }}
+ */
+export function loadTutorial(storage) {
+  let raw = null;
+  try {
+    raw = JSON.parse(storage?.getItem(TUTORIAL_KEY) ?? 'null');
+  } catch {
+    // Damaged or blocked storage counts as a first visit.
+  }
+  const done = Array.isArray(raw?.done) ? raw.done : [];
+  return {
+    offered: raw?.offered === true,
+    done: done.filter(id => typeof id === 'string' && /^[a-z-]{1,24}$/.test(id)).slice(0, 32),
+  };
+}
+
+export function saveTutorial(storage, state) {
+  try {
+    storage?.setItem(TUTORIAL_KEY, JSON.stringify(state));
+  } catch {
+    // Without storage the offer comes back on the next visit.
+  }
 }
 
 /** The lobby issues an opaque, lowercase hexadecimal key for each survivor. */
@@ -445,9 +482,9 @@ export function computeReconnectDelayMs(attempt, random = Math.random) {
 /**
  * Resolves local-only keyboard shortcuts permitted in read-only watch mode.
  * Returns null for all other keys so watcher tabs never hijack player modals
- * (`question`/`lesson`) or browser shortcuts.
+ * (`question`) or browser shortcuts.
  * @param {{ key?: string, code?: string, location?: number, shiftKey?: boolean, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
- * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, lesson?: any, list?: any, status?: any } | null} snapshot
+ * @param {{ map?: boolean, mode?: string, editing?: boolean, question?: any, list?: any, status?: any } | null} snapshot
  * @param {'bn' | 'crt'} [keymap]
  * @returns {'toggle_help' | 'toggle_log' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'cycle_sidebar_style' | 'center_camera' | 'zoom_in' | 'zoom_out' | 'escape' | null}
  */
@@ -461,7 +498,7 @@ export function resolveWatcherKeyAction(event, snapshot, keymap = DEFAULT_KEYMAP
   const zoomKey = keymap === 'bn' ? resolveGameplayKey(event) : single ? event.key : null;
   const mode = snapshot?.mode ?? 'move';
   if ((zoomKey === 'z' || zoomKey === 'Z') && snapshot?.map && !snapshot.editing &&
-      !snapshot.question && !snapshot.lesson && snapshot.status?.slots?.selected == null &&
+      !snapshot.question && snapshot.status?.slots?.selected == null &&
       ((mode === 'move' && !snapshot.list && !scenarioMoveChoices(snapshot)) ||
        mode === 'aim' || (mode === 'panel' && snapshot.list?.id === 'look'))) {
     return zoomKey === 'z' ? 'zoom_in' : 'zoom_out';
@@ -481,16 +518,16 @@ export function resolveWatcherKeyAction(event, snapshot, keymap = DEFAULT_KEYMAP
   ) {
     return 'center_camera';
   }
-  if (event.key === '}' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+  if (event.key === '}' && !snapshot?.editing && !snapshot?.question) {
     return 'cycle_sidebar_style';
   }
-  if (event.key === '?' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+  if (event.key === '?' && !snapshot?.editing && !snapshot?.question) {
     return 'toggle_help';
   }
-  if (event.key === 'P' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson) {
+  if (event.key === 'P' && !snapshot?.editing && !snapshot?.question) {
     return 'toggle_log';
   }
-  if (event.key === 'Escape' && !snapshot?.question && !snapshot?.lesson) {
+  if (event.key === 'Escape' && !snapshot?.question) {
     return 'escape';
   }
   return null;
@@ -778,7 +815,7 @@ export class KeyRepeatGuard {
 
   /**
    * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
-   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
+   * @param {{ question?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
    * @param {{ allowImePhysical?: boolean, bindings?: Record<string, string> }} [opts={}]
    * @returns {boolean} true if this keydown must be dropped without sending a command
    */
@@ -786,7 +823,7 @@ export class KeyRepeatGuard {
     if (!event || typeof event.key !== 'string') {
       return true;
     }
-    const covered = Boolean(snapshot?.question || snapshot?.lesson);
+    const covered = Boolean(snapshot?.question);
     const imeFallback =
       Boolean(opts?.allowImePhysical) &&
       !covered &&
@@ -1435,7 +1472,7 @@ export function menuWheelCommand(event, snapshot, { role, keymap }) {
   const rows = list?.rows;
   if (!Number.isFinite(event.deltaY) || !event.deltaY || event.ctrlKey || event.metaKey ||
       !canSendCommand(role) || keymap !== 'bn' || snapshot?.overmap_mini?.kind !== 'scenario' ||
-      snapshot.mode !== 'panel' || snapshot.map || snapshot.editing || snapshot.question || snapshot.lesson ||
+      snapshot.mode !== 'panel' || snapshot.map || snapshot.editing || snapshot.question ||
       !['examine', 'chat'].includes(list?.id) || list.npc_confirmation || list.edit || list.passage ||
       !Array.isArray(rows) || !rows.some(row => row?.shortcut) ||
       (rows.length === 2 && rows[0]?.shortcut === 'y' && rows[1]?.shortcut === 'n')) return null;
@@ -1637,7 +1674,7 @@ export function scenarioMoveChoices(snapshot) {
   const rows = snapshot?.actions;
   if (snapshot?.overmap_mini?.kind !== 'scenario' ||
       snapshot.list || snapshot.editing || snapshot.hud?.finished || snapshot.question ||
-      snapshot.lesson || snapshot.status?.slots?.selected != null || !Array.isArray(rows) || !rows.length) return null;
+      snapshot.status?.slots?.selected != null || !Array.isArray(rows) || !rows.length) return null;
   // Claiming a vehicle door keeps its original direction mode while the
   // theft question covers the map. Its y and n are answers in every projection.
   if (snapshot.mode !== 'move' && !(snapshot.map === false &&
@@ -2074,7 +2111,7 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
  *   repeat?: boolean,
  *   isComposing?: boolean,
  * }} event
- * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
+ * @param {{ question?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
  * @param {{ keymap?: 'bn' | 'crt', projection?: 'square' | 'isometric', shiftAimView?: boolean, onStairsDown?: boolean, onStairsUp?: boolean, bindings?: Record<string, string> }} [opts={}]
  * @returns {{ kind: 'command', command: Record<string, any> } | { kind: 'local', action: string } | null}
  */
@@ -2088,7 +2125,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
   const scenario = keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario';
   const importedWorld = keymap === 'bn' && snapshot?.overmap_mini?.kind === 'bn';
   const isNumpad = Object.hasOwn(CODE_TO_NUMPAD, event.code ?? '') || event.location === 3;
-  const gameKey = keymap === 'bn' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson;
+  const gameKey = keymap === 'bn' && !snapshot?.editing && !snapshot?.question;
   if (!gameKey && (event.isComposing || event.key === 'Process')) return null;
   const effectiveKey = gameKey ? resolveGameplayKey(event)
     : isNumpad && Object.hasOwn(CODE_TO_NUMPAD, event.code) ? CODE_TO_NUMPAD[event.code] : event.key;
@@ -2110,17 +2147,6 @@ export function translateDomKey(event, snapshot, opts = {}) {
     }
     const yes = !hasModifier && (effectiveKey === 'y' || effectiveKey === 'Y');
     return { kind: 'command', command: { cmd: 'answer', yes } };
-  }
-
-  // Tutorial lesson card: matches graphics/mod.rs (Enter/Space/Esc close it).
-  if (snapshot?.lesson) {
-    if (event.repeat || BARE_MODIFIERS.has(event.key) || hasModifier) {
-      return null;
-    }
-    if (effectiveKey === 'Enter' || effectiveKey === ' ' || effectiveKey === 'Escape') {
-      return { kind: 'command', command: { cmd: 'back' } };
-    }
-    return null;
   }
 
   // The native travel dialog owns input until the server accepts an answer.
@@ -2892,7 +2918,7 @@ export function redactApproxClockSpans(line, approxActive) {
 // weapon has entered TARGET, or the player has crossed an area boundary.
 // Include the scene the player actually clicked so the server can tell.
 export function mapClickCommand(snapshot, at, event, keymap) {
-  if (!snapshot?.map || snapshot.question || snapshot.lesson ||
+  if (!snapshot?.map || snapshot.question ||
       snapshot.status?.slots?.selected != null || ![0, 2].includes(event.button)) return null;
   const button = event.button === 2 ? 'secondary' : 'primary';
   const { window, floor } = snapshot.scene ?? {};
@@ -2913,7 +2939,7 @@ export function mapClickCommand(snapshot, at, event, keymap) {
 export function lookCursorFocus(snapshot, role, hovered = null) {
   if (!canSendCommand(role) || !snapshot?.map || snapshot.mode !== 'panel' ||
       snapshot.list?.id !== 'look' || !snapshot.scene?.window || !snapshot.scene.focus ||
-      snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return null;
+      snapshot.question || snapshot.status?.slots?.selected != null) return null;
   const scene = snapshot.scene;
   return hovered && Number.isInteger(hovered.x) && Number.isInteger(hovered.y) &&
     hovered.x >= 0 && hovered.x < scene.width && hovered.y >= 0 && hovered.y < scene.height
@@ -2944,7 +2970,7 @@ export function inspectTarget(snapshot, role, hovered) {
   const scene = snapshot?.scene;
   if (!scene) return null;
   return lookCursorFocus(snapshot, role, hovered) ||
-    (snapshot.map && !snapshot.question && !snapshot.lesson && hovered) ||
+    (snapshot.map && !snapshot.question && hovered) ||
     scene.focus || scene.player?.at || null;
 }
 
@@ -3293,7 +3319,7 @@ export function walksFreely(snapshot) {
 /** Whether steps, of the keys or of a route, are plain steps in this view. */
 export function onFoot(snapshot) {
   return Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
-    !snapshot.question && !snapshot.lesson && !snapshot.grabbed && !snapshot.hud?.finished &&
+    !snapshot.question && !snapshot.grabbed && !snapshot.hud?.finished &&
     snapshot.status?.slots?.selected == null && !snapshot.scene?.window?.look_dz &&
     ['walking', 'running'].includes(snapshot.hud?.pace?.by));
 }

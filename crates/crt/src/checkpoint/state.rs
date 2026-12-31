@@ -57,9 +57,10 @@ pub(super) struct MissionState {
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
-    /// The tutorial lessons that were shown.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    lessons: std::collections::BTreeSet<String>,
+    /// What a save of the first tutorial showed. It is only read, so that
+    /// such a file is known for what it is.
+    #[serde(default, skip_serializing, rename = "lessons")]
+    _lessons: std::collections::BTreeSet<String>,
     last: Option<(Outcome<String>, u64)>,
     /// When an action without an outcome began. Only the news that [`dated`]
     /// looks for need it.
@@ -155,7 +156,7 @@ impl MissionState {
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
-            lessons: game.tutorial().map(|t| t.seen.clone()).unwrap_or_default(),
+            _lessons: Default::default(),
             last,
             began: Some(session.action_start()).filter(|&at| {
                 game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
@@ -203,13 +204,8 @@ impl MissionState {
         }
         game.restore_refuge(&self.world)?;
         game.redraw_native_areas(&self.world)?;
-        let tutorial = initial.tutorial().is_some();
         let opts = crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Batch);
-        let prepared_campaign = match game
-            .campaign
-            .as_ref()
-            .filter(|c| !tutorial && !c.is_imported())
-        {
+        let prepared_campaign = match game.campaign.as_ref().filter(|c| !c.is_imported()) {
             Some(campaign) => {
                 let ids: Vec<_> = self
                     .world
@@ -234,9 +230,6 @@ impl MissionState {
         };
         let mut prepared_campaign = prepared_campaign;
         game.world.restore_snapshot(&self.world, |id| {
-            if tutorial {
-                return initial.tutorial_floor(data, id);
-            }
             if let Some(campaign) = &mut game.campaign {
                 let mut region = if let Some(res) = prepared_campaign
                     .as_mut()
@@ -265,16 +258,7 @@ impl MissionState {
             }
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
-            if tutorial {
-                let zones: std::collections::BTreeSet<_> = game.world.visited_zones().collect();
-                ensure!(
-                    zones.contains(initial_zone)
-                        && zones
-                            .iter()
-                            .all(|&z| z == initial_zone || z == crate::mission::tutorial::BASEMENT),
-                    "invalid tutorial floors"
-                );
-            } else if game.levels_enabled() {
+            if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
                 if let Some(start) = campaign
                     .start_site
@@ -663,23 +647,6 @@ impl MissionState {
         ensure!(valid, "saved mission phase is inconsistent with the world");
         game.battery = self.battery;
         game.sector_battery = self.sector_battery;
-        let seen = self.lessons.clone();
-        ensure!(
-            seen.iter()
-                .all(|id| crate::view::tutorial::LESSONS.iter().any(|l| l.id == id)),
-            "unknown tutorial lesson"
-        );
-        let lessons_on = game.lessons_on();
-        match game.campaign.as_mut().and_then(|c| c.tutorial.as_mut()) {
-            Some(tutorial) => {
-                ensure!(
-                    seen.is_empty() || lessons_on,
-                    "tutorial lessons without their rules"
-                );
-                tutorial.seen = seen;
-            }
-            None => ensure!(seen.is_empty(), "lessons without a tutorial"),
-        }
         game.phase = self.phase;
         game.last = self
             .last

@@ -5,6 +5,7 @@ use super::*;
 
 pub(crate) const PANELS: &[&PanelDef] = &[
     // One entry on each line.
+    &tutorial::PANEL,
     &bn::MOVEMENT,
     &rest::WAIT,
     &interrupt::PANEL,

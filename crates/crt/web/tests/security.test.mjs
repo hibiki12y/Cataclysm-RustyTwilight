@@ -563,7 +563,7 @@ test('WEB-CLIENT-07: linear approx-clock redaction, bounded edit submit, bounded
 });
 
 test('WEB-CLIENT-08: watcher keyboard shortcuts never hijack modals/browser keys and style.css fixes watch cursor', () => {
-  const modalSnap = { map: true, mode: 'move', question: { title: 'Quit?' }, lesson: { title: 'Tip' } };
+  const modalSnap = { map: true, mode: 'move', question: { title: 'Quit?' } };
 
   // Local shortcuts remain available for watch tabs even while player modals are open.
   assert.equal(resolveWatcherKeyAction({ key: 'F2' }, modalSnap), 'toggle_language');

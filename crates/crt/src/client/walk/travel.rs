@@ -51,11 +51,7 @@ pub(super) struct Itinerary {
 /// shows the survivor, the messages and the help. Saving and the end of the
 /// game are the front end's, and a question or a list takes its own answer.
 fn ignored(game: &Session, cmd: &Command) -> bool {
-    if game.mode != Mode::Move
-        || game.question.is_some()
-        || !game.lessons.is_empty()
-        || game.panel().is_some()
-    {
+    if game.mode != Mode::Move || game.question.is_some() || game.panel().is_some() {
         return false;
     }
     let typed = match *cmd {
@@ -155,9 +151,7 @@ impl Walk {
             }
             | Command::Key { key: '.' | '5' } => ask(game, "확인:", "Confirm:"),
             Command::Stride {} | Command::StrideAhead {}
-                if game.mode == Mode::Move
-                    && game.question.is_none()
-                    && game.lessons.is_empty() =>
+                if game.mode == Mode::Move && game.question.is_none() =>
             {
                 let known = Vigil::new(game);
                 let news = trip.known.news(&known, game);

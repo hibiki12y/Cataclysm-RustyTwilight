@@ -89,6 +89,7 @@ COPY --chmod=a+rX \
     crates/crt/web/creation.css \
     crates/crt/web/creation.js \
     crates/crt/web/creation-model.js \
+    crates/crt/web/goals.js \
     crates/crt/web/horizon.js \
     crates/crt/web/lobby.html \
     crates/crt/web/lobby.css \

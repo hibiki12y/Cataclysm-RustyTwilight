@@ -1,0 +1,87 @@
+{
+  "start": {
+    "x": 7,
+    "y": 6
+  },
+  "tiles": [
+    {
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "terrain": "house_09_north",
+      "map": {
+        "fill_ter": "t_floor",
+        "rows": [
+          "fpffupffffpffffupffffpff",
+          "p......................f",
+          "f..u................u..p",
+          "f...##ww###www###w##...f",
+          "f...#BB_D#k___k#CSR#...f",
+          "p...#BB__#_TT__#__O#...f",
+          "f...#____#_ss__#__C#...p",
+          "f...w____+_____+___w...f",
+          "f...#W___#_____#qq_#...f",
+          "p...######_____#cc_#...f",
+          "f...#UU_o#_____#####...f",
+          "f...#__n_+_____#.......p",
+          "f...######ww+ww#.......f",
+          "f..u.....u..:..u....u..f",
+          "f...........:..........f",
+          "f...........:..........f",
+          "f...........:..........f",
+          "p...........:..........p",
+          "f...........:..........f",
+          "f...........:M.........f",
+          "::::::::::::::::::::::::",
+          "========================",
+          "========================",
+          "ffpfffuffffpfffffupffffp"
+        ],
+        "terrain": {
+          "#": "t_wall_w",
+          "+": "t_door_c",
+          ".": "t_grass",
+          ":": "t_sidewalk",
+          "=": "t_pavement",
+          "_": "t_floor",
+          "f": "t_tree",
+          "p": "t_tree_pine",
+          "u": "t_underbrush",
+          "w": "t_window_domestic"
+        },
+        "furniture": {
+          "B": "f_bed",
+          "C": "f_counter",
+          "D": "f_dresser",
+          "M": "f_mailbox",
+          "O": "f_oven",
+          "R": "f_fridge",
+          "S": "f_sink",
+          "T": "f_coffee_table",
+          "U": "f_bathtub",
+          "W": "f_wardrobe",
+          "c": "f_chair",
+          "k": "f_bookcase",
+          "n": "f_sink",
+          "o": "f_toilet",
+          "q": "f_table",
+          "s": "f_sofa"
+        },
+        "place_item": [
+          {
+            "item": "mag_news",
+            "x": 11,
+            "y": 5
+          },
+          {
+            "item": "ceramic_mug",
+            "x": 12,
+            "y": 5
+          }
+        ]
+      }
+    }
+  ]
+}

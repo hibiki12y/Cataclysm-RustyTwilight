@@ -30,6 +30,7 @@ export const BN_TITLE_ART_SUB = Object.freeze([
 export const LOBBY_MENU_ITEMS = Object.freeze([
   Object.freeze({ id: 'motd', key: 'm', labelKo: '공지', labelEn: 'MOTD', hotIdxEn: 0 }),
   Object.freeze({ id: 'play', key: 'n', labelKo: '새 게임', labelEn: 'New Game', hotIdxEn: 0 }),
+  Object.freeze({ id: 'tutorial', key: 't', labelKo: '튜토리얼', labelEn: 'Tutorial', hotIdxEn: 0 }),
   Object.freeze({ id: 'load', key: 'l', labelKo: '이어하기', labelEn: 'Load', hotIdxEn: 0 }),
   Object.freeze({ id: 'watch', key: 'w', labelKo: '실시간 관전', labelEn: 'Watch', hotIdxEn: 0 }),
   Object.freeze({ id: 'chat', key: 'c', labelKo: '로비 채팅', labelEn: 'Chat', hotIdxEn: 0 }),

@@ -124,7 +124,7 @@ impl World<'_> {
     /// BN looks at the place that the food lies in. Carried or heated food is warm.
     fn meal_cold(&self, item: Option<u64>) -> Cold {
         let Some(position) = item
-            .and_then(|id| self.instance(id))
+            .and_then(|id| self.instance(self.nested_root(id)))
             .and_then(|it| it.position)
         else {
             return Cold::No;
@@ -362,7 +362,7 @@ impl World<'_> {
     pub fn meal_preview(&self, id: u64) -> Option<MealPreview> {
         let food = self.food(id)?;
         let serving = Serving {
-            item: Some(id),
+            item: Some(self.food_target_id(id, &food)),
             kind: food.kind,
             stats: food.stats,
             freshness: food.freshness,

@@ -599,6 +599,20 @@ button {
   font-size: 12.5px;
 }
 
+.tutorial-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--bn-yellow);
+}
+
+.tutorial-offer p { flex: 1 1 100%; margin: 0; color: var(--bn-white); }
+.tutorial-text { margin: 4px 0 12px; max-width: 60ch; }
+.tutorial-actions { display: grid; gap: 8px; }
+
 .resume-active-box {
   display: flex;
   flex-direction: column;

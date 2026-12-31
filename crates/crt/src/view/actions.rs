@@ -357,12 +357,11 @@ impl Language {
         if mission.campaign.is_some() {
             items.push(('~', tr("휴식", "Rest")));
         }
-        // The tutorial house is on no map and has no route.
         let scenario = mission.scenario_world();
         let mapped = if scenario {
             !mission.phase.finished()
         } else {
-            mission.valley.is_some() && mission.tutorial().is_none()
+            mission.valley.is_some()
         };
         if mapped {
             items.push(('m', tr("지역 지도", "Overmap")));
