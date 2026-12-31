@@ -900,7 +900,7 @@ impl<'a> World<'a> {
         };
         let terrain = cell.terrain;
         let furn = cell.furniture.and_then(|f| f.site.liquid_source.as_deref());
-        let id = if has_flag(cell, "SALT_WATER") {
+        let id = if self.is_salt_water(cell) {
             "salt_water"
         } else if terrain.id == "t_sewage" {
             "water_sewage"
