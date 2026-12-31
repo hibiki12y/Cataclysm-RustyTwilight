@@ -441,3 +441,55 @@ fn a_brilliant_caster_can_reload_after_hitting_himself() {
         .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
         .is_err());
 }
+
+/// What: a living survivor hit by `mon_feral_fpf_boss`'s `fpf_boss_shockwave`
+/// must reload from a snapshot while wrong damage types, excess raw damage,
+/// and other non-attack spells stay rejected.
+/// Why: `#503` (`P1`) — `fpf_boss_shockwave` carries both `extra_effects` and
+/// `effect_str`, so `catalog/magic.rs` clears `spell.effect`, causing
+/// `validate_spell_hit` to reject the heat hit written by `shockwave()`.
+/// How: record a valid heat hit (`16`, inside `12..=18`) with
+/// `Wave::CURRENT`, round-trip `snapshot`/`restore_snapshot`, and tamper with
+/// `kind`, `raw`, and `spell`.
+#[test]
+fn fpf_boss_shockwave_hit_restores_and_rejects_forged_damage() {
+    let start = || {
+        let mut w = world(7, true, None);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w
+    };
+    let mut w = start();
+    let spell = w.spell("fpf_boss_shockwave").unwrap();
+    assert_eq!(spell.effect, None);
+    w.monster_spell_hit_player(
+        "mon_feral_fpf_boss",
+        spell,
+        DamageUnit {
+            kind: crate::DamageType::Heat,
+            amount: 16,
+            penetration: 0,
+        },
+    );
+    let snap = w.snapshot().unwrap();
+    let good = saved(&w);
+    let mut copy = start();
+    copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(saved(&copy), good);
+    for (path, value) in [
+        ("/combat/report/attacks/0/damage/0/kind", json!("cut")),
+        ("/combat/report/attacks/0/damage/0/raw", json!(19)),
+        (
+            "/combat/report/attacks/0/spell",
+            json!("fpf_boss_shockwave_teleport"),
+        ),
+    ] {
+        let mut bad = good.clone();
+        *bad.pointer_mut(path).unwrap() = value.clone();
+        assert!(
+            start()
+                .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{path} = {value}"
+        );
+    }
+}
