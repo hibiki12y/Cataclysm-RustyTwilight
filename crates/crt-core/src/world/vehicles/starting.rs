@@ -149,46 +149,70 @@ impl World<'_> {
         // Try the OMT center first. A wreck, tree or creature may occupy
         // the parking spot by the time the surface is drawn.
         let half = i32::from(SECTOR_SIZE / 2);
-        for [dx, dy] in spiral([0, 0], half) {
-            if dx == half || dy == half {
-                continue;
-            }
-            vehicle.origin = Point {
-                x: (i32::from(at.x) + dx) as u16,
-                y: (i32::from(at.y) + dy) as u16,
-            };
-            if plan.water
-                && !map
-                    .at(vehicle.origin)
-                    .is_some_and(|c| c.terrain.has_flag("SWIMMABLE"))
-            {
-                continue;
-            }
-            for turn in 0..4 {
-                vehicle.facing = FACINGS[((first + turn) % 4) * 2];
-                if !self.parking_clear(&vehicle, map) {
+        let water_deep = plan.water && self.in_wave(crate::world::gates::VEH_WATER_START_DEEP);
+        let water_any = plan.water && self.in_wave(crate::world::gates::VEH_WATER_START);
+        let is_water = |pos| {
+            map.at(pos).is_some_and(|c| {
+                c.terrain.has_flag("SWIMMABLE") || c.terrain.has_flag("DEEP_WATER")
+            })
+        };
+        let all_water = |v: &Vehicle| {
+            v.parts
+                .iter()
+                .all(|p| v.position(p.offset).is_some_and(is_water))
+        };
+        let fits_water = |v: &Vehicle, tier: u8| match tier {
+            0 => v.is_in_deep_water(map) && all_water(v),
+            1 => all_water(v),
+            _ => v.is_in_water(map),
+        };
+        let tiers: &[u8] = if water_deep {
+            &[0, 1, 2]
+        } else if water_any {
+            &[2]
+        } else {
+            &[3]
+        };
+        for &tier in tiers {
+            for [dx, dy] in spiral([0, 0], half) {
+                if dx == half || dy == half {
                     continue;
                 }
+                vehicle.origin = Point {
+                    x: (i32::from(at.x) + dx) as u16,
+                    y: (i32::from(at.y) + dy) as u16,
+                };
                 if plan.water
-                    && self.in_wave(crate::world::gates::VEH_WATER_START)
-                    && !vehicle.is_in_water(map)
+                    && !map.at(vehicle.origin).is_some_and(|c| {
+                        c.terrain.has_flag("SWIMMABLE")
+                            || (water_deep && c.terrain.has_flag("DEEP_WATER"))
+                    })
                 {
                     continue;
                 }
-                let id = vehicle.id;
-                self.fleet
-                    .as_mut()
-                    .expect("vehicles enabled")
-                    .state
-                    .vehicles
-                    .push(vehicle);
-                if self.ownership_enabled() {
-                    self.set_vehicle_owner(id, Some("your_followers"))?;
+                for turn in 0..4 {
+                    vehicle.facing = FACINGS[((first + turn) % 4) * 2];
+                    if !self.parking_clear(&vehicle, map) {
+                        continue;
+                    }
+                    if plan.water && tier <= 2 && !fits_water(&vehicle, tier) {
+                        continue;
+                    }
+                    let id = vehicle.id;
+                    self.fleet
+                        .as_mut()
+                        .expect("vehicles enabled")
+                        .state
+                        .vehicles
+                        .push(vehicle);
+                    if self.ownership_enabled() {
+                        self.set_vehicle_owner(id, Some("your_followers"))?;
+                    }
+                    self.raise_decks(id, super::decks::Finish::Worn { fuel, wear: 100 })?;
+                    self.stock_vehicles(&[id], plan.seed)?;
+                    self.refresh_vehicle_sight();
+                    return Ok(true);
                 }
-                self.raise_decks(id, super::decks::Finish::Worn { fuel, wear: 100 })?;
-                self.stock_vehicles(&[id], plan.seed)?;
-                self.refresh_vehicle_sight();
-                return Ok(true);
             }
         }
         Ok(false)
@@ -474,6 +498,87 @@ mod tests {
         old.zones.active = Some(zone.to_owned());
         assert!(old.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
         assert!(!old.vehicle(1).unwrap().is_in_water(&old.map));
+        Ok(())
+    }
+
+    /// What: water scenario spawns prefer deep, fully submerged hulls over
+    /// shallow marsh puddles or half-grounded shore spots, fall back to any
+    /// fully submerged spot when no deep water exists, and leave pre-gate
+    /// waves (`0.234.0`) at their earlier first-match behavior.
+    /// Why: after `#254`, `jetski` stopped in a 2-tile marsh puddle and
+    /// `pirate_ship` grounded its bow on grass (`#285`).
+    /// How: build `24x24` maps with a 2-tile `t_water_sh` puddle at `(12,12)`
+    /// beside `x <= 8` of `t_water_dp` (tier 0) or `t_water_sh` (tier 1), and
+    /// spawn `jetski` centered at `(12,12)` on `Wave::CURRENT` and `0.234.0`.
+    #[test]
+    fn scenario_water_start_prefers_deep_lake_over_marsh_puddle() -> Result<()> {
+        let (data, _maps) = checkout();
+        let build_map = |lake: &str| -> Result<crate::Map<'static>> {
+            let rows: Vec<String> = (0..24)
+                .map(|y| {
+                    (0..24)
+                        .map(|x| {
+                            if x <= 8 {
+                                '~'
+                            } else if (x == 12 || x == 13) && y == 12 {
+                                'w'
+                            } else {
+                                '.'
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": rows,
+                "terrain": { "~": lake, "w": "t_water_sh", ".": "t_grass" }
+            }))?;
+            spec.build(data)
+        };
+        let plan = StartingVehicle {
+            prototype: "jetski".to_owned(),
+            target: [0, 0, 0],
+            seed: 42,
+            water: true,
+        };
+        let make = |wave, lake| -> Result<World<'static>> {
+            let mut w = World::new(build_map(lake)?, Point { x: 20, y: 20 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(Survivor::new(data))?;
+            w.enable_vehicles(data.vehicle_catalog()?, Calendar::default())?;
+            Ok(w)
+        };
+        let all_water = |w: &World<'_>, boat: &Vehicle| {
+            boat.parts.iter().all(|p| {
+                boat.position(p.offset).is_some_and(|pos| {
+                    w.map.at(pos).is_some_and(|c| {
+                        c.terrain.has_flag("SWIMMABLE") || c.terrain.has_flag("DEEP_WATER")
+                    })
+                })
+            })
+        };
+        let zone = "test";
+        let mut current = make(Wave::CURRENT, "t_water_dp")?;
+        current.zones.active = Some(zone.to_owned());
+        assert!(current.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
+        let boat = current.vehicle(1).unwrap();
+        assert!(boat.is_in_deep_water(&current.map));
+        assert!(all_water(&current, boat));
+
+        let mut shallow = make(Wave::CURRENT, "t_water_sh")?;
+        shallow.zones.active = Some(zone.to_owned());
+        assert!(shallow.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
+        let boat = shallow.vehicle(1).unwrap();
+        assert!(!boat.is_in_deep_water(&shallow.map));
+        assert!(all_water(&shallow, boat));
+
+        let mut prev = make(
+            Wave::of_release("0.234.0").context("missing 0.234.0")?,
+            "t_water_dp",
+        )?;
+        prev.zones.active = Some(zone.to_owned());
+        assert!(prev.park_scenario_vehicle(zone, &plan, Point { x: 12, y: 12 })?);
+        assert!(!prev.vehicle(1).unwrap().is_in_deep_water(&prev.map));
         Ok(())
     }
 }
