@@ -275,3 +275,49 @@ fn ranch_winch_ends_the_talk_and_job_of_a_crushed_resident() {
         assert_eq!(job.status, QuestStatus::Failed);
     }
 }
+
+/// What: a disturbed winch goes on after the answer `No` and needs 18 seconds
+/// in all, and a game of 0.215.0 keeps nothing of it.
+/// Why: the work began afresh each time, so an enemy in sight kept the door
+/// shut for good.
+/// How: put an enemy that never moves in sight and answer until the end.
+#[test]
+fn a_disturbed_winch_goes_on_where_it_stopped() {
+    let (_, _, w) = ready_with(|w| w.enable_wave(crate::Wave::CURRENT).unwrap());
+    let outside = point(&w, 17, 1);
+    let watched = |mut w: World<'static>| {
+        let at = (0..24)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .map(|(x, y)| point(&w, x, y))
+            .find(|&at| {
+                let from = w.player();
+                let far = from.x.abs_diff(at.x).max(from.y.abs_diff(at.y));
+                (3..=5).contains(&far) && w.can_see(at) && w.map().standing_cost(at).is_some()
+            });
+        w.spawn_monster(at.unwrap(), "debug_mon").unwrap();
+        w
+    };
+    let mut w = watched(w);
+    let before = w.elapsed_moves();
+    let mut result = w.operate_ranch_winch(outside).unwrap();
+    let mut stops = 0;
+    while let Some(rest) = w.take_disturbed() {
+        assert_eq!(result, Interrupted);
+        panels(&w, false);
+        stops += 1;
+        result = w.winch_on(&rest).unwrap();
+    }
+    assert!(stops > 0);
+    assert_eq!(result, Opened);
+    assert_eq!(w.elapsed_moves() - before, 1800);
+    panels(&w, true);
+
+    let old = |w: &mut World<'_>| {
+        let wave = crate::Wave::of_release("0.215.0").unwrap();
+        w.enable_wave(wave).unwrap();
+    };
+    let mut w = watched(ready_with(old).2);
+    let outside = point(&w, 17, 1);
+    assert_eq!(w.operate_ranch_winch(outside).unwrap(), Interrupted);
+    assert!(w.take_disturbed().is_none());
+}

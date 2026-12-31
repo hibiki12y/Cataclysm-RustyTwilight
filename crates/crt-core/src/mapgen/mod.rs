@@ -2,7 +2,7 @@
 
 pub mod annotations;
 mod builtin;
-pub(crate) use builtin::{builtin_section, open_ground};
+pub(crate) use builtin::{builtin_section, open_ground, scenario_section};
 mod cargo;
 mod convoy;
 mod encounters;
@@ -27,6 +27,8 @@ mod palette;
 mod predecessor;
 mod radiation;
 mod region;
+mod scenario;
+pub(crate) use scenario::{late_section, LabRules};
 #[cfg(feature = "lua")]
 mod scripted;
 mod sites;
@@ -44,7 +46,7 @@ use serde::Deserialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{random::Random, Catalog, Map, Point};
-pub(crate) use groups::MonsterGroups;
+pub(crate) use groups::{FirstDay, MonsterGroups};
 pub(crate) use item_groups::ItemGroups;
 pub use item_groups::ItemSource;
 pub(crate) use item_groups::Outputs;

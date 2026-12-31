@@ -113,7 +113,7 @@ impl<'a> World<'a> {
         if worn && next.dress_again().is_none() {
             return Some(Err(UseDenial::Equipped));
         }
-        if wielded && next.weapon_stats(to).is_none() {
+        if wielded && next.grip_stats(to).is_none() {
             return Some(Err(UseDenial::Equipped));
         }
         if next.check_item(id).is_err() {
@@ -147,8 +147,7 @@ impl<'a> World<'a> {
             .as_deref()
             .and_then(|target| self.map.catalog().item_kind(target))?;
         let mut next = self.clone();
-        next.set_running(id, None);
-        next.eject_tool_cell(id);
+        next.stop_tool_power(id, Some(to));
         next.retype(id, to);
         if next.check_item(id).is_err() {
             return Some(Err(UseDenial::KeepsState));

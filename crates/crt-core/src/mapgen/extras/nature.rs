@@ -499,23 +499,15 @@ impl<'s, 'm, 'a> Brush<'s, 'm, 'a> {
         if taken.is_empty() {
             return Ok(());
         }
-        let vehicles = self.site.catalog.vehicle_catalog()?;
+        let vehicles = self.site.vehicles()?;
         for entry in taken {
             if let Note::Vehicle(note) = entry.note {
                 let mut rolls = Random(note.seed ^ NOTE_STREAM);
                 if rolls.below(100) >= u64::from(note.chance.min(100)) {
                     continue;
                 }
-                let model = match vehicles.groups().get(&note.vehicle) {
-                    Some(group) => {
-                        let Ok(choices) = crate::mapgen::weights::Weighted::from_counts(
-                            group.iter().map(|(name, n)| (name.as_str(), *n)),
-                        ) else {
-                            continue;
-                        };
-                        *choices.pick(&mut rolls)
-                    }
-                    None => note.vehicle.as_str(),
+                let Some(model) = vehicles.choose(&note.vehicle, &mut rolls) else {
+                    continue;
                 };
                 let facing = match ((note.rotation.rem_euclid(360) + 45) / 90) % 4 {
                     0 => crate::Direction::East,
@@ -1164,6 +1156,7 @@ mod tests {
             generated: &mut generated,
             rng: Random(5),
             around: Surroundings::default(),
+            wave: crate::Wave::CURRENT,
         };
         assert!(burned_ground(&mut site).unwrap());
         assert!(generated
@@ -1280,6 +1273,7 @@ mod tests {
             generated: &mut generated,
             rng: Random(7),
             around: Surroundings::default(),
+            wave: crate::Wave::CURRENT,
         };
         assert!(point_burned_ground(&mut site).unwrap());
         let signs: Vec<_> = generated

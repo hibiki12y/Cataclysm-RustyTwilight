@@ -88,11 +88,12 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
 }
 
 fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
-    v.working(data)
-        .filter(|(p, d)| {
-            p.systems.farming && d.flags.contains("ENABLED_DRAINS_EPOWER") && d.epower < 0
-        })
-        .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
+    v.parts
+        .iter()
+        .filter(|p| p.hp > 0 && p.systems.farming)
+        .map(|p| data.part_def(p))
+        .filter(|d| d.flags.contains("ENABLED_DRAINS_EPOWER") && d.epower < 0)
+        .map(|d| u64::from(d.epower.unsigned_abs()))
         .sum()
 }
 
@@ -405,7 +406,9 @@ fn operate_scoop(
                 .instances()
                 .filter(|item| item.position == Some(p))
                 .filter(|item| {
-                    world.conjured_seconds(item.id).is_none() && !world.fuse_burning(item.id)
+                    world.conjured_seconds(item.id).is_none()
+                        && !world.fuse_burning(item.id)
+                        && !world.holds_standing_drink(item.id)
                 })
                 .filter_map(|item| {
                     let (_, vol) = world.ground_item_dimensions(item.id)?;

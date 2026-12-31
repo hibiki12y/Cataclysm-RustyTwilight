@@ -1,7 +1,10 @@
 pub(crate) mod alarm;
 mod arrest;
 mod artifacts;
+mod auto_notes;
 mod bionic_powers;
+mod bn;
+pub(crate) use bn::{MapView, ScenarioControls};
 mod body;
 pub(crate) mod campaign;
 mod care;
@@ -10,7 +13,7 @@ pub(crate) mod community;
 mod news;
 pub(crate) use community::deals;
 pub(crate) use community::{Accost, ATTACK, DISARM, STEAL};
-pub(crate) use community::{AnimalJob, NativeMissionHint};
+pub(crate) use community::{AnimalJob, MissionEntry, MissionTab, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
 pub(crate) mod containers;
@@ -26,10 +29,12 @@ pub(crate) mod gear_testing;
 #[cfg(test)]
 mod gun_power_tests;
 pub(crate) mod homestead;
+pub(crate) mod tool_uses;
 pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };
-mod items;
+pub(crate) mod interrupt;
+pub(crate) mod items;
 mod layers;
 pub(crate) mod letters;
 mod levels;
@@ -38,12 +43,13 @@ pub(crate) mod messages;
 mod minirose;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
+pub(crate) mod options;
 mod panel_list;
 pub(crate) mod pickup_rules;
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
-mod sleep;
+pub(crate) mod sleep;
 mod statistics;
 mod tactics;
 mod theft;
@@ -51,7 +57,7 @@ pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 pub(crate) mod panels;
 pub(crate) use panels::{MapCursor, PanelDef, PanelMenu};
 mod ranged;
-mod rest;
+pub(crate) mod rest;
 pub(crate) mod riding;
 mod throws;
 pub(crate) mod toolmods;
@@ -62,11 +68,12 @@ pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
-pub(crate) use vehicles::{devices, install_suffix};
+pub(crate) use vehicles::{devices, install_suffix, VehiclePlan, INSPECTION};
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 mod zones;
 
 pub(crate) use combat::CombatPage;
+pub(crate) use items::{asks_before_undressing, Answer, GearChoice, Tie, PICKUP_PAGE};
 pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
@@ -74,7 +81,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
 use crt_core::{
     vehicles::{DoorRefusal, SeatRefusal},
-    Action, BodyPart, Direction, Item, Outcome, World,
+    Action, BodyPart, Direction, DropNote, Item, Outcome, PickupGear, Point, World,
 };
 
 use crate::{
@@ -83,6 +90,9 @@ use crate::{
     mission::Mission,
     view::marks::Tone,
 };
+
+/// What a drop put down, its kind and the line about it in the log.
+type EarlierDrop = (DropNote, Item, Message);
 
 /// The causes of the mood that the smallest screen shows at the least: five
 /// rows, one of them for what else there is.
@@ -120,6 +130,13 @@ const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
+
+/// Old recordings can differ from live keys. A recorded door command
+/// includes its direction and a recorded alarm zero cancels the alarm.
+enum KeyOrigin {
+    Player,
+    Replay,
+}
 
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -306,11 +323,39 @@ fn pace_changes(commands: &str) -> usize {
     (commands.len() - rest.len()).saturating_sub(eaten.into())
 }
 
+/// BN `skill_display_type`, in the order of its data file.
+pub(crate) const SKILL_GROUPS: [&str; 5] = [
+    "display_melee",
+    "display_ranged",
+    "display_crafting",
+    "display_interaction",
+    "display_social",
+];
+
+/// Untranslated texts from the character data of a scenario world.
+#[derive(Default)]
+pub(crate) struct CharacterNotes {
+    pub skills: Vec<SheetSkill>,
+    /// The scenario description, BN's first message of a new game.
+    pub intro: Option<String>,
+}
+
+/// What the character screen knows of a skill besides its level.
+pub(crate) struct SheetSkill {
+    pub id: String,
+    /// Index in [`SKILL_GROUPS`], or its length for another group.
+    pub group: usize,
+    /// Untranslated.
+    pub description: String,
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
     /// Cached `checkpoint::rules` hash for immutable `self.initial`.
     pub(crate) initial_rules: std::sync::OnceLock<u64>,
+    /// The catalog order is stable even while a level-zero skill gains practice.
+    character_notes: std::sync::OnceLock<CharacterNotes>,
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
@@ -335,12 +380,14 @@ pub struct Session<'a> {
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     /// The question before a theft, with the name of the owner. Never saved.
-    pub(crate) theft: Option<(theft::Held, String)>,
+    pub(crate) theft: Option<(theft::Held, [String; 2])>,
     /// The answer that the action under way records.
     theft_answer: Option<char>,
     pub sleeping: bool,
     /// The wait menu shows the hours of the alarm clock.
     pub alarm_menu: bool,
+    /// An imported wait recorded before close enemies could leave a question.
+    replay_stops_wait: bool,
     /// The treatment screen applies carried disinfectant instead of bandages.
     pub treat_disinfect: bool,
     pub(crate) notice: Option<Notice>,
@@ -350,12 +397,8 @@ pub struct Session<'a> {
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
-    /// Tutorial lessons that wait to be read, with the keys that they name.
-    /// Never saved: the save holds which lessons were shown.
-    pub(crate) lessons: std::collections::VecDeque<(
-        &'static crate::view::tutorial::Lesson,
-        crate::view::tutorial::Keys,
-    )>,
+    /// How far the player is in the tutorial. A campaign has none.
+    pub(crate) course: Option<crate::mission::tutorial::Course>,
     /// The state of the open list. Read it with `Session::panel`, because an
     /// old one stays here after the list is closed.
     panel: PanelMenu,
@@ -365,26 +408,52 @@ pub struct Session<'a> {
     /// Read the first with [`Session::action_start`].
     began: u64,
     ended: u64,
+    /// BN `Character::movecounter`: moves spent by the last action. Not saved.
+    moves_spent: u32,
     /// The same for `announce`. It outlives the notice on the screen.
     pub(crate) announced: Option<crate::messages::Message>,
     /// The latest messages for the message list.
     pub(crate) history: crate::messages::History,
     /// Safe mode toggle, ignored monsters, and rules.
     pub(crate) safe_mode: crate::safe_mode::SafeMode,
+    pub(crate) scenario_controls: ScenarioControls,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
+    /// The next drop belongs to the one before it, as BN drops all marked
+    /// items at once. Never saved: only [`Session::act`] reads it.
+    pub(super) together: bool,
+    /// The line of the log that the last action continues.
+    pub(crate) continued: Option<crate::messages::Message>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
     /// A failed pre-v0.13.4 pickup that would now try to equip armor.
     pub(crate) legacy_pickup: Option<u64>,
+    /// A recorded bedtime choice predating the first danger question.
+    replay_stops_sleep: bool,
     /// Directory next to the save where diary exports are written. Never saved.
     export_dir: Option<std::path::PathBuf>,
     /// Active UI language for client-side exports. Never saved.
     export_language: crate::view::Language,
     /// Player-written overmap notes saved in the checkpoint when non-empty.
     pub(crate) map_notes: crate::map_notes::MapNotes,
+    pub(crate) note_watch: crate::map_notes::auto::NoteWatch,
+    /// Inspection starts at the survivor each time the overmap is opened.
+    pub(crate) overmap_cursor: Option<[i32; 3]>,
+    /// Transient browsing state, never a part of a checkpoint or replay.
+    pub(crate) overmap_search: Option<Box<crate::map_notes::MapSearch>>,
+    /// Private travel previews are discarded on exit and are never saved.
+    pub(crate) map_travel: crate::map_notes::MapTravel,
+    /// Private inspection must not move a spectator onto a search result or note.
+    public_overmap_center: Option<[i32; 3]>,
+    /// BN's custom waypoint survives closing the map, but is never saved.
+    pub(crate) overmap_waypoint: Option<[i32; 3]>,
+    pub(crate) overmap_fast: bool,
+    /// Session preference for the overmap’s default inspection floor.
+    overmap_surface: bool,
+    /// BN's overmap scale (4, 8, 16, 32 or 64), independent of the gameplay camera.
+    pub(crate) overmap_zoom: u8,
     /// Active multi-region overmap auto-travel route.
     pub(crate) overmap_route: Option<campaign::route::OvermapRoute>,
 }
@@ -392,9 +461,13 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
+        let safe_mode = crate::safe_mode::SafeMode::at_start(&mission);
+        let course = mission.tutorial();
+        let course = course.map(crate::mission::tutorial::Course::new);
         let mut session = Self {
             initial: mission.clone(),
             initial_rules: std::sync::OnceLock::new(),
+            character_notes: std::sync::OnceLock::new(),
             mission,
             mode: Mode::Move,
             combat_page: 0,
@@ -419,35 +492,58 @@ impl<'a> Session<'a> {
             theft_answer: None,
             sleeping: false,
             alarm_menu: false,
+            replay_stops_wait: false,
             treat_disinfect: false,
             notice: None,
             refused: None,
             question: None,
-            lessons: Default::default(),
+            course,
             panel: PanelMenu::default(),
             report: None,
             began: now,
             ended: now,
+            moves_spent: 0,
             announced: None,
             history: Default::default(),
-            safe_mode: Default::default(),
+            safe_mode,
+            scenario_controls: Default::default(),
             action: 0,
+            together: false,
+            continued: None,
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+            replay_stops_sleep: false,
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
+            note_watch: Default::default(),
+            overmap_cursor: None,
+            overmap_search: None,
+            map_travel: Default::default(),
+            public_overmap_center: None,
+            overmap_waypoint: None,
+            overmap_fast: false,
+            overmap_surface: false,
+            overmap_zoom: 16,
             overmap_route: None,
         };
-        // A save can hold an attempt to sleep that still waits for an answer.
-        if session.mission.world.sleep_question() {
-            let opened = session.open_panel("sleep-question");
-            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
-        }
+        session.observe_scenario_edges();
+        session.note_watch = crate::map_notes::auto::NoteWatch::new(&session.mission);
+        session.note_start();
+        let opened = session.resume_sleep_question();
+        debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         let opened = session.arrest_order();
         debug_assert!(opened.is_ok(), "the order of arrest is a panel");
+        session.tell_tumbled();
         session
+    }
+
+    /// A start says which gear found no room. A save keeps the message.
+    fn tell_tumbled(&mut self) {
+        if let Some(message) = crate::view::messages::tumbled(&self.mission) {
+            self.observe_message(message);
+        }
     }
 
     pub(crate) fn set_export_dir(&mut self, dir: Option<&std::path::Path>) {
@@ -492,8 +588,48 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// BN `Character::movecounter`, 0 after a load.
+    pub(crate) fn moves_spent(&self) -> u32 {
+        self.moves_spent
+    }
+
+    /// `game::handle_action` counts what the key itself was charged. An
+    /// activity is paid later, turn by turn, and leaves the counter at 0.
+    fn count_moves(&self) -> u32 {
+        let activity = self.mission.last.is_some_and(|(outcome, _)| {
+            matches!(
+                outcome,
+                Outcome::PickedUp(_)
+                    | Outcome::Dropped(_)
+                    | Outcome::Reloaded
+                    | Outcome::Bandaged
+                    | Outcome::Aimed
+                    | Outcome::Fired
+                    | Outcome::Misfire
+                    | Outcome::Thrown
+                    | Outcome::GunModInstalled(_)
+                    | Outcome::GunModFailed(_)
+                    | Outcome::Slept
+            )
+        });
+        if activity || self.ended == self.began {
+            0
+        } else {
+            self.mission.world.moves_charged()
+        }
+    }
+
+    /// A crossing or the wheel is paid as time. Count it as the moves of the
+    /// key, which BN charges at once.
+    pub(crate) fn count_elapsed(&mut self) {
+        let speed = u64::from(self.mission.world.speed());
+        let moves = (self.ended - self.began) * speed / u64::from(crt_core::MOVES_PER_TURN);
+        self.moves_spent = u32::try_from(moves).unwrap_or(u32::MAX);
+    }
+
     /// The time runs on from here after a load or a restart.
     pub(crate) fn resume_clock(&mut self, began: Option<u64>) {
+        self.moves_spent = 0;
         self.ended = self.mission.world.elapsed_moves();
         self.began = began.unwrap_or(self.ended);
     }
@@ -514,12 +650,16 @@ impl<'a> Session<'a> {
             "invalid saved command boundary"
         );
         self.commands = commands.to_owned();
-        self.committed = committed;
+        self.committed = if self.pending_door_setting(&commands[committed..]) {
+            commands.len()
+        } else {
+            committed
+        };
         // A haul may have ended at any change of pace before the save, and
         // the game does not tell which. Keep all of those changes.
         let hauls = crt_core::gates::UI_ADVANCED_INVENTORY;
         self.haul_ended = if self.mission.world.in_wave(hauls) {
-            committed
+            self.committed
         } else {
             0
         };
@@ -537,7 +677,15 @@ impl<'a> Session<'a> {
         self.commit(Told::Setting);
     }
 
+    fn observe_scenario_edges(&mut self) {
+        if let Some(maps) = self.mission.scenario_maps() {
+            self.mission.world.update_scenario_neighborhood(maps);
+        }
+    }
+
     fn commit(&mut self, told: Told) {
+        self.observe_scenario_edges();
+        self.write_auto_notes();
         // Construction or destruction can remove the selected stair.
         if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
             self.guide_stair = None;
@@ -553,6 +701,10 @@ impl<'a> Session<'a> {
         self.committed = self.commands.len();
         self.report = None;
         self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
+        self.moves_spent = match told {
+            Told::Result => self.count_moves(),
+            Told::Setting | Told::Pace { .. } => 0,
+        };
         self.announced = None;
         self.history.expect(told);
         self.action += 1;
@@ -599,8 +751,38 @@ impl<'a> Session<'a> {
             self.commands.truncate(self.committed);
             self.commands.push(key);
             self.commit_commands();
+            self.count_elapsed();
         }
         Ok(())
+    }
+
+    /// The drop just before another one there, if BN tells both in one sentence: on
+    /// the same square and in the same turn. The log must still end with it.
+    fn earlier_drop(&self, position: Point) -> Option<EarlierDrop> {
+        let world = &self.mission.world;
+        let Some((Outcome::Dropped(kind), _)) = self.mission.last else {
+            return None;
+        };
+        let note = world.last_drop().filter(|note| {
+            let turn = note.began + u64::from(crt_core::MOVES_PER_TURN);
+            note.at == position && world.elapsed_moves() < turn
+        })?;
+        let (_, last) = self.history.rows().next()?;
+        let told = crate::view::messages::both(last.message.tone(), |view| {
+            Some(view.dropped(&self.mission, kind, Some(note)))
+        });
+        told.filter(|told| *told == last.message)
+            .map(|line| (note, kind, line))
+    }
+
+    /// Tell the last drop in one sentence with the one before it.
+    fn join_drop(&mut self, earlier: Option<EarlierDrop>) {
+        if let (Some((note, kind, line)), Some((Outcome::Dropped(last), _))) =
+            (earlier, self.mission.last)
+        {
+            self.mission.world.join_last_drop(note, kind == last);
+            self.continued = Some(line);
+        }
     }
 
     fn act(&mut self, key: char, action: Action) {
@@ -619,26 +801,57 @@ impl<'a> Session<'a> {
             return;
         }
         self.legacy_pickup = None;
+        let earlier = std::mem::take(&mut self.together)
+            .then_some(action)
+            .and_then(|action| match action {
+                Action::Drop { position, .. } | Action::DropCharges { position, .. } => {
+                    self.earlier_drop(position)
+                }
+                _ => None,
+            });
         // A failed attempt replaces the report as well.
         self.report = None;
         self.announced = None;
         self.commands.truncate(self.committed);
+        if earlier.is_some() {
+            self.commands.push('*');
+        }
         match action {
-            Action::Open(_) => self.commands.push('o'),
+            Action::Open(_) | Action::OpenHere => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
-            Action::Aim(target) | Action::Shoot(target) => AimCursor {
-                target,
-                thrown: None,
+            Action::Aim(target)
+            | Action::AimedShot { target, .. }
+            | Action::AimedShotAtResident { target, .. }
+            | Action::Shoot(target) => {
+                AimCursor {
+                    target,
+                    thrown: None,
+                    reach: false,
+                }
+                .write_selection(&self.mission.world, &mut self.commands);
+                // A blocked shot may be the last command in an older save.
+                // Only a new, explicitly confirmed aimed shot gets this mark.
+                if matches!(action, Action::AimedShotAtResident { .. }) {
+                    self.commands.push('!');
+                }
             }
-            .write_selection(&self.mission.world, &mut self.commands),
             Action::Throw { id, target } => AimCursor {
                 target,
                 thrown: Some(id),
+                reach: false,
             }
             .write_selection(&self.mission.world, &mut self.commands),
-            Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::ReachAt { target, .. } => AimCursor {
+                target,
+                thrown: None,
+                reach: true,
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
+            Action::Pickup(id) | Action::EquipPickup(id, _) => {
+                self.commands.push_str(&format!(",{id}"))
+            }
             Action::Consume(id) => {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}"));
@@ -672,12 +885,17 @@ impl<'a> Session<'a> {
             Action::InstallWithKit(id, _)
             | Action::InstallGunMod(id)
             | Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
             | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
                 if key != '.' {
                     self.commands.push('d');
                 }
+            }
+            Action::DropCharges { id, count, .. } => {
+                self.commands.push_str(&format!(";{id}*{count}p"));
             }
             _ => {}
         }
@@ -686,7 +904,8 @@ impl<'a> Session<'a> {
         if let Some(answer) = answer {
             self.commands.push(answer);
         }
-        if let Some(answer) = self.theft_answer.take() {
+        let theft_answer = self.theft_answer.take();
+        if let Some(answer) = theft_answer {
             self.commands.push(answer);
             // "Never" only settles what to do from now on.
             if answer == 'v' {
@@ -699,7 +918,12 @@ impl<'a> Session<'a> {
         if matches!(action, Action::Aim(_)) {
             self.commands.push('*');
         }
-        self.mission.apply(action);
+        if let Action::Sleep(moves) = action {
+            self.start_sleep(moves);
+        } else {
+            self.mission.apply(action);
+        }
+        self.join_drop(earlier);
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
@@ -715,27 +939,55 @@ impl<'a> Session<'a> {
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
             }
-            if outcome == Outcome::Blocked {
-                if let Some(message) = door_warning(&self.mission.world, action)
-                    .or_else(|| seat_warning(&self.mission.world, action))
-                    .or_else(|| vehicles::grab::warning(&self.mission.world, action))
-                {
-                    self.tell(message);
-                }
-            }
-            if cost == 0
-                && !matches!(
+            // The pickup before a use takes no moves.
+            let for_use = matches!(action, Action::EquipPickup(_, PickupGear::Use))
+                && matches!(
+                    outcome,
+                    Outcome::PickedUp(_) | Outcome::Wielded(_) | Outcome::Worn(_)
+                );
+            let record_result = cost != 0
+                || for_use
+                || matches!(
                     outcome,
                     Outcome::Dropped(_)
                         | Outcome::GunModInstalled(_)
                         | Outcome::GunModRemoved(_)
                         | Outcome::GunModFailed(_)
-                )
-            {
-                return;
+                );
+            // Always survives a refused action. Commit the setting before
+            // reporting the refusal, since a commit clears the old report.
+            if !record_result && theft_answer == Some('a') {
+                self.commit_setting();
             }
-            self.commit_commands();
-            self.tell_rolled();
+            let nudge = if matches!(action, Action::Close(_)) {
+                self.door_nudge_message()
+            } else {
+                None
+            };
+            let mut warning = None;
+            if outcome == Outcome::Blocked {
+                if let Some(message) = nudge {
+                    self.observe_message(message);
+                    return;
+                }
+                warning = door_warning(&self.mission.world, action)
+                    .or_else(|| friend_warning(&self.mission.world, action))
+                    .or_else(|| seat_warning(&self.mission.world, action))
+                    .or_else(|| vehicles::grab::warning(&self.mission.world))
+                    .or_else(|| vehicles::furniture::ally_warning(&self.mission.world, action));
+            }
+            let dragged = vehicles::furniture::report(&mut self.mission.world, outcome);
+            // A commit clears the old report, so a try that took time tells
+            // its reason after it.
+            if record_result {
+                self.commit_commands();
+            }
+            if let Some(message) = nudge.or(dragged).or(warning) {
+                self.tell(message);
+            }
+            if record_result {
+                self.tell_rolled();
+            }
         }
     }
 
@@ -756,6 +1008,10 @@ impl<'a> Session<'a> {
                 Action::Open(d) => {
                     keys.push('o');
                     step_key(d)
+                }
+                Action::OpenHere => {
+                    keys.push('o');
+                    '.'
                 }
                 Action::Close(d) => {
                     keys.push('c');
@@ -797,13 +1053,21 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}*{count}"));
                     '.'
                 }
-                Action::Sleep(_)
+                Action::DropCharges { .. }
+                | Action::Sleep(_)
                 | Action::Consume(_)
                 | Action::ConsumeAnyway(_)
+                | Action::TrySleep { .. }
                 | Action::Shoot(_)
                 | Action::Aim(_)
+                | Action::AimedShot { .. }
+                | Action::AimedShotAtResident { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
+                | Action::ReachAt { .. }
+                | Action::EquipPickup(..)
+                | Action::Wield(_)
+                | Action::Wear(_)
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -819,13 +1083,84 @@ impl<'a> Session<'a> {
         keys
     }
 
+    /// The same order drives the sheet, its cursor, and the replayed choice.
+    /// Every skill of the scenario world, in the groups of BN's screen, and
+    /// the scenario. Reading the character data is slow, so do it once.
+    pub(crate) fn character_notes(&self) -> &CharacterNotes {
+        self.character_notes.get_or_init(|| {
+            let Ok(catalog) = self.mission.world.map().catalog().character_catalog() else {
+                return CharacterNotes::default();
+            };
+            let intro = self.mission.character().and_then(|profile| {
+                let scenario = catalog.scenarios.get(&profile.scenario)?;
+                Some(scenario.description.clone())
+            });
+            let mut skills: Vec<_> = catalog
+                .skills
+                .into_values()
+                // BN has no row for the skill of whatever weapon is held.
+                .filter(|skill| !skill.tags.contains("contextual_skill"))
+                .map(|skill| {
+                    let group = SKILL_GROUPS
+                        .iter()
+                        .position(|id| skill.display_category == *id)
+                        .unwrap_or(SKILL_GROUPS.len());
+                    (group, skill)
+                })
+                .collect();
+            skills.sort_by(|(a, x), (b, y)| (a, &x.name, &x.id).cmp(&(b, &y.name, &y.id)));
+            let skills = skills
+                .into_iter()
+                .map(|(group, skill)| SheetSkill {
+                    id: skill.id,
+                    group,
+                    description: skill.description,
+                })
+                .collect();
+            CharacterNotes { skills, intro }
+        })
+    }
+
+    pub(crate) fn character_skills(&self) -> Vec<&str> {
+        #[cfg(feature = "lua")]
+        let world = &self.mission.world;
+        #[cfg(feature = "lua")]
+        if !world.lua_skills().is_empty() {
+            return world.lua_skills().iter().map(String::as_str).collect();
+        }
+        if self.mission.scenario_world() {
+            let ids = &self.character_notes().skills;
+            if !ids.is_empty() {
+                return ids.iter().map(|skill| skill.id.as_str()).collect();
+            }
+        }
+        self.mission
+            .training()
+            .into_iter()
+            .flat_map(|t| t.skills.keys().map(String::as_str))
+            .collect()
+    }
+
     pub fn character_last_offset(&self, page: usize) -> usize {
         match page {
-            #[cfg(feature = "lua")]
-            1 if !self.mission.world.lua_skills().is_empty() => {
-                self.mission.world.lua_skills().len()
+            1 => self.character_skills().len(),
+            2 if self.mission.scenario_world() => {
+                let world = &self.mission.world;
+                let traits = world.controlled_companion().map_or_else(
+                    || self.mission.character().map_or(0, |p| p.traits.len()),
+                    |body| body.traits.len(),
+                );
+                let perks = world.map().catalog().perk_catalog().ok();
+                let visible = world
+                    .perks()
+                    .filter(|id| {
+                        perks
+                            .and_then(|catalog| catalog.get(id))
+                            .is_some_and(|perk| !perk.hidden)
+                    })
+                    .count();
+                traits + visible + usize::from(world.martial_style().is_some())
             }
-            1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
             // The overview scrolls until every screen has shown the last
             // cause, so the limit does not depend on the screen or language.
@@ -859,12 +1194,31 @@ impl<'a> Session<'a> {
         match key {
             #[cfg(feature = "lua")]
             'y' | '.' if self.lua_skill_selection().is_some() => {
+                ensure!(
+                    !self.mission.scenario_world()
+                        || (!self.mission.phase.finished()
+                            && self.mission.world.left_body().is_none()),
+                    "no survivor training here"
+                );
                 let id = self.lua_skill_selection().expect("selected").to_owned();
                 self.mission.world.lua_raise_skill(&id)?;
                 self.commands.truncate(self.committed);
                 self.commands.push_str("%]");
                 self.commands.push_str(&"j".repeat(self.character_offset));
                 self.commands.push_str("y%");
+                self.commit_setting();
+            }
+            't' if self.character_page == 1 && self.mission.scenario_world() => {
+                let id = self
+                    .character_skills()
+                    .get(self.character_offset)
+                    .context("no selected skill")?
+                    .to_string();
+                self.mission.world.toggle_skill_training(&id)?;
+                self.commands.truncate(self.committed);
+                self.commands.push_str("%]");
+                self.commands.push_str(&"j".repeat(self.character_offset));
+                self.commands.push_str("t%");
                 self.commit_setting();
             }
             '%' => self.cancel(),
@@ -889,6 +1243,7 @@ impl<'a> Session<'a> {
             || self.homestead.editing
             || self.vehicle.editing
             || self.mobility.pet_name.is_some()
+            || self.community.trade_query().is_some()
             || self.text_field().is_some()
     }
 
@@ -920,7 +1275,18 @@ impl<'a> Session<'a> {
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
-        self.dispatch_key(key)?;
+        self.key_from(key, KeyOrigin::Player)
+    }
+
+    fn key_from(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
+        let hauls = self.mission.world.hauling() && self.asks_about_transfers();
+        let look = hauls.then(|| rest::Look::new(&self.mission.world));
+        let result = self.dispatch_key(key, origin);
+        self.replay_stops_wait = false;
+        result?;
+        if let Some(look) = look {
+            self.ask_about_haul(look, Default::default());
+        }
         self.settle()?;
         Ok(())
     }
@@ -929,6 +1295,9 @@ impl<'a> Session<'a> {
     /// a search; the rest is then dropped, because it would be commands. A
     /// text that does not fit leaves the field as it was.
     pub(crate) fn type_text(&mut self, text: &str) -> Result<()> {
+        if self.community.trade_query().is_some() {
+            return self.community.append_trade_query(text);
+        }
         // Typing is free, so only the menu that holds the field changes.
         let before = (
             self.menu.clone(),
@@ -970,7 +1339,7 @@ impl<'a> Session<'a> {
         self.body_news()?;
         // A death in a list or a conversation passes no action of the world.
         self.mission.world.minirose_dead_mans_switch();
-        self.teach();
+        self.follow_course();
         self.tell_theft();
         self.arrest_order()?;
         self.remember();
@@ -978,13 +1347,37 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
-    fn dispatch_key(&mut self, key: char) -> Result<()> {
+    /// A stopped scenario step has no action to report. Keep the warning
+    /// with other free observations, including its repeat count.
+    /// Whether the safe mode keeps a survivor of a scenario from walking.
+    pub(crate) fn safe_mode_warns(&self) -> bool {
+        self.mission.world.scenario_origin().is_some()
+            && self.safe_mode.threat(&self.mission).is_some()
+    }
+
+    fn safe_mode_stops_step(&mut self) -> bool {
+        let Some(message) = self.safe_mode.check_step(&self.mission) else {
+            return false;
+        };
+        if self.mission.scenario_world() {
+            self.observe_message(message);
+        } else {
+            self.tell(message);
+            self.remember();
+        }
+        true
+    }
+
+    fn dispatch_key(&mut self, key: char, origin: KeyOrigin) -> Result<()> {
         self.notice = None;
         if self.stair_push.is_some() {
             return self.stair_push_key(key.to_ascii_lowercase());
         }
         if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
             return self.mobility_key(key);
+        }
+        if self.community.trade_query().is_some() {
+            return self.community.trade_query_key(key);
         }
         if self.text_field().is_some() {
             return self.panel_key(key);
@@ -993,10 +1386,37 @@ impl<'a> Session<'a> {
             return self.theft_key(key.to_ascii_lowercase());
         }
         // BN tells `a` from `A`, so an item letter is read before the case goes.
+        if self.menu.pickup.is_some() && self.mode == Mode::Nearby && self.theft.is_none() {
+            return self.item_key(key);
+        }
         if self.menu.letter.is_some() && self.mode.item_list() {
             return self.letter_key(key);
         }
-        let upper_e = key == 'E';
+        if let Some(action) = self.panel().and_then(PanelMenu::npc_confirmation) {
+            return self.npc_confirmation_key(action, key);
+        }
+        // S stops the attempt, while c and C differ on the next question.
+        // Read the original letter before list navigation folds its case.
+        if let Some(row) = self.sleep_shortcut(key) {
+            return self.pick(sleep::PANEL.id, row, '.');
+        }
+        if let Some(row) = self.examine_shortcut(key) {
+            if !row.enabled {
+                return Ok(());
+            }
+            return self.pick(look::EXAMINE.id, row.id, '.');
+        }
+        // Preserve exact bindings even when a raw key bypasses the browser.
+        // T cannot tear a curtain, and A cannot add a creature rule.
+        if key.is_ascii_uppercase()
+            && self.panel().is_some_and(|menu| {
+                menu.id == look::EXAMINE.id && menu.cursor.is_none()
+                    || menu.id == look::LIST_ITEMS.id && key == 'A'
+            })
+        {
+            bail!("no such action in this list");
+        }
+        let original = key;
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
         if key != 'r' && self.mission.world.lua_start_menu().is_some() {
@@ -1047,8 +1467,20 @@ impl<'a> Session<'a> {
             && !rider
             && self.mission.world.boarded_vehicle().is_some()
             && matches!(key, 'w' | 's' | 'a' | 'd' | '5' | '.')
+            // Whoever hangs in the air just waits there.
+            && !(matches!(key, '5' | '.') && self.mission.world.hovers())
         {
             return self.vehicle_key(key);
+        }
+        // At the controls the stair keys change the altitude.
+        if self.mode == Mode::Move
+            && !rider
+            && matches!(key, '[' | ']')
+            && self.mission.world.flight_enabled()
+            && self.mission.world.boarded_vehicle().is_some()
+            && !self.mission.world.passenger_only()
+        {
+            return self.vehicle_key(if key == '[' { '>' } else { '<' });
         }
         if self
             .mission
@@ -1071,6 +1503,56 @@ impl<'a> Session<'a> {
                 "brake first"
             );
         }
+        // BN distinguishes the map from missions and pickup from grab.
+        // Keep these bindings out of prompts, item letters and older games.
+        let scenario = self.mission.scenario_world();
+        if !scenario
+            && self.mode == Mode::Move
+            && original == 'g'
+            && self.mission.pickup_window()
+            && matches!(origin, KeyOrigin::Player)
+        {
+            return self.scenario_action("pickup");
+        }
+        let key = match (scenario, self.mode, original) {
+            (true, Mode::Open | Mode::Close, '.' | '5') => {
+                self.door_here();
+                return Ok(());
+            }
+            (true, Mode::Overmap, _) if self.overmap_search.is_some() => {
+                anyhow::bail!("finish the map search first");
+            }
+            (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_journal(),
+            (true, Mode::Overmap, _) if !matches!(key, 'm' | 'r') => {
+                return self.pan_overmap(original);
+            }
+            // The BN web keymap sends X for smash so direct WASD movement
+            // and replayed southward steps keep their original meaning.
+            (true, Mode::Move, 'X') => return self.open_panel(look::SMASH.id),
+            (true, Mode::Move, 'G') => {
+                if self.release_grab()? {
+                    return Ok(());
+                }
+                return self.begin_grab();
+            }
+            // Manual scenarios use the same one-square selection as the
+            // browser. Old g + id replays and comma keep physical ids.
+            (true, Mode::Move, 'g')
+                if self.mission.world.manual_pickup() && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_action("pickup");
+            }
+            // BN's `chat`. Older games and replays keep C for a door.
+            (true, Mode::Move, 'C')
+                if matches!(origin, KeyOrigin::Player) && (bn::chat::CHAT.available)(self) =>
+            {
+                return self.open_panel(bn::chat::CHAT.id);
+            }
+            (true, Mode::Move, 'g') => ',',
+            (true, Mode::Move, '>') => '[',
+            (true, Mode::Move, '<') => ']',
+            _ => key,
+        };
         if self.mode == Mode::Community && key != 'r' {
             return self.community_key(key);
         }
@@ -1120,7 +1602,7 @@ impl<'a> Session<'a> {
         }
         // Uppercase `E` opens the active Effects tab shown in the HUD prompt,
         // keeping lowercase `e` for the legacy valley bat shortcut.
-        if upper_e
+        if original == 'E'
             && self.mode == Mode::Move
             && self.mission.campaign.is_some()
             && self.mission.world.monster_tactics_enabled()
@@ -1143,13 +1625,22 @@ impl<'a> Session<'a> {
             return self.begin_homestead();
         }
         if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
+            // Only `U` has a meaning of its own beside its small letter.
+            let menu = &self.crafting;
+            let key = if original == 'U' && menu.browsing() && !menu.editing {
+                original
+            } else {
+                key
+            };
             return self.craft_key(key);
         }
         if self.mode == Mode::Move && key == '+' {
             return self.begin_craft();
         }
-        if self.mode.item_list() && (key != 'r' || self.menu.editing) {
-            return self.item_key(key);
+        if self.mode.item_list()
+            && (key != 'r' || self.menu.editing || self.item_action().is_some())
+        {
+            return self.item_key_from(original, origin);
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
@@ -1162,9 +1653,12 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mode == Mode::Rest && key != 'r' {
-            return self.rest_key(key);
+            return self.rest_key(key, origin);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '^' && self.mission.world.senses_enabled() && !self.mission.world.has_lamp() {
+                return self.switch_light();
+            }
             if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
                 self.act(
                     key,
@@ -1186,9 +1680,18 @@ impl<'a> Session<'a> {
             if key == '>' {
                 return self.approach_exit();
             }
+            // A scenario checks safe mode before a boundary crossing or a
+            // pause too. Earlier campaigns only checked ordinary steps.
+            if scenario
+                && (matches!(key, '.' | '5') || direction_for_key(key).is_some())
+                && self.safe_mode_stops_step()
+            {
+                return Ok(());
+            }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
                     && !rider
+                    && !self.mission.world.shifts_furniture(dir)
                     && self.mission.region_exit(dir) == Some(self.mission.world.player())
                 {
                     return self.cross_boundary(dir);
@@ -1201,6 +1704,7 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Move && self.mission.world.ranged_enabled() {
             match key {
+                '*' if scenario && matches!(origin, KeyOrigin::Player) => return self.fire(),
                 '*' => return self.begin_aim(None),
                 ':' | '-' => {
                     self.act(
@@ -1254,7 +1758,11 @@ impl<'a> Session<'a> {
             };
             return Ok(());
         }
-        if self.mode == Mode::Overmap && key == 'g' && self.mission.stair_guide_enabled() {
+        if self.mode == Mode::Overmap
+            && !scenario
+            && key == 'g'
+            && self.mission.stair_guide_enabled()
+        {
             self.next_exit();
             return Ok(());
         }
@@ -1281,7 +1789,11 @@ impl<'a> Session<'a> {
             } else {
                 gear_for_key(key)
             };
+            let player = matches!(origin, KeyOrigin::Player);
             if let Some(item) = gear {
+                if player && self.ask_before_shortcut(item) {
+                    return Ok(());
+                }
                 self.act(key, Action::ToggleGear(item));
                 return Ok(());
             }
@@ -1293,7 +1805,7 @@ impl<'a> Session<'a> {
                         .filter(|&id| {
                             world
                                 .instance(id)
-                                .is_some_and(|it| world.weapon_stats(it.kind).is_some())
+                                .is_some_and(|it| world.grip_stats(it.kind).is_some())
                         })
                         .or_else(|| {
                             world
@@ -1308,6 +1820,9 @@ impl<'a> Session<'a> {
                         })
                 };
                 if let Some(id) = target {
+                    if player && self.ask_before_gear(id) {
+                        return Ok(());
+                    }
                     #[cfg(feature = "lua")]
                     if self
                         .mission
@@ -1359,14 +1874,29 @@ impl<'a> Session<'a> {
                 self.act(key, Action::ToggleRun);
                 return Ok(());
             }
-            'm' if self.mission.valley.is_some()
-                && self.mission.tutorial().is_none()
+            'm' if (scenario || self.mission.valley.is_some())
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>
             {
+                self.map_travel.put_away();
+                // The survivor walked there by hand in the meantime.
+                if self.map_travel.path.last() == Some(&self.overmap_player()) {
+                    self.map_travel.clear();
+                }
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
+                    // A door prompt can also open the map. Start both views
+                    // together so a previous private selection stays private.
+                    if scenario {
+                        self.overmap_search = None;
+                        self.public_overmap_center = None;
+                        self.overmap_cursor = self.overmap_surface.then(|| {
+                            let [x, y] = self.mission.world.atlas_position();
+                            [x, y, 0]
+                        });
+                        self.overmap_fast = false;
+                    }
                     Mode::Overmap
                 };
                 return Ok(());
@@ -1390,6 +1920,11 @@ impl<'a> Session<'a> {
                 self.mode = Mode::Move;
                 return Ok(());
             }
+            'o' | 'c'
+                if scenario && self.mode == Mode::Move && matches!(origin, KeyOrigin::Player) =>
+            {
+                return self.scenario_door(key == 'o', false);
+            }
             'o' => {
                 self.mode = Mode::Open;
                 return Ok(());
@@ -1399,13 +1934,16 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             '/' if self.mission.survival => {
-                if !self.mission.phase.finished() {
+                if self.mission.world.reaches_squares() {
+                    self.begin_reach()?;
+                } else if !self.mission.phase.finished() {
                     self.mode = Mode::Reach;
                 }
                 return Ok(());
             }
             'r' => {
                 self.mission = self.initial.clone();
+                self.observe_scenario_edges();
                 self.resume_clock(None);
                 self.guide = false;
                 self.guide_exit = None;
@@ -1421,9 +1959,13 @@ impl<'a> Session<'a> {
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();
-                self.safe_mode = Default::default();
-                self.lessons.clear();
-                self.teach();
+                self.safe_mode = crate::safe_mode::SafeMode::at_start(&self.mission);
+                self.tell_tumbled();
+                self.scenario_controls = Default::default();
+                if let Some(course) = &mut self.course {
+                    course.again();
+                }
+                self.follow_course();
                 return Ok(());
             }
             '.' | '5' => {
@@ -1434,9 +1976,7 @@ impl<'a> Session<'a> {
         };
         let action = match self.mode {
             Mode::Move => {
-                if let Some(message) = self.safe_mode.check_step(&self.mission.world) {
-                    self.tell(message);
-                    self.remember();
+                if !scenario && self.safe_mode_stops_step() {
                     return Ok(());
                 }
                 if self.mission.world.mech_would_push(direction) {
@@ -1474,12 +2014,44 @@ impl<'a> Session<'a> {
     }
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
+        // A nearby enemy used to end the attempt. A recorded answer right
+        // after a bedtime choice or numbered sleep distinguishes new games.
+        let unanswered = |rest: std::iter::Enumerate<std::str::Chars<'_>>| {
+            let mut next = rest
+                .map(|(_, key)| key)
+                .skip_while(|key| key.is_whitespace());
+            !"{interrupted:".chars().all(|key| next.next() == Some(key))
+        };
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
             // The list that asks about sleep opens by itself. A recorded
             // command after it was chosen without it.
             self.leave_sleep_question();
-            if key == 'z'
+            self.leave_interrupt_question();
+            self.replay_stops_wait = self.mode == Mode::Rest
+                && matches!(key, '1'..='8')
+                && !answer_follows(characters.clone());
+            // Closing the test results costs no moves and is absent from the replay.
+            if self.mode == Mode::Panel && self.panel.id == powers::blood::PANEL.id {
+                self.cancel();
+            }
+            if key == '*'
+                && self.mode == Mode::Move
+                && matches!(self.mission.last, Some((Outcome::Dropped(_), _)))
+                && characters
+                    .clone()
+                    .next()
+                    .is_some_and(|(_, next)| next == ';')
+            {
+                // Aiming begins with a star too, but no list opens after it.
+                self.together = true;
+            } else if key == '!' && self.mode == Mode::Aim {
+                let (_, trigger) = characters
+                    .next()
+                    .context("expected an aimed shot after !")?;
+                self.confirmed_aimed_shot(trigger)
+                    .with_context(|| format!("replay character {}", i + 1))?;
+            } else if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()
                 && self.mission.world.native_pet_orders_enabled()
@@ -1494,15 +2066,34 @@ impl<'a> Session<'a> {
                     };
                     record.push(next);
                 }
+                self.replay_stops_wait =
+                    record.starts_with("{interrupted:") && !answer_follows(characters.clone());
                 self.notice = None;
-                self.replay_record(&record)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep = (record.starts_with("{sleep:")
+                    || record.starts_with("{sleep-question:"))
+                    && unanswered(characters.clone());
+                let result = self.replay_record(&record);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
             } else if !key.is_whitespace()
                 || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
                 || (self.text_field().is_some() && key == '\n')
             {
-                self.key(key)
-                    .with_context(|| format!("replay character {}", i + 1))?;
+                self.replay_stops_sleep =
+                    self.mode == Mode::Rest && self.sleeping && unanswered(characters.clone());
+                let result = self.key_from(key, KeyOrigin::Replay);
+                self.replay_stops_sleep = false;
+                result.with_context(|| format!("replay character {}", i + 1))?;
+            }
+            // A ringing alarm used to end the wait without a question.
+            if self
+                .scenario_controls
+                .interrupted
+                .as_ref()
+                .is_some_and(|q| q.kind == interrupt::Distraction::Alert)
+                && !answer_follows(characters.clone())
+            {
+                self.scenario_controls.interrupted = None;
             }
         }
         ensure!(
@@ -1511,6 +2102,33 @@ impl<'a> Session<'a> {
         );
         Ok(())
     }
+}
+
+/// BN's refusal in `avatar_action::move` to displace a friend. Over a border
+/// the refusal of `game::place_player` is here too, because no step begins.
+fn friend_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let Action::Step(dir) = action else {
+        return None;
+    };
+    let (friend, fixed) = world
+        .fixed_friend(dir)
+        .map(|m| (m, true))
+        .or_else(|| world.edge_friend_in_the_way(dir))?;
+    let [ko, en] = crate::view::names::said_languages().map(|l| {
+        crate::view::news::called(
+            l.creature_name(world, friend),
+            world.pet_display_name(friend),
+        )
+    });
+    Some(if fixed {
+        Message::new(
+            Tone::Warn,
+            &format!("{ko}(을)를 옮길 수 없습니다."),
+            &format!("You can't displace your {en}."),
+        )
+    } else {
+        crate::view::news::immovable(&ko, &en)
+    })
 }
 
 /// Why a rider cannot take that step.
@@ -1522,6 +2140,10 @@ fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
         SeatRefusal::Moving => (
             "달리는 차량에서 내릴 수 없습니다.",
             "You cannot leave a moving vehicle.",
+        ),
+        SeatRefusal::InTheAir => (
+            "공중에 떠 있는 차량에서 내릴 수 없습니다.",
+            "You cannot leave a vehicle in the air.",
         ),
         SeatRefusal::EngineOn => (
             "시동을 끄기 전에는 내릴 수 없습니다.",
@@ -1550,13 +2172,14 @@ fn seat_warning(world: &World<'_>, action: Action) -> Option<Message> {
 /// Why a vehicle door did not move. Games without vehicle doors never get a
 /// reason, so their checkpoints do not change.
 fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
-    let (direction, open) = match action {
-        Action::Open(direction) => (direction, true),
-        Action::Close(direction) => (direction, false),
+    let here = world.player();
+    let (at, open) = match action {
+        Action::Open(direction) => (here.neighbor(direction)?, true),
+        Action::OpenHere => (here, true),
+        Action::Close(direction) => (here.neighbor(direction)?, false),
         _ => return None,
     };
-    let at = world.player().neighbor(direction)?;
-    let (ko, en) = match world.door_refusal(world.player(), at, open)? {
+    let (ko, en) = match world.door_refusal(here, at, open)? {
         DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
         DoorRefusal::InsideOnly if open => (
             "차 안에서만 열 수 있습니다.",
@@ -1576,4 +2199,13 @@ fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
         DoorRefusal::Locked => ("문이 잠겨 있습니다.", "The door is locked."),
     };
     Some(Message::new(Tone::Warn, ko, en))
+}
+
+/// A following answer distinguishes old, automatically stopped waits from
+/// waits where the player chose what to do after the interruption.
+fn answer_follows(keys: impl Iterator<Item = (usize, char)>) -> bool {
+    let mut next = keys
+        .map(|(_, key)| key)
+        .skip_while(|key| key.is_whitespace());
+    "{interrupted:".chars().all(|key| next.next() == Some(key))
 }

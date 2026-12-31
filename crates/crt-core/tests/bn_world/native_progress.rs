@@ -21,6 +21,66 @@ fn complete() -> NpcAction {
     }
 }
 
+/// A BN save just before day 23 already includes six days of survival.
+/// Check the actual dialogue and hand-in on either side of the seventh midnight.
+#[test]
+fn imported_survivor_week_becomes_reportable_at_midnight() {
+    use crt_core::community::NativeObjective;
+
+    const DAY: i64 = 86_400;
+    const MISSION: &str = "MISSION_PROVE_YOU_ARE_A_SURVIVOR";
+    let files = jobs(vec![
+        json!({"uid":7,"type_id":MISSION,"npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":15 * DAY}),
+    ]);
+    edit_native(&files, "test.sav", |s| {
+        s["turn"] = json!(22 * DAY - 2);
+        s["calendar_start"] = json!(15 * DAY);
+    });
+    let save = files.load().unwrap();
+    let mut w = event_start(&save);
+    w.enable_senses(save.calendar()).unwrap();
+    let mut loaded = w.clone();
+    assert!(!w.quest_ready(1));
+    assert!(w.native_objective(7).is_none());
+    assert!(w.interact_npc(1, complete()).is_err());
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    assert_eq!(w.days_since_cataclysm(), Some(6));
+    let replies = |w: &World<'_>| {
+        w.conversation(1)
+            .unwrap()
+            .replies
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(replies(&w), ["Not yet.", "No.  I'll get back to it, bye!"]);
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(replies(&loaded), replies(&w));
+    loaded.advance_time(crt_core::MOVES_PER_TURN).unwrap();
+    assert_eq!(loaded.days_since_cataclysm(), Some(7));
+    assert!(loaded.quest_ready(1));
+    assert!(matches!(
+        loaded.native_objective(7),
+        Some(NativeObjective::Ready)
+    ));
+    assert_eq!(replies(&loaded), ["Mission success!"]);
+    loaded.interact_npc(1, NpcAction::Leave).unwrap();
+    assert_eq!(
+        loaded
+            .interact_npc(1, complete())
+            .unwrap()
+            .completed
+            .as_deref(),
+        Some(MISSION)
+    );
+    assert!(!loaded.quest_ready(1));
+    assert!(loaded.native_objective(7).is_none());
+    assert!(loaded.interact_npc(1, complete()).is_err());
+}
+
 /// A saved step must be tied to the correct giver and goal. The terminal
 /// and hunt resolve separately, including the single real hunt follow-up.
 #[test]

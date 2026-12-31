@@ -3,8 +3,8 @@
 
 use anyhow::{ensure, Result};
 use crt_core::{
-    vehicles::{ShoveRefusal, Vehicle},
-    Action, Direction, Point, World,
+    vehicles::{Obstacle, ShoveRefusal, Vehicle},
+    Direction, Point, World,
 };
 
 use super::handling::Row;
@@ -12,14 +12,14 @@ use crate::{
     controls::Session,
     messages::Message,
     mission::Mission,
-    view::{marks::Tone, Language},
+    view::{marks::Tone, names::said_languages, Language},
 };
 
 fn square(v: &Vehicle, part: usize) -> Option<Point> {
     v.position(v.parts.get(part)?.offset)
 }
 
-fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
+pub(super) fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
     let here = game.world.player();
     let found = Direction::ALL
         .into_iter()
@@ -38,12 +38,18 @@ fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
     lang.text(ko, en)
 }
 
-/// One row for each adjacent square, with the held part in its square.
+/// One row for each adjacent square, with the held part in its square. The
+/// survivor can always let go, even where nothing can be taken hold of.
 pub(super) fn rows(game: &Mission, v: &Vehicle, lang: Language) -> Vec<Row> {
     let tr = |ko: &'static str, en: &'static str| lang.text(ko, en);
     let grab = game.world.vehicle_grab().filter(|g| g.vehicle == v.id);
-    game.world
-        .grab_handles(v.id)
+    let mut parts = game.world.grab_handles(v.id);
+    if let Some(grab) = grab {
+        if !parts.iter().any(|&p| square(v, p) == square(v, grab.part)) {
+            parts.push(grab.part);
+        }
+    }
+    parts
         .into_iter()
         .map(|part| {
             let held = grab.filter(|g| square(v, g.part) == square(v, part));
@@ -107,12 +113,49 @@ fn text(why: ShoveRefusal) -> (&'static str, &'static str) {
 }
 
 /// Why the step that the survivor tried did not drag the held vehicle.
-pub(crate) fn warning(world: &World<'_>, action: Action) -> Option<Message> {
-    let Action::Step(direction) = action else {
-        return None;
-    };
-    let (ko, en) = text(world.drag_refusal(direction)?);
+pub(crate) fn warning(world: &World<'_>) -> Option<Message> {
+    let failed = world.failed_drag()?;
+    let held = world.vehicle(world.vehicle_grab()?.vehicle)?;
+    let [ko, en] = LANGUAGES.map(|l| l.vehicle_name(world, held));
+    if let ShoveRefusal::TooHeavy { .. } = failed.why {
+        return Some(Message::new(
+            Tone::Danger,
+            &format!("{ko}(을)를 움직이기엔 힘이 부족합니다."),
+            &format!("You lack the strength to move the {en}"),
+        ));
+    }
+    let hit = failed.seen.as_ref().and_then(|seen| name(world, seen));
+    if let Some([ko_hit, en_hit]) = hit {
+        return Some(Message::new(
+            Tone::Plain,
+            &format!("{ko}(이)가 {ko_hit}에 부딪힙니다."),
+            &format!("The {en} collides with {en_hit}."),
+        ));
+    }
+    let (ko, en) = text(failed.why);
     Some(Message::new(Tone::Warn, ko, en))
+}
+
+const LANGUAGES: [Language; 2] = [Language::Ko, Language::En];
+
+/// The name of an obstacle in Korean and English.
+fn name(world: &World<'_>, obstacle: &Obstacle<'_>) -> Option<[String; 2]> {
+    let the = |[ko, en]: [&str; 2]| Some([ko.to_owned(), format!("the {en}")]);
+    match obstacle {
+        Obstacle::Vehicle(id) => {
+            let v = world.vehicle(*id)?;
+            let names = LANGUAGES.map(|l| l.vehicle_name(world, v));
+            the([&*names[0], &*names[1]])
+        }
+        Obstacle::Resident(id) => {
+            let npc = world.npc(*id)?;
+            Some(LANGUAGES.map(|l| l.scenario_resident_name(world, npc).to_owned()))
+        }
+        Obstacle::Monster(monster) => {
+            the(said_languages().map(|l| l.creature_name(world, monster)))
+        }
+        Obstacle::Tile(def) => the([Language::scenario_korean_tile_name(def), &def.name]),
+    }
 }
 
 impl Session<'_> {
@@ -140,7 +183,7 @@ impl Session<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
@@ -155,13 +198,34 @@ mod tests {
 
     use super::*;
     use crate::{
-        checkpoint, client::tests::checkout, compat, controls::panels::tests::frames,
+        checkpoint,
+        client::tests::checkout,
+        compat,
+        controls::{panels::tests::frames, Mode},
         mission::Start,
     };
 
     /// A BN save on a dirt yard, built through the normal import. `monster`
     /// is a creature east of the survivor.
     fn yard(monster: Option<Value>) -> Mission<'static> {
+        ground(monster, json!([["t_dirt", 144]]))
+    }
+
+    /// The same yard with its 144 squares, row by row.
+    fn ground(monster: Option<Value>, terrain: Value) -> Mission<'static> {
+        imported(json!({ "terrain": terrain }), |save| {
+            if let Some(monster) = monster {
+                save["active_monsters"] = json!([monster]);
+            }
+        })
+    }
+
+    /// A BN save with `map` as its one submap, after the changes of `edit`.
+    /// The survivor stands on square 65 of 144.
+    pub(in crate::controls::vehicles) fn imported(
+        mut map: Value,
+        edit: impl FnOnce(&mut Value),
+    ) -> Mission<'static> {
         static N: AtomicUsize = AtomicUsize::new(0);
         let (data, maps) = checkout();
         let root = std::env::temp_dir().join(format!(
@@ -174,11 +238,10 @@ mod tests {
             "abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
             "stamina":8000,"worn":[{"typeid":"backpack"}],
             "inv":[{"typeid":"huge_atomic_battery_cell","charges":500}]}});
-        if let Some(monster) = monster {
-            save["active_monsters"] = json!([monster]);
-        }
-        let map = json!([{"version":30,"coordinates":[-1,-1,0],
-            "terrain":[["t_dirt",144]]}]);
+        edit(&mut save);
+        map["version"] = json!(30);
+        map["coordinates"] = json!([-1, -1, 0]);
+        let map = json!([map]);
         let path = root.join("test.sav");
         fs::write(&path, format!("# version 30\n{save}")).unwrap();
         fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -199,7 +262,7 @@ mod tests {
         game
     }
 
-    fn resumed(game: &Session) -> Session<'static> {
+    pub(in crate::controls::vehicles) fn resumed(game: &Session) -> Session<'static> {
         let (data, maps) = checkout();
         let bytes = checkpoint::encode(data, game).unwrap();
         let next = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -240,7 +303,6 @@ mod tests {
         }
         game.key('.').unwrap();
         assert!(game.mission.world.vehicle_grab().is_some());
-        game.key('\u{1b}').unwrap();
         let mut game = resumed(&game);
         assert!(game.mission.world.vehicle_grab().is_some());
 
@@ -251,16 +313,53 @@ mod tests {
         assert!(game.mission.world.elapsed_moves() > moves);
         game.key('a').unwrap();
         assert_eq!(game.mission.world.player().x, here.x);
-        assert_eq!(at(&game, id).x, bike.x);
+        // A pull turns the bike, so its front lies ahead of the held wheel.
+        assert_eq!(at(&game, id).x, here.x);
+        let left = at(&game, id);
 
         let mut game = resumed(&game);
+        assert!(game.release_grab().unwrap());
+        assert!(game.mission.world.vehicle_grab().is_none());
+        assert_eq!(game.mode, Mode::Move);
+        game.key('a').unwrap();
+        assert_eq!(at(&game, id), left);
+        assert!(resumed(&game).mission.world.vehicle_grab().is_none());
+    }
+
+    /// A cart pushed into a wall stays, but the try takes time. The commit of
+    /// that time erased the reason, so nothing told why. BN names both things.
+    /// Push a held cart into a wall, then read the log in both languages, also
+    /// after a reload.
+    #[test]
+    fn a_cart_pushed_into_a_wall_names_the_wall() {
+        // The survivor stands on square 65, two squares west of the wall.
+        let terrain = json!([["t_dirt", 67], "t_wall", ["t_dirt", 76]]);
+        let mut mission = ground(None, terrain);
+        let here = mission.world.player();
+        let next = here.neighbor(East).unwrap();
+        let id = mission
+            .world
+            .spawn_vehicle("shopping_cart", next, East, 0)
+            .unwrap();
+        let mut game = Session::new(mission);
         game.open_panel("vehicle-handling").unwrap();
         game.key('.').unwrap();
-        assert!(game.mission.world.vehicle_grab().is_none());
-        game.key('\u{1b}').unwrap();
-        game.key('a').unwrap();
-        assert_eq!(at(&game, id).x, bike.x);
-        assert!(resumed(&game).mission.world.vehicle_grab().is_none());
+        assert!(game.mission.world.vehicle_grab().is_some());
+
+        let (cart, moves) = (at(&game, id), game.mission.world.elapsed_moves());
+        game.key('d').unwrap();
+        assert_eq!((at(&game, id), game.mission.world.player()), (cart, here));
+        assert!(game.mission.world.elapsed_moves() > moves);
+        for game in [&game, &resumed(&game)] {
+            let (_, told) = game.visible_messages().next().unwrap();
+            assert_eq!(
+                told.message.text(Language::En),
+                "The Shopping Cart collides with the plastered wooden wall."
+            );
+            let ko = told.message.text(Language::Ko);
+            assert!(ko.starts_with("쇼핑 카트(이)가 "), "{ko}");
+            assert!(ko.ends_with("에 부딪힙니다."), "{ko}");
+        }
     }
 
     /// A step of a powered mech into a car shoves the car and leaves the

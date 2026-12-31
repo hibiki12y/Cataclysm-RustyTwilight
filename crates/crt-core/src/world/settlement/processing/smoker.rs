@@ -3,8 +3,9 @@
 //! [`super::mill::Timers`].
 
 use super::mill::{
-    carried_charges, check_load, device_of, load_of, loaded, loads, moves, name, no_device, only,
-    plain, put_in, report, said, set_furniture, square, stock, take_out, transform, volume, Device,
+    carried_charges, check_load, device_of, load_of, loaded, loads, mill_free, moves, name,
+    no_device, only, plain, put_in, report, said, set_furniture, square, stock, take_out,
+    transform, volume, Device,
 };
 use crate::work::{Answer, Ask, Choice, Job, Order, Target, Words, Worker};
 use crate::world::{gates, World};
@@ -59,6 +60,42 @@ fn holds_finished(world: &World<'_>, at: Point) -> bool {
         .any(|(_, kind, _)| !flagged(world, kind, "SMOKABLE") && !is_charcoal(world, kind))
 }
 
+/// What the menu of a smoking rack or a mill shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FoodStation {
+    pub mill: bool,
+    pub running: bool,
+    /// Nothing but fuel is inside.
+    pub empty: bool,
+    pub free_ml: u64,
+    /// Fuel in the rack, and what the food in it needs.
+    pub charcoal: u64,
+    pub needed: u64,
+}
+
+impl World<'_> {
+    /// The smoking rack or the mill at `at` within reach of the survivor.
+    pub fn food_station(&self, at: Point) -> Option<FoodStation> {
+        let (at, device, running) = device_of(self, Worker::Survivor, &Target::Square(at))?;
+        let mill = device.mills();
+        let empty = !stock(self, at)
+            .into_iter()
+            .any(|(_, kind, _)| !is_charcoal(self, kind));
+        let food = food_ml(self, at);
+        Some(FoodStation {
+            mill,
+            running,
+            empty,
+            free_ml: match mill {
+                true => mill_free(self, at),
+                false => limit_ml(device).saturating_sub(food),
+            },
+            charcoal: charcoal_in(self, at),
+            needed: charcoal_for(food),
+        })
+    }
+}
+
 fn finished_first() -> Words {
     Words::new(
         "이미 완성된 물품이 있습니다. 먼저 꺼내세요.",
@@ -95,12 +132,15 @@ fn ready(world: &World<'_>, order: &Order) -> Result<(Point, Device, u64), Words
         .into_iter()
         .any(|(_, kind, _)| flagged(world, kind, "SMOKABLE"))
     {
-        return Err(Words::new("훈연대가 비어 있습니다.", "This rack is empty."));
+        return Err(Words::new(
+            "훈제 선반이 비어 있습니다.",
+            "This rack is empty.",
+        ));
     }
     let have = charcoal_in(world, at);
     if have == 0 {
         return Err(Words::new(
-            "훈연대에 숯이 없습니다.",
+            "선반에 목탄이 들어있지 않습니다.",
             "There is no charcoal in the rack.",
         ));
     }
@@ -113,7 +153,7 @@ fn ready(world: &World<'_>, order: &Order) -> Result<(Point, Device, u64), Words
     let need = charcoal_for(food);
     if have < need {
         return Err(Words::new(
-            format!("숯이 {need}개 필요한데 {have}개뿐입니다."),
+            format!("목탄이 {need}개 필요한데 {have}개뿐입니다."),
             format!("You need at least {need} charcoal, and the rack has {have}."),
         ));
     }
@@ -139,7 +179,7 @@ pub(super) fn finish_smoking(world: &mut World<'_>, at: &Point, start: u64, end:
 pub(in crate::world::settlement) const INSPECT: Job = Job {
     id: "smoker_inspect",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대 살펴보기", "Inspect smoking rack"),
+    name: ("훈제 선반 살펴보기", "Inspect smoking rack"),
     choices: |world, worker, target| {
         rack_of(world, worker, target).map_or_else(Vec::new, |_| only())
     },
@@ -155,7 +195,7 @@ pub(in crate::world::settlement) const INSPECT: Job = Job {
 pub(in crate::world::settlement) const LOAD: Job = Job {
     id: "smoker_load",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대에 식품 넣기", "Insert food into smoking rack"),
+    name: ("훈제 선반에 식품 넣기", "Insert food into smoking rack"),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((at, device, false)) => loads(
             world,
@@ -190,7 +230,7 @@ pub(in crate::world::settlement) const LOAD: Job = Job {
 pub(in crate::world::settlement) const FUEL: Job = Job {
     id: "smoker_fuel",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대에 숯 넣기", "Reload with charcoal"),
+    name: ("목탄 보충하기", "Reload with charcoal"),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((_, _, false)) => {
             let kind = world.map().catalog().item_kind(CHARCOAL);
@@ -224,7 +264,7 @@ pub(in crate::world::settlement) const FUEL: Job = Job {
 pub(in crate::world::settlement) const START: Job = Job {
     id: "smoker_start",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대에 불 붙이기", "Light up and start smoking"),
+    name: ("불 붙이고 훈연 시작하기", "Light up and start smoking"),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((_, _, false)) => only(),
         _ => Vec::new(),
@@ -256,7 +296,7 @@ pub(in crate::world::settlement) const START: Job = Job {
         set_furniture(world, at, device.furniture(true));
         world.begin_run(at, device);
         said(Words::new(
-            "훈연대 아래에 불을 피우자 연기가 오르기 시작합니다.",
+            "선반 아래에 조그만 불을 피우자 연기를 내뿜기 시작합니다.",
             "You light a small fire under the rack and it starts to smoke.",
         ))
     },
@@ -267,7 +307,10 @@ pub(in crate::world::settlement) const START: Job = Job {
 pub(in crate::world::settlement) const UNLOAD: Job = Job {
     id: "smoker_unload",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대에서 꺼내기", "Remove items from smoking rack"),
+    name: (
+        "훈제 선반에서 물품 빼내기",
+        "Remove items from smoking rack",
+    ),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((at, _, false))
             if stock(world, at)
@@ -286,7 +329,7 @@ pub(in crate::world::settlement) const UNLOAD: Job = Job {
         let (at, _) = idle_rack(world, &work.order)?;
         take_out(world, at, |world, kind| !is_charcoal(world, kind));
         said(Words::new(
-            "훈연대에서 꺼냈습니다.",
+            "훈제 선반에서 꺼냈습니다.",
             "You remove the items from the rack.",
         ))
     },
@@ -297,7 +340,7 @@ pub(in crate::world::settlement) const UNLOAD: Job = Job {
 pub(in crate::world::settlement) const RAKE: Job = Job {
     id: "smoker_rake",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("훈연대에서 숯 꺼내기", "Rake out charcoal"),
+    name: ("훈제 선반에서 목탄 꺼내기", "Rake out charcoal"),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((at, _, _)) if charcoal_in(world, at) > 0 => only(),
         _ => Vec::new(),
@@ -323,7 +366,7 @@ pub(in crate::world::settlement) const RAKE: Job = Job {
 pub(in crate::world::settlement) const QUENCH: Job = Job {
     id: "smoker_quench",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("타는 숯 끄기", "Quench burning charcoal"),
+    name: ("목탄에 붙은 불 끄기", "Quench burning charcoal"),
     choices: |world, worker, target| match rack_of(world, worker, target) {
         Some((_, _, true)) => only(),
         _ => Vec::new(),

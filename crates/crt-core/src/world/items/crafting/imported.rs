@@ -333,9 +333,8 @@ impl World<'_> {
         if self.needs.is_none() {
             return Ok(());
         }
-        // BN froze the rot until now. The importer counts a stored rot from
-        // turn zero, so its birth is at or before zero. Without one the birth
-        // is zero or already the present.
+        // BN froze the rot until now. Stored rot is relative to turn zero
+        // even when it is negative. Fresh drinks can already be dated to now.
         let now = i128::from(self.elapsed_moves);
         for id in ids {
             let Some((_, batch)) = self.items.batch(id) else {
@@ -352,15 +351,8 @@ impl World<'_> {
                 && self
                     .item_definition(batch.kind)
                     .is_some_and(|d| d.preserves && d.unseals_into.is_some());
-            if sealed {
-                // Sealed food does not age, and a load wants no later birth.
-                let item = self.items.isolate(id);
-                item.born_at = item.born_at.min(0);
-            } else if spoils {
-                let item = self.items.isolate(id);
-                if item.born_at <= 0 {
-                    item.born_at += now;
-                }
+            if spoils && !sealed && (batch.born_at != now || row.rot_seconds.is_some()) {
+                self.items.isolate(id).born_at += now;
             }
         }
         Ok(())

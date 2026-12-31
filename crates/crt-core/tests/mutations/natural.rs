@@ -498,9 +498,9 @@ fn burden_lowers_dodge() {
         ..nimble
     };
     assert_eq!(dodge(&nimble, &[], false), 15);
-    // Legs and torso 10: 3 - 20/20 - 10/10.
-    assert_eq!(dodge(&nimble, &["CHITIN3"], false), 5);
-    assert_eq!(dodge(&swimmer, &["CHITIN3"], false), 10);
+    // CHITIN3 takes a point of dexterity. Legs and torso 10: 2.67 - 20/20 - 10/10.
+    assert_eq!(dodge(&nimble, &["CHITIN3"], false), 3);
+    assert_eq!(dodge(&swimmer, &["CHITIN3"], false), 8);
     // A leather jacket alone burdens the torso by 15.
     assert_eq!(dodge(&nimble, &[], true), 7);
     assert_eq!(dodge(&swimmer, &[], true), 10);

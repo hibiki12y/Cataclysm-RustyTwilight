@@ -13,12 +13,16 @@ use crate::{
 const LIST_RADIUS: u16 = 60;
 
 /// The moves that a look around a corner costs, `game::peek`.
-const PEEK_MOVES: u32 = 200;
+pub(super) const PEEK_MOVES: u32 = 200;
 
 /// BN `rl_dist` with circular distances.
 pub fn distance(from: Point, to: Point) -> u16 {
-    let dx = u64::from(from.x.abs_diff(to.x));
-    let dy = u64::from(from.y.abs_diff(to.y));
+    offset_distance(from.x.abs_diff(to.x), from.y.abs_diff(to.y))
+}
+
+/// The same metric works on offsets outside an unsigned local map.
+pub(super) fn offset_distance(dx: u16, dy: u16) -> u16 {
+    let (dx, dy) = (u64::from(dx), u64::from(dy));
     let n = dx * dx + dy * dy;
     let mut root = (n as f64).sqrt() as u64;
     while root * root > n {
@@ -33,9 +37,24 @@ pub fn distance(from: Point, to: Point) -> u16 {
 
 /// BN `direction_from` on one floor. None for the same square.
 pub fn bearing(from: Point, to: Point) -> Option<Direction> {
-    use Direction::*;
     let dx = i64::from(to.x) - i64::from(from.x);
     let dy = i64::from(to.y) - i64::from(from.y);
+    offset_bearing(dx, dy)
+}
+
+impl World<'_> {
+    /// BN's compass direction to a visible mission marker. Vertical travel
+    /// is handled separately when both positions have the same x and y.
+    pub fn scenario_bearing(&self, id: &str) -> Option<Direction> {
+        let [tx, ty, _] = self.scenario_marker(id)?;
+        let [x, y] = self.atlas_position();
+        offset_bearing(i64::from(tx) - i64::from(x), i64::from(ty) - i64::from(y))
+    }
+}
+
+/// Shared by unsigned local squares and signed overmap tiles.
+pub(super) fn offset_bearing(dx: i64, dy: i64) -> Option<Direction> {
+    use Direction::*;
     let (a, b) = (dx.abs(), dy.abs());
     if a == 0 && b == 0 {
         return None;
@@ -309,13 +328,19 @@ impl<'w, 'a> Gaze<'w, 'a> {
         self.pass.player
     }
 
-    /// Maximum Chebyshev sight radius from [`Self::from`] when senses are on.
+    /// Maximum sight radius from [`Self::from`] when senses are on. A box of
+    /// this size holds the round view.
     pub fn max_sight_range(&self) -> u16 {
         self.pass.max_range()
     }
 
     pub fn sees(&self, p: Point) -> bool {
         self.real.can_see_with(&self.pass, p)
+    }
+
+    /// There is too little light on this square to make out its colors.
+    pub fn dim(&self, p: Point) -> bool {
+        self.real.dim_with(&self.pass, p)
     }
 
     /// Bile, another cause of blindness or an active blindfold.
@@ -343,6 +368,21 @@ impl<'w, 'a> Gaze<'w, 'a> {
     /// The floors below that the eyes look down to.
     pub fn openings(&self) -> Vec<crate::Opening<'a>> {
         self.real.openings_at(&self.pass)
+    }
+
+    /// Visible terrain and actual memories across a scenario area's border.
+    pub fn scenario_edges(&self, maps: &crate::MapLibrary) -> Vec<crate::EdgeSquare<'a>> {
+        self.real.scenario_edges_at(&self.pass, maps)
+    }
+
+    /// The floors below the open air among `edges`, the squares that
+    /// [`Self::scenario_edges`] shows.
+    pub fn edge_openings(
+        &self,
+        maps: &crate::MapLibrary,
+        edges: &[crate::EdgeSquare<'a>],
+    ) -> Vec<crate::EdgeOpening<'a>> {
+        self.real.edge_openings_at(&self.pass, maps, edges)
     }
 
     pub fn sees_items(&self, p: Point) -> bool {
@@ -376,6 +416,16 @@ pub enum Rank {
     Hostile,
     Neutral,
     Friendly,
+}
+
+impl Rank {
+    pub(super) fn monster(attitude: MonsterAttitude) -> Self {
+        match attitude {
+            MonsterAttitude::Attack => Self::Hostile,
+            MonsterAttitude::Friend => Self::Friendly,
+            _ => Self::Neutral,
+        }
+    }
 }
 
 pub enum Subject<'w, 'a> {
@@ -439,6 +489,38 @@ pub struct VehicleLook {
     pub cargo_ml: Option<(u64, u64)>,
 }
 
+/// `map_feature_description` in the order of its data file. All but the
+/// first two are flags.
+const FEATURES: [&str; 18] = [
+    "BASHABLE",
+    "DIGGABLE",
+    "PLOWABLE",
+    "ROUGH",
+    "UNSTABLE",
+    "SHARP",
+    "FLAT",
+    "ROOF",
+    "EASY_DECONSTRUCT",
+    "MOUNTABLE",
+    "SUPPORTS_ROOF",
+    "COLLAPSES",
+    "CLIMBABLE",
+    "SEALED",
+    "FIRE_CONTAINER",
+    "LIQUIDCONT",
+    "CAN_SIT",
+    "SHORT",
+];
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SquareTraits {
+    /// Percent.
+    pub concealment: u8,
+    /// Percent of stray shots that stop here.
+    pub cover: u8,
+    pub features: Vec<&'static str>,
+}
+
 /// Which items stand beside the carried ones in a comparison.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Beside {
@@ -451,6 +533,22 @@ impl<'a> World<'a> {
     /// The square that the survivor looked around the corner at.
     pub fn peeked(&self) -> Option<Point> {
         self.peeked
+    }
+
+    /// The same eye position on the signed axes of the extended scenario map.
+    pub fn peeked_edge(&self) -> Option<[i16; 2]> {
+        let step = Point { x: 1, y: 1 }.neighbor(self.peeked_edge?)?;
+        Some([
+            self.player.x as i16 + step.x as i16 - 1,
+            self.player.y as i16 + step.y as i16 - 1,
+        ])
+    }
+
+    /// Return the eyes to the survivor without forgetting the terrain seen
+    /// from the corner or clearing the other results of the paid action.
+    pub fn end_peek(&mut self) {
+        self.peeked = None;
+        self.peeked_edge = None;
     }
 
     /// Where the monster with this spawn index stands.
@@ -468,9 +566,12 @@ impl<'a> World<'a> {
 
     /// Build this once for a picture or a question, never once per square.
     pub fn gaze(&self) -> Gaze<'_, 'a> {
-        let pass = self
+        let mut pass = self
             .peeked
             .map_or_else(|| self.sight_pass(), |at| self.sight_pass_at(at));
+        if let Some(eyes) = self.peeked_edge() {
+            pass.neighbor_view = self.neighbor_peek_sight(&pass, eyes).map(Box::new);
+        }
         Gaze { real: self, pass }
     }
 
@@ -486,6 +587,29 @@ impl<'a> World<'a> {
     /// BN `trait_ILLITERATE`: a sign is only marks.
     pub fn illiterate(&self) -> bool {
         self.has_trait("ILLITERATE")
+    }
+
+    /// How a creature that watches the survivor stands to them, for the mark
+    /// that BN draws over it. None with INATTENTIVE.
+    pub fn watching_monster(&self, gaze: &Gaze<'_, '_>, m: &crate::Monster<'_>) -> Option<Rank> {
+        let sees = || self.sees_survivor_at(m, gaze.from(), &gaze.pass, self.elapsed_moves);
+        (!self.inattentive() && sees()).then(|| Rank::monster(m.attitude(gaze.from())))
+    }
+
+    /// The same for a resident.
+    pub fn watching_resident(&self, npc: &Npc) -> Option<Rank> {
+        (!self.inattentive() && self.resident_sees(npc.id, self.player))
+            .then(|| self.resident_rank(npc))
+    }
+
+    pub(super) fn resident_rank(&self, npc: &Npc) -> Rank {
+        if npc.hostile {
+            Rank::Hostile
+        } else if self.is_ally(npc) {
+            Rank::Friendly
+        } else {
+            Rank::Neutral
+        }
     }
 
     /// Creatures in view: hostile first, then by distance. With INATTENTIVE by
@@ -506,11 +630,7 @@ impl<'a> World<'a> {
             .iter()
             .filter(|m| m.hp > 0 && m.position != from && gaze.sees_creature(m))
             .map(|m| {
-                let rank = match m.attitude(from) {
-                    MonsterAttitude::Attack => Rank::Hostile,
-                    MonsterAttitude::Friend => Rank::Friendly,
-                    _ => Rank::Neutral,
-                };
+                let rank = Rank::monster(m.attitude(from));
                 let id = m.spawn_index as u64;
                 sighting(id, Subject::Monster(m), m.position, rank)
             });
@@ -519,13 +639,7 @@ impl<'a> World<'a> {
             .filter(|n| n.alive() && n.zone == self.active_zone())
             .filter(|n| n.position != from && gaze.sees(n.position))
             .map(|n| {
-                let rank = if n.hostile {
-                    Rank::Hostile
-                } else if self.is_ally(n) {
-                    Rank::Friendly
-                } else {
-                    Rank::Neutral
-                };
+                let rank = self.resident_rank(n);
                 sighting(u64::from(n.id), Subject::Npc(n), n.position, rank)
             });
         let mut seen: Vec<_> = monsters.chain(residents).collect();
@@ -650,6 +764,49 @@ impl<'a> World<'a> {
         })
     }
 
+    /// What BN lists under the terrain of a looked at square: how well it
+    /// hides, how often it stops a stray shot, and `map::features`.
+    pub fn square_traits(&self, p: Point) -> Option<SquareTraits> {
+        let cell = self.map.at(p)?;
+        let concealment = match (cell.furniture, self.vehicle_at(p)) {
+            (Some(f), _) => f.coverage,
+            (None, Some(_)) if self.vehicle_obstacle(p) => 60,
+            (None, Some(v)) if !self.vehicle_aisle(v, p) && !self.mount_has(p, "PROTRUSION") => 45,
+            _ => cell.terrain.coverage,
+        };
+        // BN reads an unset `ranged` here. Leave that number out.
+        let cover = cell
+            .furniture
+            .unwrap_or(cell.terrain)
+            .site
+            .whole
+            .cover
+            .as_ref()
+            .map_or(0, |cover| cover.block_percent);
+        let has = |flag: &str| {
+            cell.terrain.flags.contains(flag)
+                || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+        };
+        let smashable = [Some(cell.terrain), cell.furniture]
+            .into_iter()
+            .flatten()
+            .any(|tile| tile.site.whole.bash.is_some())
+            || self.vehicle_obstacle(p);
+        let features = FEATURES
+            .into_iter()
+            .filter(|&feature| match feature {
+                "BASHABLE" => smashable,
+                "DIGGABLE" => cell.terrain.diggable,
+                flag => has(flag),
+            })
+            .collect();
+        Some(SquareTraits {
+            concealment,
+            cover,
+            features,
+        })
+    }
+
     /// BN `map::move_cost` with fields and vehicles. None is impassable.
     pub fn look_cost(&self, p: Point) -> Option<u16> {
         // `fd_foamcrete` is the one field of the data that is impassable.
@@ -767,20 +924,42 @@ impl<'a> World<'a> {
             && !next.passed_out()
             && !asleep;
         if done {
-            next.peeked = Some(to);
-            // What is seen from there enters the memory. `observe` does not
-            // know the blindfold.
-            if !next.bionic_active("bio_blindfold") {
-                next.player = to;
-                next.invalidate_visibility();
-                next.observe();
-                next.player = here;
-                next.invalidate_visibility();
-                next.observe();
-            }
+            next.observe_peek(to);
         }
         *self = next;
         Ok(())
+    }
+
+    /// Record the local side of a view from a neighboring window or door. The
+    /// normal scenario observation records the other side after the job.
+    pub(super) fn observe_neighbor_peek(&mut self, dir: Direction) {
+        self.peeked = None;
+        self.peeked_edge = Some(dir);
+        let shown = self.gaze().pass.neighbor_view;
+        if let Some(shown) = shown {
+            for p in super::senses::square(&self.map, self.player, super::senses::VIEW + 1) {
+                if shown.get(p.x, p.y) {
+                    self.remember_tile(p);
+                }
+            }
+        }
+    }
+
+    /// Record the view after the peek's moves have been paid, either by the
+    /// normal peek action or by work at a curtain or peephole.
+    pub(super) fn observe_peek(&mut self, to: Point) {
+        self.peeked_edge = None;
+        self.peeked = Some(to);
+        // `observe` does not know the blindfold.
+        if !self.bionic_active("bio_blindfold") {
+            let here = self.player;
+            self.player = to;
+            self.invalidate_visibility();
+            self.observe();
+            self.player = here;
+            self.invalidate_visibility();
+            self.observe();
+        }
     }
 
     /// Items that a comparison offers: the carried ones by id, then those on
@@ -873,11 +1052,12 @@ impl<'a> World<'a> {
                 storage_ml.div_ceil(10) as f64 / 100.0,
             );
         }
-        if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
-            let fitted = self
-                .armor_instance_stats(id)
-                .or_else(|| self.cargo_armor_stats(id))
-                .unwrap_or(stats);
+        if let Some(fitted) = self
+            .armor_instance_stats(id)
+            .or_else(|| self.cargo_armor_stats(id))
+            .or_else(|| self.armor_stats(item.kind))
+            .filter(|s| s.coverage > 0 || self.sling_armor(id).is_some())
+        {
             add(FigureKind::Coverage, false, f64::from(fitted.coverage));
             add(
                 FigureKind::Encumbrance,
@@ -889,7 +1069,7 @@ impl<'a> World<'a> {
                 false,
                 f64::from(self.garment_warmth(id, def)),
             );
-            if let Some(profile) = self.armor_profile(item.kind) {
+            if let Some(profile) = self.armor_instance_profile(id) {
                 let damage = if cargo {
                     self.cargo_damage(id)
                 } else {
@@ -1132,16 +1312,29 @@ impl<'a> World<'a> {
         }
     }
 
-    /// The ranged figures of a loaded gun.
+    /// BN `item::gun_info`: the default round that the figures of an empty gun
+    /// assume. None for a loaded gun.
+    pub fn assumed_round(&self, id: u64) -> Option<crate::Item> {
+        let empty = self.ranged_weapon(id)?.ammo.is_none();
+        let gun = self.fitted_gun_stats(id).filter(|_| empty)?;
+        self.default_ammo_for(&gun)
+    }
+
+    /// The ranged figures of a gun with its round, or with the default one.
     fn gun_figures(&self, id: u64, add: &mut impl FnMut(FigureKind, bool, f64)) {
-        let (Some(shot), Some(gun)) = (self.loaded_shot(id), self.fitted_gun_stats(id)) else {
+        let catalog = self.map.catalog();
+        let loaded = self.ranged_weapon(id).and_then(|state| state.ammo);
+        let (Some(ammo), Some(gun)) = (
+            loaded.or_else(|| self.assumed_round(id)),
+            self.fitted_gun_stats(id),
+        ) else {
             return;
         };
-        let Some(round) = self
-            .ranged_weapon(id)
-            .and_then(|state| state.ammo)
-            .and_then(|ammo| self.map.catalog().ammo_stats(ammo))
-        else {
+        let strength = self.survivor().map_or(8, |s| s.strength);
+        let (Some(shot), Some(round)) = (
+            catalog.configured_shot(&gun, ammo, strength),
+            catalog.ammo_stats(ammo),
+        ) else {
             return;
         };
         use FigureKind::*;

@@ -33,7 +33,7 @@ fn source(vehicles: Vec<Value>) -> Files {
     files
 }
 
-fn game(save: &BnSave) -> World<'static> {
+pub(super) fn game(save: &BnSave) -> World<'static> {
     let mut w = save.build_nearby(data()).unwrap();
     w.import_bn_save(save).unwrap();
     w.enable_environment(save.calendar(), 1).unwrap();
@@ -53,7 +53,7 @@ fn snapshot(w: &World) -> Value {
 }
 
 /// Save, load into a new game and require the same bytes.
-fn resume(save: &BnSave, w: &World) -> World<'static> {
+pub(super) fn resume(save: &BnSave, w: &World) -> World<'static> {
     let state = snapshot(w);
     let mut next = game(save);
     next.restore_snapshot(

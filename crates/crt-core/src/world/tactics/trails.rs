@@ -108,8 +108,7 @@ impl World<'_> {
             }
             let pos = self.zombies[index].position;
             let entries: Vec<(String, u32)> = {
-                let data = self.map.catalog();
-                let Some(def) = data.monster_definition(self.zombies[index].kind.id()) else {
+                let Some(def) = self.monster_def(&self.zombies[index]) else {
                     continue;
                 };
                 if def.traits.emissions.is_empty() {
@@ -152,9 +151,7 @@ impl World<'_> {
             "unexpected monster emission clock"
         );
         let def = self
-            .map
-            .catalog()
-            .monster_definition(actor.kind.id())
+            .monster_def(actor)
             .context("missing monster definition for emissions")?;
         for (id, &due) in &actor.timers.emits {
             let &delay = def

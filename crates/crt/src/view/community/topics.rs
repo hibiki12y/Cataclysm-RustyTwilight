@@ -9,9 +9,11 @@ use crt_core::{
 use crate::{
     controls::{panels::PanelMenu, CommunityMenu, Session},
     messages::Message,
+    translate::Tongue,
     view::{
         marks::Tone,
-        panels::{ListPanel, PanelRow, Passage},
+        names::resident_names,
+        panels::{DialogueLine, ListPanel, PanelRow, Passage},
         Language,
     },
 };
@@ -55,8 +57,8 @@ pub(crate) fn trial_name(language: Language, trial: TalkTrial) -> &'static str {
 }
 
 /// The text of a reply as BN writes it, with the chance of its trial.
-pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
-    let text = language.dialogue_text(&reply.text);
+pub(crate) fn reply_text(world: &World, language: Language, reply: &TalkReply) -> String {
+    let text = language.speech(world, &reply.speech);
     match reply.trial {
         Some((trial, chance)) => {
             let name = trial_name(language, trial);
@@ -68,15 +70,27 @@ pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
 
 pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) -> String {
     let tr = |ko: String, en: String| if language.korean() { ko } else { en };
+    // Only items have a name for the player. The id of a variable, an effect
+    // or a mission means nothing on the screen.
+    let about = |ko: &str, en: &str, id: &str| {
+        let data = world.map().catalog();
+        let why = language.text(ko, en);
+        match data.item_kind(id) {
+            Some(_) => format!("{why}: {}", language.item_name_by_id(data, id)),
+            None => format!("{why}."),
+        }
+    };
     match lock {
-        TalkLock::Unsupported(name) => tr(
-            format!("CRT에 아직 없는 기능: {name}"),
-            format!("Not in CRT yet: {name}"),
+        TalkLock::OutOfReach => tr(
+            "가까이 다가가야 합니다.".into(),
+            "You need to move closer.".into(),
         ),
-        TalkLock::Mission(name) => tr(
-            format!("의뢰로만 정해집니다: {name}"),
-            format!("Decided by a mission: {name}"),
+        TalkLock::Unsupported(name) if name == "leave the vehicle first" => tr(
+            "먼저 차량에서 내려야 합니다.".into(),
+            "They have to leave the vehicle first.".into(),
         ),
+        TalkLock::Unsupported(name) => about("CRT에 아직 없는 기능", "Not in CRT yet", name),
+        TalkLock::Mission(name) => about("의뢰로만 정해집니다", "Decided by a mission", name),
         TalkLock::Credit(cents) => {
             let sum = format!("${}.{:02}", cents / 100, cents % 100);
             tr(
@@ -114,7 +128,7 @@ pub(crate) fn partners<'a>(world: &'a World) -> impl Iterator<Item = &'a crt_cor
 /// The row of one reply: its text, and why it is locked or dangerous.
 pub(crate) fn reply_row(world: &World, language: Language, reply: &TalkReply, id: u64) -> PanelRow {
     let tr = |ko, en| language.text(ko, en);
-    let mut row = PanelRow::new(id, [reply_text(language, reply)]);
+    let mut row = PanelRow::new(id, [reply_text(world, language, reply)]);
     row.enabled = reply.locked.is_none();
     row.danger = reply.hostile || reply.helpless;
     if let Some(lock) = &reply.locked {
@@ -135,7 +149,7 @@ pub(crate) fn reply_row(world: &World, language: Language, reply: &TalkReply, id
     row
 }
 
-pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     let talk = world
@@ -145,17 +159,26 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
         let title = tr("대화할 상대", "Talk to whom?");
         let mut list = ListPanel::new("talk", title);
         list.rows = partners(world)
-            .map(|npc| PanelRow::new(npc.id.into(), [npc.name.clone()]))
+            .map(|npc| PanelRow::new(npc.id.into(), [language.resident_name(world, &npc.name)]))
             .collect();
         list.action('.', tr("대화하기", "Start talking"));
         return list;
     };
-    let name = world.npc(id).map_or(String::new(), |npc| npc.name.clone());
+    let name = world.npc(id).map_or("", |npc| &npc.name);
+    let name = language.resident_name(world, name);
     let mut list = ListPanel::new("talk", name);
-    let translated_line = language.dialogue_text(&view.line);
+    let translated_line = language.speech(world, &view.speech);
     let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
     list.passage = Some(Passage {
         paragraphs: paragraphs.map(str::to_owned).collect(),
+        history: menu
+            .exchanges
+            .iter()
+            .map(|turn| DialogueLine {
+                speech: language.speech(world, &turn.line),
+                reply: reply_text(world, language, &turn.reply),
+            })
+            .collect(),
         read: game.panel().map_or(0, |menu| menu.read),
         words: [tr("대사", "Line").into(), tr("쪽", "Page").into()],
         ..Passage::default()
@@ -167,6 +190,12 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
         .zip(ids)
         .map(|(reply, row_id)| reply_row(world, language, reply, row_id))
         .collect();
+    if game.mission.scenario_world() {
+        // Assign before filtering. A filtered response keeps its letter.
+        for (row, key) in list.rows.iter_mut().zip('a'..='z') {
+            row.shortcut = Some(key);
+        }
+    }
     list.action('.', tr("말하기", "Say it"));
     list.whole_action('x', tr("대화 끝내기", "End the talk"));
     list
@@ -184,8 +213,8 @@ pub(crate) struct Outcome<'a> {
 }
 
 /// One message for everything a reply did. None if the screen says enough.
-pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
-    let Outcome { name, .. } = *outcome;
+pub(crate) fn result(world: &World, outcome: &Outcome, report: &NpcReport) -> Option<Message> {
+    let [name_ko, name] = resident_names(world, outcome.name);
     let step = report.talk.clone().unwrap_or_default();
     let mut parts: [Vec<String>; 2] = Default::default();
     let mut add = |ko: String, en: String| {
@@ -218,11 +247,20 @@ pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
         add(format!("배움: {learned}"), format!("Learned: {learned}"));
     }
     if let Some(line) = &step.parting {
-        let said = format!("{name}: \"{line}\"");
-        add(said.clone(), said);
+        let ko = Tongue::bundled_korean().speech(world, &step.parting_speech);
+        add(
+            format!("{name_ko}: \"{ko}\""),
+            format!("{name}: \"{line}\""),
+        );
+    }
+    if step.chatted {
+        add(
+            format!("{name_ko}(와)과 즐거운 대화를 나눴습니다."),
+            format!("That was a pleasant conversation with {name}."),
+        );
     }
     if outcome.hostile {
-        add(format!("적대: {name}"), format!("{name} turns hostile"));
+        add(format!("적대: {name_ko}"), format!("{name} turns hostile"));
     }
     if outcome.interrupted {
         add(
@@ -242,6 +280,7 @@ pub(crate) fn result(outcome: &Outcome, report: &NpcReport) -> Option<Message> {
         match step.success {
             Some(false) => Tone::Warn,
             Some(true) => Tone::Good,
+            None if step.chatted => Tone::Good,
             None => Tone::Plain,
         }
     };

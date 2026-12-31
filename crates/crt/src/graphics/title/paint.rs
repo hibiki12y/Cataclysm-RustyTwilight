@@ -146,7 +146,7 @@ impl Title {
                 Page::Home => tr("메인 메뉴", "Main menu"),
                 Page::Create => tr("새 생존자", "New survivor"),
                 Page::Continue => tr("저장 슬롯", "Save slots"),
-                Page::Language => tr("언어", "Language"),
+                Page::Language => tr("표시언어", "Language"),
             },
             MUTED,
         )?;

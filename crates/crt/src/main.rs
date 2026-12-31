@@ -21,6 +21,7 @@ mod tests;
 mod translate;
 mod view;
 mod web;
+mod worldgen;
 
 use std::collections::hash_map::RandomState;
 use std::env;
@@ -31,7 +32,6 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::mods::ModPlan;
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use compat::Notice;
@@ -48,6 +48,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
+    [--new-world] [--world-name NAME] [--world-option NAME=VALUE]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit | --implant-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
@@ -59,15 +60,23 @@ const HELP: &str =
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
-  --tutorial       Learn the basic actions in BN's tutorial house. Its save is
-                   crt-tutorial.json, or the file of --save or --load.
+  --tutorial       Learn the game in short chapters. The progress is kept in
+                   crt-tutorial-2.json, or in the file of --save.
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
                    Save to a separate CRT file. The original is not needed to resume.
   --import-bn-world SAVE  Import saved BN areas linked by walkable borders and stairs.
                    Close BN first. SQLite worlds require --features bn-sqlite.
+                   Imported worlds start with manual pickup.
                    Choose manual and automatic slots outside the source directory.
+  --new-world      Choose the mods, the options and the name of a new world on
+                   the pages of BN, then start its campaign.
+  --world-option NAME=VALUE  Set an option of a new --campaign world, such as
+                   CITY_SIZE=12. Repeat it for more options. --world-name NAME
+                   names the world. The save keeps both.
+  --list-world-options  List the options with their default, values and name.
+                   Add --mods to see the options that a mod sets.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
                    A BN import uses the mods.json of its world without this option.
@@ -75,7 +84,8 @@ const HELP: &str =
                    must lie beside the BN JSON core and hold every mod, also bn.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
-                   Use --campaign or --survival. Repeat the same list on --load.
+                   Works with --web, --lobby, --campaign and --survival.
+                   Repeat the same list when resuming a saved game.
                    Saved games restore their data mods and verify both fingerprints.
                    With Skills Through Kills, use %] to open skills, J/K to select
                    and Enter, . or Y to confirm the displayed XP cost.
@@ -107,7 +117,7 @@ const HELP: &str =
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
-                   In a BN world, use > to push a friendly creature one tile away.
+                   Use > to push a friendly creature one tile away.
                    The attempt costs 30 moves even if the destination is blocked.
                    Select livestock with _ and a direction. Use , to milk or X to shear,
                    [ ] to select a container, X for 10 seconds or . to finish.
@@ -122,10 +132,10 @@ const HELP: &str =
                    On a friendly robot, - and . deactivate it into its item (a pet
                    mech lists the battery first; press ] to reach it). Press ] past
                    deactivation to reload or unload its gun with . (100 moves).
-                   In a new BN world import, select an inactive robot with , or ;
-                   and press A to deploy. Choose a free adjacent square. Drones
-                   place themselves. Robots take compatible loose ammo even if
-                   they turn hostile. Blocked placements cost nothing.
+                   Select an inactive robot with , or ; and press A to deploy.
+                   Choose a free adjacent square. Drones place themselves.
+                   Robots take compatible loose ammo even if they turn hostile.
+                   Blocked placements cost nothing.
                    Press ) for the zone manager: loot and work zones.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
@@ -400,6 +410,7 @@ enum Command {
     Play,
     CheckData,
     ListMods,
+    ListWorldOptions,
     ModInfo(String),
     Character(creation::Query),
     ListItems,
@@ -500,13 +511,9 @@ fn replay_file(path: &Path) -> Result<String> {
 }
 
 /// The language with its files, for the terminal. Broken files are reported.
-fn open_language(
-    data_dir: &Path,
-    plan: Option<&ModPlan>,
-    locale: Option<&'static Locale>,
-) -> Language {
+fn open_language(languages: &mut Languages, locale: Option<&'static Locale>) -> Language {
     let locale = locale.unwrap_or_else(|| Language::default().locale());
-    let (language, notices) = Languages::new(data_dir, plan).open(locale);
+    let (language, notices) = languages.open(locale);
     for notice in notices {
         eprintln!("{}", notice.text(language));
     }
@@ -544,10 +551,23 @@ fn tutorial_allows_flag(arg: Option<&str>) -> bool {
 
 fn main() -> Result<()> {
     let language = spoken(env::args_os());
-    run().map_err(|e| compat::translate(e, language))
+    run(env::args_os().skip(1)).map_err(|e| compat::translate(e, language))
 }
 
-fn run() -> Result<()> {
+/// Start again as `crt --tutorial`, with a save beside that of the game.
+fn run_tutorial(data_dir: &Path, locale: Option<&'static Locale>, save: &Path) -> Result<()> {
+    let mut args: Vec<OsString> = vec!["--tutorial".into(), "--data-dir".into(), data_dir.into()];
+    if let Some(locale) = locale {
+        args.extend(["--lang".into(), locale.id.into()]);
+    }
+    args.extend([
+        "--save".into(),
+        mission::tutorial::save_path(Some(save)).into(),
+    ]);
+    run(args.into_iter())
+}
+
+fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     let mut web_addr = None;
@@ -556,12 +576,15 @@ fn run() -> Result<()> {
     let mut max_users: Option<usize> = None;
     let mut lobby_motd: Option<String> = None;
     let mut lobby_secure_cookie = false;
+    let mut lobby_mod_sets: Option<usize> = None;
     let mut web_allow_remote = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
     let mut tutorial = false;
     // Every other option chooses another game.
     let mut tutorial_alone = true;
+    // Whoever names more than files has played before.
+    let mut newcomer = true;
     let mut locale: Option<&'static Locale> = None;
     let mut seed = None;
     let mut spawns = None;
@@ -571,6 +594,8 @@ fn run() -> Result<()> {
     let mut random_npcs = false;
     let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
+    let mut new_world = worldgen::Flags::default();
+    let mut ask_world = false;
     let mut injuries = false;
     let mut combat = false;
     let mut ranged = false;
@@ -596,9 +621,13 @@ fn run() -> Result<()> {
     let mut load_path = None;
     let mut save_path = None;
     let mut autosave_path = None;
-    let mut args = env::args_os().skip(1).peekable();
+    let mut args = args.peekable();
     while let Some(arg) = args.next() {
         tutorial_alone &= tutorial_allows_flag(arg.to_str());
+        newcomer &= matches!(
+            arg.to_str(),
+            Some("--campaign" | "--lang" | "--data-dir" | "--save" | "--autosave")
+        );
         #[cfg(feature = "graphics")]
         {
             title &= matches!(
@@ -609,13 +638,14 @@ fn run() -> Result<()> {
         let selected = match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
-                println!("  --web [HOST:PORT]  Serve the pure-Rust HTTP/WebSocket web client (default {}).", web::DEFAULT_ADDR);
-                println!("  --lobby [HOST:PORT] Serve the DCSS-style multi-user web lobby (default {}, up to {} users).", web::DEFAULT_ADDR, web::MAX_LOBBY_USERS);
+                println!("  --web [HOST:PORT]  Create a character in the browser (default {}). Add --load PATH to resume.", web::DEFAULT_ADDR);
+                println!("  --lobby [HOST:PORT] Create and resume characters by account (default {}, up to {} users).", web::DEFAULT_ADDR, web::MAX_LOBBY_USERS);
                 println!("  --lobby-dir PATH   Account, morgue, and per-user save directory for --lobby (default crt-lobby).");
                 println!("  --max-users N      Maximum concurrent WebSocket users for --lobby (1..={}, default {}).", web::MAX_LOBBY_USERS, web::DEFAULT_MAX_USERS);
                 println!(
                     "  --lobby-motd TEXT  Message of the day displayed in the --lobby header."
                 );
+                println!("  --lobby-mod-sets N  Lists of mods that players can have loaded at once beside --mods (0..={}, default {}). 0 lets nobody choose mods.", web::MAX_PACKS, web::DEFAULT_PACKS);
                 println!("  --lobby-secure-cookie  Mark --lobby session cookies Secure (use behind HTTPS/TLS).");
                 println!("  --web-allow-remote  Allow --web or --lobby on a non-loopback IP. This provides no TLS.");
                 #[cfg(feature = "graphics")]
@@ -701,6 +731,15 @@ fn run() -> Result<()> {
                 lobby_secure_cookie = true;
                 continue;
             }
+            Some("--lobby-mod-sets") => {
+                let raw = args.next().context("--lobby-mod-sets requires a number")?;
+                let sets = raw.to_str().and_then(|text| text.parse().ok());
+                let sets = sets.filter(|n| *n <= web::MAX_PACKS);
+                lobby_mod_sets = Some(sets.with_context(|| {
+                    format!("--lobby-mod-sets must be between 0 and {}", web::MAX_PACKS)
+                })?);
+                continue;
+            }
             Some("-V" | "--version") => {
                 println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -721,6 +760,7 @@ fn run() -> Result<()> {
                 continue;
             }
             Some("--list-mods") => Command::ListMods,
+            Some("--list-world-options") => Command::ListWorldOptions,
             Some("--mod-info") => {
                 let mut ids = compat::ids("--mod-info", args.next())?;
                 ensure!(ids.len() == 1, "--mod-info requires one mod id");
@@ -911,6 +951,19 @@ fn run() -> Result<()> {
                     text.parse::<Wound>()
                         .context("--wound requires PART:TYPE:DAMAGE")?,
                 );
+                continue;
+            }
+            Some("--new-world") => {
+                ensure!(!ask_world, "--new-world can only be used once");
+                ask_world = true;
+                continue;
+            }
+            Some("--world-name") => {
+                new_world.name(args.next())?;
+                continue;
+            }
+            Some("--world-option") => {
+                new_world.option(args.next())?;
                 continue;
             }
             Some(flag @ ("--start-day" | "--start-hour" | "--season-days")) => {
@@ -1217,7 +1270,6 @@ fn run() -> Result<()> {
         }
         campaign = true;
         survival = true;
-        seed = Some(mission::tutorial::SEED);
     }
     if compatibility.import.is_some() {
         powers.implants = true;
@@ -1273,7 +1325,12 @@ fn run() -> Result<()> {
     ensure!(
         compatibility.lua.is_none()
             || (matches!(command, Command::Play | Command::Replay(_))
-                && (campaign || survival || encounter.is_some() || load_path.is_some())),
+                && (campaign
+                    || survival
+                    || web_addr.is_some()
+                    || lobby_addr.is_some()
+                    || encounter.is_some()
+                    || load_path.is_some())),
         "--lua-mods requires a survivor in play or --replay"
     );
     ensure!(
@@ -1305,8 +1362,9 @@ fn run() -> Result<()> {
             lobby_dir.is_none()
                 && max_users.is_none()
                 && lobby_motd.is_none()
+                && lobby_mod_sets.is_none()
                 && !lobby_secure_cookie,
-            "--lobby-dir, --max-users, --lobby-motd and --lobby-secure-cookie require --lobby"
+            "--lobby-dir, --max-users, --lobby-motd, --lobby-mod-sets and --lobby-secure-cookie require --lobby"
         );
     } else {
         ensure!(
@@ -1341,7 +1399,28 @@ fn run() -> Result<()> {
         campaign || clock == mission::ClockStart::default(),
         "--start-day, --start-hour and --season-days require --campaign"
     );
-    clock.resolve()?;
+    clock.check()?;
+    if ask_world {
+        let elsewhere = graphics || web_addr.is_some() || lobby_bind.is_some();
+        let resumed = load_path.is_some() || compatibility.import.is_some();
+        if elsewhere || resumed || !matches!(command, Command::Play) {
+            return Err(Notice::new(
+                "--new-world는 터미널에서 새 게임을 시작할 때만 쓸 수 있습니다",
+                "--new-world only starts a new game in the terminal",
+            )
+            .into());
+        }
+        // The pages always lead to a campaign.
+        campaign = true;
+    }
+    if !new_world.is_empty() && (!campaign || compatibility.import.is_some()) {
+        return Err(Notice::new(
+            "--world-name과 --world-option은 새 --campaign에만 쓸 수 있습니다",
+            "--world-name and --world-option require a new --campaign",
+        )
+        .into());
+    }
+    let mut new_world = new_world.setup.checked()?;
     ensure!(
         powers.is_empty()
             || campaign
@@ -1487,9 +1566,10 @@ fn run() -> Result<()> {
             ),
         "--manual-pickup requires a mission"
     );
+    // BN keeps AUTO_PICKUP in the user profile. A world import uses its off default.
     let pickup = if dangerous {
         PickupMode::Dangerous
-    } else if manual {
+    } else if manual || compatibility.world {
         PickupMode::Manual
     } else {
         PickupMode::Automatic
@@ -1525,6 +1605,20 @@ fn run() -> Result<()> {
             language,
         );
     }
+    if matches!(command, Command::ListWorldOptions) {
+        ensure!(
+            seed.is_none() && !survival && !manual,
+            "--list-world-options does not start a mission"
+        );
+        let choice = compatibility.choose(&data_dir, None, language)?;
+        let under = match &choice.plan {
+            Some(plan) => plan.options()?,
+            None => Default::default(),
+        };
+        let lines = worldgen::describe(&under, language);
+        print_ids(lines.iter().map(String::as_str))?;
+        return Ok(());
+    }
     if survival {
         ensure!(
             !matches!(
@@ -1559,10 +1653,61 @@ fn run() -> Result<()> {
             autosave_path.as_deref(),
         );
     }
-    let saved = load_path
+    let mut saved = load_path
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
+    if ask_world {
+        let mut languages = Languages::new(&data_dir, None);
+        let language = open_language(&mut languages, locale);
+        let made = worldgen::ask(
+            &mut compatibility,
+            new_world,
+            &data_dir,
+            language,
+            languages,
+        )?;
+        let Some((setup, language)) = made else {
+            return Ok(());
+        };
+        new_world = setup;
+        locale = Some(language.locale());
+    }
+    if newcomer {
+        let save = save_path.as_deref().unwrap_or(Path::new("crt-save.json"));
+        let known = save.exists() || autosave_path.as_ref().is_some_and(|path| path.exists());
+        if !known && terminal::offers_tutorial(save, language)? {
+            return run_tutorial(&data_dir, locale, save);
+        }
+    }
+    if tutorial && matches!(command, Command::Play) {
+        // The progress is kept without being asked for a file.
+        let path = save_path.get_or_insert_with(|| mission::tutorial::save_path(None));
+        if path.try_exists()? {
+            saved = Some(checkpoint::load(path)?);
+        } else if Path::new(mission::tutorial::FIRST_SAVE).exists() {
+            mission::tutorial::tell_new(language);
+        }
+    }
+    if saved
+        .as_ref()
+        .is_some_and(checkpoint::Checkpoint::first_tutorial)
+    {
+        mission::tutorial::tell_new(language);
+        let old = if tutorial {
+            save_path.take()
+        } else {
+            load_path.take()
+        };
+        // The old file stays as it is, whatever file the player named.
+        if save_path.is_none() || save_path == old {
+            save_path = Some(mission::tutorial::save_path(old.as_deref()));
+        }
+        autosave_path = autosave_path.filter(|path| Some(path) != old.as_ref());
+        saved = None;
+        tutorial = true;
+        campaign = true;
+    }
     let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
     if matches!(
         command,
@@ -1581,20 +1726,24 @@ fn run() -> Result<()> {
     };
     let load_start_maps = || compat::start_maps(&data_dir, plan.as_ref());
     if let Some(lobby_bind) = lobby_bind {
-        let (data, maps) = load_start_maps()?;
+        let (mut data, maps) = load_start_maps()?;
+        data.enable_implant_rules();
         let data = ManuallyDrop::new(data);
         let maps = ManuallyDrop::new(maps);
         let lobby_config = web::LobbyConfig {
+            compatibility: compatibility.setup(&data, plan.as_ref(), None)?,
+            mods: compatibility
+                .index(&compatibility.directory(&data_dir)?, language)
+                .ok(),
+            mod_sets: lobby_mod_sets.unwrap_or(web::DEFAULT_PACKS),
+            plan: plan.clone(),
             roots: web::StaticRoots::from_data_dir(&data_dir),
             allowed_hosts: web::AllowedHosts::from_env(),
             languages: Languages::new(&data_dir, plan.as_ref()),
             locale,
             lobby_dir: lobby_dir.unwrap_or_else(|| PathBuf::from("crt-lobby")),
             max_users: max_users.unwrap_or(web::DEFAULT_MAX_USERS),
-            motd: lobby_motd.unwrap_or_else(|| {
-                "Cataclysm: Rusty Twilight — DCSS WebTiles 스타일 다중 접속 로비 (최대 32명)"
-                    .to_owned()
-            }),
+            motd: lobby_motd.unwrap_or_default(),
             secure_cookie: lobby_secure_cookie,
         };
         return web::serve_lobby(lobby_bind, &data, &maps, &data_dir, lobby_config);
@@ -1608,7 +1757,13 @@ fn run() -> Result<()> {
         None => Catalog::load_for_mission(&data_dir).context(DATA_HINT),
     };
     let start = |data: &Catalog| Start {
-        tutorial,
+        scenario_world: false,
+        loose_guns: false,
+        loose_magazines: false,
+        loose_cells: false,
+        unpacked: false,
+        reject_overfilled_guns: false,
+        tutorial: None,
         campaign,
         campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
@@ -1634,6 +1789,7 @@ fn run() -> Result<()> {
         combat,
         ranged,
         ranged_kit: ranged_kit.as_deref(),
+        single_layers: false,
     };
     match command {
         Command::Garage(query) => {
@@ -1692,7 +1848,9 @@ fn run() -> Result<()> {
             }
             println!("{value}");
         }
-        Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),
+        Command::ListMods | Command::ModInfo(_) | Command::ListWorldOptions => {
+            unreachable!("handled above")
+        }
         Command::Character(query) => {
             if compatibility.import.is_some() {
                 ensure!(seed.is_none(), "BN profile previews do not use a seed");
@@ -2086,13 +2244,7 @@ fn run() -> Result<()> {
                 .as_deref()
                 .or(load_path.as_deref())
                 .map(std::borrow::Cow::Borrowed)
-                .unwrap_or_else(|| {
-                    if tutorial {
-                        mission::tutorial::save_path(None).into()
-                    } else {
-                        Path::new("crt-save.json").into()
-                    }
-                });
+                .unwrap_or_else(|| Path::new("crt-save.json").into());
             let manual_path = manual_path.as_ref();
             let mods_dir = plan
                 .as_ref()
@@ -2138,7 +2290,12 @@ fn run() -> Result<()> {
                 )?;
             }
             let approved = compatibility.lua.as_deref().unwrap_or_default();
-            let (data, maps) = if campaign
+            let create_in_browser = web_addr.is_some()
+                && !survival
+                && saved.is_none()
+                && compatibility.import.is_none();
+            let (data, maps) = if create_in_browser
+                || campaign
                 || sector.is_some()
                 || encounter.is_some()
                 || saved
@@ -2146,7 +2303,8 @@ fn run() -> Result<()> {
                     .is_some_and(|s| s.campaign || s.encounter.is_some() || s.sector.is_some())
             {
                 // Map extras of a campaign's regions draw with the start maps.
-                let (catalog, maps) = if campaign
+                let (catalog, maps) = if create_in_browser
+                    || campaign
                     || saved.as_ref().is_some_and(|s| s.campaign)
                     || site.is_some()
                     || quest_giver.is_some()
@@ -2171,6 +2329,9 @@ fn run() -> Result<()> {
             let maps = maps.map(ManuallyDrop::new);
             let maps = maps.as_deref();
             compatibility.add_artifacts(&mut data, saved.as_ref())?;
+            if create_in_browser {
+                data.enable_implant_rules();
+            }
             saved.as_ref().map_or(powers, |s| s.powers).load(
                 &mut data,
                 &data_dir,
@@ -2187,93 +2348,173 @@ fn run() -> Result<()> {
                 )?;
             }
             mod_notice::print(&data, approved, language);
+            // The options of the world lie over the data that is loaded now.
+            let world = match &saved {
+                Some(saved) => saved.world_catalog(&data)?,
+                None if new_world.is_default() => None,
+                None => Some(data.for_world(&new_world)?),
+            };
+            let data = world.map_or(data, ManuallyDrop::new);
             let interactive =
                 graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
-            let mut session = match saved {
-                Some(saved) => checkpoint::restore_authorized(saved, &data, maps, approved)
-                    .with_context(|| {
-                        format!(
-                            "loading {}",
-                            load_path.as_ref().expect("save path").display()
-                        )
-                    })?,
-                None => {
-                    if let Some(hazard) = hazard {
-                        hazard::check(hazard, &data)?;
-                    }
-                    let imported = compatibility.read_import(&data)?;
-                    let is_import = imported.is_some();
-                    let mut game = if tutorial {
-                        Start::tutorial(&data).prepare(&data, maps)?
-                    } else {
-                        Start {
-                            bn_import: imported.as_ref(),
-                            ..start(&data)
-                        }
-                        .prepare(&data, maps)?
-                    };
-                    // BN reports the fault data that it cannot use.
-                    if let Some(recipes) = game.recipes() {
-                        for (id, why) in &recipes.fault_errors {
-                            eprintln!("fault {id}: {why}");
-                        }
-                    }
-                    if let Some(save) = &imported {
-                        for warning in save.warnings() {
-                            let source = language.text("BN 가져오기", "BN import");
-                            eprintln!("{source}: {}", compat::import_warning(warning, language));
-                        }
-                    }
-                    let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
-                    compat::activate_with_maps(&mut game, &data, setup, approved, maps)?;
-                    game.activate_start()?;
-                    #[cfg(feature = "lua")]
-                    if let Some(maps) = maps {
-                        for line in maps.take_mapgen_notices() {
-                            game.world.add_lua_notice(line);
-                        }
-                    }
-                    if interactive
-                        && campaign
-                        && !tutorial
-                        && !manual
-                        && !dangerous
-                        && !is_import
-                        && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES)
-                    {
-                        game.world.set_pickup_limit_capacity(true)?;
-                    }
-                    let mut session = Session::new(game);
-                    session.set_export_language(language);
-                    session.teach();
-                    session
-                }
-            };
-            #[cfg(feature = "lua")]
-            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
+            let mut web_server = web_addr
+                .map(|addr| {
+                    web::Server::bind(
+                        addr,
+                        web::WebConfig {
+                            roots: web::StaticRoots::from_data_dir(&data_dir),
+                            allowed_hosts: web::AllowedHosts::from_env(),
+                            languages: Languages::new(&data_dir, plan.as_ref()),
+                            locale,
+                            save_on_exit: save_path.is_some(),
+                        },
+                    )
+                })
+                .transpose()?;
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,
                 data: &data,
             };
-            let mut autosave = checkpoint::Autosave::new(
-                &slot,
-                autosave_path.as_deref(),
-                load_path.as_deref(),
-                &session,
-            )?;
-            if save_path.is_some() {
-                slot.check()
-                    .with_context(|| format!("checking save path {}", slot.path.display()))?;
-            }
+            let check_web_paths =
+                web_server.is_some() && (save_path.is_some() || create_in_browser);
+            let prepare = |session, load| -> Result<_> {
+                let mut autosave =
+                    checkpoint::Autosave::new(&slot, autosave_path.as_deref(), load, &session)?;
+                if save_path.is_some() {
+                    slot.check()
+                        .with_context(|| format!("checking save path {}", slot.path.display()))?;
+                }
+                if check_web_paths {
+                    web::check_web_saves(&client::slots::Storage {
+                        manual: &slot,
+                        autosave: &mut autosave,
+                        maps,
+                        load,
+                    })?;
+                }
+                // A server can be stopped before the first player connects.
+                // Save just the automatic checkpoint when both paths are set.
+                if create_in_browser && load.is_none() {
+                    if autosave_path.is_some() {
+                        // An identical draft and seed can reproduce the old
+                        // autosave byte for byte. It must still win over the
+                        // previous survivor's manual save after a restart.
+                        autosave.save_for_resume(&session, save_path.as_deref())?;
+                    } else if save_path.is_some() {
+                        autosave.save_slot(&slot, &session)?;
+                    }
+                }
+                Ok((session, autosave, load))
+            };
+            let restore = |saved: checkpoint::Checkpoint, path| {
+                let course = maps.filter(|_| saved.course.is_some());
+                let game = match course {
+                    Some(maps) => client::tutorial::resume(saved, &data, maps)
+                        .and_then(|game| game.context("no progress of the tutorial")),
+                    None => checkpoint::restore_authorized(saved, &data, maps, approved),
+                };
+                let game = game.with_context(|| format!("loading {}", Path::display(path)))?;
+                prepare(game, Some(path))
+            };
+            let (mut session, mut autosave, loaded_from) = match saved {
+                Some(saved) => {
+                    let path = load_path.as_deref().or(save_path.as_deref());
+                    restore(saved, path.expect("save path"))?
+                }
+                None => {
+                    if let Some(hazard) = hazard {
+                        hazard::check(hazard, &data)?;
+                    }
+                    let setup_game = |options: Start<'_>| -> Result<Session<'_>> {
+                        let mut imported = compatibility.read_import(&data)?;
+                        let is_import = imported.is_some();
+                        let mut game = Start {
+                            bn_import: imported.as_ref(),
+                            ..options
+                        }
+                        .prepare(&data, maps)?;
+                        if let Some(save) = &mut imported {
+                            save.send_upstairs(&mut game.world, maps);
+                        }
+                        // BN reports the fault data that it cannot use.
+                        if let Some(recipes) = game.recipes() {
+                            for (id, why) in &recipes.fault_errors {
+                                eprintln!("fault {id}: {why}");
+                            }
+                        }
+                        if let Some(save) = &imported {
+                            for warning in save.warnings() {
+                                let source = language.text("BN 가져오기", "BN import");
+                                eprintln!(
+                                    "{source}: {}",
+                                    compat::import_warning(warning, language)
+                                );
+                            }
+                        }
+                        let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
+                        compat::activate_with_maps(&mut game, &data, setup, approved, maps)?;
+                        game.activate_start()?;
+                        #[cfg(feature = "lua")]
+                        if let Some(maps) = maps {
+                            for line in maps.take_mapgen_notices() {
+                                game.world.add_lua_notice(line);
+                            }
+                        }
+                        if interactive
+                            && options.campaign
+                            && !manual
+                            && !dangerous
+                            && !is_import
+                            && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES)
+                        {
+                            game.world.set_pickup_limit_capacity(true)?;
+                        }
+                        let mut session = Session::new(game);
+                        session.set_export_language(language);
+                        Ok(session)
+                    };
+                    if let Some(server) = web_server.as_mut().filter(|_| create_in_browser) {
+                        let resume =
+                            checkpoint::latest_save(autosave_path.as_deref(), save_path.as_deref())
+                                .map(|(path, _)| move || restore(checkpoint::load(path)?, path));
+                        let Some(ready) = server.create(
+                            &data,
+                            seed,
+                            // The browser starts with BN's manual pickup default.
+                            // Preserve an explicit command-line carry policy.
+                            |options| {
+                                setup_game(if manual {
+                                    Start { pickup, ..options }
+                                } else {
+                                    options
+                                })
+                            },
+                            |game| prepare(game, None),
+                            resume,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        ready
+                    } else if tutorial {
+                        let maps = maps.context("the tutorial needs the maps of BN")?;
+                        prepare(client::tutorial::first(&data, maps)?, None)?
+                    } else {
+                        prepare(setup_game(start(&data))?, None)?
+                    }
+                }
+            };
+            #[cfg(feature = "lua")]
+            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
             // A game that ends with an error of the terminal is saved first.
-            let mut ended = Ok(());
+            let mut ended = Ok(terminal::End::Quit);
             if interactive {
                 let mut storage = client::slots::Storage {
                     manual: &slot,
                     autosave: &mut autosave,
                     maps,
-                    load: load_path.as_deref(),
+                    load: loaded_from,
                 };
                 session.set_export_dir(
                     save_path
@@ -2283,30 +2524,22 @@ fn run() -> Result<()> {
                         .and_then(|p| p.parent())
                         .filter(|p| !p.as_os_str().is_empty()),
                 );
-                if let Some(addr) = web_addr {
-                    let config = web::WebConfig {
-                        roots: web::StaticRoots::from_data_dir(&data_dir),
-                        allowed_hosts: web::AllowedHosts::from_env(),
-                        languages: Languages::new(&data_dir, plan.as_ref()),
-                        locale,
-                        save_on_exit: save_path.is_some(),
-                    };
+                if let Some(server) = web_server {
                     // The web loop owns the active slot and reports any final write error.
                     // The generic exit handler below would always write the primary path.
-                    return web::serve(addr, &mut session, config, &mut storage);
-                } else if graphics {
+                    return server.serve(&mut session, &mut storage);
+                }
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(
-                        &mut session,
-                        Languages::new(&data_dir, plan.as_ref()),
-                        locale,
-                        &mut storage,
-                    )?;
+                    graphics::play(&mut session, languages, locale, &mut storage)?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
-                    let language = open_language(&data_dir, plan.as_ref(), locale);
+                    let language = open_language(&mut languages, locale);
                     session.set_export_language(language);
-                    ended = terminal::play(&mut session, View { language, color }, &mut storage);
+                    let view = View { language, color };
+                    ended = terminal::play(&mut session, view, languages, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
@@ -2329,7 +2562,14 @@ fn run() -> Result<()> {
                 }
                 autosave.save(&session)?;
             }
-            ended?;
+            if ended? == terminal::End::Tutorial {
+                return run_tutorial(&data_dir, locale, manual_path);
+            }
+            if let Some(course) = &session.course {
+                if course.wish == Some(mission::tutorial::Wish::Create) {
+                    println!("{}", mission::tutorial::first_campaign(language));
+                }
+            }
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
                 if session.menu.deploying {
@@ -2504,14 +2744,13 @@ fn run() -> Result<()> {
                 }
                 println!("{state}");
             } else if !interactive {
-                println!(
-                    "{}",
-                    View {
-                        language: open_language(&data_dir, plan.as_ref(), locale),
-                        color: false
-                    }
-                    .frame(&session, 80, 24)
-                );
+                let mut languages = Languages::new(&data_dir, plan.as_ref());
+                languages.enable_names_of(&session.mission);
+                let view = View {
+                    language: open_language(&mut languages, locale),
+                    color: false,
+                };
+                println!("{}", view.frame(&session, 80, 24));
             }
         }
     }
@@ -2741,6 +2980,10 @@ fn report(game: &Mission) -> serde_json::Value {
             result["relay"] = json!([game.relay.x, game.relay.y]);
         }
         result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
+    }
+    if let Some(chapter) = game.tutorial() {
+        result["seed"] = game.seed().into();
+        result["tutorial"] = chapter.id.into();
     }
     if game.world.manual_pickup() {
         result["manual_pickup"] = true.into();
@@ -3025,7 +3268,7 @@ fn report(game: &Mission) -> serde_json::Value {
             result["training"] = json!({
                 "skills": training.skills, "practice": training.practice,
                 "experience": training.experience, "focus": training.focus,
-                "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
+                "effective_focus":game.world.effective_focus(), "morale": training.effective_morale(),
             });
             if game.world.native_pet_play_enabled() {
                 result["training"]["pet_play_morale"] = json!(training.pet_play_morale());
@@ -3045,7 +3288,7 @@ fn report(game: &Mission) -> serde_json::Value {
         if game.world.senses_enabled() {
             let world = &game.world;
             result["senses"] = json!({
-                "light_on": world.light_on(), "lamp_seconds": world.lamp_seconds(),
+                "light_on": world.carries_light(), "lamp_seconds": world.lamp_seconds(),
                 "ambient_light": world.ambient_light(), "light": world.light_at(point),
                 "sound": world.sound_at(point), "scent": world.scent_at(point),
                 "known_tiles": world.known_tiles(),
@@ -3166,11 +3409,22 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.terrain_on_map(p,game.world.map())});
             }
         }
+        // Both scenario and imported areas span multiple overmap tiles.
+        // The exit's landing can be several tiles from the current player.
+        let native_kind = if game.scenario_world() {
+            Some("scenario")
+        } else {
+            game.bn_world().map(|_| "bn")
+        };
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {
             let p = game.region_exit(dir)?;
-            if game.bn_world().is_some(){
-                let (_, [x,y,z])=game.world.native_exit(dir)?;
-                return Some(json!({"direction":dir, "position":[p.x,p.y], "region":[x.div_euclid(24),y.div_euclid(24)],"landing":[x,y,z],"kind":"bn"}));
+            if let Some(kind) = native_kind {
+                let (_, [x, y, z]) = game.world.native_exit(dir)?;
+                return Some(json!({
+                    "direction": dir, "position": [p.x, p.y],
+                    "region": [x.div_euclid(24), y.div_euclid(24)],
+                    "landing": [x, y, z], "kind": kind,
+                }));
             }
             let next = coord.neighbor(dir)?;
             Some(json!({"direction":dir, "position":[p.x,p.y], "region":[next.x,next.y], "kind":game.neighbor_kind(dir), "road":game.road(dir), "visited":game.world.zone_map(&next.zone_id()).is_some()}))
@@ -3898,7 +4152,7 @@ fn report(game: &Mission) -> serde_json::Value {
                         }
                         if let Some(profile) = game
                             .world
-                            .armor_profile(it.kind)
+                            .armor_instance_profile(it.id)
                             .filter(|_| game.world.combat_enabled())
                         {
                             armor_details(
@@ -4067,7 +4321,7 @@ mod cli_tests {
     /// What: `--tutorial` accepts `--web` alongside `--graphics`/`--lang`/save
     /// flags while still rejecting unrelated campaign options.
     /// Why: `tutorial_alone` previously rejected `--tutorial --web` even though
-    /// the Web client implements `#lesson-modal`.
+    /// the Web client shows the goals too.
     /// How: check `tutorial_allows_flag` on allowed and disallowed CLI flags.
     #[test]
     fn tutorial_allows_web_flag() {

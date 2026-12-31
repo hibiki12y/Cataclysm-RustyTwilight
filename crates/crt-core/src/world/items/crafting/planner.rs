@@ -25,6 +25,8 @@ struct Source<'a> {
     cells: Option<&'a BTreeSet<String>>,
     /// The tool around this cell, which only that tool can use.
     inside: Option<u64>,
+    /// BN `item::get_quality`: a vessel that holds something boils nothing.
+    full: bool,
 }
 
 impl Source<'_> {
@@ -59,8 +61,10 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    fn indexed(mut self) -> Self {
-        self.stock.sort_by_key(|s| (s.fuel, s.id));
+    /// `rank` puts the worn materials late and the one in the hands last, as
+    /// in BN `Character::remove_items_with`.
+    fn indexed(mut self, rank: impl Fn(u64) -> u8) -> Self {
+        self.stock.sort_by_key(|s| (s.fuel, rank(s.id), s.id));
         for (idx, s) in self.stock.iter().enumerate() {
             self.by_name.entry(s.name).or_default().push(idx);
             if s.component {
@@ -238,7 +242,7 @@ impl Plan {
         &mut self,
         stock: &[Source<'_>],
         count: u32,
-        matches: impl Fn(&str) -> bool,
+        matches: impl Fn(&Source<'_>) -> bool,
     ) -> bool {
         let need = count as usize;
         if need == 0 {
@@ -246,7 +250,7 @@ impl Plan {
         }
         let mut found = Vec::with_capacity(need);
         for s in stock {
-            if !matches(s.name) {
+            if !matches(s) {
                 continue;
             }
             let (first, avail) = self.supplied_range(s);
@@ -418,7 +422,7 @@ impl Planner<'_> {
                     plan.reusable(
                         &self.stock,
                         u32::from(q.amount).saturating_sub(count),
-                        qualifies,
+                        |s| !(s.full && q.id == "BOIL") && qualifies(s.name),
                     )
                 }) {
                     return Ok(None);
@@ -522,6 +526,28 @@ impl World<'_> {
         )
     }
 
+    /// Whether the contents of this vessel keep it from boiling. The cells in a
+    /// tool do not.
+    fn boils_nothing(&self, id: u64, placed: Batch) -> bool {
+        self.in_wave(gates::ITEMS_FILL_BUCKETS)
+            && self
+                .item_definition(placed.kind)
+                .is_some_and(|d| d.container.is_some())
+            && (placed.contents.is_some() || self.holds_solids(id))
+    }
+
+    /// 1 for a worn item and 2 for the wielded one where they count as
+    /// materials, otherwise 0.
+    fn equipped_component_rank(&self, id: u64) -> u8 {
+        if self.items.weapon == Some(id) {
+            return 2 * u8::from(self.in_wave(gates::ITEMS_WIELDED_COMPONENT));
+        }
+        let worn = self.in_wave(gates::ITEMS_WORN_COMPONENT)
+            && self.cuffs_locked() != Some(id)
+            && self.items.worn.ids().any(|worn| worn == id);
+        u8::from(worn)
+    }
+
     /// The item with this id as a material and a tool, with its contents.
     fn push_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
         let name = self.item_id(placed.kind);
@@ -531,7 +557,8 @@ impl World<'_> {
         let loaded = self.items.ammo.loads.contains_key(&id)
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);
-        let component = !self.items.equipped(id)
+        let on_body = self.items.equipped(id);
+        let component = (!on_body || self.equipped_component_rank(id) > 0)
             && !self.item_favorite(id)
             && !self.holds_animal(id)
             && self.conjured_seconds(id).is_none()
@@ -561,6 +588,7 @@ impl World<'_> {
             tool: true,
             cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
             inside: None,
+            full: self.boils_nothing(id, placed),
         });
         for (child, fuel) in self.inner_cells(id) {
             let Some(batch) = self.items.nested.get(child) else {
@@ -577,6 +605,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: Some(id),
+                full: false,
             });
         }
         if let Some(liquid) = placed.contents {
@@ -591,6 +620,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
         if self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
@@ -633,6 +663,7 @@ impl World<'_> {
             tool: true,
             cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
             inside: None,
+            full: self.boils_nothing(id, placed),
         });
         for (cell_id, cell_fuel) in self.inner_cells(id) {
             let Some(batch) = self.items.nested.get(cell_id) else {
@@ -649,6 +680,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: Some(id),
+                full: false,
             });
         }
         if let Some(liquid) = placed.contents {
@@ -663,6 +695,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
     }
@@ -701,7 +734,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed();
+        .indexed(|_| 0);
         Ok(planner.search(0, Plan::default())?.is_some())
     }
 
@@ -756,7 +789,7 @@ impl World<'_> {
             implant_j: 0,
             fixtures: Vec::new(),
         }
-        .indexed();
+        .indexed(|_| 0);
         let plan = planner
             .search(0, Plan::default())?
             .context("missing requirements")?;
@@ -799,6 +832,36 @@ impl World<'_> {
             }
         }
         Ok(usage)
+    }
+
+    /// `inventory::count_item`: how many of an item lie within reach of work,
+    /// also in containers. A stack with charges counts its charges.
+    pub fn nearby_amount(&self, id: &str) -> u64 {
+        let stock = self.nearby_stock();
+        let found = stock.iter().filter(|source| source.name == id);
+        found.map(|source| u64::from(source.available)).sum()
+    }
+
+    /// How many of each item within reach a recipe can use up, counted as in
+    /// [`World::nearby_amount`].
+    pub fn nearby_materials(&self) -> BTreeMap<&str, u64> {
+        let mut found = BTreeMap::new();
+        for source in self.nearby_stock().iter().filter(|s| s.component) {
+            *found.entry(source.name).or_default() += u64::from(source.available);
+        }
+        found
+    }
+
+    fn nearby_stock(&self) -> Vec<Source<'_>> {
+        let mut stock = Vec::new();
+        for (first, placed) in self.items.batches() {
+            if self.within_reach(placed.position, false) && self.foreign_item(first).is_none() {
+                for id in first..=first + u64::from(placed.units() - 1) {
+                    self.push_source(id, placed, &mut stock);
+                }
+            }
+        }
+        stock
     }
 
     /// Use the same reach and sealed-storage checks as manual pickup.
@@ -934,6 +997,7 @@ impl World<'_> {
                 tool: false,
                 cells: None,
                 inside: None,
+                full: false,
             });
         }
         let mut planner = Planner {
@@ -950,7 +1014,7 @@ impl World<'_> {
             implant_j: self.bionic_power_j(),
             fixtures,
         }
-        .indexed();
+        .indexed(|id| self.equipped_component_rank(id));
         let plan = planner
             .search(0, Plan::default())?
             .context("missing accessible materials, charged tools or required qualities")?;
@@ -1068,6 +1132,7 @@ mod tests {
             tool,
             cells: None,
             inside,
+            full: false,
         };
         let compressed = vec![
             make(10, 3, "rag", 2, 0, true, true, None),
@@ -1108,7 +1173,7 @@ mod tests {
                 implant_j: 0,
                 fixtures: Vec::new(),
             }
-            .indexed();
+            .indexed(|_| 0);
             planner.search(0, Plan::default()).unwrap().unwrap()
         };
         let a = run(compressed);

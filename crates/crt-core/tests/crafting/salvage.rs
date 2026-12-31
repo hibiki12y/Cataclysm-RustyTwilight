@@ -2,7 +2,7 @@
 use super::*;
 use crt_core::{
     character::CharacterProfile,
-    work::{Answer, Order, Target, WorkEnd, WorkReport, Worker},
+    work::{Answer, Order, Target, Work, WorkEnd, WorkReport, Worker},
     Survivor, Wave,
 };
 
@@ -155,8 +155,8 @@ fn skill_and_a_workbench_speed_the_work() {
 
 /// Why: each material needs a tool of one of BN's qualities, and counted
 /// products come as charges. How: a sword needs a saw, gives 28.5 scrap minus
-/// the loss, and a knife alone is refused. A hammer is cut with the knife for
-/// its wood, and BN then gives the steel too.
+/// the loss, and a knife alone is refused. A tool for the wood or for the
+/// steel of a hammer is enough, and BN then gives both.
 #[test]
 fn a_tool_for_one_material_cuts_the_whole_item() {
     let mut w = shop(0, 12);
@@ -168,14 +168,87 @@ fn a_tool_for_one_material_cuts_the_whole_item() {
     assert_eq!((report.moves, report.end), (4500, WorkEnd::Finished));
     assert_eq!(charges(&w, 0, "scrap"), 28);
 
-    let mut w = shop(0, 12);
-    give(&mut w, "knife_butcher");
-    let hammer = lay(&mut w, 1, "hammer");
-    cut(&mut w, hammer, 9000);
-    assert_eq!(
-        (charges(&w, 0, "scrap"), charges(&w, 0, "splinter")),
-        (5, 1)
-    );
+    for tools in [
+        &["knife_butcher"][..],
+        &["hacksaw"],
+        &["knife_butcher", "hacksaw"],
+    ] {
+        let mut w = shop(0, 12);
+        for tool in tools {
+            give(&mut w, tool);
+        }
+        let hammer = lay(&mut w, 1, "hammer");
+        cut(&mut w, hammer, 9000);
+        assert_eq!(
+            (charges(&w, 0, "scrap"), charges(&w, 0, "splinter")),
+            (5, 1),
+            "{tools:?}"
+        );
+    }
+}
+
+/// What: a dryer gives its plastic and its scrap with a tool for either of
+/// them. Why: BN's `complete_salvage` never asks for the tools, although its
+/// question warns of the material without one. How: for all four tool sets
+/// compare the menu in both languages with the drops. The warning names the
+/// material and may not say that it is lost. A save in the middle holds no
+/// yield, so a build with another rule can have written it.
+#[test]
+fn a_dryer_gives_both_materials_with_a_tool_for_one() {
+    for (knife, saw) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut w = shop(0, 12);
+        let fresh = w.clone();
+        if knife {
+            give(&mut w, "pockknife");
+        }
+        if saw {
+            give(&mut w, "hacksaw");
+        }
+        let dryer = lay(&mut w, 1, "hair_dryer");
+        if !knife && !saw {
+            refused(&w, dryer, "proper tools");
+            let before = bytes(&w);
+            assert!(w
+                .start_work("cut_up", order(Target::Item(dryer)), 9000)
+                .is_err());
+            assert_eq!(bytes(&w), before);
+            continue;
+        }
+        let offer = w
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up" && o.order.target == Target::Item(dryer))
+            .unwrap();
+        let note = offer.plan.unwrap().note.unwrap();
+        for text in [&note.ko, &note.en] {
+            assert!(text.contains("6 plastic chunk"), "{text}");
+            assert!(text.contains("6 scrap metal"), "{text}");
+        }
+        let (ko, en) = match (knife, saw) {
+            (true, false) => (
+                " Steel(을)를 해체하는데 필요한 적절한 도구가 없습니다.",
+                " You lack proper tools to salvage Steel.",
+            ),
+            (false, true) => (
+                " Plastic(을)를 해체하는데 필요한 적절한 도구가 없습니다.",
+                " You lack proper tools to salvage Plastic.",
+            ),
+            _ => ("", ""),
+        };
+        let list = "6 plastic chunk, 6 scrap metal";
+        assert_eq!(note.ko, format!("재료: {list}.{ko} 분해할 수도 있습니다."));
+        assert_eq!(
+            note.en,
+            format!("Yields up to {list}.{en} It could be disassembled instead.")
+        );
+        assert_eq!(cut(&mut w, dryer, 1000).end, WorkEnd::Spent);
+        let mut saved = reload(&fresh, &w);
+        let report = saved.continue_work(9000).unwrap();
+        assert_eq!((report.moves, report.end), (292, WorkEnd::Finished));
+        assert!(saved.instance(dryer).is_none());
+        assert_eq!(charges(&saved, 0, "plastic_chunk"), 6);
+        assert_eq!(charges(&saved, 0, "scrap"), 6);
+    }
 }
 
 /// Why: acceptance line 1, damage costs a fixed part of the yield. How: a bat
@@ -339,7 +412,11 @@ fn a_pile_is_cut_in_turn_across_a_save() {
         .unwrap();
     assert_eq!(offer.order.target, Target::Square(pos(1)));
     assert_eq!(offer.label.unwrap().en, "3 items");
-    assert!(offer.plan.unwrap().note.unwrap().ko.contains("48초"));
+    let plan = offer.plan.unwrap();
+    assert_eq!(plan.moves, 180);
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    assert_eq!(w.work_time(&menu), Some(4840));
+    assert!(plan.note.unwrap().ko.contains("물품 3개"));
 
     let report = cut_all(&mut w, 1000);
     assert_eq!((report.moves, report.end), (1000, WorkEnd::Spent));
@@ -349,6 +426,7 @@ fn a_pile_is_cut_in_turn_across_a_save() {
     assert_eq!(work.notes, json!({"queue":[ids[1], ids[2]]}));
 
     let mut saved = reload(&empty, &w);
+    assert_eq!(saved.work_time(saved.current_work().unwrap()), Some(3840));
     let rest = saved.continue_work(9000).unwrap();
     assert_eq!((rest.moves, &rest.end), (3840, &WorkEnd::Finished));
     assert_eq!(w.continue_work(9000).unwrap(), rest);
@@ -360,6 +438,221 @@ fn a_pile_is_cut_in_turn_across_a_save() {
     }
     for id in &ids[3..] {
         assert!(w.instance(*id).is_some());
+    }
+}
+
+/// The menu must add the rounded duration of each cut. At fabrication 5,
+/// a rate of 121 turns 231 and 1740 into 191 and 1439 world moves, one
+/// more than rounding the combined work. A save must keep fractional work.
+#[test]
+fn a_batch_estimates_each_cut_at_its_current_speed() {
+    let mut w = shop(5, 12);
+    give(&mut w, "hacksaw");
+    let ids = ["sheet", "honey_scraper"].map(|kind| lay(&mut w, 1, kind));
+    let fresh = w.clone();
+    stand_on(&mut w, &ids);
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    let plan = offer.plan.unwrap();
+    assert_eq!(plan.moves, 231);
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    let before = bytes(&w);
+    let mut single = w.clone();
+    assert_eq!(cut(&mut single, ids[0], 9000).moves, 191);
+    assert_eq!(cut(&mut single, ids[1], 9000).moves, 1439);
+    assert_eq!(w.work_time(&menu), Some(1630));
+    assert_eq!(bytes(&w), before);
+    assert_eq!(cut_all(&mut w, 17).end, WorkEnd::Spent);
+    let mut restored = reload(&fresh, &w);
+    let work = restored.current_work().unwrap();
+    assert_eq!((work.total, work.worked), (231, 20));
+    assert_eq!(restored.work_time(work), Some(1613));
+    let rest = restored.continue_work(9000).unwrap();
+    assert_eq!((rest.moves, rest.end), (1613, WorkEnd::Finished));
+}
+
+/// Why: a hacksaw cuts steel but cannot cut cotton after it destroys the
+/// only edge. How: change the order and add a spare knife, then compare the
+/// time and products against cutting the same items one at a time.
+#[test]
+fn a_batch_uses_only_tools_that_survive_earlier_cuts() {
+    for (first, spare) in [(true, false), (false, false), (true, true)] {
+        let mut w = shop(0, 12);
+        give(&mut w, "hacksaw");
+        if spare {
+            give(&mut w, "pockknife");
+        }
+        let mut kinds = ["honey_scraper", "sheet"];
+        if !first {
+            kinds.reverse();
+        }
+        let ids = kinds.map(|kind| lay(&mut w, 1, kind));
+        stand_on(&mut w, &ids);
+        let mut single = w.clone();
+        let mut cost = cut(&mut single, ids[0], 9000).moves;
+        if first && !spare {
+            refused(&single, ids[1], "proper tools");
+        } else {
+            cost += cut(&mut single, ids[1], 9000).moves;
+        }
+        let offer = w
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up_all")
+            .unwrap();
+        // With one cut the row exists only for recorded orders.
+        assert_eq!(offer.label.is_some(), !first || spare);
+        let report = cut_all(&mut w, 9000);
+        assert_eq!((report.moves, report.end), (cost, WorkEnd::Finished));
+        assert_eq!(w.instance(ids[1]), single.instance(ids[1]));
+        for kind in ["scrap", "rag"] {
+            assert_eq!(charges(&w, 1, kind), charges(&single, 1, kind));
+        }
+    }
+}
+
+/// What: a pile gives every material too, and warns when an earlier cut
+/// takes the only edge for the plastic of two dryers. Why: BN asks again
+/// before each cut. How: reverse the order or keep a spare knife, and compare
+/// the batch preview with the products after a save. Round each dryer before
+/// adding its yield.
+#[test]
+fn mixed_materials_follow_the_batch_tool_order_across_a_save() {
+    for (first, spare) in [(true, false), (false, false), (true, true)] {
+        let mut w = shop(0, 12);
+        give(&mut w, "hacksaw");
+        if spare {
+            give(&mut w, "pockknife");
+        }
+        let mut kinds = ["honey_scraper", "hair_dryer", "hair_dryer"];
+        if !first {
+            kinds.reverse();
+        }
+        let ids = kinds.map(|kind| lay(&mut w, 1, kind));
+        let fresh = w.clone();
+        stand_on(&mut w, &ids);
+        let mut single = w.clone();
+        let cost: u32 = ids
+            .into_iter()
+            .map(|id| cut(&mut single, id, 9000).moves)
+            .sum();
+        let note = w
+            .nearby_offers()
+            .into_iter()
+            .find(|o| o.job.id == "cut_up_all")
+            .unwrap()
+            .plan
+            .unwrap()
+            .note
+            .unwrap();
+        let can_cut_plastic = !first || spare;
+        for text in [&note.ko, &note.en] {
+            assert!(text.contains("12 plastic chunk"), "{text}");
+            assert!(text.contains("scrap metal"), "{text}");
+        }
+        let warned = note.en.contains("tools to salvage Plastic.");
+        assert_eq!(warned, !can_cut_plastic, "{}", note.en);
+        assert_eq!(cut_all(&mut w, 100).end, WorkEnd::Spent);
+        let mut saved = reload(&fresh, &w);
+        let rest = saved.continue_work(9000).unwrap();
+        assert_eq!((rest.moves, &rest.end), (cost - 100, &WorkEnd::Finished));
+        assert_eq!(w.continue_work(9000).unwrap(), rest);
+        assert_eq!(bytes(&w), bytes(&saved));
+        assert_eq!(charges(&w, 1, "plastic_chunk"), 12);
+        for kind in ["scrap", "plastic_chunk"] {
+            assert_eq!(charges(&w, 1, kind), charges(&single, 1, kind));
+        }
+    }
+}
+
+/// Why: a skipped target must add neither time nor work, even in a queue
+/// from an older save. How: the saw can still cut a pipe after the scraper.
+/// Put the skipped sheet back into the saved list before continuing.
+#[test]
+fn a_batch_skips_only_the_targets_that_lost_their_tool() {
+    let mut w = shop(0, 12);
+    give(&mut w, "hacksaw");
+    let ids = ["honey_scraper", "sheet", "pipe"].map(|kind| lay(&mut w, 1, kind));
+    let fresh = w.clone();
+    stand_on(&mut w, &ids);
+    let mut single = w.clone();
+    let first = cut(&mut single, ids[0], 9000).moves;
+    let cost = first + cut(&mut single, ids[2], 9000).moves;
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(offer.label.unwrap().en, "2 items");
+    let plan = offer.plan.unwrap();
+    let menu = Work::new(&w, offer.job, offer.order, &plan);
+    assert_eq!(w.work_time(&menu), Some(cost));
+    let note = plan.note.unwrap();
+    assert!(note.en.contains("2 items"));
+    assert!(note.ko.contains("물품 2개"));
+    assert_eq!(cut_all(&mut w, 100).end, WorkEnd::Spent);
+    assert_eq!(
+        w.current_work().unwrap().notes,
+        json!({"queue": [ids[0], ids[2]]})
+    );
+    let mut saved = reload(&fresh, &w);
+    let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(w.continue_work(first - 100).unwrap().end, WorkEnd::Spent);
+    let mut last = reload(&fresh, &w);
+    let paused = last
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(paused.label.unwrap().en, "1 item");
+    assert_eq!(paused.plan.unwrap().moves, cost - first);
+    assert_eq!(last.continue_work(9000).unwrap().moves, cost - first);
+    let path = find(&state, "queue").unwrap();
+    *state.pointer_mut(&path).unwrap() = json!(ids);
+    let mut old = fresh;
+    old.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
+    let old_offer = old
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "cut_up_all")
+        .unwrap();
+    assert_eq!(old_offer.label.unwrap().en, "2 items");
+    assert_eq!(old.work_time(old.current_work().unwrap()), Some(cost - 100));
+    let report = saved.continue_work(9000).unwrap();
+    assert_eq!(
+        (report.moves, &report.end),
+        (cost - 100, &WorkEnd::Finished)
+    );
+    assert_eq!(old.continue_work(9000).unwrap(), report);
+    assert_eq!(bytes(&old), bytes(&saved));
+    assert_eq!(bytes(&last), bytes(&saved));
+    assert!(saved.instance(ids[1]).is_some());
+    assert_eq!(charges(&saved, 1, "rag"), 0);
+}
+
+/// Why: only accepted cuts remove a tool, one physical copy at a time.
+/// How: two scrapers are a pair of usable edges until both are cut. Without
+/// a saw they stay on the ground and serve for both pieces of cloth.
+#[test]
+fn a_skipped_or_spare_tool_can_still_cut() {
+    for saw in [false, true] {
+        let mut w = shop(0, 12);
+        if saw {
+            give(&mut w, "hacksaw");
+        }
+        let ids =
+            ["honey_scraper", "sheet", "honey_scraper", "jeans"].map(|kind| lay(&mut w, 1, kind));
+        stand_on(&mut w, &ids);
+        let report = cut_all(&mut w, 9000);
+        assert_eq!(report.end, WorkEnd::Finished);
+        assert!(w.instance(ids[1]).is_none());
+        assert_eq!(w.instance(ids[0]).is_none(), saw);
+        assert_eq!(w.instance(ids[2]).is_none(), saw);
+        assert_eq!(w.instance(ids[3]).is_some(), saw);
     }
 }
 

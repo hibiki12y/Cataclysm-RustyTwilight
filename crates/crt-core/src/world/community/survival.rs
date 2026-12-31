@@ -7,6 +7,7 @@
 mod rules;
 #[cfg(test)]
 mod tests;
+mod treatment;
 
 use super::super::{gates, vehicles::Walker};
 use super::features::{Actor, Case, Feature, Turn};
@@ -16,6 +17,7 @@ use crate::{
     MonsterAttitude, MutationModifiers, Point, UseRule, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
+pub(in crate::world) use rules::healing_rate;
 use rules::CARE_ORDER;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +54,7 @@ pub(in crate::world) struct Survival {
     pain: u16,
     #[serde(skip_serializing_if = "is_zero")]
     painkiller: u16,
-    /// Painkiller effects taken in play and the moment they end.
+    /// Painkiller and infection recovery effects with their time limits.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     doses: BTreeMap<String, Dose>,
     /// Uses left in the one opened pack of a kind from `stock`.
@@ -140,6 +142,10 @@ impl Survival {
     /// A body brings its own pain and dressings. What the resident took from
     /// its stock stays with the resident's record.
     pub(super) fn set_body(&mut self, pain: u16, dressings: &[DressingState]) {
+        // The new outfit already lists every physical item. Replaying
+        // pickups or losses of the previous outfit would mix the two bodies.
+        self.found.clear();
+        self.spent.clear();
         self.pain = pain;
         self.dressings = dressings
             .iter()
@@ -168,16 +174,61 @@ impl Survival {
             .collect()
     }
 
+    pub(super) fn dose_effects(&self, now: u64) -> impl Iterator<Item = (&str, u32)> {
+        self.doses.iter().filter_map(move |(id, dose)| {
+            let left = dose.until.checked_sub(now)?;
+            (left > 0).then_some((id.as_str(), (left / MOVES) as u32))
+        })
+    }
+
     pub(super) fn cured(&self) -> &BTreeSet<(String, String)> {
         &self.cured
+    }
+}
+
+impl Npc {
+    /// On load, survival pickups are appended in pickup order after kit
+    /// and weapon changes. Restore that order after sorting a live outfit,
+    /// without adding items that have already left the inventory.
+    pub(super) fn order_survival_pickups(&self, gear: &mut NpcGear) {
+        let Some(state) = self
+            .features
+            .survival
+            .as_ref()
+            .filter(|s| !s.found.is_empty())
+        else {
+            return;
+        };
+        let positions: BTreeMap<_, _> = state
+            .found
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, item)| (item, index))
+            .collect();
+        gear.carried
+            .sort_by_key(|item| positions.get(item).copied());
+    }
+
+    /// A consumed item cannot also be another resident's loss.
+    pub(super) fn spent_gear(&self, item: u64) -> bool {
+        self.features
+            .survival
+            .as_ref()
+            .is_some_and(|s| s.spent.contains(&item))
     }
 }
 
 impl World<'_> {
     /// Remove an item picked up by survival if present. Returns whether it was found there.
     pub(super) fn take_survival_found(&mut self, id: u32, item: u64) -> bool {
-        let npc = self.npc_mut(id);
-        let Some(state) = &mut npc.features.survival else {
+        self.npc_mut(id).forget_found(item)
+    }
+}
+
+impl Npc {
+    pub(super) fn forget_found(&mut self, item: u64) -> bool {
+        let Some(state) = &mut self.features.survival else {
             return false;
         };
         let Some(pos) = state.found.iter().position(|&x| x == item) else {
@@ -185,7 +236,7 @@ impl World<'_> {
         };
         state.found.remove(pos);
         if **state == Survival::default() {
-            npc.features.survival = None;
+            self.features.survival = None;
         }
         true
     }
@@ -394,15 +445,6 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             INVALID
         );
     }
-    for (effect, dose) in &state.doses {
-        ensure!(
-            rules::is_painkiller_effect(effect)
-                && dose.from <= now
-                && dose.until > now
-                && dose.until - dose.from <= DAY,
-            INVALID
-        );
-    }
     ensure!(state.opened.len() <= MAX_STOCK, INVALID);
     for (name, &uses) in &state.opened {
         let kind = world.map.catalog().item_kind(name);
@@ -414,7 +456,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     let start = case.start.and_then(|s| s.gear.as_ref());
     for &id in &state.spent {
         ensure!(
-            start.is_some_and(|g| g.ids().any(|i| i == id))
+            (start.is_some_and(|g| g.ids().any(|i| i == id)) || case.late_gear_loss(id))
                 && world.instance(id).is_none()
                 && world.cargo_item(id).is_none(),
             INVALID
@@ -430,9 +472,15 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             INVALID
         );
     }
+    let distant = case
+        .start
+        .is_none()
+        .then(|| world.distant_profile_baseline(npc))
+        .flatten();
     let afflictions = case
         .start
         .and_then(Npc::profile)
+        .or(distant.as_ref())
         .map_or(&[][..], |p| &p.afflictions);
     for (effect, part) in &state.cured {
         ensure!(
@@ -440,6 +488,31 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 && afflictions
                     .iter()
                     .any(|a| &a.id == effect && &a.part == part),
+            INVALID
+        );
+    }
+    // Pain relief is integrated at five-minute ticks. A dose that ended
+    // since the last tick still has to contribute its final few seconds.
+    for (effect, dose) in &state.doses {
+        let limit = if effect == "recover" {
+            afflictions
+                .iter()
+                .filter(|a| {
+                    a.id == "infected" && state.cured.contains(&(a.id.clone(), a.part.clone()))
+                })
+                .map(|a| u64::from(a.seconds.max(1)))
+                .sum::<u64>()
+                .min(i32::MAX as u64)
+                * MOVES
+        } else {
+            ensure!(rules::is_painkiller_effect(effect), INVALID);
+            DAY
+        };
+        ensure!(
+            dose.from <= now
+                && dose.until > dose.from
+                && dose.until > now / TICK * TICK
+                && dose.until - dose.from <= limit,
             INVALID
         );
     }
@@ -557,6 +630,9 @@ impl<'a> World<'a> {
 
     /// Uses in a new pack of a kind from `stock`.
     fn uses_in_pack(&self, kind: Item) -> u16 {
+        if let Some(bottle) = self.bottle(self.item_id(kind)) {
+            return bottle.charges;
+        }
         let portions = self.map.catalog().food_stats(kind).map(|s| s.portions);
         let charges = self.item_definition(kind).map_or(1, |d| {
             if d.count_by_charges {
@@ -638,7 +714,7 @@ impl<'a> World<'a> {
                 MOVES_PER_TURN,
                 None,
                 self.in_wave(gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .is_some()
@@ -712,10 +788,13 @@ impl<'a> World<'a> {
     fn took_painkiller(&self, npc: &Npc) -> bool {
         let now = self.elapsed_moves;
         let own = npc.features.survival.as_ref();
-        own.is_some_and(|s| s.doses.values().any(|d| d.until > now))
-            || ["pkill1", "pkill2", "pkill3", "pkill_l"]
+        own.is_some_and(|s| {
+            s.doses
                 .iter()
-                .any(|id| npc.wound(id, BodyPart::Torso, now) > 0)
+                .any(|(effect, d)| rules::is_painkiller_effect(effect) && d.until > now)
+        }) || ["pkill1", "pkill2", "pkill3", "pkill_l"]
+            .iter()
+            .any(|id| npc.wound(id, BodyPart::Torso, now) > 0)
     }
 
     /// The painkiller that a resident in pain takes now.
@@ -768,8 +847,11 @@ impl<'a> World<'a> {
             .map(|(name, &n)| (name, n))
             .chain(opened.into_iter().flat_map(|o| o.keys().map(|k| (k, 1))));
         for (name, count) in stock {
-            if let Some(def) = data.item_definition(name) {
-                let count = u64::from(count);
+            let count = u64::from(count);
+            if let Some((ml, mg)) = self.bottle(name).map(|b| b.size()) {
+                weight = weight.saturating_add((mg as u64).saturating_mul(count));
+                volume = volume.saturating_add((ml as u64).saturating_mul(count));
+            } else if let Some(def) = data.item_definition(name) {
                 weight = weight.saturating_add(def.weight_mg.max(0) as u64 * count);
                 volume = volume.saturating_add(def.volume_ml.max(0) as u64 * count);
             }
@@ -801,6 +883,7 @@ impl<'a> World<'a> {
         let def = self.item_definition(item.kind)?;
         let name = self.item_id(item.kind);
         if def.liquid
+            || self.holds_standing_drink(id)
             || def.flags.contains("NO_DROP")
             || name == "generic_folded_vehicle"
             || self.conjured_seconds(id).is_some()
@@ -995,10 +1078,33 @@ impl World<'_> {
         if !npc.alive() || npc.hostile || npc.zone != self.active_zone() || self.threatened(npc) {
             return None;
         }
-        let supplies = self.supplies(npc);
-        self.care_plan(npc, &supplies)
-            .or_else(|| self.relief_plan(npc, &supplies))
-            .or_else(|| self.fetch_plan(npc, way))
+        let (pain, painkiller) = self.resident_pain_of(npc);
+        let wants_relief = pain.saturating_sub(painkiller) >= 15 && !self.took_painkiller(npc);
+        let wants_care = assess(&self.limbs(npc)).any()
+            || (self.first_aid(npc) > 0 && {
+                let ally = self.player_ally(npc);
+                let here =
+                    |at: Point| self.sees(npc.position, at) && self.can_walk(npc.position, at);
+                (ally && here(self.player) && assess(&self.survivor_limbs()).any())
+                    || self.npcs().any(|o| {
+                        o.id != npc.id
+                            && o.alive()
+                            && o.zone == npc.zone
+                            && (o.faction == npc.faction || ally && self.player_ally(o))
+                            && assess(&self.limbs(o)).any()
+                            && here(o.position)
+                    })
+            });
+        if wants_care || wants_relief {
+            let supplies = self.supplies(npc);
+            if let Some(plan) = self
+                .care_plan(npc, &supplies)
+                .or_else(|| self.relief_plan(npc, &supplies))
+            {
+                return Some(plan);
+            }
+        }
+        self.fetch_plan(npc, way)
     }
 
     fn state_mut(&mut self, id: u32) -> &mut Survival {
@@ -1241,6 +1347,7 @@ impl World<'_> {
                 npc.gear = None;
             }
         }
+        self.refresh_companion_layers(id);
         if in_found {
             let state = self.state_mut(id);
             state.found.retain(|&i| i != item);
@@ -1252,7 +1359,8 @@ impl World<'_> {
                     self.npc_mut(id).features.kit = None;
                 }
             }
-        } else {
+        } else if !self.npc(id).expect("resident").exchanged() {
+            // A controlled body's equipment is restored directly.
             self.state_mut(id).spent.insert(item);
         }
     }
@@ -1271,7 +1379,9 @@ impl World<'_> {
         };
         let level = self.first_aid(self.npc(healer).expect("healer"));
         match patient {
-            Some(patient) => self.dress_resident(healer, patient, heal, part, level),
+            Some(patient) => {
+                self.dress_resident(Some(healer), patient, heal, part, level);
+            }
             None => {
                 self.apply_heal_at(heal, part, level, false);
             }
@@ -1303,14 +1413,20 @@ impl World<'_> {
             .remove(&healer);
     }
 
-    fn dress_resident(&mut self, healer: u32, id: u32, heal: &Heal, part: BodyPart, level: u8) {
-        let value = match part {
-            BodyPart::Head => heal.head,
-            BodyPart::Torso => heal.torso,
-            _ => heal.limb,
-        }
-        .at(level);
-        if self.npc(id).expect("patient").part_hp(part) >= 1 {
+    /// Share the patient's effects, while each healer draws from their own
+    /// stream. None means the survivor, who also receives the care report.
+    fn dress_resident(
+        &mut self,
+        healer: Option<u32>,
+        id: u32,
+        heal: &Heal,
+        part: BodyPart,
+        level: u8,
+    ) -> crate::CareReport {
+        let mut report = crate::CareReport::new(part);
+        let value = treatment::power(heal, part, level);
+        let before = self.npc(id).expect("patient").part_hp(part);
+        if before >= 1 {
             if value > 0 {
                 self.heal_part(id, part, value.min(i32::from(u16::MAX)) as u16);
             } else if value < 0 {
@@ -1318,19 +1434,43 @@ impl World<'_> {
                 self.hurt_part(id, part, damage);
             }
         }
-        if !self.npc(id).expect("patient").alive() {
-            return;
+        let patient = self.npc(id).expect("patient");
+        if !patient.alive() {
+            return report;
         }
-        for (effect, ppm) in [
-            ("bleed", heal.bleed.ppm),
-            ("bite", heal.bite.ppm),
-            ("infected", heal.infect.ppm),
+        report.gained = patient.part_hp(part).saturating_sub(before);
+        for (effect, ppm, result) in [
+            ("bleed", heal.bleed.ppm, &mut report.bleed),
+            ("bite", heal.bite.ppm, &mut report.bite),
+            ("infected", heal.infect.ppm, &mut report.infection),
         ] {
             let patient = self.npc(id).expect("patient");
-            if patient.wound(effect, part, self.elapsed_moves) > 0
-                && self.npc_mut(healer).needs.chance(ppm)
-            {
+            let duration = patient.wound(effect, part, self.elapsed_moves);
+            if duration == 0 {
+                continue;
+            }
+            let cured = match healer {
+                Some(other) => self.npc_mut(other).needs.chance(ppm),
+                None => crate::world::injuries::remedies::chance(&mut self.injury_rolls, ppm),
+            };
+            *result = Some(cured);
+            if cured {
                 self.end_wound(id, effect, part);
+                if effect == "infected" {
+                    let now = self.elapsed_moves;
+                    let doses = &mut self.state_mut(id).doses;
+                    let left = doses
+                        .get("recover")
+                        .map_or(0, |d| d.until.saturating_sub(now));
+                    let length = (left + u64::from(duration) * MOVES).min(i32::MAX as u64 * MOVES);
+                    doses.insert(
+                        "recover".into(),
+                        Dose {
+                            from: now,
+                            until: now + length,
+                        },
+                    );
+                }
             }
         }
         let dressings = *self.map.catalog().dressing_rules();
@@ -1357,9 +1497,12 @@ impl World<'_> {
                 .dressings
                 .entry(part.main_index() as u8)
                 .or_default();
+            let shown = u16::try_from(power).unwrap_or(u16::MAX);
             if disinfect {
+                report.disinfect = shown;
                 (row.disinfected_until, row.disinfect_wounds) = (until, missing);
             } else {
+                report.bandage = shown;
                 (row.bandaged_until, row.bandage_wounds) = (until, missing);
             }
         }
@@ -1368,6 +1511,7 @@ impl World<'_> {
                 self.dose_resident(id, &effect.id, seconds, now);
             }
         }
+        report
     }
 
     /// A painkiller effect of a dose, cut to the longest time of its kind.
@@ -1850,10 +1994,26 @@ impl World<'_> {
             self.tidy(id);
             now += TICK;
         }
+        // A dressing can end between recovery ticks. Process earlier ticks
+        // before dropping it so long waits heal just like shorter waits.
+        let now = self.elapsed_moves;
+        if let Some(state) = &mut self.npc_mut(id).features.survival {
+            if !state.dressings.is_empty() {
+                state.dressings.retain(|_, row| {
+                    for disinfect in [false, true] {
+                        if row.until(disinfect) <= now {
+                            row.end(disinfect);
+                        }
+                    }
+                    *row != Dressing::default()
+                });
+                self.tidy(id);
+            }
+        }
     }
 
     /// `Character::mod_pain` of a resident.
-    pub(super) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
+    pub(in crate::world) fn feel_resident_pain(&mut self, id: u32, amount: u16) {
         if !self.in_wave(gates::NPC_SURVIVAL) || amount == 0 {
             return;
         }
@@ -1995,12 +2155,31 @@ impl World<'_> {
 
     /// Record that a wound of the start is gone.
     fn end_wound(&mut self, id: u32, effect: &str, part: BodyPart) {
-        if let Some(start_wound) = self.remove_affliction(id, effect, part) {
-            if start_wound.0 == 0 {
-                self.state_mut(id)
-                    .cured
-                    .insert((effect.to_owned(), start_wound.1));
-            }
+        let Some((start, name)) = self.remove_affliction(id, effect, part) else {
+            return;
+        };
+        // Combat advances the clock of an imported bleed every turn and
+        // can also start a new one at move zero. Only the original profile
+        // tells us which cures the loader needs to replay.
+        let original = if effect == "bleed" {
+            let npc = self.npc(id).expect("patient");
+            let community = self.community.as_ref().expect("enabled");
+            let active = |a: &super::body::Affliction| {
+                a.id == effect && a.part == name && a.lasts(self.elapsed_moves)
+            };
+            !npc.exchanged()
+                && (community
+                    .starting_bleeds
+                    .get(&id)
+                    .is_some_and(|rows| rows.iter().any(active))
+                    || self
+                        .distant_profile_baseline(npc)
+                        .is_some_and(|p| p.afflictions.iter().any(active)))
+        } else {
+            start == 0
+        };
+        if original {
+            self.state_mut(id).cured.insert((effect.to_owned(), name));
         }
     }
 }

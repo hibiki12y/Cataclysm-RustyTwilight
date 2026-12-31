@@ -4,19 +4,24 @@
 mod burden;
 mod layers;
 mod powered;
+mod stacking;
 
 pub use powered::WearDenial;
 
 use super::{Item, ItemInstance, Outcome, World};
+use crate::catalog::ARMOR_PLATE;
 use crate::crafting::GarmentSize;
 use crate::world::gates;
-use crate::{ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, SplitArmor};
+use crate::{
+    ArmorLayer, ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, SplitArmor,
+};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
     /// Clothing and shield in dressing order for ties on a blocking layer.
-    /// Other garments keep their original position before gloves and shield.
+    /// Layered gloves also live here in current worlds and BN imports.
     layers: Vec<u64>,
+    /// The single glove slot for games before layered gloves.
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
     /// Splints and their limbs. They are no armor.
@@ -82,7 +87,7 @@ impl Worn {
         self.order = order;
     }
 
-    pub(super) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
+    pub(in crate::world) fn splinted_with(&self, id: u64, limb: BodyPart) -> Self {
         let mut next = self.clone();
         next.splints.push((id, limb));
         next
@@ -111,6 +116,107 @@ fn arm(side: Side) -> BodyPart {
 }
 
 impl World<'_> {
+    /// Whether `IS_ARMOR` gunmods (`shoulder_strap`, `pistol_lanyard`,
+    /// `belt_clip`) can be installed and make their firearm wearable.
+    pub fn gun_slings_enabled(&self) -> bool {
+        self.in_wave(gates::ITEMS_GUN_SLINGS)
+    }
+
+    /// BN `item::has_flag`: check the item's own type flags, plus inherited
+    /// flags from non-gun gunmods when `ITEMS_GUN_SLINGS` is active.
+    pub(in crate::world) fn instance_has_flag(&self, id: u64, flag: &str) -> bool {
+        let Some(it) = self.stored_item(id) else {
+            return false;
+        };
+        if self
+            .item_definition(it.kind)
+            .is_some_and(|def| def.flags.contains(flag))
+        {
+            return true;
+        }
+        if self.gun_slings_enabled() && self.map.catalog().gun_stats(it.kind).is_some() {
+            let data = self.map.catalog();
+            return self
+                .gun_mods(id)
+                .map(|(_, k)| k)
+                .chain(data.integral_mods(it.kind))
+                .any(|part| {
+                    data.gun_stats(part).is_none()
+                        && data
+                            .definition_for_item(part)
+                            .is_some_and(|def| def.flags.contains(flag))
+                });
+        }
+        false
+    }
+
+    /// Whether this weapon also goes on the body: a gun with a strap, a lanyard
+    /// or a clip on it, a bow, a rope.
+    pub fn has_sling(&self, id: u64) -> bool {
+        let own = |it: ItemInstance| {
+            self.weapon_stats(it.kind).is_some() && self.has_worn_supply_armor(it.kind)
+        };
+        self.stored_item(id).is_some_and(own) || self.strapped(id)
+    }
+
+    /// Whether BN reads the `armor_data` of this type and this game does too.
+    fn has_worn_supply_armor(&self, kind: Item) -> bool {
+        self.item_definition(kind).is_some_and(|d| d.worn_supply)
+            && self.armor_stats(kind).is_some()
+    }
+
+    /// Whether only a part of this gun lets it hang on the body. BN
+    /// `find_armor_data` asks the type first.
+    fn strapped(&self, id: u64) -> bool {
+        let data = self.map.catalog();
+        let gun = |it: &ItemInstance| data.gun_stats(it.kind).is_some();
+        let Some(it) = self
+            .stored_item(id)
+            .filter(|it| self.gun_slings_enabled() && gun(it))
+            .filter(|it| !self.has_worn_supply_armor(it.kind))
+        else {
+            return false;
+        };
+        self.gun_mods(id)
+            .map(|(_, kind)| kind)
+            .chain(data.integral_mods(it.kind))
+            .any(|part| data.gun_mod_stats(part).is_some_and(|part| part.armor))
+    }
+
+    /// Dynamic armor values of a firearm made wearable by an `IS_ARMOR` gunmod
+    /// (BN `item::is_armor`, `get_covered_body_parts`, `get_encumber`,
+    /// `get_avg_coverage`, `get_layer`).
+    pub(in crate::world) fn sling_armor(&self, id: u64) -> Option<(ArmorStats, ArmorProfile)> {
+        if !self.strapped(id) {
+            return None;
+        }
+        let it = self.stored_item(id)?;
+        let volume_ml = if self.instance(id).is_some() {
+            self.dimensions(it).1
+        } else {
+            self.cargo_dimensions(id)
+                .map_or_else(|| self.dimensions(it).1, |(_, v)| v)
+        };
+        let layer = ArmorLayer::from_flags(|flag| self.instance_has_flag(id, flag));
+        let max_damage = self
+            .item_definition(it.kind)
+            .and_then(|d| d.gun_durability.map(|g| g.max_damage))
+            .unwrap_or(0);
+        Some((
+            ArmorStats::slung_gun(volume_ml),
+            ArmorProfile::slung_gun(layer, max_damage),
+        ))
+    }
+
+    /// Instance-aware armor profile: resolves `IS_ARMOR` gunmods on a specific
+    /// physical firearm as well as type-level clothing profiles.
+    pub fn armor_instance_profile(&self, id: u64) -> Option<ArmorProfile> {
+        if let Some((_, profile)) = self.sling_armor(id) {
+            return Some(profile);
+        }
+        self.armor_profile(self.stored_item(id)?.kind)
+    }
+
     /// Return each worn item once, even if it covers more than one part.
     pub fn worn_armor_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.items.worn.armor()
@@ -158,7 +264,11 @@ impl World<'_> {
 
     /// A garment that only the general rule of BN can wear.
     pub(super) fn plain_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) || !self.combat_enabled() {
+        if !self.in_wave(gates::ITEMS_HOLSTERS)
+            || !self.combat_enabled()
+            || self.gear_flag(item, ARMOR_PLATE) && !self.in_wave(gates::ITEMS_ARMOR_PLATES)
+            || self.never_worn(item)
+        {
             return None;
         }
         self.map.catalog().plain_gear(item)
@@ -219,19 +329,31 @@ impl World<'_> {
         }
         clothing
             .filter(|&id| {
-                self.armor_stats(self.items.batches[&id].kind)
+                self.armor_instance_stats(id)
                     .is_some_and(|a| a.covers(BodyPart::Torso))
             })
-            .max_by_key(|id| {
-                self.armor_profile(self.items.batches[id].kind)
-                    .map(|p| p.layer)
-            })
+            .max_by_key(|&id| self.armor_instance_profile(id).map(|p| p.layer))
     }
 
     pub fn armor_damage(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;
-        self.armor_stats(batch.kind)?;
+        self.armor_stats(batch.kind)
+            .or_else(|| self.sling_armor(id).map(|(stats, _)| stats))?;
         Some(batch.damage)
+    }
+
+    /// BN `item::damage_level( 4 )` of anything that wears out, from an
+    /// intact 0 to 4. A stack that counts by charges has none.
+    pub fn wear_level(&self, id: u64) -> Option<u8> {
+        if let Some(weapon) = self.weapon_condition(id) {
+            return Some(crate::catalog::damage_level(
+                weapon.damage,
+                weapon.max_damage,
+            ));
+        }
+        let damage = self.armor_damage(id)?;
+        let profile = self.armor_profile(self.instance(id)?.kind)?;
+        Some(profile.damage_level(damage))
     }
 
     pub(in crate::world) fn item_damage(&self, id: u64) -> u32 {
@@ -305,8 +427,23 @@ impl World<'_> {
             + self.implant_encumbrance(part.id())
     }
 
+    /// Keep gloves in the clothing layers instead of the legacy single slot:
+    /// since wave 3 for BN imports, and for all worlds from
+    /// [`gates::ITEMS_LAYERED_GLOVES`].
+    fn layered_gloves(&self) -> bool {
+        self.layer_penalties_enabled()
+            && (self.items.native_inventory || self.in_wave(gates::ITEMS_LAYERED_GLOVES))
+    }
+
+    /// The outermost pair, including a layer order chosen by the survivor.
     pub fn gloves_instance(&self) -> Option<u64> {
-        self.items.worn.gloves
+        if !self.layered_gloves() {
+            return self.items.worn.gloves;
+        }
+        self.armor_order().into_iter().rfind(|id| {
+            self.armor_stats(self.items.batches[id].kind)
+                .is_some_and(ArmorStats::is_gloves)
+        })
     }
 
     pub fn shield_instance(&self) -> Option<u64> {
@@ -386,15 +523,41 @@ impl World<'_> {
 
     /// The burden of one worn copy on one of the twelve parts, or `None` if
     /// the copy does not cover it.
-    fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
-        use BodySite as Site;
+    pub fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
         let kind = self.instance(id)?.kind;
-        let base = self.armor_stats(kind)?;
+        let base = self
+            .armor_stats(kind)
+            .or_else(|| self.sling_armor(id).map(|(stats, _)| stats))?;
         let side = self.shield_side();
         if !self.covers_site(&base, kind, side, site) {
             return None;
         }
-        let armor = self.armor_instance_stats(id)?;
+        self.garment_cover(kind, self.armor_instance_stats(id)?, side, site)
+    }
+
+    /// A resident's garment is in cargo and has no player shield side.
+    pub(in crate::world) fn stored_site_cover(
+        &self,
+        id: u64,
+        site: BodySite,
+        tiny: bool,
+    ) -> Option<u32> {
+        let kind = self.cargo_item(id)?.kind;
+        let armor = self
+            .sling_armor(id)
+            .map(|(stats, _)| stats)
+            .or_else(|| self.fitted_armor_stats(id, kind, tiny))?;
+        self.garment_cover(kind, armor, None, site)
+    }
+
+    fn garment_cover(
+        &self,
+        kind: Item,
+        armor: ArmorStats,
+        side: Option<Side>,
+        site: BodySite,
+    ) -> Option<u32> {
+        use BodySite as Site;
         let whole = u32::from(armor.encumbrance);
         let main = |part| {
             armor
@@ -441,6 +604,18 @@ impl World<'_> {
         }
     }
 
+    /// Whether some worn item has `flag` (BN `worn_with_flag`).
+    pub(in crate::world) fn wears_flag(&self, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.instance_has_flag(id, flag))
+    }
+
+    /// Whether some worn item with `flag` covers the part.
+    pub(in crate::world) fn wears_flag_on(&self, site: BodySite, flag: &str) -> bool {
+        self.worn_armor_ids()
+            .any(|id| self.instance_has_flag(id, flag) && self.site_cover(id, site).is_some())
+    }
+
     /// Whether a worn item without `flag` covers the part
     /// (BN `exclusive_flag_coverage`). An altered copy is oversized by its
     /// present size.
@@ -450,19 +625,19 @@ impl World<'_> {
                 return false;
             }
             if flag == "OVERSIZE" && self.garment_sizing_enabled() {
+                if self.sling_armor(id).is_some() {
+                    return !self.instance_has_flag(id, flag);
+                }
                 return self.garment_adjustments(id).and_then(|a| a.size)
                     != Some(GarmentSize::Oversize);
             }
-            !self
-                .instance(id)
-                .and_then(|it| self.item_definition(it.kind))
-                .is_some_and(|def| def.flags.contains(flag))
+            !self.instance_has_flag(id, flag)
         })
     }
 
     /// The burden of one of the twelve parts in a game with the natural body:
-    /// all worn copies that cover it, splints, implants, mutations and
-    /// athletics, each once.
+    /// all worn copies that cover it, their layers, splints, implants,
+    /// mutations and athletics, each once.
     pub fn site_encumbrance(&self, site: BodySite) -> u32 {
         let worn: u32 = self
             .worn_armor_ids()
@@ -486,6 +661,7 @@ impl World<'_> {
             self.swimming_level()
         };
         (i64::from(worn)
+            + i64::from(self.layer_penalty(site))
             + i64::from(splint)
             + i64::from(implant)
             + i64::from(self.mutation_burden(site))
@@ -507,16 +683,16 @@ impl World<'_> {
     fn preferred_side(&self, shield: ArmorStats) -> Side {
         let burden = |side| {
             let arm_cost = self.worn_burden(arm(side));
-            let hand_cost = self
-                .glove_stats()
-                .filter(|a| shield.covers_hand(side, None) && a.covers_hand(side, None))
-                .map_or(0, |a| u32::from(a.encumbrance));
-            let split_cost: u32 = self
-                .split_clothing()
+            let hand_cost: u32 = self
+                .items
+                .worn
+                .clothing()
+                .chain(self.items.worn.gloves)
                 .filter(|_| shield.covers_hand(side, None))
+                .filter_map(|id| self.armor_instance_stats(id))
                 .map(|a| a.encumbrance_hand(side))
                 .sum();
-            arm_cost + hand_cost + split_cost
+            arm_cost + hand_cost
         };
         if burden(Side::Left) <= burden(Side::Right) {
             Side::Left
@@ -527,7 +703,15 @@ impl World<'_> {
 
     /// A shirt and trousers can share a layer. Replacing a full suit can
     /// displace both items, which must fit into the remaining pockets together.
-    fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
+    /// With [`Self::layer_penalties_enabled`] the survivor takes nothing off:
+    /// BN refuses no layer, and a second garment there is only a burden.
+    fn overlaps(&self, old_id: u64, new_id: Option<u64>, new: Item, stats: ArmorStats) -> bool {
+        if self.layer_penalties_enabled()
+            || self.sling_armor(old_id).is_some()
+            || new_id.is_some_and(|id| self.sling_armor(id).is_some())
+        {
+            return false;
+        }
         let old = self.items.batches[&old_id].kind;
         self.garments_clash(old, new, stats)
     }
@@ -588,12 +772,7 @@ impl World<'_> {
 
     /// Whether clothing covers one of BN's twelve parts, so that split
     /// garments also clash on hands and mouth.
-    pub(in crate::world) fn covers_part(
-        &self,
-        kind: Item,
-        armor: ArmorStats,
-        part: CoverPart,
-    ) -> bool {
+    pub fn covers_part(&self, kind: Item, armor: ArmorStats, part: CoverPart) -> bool {
         match part {
             CoverPart::Body(part) => armor.covers(part),
             CoverPart::Mouth => armor.covers_mouth() || self.respirator(kind).is_some(),
@@ -617,16 +796,26 @@ impl World<'_> {
     }
 
     pub(super) fn free_armor_slot(&self, kind: Item, stats: ArmorStats) -> bool {
+        self.free_armor_slot_inner(None, kind, stats)
+    }
+
+    pub(super) fn free_armor_slot_for(&self, id: u64, kind: Item, stats: ArmorStats) -> bool {
+        self.free_armor_slot_inner(Some(id), kind, stats)
+    }
+
+    fn free_armor_slot_inner(&self, id: Option<u64>, kind: Item, stats: ArmorStats) -> bool {
         if self.mutation_blocks_gear(kind) || self.filter_limit_reached(kind) {
             return false;
         }
         let worn = &self.items.worn;
         if stats.is_shield() {
             worn.shield.is_none()
-        } else if stats.is_gloves() {
+        } else if stats.is_gloves() && !self.layered_gloves() {
             worn.gloves.is_none()
         } else {
-            !worn.clothing().any(|old| self.overlaps(old, kind, stats))
+            !worn
+                .clothing()
+                .any(|old| self.overlaps(old, id, kind, stats))
         }
     }
 
@@ -638,13 +827,13 @@ impl World<'_> {
             }
             worn.shield = Some((id, self.preferred_side(stats)));
             worn.layers.push(id);
-        } else if stats.is_gloves() {
+        } else if stats.is_gloves() && !self.layered_gloves() {
             worn.gloves = Some(id);
         } else {
             let kind = self.items.batch(id).expect("selected garment").1.kind;
             let shield = worn.shield_id();
             worn.layers
-                .retain(|&old| Some(old) == shield || !self.overlaps(old, kind, stats));
+                .retain(|&old| Some(old) == shield || !self.overlaps(old, Some(id), kind, stats));
             // BN inserts new armor after existing pieces on its layer. Retain
             // that tie in the saved worn ids without reordering other clothes.
             let over_shield = shield.is_some_and(|sid| {
@@ -695,7 +884,28 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn hands_restricted(&self) -> bool {
-        self.shield_stats().is_some_and(ArmorStats::restricts_hands)
+        self.hinders_hands_without(None)
+    }
+
+    /// The same once `off` is no longer on the body.
+    pub(super) fn hinders_hands_without(&self, off: Option<u64>) -> bool {
+        self.worn_armor_ids()
+            .filter(|&id| Some(id) != off)
+            .any(|id| self.hinders_hands(id))
+    }
+
+    /// BN `flag_RESTRICT_HANDS`: a shield, a briefcase or a hide bag.
+    pub(super) fn hinders_hands(&self, id: u64) -> bool {
+        let Some(kind) = self.stored_item(id).map(|it| it.kind) else {
+            return false;
+        };
+        self.is_shield(kind)
+            || self.in_wave(gates::ITEMS_WORN_SUPPLIES) && self.gear_flag(kind, "RESTRICT_HANDS")
+    }
+
+    pub(super) fn is_shield(&self, kind: Item) -> bool {
+        self.armor_stats(kind)
+            .is_some_and(ArmorStats::restricts_hands)
     }
 
     /// BN's item::is_two_handed for a medium human. Include liquid and
@@ -713,7 +923,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn incompatible_gear(&self, it: ItemInstance) -> bool {
-        if self.weapon_stats(it.kind).is_some() {
+        if self.weapon_stats(it.kind).is_some()
+            || self.armor_stats(it.kind).is_none() && self.any_grip(it.kind).is_some()
+        {
             self.hands_restricted() && self.is_two_handed(it.id)
         } else {
             self.armor_stats(it.kind)
@@ -728,6 +940,12 @@ impl World<'_> {
     /// own removal costs. Apply the survivor's speed only to elapsed time.
     pub fn handling_cost(&self, id: u64) -> Option<u32> {
         Some(self.handling_moves(self.instance(id)?))
+    }
+
+    /// BN `avatar::wield`: what is worn is nearer than the bag.
+    pub(in crate::world) fn wield_moves(&self, it: ItemInstance) -> u32 {
+        let base = if it.equipped { 50 } else { 100 };
+        self.gear_handling(it, base, true)
     }
 
     pub(in crate::world) fn handling_moves(&self, it: ItemInstance) -> u32 {

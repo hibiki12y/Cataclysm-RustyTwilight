@@ -6,6 +6,7 @@
 use super::World;
 use crate::{
     catalog::{DeployTent, UseRule},
+    character::StartingItem,
     gates,
     work::{Answer, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work, Worker},
     Direction, Point,
@@ -24,7 +25,7 @@ fn words(ko: &str, en: &str) -> Words {
 fn on_foot(world: &World<'_>) -> Result<(), Words> {
     if world.is_riding() {
         return Err(words(
-            "탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }
@@ -43,7 +44,13 @@ fn deployed_item(world: &World<'_>, at: Point, examine: &str) -> Option<String> 
         return None;
     }
     let furn = world.map().at(at)?.furniture?;
-    (furn.site.examine.as_deref() == Some(examine))
+    let also_folds = world.scenario_origin().is_some()
+        && examine == FOLD_FURN_ACTION
+        && matches!(
+            world.examine_action(at),
+            Some("deployed_furniture" | "transform" | "fireplace")
+        );
+    (also_folds || furn.site.examine.as_deref() == Some(examine))
         .then(|| furn.site.deployed_item.clone())
         .flatten()
 }
@@ -116,6 +123,13 @@ fn saved_fold(work: &Work, moves: u32) -> Result<()> {
     Ok(())
 }
 
+/// Taking down a deployed table or fire container is instant in BN.
+/// Older, partially completed folds retain their saved cost.
+fn instant_fold(world: &World<'_>, at: Point) -> bool {
+    world.scenario_origin().is_some()
+        && matches!(world.examine_action(at), Some("transform" | "fireplace"))
+}
+
 pub(super) const FOLD_FURNITURE: Job = Job {
     id: "fold_furniture",
     wave: gates::ITEMS_DEPLOYABLES,
@@ -137,7 +151,11 @@ pub(super) const FOLD_FURNITURE: Job = Job {
             return Err(words("접을 가구가 없습니다.", "No furniture to take down."));
         }
         Ok(Plan {
-            moves: FOLD_MOVES,
+            moves: if instant_fold(world, at) {
+                0
+            } else {
+                FOLD_MOVES
+            },
             note: None,
         })
     },
@@ -160,13 +178,37 @@ pub(super) const FOLD_FURNITURE: Job = Job {
         let Some(mut cell) = world.map().at(at) else {
             bail!("missing tile");
         };
+        let instant = instant_fold(world, at);
+        let said = if instant {
+            let name = &cell.furniture.context("missing deployed furniture")?.name;
+            let ko = match name.as_str() {
+                "tourist table" => "여행 테이블을 접었습니다.",
+                "flipped tourist table" => "뒤집어진 여행 테이블을 접었습니다.",
+                "brazier" => "화로를 거두었습니다.",
+                "hobo stove" => "간이 난로를 거두었습니다.",
+                _ => "가구를 접었습니다.",
+            };
+            // BN drops the item before removing the fixture, using the
+            // original square's storage limit and ordinary overflow rules.
+            let item = StartingItem {
+                id: item_id.clone(),
+                count: 1,
+                ..StartingItem::default()
+            };
+            world.place_overflowing(at, &[item], false)?;
+            words(ko, &format!("You take down the {name}."))
+        } else {
+            words("가구를 접었습니다.", "You take down the furniture.")
+        };
         cell.furniture = None;
         world.edit_site(at, cell);
-        if let Some(kind) = world.map().catalog().item_kind(&item_id) {
-            let _ = world.insert_items(kind, 1, Some(at));
+        if !instant {
+            if let Some(kind) = world.map().catalog().item_kind(&item_id) {
+                let _ = world.insert_items(kind, 1, Some(at));
+            }
         }
         Ok(Finish {
-            said: vec![words("가구를 접었습니다.", "You take down the furniture.")],
+            said: vec![said],
             next: None,
         })
     },

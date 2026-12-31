@@ -18,7 +18,7 @@ fn catalog(items: Vec<Value>) -> anyhow::Result<Catalog> {
 fn inherited_items_match_the_bn_checkout() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let data = Catalog::load_for_mission(&path).unwrap();
-    assert_eq!(data.item_count(), 6167);
+    assert_eq!(data.item_count(), 6170);
     let ids: Vec<_> = data.item_ids().collect();
     assert_eq!(ids.len(), data.item_count());
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));

@@ -3,6 +3,7 @@
 
 mod achievements;
 mod activity;
+pub(crate) mod additions;
 pub(crate) use activity::{Need, PaceRule, Stat};
 mod addiction;
 mod artifacts;
@@ -36,7 +37,7 @@ mod creature_size;
 pub use creature_size::CreatureSize;
 pub(crate) mod cutting;
 mod descriptions;
-pub use descriptions::{Described, Named};
+pub use descriptions::{Described, ExtraLabel, Named, OvermapSprite, OvermapTurn, TileLook};
 mod dreams;
 pub use dreams::Dream;
 mod earth;
@@ -52,7 +53,7 @@ pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
-mod lifecycle;
+pub(crate) mod lifecycle;
 mod locks;
 pub(crate) use locks::{korean, Loot, Pry};
 mod magic;
@@ -97,8 +98,8 @@ use serde_json::value::RawValue;
 pub(crate) use bionics::joules;
 pub(crate) use bionics::{added as added_kind, Kind};
 pub use bionics::{Bionic, Extras};
-pub(crate) use body::HitTable;
 pub use body::{ArmorStats, BodyPart, Side};
+pub(crate) use body::{HitTable, ARMOR_PLATE};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub(crate) use cover::Cover;
 pub use emit::Emission;
@@ -114,12 +115,12 @@ pub use injury::{
     Strength,
 };
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
+pub(crate) use items::{renamed, FittedTool, ManualNoise, RobotUse};
 pub use items::{
-    AmmoBelt, BatteryStats, ContainerStats, DelayedTransform, DeployTent, DrugUse, EffectDose,
-    Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap, SetTransform,
-    SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
+    AmmoBelt, BatteryStats, ChangeScent, ContainerStats, DelayedTransform, DeployTent, DrugUse,
+    EffectDose, Firestarter, FireweaponOff, FireweaponOn, Instrument, ItemDefinition, RevealMap,
+    SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
 };
-pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
 pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
@@ -150,8 +151,9 @@ pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub(crate) use ranged::{AmmoFields, Disabling, Energy, FlightTags, Spread, Tire};
 pub use ranged::{
-    AmmoStats, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear,
-    GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
+    AmmoStats, AmmoTrait, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats,
+    GunModWear, GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats,
+    ThrownTool,
 };
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
@@ -300,6 +302,9 @@ pub struct Definition {
     /// None for a value CRT cannot read; only those rules refuse it.
     #[serde(skip)]
     pub max_volume_ml: Option<u64>,
+    /// How well something hides here, in percent. Only shown to the player.
+    #[serde(skip)]
+    pub coverage: u8,
     /// How soft a piece of furniture is to sleep on.
     #[serde(skip)]
     pub comfort: i16,
@@ -331,9 +336,40 @@ pub(crate) struct Late {
     pub(crate) monsters: BTreeSet<String>,
 }
 
-/// Base-game definitions indexed separately, as in BN's two generic factories.
+/// The data of BN and its mods, under the options of one world. A world with
+/// options of its own shares the definitions, see [`Catalog::for_world`].
 #[derive(Debug)]
 pub struct Catalog {
+    shared: Arc<CatalogData>,
+    options: GameOptions,
+    /// The choices of the player in `options`.
+    setup: crate::setup::WorldSetup,
+    /// Under the MONSTER_RESILIENCE of this world.
+    monsters: Arc<monsters::MonsterCatalog>,
+    /// The monsters of the data, if those of this world differ.
+    unscaled: Option<Arc<monsters::MonsterCatalog>>,
+    /// On the first day of this world.
+    pub(crate) groups: Arc<MonsterGroups>,
+}
+
+impl std::ops::Deref for Catalog {
+    type Target = CatalogData;
+
+    fn deref(&self) -> &CatalogData {
+        &self.shared
+    }
+}
+
+/// The data changes only while it is read, before any world shares it.
+impl std::ops::DerefMut for Catalog {
+    fn deref_mut(&mut self) -> &mut CatalogData {
+        Arc::get_mut(&mut self.shared).expect("data that no world shares yet")
+    }
+}
+
+/// Base-game definitions indexed separately, as in BN's two generic factories.
+#[derive(Debug)]
+pub struct CatalogData {
     /// Unique identifier for caching validation results against this exact catalog.
     pub(crate) id: u64,
     source: Option<PathBuf>,
@@ -346,12 +382,13 @@ pub struct Catalog {
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
-    #[cfg(feature = "lua")]
+    /// The chosen mods in the order of the world.
     mod_sources: Vec<mods::ModInfo>,
     #[cfg(feature = "lua")]
     no_practice: bool,
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
+    geography: std::sync::OnceLock<crate::overmap::geography::Geography>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     held_parts: std::sync::OnceLock<std::collections::BTreeSet<Item>>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
@@ -378,7 +415,6 @@ pub struct Catalog {
     recharges: BTreeMap<Item, Vec<Recharge>>,
     /// The artifacts that a BN save brought, by item and as their records.
     artifacts: artifacts::Artifacts,
-    monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     hit_table: body::HitTable,
     injuries: InjuryRules,
@@ -391,7 +427,6 @@ pub struct Catalog {
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
-    options: GameOptions,
     stamina: StaminaRules,
     needs: NeedsRates,
     healing_rate: f32,
@@ -421,7 +456,6 @@ pub struct Catalog {
     /// What a survivor does in each activity_type, for example "crafting".
     activity_verbs: BTreeMap<String, String>,
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
-    pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     /// The item groups are complete and no migration has replaced their ids.
     original_groups: bool,
@@ -566,6 +600,12 @@ impl Catalog {
         self.source.as_deref()
     }
 
+    /// The mods this data was read with, the core mod first. Empty for data
+    /// read without a mod list.
+    pub fn mods(&self) -> &[mods::ModInfo] {
+        &self.mod_sources
+    }
+
     pub(crate) fn fuel_explosion(
         &self,
         id: &str,
@@ -592,6 +632,15 @@ impl Catalog {
             }
         }
         build(Layers::Disk(root, &self.mod_files))
+    }
+
+    /// Resolve the region and building definitions for generated worlds once.
+    pub(crate) fn geography(&self) -> Result<&crate::overmap::geography::Geography> {
+        if let Some(rules) = self.geography.get() {
+            return Ok(rules);
+        }
+        let rules = self.optional("overmap", crate::overmap::geography::Geography::load)?;
+        Ok(self.geography.get_or_init(|| rules))
     }
 
     /// Share the resolved tool and recipe tables across campaigns using this
@@ -792,9 +841,40 @@ impl Catalog {
         &self.options
     }
 
+    /// What the player chose for this world, for its save. The mods are left
+    /// out, because the client keeps them with their fingerprint.
+    pub fn world_setup(&self) -> &crate::setup::WorldSetup {
+        &self.setup
+    }
+
+    pub(crate) fn with_world(&self, options: GameOptions, setup: crate::setup::WorldSetup) -> Self {
+        let data = self.unscaled.as_ref().unwrap_or(&self.monsters);
+        let resilience = options.asked_int("MONSTER_RESILIENCE", false);
+        let scaled = resilience.map(|percent| Arc::new(data.scaled(percent as u32)));
+        Self {
+            shared: Arc::clone(&self.shared),
+            unscaled: scaled.is_some().then(|| Arc::clone(data)),
+            monsters: scaled.unwrap_or_else(|| Arc::clone(data)),
+            groups: Arc::new(self.groups.at(&crate::mapgen::FirstDay::of(&options))),
+            options,
+            setup,
+        }
+    }
+
+    /// Whether the data of this mod is loaded. The core always is.
+    pub(crate) fn has_mod(&self, id: &str) -> bool {
+        id == "bn" || self.mod_sources.iter().any(|info| info.id == id)
+    }
+
     /// The highest intensity of a field.
     pub fn field_levels(&self, kind: FieldKind) -> u8 {
         self.climate.fields[&kind].levels()
+    }
+
+    /// BN's English name of every level of every effect.
+    pub fn effect_names(&self) -> impl Iterator<Item = &str> {
+        let names = self.effect_types.values().flat_map(|kind| &kind.names);
+        names.map(String::as_str).filter(|name| !name.is_empty())
     }
 
     pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
@@ -911,8 +991,18 @@ impl Catalog {
         self.clothing_mods.get(id)
     }
 
+    /// Whether furniture has the BN `workbench` data, which seats turn to.
+    pub fn is_workbench(&self, furniture: &str) -> bool {
+        self.benches().furniture(furniture).is_some()
+    }
+
     pub(crate) fn benches(&self) -> &workbench::Benches {
         &self.benches
+    }
+
+    /// Every text of the data that a terminal can show.
+    pub fn terminal_texts(&self) -> impl Iterator<Item = &str> {
+        self.terminal_texts.0.values().flatten().map(String::as_str)
     }
 
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
@@ -1067,6 +1157,7 @@ struct Source {
     #[serde(default, deserialize_with = "read_strings")]
     emissions: Option<BTreeSet<String>>,
     max_volume: Option<serde_json::Value>,
+    coverage: Option<u8>,
     comfort: Option<i16>,
     floor_bedding_warmth: Option<i32>,
     #[serde(flatten)]
@@ -1669,7 +1760,7 @@ impl Sources {
         );
         let (takedown, special_builds, builds) = builds_res?;
         static NEXT_CATALOG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let mut catalog = Catalog {
+        let shared = CatalogData {
             id: NEXT_CATALOG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             source: None,
             files: None,
@@ -1678,12 +1769,12 @@ impl Sources {
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
-            #[cfg(feature = "lua")]
             mod_sources: vec![],
             #[cfg(feature = "lua")]
             no_practice: false,
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
+            geography: Default::default(),
             recipes: Default::default(),
             held_parts: Default::default(),
             community: Default::default(),
@@ -1706,10 +1797,8 @@ impl Sources {
             furniture_tools,
             clothing_mods,
             tolerated,
-            groups: self.groups,
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
-            monsters,
             dressings: injuries.dressings(),
             injuries: injuries.rules,
             status: self.status,
@@ -1733,7 +1822,6 @@ impl Sources {
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
             healing_rate: self.healing_rate.unwrap_or(0.0002),
-            options,
             climate: self.climate,
             emissions: self.emissions,
             compactions: self.compactions,
@@ -1758,6 +1846,14 @@ impl Sources {
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),
+        };
+        let mut catalog = Catalog {
+            shared: Arc::new(shared),
+            options,
+            setup: Default::default(),
+            monsters: Arc::new(monsters),
+            unscaled: None,
+            groups: Arc::new(self.groups),
         };
         if let Some(settings) = self.region {
             catalog.region = settings.compile(&catalog).context("default region")?;
@@ -1830,6 +1926,7 @@ struct Fields {
     light_emitted: u16,
     emissions: BTreeSet<String>,
     max_volume: Option<serde_json::Value>,
+    coverage: u8,
     comfort: i16,
     bedding_warmth: i32,
     site: SiteRules,
@@ -1875,6 +1972,7 @@ impl Fields {
         if let Some(remove) = &source.delete.emissions {
             self.emissions.retain(|id| !remove.contains(id));
         }
+        self.coverage = source.coverage.unwrap_or(self.coverage);
         self.comfort = source.comfort.unwrap_or(self.comfort);
         self.bedding_warmth = source.floor_bedding_warmth.unwrap_or(self.bedding_warmth);
         if let Some(volume) = &source.max_volume {
@@ -1933,6 +2031,7 @@ impl Fields {
             id: id.to_owned(),
             name: self.name.context("missing name")?,
             max_volume_ml,
+            coverage: self.coverage,
             comfort: self.comfort,
             bedding_warmth: self.bedding_warmth,
             symbol,

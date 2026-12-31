@@ -5,9 +5,10 @@ mod diving;
 pub use diving::OxygenEffect;
 
 use super::{
-    items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome, World,
+    gates, items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome,
+    World,
 };
-use crate::{BodyPart, Direction, Distance, Point, MOVES_PER_TURN};
+use crate::{BodyPart, BodySite, Direction, Distance, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -94,8 +95,32 @@ impl World<'_> {
             .map_or(Posture::Standing, |m| m.posture)
     }
 
-    /// Mode changes are free, as with ToggleRun. The next action decides
-    /// how many movement points to spend at the selected pace.
+    /// The time that `avatar::set_movement_mode` takes to change between
+    /// standing, crouching and lying. A mech changes only its leg power.
+    pub(super) fn charge_posture(&mut self, from: Posture, to: Posture) {
+        use Posture::{Crouching, Prone, Standing};
+        let cost = match (from, to) {
+            (Standing, Crouching) | (Crouching, Standing) => 100,
+            (Crouching, Prone) | (Prone, Crouching) => 200,
+            (Standing, Prone) | (Prone, Standing) => 300,
+            _ => return,
+        };
+        if self.is_riding() || !self.in_wave(super::gates::POSTURE_MOVES) {
+            return;
+        }
+        let load = self.load();
+        let elapsed = self.elapsed_cost(cost);
+        self.advance_clock(Outcome::Waited, cost, elapsed, load);
+    }
+
+    /// Set up a posture without the time that the change takes.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn start_in_posture(&mut self, posture: Posture) {
+        self.mobility.as_mut().expect("mobility").posture = posture;
+    }
+
+    /// Older games change the posture for free. The next action decides how
+    /// many movement points to spend at the selected pace.
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
@@ -112,6 +137,7 @@ impl World<'_> {
             return Ok(());
         }
         let state = self.mobility.as_mut().context("mobility disabled")?;
+        let before = state.posture;
         if state.posture != posture || self.running {
             state.posture = posture;
             self.running = false;
@@ -121,6 +147,7 @@ impl World<'_> {
         if posture == Posture::Prone {
             self.stop_haul();
         }
+        self.charge_posture(before, posture);
         Ok(())
     }
 
@@ -172,6 +199,7 @@ impl World<'_> {
         {
             cost = (cost as f64 * (1. + f64::from(b.swim_bonus))) as i64;
         }
+        cost = (cost as f64 - self.stroke_bonus(s.strength)) as i64;
         if flotation
             && !self
                 .map
@@ -193,6 +221,36 @@ impl World<'_> {
             }
         });
         Some(cost.clamp(30, i64::from(u32::MAX)) as u32)
+    }
+
+    /// What fins on the feet and paws or webs on free hands take off the cost
+    /// (BN `Character::swim_speed`).
+    fn stroke_bonus(&self, strength: u8) -> f64 {
+        if !self.in_wave(gates::SM_SWIM_GEAR) {
+            return 0.;
+        }
+        let strength = f64::from(strength);
+        let count = |sites: [BodySite; 2], met: &dyn Fn(BodySite) -> bool| {
+            sites.into_iter().filter(|&site| met(site)).count()
+        };
+        let hands = count([BodySite::HandL, BodySite::HandR], &|site| {
+            !self.flag_covers(site, "ALLOWS_NATURAL_ATTACKS")
+        }) as f64
+            / 2.;
+        let palms: f64 = [
+            ("PAWS", 20. + 3. * strength),
+            ("PAWS_LARGE", 20. + 4. * strength),
+            ("WEBBED", 60. + 5. * strength),
+        ]
+        .into_iter()
+        .filter(|(id, _)| self.has_mutation(id))
+        .map(|(_, bonus)| bonus * hands)
+        .sum();
+        let fins = count([BodySite::FootL, BodySite::FootR], &|site| {
+            self.wears_flag_on(site, "FIN")
+        });
+        // BN halves whole moves for a single fin.
+        palms + (15. * strength * fins as f64 / 2.).floor()
     }
 
     pub(super) fn step_moves(&self, target: Point, base: u32, diagonal: bool) -> u32 {
@@ -252,6 +310,9 @@ impl World<'_> {
         if self.diving_enabled() {
             turns = self.breathe_from_tank(turns);
         }
+        if self.in_wave(gates::SM_REBREATHER) {
+            turns = self.breathe_from_mask(turns);
+        }
         let Some(oxygen) = self.oxygen() else {
             return;
         };
@@ -277,7 +338,10 @@ impl World<'_> {
     /// Whether a step onto this square picks up what lies there. The owner
     /// of the ground is a separate question.
     fn collects_at(&self, target: Point) -> bool {
-        !self.manual_pickup && !self.is_riding() && !self.hauling() && self.can_access_items(target)
+        self.auto_pickup_enabled()
+            && !self.is_riding()
+            && !self.hauling()
+            && self.can_access_items(target)
     }
 
     /// Deployed equipment of a mission is an item in CRT and furniture in BN.
@@ -346,7 +410,17 @@ impl World<'_> {
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
             let mut skip = self.theirs_at(target);
-            if self.survivor.is_some() && self.pickup_limit_capacity() {
+            // BN leaves a filled bucket without a question. An empty glass of
+            // the same kind can still be picked up.
+            if self.in_wave(crate::gates::B_OPEN_VESSELS) {
+                skip.extend(
+                    self.ground_batches_at(target)
+                        .filter(|&id| self.filled_bucket(id)),
+                );
+            }
+            // Without the option of the player only the limit of BN holds.
+            let limited = self.pickup_limit_capacity();
+            if self.survivor.is_some() && (limited || self.in_wave(crate::gates::CARRY_OVERLOAD)) {
                 let mut load = self.load();
                 let candidates: Vec<_> = self
                     .items
@@ -358,7 +432,11 @@ impl World<'_> {
                     .collect();
                 for (id, kind, count, contents) in candidates {
                     let (weight, volume) = self.physical_dimensions(id, kind, count, contents);
-                    if load.can_store(weight, volume, false) {
+                    let fits = match limited {
+                        true => load.can_store(weight, volume, false),
+                        false => load.can_lift(weight, true),
+                    };
+                    if fits {
                         load.weight_mg = load.weight_mg.saturating_add(weight);
                         load.volume_ml = load.volume_ml.saturating_add(volume);
                     } else {
@@ -367,9 +445,20 @@ impl World<'_> {
                     }
                 }
             }
-            let (stacks, ids) = self
+            let (mut stacks, ids) = self
                 .items
                 .take_at(target, |kind| leave.contains(&kind), &skip);
+            for (kind, count) in &mut stacks {
+                let batches = ids.iter().filter_map(|&id| self.items.batch(id));
+                let units = batches
+                    .filter(|(_, batch)| batch.kind == *kind)
+                    .flat_map(|(first, batch)| (first..).take(batch.units().into()))
+                    .filter_map(|id| self.instance(id))
+                    .map(|it| self.pickup_units(it))
+                    .fold(0, u32::saturating_add);
+                // A snapshot refuses a record above this limit.
+                *count = units.min(self.quantity_limit());
+            }
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

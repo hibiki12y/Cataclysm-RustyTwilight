@@ -4,6 +4,7 @@
 mod slot;
 mod state;
 
+pub(crate) use slot::latest_save;
 pub use slot::{protect_inputs, Autosave, Slot};
 
 use std::fs::{self, File};
@@ -12,14 +13,17 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, Catalog, Item, MapLibrary, Outcome, Point, Survivor, Wave, WeaponWear, ZombieKind,
+    setup::WorldSetup, BodyPart, Catalog, Item, MapLibrary, Outcome, Point, Survivor, Wave,
+    WeaponWear, ZombieKind,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{
     gear_for_key, panels::record::without_records, AimCursor, ItemMenu, Mode, Session,
 };
-use crate::mission::{CampaignRules, InjuryStart, Mission, PickupMode, ShelterKit, Start};
+use crate::mission::{
+    CampaignRules, InjuryStart, Mission, PickupMode, ShelterKit, Start, StartVersion,
+};
 
 const LEGACY_FORMAT: &str = "crt-save-v1";
 const FORMAT: &str = "crt-save-v2";
@@ -705,20 +709,48 @@ pub(crate) struct Checkpoint {
     /// The tutorial game. Such a save never takes the place of a campaign.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tutorial: bool,
+    /// The progress in the tutorial. The first tutorial had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) course: Option<crate::mission::tutorial::Course>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wandering_hordes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    /// The name and the options that the player chose for the world. The mods
+    /// are in `compatibility`. Omitted by a world without choices.
+    #[serde(default, skip_serializing_if = "WorldSetup::is_default")]
+    pub(crate) world: WorldSetup,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
+    /// The first web saves also used map_start, with a valley beneath the site.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scenario_world: bool,
+    /// Omitted by the first native web scenarios, which gave out loose knives.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scenario_outfits: bool,
+    /// Omitted by campaigns that began before garments could share a layer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    /// Old starts, and professions without holstered guns, omit this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_holsters: Vec<(u64, u64)>,
+    /// Some older starts kept only their guns inside holsters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_pouches: Vec<(u64, u64)>,
+    /// Older professions issued loose cells even after packing magazines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starting_cells: Vec<(u64, u64)>,
+    /// Earlier saves kept an oversized load as a separate pack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    capped_loads: Vec<(u64, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -731,6 +763,9 @@ pub(crate) struct Checkpoint {
     treat_disinfect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) character: Option<crt_core::character::CharacterOptions>,
+    /// Older starts laid the contents of the profession's items beside them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    packed_start: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     character_page: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -805,6 +840,17 @@ pub(crate) struct Checkpoint {
     pub(crate) compatibility: Option<crate::compat::Compatibility>,
 }
 
+impl Checkpoint {
+    /// The catalog on which this save opens: the loaded data under the
+    /// options of its world. None if the loaded one is right already.
+    pub(crate) fn world_catalog(&self, data: &Catalog) -> Result<Option<Catalog>> {
+        if self.world == *data.world_setup() {
+            return Ok(None);
+        }
+        Ok(Some(data.for_world(&self.world)?))
+    }
+}
+
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
     format: &'a str,
@@ -815,19 +861,37 @@ struct CheckpointRef<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     tutorial: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    course: Option<&'a crate::mission::tutorial::Course>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     wandering_hordes: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    #[serde(skip_serializing_if = "world_is_default")]
+    world: &'a WorldSetup,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    scenario_world: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    scenario_outfits: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared_layers: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     site: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     starting_floor: Option<StartingFloor>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_holsters: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_pouches: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    starting_cells: &'a [(u64, u64)],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    capped_loads: &'a [(u64, u16)],
     #[serde(skip_serializing_if = "Option::is_none")]
     quest_giver: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -840,6 +904,8 @@ struct CheckpointRef<'a> {
     treat_disinfect: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     character: Option<&'a crt_core::character::CharacterOptions>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    packed_start: bool,
     #[serde(skip_serializing_if = "is_zero")]
     character_page: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -907,6 +973,10 @@ struct CheckpointRef<'a> {
     state: Option<&'a state::MissionState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compatibility: Option<&'a crate::compat::Compatibility>,
+}
+
+fn world_is_default(world: &&WorldSetup) -> bool {
+    world.is_default()
 }
 
 fn powers_empty(p: &&crate::mission::PowerOptions) -> bool {
@@ -1153,6 +1223,13 @@ fn encode_envelope(game: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u
     Ok(compact)
 }
 
+/// The bytes of a save after a change in its text, with the right checksum.
+#[cfg(test)]
+pub(crate) fn forged(text: &str) -> Result<Vec<u8>> {
+    let save: FileContents = serde_json::from_str(text)?;
+    encode_envelope(&save.game, 0, u64::MAX)
+}
+
 /// Pretty while that fits, else compact. The checksum covers the compact text
 /// of `game`, so white space does not matter.
 #[cfg(test)]
@@ -1305,6 +1382,56 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             .instances()
             .map(|it| (data.item_id(it.kind), it.kind))
             .collect::<std::collections::BTreeMap<_, _>>();
+        if !initial.capped_loads().is_empty() {
+            serde_json::to_writer(&mut bytes, &("capped loads", initial.capped_loads()))?;
+        }
+        // Nested starting gear is absent from instances(). Preserve the
+        // original holster tag for both guns and pouched magazines.
+        for (tag, &(host, child)) in initial
+            .starting_holsters()
+            .iter()
+            .chain(initial.starting_pouches())
+            .map(|pair| ("holster", pair))
+            .chain(initial.starting_cells().iter().map(|pair| ("device", pair)))
+        {
+            let item = initial
+                .world
+                .nested(host)
+                .find(|it| it.id == child && it.parent == host)
+                .context("missing nested starting item")?;
+            let id = data.item_id(item.kind);
+            serde_json::to_writer(
+                &mut bytes,
+                &(
+                    tag,
+                    host,
+                    child,
+                    id,
+                    data.item_definition(id),
+                    data.weapon_stats(item.kind),
+                ),
+            )?;
+            items.insert(id, item.kind);
+        }
+        // The pairs name only guns, magazines and cells. A packed start also
+        // compares every other object that lies inside another one.
+        if initial.packed_start() {
+            for gear in initial.world.packed_gear() {
+                let id = data.item_id(gear.kind);
+                serde_json::to_writer(
+                    &mut bytes,
+                    &(
+                        "packed",
+                        gear.holder,
+                        gear.id,
+                        id,
+                        gear.amount,
+                        data.item_definition(id),
+                    ),
+                )?;
+                items.insert(id, gear.kind);
+            }
+        }
         for actor in initial.world.monsters() {
             let def = data.monster_definition(actor.kind.id());
             // Valley actors use their BN flags and faction data as well as
@@ -1363,10 +1490,39 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     if let Some(profile) = initial.character() {
         serde_json::to_writer(&mut bytes, &("character", profile))?;
     }
+    // The visible starting map alone cannot identify a generated overmap.
+    // Keep the original rule stream byte-for-byte for earlier web games.
+    let atlas = initial.world.scenario_fingerprint();
+    ensure!(
+        atlas.is_some() == initial.scenario_world(),
+        "scenario world does not match its generation rules"
+    );
+    if let Some(atlas) = atlas {
+        let seed = initial.seed().context("missing scenario world seed")?;
+        serde_json::to_writer(
+            &mut bytes,
+            &(
+                if initial.world.scenario_outfits() {
+                    "scenario_world_v2"
+                } else {
+                    "scenario_world_v1"
+                },
+                seed,
+                atlas,
+                initial.world.active_zone(),
+                initial.world.player(),
+            ),
+        )?;
+    }
     if let Some(sector) = &initial.sector {
         // Include every original sector placement and potential death drop,
         // even if the current survivor has already consumed it or returned home.
         serde_json::to_writer(&mut bytes, &("sector", rules(data, sector, revision)?))?;
+    }
+    // Worlds without choices keep the sum of the releases before them.
+    let options = &data.world_setup().options;
+    if !options.is_empty() {
+        serde_json::to_writer(&mut bytes, &("world options", options))?;
     }
     Ok(bytes.0)
 }
@@ -1433,6 +1589,19 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid campaign rules version"
     );
     ensure!(!game.tutorial || game.campaign, "invalid tutorial setting");
+    if !game.world.is_default() {
+        ensure!(
+            game.campaign
+                && !game.tutorial
+                && game.world.mods.is_empty()
+                && game.world.clone().checked()? == game.world,
+            "invalid world setup"
+        );
+    }
+    ensure!(
+        game.course.is_none() || game.tutorial,
+        "progress of a tutorial in another game"
+    );
     ensure!(
         !game.wandering_hordes
             || game
@@ -1447,13 +1616,12 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Community),
         "invalid random survivor setting"
     );
+    let campaign_mapgen = game.campaign
+        && crt_core::overmap::Frontier::supports_frontier_spawns(
+            game.campaign_rules.and_then(|r| r.wave()),
+        );
     ensure!(
-        !game.frontier_spawns
-            || (game.campaign
-                && !game.tutorial
-                && crt_core::overmap::Frontier::supports_frontier_spawns(
-                    game.campaign_rules.and_then(|r| r.wave()),
-                )),
+        !game.frontier_spawns || campaign_mapgen,
         "invalid frontier spawns setting"
     );
     if let Some(rules) = game.campaign_rules {
@@ -1478,6 +1646,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             ensure!(
                 has_character
                     && game.character.is_none()
+                    && game.world.is_default()
                     && game.ranged_kit.is_none()
                     && !game.water_kit
                     && !game.armor_kit
@@ -1494,6 +1663,32 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.character.is_none() || has_character,
         "invalid character setup"
+    );
+    ensure!(
+        !game.scenario_outfits || game.scenario_world,
+        "invalid scenario outfit setting"
+    );
+    ensure!(
+        !game.shared_layers || game.campaign,
+        "invalid clothing rule"
+    );
+    // Native scenarios use their own spawn tables. An imported survivor
+    // cannot have character options, even when it shares native travel.
+    ensure!(
+        !game.scenario_world
+            || (campaign_mapgen
+                && !game.frontier_spawns
+                && !game.wandering_hordes
+                && !game.random_npcs
+                && !game.guide
+                && game.character.as_ref().is_some_and(|c| c.map_start)
+                && game.site.is_none()
+                && game.quest_giver.is_none()
+                && game.starting_floor.is_none()
+                && game.shelter_item.is_none()
+                && !game.water_kit
+                && !game.armor_kit),
+        "invalid scenario world setting"
     );
     ensure!(
         if game.mode == Mode::Character {
@@ -1848,18 +2043,25 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Radiation)
                     && key == '#')
                 || (vehicles && matches!(key, '$' | 'e'))
+                // Up and down at the controls of an aircraft.
+                || (matches!(key, '<' | '>')
+                    && game.campaign_rules.is_some_and(|r| {
+                        r >= crate::mission::CampaignRules::Wave(crt_core::Wave::CURRENT)
+                    }))
                 || (game.powers.smart_purifier && key == 'p')
                 // The buyer of a supply drop can be persuaded.
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::SupplyDrop)
                     && key == 'p')
-                // A script can sell skills on the character screen.
+                // The character screen records scenario training toggles
+                // and skill purchases offered by approved scripts.
                 || (key == '%'
-                    && game
-                        .compatibility
-                        .as_ref()
-                        .is_some_and(|setup| !setup.approved_scripts().is_empty()))
+                    && ((game.scenario_world && game.character.is_some())
+                        || game
+                            .compatibility
+                            .as_ref()
+                            .is_some_and(|setup| !setup.approved_scripts().is_empty())))
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
@@ -1902,6 +2104,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
 
 /// Decide which data to load from the verified file. A valley save may use
 /// a partial catalog without any mapgen groups.
+impl Checkpoint {
+    /// A game of the tutorial that this one replaced. It cannot go on.
+    pub(crate) fn first_tutorial(&self) -> bool {
+        self.tutorial && self.course.is_none()
+    }
+}
+
 pub fn load(path: &Path) -> Result<Checkpoint> {
     slot::load(path)
 }
@@ -1981,25 +2190,51 @@ pub fn restore<'a>(
 }
 
 pub fn restore_authorized<'a>(
-    saved: Checkpoint,
+    mut saved: Checkpoint,
     data: &'a Catalog,
     maps: Option<&'a MapLibrary>,
     approved: &[String],
 ) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
-    let mut mission = Start {
+    if saved.world != *data.world_setup() {
+        return Err(crate::compat::Notice::new(
+            "다른 설정으로 만든 월드의 저장 파일입니다. 타이틀 화면이나 --load로 여세요",
+            "the save belongs to a world with other options. Open it from the title screen or with --load",
+        )
+        .into());
+    }
+    let chapter = saved.course.as_ref().map(|course| {
+        let chapter = crate::mission::tutorial::Chapter::find(&course.chapter);
+        chapter.context("unknown chapter of the tutorial")
+    });
+    let chapter = chapter.transpose()?;
+    ensure!(
+        saved.tutorial == chapter.is_some(),
+        "this save is from the tutorial before the current one"
+    );
+    // The candidate may replace the current map scripts long before its
+    // saved maps, rule fingerprint and UI state have passed validation.
+    #[cfg(feature = "lua")]
+    let mapgen = maps.map(MapLibrary::begin_mapgen_restore);
+    let start = Start {
         bn_import: saved
             .compatibility
             .as_ref()
             .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
-        tutorial: saved.tutorial,
+        loose_guns: saved.starting_holsters.is_empty(),
+        loose_magazines: saved.starting_pouches.is_empty(),
+        loose_cells: saved.starting_cells.is_empty(),
+        reject_overfilled_guns: saved.capped_loads.is_empty(),
+        tutorial: chapter,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
         frontier_spawns: Some(saved.frontier_spawns),
+        scenario_world: saved.scenario_world,
         powers: saved.powers,
         character: saved.character.as_ref(),
+        unpacked: !saved.packed_start,
         campaign_rules: saved
             .campaign_rules
             .unwrap_or(crate::mission::CampaignRules::Original),
@@ -2026,28 +2261,62 @@ pub fn restore_authorized<'a>(
         combat: saved.combat,
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
+        single_layers: !saved.shared_layers,
+    };
+    // The start as the game goes on from it, and the surface of one that
+    // begins away from it.
+    let build = |start: Start<'_>| -> Result<(Mission<'a>, Option<Mission<'a>>)> {
+        let mut mission = start.prepare_scenario(
+            data,
+            maps,
+            if saved.scenario_world && !saved.scenario_outfits {
+                StartVersion::LooseNpcOutfits
+            } else if !saved.scenario_world && saved.starting_floor.is_none() {
+                StartVersion::LegacyValley
+            } else {
+                StartVersion::Current
+            },
+        )?;
+        ensure!(
+            StartingFloor::of(&mission) == saved.starting_floor,
+            "changed scenario building or stairs"
+        );
+        crate::compat::restore_with_maps(
+            &mut mission,
+            data,
+            saved.compatibility.clone(),
+            approved,
+            maps,
+        )?;
+        if saved.limit_pickup_capacity {
+            mission.world.set_pickup_limit_capacity(true)?;
+        }
+        let mut surface = mission
+            .campaign
+            .as_ref()
+            .is_some_and(|c| c.starts_away())
+            .then(|| mission.clone());
+        mission.activate_start()?;
+        // The game itself goes on by the current rule.
+        for start in surface.iter_mut().chain([&mut mission]) {
+            start.world.set_single_layers(false);
+        }
+        Ok((mission, surface))
+    };
+    let (mut mission, mut surface) = build(start)?;
+    let mut found = rules(data, &mission, revision)?;
+    if found != saved.rules && saved.campaign && start.single_layers {
+        // For a few days new games had shared layers and did not say so.
+        #[cfg(feature = "lua")]
+        if let Some(maps) = maps {
+            maps.take_mapgen_notices();
+        }
+        (mission, surface) = build(Start {
+            single_layers: false,
+            ..start
+        })?;
+        found = rules(data, &mission, revision)?;
     }
-    .prepare_scenario(data, maps, saved.starting_floor.is_none())?;
-    ensure!(
-        StartingFloor::of(&mission) == saved.starting_floor,
-        "changed scenario building or stairs"
-    );
-    crate::compat::restore_with_maps(
-        &mut mission,
-        data,
-        saved.compatibility.clone(),
-        approved,
-        maps,
-    )?;
-    if saved.limit_pickup_capacity {
-        mission.world.set_pickup_limit_capacity(true)?;
-    }
-    let surface = mission
-        .campaign
-        .as_ref()
-        .is_some_and(|c| c.starts_away())
-        .then(|| mission.clone());
-    mission.activate_start()?;
     if let Some(state) = &saved.state {
         ensure!(
             mission.world.wave() == state.world_wave(),
@@ -2055,10 +2324,31 @@ pub fn restore_authorized<'a>(
         );
     }
     ensure!(
-        rules(data, &mission, revision)? == saved.rules,
+        found == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
+    ensure!(
+        mission.packed_start() == saved.packed_start,
+        "save data mismatch for the starting outfit"
+    );
     let mut session = Session::new(mission);
+    session.course = saved.course.take();
+    ensure!(
+        session.initial.starting_holsters() == saved.starting_holsters,
+        "changed starting holsters"
+    );
+    ensure!(
+        session.initial.starting_pouches() == saved.starting_pouches,
+        "changed starting pouches"
+    );
+    ensure!(
+        session.initial.starting_cells() == saved.starting_cells,
+        "changed starting cells"
+    );
+    ensure!(
+        session.initial.capped_loads() == saved.capped_loads,
+        "changed capped loads"
+    );
     if let Some(state) = &saved.state {
         if let Some(base) = surface {
             session.mission = base;
@@ -2073,6 +2363,7 @@ pub fn restore_authorized<'a>(
     } else {
         replay_actions(&mut session, &saved, revision)?;
     }
+    session.note_watch = crate::map_notes::auto::NoteWatch::new(&session.mission);
     ensure!(
         !matches!(saved.mode, Mode::Treat | Mode::Rest) || !session.mission.phase.finished(),
         "cannot treat after the mission has ended"
@@ -2085,8 +2376,13 @@ pub fn restore_authorized<'a>(
         saved.menu.power.is_none() || session.battery_controls_enabled(),
         "cannot change battery charge after the mission has ended"
     );
+    if let Some(drop) = &mut saved.menu.drop {
+        drop.restore_marks(&session.mission.world)?;
+    }
     ensure!(
         (!(saved.menu.deploying || saved.menu.confirm_meal) || !session.mission.phase.finished())
+            && (saved.menu.pickup.is_none()
+                || session.mission.asks_at_pickup() && !session.mission.phase.finished())
             && saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );
@@ -2111,7 +2407,7 @@ pub fn restore_authorized<'a>(
     session.character_offset = saved.character_offset;
     if let Some(menu) = saved.crafting {
         ensure!(
-            menu.valid(&session.mission, saved.mode),
+            menu.valid_for(&session, saved.mode),
             "invalid recipe selection"
         );
         session.crafting = menu;
@@ -2128,7 +2424,7 @@ pub fn restore_authorized<'a>(
     }
     if let Some(menu) = saved.homestead {
         ensure!(
-            menu.valid(&session.mission, saved.mode),
+            menu.valid_for(&session, saved.mode),
             "invalid homestead selection"
         );
         session.homestead = menu;
@@ -2187,6 +2483,13 @@ pub fn restore_authorized<'a>(
     if let Some(menu) = list {
         session.restore_panel(menu)?;
     }
+    session.resume_sleep_question()?;
+    // Older scenario saves can retain a closed peek in the last action.
+    session.finish_inactive_peek();
+    #[cfg(feature = "lua")]
+    if let Some(mapgen) = mapgen {
+        mapgen.commit();
+    }
     Ok(session)
 }
 
@@ -2207,14 +2510,24 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
         tutorial: session.initial.tutorial().is_some(),
+        course: session.course.as_ref(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         random_npcs: session.initial.world.random_npcs_chosen(),
+        world: data.world_setup(),
         frontier_spawns: session
             .initial
             .campaign
             .as_ref()
             .is_some_and(|c| c.frontier_spawns),
+        scenario_world: session.initial.scenario_world(),
+        scenario_outfits: session.initial.world.scenario_outfits(),
+        shared_layers: session
+            .initial
+            .campaign
+            .as_ref()
+            .is_some_and(|c| !c.single_layers)
+            && session.initial.world.layer_penalties_enabled(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
@@ -2223,6 +2536,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .campaign
             .as_ref()
             .and_then(|c| c.options.as_ref()),
+        packed_start: session.initial.packed_start(),
         character_page: session.character_page,
         character_offset: session.character_offset,
         crafting: (session.mode == Mode::Crafting).then_some(&session.crafting),
@@ -2250,6 +2564,10 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .as_ref()
             .and_then(|c| c.quest_giver.as_deref()),
         starting_floor: StartingFloor::of(&session.initial),
+        starting_holsters: session.initial.starting_holsters(),
+        starting_pouches: session.initial.starting_pouches(),
+        starting_cells: session.initial.starting_cells(),
+        capped_loads: session.initial.capped_loads(),
         site: session
             .initial
             .campaign
@@ -2340,6 +2658,297 @@ mod tests {
         assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
     }
 
+    /// A late rejection must leave the current game's Lua maps usable.
+    /// Attach a real override for BN's slime pit, reject a changed rules
+    /// fingerprint, then load the valid unscripted checkpoint.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn failed_slot_restore_preserves_lua_mapgen() {
+        let (data, maps) = crate::client::tests::checkout();
+        let _room = maps.isolated_scripts();
+        let session = crate::client::tests::campaign(CampaignRules::default(), None);
+        let bytes = encode(data, &session).unwrap();
+        assert!(!maps.has_map(data, "slimepit"));
+
+        let dir =
+            std::env::temp_dir().join(format!("crt-checkpoint-mapgen-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("base")).unwrap();
+        fs::create_dir(dir.join("test")).unwrap();
+        fs::write(
+            dir.join("base/modinfo.json"),
+            r#"[
+                {"type":"MOD_INFO","id":"base","name":"base","core":true},
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}
+            ]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/modinfo.json"),
+            r#"[{"type":"MOD_INFO","id":"test","name":"test","dependencies":["base"],"lua_api_version":2}]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/main.lua"),
+            r#"game.mapgen_functions.slimepit = function(_, map) map:draw_fill_background("t_floor") end"#,
+        )
+        .unwrap();
+        let runtime = crt_core::mods::ModIndex::discover(&dir)
+            .unwrap()
+            .resolve(&["test"])
+            .unwrap()
+            .load_with_maps()
+            .unwrap()
+            .0
+            .start_lua(&["test"])
+            .unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+        assert!(maps.has_map(data, "slimepit"));
+        let mut invalid = parse(&bytes).unwrap();
+        invalid.rules ^= 1;
+        let error = restore_authorized(invalid, data, Some(maps), &[])
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("save data mismatch"));
+        let pit = maps.build(data, "slimepit", 7).unwrap();
+        assert_eq!(pit.at(Point { x: 1, y: 1 }).unwrap().terrain.id, "t_floor");
+        restore_authorized(parse(&bytes).unwrap(), data, Some(maps), &[]).unwrap();
+        assert!(!maps.has_map(data, "slimepit"));
+    }
+
+    /// Rebuild each version of the police outfit. Loose items keep their
+    /// ids. Reject changed starting pairs even after drawing the gun.
+    #[test]
+    fn scenario_holsters_restore_the_original_pairs_or_loose_guns() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "cop".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            unpacked: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps))?);
+        let &[(host, gun)] = game.initial.starting_holsters() else {
+            anyhow::bail!("expected one police pistol");
+        };
+        let &[(pouch, first), (other, second)] = game.initial.starting_pouches() else {
+            anyhow::bail!("expected two pouched magazines");
+        };
+        assert_eq!(pouch, other);
+        let cells = game.initial.starting_cells().to_vec();
+        assert_eq!(cells.len(), 3);
+        let loose = Start {
+            loose_cells: true,
+            ..start
+        };
+        let loose = Session::new(loose.build(data, Some(maps))?);
+        let bytes = encode(data, &loose)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.initial.starting_holsters(), [(host, gun)]);
+        assert_eq!(
+            loaded.initial.starting_pouches(),
+            [(pouch, first), (pouch, second)]
+        );
+        assert!(loaded.initial.starting_cells().is_empty());
+        for &(tool, cell) in &cells {
+            let world = &loaded.mission.world;
+            assert!(world.can_load_tool_cell(tool));
+            assert!(world.instance(cell).is_some());
+            assert_eq!(world.battery(cell).unwrap().charges, 300);
+        }
+        let intermediate = Start {
+            loose_magazines: true,
+            loose_cells: true,
+            ..start
+        };
+        let intermediate = Session::new(intermediate.build(data, Some(maps))?);
+        let bytes = encode(data, &intermediate)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.initial.starting_holsters(), [(host, gun)]);
+        assert!(loaded.initial.starting_pouches().is_empty());
+        assert_eq!(loaded.mission.world.nested(pouch).count(), 0);
+        for id in [first, second] {
+            assert!(loaded.mission.world.instance(id).is_some());
+            assert_eq!(loaded.mission.world.magazine_load(id).unwrap().1, 12);
+        }
+        let old = Start {
+            loose_guns: true,
+            loose_magazines: true,
+            loose_cells: true,
+            ..start
+        };
+        let old = Session::new(old.build(data, Some(maps))?);
+        let bytes = encode(data, &old)?;
+        let mut loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert!(loaded.initial.starting_holsters().is_empty());
+        assert!(loaded.initial.starting_pouches().is_empty());
+        assert!(loaded.mission.world.quick_draws().is_empty());
+        let loose = loaded
+            .mission
+            .world
+            .ranged_weapon(gun)
+            .context("missing loose pistol")?;
+        assert_eq!(loose.rounds, 12);
+        loaded.replay(&format!(";{gun}e"))?;
+        assert_eq!(loaded.mission.world.weapon_instance(), Some(gun));
+
+        game.key('*')?;
+        let row = crate::view::panels::current(&game, crate::view::Language::En)
+            .unwrap()
+            .rows[0]
+            .id;
+        game.pick("fire", row, '.')?;
+        let bytes = encode(data, &game)?;
+        let loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert_eq!(loaded.mission.world.wielded_ranged(), Some(loose));
+        assert_eq!(parse(&bytes)?.starting_holsters, [(host, gun)]);
+        assert_eq!(
+            parse(&bytes)?.starting_pouches,
+            [(pouch, first), (pouch, second)]
+        );
+        assert_eq!(parse(&bytes)?.starting_cells, cells);
+        let mut swapped = cells.clone();
+        swapped[0].1 = cells[1].1;
+        swapped[1].1 = cells[0].1;
+        for pairs in [vec![], vec![cells[0]; 3], swapped] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_cells = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed device cells accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting cells",
+                "{message}"
+            );
+        }
+        for pairs in [
+            vec![],
+            vec![(pouch, first); 2],
+            vec![(host, first), (pouch, second)],
+        ] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_pouches = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed pouch pairs accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting pouches",
+                "{message}"
+            );
+        }
+        for pairs in [
+            vec![],
+            vec![(host, gun + 1)],
+            vec![(gun, host)],
+            vec![(host, gun); 2],
+        ] {
+            let mut invalid = parse(&bytes)?;
+            invalid.starting_holsters = pairs;
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed starting pairs accepted")?;
+            let message = error.to_string();
+            assert!(
+                message.contains("save data mismatch") || message == "changed starting holsters",
+                "{message}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Reopen both Police Sniper starts after drawing the M24. A save from
+    /// before the capacity fix must keep its empty gun and both loose packs.
+    #[test]
+    fn sniper_preserves_the_original_load_across_restore() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "sniper_police".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        // A packed rifle never asks for more rounds than it holds.
+        for (legacy, unpacked) in [(true, true), (false, true), (false, false)] {
+            let start = Start {
+                campaign: true,
+                scenario_world: true,
+                reject_overfilled_guns: legacy,
+                unpacked,
+                seed: Some(42),
+                character: Some(&character),
+                survivor: Some(Survivor::new(data)),
+                combat: true,
+                ranged: true,
+                injury_start: Some(crate::mission::InjuryStart::default()),
+                ..Default::default()
+            };
+            let mut game = Session::new(start.build(data, Some(maps))?);
+            let fresh = encode(data, &game)?;
+            game = decode_with_maps(&fresh, data, maps)?;
+            assert!(fresh == encode(data, &game)?);
+            game.key('*')?;
+            let panel = crate::view::panels::current(&game, crate::view::Language::En).unwrap();
+            let rifle = panel
+                .rows
+                .iter()
+                .find(|r| r.cells[0].contains("M24"))
+                .context("missing M24")?;
+            game.pick("fire", rifle.id, '.')?;
+            let bytes = encode(data, &game)?;
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert!(bytes == encode(data, &loaded)?);
+            let world = &loaded.mission.world;
+            let gun = world.wielded_ranged().context("missing drawn rifle")?;
+            assert_eq!(world.item_id(gun.weapon), "M24");
+            assert_eq!(gun.rounds, if legacy { 0 } else { 5 });
+            let packs = world
+                .instances()
+                .filter(|it| it.position.is_none() && world.item_id(it.kind) == "308")
+                .map(|it| world.loose_rounds(it.id).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(packs, vec![20; if legacy { 2 } else { 1 }]);
+            let id = world.weapon_instance().unwrap();
+            let mut invalid = parse(&bytes)?;
+            let uncapped = legacy || !unpacked;
+            if uncapped {
+                assert!(invalid.capped_loads.is_empty());
+                invalid.capped_loads.push((id, 5));
+            } else {
+                assert_eq!(invalid.capped_loads, [(id, 5)]);
+                invalid.capped_loads[0].1 = 4;
+            }
+            let error = restore(invalid, data, Some(maps))
+                .err()
+                .context("changed load accepted")?;
+            assert!(error.to_string().contains(if legacy {
+                "save data mismatch"
+            } else {
+                "changed capped loads"
+            }));
+        }
+        Ok(())
+    }
+
     /// The same release wrote valley-only saves before scenario buildings.
     /// Regenerate both versions and reject a changed flight of stairs.
     #[test]
@@ -2360,7 +2969,9 @@ mod tests {
             injury_start: Some(crate::mission::InjuryStart::default()),
             ..Default::default()
         };
-        let mut old = start.prepare_scenario(data, Some(maps), true).unwrap();
+        let mut old = start
+            .prepare_scenario(data, Some(maps), StartVersion::LegacyValley)
+            .unwrap();
         old.activate_start().unwrap();
         let bytes = encode(data, &Session::new(old)).unwrap();
         let saved = parse(&bytes).unwrap();
@@ -2379,6 +2990,344 @@ mod tests {
         assert!(error
             .to_string()
             .contains("changed scenario building or stairs"));
+    }
+
+    /// Earlier web survivors also used map_start. Resume the same character
+    /// and seed in both worlds, then re-sign edits that switch their generator
+    /// or move the starting area's arrival past the first turn.
+    #[test]
+    fn scenario_world_preserves_earlier_web_saves_and_rejects_a_swapped_start() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            name: Some("Lee".into()),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        for (scenario_world, zone) in [(false, "valley"), (true, "bn/start")] {
+            let start = Start {
+                campaign: true,
+                scenario_world,
+                frontier_spawns: Some(!scenario_world),
+                seed: Some(42),
+                character: Some(&character),
+                survivor: Some(Survivor::new(data)),
+                combat: true,
+                ranged: true,
+                injury_start: Some(crate::mission::InjuryStart::default()),
+                ..Default::default()
+            };
+            let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+            game.key('.').unwrap();
+            let bytes = encode(data, &game).unwrap();
+            let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(raw["game"]["character"]["map_start"], true);
+            assert_eq!(raw["game"].get("scenario_world").is_some(), scenario_world);
+            assert_eq!(
+                raw["game"].get("scenario_outfits").is_some(),
+                scenario_world
+            );
+            assert_eq!(
+                raw["game"].get("frontier_spawns").is_some(),
+                !scenario_world
+            );
+            // Only a save from before garments could share a layer has none.
+            assert_eq!(raw["game"]["shared_layers"], true);
+            let loaded = decode_with_maps(&bytes, data, maps).unwrap();
+            assert_eq!(loaded.mission.seed(), Some(42));
+            assert_eq!(loaded.mission.scenario_world(), scenario_world);
+            assert_eq!(loaded.mission.world.active_zone(), zone);
+            assert!(encode(data, &loaded).unwrap() == bytes);
+
+            let mut switched = raw.clone();
+            if scenario_world {
+                let fields = switched["game"].as_object_mut().unwrap();
+                fields.remove("scenario_world");
+                fields.remove("scenario_outfits");
+            } else {
+                switched["game"]["scenario_world"] = true.into();
+            }
+            switched["game"]["frontier_spawns"] = scenario_world.into();
+            let invalid = signed(switched).unwrap();
+            let error = restore(parse(&invalid).unwrap(), data, Some(maps))
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
+            if !scenario_world {
+                let mut invalid = raw;
+                invalid["game"]["scenario_outfits"] = true.into();
+                let error = parse(&signed(invalid).unwrap()).err().unwrap();
+                assert_eq!(error.to_string(), "invalid scenario outfit setting");
+                continue;
+            }
+            for field in [
+                "frontier_spawns",
+                "random_npcs",
+                "wandering_hordes",
+                "guide",
+            ] {
+                let mut tampered = raw.clone();
+                tampered["game"][field] = true.into();
+                let error = parse(&signed(tampered).unwrap()).err().unwrap();
+                assert_eq!(error.to_string(), "invalid scenario world setting");
+            }
+            let mut no_start = raw.clone();
+            no_start["game"]["character"]["map_start"] = false.into();
+            let error = parse(&signed(no_start).unwrap()).err().unwrap();
+            assert_eq!(error.to_string(), "invalid scenario world setting");
+            let mut late = raw;
+            late["game"]["state"]["world"]["lifecycle"]["zones"][zone]["arrived"] = 1.into();
+            let error = decode_with_maps(&signed(late).unwrap(), data, maps)
+                .err()
+                .unwrap();
+            assert!(
+                format!("{error:#}").contains("invalid arrival time"),
+                "{error:#}"
+            );
+        }
+    }
+
+    /// Native web saves share a release number. Rebuild all three outfits,
+    /// replay a drink and reject changes to the original bottle or NPC rule.
+    #[test]
+    fn scenario_outfits_round_trip_without_upgrading_old_saves() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        for (version, packed, gear) in [
+            (StartVersion::LooseNpcOutfits, false, false),
+            (StartVersion::Current, true, false),
+            (StartVersion::Current, true, true),
+        ] {
+            // Two servings fill the bottle, one is the default of the type.
+            let water = if gear { 2 } else { 1 };
+            let start = Start {
+                unpacked: !gear,
+                ..start
+            };
+            let mut mission = start.prepare_scenario(data, Some(maps), version)?;
+            mission.activate_start()?;
+            let bytes = encode(data, &Session::new(mission))?;
+            let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(raw["game"].get("scenario_outfits").is_some(), packed);
+            assert_eq!(parse(&bytes)?.packed_start, gear);
+            let mut loaded = decode_with_maps(&bytes, data, maps)?;
+            assert_eq!(loaded.initial.world.scenario_outfits(), packed);
+            assert_eq!(loaded.mission.world.scenario_outfits(), packed);
+            assert!(bytes == encode(data, &loaded)?);
+            let world = &loaded.mission.world;
+            let bottle = world
+                .instances()
+                .find(|it| it.position.is_none() && world.item_id(it.kind) == "bottle_plastic")
+                .context("missing starting bottle")?
+                .id;
+            assert_eq!(world.contents(bottle).unwrap().charges, water);
+            loaded.replay(&format!(";{bottle}!."))?;
+            let resumed = decode_with_maps(&encode(data, &loaded)?, data, maps)?;
+            assert_eq!(
+                resumed.mission.world.contents(bottle).map(|s| s.charges),
+                gear.then_some(1)
+            );
+
+            let mut changed = parse(&bytes)?;
+            changed.packed_start = !gear;
+            let error = restore(changed, data, Some(maps))
+                .err()
+                .context("changed outfit accepted")?;
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
+            let mut swapped = parse(&bytes)?;
+            swapped.scenario_outfits = !packed;
+            let error = restore(swapped, data, Some(maps))
+                .err()
+                .context("changed outfit rule accepted")?;
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
+        }
+        Ok(())
+    }
+
+    /// What: a new game whose clothes share a layer opens even if its save does
+    /// not say so, and says so from then on. Why: the builds between the new
+    /// clothing rule and its mark wrote such saves. How: take the mark out of a
+    /// new save of a teacher, who wears two things on one layer. With another
+    /// rule sum, neither start fits and the save is refused as before.
+    #[test]
+    fn a_save_without_the_mark_of_shared_layers_opens() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            profession: "teacher".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let build = |single_layers| -> Result<Vec<u8>> {
+            let start = Start {
+                single_layers,
+                ..start
+            };
+            encode(data, &Session::new(start.build(data, Some(maps))?))
+        };
+        let (older, newer) = (build(true)?, build(false)?);
+        let mut raw: serde_json::Value = serde_json::from_slice(&newer)?;
+        let fields = raw["game"].as_object_mut().context("no game")?;
+        assert_eq!(fields.remove("shared_layers"), Some(true.into()));
+        assert_ne!(parse(&older)?.rules, parse(&newer)?.rules);
+        let unmarked = signed(raw)?;
+        let loaded = restore(parse(&unmarked)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == newer);
+        let loaded = restore(parse(&older)?, data, Some(maps))?;
+        assert!(encode(data, &loaded)? == older);
+        let mut other = parse(&unmarked)?;
+        other.rules ^= 1;
+        let error = restore(other, data, Some(maps)).err();
+        let error = error.context("changed rules accepted")?.to_string();
+        assert!(error.contains("save data mismatch"), "{error}");
+        Ok(())
+    }
+
+    /// What: a new game opens again if a wall gave way to a vehicle while its
+    /// start was built. Why: the save recorded that wall as an edit of the
+    /// survivor, the fresh map had no wall any more, and the game refused its
+    /// own first save. How: a trencher stands in a brick wall of this field.
+    #[test]
+    fn a_start_with_a_vehicle_in_a_wall_opens_again() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "wilderness".into(),
+            profession: "trapper".into(),
+            location: Some("sloc_field".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(54),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps))?);
+        for _ in 0..2 {
+            let bytes = encode(data, &session)?;
+            let raw: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let site = &raw["game"]["state"]["world"]["settlement"]["zones"]["bn/start"];
+            let edit = &site["changes"]["467"];
+            assert_eq!(edit["original"]["terrain"], "t_brick_wall");
+            assert_eq!(edit["current"]["terrain"], "t_dirt");
+            let loaded = decode_with_maps(&bytes, data, maps)?;
+            assert!(bytes == encode(data, &loaded)?);
+            session.key('.')?;
+        }
+        Ok(())
+    }
+
+    /// What: a new scenario-world Soldier starts wearing both `gloves_liner`
+    /// and `gloves_tactical`, keeps `gloves_liner` worn when toggling
+    /// `gloves_tactical`, and round-trips through checkpoint encode/decode.
+    /// Why: web/scenario games use `scenario_world: true` and packed outfits,
+    /// which previously left `gloves_tactical` unworn. How: build an `evacuee`
+    /// `soldier` scenario start at seed 42, toggle `gloves_tactical` off and
+    /// on, and compare encoded bytes across reloads.
+    #[test]
+    fn a_new_scenario_soldier_layers_gloves_across_save_and_load() -> Result<()> {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "evacuee".into(),
+            profession: "soldier".into(),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps))?);
+        let find = |s: &Session<'_>, id: &str| {
+            s.mission
+                .world
+                .instances()
+                .find(|it| s.mission.world.item_id(it.kind) == id)
+                .expect("glove")
+        };
+        let liner = find(&session, "gloves_liner");
+        let outer = find(&session, "gloves_tactical");
+        assert!(liner.equipped);
+        assert!(outer.equipped);
+        assert_eq!(session.mission.world.gloves_instance(), Some(outer.id));
+
+        let bytes = encode(data, &session)?;
+        let mut loaded = decode_with_maps(&bytes, data, maps)?;
+        assert!(bytes == encode(data, &loaded)?);
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(find(&loaded, "gloves_tactical").equipped);
+
+        loaded.replay(&format!(";{}e", outer.id))?;
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(!find(&loaded, "gloves_tactical").equipped);
+        assert_eq!(loaded.mission.world.gloves_instance(), Some(liner.id));
+
+        loaded.replay(&format!(";{}e", outer.id))?;
+        assert!(find(&loaded, "gloves_liner").equipped);
+        assert!(find(&loaded, "gloves_tactical").equipped);
+        assert_eq!(loaded.mission.world.gloves_instance(), Some(outer.id));
+
+        let after = encode(data, &loaded)?;
+        let reloaded = decode_with_maps(&after, data, maps)?;
+        assert!(after == encode(data, &reloaded)?);
+        session.key('.')?;
+        let next = encode(data, &session)?;
+        assert!(next == encode(data, &decode_with_maps(&next, data, maps)?)?);
+        Ok(())
     }
 
     /// A new game butchers a person as a job, which tells its result itself.

@@ -1,6 +1,8 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 mod accost;
+mod journal;
+pub(crate) use journal::{sheet as journal_sheet, JournalSheet};
 pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
@@ -19,6 +21,93 @@ use crt_core::{
     BodyPart, Catalog, Point, World,
 };
 use unicode_width::UnicodeWidthStr;
+
+/// Only close examination by a skilled survivor gives exact limb health.
+pub(crate) fn health(hp: u16, max: u16, precise: bool) -> String {
+    if precise {
+        return format!("{hp}/{max}");
+    }
+    let bars = (u32::from(hp) * 5).div_ceil(u32::from(max.max(1))).min(5) as usize;
+    format!("{}{}", "|".repeat(bars), ".".repeat(5 - bars))
+}
+
+/// Visible equipment and attitude for V and the creature tab in LOOK.
+/// A distant observation never lists pocket contents, stock or injuries
+/// that need a medical examination.
+pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> String {
+    let tr = |ko, en| lang.text(ko, en);
+    let mut lines = Vec::new();
+    if !world.inattentive() {
+        if let Some(parts) = npc.profile().and_then(|p| p.parts.as_ref()) {
+            for (part, state) in parts.iter() {
+                lines.push(format!(
+                    "{} {}",
+                    lang.body_part(part),
+                    health(state.hp, state.max, false)
+                ));
+            }
+        } else {
+            lines.push(format!(
+                "{} {}",
+                tr("체력", "Health"),
+                health(npc.hp, npc.max_hp(), false)
+            ));
+        }
+    }
+    lines.extend(resident_gear(world, npc, lang));
+    lines.push(resident_attitude(world, npc, lang).to_owned());
+    lines.join(" · ")
+}
+
+/// What a resident visibly wields and wears.
+pub(super) fn resident_gear(world: &World, npc: &Npc, lang: Language) -> [String; 2] {
+    let tr = |ko, en| lang.text(ko, en);
+    let item_name = |&id| {
+        world
+            .cargo_item(id)
+            .map(|it| lang.item_name_of(world, it.kind))
+    };
+    let none = tr("없음", "Nothing");
+    let weapon = npc
+        .gear
+        .as_ref()
+        .and_then(|g| g.weapon.as_ref())
+        .and_then(item_name);
+    let worn = npc
+        .gear
+        .iter()
+        .flat_map(|g| &g.worn)
+        .filter_map(item_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    [
+        format!(
+            "{} {}",
+            tr("들고 있는 것:", "Wielding:"),
+            weapon.unwrap_or(none)
+        ),
+        format!(
+            "{} {}",
+            tr("착용:", "Wearing:"),
+            if worn.is_empty() { none } else { &worn }
+        ),
+    ]
+}
+
+pub(super) fn resident_attitude(world: &World, npc: &Npc, lang: Language) -> &'static str {
+    let tr = |ko, en| lang.text(ko, en);
+    if world.inattentive() {
+        tr("사람입니다.", "It is a person.")
+    } else if matches!(world.resident_mood(npc.id), Some(ResidentMood::Fleeing(_))) {
+        tr("당신에게서 도망가려함.", "Is trying to flee from you.")
+    } else if npc.hostile {
+        tr("당신을 죽이려함.", "Is trying to kill you.")
+    } else if world.is_player_ally(npc.id) {
+        tr("당신의 친구.", "Is your friend.")
+    } else {
+        tr("중립적 상태", "Is neutral.")
+    }
+}
 
 impl Language {
     pub(super) fn dave_reply(self, choice: crt_core::community::DaveReply) -> &'static str {
@@ -58,8 +147,8 @@ impl Language {
 
     fn duty(self, duty: Duty) -> &'static str {
         match duty {
-            Duty::Guard => self.text("경계", "Guarding"),
-            Duty::Follow => self.text("동행", "Following"),
+            Duty::Guard => self.text("경비 중", "Guarding"),
+            Duty::Follow => self.text("따라감", "Following"),
             Duty::Settled => self.text("정착", "Settled"),
             Duty::Forage => self.text("채집", "Foraging"),
         }
@@ -70,10 +159,10 @@ impl Language {
             LaborKind::Sort => self.text("물품 정리", "Sort items"),
             LaborKind::Till => self.text("밭 갈기", "Till plots"),
             LaborKind::ChopTrees => self.text("벌목", "Chop trees"),
-            LaborKind::ChopPlanks => self.text("판자 켜기", "Chop planks"),
-            LaborKind::Fish => self.text("낚시", "Fish"),
+            LaborKind::ChopPlanks => self.text("널빤지 제작", "Chop planks"),
+            LaborKind::Fish => self.text("낚시하기", "Fish"),
             LaborKind::Mine => self.text("채광", "Mine"),
-            LaborKind::Butcher => self.text("도축", "Butcher"),
+            LaborKind::Butcher => self.text("시체 해체", "Butcher"),
             LaborKind::Dissect => self.text("해부", "Dissect"),
             LaborKind::Build => self.text("건설", "Build"),
         }
@@ -82,7 +171,7 @@ impl Language {
     fn topic(self, input: CommunityInput) -> &'static str {
         use CommunityInput::*;
         match input {
-            Talk => self.text("대화", "Talk"),
+            Talk => self.text("대화하기", "Talk"),
             Dave(choice) => self.dave_reply(choice),
             Persuade => self.text("설득", "Persuade"),
             Intimidate => self.text("위협", "Intimidate"),
@@ -315,7 +404,7 @@ impl Language {
                     };
                     action.push_str(&format!(" · {label}"));
                 }
-                let site = location(self.text("산장", "Cabin"));
+                let site = location(self.text("오두막", "Cabin"));
                 format!("{site}{action}")
             }
         }
@@ -358,7 +447,109 @@ impl Language {
         }
     }
 
-    fn mission_goal(self, data: &Catalog, goal: &Goal, kills: u32, required: u32) -> String {
+    /// The two opening objectives can be in different regions. Resolve the
+    /// actual site before describing its direction from the player's region.
+    fn opening_status(self, game: &Mission, id: &str, goal: &Goal) -> &'static str {
+        let target = match goal {
+            Goal::Visit(id) => id,
+            Goal::Assignment(job) => &job.map,
+            _ => return self.text("소지품에 추가", "Pick up"),
+        };
+        if game.scenario_world() {
+            return self.scenario_bearing(game, id);
+        }
+        let Some(at) = game.campaign.as_ref().and_then(|c| {
+            c.field_route
+                .iter()
+                .find_map(|(&pos, site)| (site.id == *target).then_some(pos))
+        }) else {
+            // Legacy campaigns without an explicit route used the eastern exit.
+            return self.text("동쪽", "East");
+        };
+        self.region_bearing(game.region_coord(), at)
+    }
+
+    fn scenario_bearing(self, game: &Mission, id: &str) -> &'static str {
+        let Some([_, _, z]) = game.world.scenario_marker(id) else {
+            return self.text("위치 미상", "Unknown location");
+        };
+        if let Some(direction) = game.world.scenario_bearing(id) {
+            return self.compass_name(direction);
+        }
+        match z.cmp(&i32::from(game.world.elevation())) {
+            std::cmp::Ordering::Less => self.text("아래층", "Below"),
+            std::cmp::Ordering::Greater => self.text("위층", "Above"),
+            std::cmp::Ordering::Equal => self.text("현재 구역", "Here"),
+        }
+    }
+
+    fn region_bearing(
+        self,
+        from: crt_core::overmap::RegionCoord,
+        to: crt_core::overmap::RegionCoord,
+    ) -> &'static str {
+        use crt_core::Direction::*;
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        self.compass_name(match (to.x.cmp(&from.x), to.y.cmp(&from.y)) {
+            (Equal, Equal) => return self.text("현재 구역", "Here"),
+            (Equal, Less) => North,
+            (Greater, Less) => NorthEast,
+            (Greater, Equal) => East,
+            (Greater, Greater) => SouthEast,
+            (Equal, Greater) => South,
+            (Less, Greater) => SouthWest,
+            (Less, Equal) => West,
+            (Less, Less) => NorthWest,
+        })
+    }
+
+    pub(super) fn compass_name(self, direction: crt_core::Direction) -> &'static str {
+        use crt_core::Direction::*;
+        match direction {
+            North => self.text("북쪽", "North"),
+            NorthEast => self.text("북동쪽", "Northeast"),
+            East => self.text("동쪽", "East"),
+            SouthEast => self.text("남동쪽", "Southeast"),
+            South => self.text("남쪽", "South"),
+            SouthWest => self.text("남서쪽", "Southwest"),
+            West => self.text("서쪽", "West"),
+            NorthWest => self.text("북서쪽", "Northwest"),
+        }
+    }
+
+    /// Scenario hunts have no NPC issuer. Use the mission title and named
+    /// destination in both the creator and the active mission list.
+    pub(super) fn opening_goal(
+        self,
+        data: &Catalog,
+        mission: &crt_core::community::MissionDefinition,
+    ) -> String {
+        if let Goal::Assignment(job) = &mission.goal {
+            let title = self.dialogue_text(&mission.name);
+            let destination = self.named(data, crt_core::Named::OvermapTerrain, &job.map);
+            return format!("{title} · {destination}");
+        }
+        self.mission_goal(data, &mission.goal, 0, 0)
+    }
+
+    /// The person of a mission by the id of a template or of a class.
+    fn template_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let people = data.community_catalog().ok();
+        match people.and_then(|people| people.templates().get(id)) {
+            // The rules put the id in the place of a missing name.
+            Some(person) if person.name != id => self.occupation(&person.name),
+            Some(person) => self.named(data, crt_core::Named::NpcClass, &person.class),
+            None => self.named(data, crt_core::Named::NpcClass, id),
+        }
+    }
+
+    pub(super) fn mission_goal(
+        self,
+        data: &Catalog,
+        goal: &Goal,
+        kills: u32,
+        required: u32,
+    ) -> String {
         match goal {
             Goal::Item { item, count } => {
                 format!("{} ×{count}", self.item_name_by_id(data, item))
@@ -396,7 +587,7 @@ impl Language {
                     PersonGoal::Eliminate => self.text("처치", "Eliminate"),
                 };
                 let site = self.named(data, crt_core::Named::OvermapTerrain, map);
-                let who = self.named(data, crt_core::Named::NpcClass, template);
+                let who = self.template_name(data, template);
                 format!("{task} {who} @ {site}")
             }
             Goal::Skill { skill, level } => format!("{} {level}", self.skill(skill)),
@@ -404,7 +595,7 @@ impl Language {
                 format!("{} {kills}/{required}", self.monster_name_by_id(data, id))
             }
             Goal::KillSpecies(id) => {
-                let label = self.lookup_inline(id, None, None).unwrap_or(id);
+                let label = self.named(data, crt_core::Named::Species, id);
                 format!("{label} {kills}/{required}")
             }
             Goal::All(goals) | Goal::Any(goals) => {
@@ -413,23 +604,33 @@ impl Language {
                 } else {
                     " / "
                 };
+                // One goal of BN also takes an item that is not in the data.
+                let known = |goal: &&Goal| match goal {
+                    Goal::Item { item, .. } => data.item_definition(item).is_some(),
+                    _ => true,
+                };
                 goals
                     .iter()
+                    .filter(known)
                     .map(|g| self.mission_goal(data, g, kills, required))
                     .collect::<Vec<_>>()
                     .join(op)
             }
             Goal::Assignment(a) => {
                 let text = match &a.action {
-                    Objective::Hunt { monster, all, .. } => format!(
-                        "{} {}",
-                        if *all {
+                    Objective::Hunt { monster, all, .. } => {
+                        let task = if *all {
                             self.text("전부 처치", "Kill all")
                         } else {
                             self.text("처치", "Kill")
-                        },
-                        self.monster_name_by_id(data, monster)
-                    ),
+                        };
+                        // A group of monsters has an id, but no name.
+                        let prey = match data.monster_definition(monster) {
+                            Some(def) => self.monster_name(def),
+                            None => self.text("괴물", "monsters"),
+                        };
+                        format!("{task} {prey}")
+                    }
                     Objective::Rescue { monster, .. } => format!(
                         "{} {}",
                         self.text("E 구조", "E rescue"),
@@ -441,10 +642,12 @@ impl Language {
                     }
                     Objective::Safety => self.text("안전지대", "Reach safety").into(),
                     Objective::Eliminate { template } => {
-                        format!("{} {template}", self.text("처치", "Eliminate"))
+                        let who = self.template_name(data, template);
+                        format!("{} {who}", self.text("처치", "Eliminate"))
                     }
                 };
-                format!("{text} @ {}", a.map)
+                let site = self.named(data, crt_core::Named::OvermapTerrain, &a.map);
+                format!("{text} @ {site}")
             }
             Goal::Unsupported => self
                 .text("지원하지 않는 목표", "Unsupported objective")
@@ -490,7 +693,7 @@ fn localized_dialogue(
 ) -> Vec<String> {
     let mut rows = Vec::new();
     for paragraph in menu.dialogue_paragraphs(game, npc) {
-        let translated = lang.dialogue_text(&paragraph);
+        let translated = lang.speech(&game.world, &paragraph);
         wrap_dialogue(&translated, width, &mut rows);
     }
     rows
@@ -634,10 +837,7 @@ fn effects_note(lang: Language, effects: &[ResidentEffect<'_>], width: usize) ->
         .iter()
         .filter_map(|e| {
             let raw = e.name?;
-            let mut name = lang
-                .lookup_inline(raw, None, None)
-                .unwrap_or(raw)
-                .to_owned();
+            let mut name = super::effects::data_name(lang, raw);
             if e.single_name && e.level > 1 {
                 name.push_str(&format!(" [{}]", e.level));
             }
@@ -700,7 +900,7 @@ impl View {
         if npc.webbed > 0 {
             let note = format!(
                 "{} ×{}   {} -{}",
-                tr("거미줄 얽힘", "Webbed"),
+                tr("거미줄에 덮임", "Webbed"),
                 npc.webbed,
                 tr("속도", "Speed"),
                 npc.web_speed_penalty()
@@ -714,7 +914,7 @@ impl View {
         notes.extend(world.resident_mood(npc.id).map(|mood| match mood {
             ResidentMood::Fleeing(left) => (
                 DANGER,
-                format!("{} {left}{}", tr("도주 중", "Fleeing"), tr("초", "s")),
+                format!("{} {left}{}", tr("도망침", "Fleeing"), tr("초", "s")),
             ),
             ResidentMood::AvoidingFire => (AMBER, tr("불을 피하는 중", "Avoiding fire").into()),
             ResidentMood::Fighting => (AMBER, tr("교전 중", "Fighting").into()),
@@ -909,9 +1109,10 @@ impl View {
         } else if report.received > 0 {
             format!("{} {}", lang.text("수령", "Received"), report.received)
         } else if !report.message.is_empty() {
-            report.message.clone()
+            let said = game.world.mission_speech(&report.message);
+            lang.speech(&game.world, &said)
         } else {
-            npc.name.clone()
+            lang.resident_name(&game.world, &npc.name).to_owned()
         };
         Some(fit_name(
             &format!(
@@ -984,6 +1185,9 @@ impl View {
     pub(super) fn community_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         use CommunityInput::*;
         let menu = &session.community;
+        if let Some(tab) = menu.journal {
+            return self.mission_journal(session, tab, cols, rows);
+        }
         let world = &session.mission.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
@@ -1028,7 +1232,11 @@ impl View {
         }
         if let Some(npc) = menu.selected(world).filter(|_| menu.confirm) {
             if let Some((class, locked)) = menu.lockout(world, npc) {
-                let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+                let mut lines = vec![
+                    title,
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
+                    rule,
+                ];
                 let question = [
                     tr(
                         "이 주문을 배우면 다음 클래스가 됩니다:",
@@ -1067,7 +1275,11 @@ impl View {
                 .selected(world)
                 .and_then(|npc| Some((npc, world.dave_dialogue(npc.id)?)))
             {
-                let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+                let mut lines = vec![
+                    title,
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
+                    rule,
+                ];
                 let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
                 let space = usize::from(rows).saturating_sub(8 + scene.replies.len());
                 lines.extend(
@@ -1348,7 +1560,7 @@ impl View {
                     line(id),
                     line(&format!(
                         "{} ({},{}) ×{total}",
-                        tr("위치", "Location"),
+                        tr("장소", "Location"),
                         at.x,
                         at.y
                     )),
@@ -1364,6 +1576,9 @@ impl View {
         let refuge = world.refuge_mission().map(|q| {
             let status = match q.completed_at {
                 Some(_) => tr("완료", "Complete"),
+                None if session.mission.scenario_world() => {
+                    lang.scenario_bearing(&session.mission, crt_core::community::REFUGEE_MISSION)
+                }
                 None => tr("동쪽", "East"),
             };
             self.paint(
@@ -1374,25 +1589,23 @@ impl View {
                 )),
             )
         });
-        let scenario = world.scenario_mission().and_then(|q| {
+        let scenario = world.opening_missions().filter_map(|q| {
             let def = world.mission_definition(&q.id)?;
             let status = if q.completed_at.is_some() {
                 tr("완료", "Complete")
-            } else if matches!(def.goal, Goal::Visit(_)) {
-                tr("동쪽", "East")
             } else {
-                tr("소지품에 추가", "Pick up")
+                lang.opening_status(&session.mission, &def.id, &def.goal)
             };
             Some(self.paint(
                 AMBER,
                 line(&format!(
                     "{}   {status}   {}",
                     tr("시작 임무", "Starting mission"),
-                    lang.mission_goal(world.map().catalog(), &def.goal, 0, 0)
+                    lang.opening_goal(world.map().catalog(), def)
                 )),
             ))
         });
-        let scenario: Vec<_> = scenario.into_iter().chain(refuge).collect();
+        let scenario: Vec<_> = scenario.chain(refuge).collect();
         let Some(npc) = menu.selected(world) else {
             if !scenario.is_empty() {
                 let mut shown = vec![title, rule];
@@ -1428,7 +1641,12 @@ impl View {
             let mut lines = vec![
                 title,
                 rule,
-                line(&format!("[ ] {}/{}   {}", menu.npc + 1, count, npc.name)),
+                line(&format!(
+                    "[ ] {}/{}   {}",
+                    menu.npc + 1,
+                    count,
+                    lang.resident_name(world, &npc.name)
+                )),
                 line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
             ];
             lines.extend(
@@ -1468,7 +1686,7 @@ impl View {
             }
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(&npc.name)),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 rule,
                 self.paint(
                     AMBER,
@@ -1515,7 +1733,11 @@ impl View {
                     close,
                 ];
             };
-            let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+            let mut lines = vec![
+                title,
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
+                rule,
+            ];
             lines.extend(self.training_request(world, npc, offer, line));
             lines.push(close);
             return lines;
@@ -1539,7 +1761,7 @@ impl View {
                 };
                 let mut lines = vec![
                     title,
-                    self.paint(MINT, line(&npc.name)),
+                    self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                     rule,
                     line(&format!(
                         "{}  {subject_label}",
@@ -1600,7 +1822,7 @@ impl View {
             let list = menu.lessons(world, npc);
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(&npc.name)),
+                self.paint(MINT, line(lang.resident_name(world, &npc.name))),
                 line(if !list.spells.is_empty() {
                     tr(
                         "    나   교사   주문·무술·기술",
@@ -1689,7 +1911,7 @@ impl View {
                     if paused.is_some() {
                         tr("전체", "Total")
                     } else {
-                        tr("학습", "Study")
+                        tr("공부하기", "Study")
                     },
                     tr("분", "m")
                 )));
@@ -1842,7 +2064,13 @@ impl View {
             };
             let mut lines = vec![
                 title,
-                self.paint(MINT, line(&format!("{stage}   {}", npc.name))),
+                self.paint(
+                    MINT,
+                    line(&format!(
+                        "{stage}   {}",
+                        lang.resident_name(world, &npc.name)
+                    )),
+                ),
                 rule,
             ];
             let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
@@ -1951,7 +2179,7 @@ impl View {
             let arm = gear
                 .weapon
                 .and_then(|id| world.cargo_item(id))
-                .map_or(tr("맨손", "Unarmed"), |item| {
+                .map_or(tr("비무장", "Unarmed"), |item| {
                     lang.item_name_of(world, item.kind)
                 });
             lines.push(line(&format!(
@@ -2087,7 +2315,7 @@ impl View {
                 // What a sale takes along with a container.
                 let inside =
                     (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
-                let display = lang.item_name_by_id(world.map().catalog(), &row.name);
+                let display = self.ware_name(world, row);
                 lines.push(self.paint(
                     color,
                     line(&format!(
@@ -2095,8 +2323,8 @@ impl View {
                         i + 1,
                         row.quantity,
                         match row.physical {
-                            Some(id) => self.own_name(world, id, display).to_string(),
-                            None => display.to_owned(),
+                            Some(id) => self.own_name(world, id, &display).to_string(),
+                            None => display,
                         }
                     )),
                 ));
@@ -2442,30 +2670,44 @@ impl View {
                     "I talk   M job   A accept   C finish   X abandon",
                 )
             }),
-            line(if menu.private_offer(world, npc).is_some() {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
-                    "F follow  G guard  T settle  V forage  W lesson",
-                )
-            } else {
-                tr(
-                    "F 동행   G 경계   T 정착   V 채집",
-                    "F follow   G guard   T settle   V forage",
-                )
-            }),
             line(
-                if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
-                    tr(
-                        "B 구매   S 판매   D 식량 기부   U 무보수 완료",
-                        "B buy   S sell   D donate food   U decline payment",
-                    )
-                } else {
-                    tr(
-                        "B 구매   S 판매   D 식량 기부",
-                        "B buy   S sell   D donate one serving",
-                    )
+                match (
+                    world.can_order_follow(npc.id),
+                    menu.private_offer(world, npc).is_some(),
+                ) {
+                    (true, true) => tr(
+                        "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
+                        "F follow  G guard  T settle  V forage  W lesson",
+                    ),
+                    (true, false) => tr(
+                        "F 동행   G 경계   T 정착   V 채집",
+                        "F follow   G guard   T settle   V forage",
+                    ),
+                    (false, true) => tr(
+                        "G 경계   T 정착   V 채집   W 개인 수업",
+                        "G guard   T settle   V forage   W lesson",
+                    ),
+                    (false, false) => {
+                        tr("G 경계   T 정착   V 채집", "G guard   T settle   V forage")
+                    }
                 },
             ),
+            line(&format!(
+                "{}{}",
+                if world.can_trade(npc.id) {
+                    tr("B 구매   S 판매   ", "B buy   S sell   ")
+                } else {
+                    ""
+                },
+                if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
+                    tr(
+                        "D 식량 기부   U 무보수 완료",
+                        "D donate food   U decline payment",
+                    )
+                } else {
+                    tr("D 식량 기부", "D donate one serving")
+                },
+            )),
             controls,
             close,
         ]);
@@ -2476,6 +2718,44 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Travel past a hunt on the way to the second target. The journal
+    /// must send the survivor back west, including from a side road.
+    #[test]
+    fn opening_target_bearing_tracks_the_current_region() {
+        use crt_core::overmap::RegionCoord;
+        let hunt = RegionCoord::new(1, 0);
+        for (x, y, ko, en) in [
+            (0, 0, "동쪽", "East"),
+            (1, 0, "현재 구역", "Here"),
+            (2, 0, "서쪽", "West"),
+            (2, 1, "북서쪽", "Northwest"),
+            (i32::MIN, -1, "남동쪽", "Southeast"),
+        ] {
+            let from = RegionCoord::new(x, y);
+            assert_eq!(Language::Ko.region_bearing(from, hunt), ko);
+            assert_eq!(Language::En.region_bearing(from, hunt), en);
+        }
+    }
+
+    /// The record of a mission names a kind of monsters, a person or a place
+    /// by an id. Write the goal of every stock mission, and find no id in it:
+    /// the names of the data have no underscore. One goal is read in full in
+    /// a Korean browser without language files.
+    #[test]
+    fn a_goal_has_names_and_no_ids() {
+        use crate::{client::tests::checkout, view::names::said_languages};
+        let data = &checkout().0;
+        let people = data.community_catalog().unwrap();
+        let raw: Vec<_> = (people.missions().iter())
+            .map(|(id, job)| (id, Language::En.mission_goal(data, &job.goal, 0, 1)))
+            .filter(|(_, goal)| goal.contains('_'))
+            .collect();
+        assert!(raw.is_empty(), "{raw:#?}");
+        let goal = Goal::KillSpecies("ZOMBIE".into());
+        let read = said_languages().map(|language| language.mission_goal(data, &goal, 3, 100));
+        assert_eq!(read, ["좀비 3/100", "zombie 3/100"]);
+    }
 
     /// A trader can refuse hundreds of items. No line may be wider than the
     /// screen, and shown and missing words must add up for every limit.

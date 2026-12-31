@@ -36,16 +36,20 @@ const SYSTEMS: &[System] = &[
     super::autodrive::ROW,
     STOWAWAYS,
     super::lamps::LIT,
+    super::beacons::AIM,
     super::comfort::COMFORT,
     super::stains::BLOOD,
     super::labels::LABEL,
+    super::labels::CUSTOM_NAME,
     super::loot::ROW,
     super::rack::ROW,
     super::links::SUMMONED,
     super::links::ZONES,
     super::links::CREW,
+    super::flight::ROW,
     super::propulsion::ROW,
     super::farming::ROW,
+    super::decks::DECK,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -101,6 +105,13 @@ fn check_doors(case: &Case<'_, '_>) -> Result<()> {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSystems {
+    /// A player rename. The original BN identity remains part of the import.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) custom_name: Option<String>,
     /// Mapgen joined several vehicles into this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) wreck: bool,
@@ -156,6 +167,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) autodrive: Option<super::autodrive::Autodrive>,
+    /// The place among the decks of a vehicle that has several.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) deck: Option<super::decks::Deck>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -203,6 +221,14 @@ pub struct PartSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) lit: Option<super::lamps::Current>,
+    /// The direction of a lamp against that of the vehicle, in degrees
+    /// clockwise. Lamps that shine ahead leave it out.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(in crate::world) aim: Option<u16>,
     /// Stains, in BN units.
     #[serde(default, skip_serializing_if = "unstained")]
     pub(in crate::world) blood: u32,

@@ -2,52 +2,66 @@
 //!
 //! Serves up to 32 concurrent WebSocket users (players across isolated game
 //! rooms, live spectators, and lobby viewers) from a single pure-Rust process
-//! sharing one immutable `Catalog` and `MapLibrary`.
+//! sharing one immutable `Catalog` and `MapLibrary` for each list of mods.
 
 mod auth;
+mod packs;
 mod room;
 mod state;
 #[cfg(test)]
 mod tests;
+mod worlds;
 
 use std::{
-    io::{self, BufReader},
+    io,
     net::{SocketAddr, TcpListener, TcpStream},
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc,
     },
     thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
-use crt_core::{Catalog, MapLibrary};
+use crt_core::{
+    mods::{ModIndex, ModPlan},
+    setup::WorldSetup,
+    Catalog, MapLibrary,
+};
 use serde::Deserialize;
 
 use auth::{validate_username, AuthStore};
-use room::{create_or_load_session, run_room, RoomEvent, RoomParams};
+use packs::{Limits, Pack, Packs, Shop};
+pub(crate) use packs::{DEFAULT_PACKS, MAX_PACKS};
+use room::{run_room, RoomEvent, RoomParams};
 use state::{
-    GameMode, LobbyState, RoomHandle, RoomSummary, UserSlotGuard, MAX_HTTP_CONNS, ROOM_IDLE_REAP,
+    tutorial_player, tutorial_room, valid_save_id, LobbyState, RoomHandle, RoomSummary,
+    UserSlotGuard, MAX_HTTP_CONNS, ROOM_IDLE_REAP, TUTORIAL_SAVE,
 };
 pub(crate) use state::{DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
+use worlds::{Problem, WorldLabel};
+
 use super::{
-    elapsed_ms, http, non_loopback_warning, parse_role, read_ws_into, reject_busy, reject_status,
-    write_ws_loop, ws, AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, Role, ScopeShutdown,
-    ServerTimeouts, StaticRoots, WebBind, WsFrameEvent, HTTP_READ_TIMEOUT, WRITE_TIMEOUT,
+    creation::{check_same_origin, json_error, Draft},
+    elapsed_ms, http, non_loopback_warning, read_request, read_ws_into, reject_busy, reject_status,
+    write_ws_loop, ws, AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, RequestParts, Role,
+    ScopeShutdown, ServerTimeouts, StaticRoots, WebBind, WsFrameEvent, MAX_POST_BODY,
 };
 use crate::{
+    mission::tutorial,
     translate::{Languages, Locale},
     view::Language,
 };
 
-/// Maximum JSON request body accepted by lobby POST endpoints.
-const MAX_POST_BODY: usize = 4096;
 /// Inbound capacity of each room's upgrade/revocation channel.
 const ROOM_EXTERNAL_CAP: usize = 64;
+/// A play request owns the room and restores its world on the same thread.
+/// Unoptimized checkpoint decoding exceeds a worker's default 2 MiB stack.
+const ROOM_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// Inbound capacity for a single `/ws/lobby` subscriber's chat frames.
 const LOBBY_WS_EVENT_CAP: usize = 32;
 /// Outbound queue capacity for a `/ws/lobby` subscriber so 32-user join/update
@@ -56,6 +70,14 @@ const LOBBY_OUTBOUND_QUEUE_CAP: usize = 64;
 
 /// Configuration passed into [`serve_lobby`].
 pub(crate) struct LobbyConfig {
+    /// The mods of the operator, which a player gets who chooses none. Only
+    /// the operator authorizes scripts.
+    pub compatibility: Option<crate::compat::Compatibility>,
+    pub plan: Option<ModPlan>,
+    /// The mods that players can choose from. Without them all play the same.
+    pub mods: Option<ModIndex>,
+    /// How many lists of players stay loaded at once.
+    pub mod_sets: usize,
     pub roots: StaticRoots,
     pub allowed_hosts: AllowedHosts,
     pub languages: Languages,
@@ -74,19 +96,36 @@ struct AuthBody {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlayBody {
-    mode: String,
-    #[serde(default)]
-    seed: Option<u64>,
-    #[serde(default)]
-    fresh: bool,
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum PlayBody {
+    New {
+        draft: Box<Draft>,
+        /// The mods, the options and the name of the new world. What is not
+        /// here is as the operator has it.
+        #[serde(default)]
+        world: Box<WorldSetup>,
+        expected_user: Option<String>,
+    },
+    Resume {
+        save_id: String,
+        expected_user: Option<String>,
+    },
+    /// Go on with the tutorial, or start it. Uses the same account or guest
+    /// session as a campaign. `done` holds chapters finished in this browser.
+    Tutorial {
+        #[serde(default)]
+        done: std::collections::BTreeSet<String>,
+        expected_user: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum LobbyClientMsg {
-    Chat { text: String },
+    Chat {
+        text: String,
+        expected_user: Option<String>,
+    },
 }
 
 enum LobbyWsEvent {
@@ -159,11 +198,26 @@ pub(super) fn serve_lobby_on<'a>(
         .locale
         .unwrap_or_else(|| Language::default().locale());
     let mut languages = config.languages;
+    languages.enable_survivor_names();
     let (default_lang, notices) = languages.open(initial_locale);
     for notice in notices {
         eprintln!("{}", notice.text(default_lang));
     }
-    let languages = Arc::new(Mutex::new(languages));
+    let approved = config
+        .compatibility
+        .as_ref()
+        .map_or(&[][..], |c| c.approved_scripts());
+    let shop = Shop::new(data_dir, approved);
+    let own = Pack::shared(
+        config.plan.as_ref(),
+        (data, maps),
+        config.compatibility.clone(),
+        languages,
+    )?;
+    let sets = config.mods.as_ref().map_or(0, |_| config.mod_sets);
+    let choosable = config.mods.as_ref().filter(|_| sets > 0);
+    let offers = worlds::offers(choosable, &own);
+    let packs = Packs::new(own, Limits::new(sets), Box::new(|plan| shop.load(plan)));
 
     let auth = Arc::new(AuthStore::open_with_iters(
         &config.lobby_dir,
@@ -182,6 +236,10 @@ pub(super) fn serve_lobby_on<'a>(
 
     let result = thread::scope(|scope| {
         let _scope_shutdown = ScopeShutdown(&shutdown);
+        thread::Builder::new()
+            .stack_size(ROOM_STACK_BYTES)
+            .spawn_scoped(scope, || packs.run(&shutdown))
+            .context("could not start the loader")?;
         let mut last_flush = Instant::now();
         while !shutdown.load(Ordering::Acquire) {
             if last_flush.elapsed() >= Duration::from_millis(100) {
@@ -199,10 +257,12 @@ pub(super) fn serve_lobby_on<'a>(
                     let guard = ConnGuard(Arc::clone(&active_conns));
                     let auth = Arc::clone(&auth);
                     let lobby = Arc::clone(&lobby);
-                    let languages = Arc::clone(&languages);
                     let shutdown = Arc::clone(&shutdown);
                     let data_dir = data_dir.to_path_buf();
                     let ctx = RequestCtx {
+                        packs: &packs,
+                        mods: config.mods.as_ref(),
+                        offers: &offers,
                         local_addr,
                         roots,
                         allowed_hosts,
@@ -212,14 +272,14 @@ pub(super) fn serve_lobby_on<'a>(
                         room_idle_reap,
                         started,
                     };
-                    scope.spawn(move || {
-                        let _ = catch_unwind(AssertUnwindSafe(move || {
-                            handle_request(
-                                stream, ctx, data, maps, data_dir, languages, auth, lobby,
-                                shutdown, scope, guard,
-                            );
-                        }));
-                    });
+                    thread::Builder::new()
+                        .stack_size(ROOM_STACK_BYTES)
+                        .spawn_scoped(scope, move || {
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                handle_request(stream, ctx, data_dir, auth, lobby, shutdown, guard);
+                            }));
+                        })
+                        .context("could not start lobby worker")?;
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(20));
@@ -238,7 +298,12 @@ pub(super) fn serve_lobby_on<'a>(
 }
 
 #[derive(Clone, Copy)]
-struct RequestCtx<'a> {
+struct RequestCtx<'a, 'd> {
+    /// The registry of the game data, which itself borrows the own set.
+    packs: &'a Packs<'d>,
+    mods: Option<&'a ModIndex>,
+    /// What the page of a new world shows of them.
+    offers: &'a str,
     local_addr: SocketAddr,
     roots: &'a StaticRoots,
     allowed_hosts: &'a AllowedHosts,
@@ -249,79 +314,70 @@ struct RequestCtx<'a> {
     started: Instant,
 }
 
-fn check_same_origin(req: &http::Request, local_addr: SocketAddr, extra: &AllowedHosts) -> bool {
-    let Some(host) = req.header("host").map(str::trim) else {
-        return false;
-    };
-    let Some(origin) = req.header("origin").map(str::trim) else {
-        return false;
-    };
-    let authority = if let Some(rest) = origin.strip_prefix("https://") {
-        rest
-    } else if let Some(rest) = origin.strip_prefix("http://") {
-        rest
-    } else {
-        return false;
-    };
-    authority.eq_ignore_ascii_case(host)
-        && http::is_allowed_host_with_extra(authority, local_addr, extra)
-}
-
-fn json_error(stream: &mut TcpStream, method: &str, status: u16, reason: &str, message: &str) {
-    let body = serde_json::json!({ "ok": false, "error": message }).to_string();
-    let _ = http::serve_json_status(stream, method, status, reason, &body, &[]);
-}
-
 fn is_valid_room_id(raw: &str) -> bool {
-    validate_username(raw).is_ok() && raw == raw.to_ascii_lowercase()
+    let base = tutorial_player(raw).unwrap_or(raw);
+    validate_username(base).is_ok() && base == base.to_ascii_lowercase()
+}
+
+fn player_url(room: &str, save_id: &str) -> String {
+    format!("/play?room={room}&role=player&save_id={save_id}")
+}
+
+struct RoomPlayer<'a> {
+    save_id: &'a str,
+    token: String,
+}
+
+/// Only the signed-in player can select an individual save. The public
+/// status and watch endpoints continue to follow the room by name.
+fn room_player<'a>(
+    req: &'a http::Request,
+    room: &str,
+    auth: &AuthStore,
+) -> Result<Option<RoomPlayer<'a>>, (u16, &'static str)> {
+    let learner = tutorial_player(room);
+    if learner.is_some() && !req.query.starts_with("role=player") {
+        return Err((403, "Forbidden"));
+    }
+    if req.query == "role=watch" || (req.query.is_empty() && req.path.starts_with("/api/")) {
+        return Ok(None);
+    }
+    let save_id = req
+        .query
+        .strip_prefix("role=player&save_id=")
+        .filter(|id| valid_save_id(id))
+        .ok_or((400, "Bad Request"))?;
+    let (token, user) = auth.authenticate(req).ok_or((401, "Unauthorized"))?;
+    if user.user != learner.unwrap_or(room) {
+        return Err((403, "Forbidden"));
+    }
+    Ok(Some(RoomPlayer { save_id, token }))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_request<'scope, 'env: 'scope>(
+fn handle_request(
     mut stream: TcpStream,
-    ctx: RequestCtx<'env>,
-    data: &'env Catalog,
-    maps: &'env MapLibrary,
+    ctx: RequestCtx<'_, '_>,
     data_dir: PathBuf,
-    languages: Arc<Mutex<Languages>>,
     auth: Arc<AuthStore>,
     lobby: Arc<LobbyState>,
     shutdown: Arc<AtomicBool>,
-    scope: &'scope thread::Scope<'scope, 'env>,
     guard: ConnGuard,
 ) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(HTTP_READ_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let deadline = Instant::now() + ctx.timeouts.http_read_timeout;
-    let (req, body, leftover) = {
-        let stream_ref: &TcpStream = &stream;
-        let mut reader = BufReader::new(stream_ref);
-        let parsed = match http::parse_request_with_body_limit(
-            &mut reader,
-            Some(deadline),
-            MAX_POST_BODY,
-            |rem| {
-                let _ = stream_ref.set_read_timeout(Some(rem));
-            },
-        ) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => return,
-            Err((code, reason)) => {
-                let _ = http::write_error(&mut stream, code, reason, "");
-                return;
-            }
-        };
-        (parsed.0, parsed.1, reader.buffer().to_vec())
-    };
-    let Some(host) = req.header("host") else {
-        let _ = http::write_error(&mut stream, 400, "Bad Request", "");
+    let Some(RequestParts {
+        req,
+        body,
+        leftover,
+    }) = read_request(
+        &mut stream,
+        ctx.local_addr,
+        ctx.allowed_hosts,
+        ctx.timeouts.http_read_timeout,
+        MAX_POST_BODY,
+    )
+    else {
         return;
     };
-    if !http::is_allowed_host_with_extra(host, ctx.local_addr, ctx.allowed_hosts) {
-        let _ = http::write_error(&mut stream, 403, "Forbidden", "");
-        return;
-    }
 
     match req.path.as_str() {
         "/" | "/lobby" | "/lobby.html" => {
@@ -329,6 +385,36 @@ fn handle_request<'scope, 'env: 'scope>(
         }
         "/play" => {
             let _ = http::serve_web_file(&mut stream, &req.method, "index.html", ctx.roots);
+        }
+        "/api/creation" | "/api/creation/preview" => {
+            let account = auth.authenticate(&req).map(|(_, user)| user.user);
+            let Some((query, pack, rules)) = ctx.creation(&req.query, account.as_deref()) else {
+                return json_error(&mut stream, &req.method, 409, "Conflict", "mods_unloaded");
+            };
+            let world = pack.world(&rules.setup());
+            let world = world.expect("the rules are options of every world");
+            let Ok(creator) = world.creator() else {
+                let error = "mods_broken";
+                return json_error(
+                    &mut stream,
+                    &req.method,
+                    422,
+                    "Unprocessable Content",
+                    error,
+                );
+            };
+            creator.serve(
+                &req,
+                query,
+                &body,
+                &mut stream,
+                ctx.local_addr,
+                ctx.allowed_hosts,
+            );
+        }
+        "/api/lobby/world-name" => ctx.serve_name(&req, &mut stream),
+        "/api/lobby/mods" => {
+            ctx.serve_mods(&req, &body, &mut stream, &auth);
         }
         "/api/lobby/status" => {
             if !matches!(req.method.as_str(), "GET" | "HEAD") {
@@ -345,9 +431,7 @@ fn handle_request<'scope, 'env: 'scope>(
             let (user_json, active_room, saves) = match session {
                 Some(ref s) => (
                     Some(serde_json::json!({ "id": s.user, "name": s.display })),
-                    lobby
-                        .active_room_for(&s.user)
-                        .map(|(id, m)| serde_json::json!({ "room_id": id, "mode": m })),
+                    lobby.active_room_for(&s.user),
                     lobby.scan_user_saves(&s.user),
                 ),
                 None => (None, None, Vec::new()),
@@ -455,9 +539,7 @@ fn handle_request<'scope, 'env: 'scope>(
                     let payload = serde_json::json!({
                         "ok": true,
                         "user": { "id": id, "name": name },
-                        "active_room": lobby.active_room_for(&id).map(|(rid, m)| {
-                            serde_json::json!({ "room_id": rid, "mode": m })
-                        }),
+                        "active_room": lobby.active_room_for(&id),
                         "saves": lobby.scan_user_saves(&id),
                     })
                     .to_string();
@@ -498,10 +580,12 @@ fn handle_request<'scope, 'env: 'scope>(
                 return;
             }
             if let Some(revoked) = auth.logout(&req) {
-                if let Some((room_tx, _)) = lobby.room_sender(&revoked.user) {
-                    let _ = room_tx.try_send(RoomEvent::RevokeSession {
-                        session_token: revoked.token,
-                    });
+                for room in [tutorial_room(&revoked.user), revoked.user] {
+                    if let Some(room_tx) = lobby.room_sender(&room, None) {
+                        let _ = room_tx.try_send(RoomEvent::RevokeSession {
+                            session_token: revoked.token.clone(),
+                        });
+                    }
                 }
             }
             let cookie = auth.clear_cookie_header();
@@ -550,96 +634,263 @@ fn handle_request<'scope, 'env: 'scope>(
                 );
                 return;
             };
-            let Some(mode) = GameMode::parse(&form.mode) else {
-                json_error(
-                    &mut stream,
-                    &req.method,
-                    400,
-                    "Bad Request",
-                    "Unknown game mode.",
-                );
-                return;
+            let learning = matches!(form, PlayBody::Tutorial { .. });
+            // A second browser tab can have changed the login since this
+            // draft or save list was opened. Never start under that account.
+            let expected = match &form {
+                PlayBody::New { expected_user, .. }
+                | PlayBody::Resume { expected_user, .. }
+                | PlayBody::Tutorial { expected_user, .. } => expected_user,
             };
-            if let Some((existing_id, existing_mode)) = lobby.active_room_for(&user.user) {
-                if !form.fresh && existing_mode == mode {
-                    let play_url = format!("/play?room={existing_id}&role=player");
-                    let payload = serde_json::json!({
-                        "ok": true,
-                        "room_id": existing_id,
-                        "mode": existing_mode,
-                        "resumed": true,
-                        "play_url": play_url,
-                    })
-                    .to_string();
-                    let _ =
-                        http::serve_json_status(&mut stream, &req.method, 200, "OK", &payload, &[]);
-                    return;
-                }
-                let msg = if existing_mode != mode {
-                    "You already have an active room in another mode. Quit it first to switch modes."
-                } else {
-                    "You already have an active room. Quit it before starting a fresh save."
-                };
-                json_error(&mut stream, &req.method, 409, "Conflict", msg);
-                return;
+            if expected.as_ref().is_some_and(|id| id != &user.user) {
+                return json_error(&mut stream, &req.method, 409, "Conflict", "account_changed");
             }
-
-            let save_dir = lobby.save_dir(&user.user, mode);
-            let (session, manual_path, autosave_path, load_path) = match create_or_load_session(
-                data,
-                maps,
-                mode,
-                form.seed,
-                form.fresh,
-                &save_dir,
-                ctx.default_lang,
-            ) {
-                Ok(built) => built,
-                Err(err) => {
-                    json_error(
+            let room_id = if learning {
+                tutorial_room(&user.user)
+            } else {
+                user.user.clone()
+            };
+            if let Some(active) = lobby.active_room_for(&room_id) {
+                if learning
+                    || matches!(&form, PlayBody::Resume { save_id, .. } if save_id == &active.save_id)
+                {
+                    let payload = serde_json::json!({
+                        "ok": true, "room_id": active.room_id, "save_id": active.save_id, "resumed": true,
+                        "play_url": player_url(&active.room_id, &active.save_id),
+                    });
+                    let _ = http::serve_json_status(
                         &mut stream,
                         &req.method,
-                        500,
-                        "Internal Server Error",
-                        &format!("Failed to start room: {err:#}"),
+                        200,
+                        "OK",
+                        &payload.to_string(),
+                        &[],
                     );
                     return;
                 }
+                json_error(&mut stream, &req.method, 409, "Conflict", "room_active");
+                return;
+            }
+            let lease = match lobby.reserve_room(&room_id) {
+                Ok(lease) => lease,
+                Err("room_active") => {
+                    return json_error(&mut stream, &req.method, 409, "Conflict", "room_active");
+                }
+                Err(msg) => {
+                    return json_error(&mut stream, &req.method, 503, "Service Unavailable", msg);
+                }
             };
+            let user_dir = lobby.user_saves(&user.user);
+            // The mods come first, because the room borrows its game data
+            // from their set. A save brings its own.
+            let tutorial_dir = lobby.tutorial_save_dir(&user.user);
+            let mut restored = None;
+            let found = match &form {
+                PlayBody::New { world, .. } => ctx.pack(&user.user, &world.mods),
+                PlayBody::Resume { save_id, .. } => {
+                    if !valid_save_id(save_id) {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            400,
+                            "Bad Request",
+                            "invalid_save",
+                        );
+                    }
+                    let dir = user_dir.join(save_id);
+                    let real = dir.symlink_metadata().is_ok_and(|m| m.is_dir());
+                    let (true, Ok(survivor), Some((path, _))) =
+                        (real, room::read_survivor(&dir), room::latest_save(&dir))
+                    else {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            404,
+                            "Not Found",
+                            "save_missing",
+                        );
+                    };
+                    let saved = match crate::checkpoint::load(&path) {
+                        Ok(saved) => saved,
+                        Err(err) => {
+                            eprintln!("crt --lobby could not read a save: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "load_failed",
+                            );
+                        }
+                    };
+                    let ids = saved.compatibility.as_ref().and_then(|c| c.mod_ids());
+                    let found = ctx.saved_pack(&user.user, ids);
+                    restored = Some((saved, survivor, path));
+                    found
+                }
+                PlayBody::Tutorial { .. } => Ok(Arc::clone(ctx.packs.own())),
+            };
+            let pack = match found {
+                Ok(pack) => pack,
+                Err(problem) => return problem.send(&mut stream, &req.method),
+            };
+            let world = match (&form, &restored) {
+                (PlayBody::New { world, .. }, _) => {
+                    // The mods are checked, and the set has them.
+                    let options = WorldSetup {
+                        mods: vec![],
+                        ..WorldSetup::clone(world)
+                    };
+                    pack.world(&options)
+                }
+                (_, Some((saved, ..))) => pack.world(&saved.world),
+                (PlayBody::Tutorial { .. }, _) => pack.world(&WorldSetup::default()),
+                (_, None) => unreachable!("the save was read above"),
+            };
+            let world = match world {
+                Ok(world) => world,
+                Err(text) => {
+                    return Problem::World(text).send(&mut stream, &req.method);
+                }
+            };
+            let (data, maps) = (world.data(), pack.maps());
+            let approved = pack.approved();
+            let languages = Arc::clone(&pack.languages);
+            #[cfg(feature = "lua")]
+            let _room_scripts = maps.isolated_scripts();
+            // Restoring multiple regions must see the same room's approved
+            // script bindings and notices as ordinary travel.
+            #[cfg(feature = "lua")]
+            let _batch =
+                (!approved.is_empty()).then(|| crt_core::parallel::scoped_batch_threads(1));
+            let (session, survivor, save_id, load_path) = match (form, restored) {
+                (PlayBody::New { draft, .. }, _) => {
+                    let Ok(creator) = world.creator() else {
+                        let error = "mods_broken";
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            422,
+                            "Unprocessable Content",
+                            error,
+                        );
+                    };
+                    let Ok((seed, options)) = creator.validate(*draft) else {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            400,
+                            "Bad Request",
+                            "invalid_character",
+                        );
+                    };
+                    let session = match creator.session(
+                        maps,
+                        seed,
+                        &options,
+                        ctx.default_lang,
+                        pack.compatibility.as_ref(),
+                    ) {
+                        Ok(game) => game,
+                        Err(err) => {
+                            eprintln!("crt --lobby could not prepare start: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                422,
+                                "Unprocessable Content",
+                                "start_failed",
+                            );
+                        }
+                    };
+                    let survivor = creator.survivor(&options);
+                    let Ok(save_id) = room::new_save(&user_dir, &survivor) else {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            500,
+                            "Internal Server Error",
+                            "save_failed",
+                        );
+                    };
+                    (session, survivor, save_id, None)
+                }
+                (PlayBody::Resume { save_id, .. }, Some((saved, survivor, path))) => {
+                    match room::load_session(data, maps, saved, ctx.default_lang, approved) {
+                        Ok(session) => (session, survivor, save_id, Some(path)),
+                        Err(err) => {
+                            eprintln!("crt --lobby could not restore save: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "load_failed",
+                            );
+                        }
+                    }
+                }
+                (PlayBody::Resume { .. }, None) => unreachable!("the save was read above"),
+                (PlayBody::Tutorial { done, .. }, _) => {
+                    let Ok(creator) = world.creator() else {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            422,
+                            "Unprocessable Content",
+                            "mods_broken",
+                        );
+                    };
+                    let survivor = creator.survivor(tutorial::survivor());
+                    let game =
+                        room::load_tutorial(data, maps, &tutorial_dir, done, ctx.default_lang);
+                    let (game, load) = match game {
+                        Ok(game) => game,
+                        Err(err) => {
+                            eprintln!("crt --lobby could not start the tutorial: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "start_failed",
+                            );
+                        }
+                    };
+                    (game, survivor, TUTORIAL_SAVE.to_owned(), load)
+                }
+            };
+            let resumed = load_path.is_some();
+            let save_dir = if learning {
+                tutorial_dir
+            } else {
+                let dir = user_dir.join(&save_id);
+                WorldLabel::new(pack.mod_ids(), data.world_setup()).keep(&dir);
+                dir
+            };
+            let manual_path = save_dir.join("character.json");
+            let autosave_path = save_dir.join("autosave.json");
             let (room_tx, room_rx) = mpsc::sync_channel::<RoomEvent>(ROOM_EXTERNAL_CAP);
             let player_connected = Arc::new(AtomicBool::new(false));
-            let room_id = user.user.clone();
             let handle = RoomHandle {
                 room_id: room_id.clone(),
-                mode,
-                summary: RoomSummary {
-                    room_id: room_id.clone(),
-                    player: user.display.clone(),
-                    mode,
-                    phase: "exploring".to_owned(),
-                    hp: 0,
-                    max_hp: 0,
-                    day: 1,
-                    clock: "—".to_owned(),
-                    turns: 0,
-                    place: "—".to_owned(),
-                    spectators: 0,
-                    player_connected: false,
-                    idle_secs: 0,
-                    started_epoch: auth::unix_now(),
-                },
+                save_id: save_id.clone(),
+                summary: RoomSummary::new(
+                    &room_id,
+                    &user.display,
+                    &survivor,
+                    &session,
+                    auth::unix_now(),
+                    room::summary_languages(&languages),
+                ),
                 tx: room_tx,
                 player_connected: Arc::clone(&player_connected),
                 default_locale_id: ctx.default_locale_id,
             };
-            if let Err(msg) = lobby.try_register_room(handle) {
-                json_error(&mut stream, &req.method, 503, "Service Unavailable", msg);
-                return;
-            }
             let room_params = RoomParams {
                 room_id: room_id.clone(),
                 player: user.display,
-                mode,
+                survivor,
                 session,
                 data,
                 maps,
@@ -647,7 +898,7 @@ fn handle_request<'scope, 'env: 'scope>(
                 manual_path,
                 autosave_path,
                 load_path,
-                save_dir,
+                save_dir: save_dir.clone(),
                 languages,
                 default_lang: ctx.default_lang,
                 timeouts: ctx.timeouts,
@@ -657,21 +908,41 @@ fn handle_request<'scope, 'env: 'scope>(
                 shutdown,
                 rx: room_rx,
             };
-            scope.spawn(move || {
-                let _ = catch_unwind(AssertUnwindSafe(move || {
-                    run_room(room_params);
-                }));
-            });
-            let play_url = format!("/play?room={room_id}&role=player");
-            let payload = serde_json::json!({
-                "ok": true,
-                "room_id": room_id,
-                "mode": mode,
-                "resumed": false,
-                "play_url": play_url,
-            })
-            .to_string();
-            let _ = http::serve_json_status(&mut stream, &req.method, 200, "OK", &payload, &[]);
+            // The request thread owns this room from setup to shutdown.
+            // Keep its map scripts local and release the HTTP slot as soon
+            // as the first checkpoint is durable and the room is visible.
+            let mut response = Some((stream, guard));
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                run_room(room_params, || {
+                    lease.publish(handle);
+                    let (mut socket, _guard) = response.take().expect("one start response");
+                    let payload = serde_json::json!({
+                        "ok": true, "room_id": room_id, "save_id": save_id, "resumed": resumed,
+                        "play_url": player_url(&room_id, &save_id),
+                    });
+                    let _ = http::serve_json_status(
+                        &mut socket,
+                        &req.method,
+                        200,
+                        "OK",
+                        &payload.to_string(),
+                        &[],
+                    );
+                });
+            }));
+            drop(lease);
+            if let Some((mut stream, _guard)) = response {
+                if !resumed && room::latest_save(&save_dir).is_none() {
+                    room::discard_new_save(&save_dir);
+                }
+                json_error(
+                    &mut stream,
+                    &req.method,
+                    500,
+                    "Internal Server Error",
+                    "save_failed",
+                );
+            }
         }
         "/ws/lobby" => {
             let key = match ws::validate_upgrade_with_hosts(&req, ctx.local_addr, ctx.allowed_hosts)
@@ -682,13 +953,20 @@ fn handle_request<'scope, 'env: 'scope>(
                     return;
                 }
             };
-            let session = auth.authenticate(&req).map(|(_, s)| s);
             let Some(user_guard) = lobby.try_acquire_slot(None) else {
                 reject_busy(stream);
                 return;
             };
             run_lobby_socket(
-                stream, key, leftover, session, lobby, shutdown, ctx, guard, user_guard,
+                stream,
+                key,
+                leftover,
+                || auth.authenticate(&req).map(|(_, s)| s),
+                lobby,
+                shutdown,
+                ctx,
+                guard,
+                user_guard,
             );
         }
         path if path.starts_with("/api/rooms/") && path.ends_with("/status") => {
@@ -712,7 +990,13 @@ fn handle_request<'scope, 'env: 'scope>(
                 );
                 return;
             }
-            let Some(val) = lobby.room_status(inner) else {
+            let player = match room_player(&req, inner, &auth) {
+                Ok(player) => player,
+                Err((code, reason)) => {
+                    return json_error(&mut stream, &req.method, code, reason, reason);
+                }
+            };
+            let Some(val) = lobby.room_status(inner, player.map(|p| p.save_id)) else {
                 json_error(
                     &mut stream,
                     &req.method,
@@ -738,31 +1022,21 @@ fn handle_request<'scope, 'env: 'scope>(
                     return;
                 }
             };
-            let role = match parse_role(&req.query) {
-                Ok(role) => role,
-                Err((code, reason)) => {
-                    let _ = http::write_error(&mut stream, code, reason, "");
-                    return;
-                }
+            let player = match room_player(&req, room_id, &auth) {
+                Ok(player) => player,
+                Err((code, reason)) => return reject_status(stream, code, reason),
             };
-            let Some((room_tx, _)) = lobby.room_sender(room_id) else {
+            let Some(room_tx) = lobby.room_sender(room_id, player.as_ref().map(|p| p.save_id))
+            else {
                 let _ = http::write_error(&mut stream, 404, "Not Found", "");
                 return;
             };
-            let (transfer_user, session_token) = if role == Role::Player {
-                let Some((token, sess)) = auth.authenticate(&req) else {
-                    reject_status(stream, 401, "Unauthorized");
-                    return;
-                };
-                if sess.user != room_id {
-                    reject_status(stream, 403, "Forbidden");
-                    return;
-                }
-                (Some(sess.user), Some(token))
-            } else {
-                (None, None)
+            let owner = tutorial_player(room_id).unwrap_or(room_id);
+            let (role, transfer_user, session_token) = match player {
+                Some(p) => (Role::Player, Some(owner), Some(p.token)),
+                None => (Role::Watch, None, None),
             };
-            let Some(user_guard) = lobby.try_acquire_slot(transfer_user.as_deref()) else {
+            let Some(user_guard) = lobby.try_acquire_slot(transfer_user) else {
                 reject_busy(stream);
                 return;
             };
@@ -786,7 +1060,8 @@ fn handle_request<'scope, 'env: 'scope>(
             }
         }
         _ => {
-            let _ = http::serve_static(&mut stream, &req.method, &req.path, ctx.roots);
+            let roots = ctx.roots.with_mods_of(&req.query);
+            let _ = http::serve_static(&mut stream, &req.method, (&req.path, &req.query), &roots);
         }
     }
 }
@@ -796,10 +1071,10 @@ fn run_lobby_socket(
     stream: TcpStream,
     key: String,
     leftover: Vec<u8>,
-    session: Option<auth::UserSession>,
+    authenticate: impl Fn() -> Option<auth::UserSession>,
     lobby: Arc<LobbyState>,
     shutdown: Arc<AtomicBool>,
-    ctx: RequestCtx<'_>,
+    ctx: RequestCtx<'_, '_>,
     conn_guard: ConnGuard,
     user_guard: UserSlotGuard,
 ) {
@@ -811,8 +1086,8 @@ fn run_lobby_socket(
     };
     let (out_tx, out_rx) = mpsc::sync_channel::<Outbound>(LOBBY_OUTBOUND_QUEUE_CAP);
     let user_arc = Arc::new(user_guard);
-    let sub_user = session.as_ref().map(|s| s.user.clone());
-    let chat_display = session.as_ref().map(|s| s.display.clone());
+    let sub_user = authenticate().map(|s| s.user);
+    let signed_in = sub_user.is_some();
     let Some(sub_id) = lobby.add_subscriber(
         sub_user,
         out_tx.clone(),
@@ -879,8 +1154,15 @@ fn run_lobby_socket(
                         continue;
                     };
                     match msg {
-                        LobbyClientMsg::Chat { text } => {
-                            let Some(ref display) = chat_display else {
+                        LobbyClientMsg::Chat {
+                            text,
+                            expected_user,
+                        } => {
+                            // The upgrade cookie can expire or be revoked by another tab.
+                            // A new login must use a new socket to speak as that user.
+                            let Some(session) = authenticate().filter(|s| {
+                                expected_user.as_ref().map_or(true, |id| id == &s.user)
+                            }) else {
                                 let err_msg = serde_json::json!({
                                     "type": "error",
                                     "error": "Sign in to chat in the lobby."
@@ -889,9 +1171,12 @@ fn run_lobby_socket(
                                 let _ = out_tx.try_send(Outbound::Frame(Arc::from(
                                     ws::encode_text(&err_msg),
                                 )));
+                                if signed_in {
+                                    break;
+                                }
                                 continue;
                             };
-                            if let Err(reason) = lobby.push_chat(display, &text) {
+                            if let Err(reason) = lobby.push_chat(&session.display, &text) {
                                 let err_msg = serde_json::json!({
                                     "type": "error",
                                     "error": reason

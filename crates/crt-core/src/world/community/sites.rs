@@ -1,7 +1,8 @@
 //! A BN scenario can assign a mission with no NPC. Its progress belongs
 //! to the player even when the shelter resident dies or leaves the party.
 use super::{
-    data::effects, objectives::reached, Goal, MissionDefinition, QuestEvidence, State, World,
+    data::effects, objectives::reached, Assignment, FieldProgress, Goal, MissionDefinition,
+    Objective, QuestEvidence, State, World,
 };
 use crate::Point;
 use anyhow::{ensure, Context, Result};
@@ -11,6 +12,11 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct SitePlan {
     pub scenario: bool,
+    #[serde(skip)]
+    game_start: bool,
+    /// Overmap placement is only needed when drawing a new scenario.
+    #[serde(skip)]
+    target: Option<Value>,
     pub maps: Vec<String>,
     pub updates: Vec<Value>,
     placement: Option<Placement>,
@@ -95,6 +101,7 @@ impl SitePlan {
         };
         Self {
             placement,
+            target: start.get("assign_mission_target").cloned(),
             encounter: None,
             route: None,
             negotiation: None,
@@ -143,6 +150,7 @@ impl SitePlan {
             rooms: None,
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
+            game_start: effects(&row["origins"]).any(|v| v == "ORIGIN_GAME_START"),
             maps,
             updates: effects(&start["update_mapgen"])
                 .filter(|v| v.is_object())
@@ -161,23 +169,67 @@ pub struct ScenarioMission {
 }
 
 impl ScenarioMission {
-    pub fn supports(id: &str) -> bool {
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            completed_at: None,
+            evidence: None,
+        }
+    }
+
+    fn complete(&mut self, at: u64, evidence: QuestEvidence) {
+        self.completed_at = Some(at);
+        self.evidence = Some(evidence);
+    }
+
+    fn hunt(id: &str) -> bool {
         matches!(
             id,
-            "MISSION_DOG_LOVER"
-                | "MISSION_HEIST_DRIVER"
-                | "MISSION_HEIST_NEIGHBORHOOD_WATCH"
-                | "MISSION_HELICOPTER_REFUEL"
-                | "MISSION_LAST_DELIVERY"
-                | "MISSION_ONE_BIG_NEST"
-                | "MISSION_TANK_SUPPLY_RUN"
-                | "MISSION_REACH_REFUGEE_CENTER"
-                | "MISSION_INFECTED_START_FIND_ANTIBIOTICS"
+            "MISSION_KILL_NEMESIS" | "MISSION_ASSASSINATION" | "MISSION_ONE_LAST_AUDIT"
         )
+    }
+
+    pub fn supports(id: &str) -> bool {
+        Self::hunt(id)
+            || matches!(
+                id,
+                "MISSION_DOG_LOVER"
+                    | "MISSION_HEIST_DRIVER"
+                    | "MISSION_HEIST_NEIGHBORHOOD_WATCH"
+                    | "MISSION_HELICOPTER_REFUEL"
+                    | "MISSION_LAST_DELIVERY"
+                    | "MISSION_ONE_BIG_NEST"
+                    | "MISSION_TANK_SUPPLY_RUN"
+                    | "MISSION_REACH_REFUGEE_CENTER"
+                    | "MISSION_INFECTED_START_FIND_ANTIBIOTICS"
+            )
     }
 }
 
 impl MissionDefinition {
+    pub(crate) fn overmap_target(&self) -> Option<&Value> {
+        self.site.target.as_ref()
+    }
+
+    /// Only these game starts have a single marked monster and no issuer.
+    /// Explicit assignment campaigns still offer the same hunts via an NPC.
+    pub fn scenario_hunt(&self) -> bool {
+        self.site.game_start
+            && ScenarioMission::hunt(&self.id)
+            && matches!(
+                &self.goal,
+                Goal::Assignment(Assignment {
+                    action: Objective::Hunt {
+                        all: false,
+                        pack: [1, 1],
+                        group: None,
+                        ..
+                    },
+                    ..
+                })
+            )
+    }
+
     pub fn scenario_goal(&self) -> bool {
         self.site.scenario
             && ScenarioMission::supports(&self.id)
@@ -192,6 +244,12 @@ impl MissionDefinition {
                 _ => false,
             }
     }
+
+    /// A profession's extra assignment must be a game-start visit. The
+    /// refugee center is offered by a computer and has its own progress.
+    pub fn profession_visit(&self) -> bool {
+        self.site.game_start && self.scenario_goal() && matches!(self.goal, Goal::Visit(_))
+    }
 }
 
 impl World<'_> {
@@ -201,18 +259,11 @@ impl World<'_> {
                 && self.scenario_mission().is_none()
                 && self
                     .mission_definition(id)
-                    .is_some_and(MissionDefinition::scenario_goal),
+                    .is_some_and(|def| def.scenario_goal() || def.scenario_hunt()),
             "invalid starting mission"
         );
-        self.community
-            .as_mut()
-            .expect("known mission")
-            .state
-            .scenario = Some(ScenarioMission {
-            id: id.into(),
-            completed_at: None,
-            evidence: None,
-        });
+        let state = &mut self.community.as_mut().expect("known mission").state;
+        state.scenario = Some(ScenarioMission::new(id));
         Ok(())
     }
 
@@ -220,19 +271,90 @@ impl World<'_> {
         self.community.as_ref()?.state.scenario.as_ref()
     }
 
+    /// The first mission keeps its original save slot, even if it came
+    /// from a profession. Only a simultaneous visit uses this second slot.
+    pub fn start_profession_mission(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.scenario_mission().is_some_and(|q| q.id != id)
+                && self.profession_mission().is_none()
+                && self
+                    .mission_definition(id)
+                    .is_some_and(MissionDefinition::profession_visit),
+            "invalid additional starting mission"
+        );
+        let c = self.community.as_mut().expect("known mission");
+        let def = &c.data.missions()[id];
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&(c.state.rules, id, &def.site))?;
+        c.state.rules = hash.finish();
+        c.state.profession = Some(ScenarioMission::new(id));
+        Ok(())
+    }
+
+    pub fn profession_mission(&self) -> Option<&ScenarioMission> {
+        self.community.as_ref()?.state.profession.as_ref()
+    }
+
+    /// BN assigns scenario missions first, then profession missions.
+    pub fn opening_missions(&self) -> impl Iterator<Item = &ScenarioMission> {
+        self.scenario_mission()
+            .into_iter()
+            .chain(self.profession_mission())
+    }
+
+    /// The field has matched both the mission and the marked spawn. BN
+    /// closes a mission without an issuer on death, even for a non-player kill.
+    pub(super) fn complete_scenario_hunt(&mut self, slot: usize) {
+        let zone = self.active_zone().to_owned();
+        let c = self.community.as_mut().expect("scenario community");
+        let q = c.state.scenario.as_mut().expect("scenario mission");
+        let def = &c.data.missions()[&q.id];
+        if q.completed_at.is_some() || !def.scenario_hunt() {
+            return;
+        }
+        q.complete(
+            self.elapsed_moves,
+            QuestEvidence::Field {
+                zone,
+                progress: FieldProgress::Hunt {
+                    slain: [slot].into(),
+                },
+            },
+        );
+        if let Some(events) = &mut c.state.events {
+            events.finish_scenario_hunt(def);
+        }
+    }
+
     pub(super) fn check_scenario(&mut self) {
-        let Some(q) = self
-            .scenario_mission()
-            .filter(|q| q.completed_at.is_none() && self.elapsed_moves > 0)
-        else {
+        if self.elapsed_moves == 0 {
+            return;
+        }
+        // The profession destination can be reached before the antibiotic
+        // is picked up or the hunt ends, or after the first job is complete.
+        if let Some(evidence) = self
+            .profession_mission()
+            .and_then(|q| self.visit_evidence(q))
+        {
+            let state = &mut self.community.as_mut().expect("community").state;
+            state
+                .profession
+                .as_mut()
+                .expect("profession")
+                .complete(self.elapsed_moves, evidence);
+        }
+        let Some(q) = self.scenario_mission().filter(|q| q.completed_at.is_none()) else {
             return;
         };
         let goal = &self.mission_definition(&q.id).expect("scenario").goal;
         let evidence = match goal {
-            Goal::Visit(map) if reached(&self.map, self.player, map) => QuestEvidence::Visit {
-                zone: self.active_zone().to_owned(),
-                position: self.player,
-            },
+            Goal::Visit(_) => {
+                let Some(evidence) = self.visit_evidence(q) else {
+                    return;
+                };
+                evidence
+            }
             Goal::Item { item, count: 1 } => {
                 if !self
                     .map
@@ -262,21 +384,39 @@ impl World<'_> {
             .scenario
             .as_mut()
             .expect("scenario");
-        q.completed_at = Some(self.elapsed_moves);
-        q.evidence = Some(evidence);
+        q.complete(self.elapsed_moves, evidence);
+    }
+
+    fn visit_evidence(&self, q: &ScenarioMission) -> Option<QuestEvidence> {
+        if q.completed_at.is_some() {
+            return None;
+        }
+        let Goal::Visit(map) = &self.mission_definition(&q.id)?.goal else {
+            return None;
+        };
+        reached(&self.map, self.player, map).then(|| QuestEvidence::Visit {
+            zone: self.active_zone().to_owned(),
+            position: self.player,
+        })
     }
 
     pub(super) fn validate_scenario(&self, saved: &State) -> Result<()> {
-        let Some(q) = &saved.scenario else {
-            ensure!(
-                self.scenario_mission().is_none(),
-                "missing starting mission"
-            );
+        self.validate_opening_mission(saved, self.scenario_mission(), saved.scenario.as_ref())?;
+        self.validate_opening_mission(saved, self.profession_mission(), saved.profession.as_ref())
+    }
+
+    fn validate_opening_mission(
+        &self,
+        saved: &State,
+        initial: Option<&ScenarioMission>,
+        mission: Option<&ScenarioMission>,
+    ) -> Result<()> {
+        let Some(q) = mission else {
+            ensure!(initial.is_none(), "missing starting mission");
             return Ok(());
         };
         ensure!(
-            self.scenario_mission()
-                .is_some_and(|original| original.id == q.id)
+            initial.is_some_and(|original| original.id == q.id)
                 && q.completed_at
                     .map_or(true, |t| t > 0 && t <= self.elapsed_moves),
             "invalid starting mission"
@@ -289,21 +429,57 @@ impl World<'_> {
             "missing scenario evidence"
         );
         match (&def.goal, &q.evidence) {
+            (Goal::Assignment(_), evidence) if def.scenario_hunt() => {
+                let killed = self.visited_zones().find_map(|zone| {
+                    let site = self.zone_map(zone)?.assignment.as_deref()?;
+                    let [slot] = site.targets.as_slice() else {
+                        return None;
+                    };
+                    (site.id == q.id && self.hunt_target_slain(zone, *slot))
+                        .then_some((zone, *slot))
+                });
+                match (killed, evidence) {
+                    (None, None) => {}
+                    (
+                        Some((site, slot)),
+                        Some(QuestEvidence::Field {
+                            zone,
+                            progress: FieldProgress::Hunt { slain },
+                        }),
+                    ) => ensure!(
+                        zone == site
+                            && saved.populated.contains(zone)
+                            && self.creature_deaths() > 0
+                            && slain.len() == 1
+                            && slain.contains(&slot),
+                        "invalid scenario hunt target"
+                    ),
+                    _ => anyhow::bail!("invalid scenario hunt progress"),
+                }
+            }
             (Goal::Visit(map), Some(QuestEvidence::Visit { zone, position })) => ensure!(
                 self.zone_map(zone)
                     .is_some_and(|m| reached(m, *position, map)),
                 "invalid scenario destination"
             ),
+            // MGOAL_GO_TO_TYPE checks the tile under the player. Drawing
+            // a bank elsewhere in a 120-square area is not a visit.
+            (Goal::Visit(map), None) if self.scenario_origin().is_some() => ensure!(
+                self.elapsed_moves == 0 || !reached(&self.map, self.player, map),
+                "missing scenario visit"
+            ),
             (Goal::Visit(map), None) => ensure!(
                 q.completed_at.is_none()
-                    && !self
+                    // A character can start in a bank with a bank visit
+                    // assigned. Visits are first recorded after time passes.
+                    && (self.elapsed_moves == 0 || !self
                         .visited_zones()
                         .any(|zone| self.zone_map(zone).is_some_and(|m| {
                             m.section
                                 .iter()
                                 .chain(m.floor_sections.iter())
                                 .any(|s| s.map == *map)
-                        })),
+                        }))),
                 "missing scenario visit"
             ),
             (

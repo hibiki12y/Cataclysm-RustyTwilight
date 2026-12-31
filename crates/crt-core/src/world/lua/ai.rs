@@ -53,8 +53,8 @@ impl World<'_> {
     pub fn add_lua_training_pair(&mut self) -> anyhow::Result<()> {
         use anyhow::{ensure, Context};
         ensure!(
-            self.elapsed_moves == 0 && self.hp > 0 && self.active_zone() == "valley",
-            "Lua training requires a new valley world"
+            self.elapsed_moves == 0 && self.hp > 0 && self.active_zone() == self.initial_zone_id(),
+            "Lua training requires a new world at its starting location"
         );
         let mut next = self.clone();
         for id in ["mon_lua_special_attack_demo", "mon_lua_boss_phase_demo"] {

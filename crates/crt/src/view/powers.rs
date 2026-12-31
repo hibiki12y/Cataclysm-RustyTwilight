@@ -53,11 +53,11 @@ impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
         match page {
-            Mutations => self.text("돌연변이", "Mutations"),
+            Mutations => self.text("변이", "Mutations"),
             Abilities => self.text("능동 변이", "Abilities"),
             Purify => self.text("선택 정화", "Selective purification"),
             Doses => self.text("유발제·정화제", "Doses"),
-            Implants => self.text("생체공학", "Bionics"),
+            Implants => self.text("바이오닉", "Bionics"),
             Install => self.text("모듈 설치", "Install CBM"),
             Fuel => self.text("연료 충전", "Refuel"),
             Remove => self.text("모듈 제거", "Remove CBM"),
@@ -87,32 +87,32 @@ impl Language {
         match id {
             "downed" => self.combat_condition(Downed),
             "stunned" => self.combat_condition(Dazed),
-            "blind" => self.text("실명", "Blind"),
+            "blind" => self.text("눈멂", "Blind"),
             "corroding" => self.text("부식", "Corroding"),
-            "magic_slowed" => self.text("둔화", "Slowed"),
-            "entangled" => self.text("덩굴에 얽힘", "Vegetative Grasp"),
-            "root_impale" => self.text("뿌리에 꿰임", "Root Impale"),
-            "effect_ethereal_grasp" => self.text("영체의 속박", "Ethereal Hold"),
-            "biomancer_dart_venom" => self.text("생체술 독", "Biomantic Venom"),
-            "haste" => self.text("가속", "Hasted"),
+            "magic_slowed" => self.text("감속됨", "Slowed"),
+            "entangled" => self.text("초목의 손아귀", "Vegetative Grasp"),
+            "root_impale" => self.text("관통하는 뿌리", "Root Impale"),
+            "effect_ethereal_grasp" => self.text("붙들어매는 영체", "Ethereal Hold"),
+            "biomancer_dart_venom" => self.text("바이오맨서 맹독", "Biomantic Venom"),
+            "haste" => self.text("가속됨", "Hasted"),
             "synaptic_stim" => self.text("시냅스 자극", "Synaptic Stimulation"),
-            "bless" => self.text("축복", "Blessed"),
+            "bless" => self.text("축복받음", "Blessed"),
             "invisibility" => self.text("투명화", "Invisibility"),
-            "dark_sight" => self.text("어둠 시야", "Dark Sight"),
-            "ward_cold" => self.text("냉기 보호", "Ward Against Ice"),
-            "ward_fire" => self.text("화염 보호", "Ward Against Fire"),
-            "ward_acid" => self.text("산성 보호", "Ward Against Acid"),
-            "ward_lightning" => self.text("번개 보호", "Ward Against Lightning"),
-            "ogres_strength" => self.text("오거의 힘", "Ogre's Strength"),
-            "cats_grace" => self.text("고양이의 날렵함", "Cat's Grace"),
-            "eagles_sight" => self.text("독수리의 눈", "Eagle's Sight"),
-            "foxs_cunning" => self.text("여우의 꾀", "Fox's Cunning"),
+            "dark_sight" => self.text("어둠의 시야", "Dark Sight"),
+            "ward_cold" => self.text("냉기 방호", "Ward Against Ice"),
+            "ward_fire" => self.text("화염 방호", "Ward Against Fire"),
+            "ward_acid" => self.text("강산 방호", "Ward Against Acid"),
+            "ward_lightning" => self.text("전격 방호", "Ward Against Lightning"),
+            "ogres_strength" => self.text("오우거의 힘", "Ogre's Strength"),
+            "cats_grace" => self.text("고양이의 우아함", "Cat's Grace"),
+            "eagles_sight" => self.text("독수리의 시야", "Eagle's Sight"),
+            "foxs_cunning" => self.text("여우의 교활함", "Fox's Cunning"),
             "bio_boost" => self.text("기괴한 강화", "Grotesque Enhancement"),
-            "blademaster_repose" => self.text("검술 달인의 평정", "Blademaster's Repose"),
+            "blademaster_repose" => self.text("검귀의 평온", "Blademaster's Repose"),
             "mana_fatigue" => self.text("마나 피로", "Mana Fatigue"),
-            "bio_weave" => self.text("응혈 직조", "Coagulant Weave"),
-            "adventure_cure" => self.text("모험가의 치유", "Adventurer's Cure"),
-            "biomancer_visceral_side_effects" => self.text("장기 혹사", "Visceral Overexertion"),
+            "bio_weave" => self.text("응고의 바느질", "Coagulant Weave"),
+            "adventure_cure" => self.text("모험가의 해독", "Adventurer's Cure"),
+            "biomancer_visceral_side_effects" => self.text("생체 과로", "Visceral Overexertion"),
             _ => id,
         }
     }
@@ -124,9 +124,32 @@ impl Language {
             SpellEnergy::Bionic => "kJ",
             SpellEnergy::Health => "HP",
             SpellEnergy::Fatigue => self.text("피로", "Fatigue"),
-            SpellEnergy::Pain => self.text("통증", "Pain"),
+            SpellEnergy::Pain => self.text("고통", "Pain"),
             SpellEnergy::None => self.text("무료", "Free"),
         }
+    }
+}
+
+/// Why the last choice did nothing.
+pub(super) fn blocked_text(reason: Option<&str>, language: Language) -> &'static str {
+    let tr = |ko, en| language.text(ko, en);
+    match reason {
+        Some("passive") => tr(
+            "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. Passive implant. No time spent.",
+        ),
+        Some("power") => tr(
+            "사용할 수 없습니다. 전력이 부족합니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. Not enough power. No time spent.",
+        ),
+        Some("target") => tr(
+            "사용할 수 없습니다. 유효한 대상이 없습니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. No valid target. No time spent.",
+        ),
+        _ => tr(
+            "사용할 수 없습니다. 시간은 흐르지 않았습니다.",
+            "Action unavailable. No time spent.",
+        ),
     }
 }
 
@@ -189,6 +212,7 @@ impl View {
             }
             Implants if r.units == 4 => tr("모듈 발동", "Implant used").into(),
             Implants if r.units == 5 => tr("내장 총 조준", "Built-in gun aimed").into(),
+            Implants if r.blood_analysis() => tr("혈액 분석 완료", "Blood analyzed").into(),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
             Install | Remove if game.world.surgery_enabled() => {
@@ -233,7 +257,7 @@ impl View {
                 "{} {}  {} {}",
                 tr("명중", "Hits"),
                 r.hits,
-                tr("피해", "Damage"),
+                tr("피해량", "Damage"),
                 r.units
             ),
             Books => tr("주문 습득", "Spell learned").into(),
@@ -425,11 +449,11 @@ impl View {
                         return lines;
                     } else if title == "=== [System] Information ===" {
                         lines[1] = line(tr("시스템 도움말", "System information"));
-                        for (entry, ko) in entries.iter_mut().zip([
-                            "시스템 안내",
-                            "레벨 보너스 배율 조정",
-                            "← 뒤로",
-                        ]) {
+                        for (entry, ko) in
+                            entries
+                                .iter_mut()
+                                .zip(["시스템 안내", "레벨 스케일링 조정", "← 뒤로"])
+                        {
                             *entry = self.language.text(ko, entry).to_owned();
                         }
                         if let Some(scale) = w.lua_rpg().and_then(|r| r.level_scaling) {
@@ -440,7 +464,7 @@ impl View {
                         let scale = w.lua_rpg().and_then(|r| r.level_scaling).unwrap_or(100);
                         lines[1] = line(&format!(
                             "{}  {scale}%",
-                            tr("레벨 보너스 배율 조정", "Adjust Level Scaling")
+                            tr("레벨 스케일링 조정", "Adjust Level Scaling")
                         ));
                         for (entry, ko) in entries.iter_mut().zip([
                             "0% (끄기)",
@@ -540,7 +564,7 @@ impl View {
                                 {
                                     *entry = format!(
                                         "{}  {}/{}",
-                                        tr("특성 관리", "Manage Traits"),
+                                        tr("특성 설정", "Manage Traits"),
                                         r.selected_traits().count(),
                                         r.slots
                                     );
@@ -569,7 +593,7 @@ impl View {
                             details.push(format!(
                                 "{}  {}s",
                                 tr(
-                                    "사기 -20, 통증 증가  행동 시간",
+                                    "의욕 -20, 고통 증가  행동 시간",
                                     "Morale -20, pain rises  Action"
                                 ),
                                 seconds(u64::from(w.elapsed_cost(100)))
@@ -711,7 +735,7 @@ impl View {
                         MutationAction::Light(n) => format!("{} {n}", tr("발광", "Light")),
                         MutationAction::Wings(rate) => format!(
                             "{} ×{rate:.2}   {} 60",
-                            tr("이동 비용", "Move cost"),
+                            tr("이동 포인트", "Move cost"),
                             tr("소음", "Noise")
                         ),
                         MutationAction::Shell {
@@ -842,9 +866,9 @@ impl View {
                         ));
                         details.push(format!(
                             "{} +{}  {} {:+}  {} {:+}",
-                            tr("통증", "Pain"),
+                            tr("고통", "Pain"),
                             cost.pain,
-                            tr("건강", "Health"),
+                            tr("건강도", "Health"),
                             cost.health,
                             tr("자극", "Stim"),
                             cost.stimulant
@@ -934,7 +958,7 @@ impl View {
                     let definition = w.item_definition(food.kind).expect("ingestible");
                     let label = match definition.mutagen.as_ref().expect("mutagen") {
                         Mutagen::Purifier => tr("정화제", "Purifier"),
-                        Mutagen::Oral(_) => tr("유발제", "Mutagen"),
+                        Mutagen::Oral(_) => tr("뮤타젠", "Mutagen"),
                     };
                     entries.push(format!(
                         "#{}  {label} ×{}   {}",
@@ -975,13 +999,36 @@ impl View {
                         self.language.bionic_name(data, &b.id)
                     ));
                     if i == menu.index {
-                        details.push(format!(
-                            "{} {} J  {} {} J",
-                            tr("활성화", "Activation"),
-                            b.activation_j,
-                            tr("유지", "Upkeep"),
-                            b.upkeep_j
-                        ));
+                        if b.id == "bio_remote" {
+                            let target = if w.bionic_active(&b.id) {
+                                w.remote_vehicle()
+                            } else {
+                                w.bionic_remote_target()
+                            };
+                            details.push(
+                                tr("연결 1 kJ · 24초마다 1 kJ", "Link 1 kJ · 1 kJ every 24 s")
+                                    .into(),
+                            );
+                            details.push(target.and_then(|id| w.vehicle(id)).map_or_else(
+                                || tr("연결 가능한 차량 없음", "No vehicle in range").to_owned(),
+                                |v| self.language.vehicle_name(w, v).into_owned(),
+                            ));
+                        } else {
+                            details.push(format!(
+                                "{} {} J  {} {} J",
+                                tr("활성화", "Activation"),
+                                b.activation_j,
+                                tr("유지", "Upkeep"),
+                                b.upkeep_j
+                            ));
+                        }
+                        if b.id == "bio_alarm" {
+                            details.push(format!(
+                                "{} {} J",
+                                tr("5칸 안에서 감지할 때마다", "Per detection within 5 tiles"),
+                                b.trigger_j
+                            ));
+                        }
                         if menu.bionic_aim(w).is_some() {
                             details.push(match menu.bionic_target(w) {
                                 Some(p) => format!("{} {},{}", tr("목표", "Target"), p.x, p.y),
@@ -1014,7 +1061,7 @@ impl View {
                             })
                             .collect::<Vec<_>>()
                             .join("  ");
-                        if !slots.is_empty() {
+                        if w.bionic_slots_limited() && !slots.is_empty() {
                             details.push(slots);
                         }
                         if let Some(desc) = self.language.bionic_desc(data, &b.id) {
@@ -1022,10 +1069,34 @@ impl View {
                         }
                     }
                 }
-                tr(
-                    ". 활성화 전환 · 상시 효과는 자동 적용",
-                    ". toggle an active device · passive CBMs stay on",
-                )
+                if w.installed_bionics()
+                    .nth(menu.index)
+                    .is_some_and(|(b, _)| b.id == "bio_shotgun")
+                {
+                    if w.bionic_active("bio_shotgun") {
+                        tr(
+                            ". 접기   : 장전   - 탄 빼기   * 조준",
+                            ". retract   : reload   - unload   * aim",
+                        )
+                    } else if w.weapon_instance().is_some() {
+                        tr(
+                            "Esc 후 = 무기 넣기 또는 ; 소지품에서 놓기",
+                            "Esc then = stow weapon or ; drop from inventory",
+                        )
+                    } else if w.implant_weapon().is_some() || w.mech_weapon().is_some() {
+                        tr(
+                            "사용 중인 내장 무기를 먼저 해제하세요.",
+                            "Put away the other built-in weapon first.",
+                        )
+                    } else {
+                        tr(". 펼치기   : 장전   * 조준", ". extend   : reload   * aim")
+                    }
+                } else {
+                    tr(
+                        ". 활성화 전환 · 상시 효과는 자동 적용",
+                        ". toggle an active device · passive CBMs stay on",
+                    )
+                }
             }
             Install | Remove if w.surgery_enabled() => {
                 let removal = menu.page == Remove;
@@ -1085,7 +1156,12 @@ impl View {
                         details.push(format!("{} #{id}", tr("수술 보조자", "Surgical assistant")));
                     }
                     details.push(
-                        if !p.compatible {
+                        if !p.compatible && !w.bionic_slots_limited() {
+                            tr(
+                                "장치와 선행 모듈을 확인하세요.",
+                                "Check the device and its prerequisites.",
+                            )
+                        } else if !p.compatible {
                             tr(
                                 "슬롯과 선행 모듈을 확인하세요.",
                                 "Check slots and dependent implants.",
@@ -1219,7 +1295,7 @@ impl View {
                 if unit == 1000 && !w.has_bionic("bio_batteries") {
                     let bat_sys = self.language.bionic_name(data, "bio_batteries");
                     details.push(if self.language.korean() {
-                        format!("{bat_sys}이 필요합니다.")
+                        format!("{bat_sys}이(가) 필요합니다.")
                     } else {
                         format!("Install {bat_sys} first.")
                     });
@@ -1422,7 +1498,7 @@ impl View {
                     } else if !w.can_see(p) {
                         tr("미확인", "Unseen")
                     } else if let Some(n) = w.npc_at(p).filter(|_| w.arcana_enabled()) {
-                        n.name.as_str()
+                        self.language.resident_name(w, &n.name)
                     } else {
                         w.monsters()
                             .iter()
@@ -1469,7 +1545,7 @@ impl View {
                                 Some(crt_core::SpellEffect::Push) if spell.power(level).0 < 0 => {
                                     tr("당기기", "Pull")
                                 }
-                                Some(crt_core::SpellEffect::Push) => tr("밀기", "Push"),
+                                Some(crt_core::SpellEffect::Push) => tr("밀치기", "Push"),
                                 Some(crt_core::SpellEffect::Dash) => tr("돌진", "Dash"),
                                 _ if spell.flags.contains("SWAP_POS")
                                     && w.map().catalog().extended_spells() =>
@@ -1704,24 +1780,7 @@ impl View {
             }
         }
         if menu.blocked {
-            let reason = match menu.blocked_reason {
-                Some("passive") => tr(
-                    "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. Passive implant. No time spent.",
-                ),
-                Some("power") => tr(
-                    "사용할 수 없습니다. 전력이 부족합니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. Not enough power. No time spent.",
-                ),
-                Some("target") => tr(
-                    "사용할 수 없습니다. 유효한 대상이 없습니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. No valid target. No time spent.",
-                ),
-                _ => tr(
-                    "사용할 수 없습니다. 시간은 흐르지 않았습니다.",
-                    "Action unavailable. No time spent.",
-                ),
-            };
+            let reason = blocked_text(menu.blocked_reason, self.language);
             lines.push(self.paint(DANGER, line(reason)));
         }
         #[cfg(feature = "lua")]

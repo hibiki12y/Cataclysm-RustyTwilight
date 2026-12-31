@@ -111,7 +111,7 @@ fn a_selected_leash_and_all_six_commands_survive_replay() {
     shows(&s, &[("동물을 묶었습니다.", "Pet tied.")]);
     s.replay("_6").unwrap();
     actions(&s, "ke");
-    shows(&s, &[("묶임 #3", "Tied #3"), ("K 풀어주기", "K Untie")]);
+    shows(&s, &[("묶임 #3", "Tied #3"), ("K 풀기", "K Untie")]);
     assert!(s.key('j').is_err());
     assert_eq!(s.commands(), "_6]j_6k");
     let mut s = reload(&s);
@@ -123,7 +123,7 @@ fn a_selected_leash_and_all_six_commands_survive_replay() {
     shows(
         &s,
         &[
-            ("이끄는 중 #3", "Leading #3"),
+            ("이끌어감 #3", "Leading #3"),
             ("E 이끌기 중단", "E Stop leading"),
         ],
     );
@@ -199,7 +199,7 @@ fn leading_a_tied_pet_releases_the_tether_without_losing_its_rope() {
     shows(
         &s,
         &[
-            ("이끄는 중 · 원래 목줄", "Leading · Original leash"),
+            ("이끌어감 · 원래 목줄", "Leading · Original leash"),
             ("E 이끌기 중단", "E Stop leading"),
         ],
     );

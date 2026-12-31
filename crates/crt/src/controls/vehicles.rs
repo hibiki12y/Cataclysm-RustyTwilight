@@ -4,10 +4,16 @@
 mod autodrive;
 mod device_list;
 mod doors;
+mod examine;
 mod fittings;
+mod flight;
+pub(super) mod furniture;
 mod generators;
 pub(super) mod grab;
 pub(super) mod handling;
+mod inspection;
+mod lamps;
+pub(crate) use inspection::{VehiclePlan, INSPECTION, TEXT_CHARS};
 mod noise;
 mod security;
 
@@ -15,8 +21,8 @@ use super::theft::Held;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::ThiefMode;
 use crt_core::{
-    vehicles::{Cooling, CoolingUnit, Vehicle, VehicleAction, VehicleWork},
-    Direction, ItemInstance, World,
+    vehicles::{Cooling, CoolingUnit, Start, Vehicle, VehicleAction, VehicleReport, VehicleWork},
+    Direction, Disturbed, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,10 +84,23 @@ pub(crate) fn devices<'a>(
     game: &'a Mission,
     v: &'a Vehicle,
 ) -> impl Iterator<Item = (&'static Device, Option<usize>)> + 'a {
-    DEVICES.iter().flat_map(move |&device| {
-        let mounts = (device.mounts)(game, v);
-        mounts.into_iter().map(move |part| (device, part))
-    })
+    device_rows(game, v, false)
+}
+
+/// Filter before collecting mounts so the mend screen never offers controls
+/// or devices on the same vehicle, even if they share the engine's position.
+fn device_rows<'a>(
+    game: &'a Mission,
+    v: &'a Vehicle,
+    mending: bool,
+) -> impl Iterator<Item = (&'static Device, Option<usize>)> + 'a {
+    DEVICES
+        .iter()
+        .filter(move |device| !mending || fittings::is_fault(device.number))
+        .flat_map(move |&device| {
+            let mounts = (device.mounts)(game, v);
+            mounts.into_iter().map(move |part| (device, part))
+        })
 }
 
 /// A row id from the vehicle, the device and the part. None of them changes
@@ -99,20 +118,30 @@ pub(crate) const DEVICE_LIST: PanelDef = PanelDef {
         let game = &session.mission;
         !game.phase.finished()
             && game.campaign.is_some()
-            && VehicleMenu::nearby(&game.world)
-                .into_iter()
-                .any(|v| devices(game, v).next().is_some())
+            && session.panel.device_vehicles(session).into_iter().any(|v| {
+                device_rows(game, v, session.panel.vehicle_mending)
+                    .next()
+                    .is_some()
+            })
     },
     open: |_| Step::Free,
     content: device_list,
     choose: use_device,
 };
 
-fn device_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
+fn device_list(session: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let game = &session.mission;
     let mut list = ListPanel::new(DEVICE_LIST.id, lang.text("차량 장치", "Vehicle devices"));
-    for v in VehicleMenu::nearby(&game.world) {
-        for (device, part) in devices(game, v) {
+    for v in menu.device_vehicles(session) {
+        if !menu.pages.is_empty() {
+            let title = if menu.vehicle_mending {
+                lang.text("고장 수리", "Mend vehicle faults")
+            } else {
+                lang.text("전자기기 제어", "Electronics controls")
+            };
+            list.title = format!("{title} · {}", lang.vehicle_name(&game.world, v));
+        }
+        for (device, part) in device_rows(game, v, menu.vehicle_mending) {
             let row = (device.row)(game, v, part, lang);
             let place = part.map_or(format!("#{}", v.id), |part| {
                 format!("#{}-{}", v.id, part + 1)
@@ -125,17 +154,34 @@ fn device_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
             });
         }
     }
-    list.action('.', lang.text("전환", "Switch"));
+    list.action(
+        '.',
+        if menu.vehicle_mending {
+            lang.text("보수", "Mend")
+        } else {
+            lang.text("전환", "Switch")
+        },
+    );
     list
 }
 
 fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let game = &mut session.mission;
-    let found = VehicleMenu::nearby(&game.world).into_iter().find_map(|v| {
-        devices(game, v)
-            .find(|&(device, part)| device_id(v, device, part) == row)
-            .map(|(device, part)| (v, device, part))
-    });
+    let game = &session.mission;
+    if session.panel.vehicle_mending {
+        ensure!(
+            crate::view::panels::selected(session) == Some(row),
+            "the selected fault has changed"
+        );
+    }
+    let found = session
+        .panel
+        .device_vehicles(session)
+        .into_iter()
+        .find_map(|v| {
+            device_rows(game, v, session.panel.vehicle_mending)
+                .find(|&(device, part)| device_id(v, device, part) == row)
+                .map(|(device, part)| (v, device, part))
+        });
     let (v, device, part) = found.context("no such device in reach")?;
     ensure!(device.moving || v.speed == 0, "brake first");
     let describe = |game: &Mission, v: &Vehicle| {
@@ -150,6 +196,7 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     );
     let id = v.id;
     let was = before[0].state.clone();
+    let game = &mut session.mission;
     let step = (device.act)(game, id, part, deed)?;
     if step == Step::Changed {
         game.world.meddle_with_vehicle(id);
@@ -271,9 +318,29 @@ pub struct VehicleFeedback {
     pub tank: Option<TankFeedback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignition: Option<crt_core::vehicles::Start>,
+    /// Work on a part is not done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
 }
 
 impl VehicleFeedback {
+    fn of(id: u32, input: VehicleInput, report: &VehicleReport) -> Self {
+        Self {
+            id,
+            input,
+            moves: report.elapsed,
+            moved: report.moved,
+            collision: report.collision,
+            transferred: report.transferred,
+            produced: report.produced.len(),
+            cooler: None,
+            cable: None,
+            tank: None,
+            ignition: report.ignition.map(|ignition| ignition.result),
+            interrupted: report.interrupted,
+        }
+    }
+
     pub(crate) fn valid_tank(self, world: &World, v: &Vehicle) -> bool {
         let Some(tank) = self.tank else {
             return self.input != VehicleInput::Tanks;
@@ -418,6 +485,40 @@ impl VehicleMenu {
             .collect()
     }
 
+    /// What the console lists: the vehicles in reach, and then the decks right
+    /// above and below them, on which one can only work.
+    pub fn listed<'a>(world: &'a World) -> Vec<&'a Vehicle> {
+        let mut found = Self::nearby(world);
+        if world
+            .boarded_vehicle()
+            .is_some_and(|on| !on.is_upper_deck())
+        {
+            return found;
+        }
+        let decks: Vec<_> = found
+            .iter()
+            .filter(|v| v.has_decks())
+            .flat_map(|v| {
+                let beside = v.level();
+                world
+                    .decks(v.id)
+                    .filter(move |deck| deck.level().abs_diff(beside) == 1)
+            })
+            .collect();
+        found.extend(decks);
+        found
+    }
+
+    /// Nobody can step off an upper deck to stand beside the vehicle.
+    fn hands_free(world: &World) -> bool {
+        world.boarded_vehicle().map_or(true, Vehicle::is_upper_deck)
+    }
+
+    /// Whether the new frame goes on top of the chosen part.
+    pub fn upward(&self) -> bool {
+        self.direction == Some('^')
+    }
+
     pub fn coolers<'a>(world: &'a World, id: u32) -> impl Iterator<Item = CoolingUnit<'a>> {
         world.vehicle_coolers(id).into_iter()
     }
@@ -454,8 +555,9 @@ impl VehicleMenu {
             .filter(|it| match self.input {
                 Store => !it.equipped && it.position.map_or(true, |p| world.can_access_items(p)),
                 Refuel => {
-                    world.contents(it.id).is_some()
-                        && it.position.map_or(true, |p| world.can_access_items(p))
+                    (world.contents(it.id).is_some()
+                        && it.position.map_or(true, |p| world.can_access_items(p)))
+                        || world.solid_fuel_item(v.id, it.id)
                 }
                 Charge | Discharge => {
                     it.position.is_none()
@@ -513,10 +615,9 @@ impl VehicleMenu {
         if game.phase.finished() || !world.vehicles_enabled() || game.campaign.is_none() {
             return false;
         }
-        let vehicles = Self::nearby(world);
+        let vehicles = Self::listed(world);
         let v = vehicles.get(self.vehicle).copied();
-        if self.input.assembly()
-            && (!world.vehicle_assembly_enabled() || world.boarded_vehicle().is_some())
+        if self.input.assembly() && (!world.vehicle_assembly_enabled() || !Self::hands_free(world))
         {
             return false;
         }
@@ -553,9 +654,10 @@ impl VehicleMenu {
                 || self.amount.unwrap_or_default() <= u32::from(u16::MAX))
             && (matches!(self.input, VehicleInput::Install | VehicleInput::Extend)
                 || (self.part.is_empty() && !self.editing))
-            && self
-                .direction
-                .map_or(true, |d| self.input.targeted() && "wasd".contains(d))
+            && self.direction.map_or(true, |d| match d {
+                '^' => self.input == VehicleInput::Extend && world.vehicle_decks_enabled(),
+                d => self.input.targeted() && "wasd".contains(d),
+            })
             && self.part.len() <= 80
             && self.part.chars().all(part_char)
     }
@@ -626,7 +728,7 @@ pub(crate) fn install_suffix(command: &str) -> Option<&str> {
     let work = command.trim_start_matches(']');
     let (row, input) = work.strip_prefix(['i', 'h'])?.split_once('/')?;
     let row = if work.starts_with('h') {
-        row.strip_suffix(['w', 'a', 's', 'd']).unwrap_or(row)
+        row.strip_suffix(['w', 'a', 's', 'd', '^']).unwrap_or(row)
     } else {
         row
     };
@@ -646,6 +748,56 @@ fn part_char(ch: char) -> bool {
 impl Mission<'_> {
     pub fn vehicle_report(&self) -> Option<&VehicleFeedback> {
         self.campaign.as_ref()?.vehicle_report.as_ref()
+    }
+
+    fn note_vehicle(&mut self, report: VehicleFeedback) {
+        self.campaign.as_mut().expect("campaign").vehicle_report = Some(report);
+    }
+
+    /// Go on with work on a part. True unless something disturbs it again.
+    pub(in crate::controls) fn vehicle_work_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let Disturbed::Vehicle(job) = rest else {
+            bail!("no work on a vehicle");
+        };
+        let id = job.vehicle();
+        let before = self.vehicle_report().filter(|report| report.id == id);
+        let input = before
+            .map(|report| report.input)
+            .filter(|input| input.work());
+        let input = input.unwrap_or(match job.work() {
+            VehicleWork::Install { .. } => VehicleInput::Install,
+            VehicleWork::Raise { .. } => VehicleInput::Extend,
+            VehicleWork::Remove(_) => VehicleInput::Remove,
+            VehicleWork::Repair(_) => VehicleInput::Repair,
+        });
+        let mut next = self.world.clone();
+        let report = next.vehicle_work_on(
+            rest,
+            self.recipes().context("missing recipes")?,
+            &self.training().context("missing skills")?.skills,
+        )?;
+        self.world = next;
+        self.drop_reports();
+        self.note_vehicle(VehicleFeedback {
+            moves: self.world.elapsed_moves() - job.span().began(),
+            ..VehicleFeedback::of(id, input, &report)
+        });
+        Ok(!report.interrupted)
+    }
+
+    /// Go on with the starter. True unless something disturbs it again.
+    pub(in crate::controls) fn start_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let &Disturbed::Engine { vehicle, span } = rest else {
+            bail!("not a starter");
+        };
+        let report = self.world.start_on(rest)?;
+        self.drop_reports();
+        self.note_vehicle(VehicleFeedback {
+            moves: self.world.elapsed_moves() - span.began(),
+            ..VehicleFeedback::of(vehicle, VehicleInput::Drive, &report)
+        });
+        let result = report.ignition.map(|ignition| ignition.result);
+        Ok(result != Some(Start::Interrupted))
     }
 
     fn use_vehicle(&mut self, menu: &VehicleMenu, key: char) -> Result<()> {
@@ -681,10 +833,15 @@ impl Mission<'_> {
                 (id, self.world.unfold_vehicle(id, at)?)
             }
         } else {
-            let v = *VehicleMenu::nearby(&self.world)
+            let v = *VehicleMenu::listed(&self.world)
                 .get(menu.vehicle)
                 .context("no vehicle nearby")?;
             let id = v.id;
+            ensure!(
+                menu.input.work() || v.zone == self.world.active_zone(),
+                "that deck is out of reach"
+            );
+            let mut worked = id;
             let report = if menu.input == Fold {
                 self.world.fold_vehicle(id)?
             } else if menu.input == Tanks {
@@ -730,7 +887,9 @@ impl Mission<'_> {
                             &menu.part
                         };
                         let [x, y] = anchor.offset;
+                        let above = self.world.decks(id).find(|d| d.level() == v.level() + 1);
                         let (dx, dy) = match menu.heading() {
+                            _ if menu.upward() => (0, 0),
                             Direction::North => (0, -1),
                             Direction::West => (-1, 0),
                             Direction::South => (0, 1),
@@ -740,13 +899,18 @@ impl Mission<'_> {
                             x.checked_add(dx).context("invalid mount")?,
                             y.checked_add(dy).context("invalid mount")?,
                         ];
+                        let part = part.clone();
+                        let deck = if menu.upward() { above } else { Some(v) };
                         ensure!(
-                            !v.parts.iter().any(|p| p.offset == offset),
+                            !deck.is_some_and(|v| v.parts.iter().any(|p| p.offset == offset)),
                             "choose an empty mount"
                         );
-                        VehicleWork::Install {
-                            part: part.clone(),
-                            offset,
+                        match deck {
+                            Some(deck) => {
+                                worked = deck.id;
+                                VehicleWork::Install { part, offset }
+                            }
+                            None => VehicleWork::Raise { part, offset },
                         }
                     }
                     _ => {
@@ -758,8 +922,8 @@ impl Mission<'_> {
                     }
                 };
                 let mut next = self.world.clone();
-                let result = next.vehicle_work(
-                    id,
+                let result = next.start_vehicle_work(
+                    worked,
                     work,
                     self.recipes().context("missing recipes")?,
                     &self.training().context("missing skills")?.skills,
@@ -781,7 +945,7 @@ impl Mission<'_> {
                             }
                         }
                         'e' => {
-                            if v.engine_on {
+                            if self.world.lead_deck(v).engine_on {
                                 Stop
                             } else {
                                 Start
@@ -791,6 +955,8 @@ impl Mission<'_> {
                         'y' => ToggleCooling(Cooling::Fridge),
                         'k' => ToggleCooling(Cooling::Freezer),
                         '5' => Brake,
+                        // The keys of BN for the floor above and below.
+                        '<' | '>' => Climb { up: key == '<' },
                         'w' | 's' | 'a' | 'd' | '.' => Drive {
                             steer: i8::from(key == 'd') - i8::from(key == 'a'),
                             throttle: i8::from(key == 'w') - i8::from(key == 's'),
@@ -835,10 +1001,12 @@ impl Mission<'_> {
                         _ => unreachable!(),
                     }
                 };
-                if matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake) {
-                    self.drive(action)?
-                } else {
-                    self.world.vehicle_action(id, action)?
+                match action {
+                    VehicleAction::Drive { .. }
+                    | VehicleAction::Brake
+                    | VehicleAction::Climb { .. } => self.drive(action)?,
+                    VehicleAction::Start => self.world.start_engine(id)?,
+                    _ => self.world.vehicle_action(id, action)?,
                 }
             };
             (id, report)
@@ -850,18 +1018,11 @@ impl Mission<'_> {
             // no report without one.
             return Ok(());
         }
-        self.campaign.as_mut().expect("campaign").vehicle_report = Some(VehicleFeedback {
-            id,
-            input: menu.input,
-            moves: report.elapsed,
-            moved: report.moved,
-            collision: report.collision,
-            transferred: report.transferred,
-            produced: report.produced.len(),
+        self.note_vehicle(VehicleFeedback {
             cooler,
             cable,
             tank,
-            ignition: report.ignition.map(|ig| ig.result),
+            ..VehicleFeedback::of(id, menu.input, &report)
         });
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
@@ -881,7 +1042,7 @@ impl Session<'_> {
             return false;
         }
         let world = &self.mission.world;
-        let nearby = VehicleMenu::nearby(world);
+        let nearby = VehicleMenu::listed(world);
         menu.len(world, nearby.get(menu.vehicle).copied()) == 0
     }
 
@@ -889,7 +1050,7 @@ impl Session<'_> {
         use serde_json::json;
         let world = &self.mission.world;
         let menu = &self.vehicle;
-        let nearby = VehicleMenu::nearby(world);
+        let nearby = VehicleMenu::listed(world);
         let mut info = json!(menu);
         info["nearby"] = json!(nearby.iter().map(|v| v.id).collect::<Vec<_>>());
         if menu.input.independent() {
@@ -992,7 +1153,7 @@ impl Session<'_> {
         }
         ensure!(!self.mission.phase.finished(), "cannot drive after death");
         let world = &self.mission.world;
-        let vehicles = VehicleMenu::nearby(world);
+        let vehicles = VehicleMenu::listed(world);
         let v = vehicles.get(menu.vehicle).copied();
         if let Some(tab) = [Build, Extend, Fold, Unfold]
             .into_iter()
@@ -1000,7 +1161,7 @@ impl Session<'_> {
         {
             ensure!(
                 world.vehicle_assembly_enabled()
-                    && world.boarded_vehicle().is_none()
+                    && VehicleMenu::hands_free(world)
                     && (tab.independent() || v.is_some()),
                 "assembly unavailable"
             );
@@ -1010,6 +1171,9 @@ impl Session<'_> {
         ensure!(menu.input.independent() || v.is_some(), "no vehicle nearby");
         match key {
             'w' | 'a' | 's' | 'd' if menu.input.targeted() => menu.direction = Some(key),
+            '^' if menu.input == Extend && world.vehicle_decks_enabled() => {
+                menu.direction = Some(key);
+            }
             'g' if menu.input.independent() => menu.select(Drive),
             '[' | ']' if !vehicles.is_empty() => {
                 let len = vehicles.len();
@@ -1096,7 +1260,7 @@ impl Session<'_> {
             '\u{8}' if menu.amount.is_some() => {
                 menu.amount = menu.amount.filter(|&n| n > 0).map(|n| n / 10)
             }
-            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0'
+            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k' | '0' | '<' | '>'
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);
@@ -1135,7 +1299,15 @@ impl Session<'_> {
                         && !self.mission.world.passenger_only(),
                     self.mission.world.rider(),
                 );
+                let look = super::rest::Look::new(&self.mission.world);
                 if let Err(err) = self.mission.use_vehicle(menu, key) {
+                    if let Some(why) = err.downcast_ref::<crt_core::vehicles::ClimbRefusal>() {
+                        // As for a door that stays shut: the words are the
+                        // answer, and no time passes.
+                        let message = flight::refusal(&self.mission.world, why);
+                        self.observe_message(message);
+                        return Ok(());
+                    }
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
                         menu.refused = Some(key);
@@ -1158,8 +1330,15 @@ impl Session<'_> {
                     self.mission.world.meddle_with_vehicle(id);
                 }
                 self.commit_commands();
+                if drove && !matches!(key, '.' | 'l' | 'y' | 'k' | '0') {
+                    self.count_elapsed();
+                }
+                if matches!(key, '<' | '>') {
+                    self.tell_climb(key == '<');
+                }
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();
+                self.follow_work(look, Default::default());
             }
             _ => {
                 ensure!(v.is_some(), "no vehicle nearby");
@@ -1187,9 +1366,12 @@ impl Session<'_> {
                 "You let go of the controls. The vehicle rolls on.",
             )
         } else if key == '0' && drove {
-            ("운전대를 놓았습니다.", "You let go of the controls.")
+            ("운전대를 놓습니다.", "You let go of the controls.")
         } else if key == 'b' && rode && !world.passenger_only() {
-            ("운전대를 잡았습니다.", "You take control of the vehicle.")
+            (
+                "차량의 조종간을 붙잡습니다.",
+                "You take control of the vehicle.",
+            )
         } else {
             return;
         };
@@ -1198,6 +1380,9 @@ impl Session<'_> {
 
     /// What happened to a vehicle that nobody drives: the worst of it.
     pub(super) fn tell_rolled(&mut self) {
+        if self.tell_plunge() {
+            return;
+        }
         let Some(news) = self.mission.world.rolled() else {
             return;
         };
@@ -1250,8 +1435,7 @@ pub(super) const CRUISE: Device = Device {
     number: 190,
     moving: true,
     mounts: |game, v| {
-        let at_wheel = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id)
-            && !game.world.passenger_only()
+        let at_wheel = game.world.is_aboard(v.id) && !game.world.passenger_only()
             || game.world.vehicle_remote_controlled(v.id);
         (game.world.cruise_enabled() && at_wheel)
             .then_some(None)
@@ -1340,7 +1524,17 @@ pub(super) const REMOTE: Device = Device {
     },
     row: |game, v, _, lang| {
         let on = game.world.vehicle_remote_controlled(v.id);
-        let ready = on || game.world.remote_controller_item().is_some();
+        let controller = game.world.remote_controller_item();
+        let implant = if on {
+            game.world.bionic_active("bio_remote")
+        } else {
+            controller.is_none() && game.world.has_bionic("bio_remote")
+        };
+        let ready = on
+            || controller.is_some()
+            || implant
+                && game.world.bionic_power_j() >= 1_000
+                && !game.world.bionic_active("bio_remote");
         DeviceRow {
             name: lang.text("원격 조작", "Remote control").into(),
             state: if on {
@@ -1348,12 +1542,19 @@ pub(super) const REMOTE: Device = Device {
             } else {
                 lang.text("끔", "off").into()
             },
-            detail: lang
-                .text(
+            detail: if implant {
+                lang.text(
+                    "내장 조종기로 연결합니다. 연결에 1 kJ.",
+                    "Built-in controller. Link costs 1 kJ.",
+                )
+                .into()
+            } else {
+                lang.text(
                     "원격 조종기로 밖에서 운전합니다.",
                     "Drives remotely with a controller.",
                 )
-                .into(),
+                .into()
+            },
             enabled: ready,
         }
     },
@@ -1361,12 +1562,10 @@ pub(super) const REMOTE: Device = Device {
         ensure!(*deed == Deed::Act('.'), "no such action");
         if game.world.vehicle_remote_controlled(id) {
             game.world.stop_remote_control(id)?;
-        } else {
-            let item = game
-                .world
-                .remote_controller_item()
-                .context("no powered remote controller")?;
+        } else if let Some(item) = game.world.remote_controller_item() {
             game.world.start_remote_control(id, item)?;
+        } else {
+            game.world.start_bionic_remote(id)?;
         }
         Ok(Step::Changed)
     },

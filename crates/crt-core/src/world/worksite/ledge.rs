@@ -13,7 +13,7 @@ use crate::{
         work::{Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work, Worker},
         World,
     },
-    BodyPart, DamageType, DamageUnit, InjuryKind, Item, Point,
+    BodyPart, DamageType, DamageUnit, Definition, InjuryKind, Item, Point,
 };
 
 /// BN `jump_over_tile_base_move_cost`.
@@ -57,11 +57,13 @@ impl World<'_> {
 
     /// Air with no floor under it. On the ground level BN keeps it solid.
     fn open_air(&self, zone: &str, p: Point) -> bool {
-        self.zone_map(zone).is_some_and(|m| {
-            LevelCoord::on_map(zone, m).map_or(m.elevation(), |c| c.z) != 0
-                && m.at(p)
-                    .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
-        })
+        // BN: a square with any part of an upper deck lets nobody fall.
+        !self.deck_holds(zone, p)
+            && self.zone_map(zone).is_some_and(|m| {
+                LevelCoord::on_map(zone, m).map_or(m.elevation(), |c| c.z) != 0
+                    && m.at(p)
+                        .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
+            })
     }
 
     fn footing(&self, p: Point) -> Result<Footing, Words> {
@@ -74,7 +76,7 @@ impl World<'_> {
         let mut zone = self.active_zone().to_owned();
         for storeys in 1..=10 {
             zone = self
-                .floor_beside(&zone, Vertical::Down)
+                .floor_past_ledge(&zone, Vertical::Down)
                 .ok_or_else(unknown)?;
             if !self.open_air(&zone, p) {
                 return Ok(Footing { zone, storeys });
@@ -161,7 +163,7 @@ impl World<'_> {
             .ok_or_else(|| words("뛸 수 없습니다.", "You cannot jump."))?;
         if s.strength < LEAP_STRENGTH {
             return Err(words(
-                "힘이 모자라 뛰어넘을 수 없습니다.",
+                "장애물을 뛰어넘기엔 너무 약합니다.",
                 "You are too weak to jump over an obstacle.",
             ));
         }
@@ -173,7 +175,7 @@ impl World<'_> {
         }
         if self.injuries.as_ref().is_some_and(|i| !i.can_run()) {
             return Err(words(
-                "뛰려면 두 다리가 멀쩡해야 합니다.",
+                "멀쩡한 다리가 둘 있어야 뛰어오를 수 있습니다.",
                 "You need two functional legs to jump.",
             ));
         }
@@ -182,7 +184,7 @@ impl World<'_> {
         }
         if self.swimming() {
             return Err(words(
-                "물에서는 뛸 수 없습니다.",
+                "물에서 뛰어오를 수 없습니다.",
                 "You cannot jump from water.",
             ));
         }
@@ -194,7 +196,7 @@ impl World<'_> {
         }
         if self.posture() == crate::Posture::Prone || self.downed_at(self.elapsed_moves) {
             return Err(words(
-                "일어서야 뛸 수 있습니다.",
+                "뛰어오르려면 우선 일어서야 합니다!",
                 "You need to stand up in order to jump!",
             ));
         }
@@ -405,7 +407,7 @@ impl World<'_> {
         let mut said = vec![if bashes_window {
             words("창문을 깨고 뛰어듭니다.", "You crash through the window.")
         } else {
-            words("건너뛰었습니다.", "You leap across.")
+            words("펄쩍 뛰어넘습니다.", "You leap across.")
         }];
         if let Some((part, amount)) = cut {
             self.hurt(part, DamageType::Cut, amount);
@@ -469,7 +471,7 @@ impl World<'_> {
         let below = self.footing(p)?;
         if !self.footing_free(&below.zone, p) {
             return Err(words(
-                "아래가 막혀 있어 내려갈 수 없습니다.",
+                "그곳으로 내려갈 수 없습니다.",
                 "You can't climb down there.",
             ));
         }
@@ -489,6 +491,59 @@ impl World<'_> {
             }
         }
         Ok(below)
+    }
+
+    /// Whether BN would open the menu of a ledge here.
+    pub(in crate::world) fn is_ledge(&self, p: Point) -> bool {
+        self.ledge_active(Worker::Survivor) && self.ledge_at(&Target::Square(p)).is_some()
+    }
+
+    /// What BN climbs down with: a carried hook, if the ground is one storey
+    /// below and takes it. Otherwise the hands, which have no name.
+    pub fn ledge_pick(&self, p: Point) -> &'static str {
+        let hooks = self.carried_item(GRAPNEL).is_some()
+            && self
+                .descent(p, GRAPNEL)
+                .is_ok_and(|below| below.storeys == 1);
+        if hooks {
+            GRAPNEL
+        } else {
+            ""
+        }
+    }
+
+    /// The question of `iexamine::ledge` before a climb down that has no way
+    /// back or is a fall. None if BN climbs without asking.
+    pub fn ledge_question(&self, p: Point) -> Option<Words> {
+        let below = self.descent(p, self.ledge_pick(p)).ok()?;
+        if below.storeys > 1 {
+            let n = below.storeys;
+            return Some(Words::new(
+                format!("{n}층쯤 되어보입니다. 정말 뛰어내립니까?"),
+                format!("Looks like {n} stories.  Jump down?"),
+            ));
+        }
+        if !self.ledge_pick(p).is_empty() || self.climbing_moves(&below.zone, p).is_some() {
+            return None;
+        }
+        Some(if self.fall_modifier() > 0.8 {
+            words(
+                "다시 올라오지 못할 수도 있으며, 뛰어내리면 다칠지도 모릅니다. 정말 뛰어내립니까?",
+                "You probably won't be able to get up and jumping down may hurt.  Jump?",
+            )
+        } else {
+            words(
+                "다시 올라오지 못할지도 모릅니다. 정말 내려갑니까?",
+                "You probably won't be able to get back up.  Climb down?",
+            )
+        })
+    }
+
+    /// The hung furniture that can be pulled up from this ledge.
+    pub fn ledge_rope(&self, p: Point) -> Option<&Definition> {
+        self.hung_below(p)?;
+        let zone = self.floor_past_ledge(self.active_zone(), Vertical::Down)?;
+        self.zone_map(&zone)?.at(p)?.furniture
     }
 
     /// What BN asks or says before the climb, so that the player knows whether
@@ -560,7 +615,7 @@ impl World<'_> {
         if hauled {
             self.tell_haul_stopped();
         }
-        Ok(vec![words("아래로 내려왔습니다.", "You climb down.")])
+        Ok(vec![words("기어내려옵니다.", "You climb down.")])
     }
 
     /// The squares of the floor above that a climb from here can end on.
@@ -572,7 +627,7 @@ impl World<'_> {
             return Err(words("지금은 오를 수 없습니다.", "You cannot climb now."));
         }
         let above = self
-            .floor_beside(self.active_zone(), Vertical::Up)
+            .floor_past_ledge(self.active_zone(), Vertical::Up)
             .ok_or_else(|| {
                 words(
                     "위층을 아직 본 적이 없어 어디로 오를지 알 수 없습니다.",
@@ -581,7 +636,7 @@ impl World<'_> {
             })?;
         if !self.open_air(&above, self.player) {
             return Err(words(
-                "머리 위가 천장에 막혀 있습니다.",
+                "올라갈 수가 없습니다 - 머리 위에 천장이 있습니다.",
                 "You can't climb here - there's a ceiling above your head.",
             ));
         }
@@ -609,7 +664,7 @@ impl World<'_> {
         if !adjacent(self.player, p) {
             return false;
         }
-        let Some(above) = self.floor_beside(self.active_zone(), Vertical::Up) else {
+        let Some(above) = self.floor_past_ledge(self.active_zone(), Vertical::Up) else {
             return false;
         };
         self.open_air(&above, self.player)
@@ -630,7 +685,7 @@ impl World<'_> {
             let s = self.survivor.context("missing survivor")?;
             if s.stamina < cost * 3 {
                 return Err(words(
-                    "너무 지쳐 오를 수 없습니다.",
+                    "기어오르기에는 너무 피곤합니다.",
                     "You are too exhausted to climb.",
                 )
                 .into());
@@ -652,7 +707,7 @@ impl World<'_> {
             if slip {
                 self.advance_travel(self.elapsed_cost(spent))?;
                 return Ok(vec![words(
-                    "오르다가 미끄러져 다시 내려왔습니다.",
+                    "미끄러져서 떨어졌습니다.",
                     "You slip while climbing and fall down again.",
                 )]);
             }
@@ -669,7 +724,7 @@ impl World<'_> {
 
     /// The hung thing on the floor just below, which can be taken from above.
     fn hung_below(&self, p: Point) -> Option<(String, Item)> {
-        let zone = self.floor_beside(self.active_zone(), Vertical::Down)?;
+        let zone = self.floor_past_ledge(self.active_zone(), Vertical::Down)?;
         let furniture = self.zone_map(&zone)?.at(p)?.furniture?;
         if !furniture.flags.contains("REMOVE_FROM_ABOVE") {
             return None;

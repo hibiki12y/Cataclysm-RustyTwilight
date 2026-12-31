@@ -113,6 +113,7 @@ impl World<'_> {
         }
         self.fleet.as_mut().expect("enabled").state.passengers = assignments;
         self.move_passengers(v);
+        self.board_upper_decks(v, data);
     }
 
     /// The working seats of this vehicle that an ally can be assigned to,
@@ -179,6 +180,8 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Everybody with a seat is on the lowest deck. Who stands on another one
+    /// goes along with that deck.
     pub(super) fn move_passengers(&mut self, v: &Vehicle) {
         let seats = self
             .fleet
@@ -250,7 +253,11 @@ impl World<'_> {
 
     /// Nobody rides on with an enemy. Who turns on the driver gets out at once.
     pub(in crate::world) fn release_hostile_riders(&mut self) -> Result<()> {
-        let Some(v) = self.boarded_vehicle().cloned() else {
+        let Some(v) = self
+            .boarded_vehicle()
+            .filter(|v| !v.is_upper_deck())
+            .cloned()
+        else {
             return Ok(());
         };
         let seats = &self.fleet.as_ref().expect("aboard").state.passengers;

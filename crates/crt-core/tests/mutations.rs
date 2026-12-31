@@ -177,6 +177,39 @@ fn upgrades_temporarily_replace_inborn_traits() {
     assert_eq!(save(&w), save(&resumed));
 }
 
+/// What: the world option `canmutprofmut` lets a purifier remove a starting trait.
+/// Why: BN defaults to protecting starting traits from purifiers, but exposes
+/// `canmutprofmut` so players can allow cancelling them.
+/// How: consume a purifier in a `canmutprofmut=true` world vs a default world and
+/// check both removal and save/restore parity.
+#[test]
+fn starting_traits_change_where_the_world_allows_it() {
+    let mut setup = crt_core::setup::WorldSetup::default();
+    setup.set_option("canmutprofmut", "true").unwrap();
+    let open = fixture().for_world(&setup).unwrap();
+    for (data, kept) in [(&open, false), (fixture(), true)] {
+        let start = || {
+            let mut w = bare(data, false);
+            w.enable_mutations(&["step"]).unwrap();
+            w
+        };
+        let mut w = start();
+        assert!(w.has_mutation("step"));
+        let dose = bottle(&mut w, "bottle", "purifier", 1);
+        w.apply(Consume(dose));
+        assert_eq!(w.has_mutation("step"), kept);
+        let mut resumed = start();
+        resumed
+            .restore_snapshot(
+                &serde_json::from_value(save(&w)).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(resumed.has_mutation("step"), kept);
+        assert_eq!(save(&w), save(&resumed));
+    }
+}
+
 /// Mutation state is optional. A disabled or late-activated world keeps its
 /// original rules even when a mutagen is already a valid drink.
 #[test]

@@ -10,7 +10,9 @@ mod assembly;
 mod autodrive;
 pub use autodrive::{AutodriveAction, AutodriveStop, AUTODRIVE_MAX_NODES};
 mod autopilot;
+mod beacons;
 pub use autopilot::AutopilotMode;
+pub(in crate::world) use beacons::turns as lamp_turns;
 mod boarding;
 mod cables;
 mod grid;
@@ -22,11 +24,17 @@ mod damage;
 pub use damage::BrokenPart;
 pub(in crate::world) use damage::PartShot;
 mod data;
+mod decks;
+pub use decks::{Deck, StairBlock};
+pub(in crate::world) use decks::{Drive, Rider, Waiting};
 mod dismiss;
 mod drive;
 mod farming;
 mod faults;
 mod fittings;
+mod flight;
+pub(in crate::world) use flight::AIR_SPEEDS;
+pub use flight::{Blocker, ClimbRefusal, FlightReport, Plunge};
 mod foldables;
 pub(crate) use foldables::UnfoldVehicle;
 mod generators;
@@ -47,7 +55,9 @@ pub use stains::SOAKED;
 mod leaks;
 pub(crate) use leaks::{load_fuel_explosions, FuelExplosion};
 mod links;
+mod looks;
 pub(in crate::world) use links::Imported as VehicleLinks;
+pub use looks::DisplayedPart;
 mod loot;
 pub(in crate::world) mod mend;
 pub use loot::LootEntry;
@@ -72,8 +82,10 @@ pub(in crate::world) use security::HOTWIRE;
 pub use security::{Disarm, Hit, Security};
 mod shove;
 pub(in crate::world) use autopilot::BnAutopilot;
-pub use shove::{ShoveRefusal, VehicleGrab};
+pub(in crate::world) use shove::step_offset;
+pub use shove::{FailedDrag, Obstacle, ShoveRefusal, VehicleGrab};
 mod stains;
+mod starting;
 mod systems;
 pub use systems::{PartSystems, VehicleSystems};
 mod tanks;
@@ -86,12 +98,12 @@ mod turrets;
 pub(super) use turrets::TurretGun;
 pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
 mod vision;
-pub(super) use vision::VehicleSight;
+pub(super) use vision::{Lamp, VehicleSight};
 mod work;
 pub(crate) use data::RECORDS;
 pub use data::{Extra, Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
 pub use drive::{VehicleAction, VehicleReport};
-pub use work::VehicleWork;
+pub use work::{VehicleJob, VehicleWork};
 
 use super::World;
 use crate::{Calendar, Catalog, Direction, Map, Point};
@@ -225,12 +237,17 @@ pub(super) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grab: Option<VehicleGrab>,
     populated: BTreeSet<String>,
+    /// Unfinished work of the survivor on a vehicle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<VehicleJob>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct Fleet {
     data: VehicleCatalog,
     calendar: Calendar,
+    /// Rebuilt with the character before the saved fleet is restored.
+    starting: Option<starting::StartingVehicle>,
     pub(super) sight: vision::VehicleSight,
     pub(super) state: State,
     /// Only the starting passenger may occupy a non-driving position until exit.
@@ -245,6 +262,10 @@ pub(super) struct Fleet {
     /// See `World::crew_square`. Only set while a drive is under way.
     crew: Option<[i16; 2]>,
     rolled: Option<seats::Rolled>,
+    /// Only set while a drive from an upper deck runs.
+    helm: Option<decks::helm::Helm>,
+    /// The fall of the last action. Not saved.
+    plunge: Option<flight::Plunge>,
 }
 
 #[derive(Clone, Debug)]
@@ -442,6 +463,7 @@ impl World<'_> {
     pub(super) fn clear_rolled(&mut self) {
         if let Some(fleet) = &mut self.fleet {
             fleet.rolled = None;
+            fleet.plunge = None;
         }
     }
 
@@ -450,6 +472,7 @@ impl World<'_> {
             self.fleet.is_none() && self.elapsed_moves == 0 && self.hp > 0,
             "vehicles need a live new world"
         );
+        let data = data.of_wave(self.wave);
         let mut hash = crate::fingerprint::Fingerprint::new();
         hash.record(&(data.0.hash, calendar))?;
         let items = self.map.catalog();
@@ -488,8 +511,11 @@ impl World<'_> {
         }
         self.fleet = Some(Fleet {
             imported_grid: 0,
+            starting: None,
             crew: None,
             rolled: None,
+            helm: None,
+            plunge: None,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -667,11 +693,12 @@ impl World<'_> {
         Some((item.name.as_str(), item.name_context.as_deref()))
     }
     pub fn vehicle_capacity(&self, id: u32) -> Option<u64> {
-        Some(
-            self.vehicle(id)?
-                .capacity(&self.fleet.as_ref()?.data, self.map.catalog())
-                / 1000,
-        )
+        let v = self.whole(self.vehicle(id)?);
+        Some(v.capacity(&self.fleet.as_ref()?.data, self.map.catalog()) / 1000)
+    }
+    /// What the batteries of all decks hold, in kJ.
+    pub fn vehicle_charge(&self, id: u32) -> u64 {
+        self.vehicle(id).map_or(0, |v| self.whole(v).charge())
     }
     pub fn vehicle_storage(&self, id: u32) -> Option<(u64, u64)> {
         let v = self.vehicle(id)?;
@@ -698,6 +725,15 @@ impl World<'_> {
     fn has_room(&self, v: &Vehicle, at: Point) -> bool {
         self.vacant(at) || self.unoccupied(at) && self.rolling_cost(v, &self.map, at).is_some()
     }
+    /// The same for a vehicle that unfolds. BN puts it under the survivor.
+    fn unfolding_room(&self, v: &Vehicle, at: Point) -> bool {
+        let under = v.origin == self.player
+            && at == self.player
+            && self.in_wave(super::gates::VEH_ACCESS_SEATS)
+            && self.vehicle_at(at).is_none()
+            && (road(&self.map, at) || self.rolling_cost(v, &self.map, at).is_some());
+        under || self.has_room(v, at)
+    }
     fn unoccupied(&self, at: Point) -> bool {
         self.player != at
             && self.npc_at(at).is_none()
@@ -711,6 +747,23 @@ impl World<'_> {
         origin: Point,
         facing: Direction,
         fuel_pct: u8,
+    ) -> Result<u32> {
+        let id = self.set_down_vehicle(prototype, (origin, facing), fuel_pct, Self::has_room)?;
+        let finish = decks::Finish::Worn {
+            fuel: fuel_pct,
+            wear: 100,
+        };
+        self.raise_decks(id, finish)?;
+        Ok(id)
+    }
+
+    /// Put a new vehicle where `room` allows each of its mounts.
+    fn set_down_vehicle(
+        &mut self,
+        prototype: &str,
+        (origin, facing): (Point, Direction),
+        fuel_pct: u8,
+        room: fn(&Self, &Vehicle, Point) -> bool,
     ) -> Result<u32> {
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
         ensure!(
@@ -728,7 +781,7 @@ impl World<'_> {
             let at = vehicle
                 .position(part.offset)
                 .context("vehicle outside map")?;
-            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+            ensure!(room(self, &vehicle, at), "blocked vehicle mount {at:?}");
         }
         self.fleet
             .as_mut()
@@ -760,29 +813,47 @@ impl World<'_> {
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
         let mut vehicle = Vehicle::new(0, prototype, self.active_zone(), origin, facing);
-        for mount in &template.parts {
+        ensure!(self.has_deck_room(&vehicle), "no room for the upper decks");
+        self.furnish_mounts(&mut vehicle, &template.parts, fuel_pct)?;
+        Ok(vehicle)
+    }
+
+    /// Put new parts on the mounts of an empty vehicle or deck.
+    fn furnish_mounts(&self, vehicle: &mut Vehicle, mounts: &[Mount], fuel_pct: u8) -> Result<()> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        let flight = self.in_wave(crate::world::gates::V_FLIGHT);
+        let room = |def: &PartDefinition, fuel: &str| {
+            let liquid = tank_capacity(self.map.catalog(), def, fuel);
+            if liquid > 0 {
+                liquid
+            } else if flight {
+                bunker_capacity(self.map.catalog(), &fleet.data, def, fuel)
+            } else {
+                0
+            }
+        };
+        for mount in mounts {
             let def = &fleet.data.parts()[&mount.part];
-            let fuel = mount
-                .fuel
-                .as_deref()
-                .filter(|fuel| tank_capacity(self.map.catalog(), def, fuel) > 0);
+            let fuel = mount.fuel.as_deref().filter(|fuel| room(def, fuel) > 0);
             let charges = fuel.map_or(0, |fuel| {
-                u64::from(tank_capacity(self.map.catalog(), def, fuel)) * u64::from(fuel_pct) / 100
+                u64::from(room(def, fuel)) * u64::from(fuel_pct) / 100
             });
             vehicle.parts.push(VehiclePart {
                 part_id: PartCache(fleet.data.part_id(&mount.part)),
                 fuel: fuel.map(str::to_owned),
                 charges: charges as u32,
                 liquid: fuel
-                    .filter(|_| charges != 0 && fleet.state.tank_liquids)
+                    .filter(|_| {
+                        charges != 0 && fleet.state.tank_liquids && def.has_flag("FLUIDTANK")
+                    })
                     .and_then(|id| TankLiquid::fresh(self.map.catalog(), id, self.tank_turn())),
                 ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
         }
-        self.stock_reactors(&mut vehicle, fuel_pct);
+        self.stock_reactors(vehicle, fuel_pct);
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
-        Ok(vehicle)
+        Ok(())
     }
 }
 fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
@@ -801,6 +872,47 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
     let capacity = u128::from(container.capacity_ml) * u128::from(liquid.stack_size)
         / liquid.volume_ml as u128;
     u32::try_from(capacity).unwrap_or(u32::MAX)
+}
+
+/// Capacity of a solid-fuel bunker (a non-battery, non-turret `MAGAZINE`
+/// vehicle part such as `fuel_bunker`) for solid fuel `fuel`, or zero.
+pub(in crate::world) fn bunker_capacity(
+    items: &Catalog,
+    data: &VehicleCatalog,
+    def: &PartDefinition,
+    fuel: &str,
+) -> u32 {
+    if def.has_flag("FLUIDTANK") || def.has_flag("REACTOR") || def.has_flag("TURRET") {
+        return 0;
+    }
+    if !data.0.fuel_j.contains_key(fuel) {
+        return 0;
+    }
+    let Some(part_kind) = items.item_kind(&def.item) else {
+        return 0;
+    };
+    let Some(mag) = items.magazine_stats(part_kind) else {
+        return 0;
+    };
+    let Some(fuel_kind) = items.item_kind(fuel) else {
+        return 0;
+    };
+    if !items
+        .item_definition(fuel)
+        .is_some_and(|d| !d.liquid && d.count_by_charges)
+    {
+        return 0;
+    }
+    let Some(ammo) = items.ammo_stats(fuel_kind) else {
+        return 0;
+    };
+    if !mag.accepts_ammo(ammo) {
+        return 0;
+    }
+    if !def.fuels.is_empty() && !def.fuels.iter().any(|f| f == fuel || f == "null") {
+        return 0;
+    }
+    u32::from(mag.capacity)
 }
 
 impl World<'_> {
@@ -826,6 +938,7 @@ impl World<'_> {
             if it.equipped
                 || self.conjured_seconds(id).is_some()
                 || self.fuse_burning(id)
+                || self.holds_standing_drink(id)
                 || self.item_definition(it.kind).is_some_and(|d| d.liquid)
             {
                 return false;
@@ -902,7 +1015,7 @@ impl World<'_> {
             let v = self.vehicle(id).expect("checked");
             let prev_ignition = v.systems.ignition.clone();
             let (origin, facing) = (v.origin, v.facing);
-            self.spawn_vehicle(model, origin, facing, 0)?;
+            self.set_down_vehicle(model, (origin, facing), 0, Self::has_room)?;
             let mut replacement = self
                 .fleet
                 .as_mut()
@@ -919,6 +1032,7 @@ impl World<'_> {
                 }
             }
             *self.vehicle_mut(id) = replacement;
+            self.raise_decks(id, decks::Finish::Worn { fuel: 0, wear: 100 })?;
         }
         self.refresh_vehicle_sight();
         Ok(())

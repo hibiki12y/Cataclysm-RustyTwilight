@@ -8,12 +8,18 @@
 use anyhow::{ensure, Result};
 
 use super::{Item, World};
-use crate::world::gates;
+use crate::{character::NativeItemState, world::gates};
 
 const UPS_CHARGE_VAR: &str = "UPS_CHARGE";
 /// Watts/J per turn contributed by an unfolded `solarpack_on` in daylight
 /// (matches `solar_efficiency: 0.04` scaled to BN bionic joules).
 const SOLARPACK_J_PER_TURN: u64 = 40;
+
+/// Whether the player's toggle or a fitted `battery_ups` connects this item.
+pub(super) fn state_draws(state: &NativeItemState) -> bool {
+    state.vars.get(UPS_CHARGE_VAR).is_some_and(|v| v == "1")
+        || state.toolmods.iter().any(|m| m.id == "battery_ups")
+}
 
 impl<'a> World<'a> {
     /// Whether `gates::ITEMS_UPS` is enabled in this campaign.
@@ -56,21 +62,20 @@ impl<'a> World<'a> {
         let Some(it) = self.instance(id) else {
             return false;
         };
-        self.ups_charging_enabled(id)
-            || self.toolmods(id).iter().any(|m| m.id == "battery_ups")
-            || self
-                .item_definition(it.kind)
-                .is_some_and(|d| d.flags.contains("USE_UPS"))
+        self.item_state(id).is_some_and(state_draws) || self.kind_draws_ups(it.kind)
+    }
+
+    fn kind_draws_ups(&self, kind: Item) -> bool {
+        self.item_definition(kind)
+            .is_some_and(|d| d.flags.contains("USE_UPS"))
     }
 
     /// Each carried UPS with its own charges and the power of one of them.
     fn ups_supplies(&self) -> Vec<(u64, Item, u32, u32)> {
         let data = self.map.catalog();
         self.items
-            .batches()
-            .filter(|(_, batch)| batch.position.is_none())
-            .filter(|&(_, batch)| {
-                self.item_definition(batch.kind)
+            .carried_of(|kind| {
+                self.item_definition(kind)
                     .is_some_and(|d| d.flags.contains("IS_UPS"))
             })
             .map(|(id, batch)| {
@@ -149,19 +154,16 @@ impl<'a> World<'a> {
             return;
         }
         let turns = u32::try_from(turns).unwrap_or(u32::MAX);
-        let weapon = self.weapon_instance();
-        let worn: std::collections::BTreeSet<u64> = self.worn_armor_ids().collect();
-        let mut targets: Vec<u64> = self
-            .items
-            .batches()
-            .filter(|(_, batch)| batch.position.is_none())
-            .map(|(id, _)| id)
-            .filter(|&id| self.uses_ups(id))
-            .collect();
+        let mut targets = self.items.carried.of(|kind| self.kind_draws_ups(kind));
+        let connected = self.items.native.ids_on_ups();
+        targets.extend(connected.filter(|&id| self.items.carried.has(id)));
         if targets.is_empty() {
             return;
         }
+        let weapon = self.weapon_instance();
+        let worn: std::collections::BTreeSet<u64> = self.worn_armor_ids().collect();
         targets.sort_by_key(|&id| (Some(id) != weapon, worn.contains(&id), id));
+        targets.dedup();
         let data = self.map.catalog();
         let mut budget =
             self.ups_supplies()
@@ -556,5 +558,41 @@ mod tests {
         assert_eq!(old.spend_ups_charges(10), 0);
         assert!(old.toggle_ups_charging(old_ups).is_err());
         assert!(!old.solarpack_can_charge());
+    }
+
+    /// What: the kept list of connected items is that of a full search.
+    /// Why: each turn recharges only the listed ones, so a missing one would
+    /// stay empty for ever.
+    /// How: connect one lamp by the toggle and one tool by its mod, then undo
+    /// both, and compare after each step.
+    #[test]
+    fn connected_items_are_known_without_a_search() {
+        let mut w = setup(Wave::CURRENT, &["....."; 3]);
+        let kind = catalog().item_kind("flashlight").unwrap();
+        let [a, b] = [(); 2].map(|()| w.give_starting_item(kind).unwrap());
+        let check = |w: &World<'_>, expected: &[u64]| {
+            let search: Vec<u64> = [a, b].into_iter().filter(|&id| w.uses_ups(id)).collect();
+            assert_eq!(search, expected);
+            assert!(w.items.native.ids_on_ups().eq(search));
+        };
+        let set_mod = |w: &mut World<'_>, fitted: bool| {
+            let part = json!({"id": "battery_ups"});
+            w.update_item_state(b, |state| {
+                state.toolmods = fitted
+                    .then(|| serde_json::from_value(part).unwrap())
+                    .into_iter()
+                    .collect();
+            })
+            .unwrap();
+        };
+        check(&w, &[]);
+        assert!(w.toggle_ups_charging(a).unwrap());
+        check(&w, &[a]);
+        set_mod(&mut w, true);
+        check(&w, &[a, b]);
+        assert!(!w.toggle_ups_charging(a).unwrap());
+        check(&w, &[b]);
+        set_mod(&mut w, false);
+        check(&w, &[]);
     }
 }

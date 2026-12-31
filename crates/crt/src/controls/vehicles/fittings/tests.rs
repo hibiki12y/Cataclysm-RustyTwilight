@@ -420,6 +420,136 @@ fn a_worn_belt_is_mended_from_the_list() {
     settled(&game);
 }
 
+/// Put the target second so selecting the first nearby vehicle by mistake
+/// cannot satisfy a request from its front wheel.
+fn scooters(items: &[&str]) -> (Mission<'static>, [u32; 2]) {
+    let mut mission = crate::client::tests::shelter().mission;
+    mission.world = yard(items).world;
+    let world = &mut mission.world;
+    world.enable_tank_liquids().unwrap();
+    let ids = [Direction::South, Direction::North].map(|dir| {
+        let at = world.player().neighbor(dir).unwrap();
+        world
+            .spawn_vehicle("scooter", at, Direction::East, 50)
+            .unwrap()
+    });
+    (mission, ids)
+}
+
+fn inspect_scooter(game: &mut Session, key: char) {
+    use crate::controls::{step_key, vehicles::INSPECTION};
+    game.scenario_action("examine_manual").unwrap();
+    game.key(step_key(Direction::NorthEast)).unwrap();
+    game.key('e').unwrap();
+    game.pick(INSPECTION.id, game.panel.row.unwrap(), key)
+        .unwrap();
+}
+
+/// From the front wheel, m should show only faults on this scooter. A saved
+/// selection cannot operate the horn or mend a neighbor's identical engine.
+#[test]
+fn mend_stays_with_the_examined_scooter_through_restore_and_replay() {
+    use super::super::{device_id, noise::HORN, use_device, Deed, Mode};
+    let (mut mission, [other, target]) = scooters(&["wrench", "drivebelt"]);
+    let world = &mut mission.world;
+    let engine = world
+        .vehicle(target)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "engine_1cyl")
+        .unwrap();
+    let mut saved = json!(world.snapshot().unwrap());
+    for vehicle in saved["vehicles"]["vehicles"].as_array_mut().unwrap() {
+        vehicle["parts"][engine]["systems"]["faults"] = json!(["fault_engine_belt_drive"]);
+    }
+    world
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    let [foreign, fault] =
+        [other, target].map(|id| device_id(world.vehicle(id).unwrap(), &super::BELT, Some(engine)));
+    let horn = device_id(world.vehicle(target).unwrap(), &HORN, None);
+    let before = world.elapsed_moves();
+    let mut game = Session::new(mission);
+    inspect_scooter(&mut game, 'm');
+    let menu = panels::current(&game, Language::En).unwrap();
+    assert_eq!(menu.id, LIST);
+    assert_eq!(menu.rows.len(), 1);
+    assert_eq!(menu.rows[0].id, fault);
+    assert_eq!(panels::selected(&game), Some(fault));
+    let saved = json!(game.panel);
+    assert_eq!(saved["vehicle_mending"], true);
+    let mut invalid = game.panel.clone();
+    invalid.pages.clear();
+    assert!(game.restore_panel(invalid).is_err());
+    for row in [foreign, horn] {
+        let mut invalid = game.panel.clone();
+        invalid.row = Some(row);
+        assert!(game.restore_panel(invalid).is_err());
+        assert!(game.pick(LIST, row, '.').is_err());
+        assert!(use_device(&mut game, row, &Deed::Act('.')).is_err());
+    }
+    game.restore_panel(serde_json::from_value(saved).unwrap())
+        .unwrap();
+    let unclaimed = game.mission.world.clone();
+    game.mission
+        .world
+        .set_vehicle_owner(target, Some("free_merchants"))
+        .unwrap();
+    assert!(game.pick(LIST, fault, '.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    game.mission.world = unclaimed;
+    game.pick(LIST, fault, '.').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    let world = &game.mission.world;
+    assert!(world.elapsed_moves() > before);
+    assert!(world
+        .vehicle_part_faults(target, engine)
+        .unwrap()
+        .is_empty());
+    assert!(world
+        .vehicle_part_faults(other, engine)
+        .unwrap()
+        .contains("fault_engine_belt_drive"));
+    assert_eq!(
+        json!(replayed(&game).mission.world.snapshot().unwrap()),
+        json!(world.snapshot().unwrap())
+    );
+}
+
+/// The wheel has no tank, so both liquid actions must look elsewhere on the
+/// same scooter. Opening either console must leave the liquid untouched.
+#[test]
+fn refill_and_siphon_from_a_wheel_open_the_correct_scooter_tank() {
+    use super::super::{Mode, VehicleInput, VehicleMenu};
+    let (mut mission, [_, target]) = scooters(&["hose"]);
+    let world = &mut mission.world;
+    let west = world.player().neighbor(Direction::West).unwrap();
+    let east = world.player().neighbor(Direction::East).unwrap();
+    let bottle = world.place_single_by_id(west, "bottle_plastic").unwrap();
+    let gas = world.map().catalog().item_kind("gasoline").unwrap();
+    world.place_liquid(bottle, gas, 4).unwrap();
+    world.place_single_by_id(east, "canteen").unwrap();
+    let before = json!(world.snapshot().unwrap());
+    for key in ['f', 's'] {
+        let mut game = Session::new(mission.clone());
+        inspect_scooter(&mut game, key);
+        assert_eq!(game.mode, Mode::Vehicle);
+        assert_eq!(game.vehicle.input, VehicleInput::Tanks);
+        let world = &game.mission.world;
+        assert_eq!(VehicleMenu::nearby(world)[game.vehicle.vehicle].id, target);
+        let option = &world.vehicle_tank_options(target)[game.vehicle.index];
+        assert_eq!(option.drain, key == 's');
+        assert_eq!(
+            world.vehicle(target).unwrap().parts[option.part].offset,
+            [0, 0]
+        );
+        assert_eq!(json!(world.snapshot().unwrap()), before);
+        assert!(game.commands().is_empty());
+    }
+}
+
 /// What: the nearby-work list picks the lock of a car door. Why: a locked
 /// vehicle door had no way in. How: a saved car with locked doors, the list,
 /// and picks until one opens it.
@@ -585,5 +715,47 @@ fn a_seat_is_given_to_a_follower() {
     settled(&game);
     choose(&mut game, "Crew seat");
     assert!(row(&game, "Crew seat").1.contains("nobody"));
+    settled(&game);
+}
+
+/// What: the row of a headlight tells where it shines and turns it to a square.
+/// Why: BN asks for the direction of a lamp when it is installed, and no key
+/// did that. How: a parked car with a headlight in reach, its row pointed at a
+/// square behind the car, then a reload and a replay.
+#[test]
+fn a_headlight_is_turned_from_the_list() {
+    let mission = yard(&[]);
+    let player = mission.world.player();
+    let in_reach = |world: &World, car: u32| {
+        let vehicle = world.vehicle(car).unwrap();
+        vehicle.facing == Direction::East
+            && world.vehicle_at(player).is_none()
+            && world.lamp_aims(car).iter().any(|&(part, _)| {
+                let at = vehicle.position(vehicle.parts[part].offset).unwrap();
+                at.x == player.x && at.y.abs_diff(player.y) == 1
+            })
+    };
+    let (mission, car) = placed(&mission, "motorcycle", in_reach);
+    let mut game = Session::new(mission);
+    open(&mut game);
+    let name = {
+        let world = &game.mission.world;
+        let (part, _) = world.lamp_aims(car)[0];
+        let id = &world.vehicle(car).unwrap().parts[part].part;
+        Language::En.vehicle_part_name(world, id).to_string()
+    };
+    let before = row(&game, &name).1;
+    assert!(before.ends_with(" E"), "{before}");
+    let before = game.mission.world.elapsed_moves();
+    choose(&mut game, &name);
+    point_at(
+        &mut game,
+        Point {
+            x: player.x - 9,
+            ..player
+        },
+    );
+    assert!(row(&game, &name).1.ends_with(" W"));
+    assert_eq!(game.mission.world.elapsed_moves(), before + 100);
     settled(&game);
 }

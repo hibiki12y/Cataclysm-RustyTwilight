@@ -281,7 +281,7 @@ impl World<'_> {
         self.in_wave(gates::VEH_ACCESS_DOORS)
     }
 
-    fn parts_data(&self) -> &VehicleCatalog {
+    pub(super) fn parts_data(&self) -> &VehicleCatalog {
         &self.fleet.as_ref().expect("active vehicle").data
     }
 
@@ -296,7 +296,7 @@ impl World<'_> {
             return self.map.standing_cost(at);
         };
         let v = self.vehicle(tile.vehicle_id)?;
-        if v.speed != 0 || v.engine_on || !self.doors() || !super::road(&self.map, at) {
+        if self.under_way(v) || !self.doors() || !self.vehicle_ground(&self.map, v, at) {
             return None;
         }
         if tile.mask & super::vision::TILE_BARRIER != 0 {
@@ -315,10 +315,21 @@ impl World<'_> {
         v: &Vehicle,
         at: Point,
     ) -> Option<u16> {
-        if !self.doors() || !super::road(map, at) {
+        self.mount_foothold(map, v, v.mount_at(at)?, at)
+    }
+
+    /// The same for a mount that is not on `at` yet.
+    pub(super) fn mount_foothold(
+        &self,
+        map: &Map<'_>,
+        v: &Vehicle,
+        mount: [i16; 2],
+        at: Point,
+    ) -> Option<u16> {
+        if !self.doors() || !self.vehicle_ground(map, v, at) {
             return None;
         }
-        v.tread(self.parts_data(), v.mount_at(at)?)
+        v.tread(self.parts_data(), mount)
     }
 
     /// Whether a diagonal step goes through the wall of a slanted vehicle: the
@@ -332,7 +343,8 @@ impl World<'_> {
     }
 
     /// The base moves of a step on foot, or `None` if it is blocked. A blocked
-    /// vehicle square under the walker costs nothing to leave.
+    /// vehicle square, a coffin uncovered under the walker or bars on either
+    /// side cost nothing to leave. A companion cannot trade places onto them.
     pub fn walk_cost(&self, from: Point, to: Point) -> Option<u32> {
         let (dx, dy) = (to.x.abs_diff(from.x), to.y.abs_diff(from.y));
         if dx.max(dy) != 1 || self.vehicle_wall(from, to) {
@@ -341,7 +353,13 @@ impl World<'_> {
         let start = if self.doors() && self.vehicle_at(from).is_some() {
             self.foothold(from).unwrap_or(0)
         } else {
-            self.map.standing_cost(from)?
+            self.map.standing_cost(from).or_else(|| {
+                (from == self.player
+                    && (self.on_exhumed_grave(self.active_zone(), &self.map, from)
+                        || self.between_bars(&self.map, from))
+                    && self.npc_at(to).is_none())
+                .then_some(0)
+            })?
         };
         Some(
             self.distance
@@ -370,6 +388,14 @@ impl World<'_> {
     pub(in crate::world) fn roofed_at(&self, v: &Vehicle, at: Point) -> bool {
         v.working(self.parts_data())
             .any(|(p, d)| d.flag_bits.has(PartFlags::ROOF) && v.position(p.offset) == Some(at))
+            || v.mount_at(at)
+                .is_some_and(|mount| v.occupies(at) && self.deck_covers(v, mount))
+    }
+
+    /// The floor of the next deck is the roof of this one.
+    fn deck_covers(&self, v: &Vehicle, mount: [i16; 2]) -> bool {
+        self.deck_above(v)
+            .is_some_and(|deck| deck.is_floor(self.parts_data(), mount))
     }
 
     /// BN `refresh_insides` for the mount at `at`: a roof here, and a roof or
@@ -398,23 +424,59 @@ impl World<'_> {
         {
             return false;
         }
-        let Some([x, y]) = v.working(data).find_map(|(p, d)| {
-            (d.flag_bits.has(PartFlags::ROOF) && v.position(p.offset) == Some(at))
-                .then_some(p.offset)
-        }) else {
+        let Some([x, y]) = v
+            .working(data)
+            .find_map(|(p, d)| {
+                (d.flag_bits.has(PartFlags::ROOF) && v.position(p.offset) == Some(at))
+                    .then_some(p.offset)
+            })
+            .or_else(|| {
+                v.mount_at(at)
+                    .filter(|&mount| v.occupies(at) && self.deck_covers(v, mount))
+            })
+        else {
             return false;
         };
         [[1, 0], [-1, 0], [0, 1], [0, -1]]
             .into_iter()
-            .all(|[dx, dy]| {
-                v.working(data).any(|(p, d)| {
-                    i32::from(p.offset[0]) == i32::from(x) + dx
-                        && i32::from(p.offset[1]) == i32::from(y) + dy
-                        && (d.flag_bits.has(PartFlags::ROOF)
-                            || d.flag_bits.has(PartFlags::OBSTACLE)
-                                && !(p.systems.is_open() && d.flag_bits.has(PartFlags::OPENABLE)))
-                })
+            .all(|[dx, dy]: [i16; 2]| {
+                let beside = [x.saturating_add(dx), y.saturating_add(dy)];
+                let (dx, dy) = (i32::from(dx), i32::from(dy));
+                self.deck_covers(v, beside)
+                    || v.working(data).any(|(p, d)| {
+                        i32::from(p.offset[0]) == i32::from(x) + dx
+                            && i32::from(p.offset[1]) == i32::from(y) + dy
+                            && (d.flag_bits.has(PartFlags::ROOF)
+                                || d.flag_bits.has(PartFlags::OBSTACLE)
+                                    && !(p.systems.is_open()
+                                        && d.flag_bits.has(PartFlags::OPENABLE)))
+                    })
             })
+    }
+
+    fn riding_blocks_vehicle_doors(&self) -> bool {
+        self.ridden_animal()
+            .is_some_and(|m| !m.has_monster_flag("MOUNTABLE_DOORS"))
+    }
+
+    /// A vehicle hides the terrain beneath it, even when it has no doors.
+    /// BN picks a part before asking about ownership, locks or obstructions.
+    pub(in crate::world) fn vehicle_door_target(&self, at: Point, open: bool) -> Option<bool> {
+        let vehicle = self.vehicle_at(at)?;
+        if !self.doors() || self.riding_blocks_vehicle_doors() {
+            return Some(false);
+        }
+        let offset = vehicle.mount_at(at).expect("occupied square");
+        Some(
+            vehicle
+                .next_door(
+                    self.parts_data(),
+                    offset,
+                    open,
+                    vehicle.occupies(self.player),
+                )
+                .is_some(),
+        )
     }
 
     /// Why the survivor at `from` cannot open or close the door at `at`.
@@ -427,11 +489,7 @@ impl World<'_> {
         use DoorRefusal::*;
         // BN also works the doors of a vehicle that rolls.
         let v = self.vehicle_at(at).filter(|_| self.doors())?;
-        if actor == Walker::Player
-            && self
-                .ridden_animal()
-                .is_some_and(|m| !m.has_monster_flag("MOUNTABLE_DOORS"))
-        {
+        if actor == Walker::Player && self.riding_blocks_vehicle_doors() {
             return Some(Riding);
         }
         let occupied = |p: Point| {
@@ -463,7 +521,7 @@ impl World<'_> {
         if open {
             if self.door_fittings_enabled()
                 && v.parts[part].systems.is_locked()
-                && (actor != Walker::Player || !v.may_open_locked())
+                && (actor != Walker::Player || !self.may_open_locked(v))
             {
                 return Some(Locked);
             }
@@ -530,7 +588,7 @@ impl World<'_> {
     /// Whether a resident can open his way onto the square.
     pub(in crate::world) fn npc_can_open(&self, at: Point) -> bool {
         self.vehicle_at(at)
-            .filter(|v| self.doors() && v.speed == 0 && !v.engine_on && super::road(&self.map, at))
+            .filter(|v| self.doors() && !self.under_way(v) && self.vehicle_ground(&self.map, v, at))
             .is_some_and(|v| {
                 let data = self.parts_data();
                 let offset = v.mount_at(at).expect("occupied square");
@@ -573,7 +631,7 @@ impl World<'_> {
                 let closed_for_good = v
                     .decider(data, offset)
                     .is_some_and(|i| !v.flag(data, i, "OPENABLE"));
-                let parked = v.speed == 0 && !v.engine_on && super::road(&self.map, at);
+                let parked = !self.under_way(v) && self.vehicle_ground(&self.map, v, at);
                 let shut = v.barrier(data, offset).is_some();
                 // From another part of the vehicle, then from outside.
                 let opens = [true, false].map(|inside| {
@@ -583,7 +641,7 @@ impl World<'_> {
                     if self.door_fittings_enabled() && v.parts[part].systems.is_locked() {
                         match actor {
                             Walker::Player => {
-                                if !v.may_open_locked() {
+                                if !self.may_open_locked(v) {
                                     return false;
                                 }
                             }

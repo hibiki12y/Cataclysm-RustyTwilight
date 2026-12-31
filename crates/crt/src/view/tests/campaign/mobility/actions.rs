@@ -83,6 +83,99 @@ fn turret(name: &str, start: Start<'_>) -> Session<'static> {
     lone(name, start, gun, json!([{"typeid":"9mmfmj","charges":80}]))
 }
 
+/// Use the scenario's examine controls on the same native pen as the animal
+/// action tests. The imported campaign itself has no scenario direction prompt.
+fn examine_pen(pen: &Session<'static>) -> Session<'static> {
+    let mut mission = crate::client::tests::shelter().mission;
+    mission.world = pen.mission.world.clone();
+    Session::new(mission)
+}
+
+/// Examine the eastern dog while another is in reach. Neither a stale click
+/// nor a restored selection may act on the other animal. F1 still lists both.
+#[test]
+fn examine_monster_keeps_one_pet_across_selection_and_restore() {
+    let mut pen = dogs("examine-pets", Start::default());
+    let mut game = examine_pen(&pen);
+    open(&mut pen);
+    let rye = row(&pen, "Rye", "Push away").id;
+    let juniper = row(&pen, "Juniper", "Push away").id;
+    assert!(serde_json::to_value(pen.panel().unwrap())
+        .unwrap()
+        .get("animal_slot")
+        .is_none());
+    game.scenario_action("examine_manual").unwrap();
+    game.key('6').unwrap();
+    let saved = game.panel().unwrap().clone();
+    assert_eq!(
+        saved.animal_slot,
+        Some(game.mission.world.monsters()[0].slot())
+    );
+    assert_eq!(saved.row, Some(juniper));
+    for language in [Language::Ko, Language::En] {
+        let list = current(&game, language).unwrap();
+        assert!(list.rows.iter().all(|r| r.cells[0].contains("Juniper")));
+        let (_, announcement) = game.visible_messages().next().unwrap();
+        assert!(announcement.message.text(language).contains("Juniper"));
+    }
+    assert!(game.pick(LIST, rye, '.').is_err());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let mut invalid = saved.clone();
+    invalid.animal_slot = Some(usize::MAX);
+    assert!(game.restore_panel(invalid).is_err());
+    let mut invalid = saved.clone();
+    invalid.row = Some(rye);
+    assert!(game.restore_panel(invalid).is_err());
+    let mut invalid = saved.clone();
+    invalid.id = "look".into();
+    assert!(!invalid.valid());
+    assert!(game.restore_panel(invalid).is_err());
+    // Save against the original native campaign so its map can be regenerated.
+    pen.restore_panel(saved.clone()).unwrap();
+    let mut copy = reload(&pen);
+    assert_eq!(copy.panel(), Some(&saved));
+    assert!(copy.pick(LIST, rye, '.').is_err());
+    copy.pick(LIST, juniper, '.').unwrap();
+    assert!(copy.panel().is_none(), "the examined dog left reach");
+    game.key('\u{1b}').unwrap();
+    assert!(game.panel().is_none());
+    open(&mut game);
+    assert_eq!(game.panel().unwrap().animal_slot, None);
+    assert_eq!(row(&game, "Rye", "Push away").id, rye);
+    assert_eq!(row(&game, "Juniper", "Push away").id, juniper);
+}
+
+/// A battery in the examined pet mech reports its truncated percentage, even
+/// when empty. Removing the cell must remove that part of the announcement.
+#[test]
+fn examine_monster_reports_only_an_installed_mech_battery() {
+    for charge in [Some(42_999), Some(0), None] {
+        let mut mech = json!({"typeid":"mon_mech_lifter","hp":120,"friendly":-1,
+            "unique_name":"Loader","effects":{"pet":effect("pet")}});
+        if let Some(charges) = charge {
+            mech["battery_item"] = json!({"typeid":"huge_atomic_battery_cell","charges":charges});
+        }
+        let pen = lone("examine-battery", Start::default(), mech, json!([]));
+        let mut game = examine_pen(&pen);
+        game.scenario_action("examine").unwrap();
+        assert_eq!(game.panel().unwrap().id, LIST);
+        let (_, announcement) = game.visible_messages().next().unwrap();
+        let en = announcement.message.text(Language::En);
+        let ko = announcement.message.text(Language::Ko);
+        assert!(en.contains("Loader") && ko.contains("Loader"));
+        if let Some(charges) = charge {
+            let percent = charges / 1000;
+            assert!(en.ends_with(&format!("Battery level: {percent}%")), "{en}");
+            assert!(ko.contains(&format!("{percent}%")), "{ko}");
+        } else {
+            assert!(!en.contains("Battery level") && !ko.contains("배터리 잔량"));
+        }
+        assert!(game.commands().is_empty());
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+    }
+}
+
 /// A list has its own keys in the last rows, not those of the map.
 fn screens(s: &Session, check: impl Fn(Language, &str)) {
     for language in [Language::Ko, Language::En] {

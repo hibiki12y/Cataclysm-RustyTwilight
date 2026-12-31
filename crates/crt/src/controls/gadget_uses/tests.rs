@@ -18,11 +18,19 @@ use crate::{
 
 /// A new campaign with these items in the bag.
 fn game(items: &[&str]) -> (Session<'static>, Vec<u64>) {
+    game_at(None, items)
+}
+
+fn game_at(hour: Option<u8>, items: &[&str]) -> (Session<'static>, Vec<u64>) {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
         campaign_rules: CampaignRules::default(),
         seed: Some(42),
+        clock: crate::mission::ClockStart {
+            hour,
+            ..Default::default()
+        },
         survivor: Some(Survivor::new(data)),
         ..Default::default()
     };
@@ -175,6 +183,21 @@ fn neighbour(game: &Session, fits: impl Fn(&mut World, Point) -> bool) -> (Point
     .expect("a fitting square")
 }
 
+/// What: no page of this file has the row number of a page of `tool_uses`,
+/// and each row reads back as its page. Why: both share one panel, and a row
+/// that `tool_uses` owns never comes here, so the card page could not be used.
+/// How: make a row of every page and ask both files.
+#[test]
+fn page_rows_belong_to_this_file_alone() {
+    for (number, page) in super::PAGES {
+        let row = super::Key::new(page, 77, 5).unwrap().row();
+        assert_eq!(row >> super::PAGE_SHIFT, number);
+        assert!(!super::super::tool_uses::owns(row), "{page:?}");
+        let key = super::Key::read(row).unwrap();
+        assert_eq!((key.page, key.tool, key.payload), (page, 77, 5));
+    }
+}
+
 /// The mop takes the blood on the floor and refuses a clean floor with BN's
 /// words, without a change. Both survive a save, and the history replays.
 #[test]
@@ -192,10 +215,10 @@ fn a_mop_cleans_the_floor_from_the_use_menu() {
     open(&mut table, &mut game);
     let row = row_of(&game, mop, "MOP");
     act(&mut table, &mut game, row, SELECT);
-    check_frames(&game, said("닦기", "Mop up the spills"));
+    check_frames(&game, said("걸레질", "Mop up the spills"));
     act(&mut table, &mut game, row, '.');
     assert_eq!(game.mission.world.field_at(here, FieldKind::Blood), 0);
-    check_frames(&game, said("닦아 냈습니다", "You mop up the spill."));
+    check_frames(&game, said("액체를 닦아냅니다", "You mop up the spill."));
     assert_same(&game, &reload(&game), "mopped");
     let before = encode(&game);
     assert!(game.pick(PANEL.id, row, '.').is_err());
@@ -268,7 +291,7 @@ fn a_spray_can_paints_a_chosen_square() {
     check_frames(&game, said("칠하기", "Paint"));
     act(&mut table, &mut game, row, '.');
     keys(&mut table, &mut game, &format!("{way}."));
-    check_frames(&game, said("빨강", "red"));
+    check_frames(&game, said("빨간색", "red"));
     let red = page_row(&game, "red");
     act(&mut table, &mut game, red, '.');
     let mark = game.mission.world.tile_mark(at).unwrap();
@@ -305,7 +328,7 @@ fn a_ladder_is_set_down_from_the_use_menu() {
     assert_eq!(furniture, "f_ladder");
     check_frames(
         &game,
-        said("사다리를 놓았습니다", "You set down the ladder."),
+        said("사다리를 설치했습니다", "You set down the ladder."),
     );
     assert_same(&game, &reload(&game), "set down");
     replayed(&game, start().0);
@@ -324,7 +347,7 @@ fn a_smoke_bomb_is_armed_and_goes_off() {
     act(&mut table, &mut game, row, SELECT);
     check_frames(&game, said("안전핀 뽑기", "Arm grenade"));
     act(&mut table, &mut game, row, '.');
-    check_frames(&game, said("안전핀을 뽑았습니다", "You pull the pin"));
+    check_frames(&game, said("핀을 뽑았다.", "You pull the pin"));
     keys(&mut table, &mut game, "\u{1b}..");
     assert_eq!(
         game.mission
@@ -399,7 +422,7 @@ fn a_radio_mod_and_a_button_of_the_remote_control() {
         world.item_id(world.instance(bomb).unwrap().kind),
         "smokebomb"
     );
-    check_frames(&game, said("딸깍", "Click."));
+    check_frames(&game, said("찰칵", "Click."));
     assert_same(&game, &reload(&game), "signalled");
     replayed(&game, start().0);
 }
@@ -504,10 +527,7 @@ fn the_movement_keys_drive_an_rc_car() {
     act(&mut table, &mut game, row, SELECT);
     check_frames(&game, said("l 폭탄 싣기", "l loads a bomb"));
     act(&mut table, &mut game, row, '.');
-    check_frames(
-        &game,
-        said("무선 자동차를 켭니다", "You turn on the RC car."),
-    );
+    check_frames(&game, said("RC카를 켭니다", "You turn on the RC car."));
     keys(&mut table, &mut game, "\u{1b}");
     game.replay(&format!(";{car}*1.")).unwrap();
     open(&mut table, &mut game);
@@ -560,14 +580,17 @@ fn a_bomb_goes_onto_the_rc_car_and_off_again() {
     let target = page_row(&game, "grenade");
     act(&mut table, &mut game, target, '.');
     assert_eq!(game.mission.world.rc_car_payload(car), [bomb]);
-    check_frames(&game, said("실었습니다", "You armed your RC car"));
+    check_frames(&game, said("장착합니다", "You armed your RC car"));
     let mut game = reload(&game);
     let mut table = Table::new(&game);
     open(&mut table, &mut game);
     act(&mut table, &mut game, row, 'u');
     assert!(game.mission.world.rc_car_payload(car).is_empty());
     assert!(game.mission.world.instance(bomb).is_some());
-    check_frames(&game, said("떼어 냅니다", "You disarmed your RC car."));
+    check_frames(
+        &game,
+        said("RC카를 무장해제시킵니다", "You disarmed your RC car."),
+    );
     replayed(&game, start().0);
 }
 
@@ -597,10 +620,12 @@ fn resisting_a_riot_robot_brings_tear_gas() {
 
 /// A riot robot cuffs an unarmed survivor in waited turns. The cuffs cannot be
 /// dropped or swapped, shock on a step, say so when used, and survive a save.
+/// It is midnight, because by day a zombie sees the survivor through a window
+/// and kills them before the cuffs open.
 #[test]
 fn a_riot_robot_puts_on_live_handcuffs() {
     let start = || {
-        let (mut game, ids) = game(&["baton"]);
+        let (mut game, ids) = game_at(Some(0), &["baton"]);
         let (at, _) = neighbour(&game, |world, at| {
             world.spawn_monster(at, "mon_riotbot").is_ok()
         });
@@ -666,7 +691,7 @@ fn a_riot_robot_puts_on_live_handcuffs() {
         }
     }
     assert_ne!(game.mission.world.player(), here);
-    check_frames(&game, said("전기가 옵니다", "Ouch, the cuffs"));
+    check_frames(&game, said("수갑이 전기충격", "Ouch, the cuffs"));
     assert!(game.mission.world.cuffs_state(cuffs).unwrap().remaining < 2960);
     replayed(&game, start().0);
     // Once the charge is spent the cuffs open and can be taken off.
@@ -708,5 +733,55 @@ fn a_spray_can_paints_the_things_on_a_square() {
     assert_eq!(game.mission.world.item_tint(crowbar), Some("blue"));
     check_frames(&game, said("물건을 칠했습니다", "You paint the items."));
     assert_same(&game, &reload(&game), "painted things");
+    replayed(&game, start().0);
+}
+
+/// The genome sampler asks for a square and then for one of two drives, and a
+/// flammable arrow is lit from the same menu. Why: neither use had a line in
+/// the menu. How: scan a cow, choose the second drive, light the arrow, and
+/// compare the result with a save and a replay.
+#[test]
+fn a_sampler_asks_for_a_drive_and_an_arrow_catches_fire() {
+    let start = || {
+        let items = ["genome_sampler", "usb_drive", "usb_drive", "flamable_arrow"];
+        let (mut game, ids) = game(&items);
+        cell(&mut game, "light_battery_cell", 100);
+        cell(&mut game, "lighter", 5);
+        let (at, way) = neighbour(&game, |world, at| {
+            world.spawn_monster(at, "mon_cow").is_ok()
+        });
+        game.mission.world.spawn_monster(at, "mon_cow").unwrap();
+        (game, ids, way)
+    };
+    let (mut game, ids, way) = start();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[0], "cloning_syringe");
+    act(&mut table, &mut game, row, SELECT);
+    check_frames(&game, said("복제 대상 샘플 획득", "Take specimen sample"));
+    act(&mut table, &mut game, row, '.');
+    let before = game.mission.world.elapsed_moves();
+    keys(&mut table, &mut game, &format!("{way}."));
+    check_frames(&game, said("어느 장치에", "on which device?"));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    let drives = current(&game, Language::En).unwrap().rows;
+    assert_eq!(drives.len(), 2);
+    act(&mut table, &mut game, drives[1].id, '.');
+    assert!(game.mission.world.elapsed_moves() > before);
+    // The needle works or it does not; both cost 25 charges and are told.
+    let files = |id| game.mission.world.nested(id).count();
+    assert_eq!(files(ids[1]), 0);
+    let text = if files(ids[2]) == 1 {
+        said("샘플을 수집하는데", "gathered a sample")
+    } else {
+        said("오류음을 내뱉습니다", "emits a loud error beep!")
+    };
+    check_frames(&game, text);
+
+    open(&mut table, &mut game);
+    let row = row_of(&game, ids[3], "ARROW_FLAMABLE");
+    act(&mut table, &mut game, row, '.');
+    check_frames(&game, said("화살에 불을", "You light the arrow!"));
+    assert!(game.mission.world.instance(ids[3]).is_none());
     replayed(&game, start().0);
 }

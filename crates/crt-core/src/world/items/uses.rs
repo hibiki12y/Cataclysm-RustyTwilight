@@ -7,11 +7,18 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod bombs;
 mod care;
 mod contacts;
 mod delayed;
+pub(in crate::world) mod devices;
+pub use devices::{DeviceDenial, DeviceLine};
+mod packs;
+pub(in crate::world) mod robots;
+pub use robots::{RobotDenial, RobotLine, RobotTarget};
 mod heating;
 mod instruments;
+mod lures;
 mod media;
 mod packages;
 mod personal;
@@ -21,7 +28,11 @@ mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
 pub use surface::{Inscription, TileMark};
 mod survey;
+mod tools;
+pub use tools::{ToolUse, TOOL_ACTIONS};
 mod transform;
+mod trinkets;
+use trinkets::ARROW;
 pub(in crate::world) mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -29,7 +40,10 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{combat_tools, has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{carriers, gates, items::active::ToolEffect},
+    world::{
+        carriers, community::SPLICER, gates, items::active::ToolEffect,
+        worksite::machines::sampler::SAMPLER,
+    },
     BodyPart, CareReport, CarrierDenial, Leavings, Point, UseAction, UseActions, UseRule,
 };
 pub use combat_tools::{combat_tool_needs_square, CombatToolOutcome, CombatToolReport};
@@ -172,12 +186,17 @@ const RULES: &[Rule] = &[
     Rule {
         action: "unfold_vehicle",
         wave: gates::VEH_WORKSHOP,
-        label: "Unfold vehicle",
+        label: "Unfold",
     },
     Rule {
         action: "deploy_furn",
         wave: gates::ITEMS_DEPLOYABLES,
         label: "Deploy",
+    },
+    Rule {
+        action: "place_trap",
+        wave: gates::ITEMS_PLACE_TRAP,
+        label: "Place",
     },
     Rule {
         action: "deploy_tent",
@@ -260,6 +279,11 @@ const RULES: &[Rule] = &[
         label: "Inhale",
     },
     Rule {
+        action: "JET_INJECTOR",
+        wave: gates::SM_DRUGS,
+        label: "Inject",
+    },
+    Rule {
         action: "STIMPACK",
         wave: gates::SM_DRUGS,
         label: "Inject",
@@ -298,6 +322,76 @@ const RULES: &[Rule] = &[
         action: "MEDITATE",
         wave: gates::SM_RECREATION,
         label: "Meditate",
+    },
+    Rule {
+        action: "SHAVEKIT",
+        wave: gates::SM_HYGIENE,
+        label: "Shave",
+    },
+    Rule {
+        action: "HAIRKIT",
+        wave: gates::SM_HYGIENE,
+        label: "Trim the hair",
+    },
+    Rule {
+        action: "MA_MANUAL",
+        wave: gates::SM_MANUALS,
+        label: "Read",
+    },
+    Rule {
+        action: "install_bionic",
+        wave: gates::SM_MANUALS,
+        label: "Install bionic",
+    },
+    Rule {
+        action: "UNPACK_ITEM",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Unpack",
+    },
+    Rule {
+        action: "PACK_ITEM",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Pack an item",
+    },
+    Rule {
+        action: "SOLARPACK",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Unfold",
+    },
+    Rule {
+        action: "SOLARPACK_OFF",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Fold",
+    },
+    Rule {
+        action: "COIN_FLIP",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Flip",
+    },
+    Rule {
+        action: "MAGIC_8_BALL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Ask",
+    },
+    Rule {
+        action: "RPGDIE",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Roll die",
+    },
+    Rule {
+        action: "DOLLCHAT",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Make it talk",
+    },
+    Rule {
+        action: "BELL",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Ring",
+    },
+    Rule {
+        action: "DISASSEMBLE",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Get content",
     },
     Rule {
         action: "TOWEL",
@@ -345,15 +439,79 @@ const RULES: &[Rule] = &[
         label: "Set down",
     },
     Rule {
+        action: "change_scent",
+        wave: gates::SM_FOOD_ACTIONS,
+        label: "Mask scent",
+    },
+    Rule {
+        action: lures::HOLOGRAM,
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Create a moving hologram",
+    },
+    Rule {
+        action: SAMPLER,
+        wave: gates::W_MACHINES,
+        label: "Take specimen sample",
+    },
+    Rule {
+        action: ARROW,
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Light up",
+    },
+    Rule {
+        action: SPLICER,
+        wave: gates::W_MACHINES,
+        label: "Extract data from memory banks",
+    },
+    Rule {
+        action: "CORRUPTED_FILE",
+        wave: gates::LUA_CORE_DEVICES,
+        label: "Open",
+    },
+    Rule {
         action: "countdown",
         wave: gates::ITEMS_RUNNING_EFFECTS,
         label: "Arm grenade",
+    },
+    Rule {
+        action: "explosion",
+        wave: gates::COMBAT_ARMED_BOMBS,
+        label: "Activate",
     },
     Rule {
         action: "FISH_ROD",
         wave: gates::ANIMAL_FISHING,
         label: "Fish",
     },
+];
+
+/// Actions that got their rule after 0.210.0. A save records the others, so an
+/// action that is missing here makes older saves with such an item unreadable.
+const LATE: &[&str] = &[
+    "BELL",
+    "COIN_FLIP",
+    "CORRUPTED_FILE",
+    lures::HOLOGRAM,
+    "DISASSEMBLE",
+    "DOLLCHAT",
+    "FISH_ROD",
+    "HAIRKIT",
+    "JET_INJECTOR",
+    "MAGIC_8_BALL",
+    "MA_MANUAL",
+    "PACK_ITEM",
+    "RPGDIE",
+    "SHAVEKIT",
+    "SOLARPACK",
+    "SOLARPACK_OFF",
+    "UNPACK_ITEM",
+    "explosion",
+    "place_trap",
+    "change_scent",
+    SAMPLER,
+    ARROW,
+    SPLICER,
+    "install_bionic",
 ];
 
 /// One line of the use menu.
@@ -425,6 +583,24 @@ pub enum UseDenial {
     TooDark,
     /// This map showed all that it has.
     NothingNew,
+    /// The fuse of this bomb burns already.
+    Ticking,
+    /// The solar array has no cable system to feed.
+    NoCableSystem,
+    /// Another solar array is unfolded already.
+    SecondSolarArray,
+    /// It must come off before it can be packed.
+    StillWorn,
+    /// There is no way to take it apart now.
+    CannotDismantle,
+    /// A manual of a martial art that the survivor knows.
+    KnownStyle,
+    /// Nothing on this square is fit for the item.
+    NothingHere,
+    /// A bionic from a corpse that was not cleaned.
+    NotSterile,
+    /// The body cannot take this bionic.
+    NoImplant,
     /// A fishing rod cannot be cast here.
     Fishing(crate::world::FishingDenial),
 }
@@ -499,6 +675,9 @@ impl<'a> World<'a> {
         if action.action == "countdown" {
             return self.arm_canister(id);
         }
+        if trinkets::is_trinket(&action.action) {
+            return self.use_trinket(id, &action.action);
+        }
         match action.action.as_str() {
             "gps_device" => return self.use_gps_device(id),
             "prospect_pick" => return self.use_prospect_pick(id),
@@ -545,7 +724,7 @@ impl<'a> World<'a> {
             return None;
         }
         match &action.rule {
-            UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::Transform(rule) => self.transform(id, rule, None),
             UseRule::DelayedTransform(rule) => self.delayed_transform(id, rule),
             UseRule::Drug(_) => self
                 .attempt_drug_use(id, action)
@@ -575,11 +754,31 @@ impl<'a> World<'a> {
             UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
             UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
+            UseRule::ChangeScent(rule) => self.mask_scent(id, rule),
             UseRule::Untyped if self.in_wave(gates::SM_DRUGS) => self
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),
+            UseRule::Bomb(_) => self.fuse_burning(id).then_some(Err(UseDenial::Ticking)),
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
+    }
+
+    /// The light of an item before and after a use that does nothing but
+    /// switch it. A fuse or a flare cannot be put out again and is none.
+    pub fn switched_light(&self, item: &ItemUse<'_>) -> Option<[u16; 2]> {
+        let UseRule::Transform(rule) = &item.action.rule else {
+            return None;
+        };
+        let to = self.transform_target(item.kind, rule)?;
+        let returns = self.uses_of(to).into_iter().flatten().any(|(_, action)| {
+            let UseRule::Transform(rule) = &action.rule else {
+                return false;
+            };
+            self.transform_target(to, rule) == Some(item.kind)
+        });
+        let light = |kind| self.item_definition(kind).map(super::active::light);
+        let levels = [light(item.kind)?, light(to)?];
+        (returns && levels[0] != levels[1]).then_some(levels)
     }
 
     fn one_way(&self, from: Item, action: &UseAction) -> bool {
@@ -647,11 +846,16 @@ impl<'a> World<'a> {
                     } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
+                    } else if action.action == "place_trap" {
+                        self.trap_listing(item)?
                     } else if action.action == "ARTIFACT" {
                         // Trying it would roll its effects.
                         self.artifact_denial(item)
                     } else if care::is_care(&action.action) {
                         self.care_denial(item, &action.action)
+                    } else if trinkets::is_trinket(&action.action) {
+                        // Trying it would roll the dice or make the noise.
+                        self.trinket_denial(item, &action.action)
                     } else if let Some(denial) = self.tool_listing(item, action) {
                         denial
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
@@ -670,8 +874,23 @@ impl<'a> World<'a> {
                             | "MP3_ON"
                             | "MEDITATE"
                             | "train_skill"
+                            | "SHAVEKIT"
+                            | "HAIRKIT"
+                            | "CORRUPTED_FILE"
                     ) {
                         None
+                    } else if action.action == "MA_MANUAL" {
+                        let style = self.martial_manual(item)?;
+                        self.knows_style(&style.id).then_some(UseDenial::KnownStyle)
+                    } else if action.action == lures::HOLOGRAM {
+                        // It needs a square, so nothing is tried here.
+                        self.hologram_denial(item)
+                    } else if action.action == SAMPLER {
+                        self.sampler_denial(item)
+                    } else if action.action == SPLICER {
+                        self.splicer_denial(item)
+                    } else if action.action == "install_bionic" {
+                        self.implant_denial(item)
                     } else {
                         self.attempt(item, action)?.err()
                     };
@@ -727,6 +946,17 @@ impl<'a> World<'a> {
         slot: usize,
         part: Option<BodyPart>,
     ) -> Result<UseReport> {
+        self.use_item_with(id, slot, part, None)
+    }
+
+    /// `timer` is the answer to BN's question for a `set_timer` action.
+    fn use_item_with(
+        &mut self,
+        id: u64,
+        slot: usize,
+        part: Option<BodyPart>,
+        timer: Option<u16>,
+    ) -> Result<UseReport> {
         ensure!(self.hp > 0, "only the living use items");
         ensure!(
             !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
@@ -748,7 +978,14 @@ impl<'a> World<'a> {
             .uses_of(item.kind)
             .and_then(|uses| uses.values().nth(slot))
             .context("the item has no such action")?;
-        let used = match self.attempt(id, action) {
+        let used = match (timer, &action.rule) {
+            (None, _) => self.attempt(id, action),
+            (Some(_), UseRule::Transform(rule)) if self.asks_timer(rule) => {
+                self.transform(id, rule, timer)
+            }
+            (Some(_), _) => bail!("this use has no timer"),
+        };
+        let used = match used {
             Some(Ok(used)) => used,
             Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
             None => bail!("no rule for {}", action.action),
@@ -776,6 +1013,7 @@ impl<'a> World<'a> {
     fn commit_use(&mut self, used: Used<'a>) -> Result<UseReport> {
         let moves = self.elapsed_cost(used.report.moves);
         let (mut next, report) = (used.world, used.report);
+        next.device_notes.clear();
         if moves > 0 {
             if next.dose_notes.is_empty() {
                 next.work(moves)?;
@@ -820,10 +1058,12 @@ impl<'a> World<'a> {
             // A firestarter has no line in the use menu, but a job reads it.
             let job = matches!(action.rule, UseRule::Firestarter(_))
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
-            // `FISH_ROD` only surfaces the existing `fish` job in the Use menu;
-            // skipping it keeps pre-existing 0.210.0 saves carrying fishing rods
-            // compatible with `item_rules`.
-            if usable && action.action != "FISH_ROD" && (job || self.use_rule(action).is_some()) {
+            // Skipping the late actions keeps the 0.210.0 saves that carry such
+            // an item compatible with `item_rules`.
+            if usable
+                && !LATE.contains(&action.action.as_str())
+                && (job || self.use_rule(action).is_some())
+            {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
                 if action.action == carriers::CAPTURE {
                     let def = self.map.catalog().definition_for_item(kind);
@@ -1018,6 +1258,18 @@ fn is_remedy(action: &UseAction) -> bool {
 mod tests {
     use super::*;
     use crate::Wave;
+
+    /// What: the number of actions that a save records. Why: a rule without a
+    /// line in `LATE` changed that record, and the game refused every save with
+    /// a tool that places a trap. How: count, so that each new rule is noticed.
+    #[test]
+    fn a_new_rule_does_not_change_the_record_of_older_saves() {
+        let recorded = RULES.iter().filter(|rule| !LATE.contains(&rule.action));
+        assert_eq!(recorded.count(), 61, "add the new action to `LATE`");
+        for late in LATE {
+            assert!(RULES.iter().any(|rule| rule.action == *late), "{late}");
+        }
+    }
 
     /// A save names the rules that its work reads. A lens reads which weathers
     /// have a strong sun, so a change of that data changes the fingerprint.

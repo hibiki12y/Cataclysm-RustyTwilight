@@ -24,7 +24,7 @@ fn character_sheet_opens_and_closes_without_taking_a_turn() {
                 "힘 8   민첩 8   지능 8   지각 8",
                 "STR 8   DEX 8   INT 8   PER 8",
             ),
-            ("사기", "Morale"),
+            ("의욕", "Morale"),
             ("집중력", "Focus"),
             ("누적 경험치 0", "Total XP 0"),
             ("% / Esc 닫기", "% / Esc back"),
@@ -156,6 +156,7 @@ fn profession_tools_show_their_real_charges() {
 #[test]
 fn paid_actions_update_the_experience_and_skill_rows() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.%").unwrap();
     screens(&game, |lang, screen| {
         assert!(
@@ -178,6 +179,7 @@ fn paid_actions_update_the_experience_and_skill_rows() {
 #[test]
 fn character_sheet_keeps_the_active_fuse_visible() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.").unwrap();
     let moves = game.mission.world.elapsed_moves();
     let actions = game.commands().to_owned();
@@ -316,7 +318,7 @@ fn overview_lists_the_causes_of_the_mood() {
             "{screen}"
         );
         for (ko, en) in [
-            ("사기 -", "Morale -"),
+            ("의욕 -", "Morale -"),
             ("누적 경험치 0", "Total XP 0"),
             ("시나리오 지점", "Scenario site"),
             ("알고 있는 책", "Known books"),
@@ -400,7 +402,7 @@ fn overview_lists_the_causes_of_the_mood() {
     old.key('%').unwrap();
     screens(&old, |lang, screen| {
         assert!(
-            screen.contains(lang.text("사기 +5", "Morale +5")),
+            screen.contains(lang.text("의욕 +5", "Morale +5")),
             "{screen}"
         );
         assert!(
@@ -521,4 +523,354 @@ fn a_new_game_counts_days_from_the_start_of_its_cataclysm() {
     // The game starts at eight o'clock.
     default.world.advance_time(16 * 3600 * 100).unwrap();
     assert_eq!(default.world.days_since_cataclysm(), Some(1));
+}
+
+/// What: effective modified STR/DEX/INT/PER (with base stats in `*_base` when
+/// different) appear across Web HUD snapshot, Web character sheet, derived
+/// sheet notes, terminal `%`, and terminal `I` under Tweaker withdrawal and
+/// timed drug/adrenaline modifiers.
+/// Why: issue #180 — reading raw `profile.stats` / `world.survivor()` left HUD,
+/// sheet, derived notes, and inventory header showing base 8 even when
+/// withdrawal or effects changed effective stats.
+/// How: advance an `evacuee`/`tweaker` scenario 2 hours (`~3~3`) into
+/// amphetamine withdrawal (`-1 STR, -1 INT`), then apply `adrenaline`
+/// (`+2 STR, +2 DEX, -8 INT, +1 PER`), asserting `Snapshot`, `sheet_notes`, and
+/// terminal frames in KO/EN at `56×21` and `80×24`.
+#[test]
+fn tweaker_withdrawal_and_adrenaline_show_effective_stats_and_notes() {
+    use crate::{
+        client::status::Status,
+        view::snapshot::{Snapshot, StatBlock},
+    };
+    let (data, maps) = crate::client::tests::checkout();
+
+    // 1) Tweaker 2 hours into amphetamine withdrawal (-1 STR, -1 INT).
+    let tweaker_opts = CharacterOptions {
+        scenario: "evacuee".into(),
+        profession: "tweaker".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut tweaker = Session::new(
+        Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&tweaker_opts),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    tweaker.replay("~3~3").unwrap();
+    let expected_withdrawal = StatBlock {
+        strength: 7,
+        dexterity: 8,
+        intelligence: 7,
+        perception: 8,
+        strength_base: Some(8),
+        dexterity_base: None,
+        intelligence_base: Some(8),
+        perception_base: None,
+    };
+    let hud_snap = Snapshot::new(&tweaker, Status::default(), Language::En);
+    assert_eq!(hud_snap.hud.stats, Some(expected_withdrawal));
+
+    tweaker.key('%').unwrap();
+    let sheet_snap = Snapshot::new(&tweaker, Status::default(), Language::En);
+    let sheet = sheet_snap
+        .character_sheet
+        .as_ref()
+        .expect("character sheet in Mode::Character");
+    assert_eq!(sheet.stats, expected_withdrawal);
+    // Derived notes reflect effective STR 7 (5.2 melee dmg, 41.0 kg) and INT 7 (+7% craft).
+    assert!(
+        sheet.notes.stats[0]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Carry weight (kg)" && v == "41.0"),
+        "{:?}",
+        sheet.notes.stats[0]
+    );
+    assert!(
+        sheet.notes.stats[0]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Melee damage" && v == "5.2"),
+        "{:?}",
+        sheet.notes.stats[0]
+    );
+    assert!(
+        sheet.notes.stats[2]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Crafting bonus" && v == "+7%"),
+        "{:?}",
+        sheet.notes.stats[2]
+    );
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&tweaker, language, cols, rows);
+            assert!(
+                screen.contains(language.text(
+                    "힘 7(8)   민첩 8   지능 7(8)   지각 8",
+                    "STR 7(8)   DEX 8   INT 7(8)   PER 8",
+                )),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+    tweaker.key('%').unwrap();
+    tweaker.key('i').unwrap();
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&tweaker, language, cols, rows);
+            assert!(
+                screen.contains(language.text("힘 7(8)", "STR 7(8)")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+            assert!(screen.contains("41000 g"), "{screen}");
+        }
+    }
+    tweaker.key('i').unwrap();
+
+    // 2) Apply `adrenaline` (+2 STR, +2 DEX, -8 INT, +1 PER) on top of
+    // withdrawal (effective STR 9, DEX 10, INT 1, PER 9 vs base 8) and verify
+    // all four derived sheet notes (melee damage, ranged penalty, crafting
+    // bonus, night vision range / trap detection).
+    tweaker
+        .mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "adrenaline",
+            part: None,
+            seconds: 300,
+            intensity: 1,
+        })
+        .unwrap();
+    tweaker.key('%').unwrap();
+    let expected_adrenaline = StatBlock {
+        strength: 9,
+        dexterity: 10,
+        intelligence: 1,
+        perception: 9,
+        strength_base: Some(8),
+        dexterity_base: Some(8),
+        intelligence_base: Some(8),
+        perception_base: Some(8),
+    };
+    let snap = Snapshot::new(&tweaker, Status::default(), Language::En);
+    assert_eq!(snap.hud.stats, Some(expected_adrenaline));
+    let sheet = snap.character_sheet.as_ref().unwrap();
+    assert_eq!(sheet.stats, expected_adrenaline);
+    assert!(
+        sheet.notes.stats[0]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Melee damage" && v == "6.8"),
+        "{:?}",
+        sheet.notes.stats[0]
+    );
+    assert!(
+        sheet.notes.stats[1]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Ranged penalty" && v == "-5"),
+        "{:?}",
+        sheet.notes.stats[1]
+    );
+    assert!(
+        sheet.notes.stats[2]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Crafting bonus" && v == "+1%"),
+        "{:?}",
+        sheet.notes.stats[2]
+    );
+    assert!(
+        sheet.notes.stats[3]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Base night vision range" && v == "2.0"),
+        "{:?}",
+        sheet.notes.stats[3]
+    );
+    assert!(
+        sheet.notes.stats[3]
+            .rows
+            .iter()
+            .any(|(k, v)| *k == "Trap detection level" && v == "9"),
+        "{:?}",
+        sheet.notes.stats[3]
+    );
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&tweaker, language, cols, rows);
+            assert!(
+                screen.contains(language.text(
+                    "힘 9(8)   민첩 10(8)   지능 1(8)   지각 9(8)",
+                    "STR 9(8)   DEX 10(8)   INT 1(8)   PER 9(8)",
+                )),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+    tweaker.key('%').unwrap();
+    tweaker.key('i').unwrap();
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&tweaker, language, cols, rows);
+            assert!(
+                screen.contains(language.text("힘 9(8)", "STR 9(8)")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+            assert!(
+                screen.contains(language.text("민첩 10(8)", "DEX 10(8)")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+}
+
+/// What: passive stat-boosting bionics, active toggled `bio_hydraulics`, and
+/// stat mutations raise effective STR/DEX/INT/PER above base 8 in HUD snapshot,
+/// character sheet, terminal `%`, and terminal `I`.
+/// Why: issue #180 — confirms increased effective stats populate `*_base` and
+/// reflect active bionic toggles dynamically.
+/// How: import a BN save with `bio_str_enhancer`, `bio_dex_enhancer`,
+/// `bio_int_enhancer`, `bio_eye_enhancer`, `bio_hydraulics`, `bio_power_storage`,
+/// and `STR_UP`/`DEX_UP`/`INT_UP`/`PER_UP`, then toggle `bio_hydraulics` on/off.
+/// The mutations belong to the base (`avatar::get_str_base`), the bionics do not,
+/// so the same survivor without bionics must show no second number.
+#[test]
+fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
+    use crate::{
+        client::status::Status,
+        view::snapshot::{Snapshot, StatBlock},
+    };
+
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({
+        "turn": 43200,
+        "player": {
+            "name": "Cyborg",
+            "str_max": 8,
+            "dex_max": 8,
+            "int_max": 8,
+            "per_max": 8,
+            "stamina": 10000,
+            "power_level": "100 kJ",
+            "traits": ["STR_UP", "DEX_UP", "INT_UP", "PER_UP"],
+            "my_bionics": [
+                {"id": "bio_power_storage"},
+                {"id": "bio_str_enhancer"},
+                {"id": "bio_dex_enhancer"},
+                {"id": "bio_int_enhancer"},
+                {"id": "bio_eye_enhancer"},
+                {"id": "bio_hydraulics"}
+            ]
+        }
+    });
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    let expected_passive = StatBlock {
+        strength: 11,
+        dexterity: 11,
+        intelligence: 11,
+        perception: 11,
+        strength_base: Some(9),
+        dexterity_base: Some(9),
+        intelligence_base: Some(9),
+        perception_base: Some(9),
+    };
+    let snap = Snapshot::new(&game, Status::default(), Language::En);
+    assert_eq!(snap.hud.stats, Some(expected_passive));
+
+    // Toggle Hydraulic Muscles (+20 STR) on: effective STR becomes 31 vs base 9.
+    game.mission
+        .world
+        .set_bionic("bio_hydraulics", true)
+        .unwrap();
+    let expected_active = StatBlock {
+        strength: 31,
+        ..expected_passive
+    };
+    game.key('%').unwrap();
+    let active_snap = Snapshot::new(&game, Status::default(), Language::En);
+    assert_eq!(active_snap.hud.stats, Some(expected_active));
+    assert_eq!(
+        active_snap.character_sheet.as_ref().unwrap().stats,
+        expected_active
+    );
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(
+                screen.contains(language.text(
+                    "힘 31(9)   민첩 11(9)   지능 11(9)   지각 11(9)",
+                    "STR 31(9)   DEX 11(9)   INT 11(9)   PER 11(9)",
+                )),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+    game.key('%').unwrap();
+    game.key('i').unwrap();
+    for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(
+                screen.contains(language.text("힘 31(9)", "STR 31(9)")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+            assert!(
+                screen.contains(language.text("민첩 11(9)", "DEX 11(9)")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+    game.key('i').unwrap();
+
+    // Toggle Hydraulic Muscles off: effective STR returns to 11 vs base 9.
+    game.mission
+        .world
+        .set_bionic("bio_hydraulics", false)
+        .unwrap();
+    assert_eq!(
+        Snapshot::new(&game, Status::default(), Language::En)
+            .hud
+            .stats,
+        Some(expected_passive)
+    );
+
+    // The mutations alone last, so BN shows a neutral 9 and no "9 (8)".
+    let mut raw = raw;
+    raw["player"]["my_bionics"] = serde_json::json!([]);
+    raw["player"]["power_level"] = "0 kJ".into();
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    let stats = Snapshot::new(&game, Status::default(), Language::En)
+        .hud
+        .stats;
+    let lasting = StatBlock {
+        strength: 9,
+        dexterity: 9,
+        intelligence: 9,
+        perception: 9,
+        strength_base: None,
+        dexterity_base: None,
+        intelligence_base: None,
+        perception_base: None,
+    };
+    assert_eq!(stats, Some(lasting));
+    game.key('%').unwrap();
+    let screen = sized_frame(&game, Language::En, 80, 24);
+    assert!(screen.contains("STR 9   DEX 9   INT 9   PER 9"), "{screen}");
+    game.key('%').unwrap();
+    game.key('i').unwrap();
+    let screen = sized_frame(&game, Language::En, 80, 24);
+    assert!(screen.contains("STR 9 "), "{screen}");
 }

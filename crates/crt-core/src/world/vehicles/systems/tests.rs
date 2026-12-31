@@ -63,7 +63,12 @@ pub(in crate::world::vehicles) const DRILL: System = System {
         let wheels = v
             .working(ride.data)
             .filter(|(_, d)| d.flags.contains("WHEEL"));
-        ensure!(wheels.count() > 0, "a drive without wheels");
+        ensure!(
+            wheels.count() > 0
+                || (v.is_remote() && v.has_drone_rotors(ride.data))
+                || v.has_lift(ride.data),
+            "a drive without wheels, rotors or lift"
+        );
         note(v, |drill| drill.departures += 1);
         Ok(())
     },
@@ -153,7 +158,7 @@ fn data() -> &'static Catalog {
                 "flags":["TRANSPARENT","LIQUID","SWIMMABLE","DEEP_WATER"]},
             {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"},
             {"type":"GENERIC","id":"generic_folded_vehicle","name":"folded vehicle",
-                "volume":"1 L","weight":"1 kg"},
+                "volume":"1 L","weight":"1 kg","use_action":["UNFOLD_GENERIC"]},
             {"type":"MAGAZINE","id":"pack","name":"pack","volume":"1 L","weight":"5 kg",
                 "ammo_type":"battery","capacity":500,"flags":["RECHARGE"]}
         ]);
@@ -532,6 +537,45 @@ fn a_boat_can_be_unfolded_and_extended_on_the_water() {
         let saved = save(&w);
         load(shore(Some(Wave::CURRENT), 1), &saved).unwrap();
     }
+}
+
+/// What: a carried package unfolds under the survivor from the use menu. Why:
+/// BN `iuse::unfold_generic`. How: fold a raft on land, take the package,
+/// refuse it where another raft lies, use it on the free road and load the save.
+#[test]
+fn a_package_unfolds_under_the_survivor() {
+    const ACTION: &str = "UNFOLD_GENERIC";
+    let mut w = shore(Some(Wave::CURRENT), 1);
+    w.spawn_vehicle("raft", p(5, 5), East, 0).unwrap();
+    let item = w.fold_vehicle(1).unwrap().produced[0];
+    assert!(w.use_device(item, ACTION, false).is_err(), "not carried");
+    let taken = w.pickup(item);
+    assert!(matches!(taken, crate::Outcome::PickedUp(_)), "{taken:?}");
+
+    let mut full = w.clone();
+    full.spawn_vehicle("raft", p(4, 4), East, 0).unwrap();
+    full.player = p(4, 4);
+    let refused = full.use_device(item, ACTION, false).unwrap();
+    assert_eq!(refused, Err(crate::DeviceDenial::NoRoom));
+
+    // A swimmer unfolds it on the deep water below.
+    let mut swims = w.clone();
+    swims.player = water(&w);
+    for mut w in [w, swims] {
+        let lines = w.use_device(item, ACTION, false).unwrap().unwrap();
+        assert_eq!(lines, [crate::DeviceLine::Unfolded(1)]);
+        assert!(w.vehicle(1).unwrap().occupies(w.player));
+        assert!(w.instance(item).is_none());
+        let saved = save(&w);
+        let resumed = load(shore(Some(Wave::CURRENT), 1), &saved).unwrap();
+        assert_eq!(save(&resumed), saved);
+    }
+}
+
+fn water(w: &World) -> Point {
+    let all = (0..24).flat_map(|y| (0..24).map(move |x| p(x, y)));
+    let mut deep = all.filter(|&at| super::super::afloat(&w.map, at));
+    deep.next().expect("a lake")
 }
 
 /// Sail over the edge of the map onto the lake of the next one. The hooks see

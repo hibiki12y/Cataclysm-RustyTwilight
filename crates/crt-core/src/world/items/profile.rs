@@ -1,15 +1,22 @@
 //! Materialize character creation choices through the normal inventory indexes.
-use std::cmp::Reverse;
+use std::{borrow::Cow, cmp::Reverse};
 
 use anyhow::{ensure, Context, Result};
 
 use super::{ammunition::Load, Item, ItemInstance, World};
-use crate::world::{bn_save::MAX_NEW_OBJECTS, gates, ImportLimit, LimitExceeded};
+use crate::world::{
+    bn_save::{IN_HAND, MAX_NEW_OBJECTS},
+    gates, ImportLimit, LimitExceeded,
+};
 use crate::Catalog;
 use crate::{
-    character::{CharacterProfile, NativeItemState, StartingEquipment, StartingItem},
+    character::{
+        CharacterProfile, NativeItemState, ScenarioOutfit, StartingEquipment, StartingItem,
+    },
     Direction, Point,
 };
+
+mod packed;
 
 struct Candidate {
     item: ItemInstance,
@@ -23,15 +30,19 @@ struct Outfit {
     origin: Point,
     candidates: Vec<Candidate>,
     issued: StartingEquipment,
-    /// A BN basin such as a bathtub, a toilet or a gas pump keeps loose
-    /// liquid without a vessel.
-    basins: bool,
+    /// Native ground stacks can keep loose liquid in a basin or a drink
+    /// standing in an open vessel.
+    ground_liquids: bool,
     /// Pack stackable non-liquid materials (such as `paper`) up to `u16::MAX`
     /// charges per stack during mapgen settlement under `W_MAPGEN_RULES`.
     stack_materials: bool,
     /// Keep non-liquid solids nested inside factory-sealed preserving containers
     /// (`B_SEALED_CANS`) even outside BN save imports.
     seal_solids: bool,
+    /// Only scenario starts use the profession's original equipment layout.
+    scenario: Option<ScenarioOutfit>,
+    /// Only a new profession requests a load. Imported and saved counts are exact.
+    limit_gun_loads: bool,
     carrier_zone: String,
     carrier_path: Vec<usize>,
     carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
@@ -42,24 +53,105 @@ impl World<'_> {
     /// impossible quantity or late nested error cannot partly dress a survivor.
     /// Existing floor loot and all simulation clocks are preserved.
     pub fn equip_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
-        self.equip_indexed_profile(profile, |_| {})
+        self.issue_profile(profile, Default::default(), |_| {}, None, true)
+    }
+
+    /// Reconstruct a saved outfit without interpreting its counts as new requests.
+    pub fn equip_saved_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
+        self.equip_indexed_profile_with_carriers(profile, Default::default(), |_| {})
+    }
+
+    /// A new BN scenario starts empty-handed unless the profession marks
+    /// an item for wielding. Keep the historical choice for saves and imports.
+    pub fn equip_scenario_profile(
+        &mut self,
+        profile: &CharacterProfile,
+    ) -> Result<StartingEquipment> {
+        self.equip_scenario_outfit(profile, ScenarioOutfit::default())
+    }
+
+    /// Return the original outer and nested ids even when the survivor
+    /// starts on a different floor from the one where the gear was issued.
+    pub fn equip_scenario_outfit(
+        &mut self,
+        profile: &CharacterProfile,
+        outfit: ScenarioOutfit,
+    ) -> Result<StartingEquipment> {
+        let issued = self.issue_profile(
+            profile,
+            Default::default(),
+            |_| {},
+            Some(outfit),
+            !outfit.reject_overfilled_guns,
+        )?;
+        if outfit.transfer_overflow {
+            self.hold_starting_gear(&issued.ground)?;
+        }
+        Ok(issued)
+    }
+
+    /// Take the overflow along to the floor where the survivor starts.
+    /// [`Self::unpack_starting_gear`] puts it down there.
+    pub fn hold_starting_gear(&mut self, ids: &[u64]) -> Result<()> {
+        for &id in ids {
+            self.collect(self.instance(id).context("missing starting equipment")?);
+        }
+        Ok(())
+    }
+
+    /// Put only the overflow from character creation at the survivor's feet.
+    /// Keep physical ids, loaded batteries and contents across the transfer.
+    pub fn unpack_starting_gear(&mut self, ids: &[u64]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        ensure!(self.elapsed_moves == 0, "already started");
+        let dest = self.starting_gear_square()?;
+        for &id in ids {
+            let item = self.instance(id).context("missing starting equipment")?;
+            ensure!(
+                item.position.is_none() && !item.equipped,
+                "invalid starting equipment"
+            );
+            self.place_carried(id, item.count, dest);
+        }
+        Ok(())
+    }
+
+    fn starting_gear_square(&self) -> Result<Point> {
+        std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&pos| self.can_drop_at(pos))
+            // Aboard an aircraft there is only air. What does not fit into
+            // the pockets then falls.
+            .or_else(|| {
+                (self.in_wave(gates::V_FLIGHT) && self.map.elevation() > 0).then_some(self.player)
+            })
+            .context("no accessible square for starting equipment")
     }
 
     /// Record each outer object's physical id before sorting armor, choosing
     /// a weapon or spilling excess inventory to the ground.
-    pub(in crate::world) fn equip_indexed_profile(
-        &mut self,
-        profile: &CharacterProfile,
-        outer: impl FnMut(u64),
-    ) -> Result<StartingEquipment> {
-        self.equip_indexed_profile_with_carriers(profile, std::collections::BTreeMap::new(), outer)
-    }
-
     pub(in crate::world) fn equip_indexed_profile_with_carriers(
         &mut self,
         profile: &CharacterProfile,
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
+        outer: impl FnMut(u64),
+    ) -> Result<StartingEquipment> {
+        self.issue_profile(profile, carrier_targets, outer, None, false)
+    }
+
+    fn issue_profile(
+        &mut self,
+        profile: &CharacterProfile,
+        carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
         mut outer: impl FnMut(u64),
+        scenario: Option<ScenarioOutfit>,
+        limit_gun_loads: bool,
     ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0 && self.hp > 0 && self.inventory().next().is_none(),
@@ -90,21 +182,16 @@ impl World<'_> {
         if !self.ranged_enabled() {
             next.enable_ranged()?;
         }
-        let origin = std::iter::once(self.player)
-            .chain(
-                Direction::ALL
-                    .into_iter()
-                    .filter_map(|d| self.player.neighbor(d)),
-            )
-            .find(|&pos| self.can_drop_at(pos))
-            .context("no accessible square for starting equipment")?;
+        let origin = self.starting_gear_square()?;
         let mut outfit = Outfit {
             origin,
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
-            basins: false,
+            ground_liquids: false,
             stack_materials: false,
             seal_solids: next.in_wave(gates::B_SEALED_CANS),
+            scenario,
+            limit_gun_loads,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -115,10 +202,23 @@ impl World<'_> {
         };
         for (index, item) in profile.items.iter().enumerate() {
             let first = outfit.candidates.len();
+            let mut beside = Vec::new();
+            let item = if outfit.packed() {
+                let mut own = packed::lay_out(self.map.catalog(), item, 1, &mut beside);
+                if next.gun_slings_enabled() {
+                    packed::fit_slings(self.map.catalog(), &mut own);
+                }
+                Cow::Owned(own)
+            } else {
+                Cow::Borrowed(item)
+            };
             outfit.carrier_path.push(index);
-            let placed = outfit.place(&mut next, item, 0);
+            let placed = outfit.place(&mut next, &item, 0, None);
             outfit.carrier_path.pop();
             placed?;
+            for food in &beside {
+                outfit.place(&mut next, food, 0, None)?;
+            }
             let row = outfit
                 .candidates
                 .get(first)
@@ -216,9 +316,11 @@ impl World<'_> {
             origin,
             candidates: vec![],
             issued: StartingEquipment::default(),
-            basins,
+            ground_liquids: basins,
             stack_materials,
             seal_solids,
+            scenario: None,
+            limit_gun_loads: false,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -229,7 +331,7 @@ impl World<'_> {
         };
         for (index, gear) in stack.iter().enumerate() {
             outfit.carrier_path.push(index);
-            let placed = outfit.place(self, gear, 0);
+            let placed = outfit.place(self, gear, 0, None);
             outfit.carrier_path.pop();
             placed?;
         }
@@ -254,6 +356,7 @@ impl World<'_> {
             self.items.isolate(id);
             self.items.move_batch_to(id, Some(dest));
         }
+        self.put_away_drink(id);
         Ok(())
     }
 
@@ -270,18 +373,36 @@ impl World<'_> {
     }
 
     /// Resolve the exact holder before allocating a detachable magazine.
-    fn starting_load(&mut self, id: u64, ammo: Item, quantity: Option<u16>) -> Result<Option<u64>> {
+    fn starting_load(
+        &mut self,
+        id: u64,
+        ammo: Item,
+        mut quantity: Option<u16>,
+        outfit: &mut Outfit,
+    ) -> Result<Option<u64>> {
         let data = self.map.catalog();
         let kind = self.instance(id).expect("new item").kind;
-        let Some(round) = data.ammo_stats(ammo) else {
+        let gun = self.fitted_gun_stats(id);
+        // Before packed outfits a water gun started beside its water. Existing
+        // saves rebuild that start, so it must not fill the reservoir.
+        let reservoir = gun
+            .as_deref()
+            .filter(|_| outfit.packed() || self.items.native_inventory);
+        let Some(round) = data.ammo_for_holder(ammo, reservoir) else {
             return Ok(None);
         };
         if quantity == Some(0) {
             return Ok(None);
         }
         let required = quantity.unwrap_or(1);
-        let (holder, capacity) = if let Some(gun) = self.fitted_gun_stats(id).as_deref() {
+        let (holder, capacity) = if let Some(gun) = gun.as_deref() {
             if self.accepts_round(gun, None, ammo) {
+                // BN item::ammo_set limits a compatible load to the fixed magazine.
+                // The profession's separate packs are independent of this request.
+                if gun.integral() && required > gun.clip_size && outfit.limit_gun_loads {
+                    quantity = Some(gun.clip_size);
+                    outfit.issued.capped_loads.push((id, gun.clip_size));
+                }
                 (
                     id,
                     gun.clip_size.max(if gun.reload_and_shoot {
@@ -366,6 +487,10 @@ fn issue_state(world: &mut World<'_>, id: u64, state: Option<&NativeItemState>) 
 }
 
 impl Outfit {
+    fn packed(&self) -> bool {
+        self.scenario.is_some_and(|o| o.packed)
+    }
+
     fn insert(
         &mut self,
         world: &mut World<'_>,
@@ -421,7 +546,7 @@ impl Outfit {
             .catalog()
             .item_kind(&gear.id)
             .and_then(|kind| world.item_definition(kind));
-        self.basins
+        self.ground_liquids
             && depth == 0
             && def.is_some_and(|d| d.liquid && d.count_by_charges && d.default_charges > 0)
             && gear.container.is_none()
@@ -483,7 +608,13 @@ impl Outfit {
         Ok(())
     }
 
-    fn place(&mut self, world: &mut World<'_>, gear: &StartingItem, depth: u8) -> Result<()> {
+    fn place(
+        &mut self,
+        world: &mut World<'_>,
+        gear: &StartingItem,
+        depth: u8,
+        pouch: Option<u64>,
+    ) -> Result<()> {
         ensure!(
             depth < 32 && (1..=u32::from(u16::MAX)).contains(&gear.count),
             "invalid starting quantity or depth"
@@ -583,12 +714,11 @@ impl Outfit {
                 "invalid robot item state"
             );
         }
-        if gear.rot_seconds.is_some() {
+        if let Some(rot) = gear.rot_seconds {
             ensure!(
-                data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
-                    && gear
-                        .rot_seconds
-                        .is_some_and(|n| (1..=i32::MAX as u32).contains(&n)),
+                rot != 0
+                    && i128::from(rot) >= world.minimum_food_rot()
+                    && data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0),
                 "unexpected rot on nonperishable item"
             );
         }
@@ -613,14 +743,19 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = world.assembled(kind, &parts);
+        let configured = if self.packed() {
+            world.assembled_by(kind, &parts, crate::catalog::GunModRules::Auxiliary)
+        } else {
+            world.assembled(kind, &parts)
+        };
         if !parts.is_empty() {
             ensure!(
-                world.gun_mods_enabled()
+                (world.gun_mods_enabled() || self.packed())
                     && gear.count == 1
                     && gear.container.is_none()
                     && configured.is_ok(),
-                "invalid starting gun modifications"
+                "invalid starting gun modifications: {:?}",
+                configured.as_ref().err()
             );
         }
         if let Some(state) = gear.gun_condition {
@@ -684,6 +819,12 @@ impl Outfit {
             None
         });
         let vessel = package.map(resolve).transpose()?;
+        let opened = gear.flags.contains("bn_opened");
+        let sealed = gear.flags.contains("bn_sealed");
+        let standing = vessel
+            .filter(|_| def.liquid && gear.container.is_some())
+            .and_then(|kind| data.definition_for_item(kind))
+            .filter(|host| world.open_ground_vessel(host));
         for _ in 0..gear.count {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
@@ -699,23 +840,31 @@ impl Outfit {
             let uses = gear
                 .charges
                 .unwrap_or(u32::from(def.default_charges.max(1)));
-            let opened = gear.flags.contains("bn_opened");
-            if gear.flags.contains("bn_sealed") || opened {
+            if sealed || opened || standing.is_some() {
                 let host = outer.context("missing BN factory-sealed vessel")?;
                 ensure!(
                     gear.container.is_some()
                         && gear.contents.is_empty()
-                        && !(opened && gear.flags.contains("bn_sealed"))
+                        && !(opened && sealed)
                         && gear.damage.is_none()
                         && ammo.is_none(),
                     "invalid sealed contents"
                 );
-                self.issued.liquids.push(world.place_factory_drink(
-                    host,
-                    kind,
-                    u16::try_from(uses)?,
-                    opened,
-                )?);
+                let n = u16::try_from(uses)?;
+                let child = if let Some(vessel) = standing {
+                    ensure!(
+                        (self.ground_liquids || gear.flags.contains(IN_HAND))
+                            && depth == 0
+                            && !sealed
+                            && !opened
+                            && super::fits_liquid(vessel, def, n),
+                        "invalid open drink"
+                    );
+                    world.insert_liquid(host, kind, n)?
+                } else {
+                    world.place_factory_drink(host, kind, n, opened)?
+                };
+                self.issued.liquids.push(child);
                 let (poison, marks) = gear.liquid_taint();
                 world.taint_liquid(host, poison, marks);
                 world.items.isolate(host).born_at =
@@ -748,7 +897,7 @@ impl Outfit {
                         }
                         for (child_index, child) in gear.contents.iter().enumerate() {
                             self.carrier_path.push(child_index);
-                            let placed = self.place(world, child, depth + 1);
+                            let placed = self.place(world, child, depth + 1, None);
                             self.carrier_path.pop();
                             placed?;
                         }
@@ -767,6 +916,7 @@ impl Outfit {
                 1
             };
             ensure!(count > 0, "empty starting pack");
+            let candidate = self.candidates.len();
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
             if let Some(&carrier_index) = self.carrier_targets.get(&self.carrier_path) {
                 ensure!(
@@ -963,7 +1113,7 @@ impl Outfit {
                 }
             } else if let Some(round) = ammo {
                 let n = gear.charges.map(u16::try_from).transpose()?;
-                match world.starting_load(id, round, n)? {
+                match world.starting_load(id, round, n, self)? {
                     Some(holder) if holder != id => self.issued.installed.push(holder),
                     Some(_) => {}
                     None if n != Some(0) => {
@@ -973,13 +1123,11 @@ impl Outfit {
                             charges: gear.charges,
                             ..Default::default()
                         };
-                        self.place(world, &loose, depth + 1)?;
+                        self.place(world, &loose, depth + 1, None)?;
                     }
                     None => {}
                 }
             }
-            // The inventory models liquid and magazines as nested items. A
-            // sleeve, belt, attachment or other solid remains usable separately.
             for (child_index, child) in gear.contents.iter().enumerate() {
                 if world.fit_starting_toolmod(id, kind, child)? {
                     continue;
@@ -998,6 +1146,7 @@ impl Outfit {
                         }
                     }
                     world.install_magazine(id, cell_id);
+                    world.mark_loaded_cell(id);
                     continue;
                 }
                 // BN stores a mission file inside its digital medium. Keep
@@ -1034,12 +1183,52 @@ impl Outfit {
                     world.record_digital_file(id, child)?;
                     let first = self.candidates.len();
                     self.carrier_path.push(child_index);
-                    let placed = self.place(world, child, depth + 1);
+                    // BN contents-group names the holder of each spare. Pass
+                    // only this outer item's id to its own direct children.
+                    let pouch = (depth == 0
+                        && outer.is_none()
+                        && self
+                            .scenario
+                            .is_some_and(|o| !o.loose_magazines && !o.packed))
+                    .then_some(id);
+                    let placed = self.place(world, child, depth + 1, pouch);
                     self.carrier_path.pop();
                     placed?;
-                    self.keep_inside(world, id, def, child, first)?;
+                    self.keep_inside(world, id, def, child, first, depth)?;
                 }
             }
+            // A container-item names this copy's holder. Place the charged
+            // cell or loaded gun before testing storage space. A pouch names
+            // its own spares through contents-group instead.
+            let (host, pairs) = if let Some(host) = held.filter(|&host| {
+                self.scenario.is_some_and(|o| !o.loose_guns)
+                    && depth == 0
+                    && data.gun_stats(kind).is_some()
+                    && world.can_holster(host, id)
+            }) {
+                (host, &mut self.issued.holstered)
+            } else if let Some(host) = held.filter(|&host| {
+                self.scenario.is_some_and(|o| !o.loose_cells)
+                    && depth == 0
+                    && def.battery.is_some()
+                    && world.empty_tool_cell_slot(host).is_some()
+                    && world.tool_takes(host, kind)
+            }) {
+                (host, &mut self.issued.device_cells)
+            } else if let Some(host) = pouch.filter(|&host| {
+                outer.is_none()
+                    && def.battery.is_none()
+                    && !def.flags.contains("SPEEDLOADER")
+                    && data.magazine_stats(kind).is_some()
+                    && world.can_holster(host, id)
+            }) {
+                (host, &mut self.issued.pouched)
+            } else {
+                continue;
+            };
+            world.nest_starting_item(host, id)?;
+            self.candidates.remove(candidate);
+            pairs.push((host, id));
         }
         Ok(())
     }
@@ -1052,6 +1241,7 @@ impl Outfit {
         def: &crate::ItemDefinition,
         row: &StartingItem,
         first: usize,
+        depth: u8,
     ) -> Result<()> {
         let data = world.map.catalog();
         let inner = data
@@ -1059,6 +1249,7 @@ impl Outfit {
             .context("missing nested item")?;
         let sealed_can = self.seal_solids && super::found::seals_solids(def);
         if ((world.items.native_inventory && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT))
+            || self.packed()
             || sealed_can)
             && super::nesting::stays_inside(def, inner, row)
         {
@@ -1071,6 +1262,9 @@ impl Outfit {
                     // breaks (`thaw_batch` adds `elapsed_moves` on unsealing).
                     if sealed_can && row.rot_seconds.is_none() {
                         world.items.isolate(own.item.id).born_at = 0;
+                    }
+                    if self.packed() && depth == 0 {
+                        self.record_pair(world, holder, own.item);
                     }
                     world.nest_starting_item(holder, own.item.id)?;
                 }
@@ -1088,7 +1282,13 @@ impl Outfit {
             .candidates
             .iter()
             .filter(|c| c.wear)
-            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
+            .filter_map(|c| {
+                Some((
+                    c.item,
+                    world.armor_instance_stats(c.item.id)?,
+                    c.shield_side,
+                ))
+            })
             .collect();
         // CRT wears one garment per layer and part. Split items take only
         // the places that are still free, so every garment that was worn
@@ -1097,11 +1297,16 @@ impl Outfit {
         armor.sort_by_key(|(it, stats, _)| {
             let def = world.item_definition(it.kind).expect("gear");
             Reverse((
+                // A plate goes on after its carrier.
+                !def.flags.contains(crate::catalog::ARMOR_PLATE),
                 protect && def.flags.contains("GAS_PROOF"),
                 !stats.is_split(),
                 def.storage_ml,
             ))
         });
+        // BN never weighs what a profession brings, so a new start may be as
+        // heavy as anything else that the survivor picks up.
+        let heavy = self.packed() && world.lifts_overload();
         let mut load = world.load();
         // Splints are no armor. Each limb takes one.
         for c in self.candidates.iter().filter(|c| c.wear) {
@@ -1117,7 +1322,7 @@ impl Outfit {
                 (false, crate::Side::Right) => crate::BodyPart::LegR,
             };
             let weight = world.dimensions(c.item).0;
-            if !world.splinted(limb) && load.can_lift(weight, false) {
+            if !world.splinted(limb) && load.can_lift(weight, heavy) {
                 world.collect(c.item);
                 world.items.worn = world.items.worn.splinted_with(c.item.id, limb);
                 load.weight_mg += weight;
@@ -1125,10 +1330,12 @@ impl Outfit {
         }
         for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
-            if world.free_armor_slot(it.kind, stats)
+            let clash = world.incompatible_gear(it) && !world.has_sling(it.id);
+            if world.free_armor_slot_for(it.id, it.kind, stats)
+                && !world.lacks_plate_room(it.kind)
                 && !world.needs_container(it.kind)
-                && !world.incompatible_gear(it)
-                && load.can_lift(weight, false)
+                && !clash
+                && load.can_lift(weight, heavy)
             {
                 world.collect(it);
                 world.items.worn = world.wearing(it.id, stats);
@@ -1138,20 +1345,25 @@ impl Outfit {
                 load.weight_mg += weight;
             }
         }
+        world.order_starting_holsters(&self.issued.holstered);
         self.issued.worn = world.worn_armor_ids().collect();
         load = world.load();
-        let weapon = self
+        let mut weapons = self
             .candidates
             .iter()
-            .filter(|c| c.wield)
+            .filter(|c| c.wield && (c.prefer || self.scenario.is_none()))
             .filter(|c| {
                 !world.items.equipped(c.item.id)
-                    && world.weapon_stats(c.item.kind).is_some()
+                    && (world.weapon_stats(c.item.kind).is_some()
+                        || self.scenario.is_some() && world.held_tool_stats(c.item.kind).is_some()
+                        || c.prefer && world.grip_stats(c.item.kind).is_some())
                     && !world.needs_container(c.item.kind)
                     && !world.incompatible_gear(c.item)
-                    && load.can_lift(world.dimensions(c.item).0, false)
-            })
-            .min_by_key(|c| {
+                    && load.can_lift(world.dimensions(c.item).0, heavy)
+            });
+        let weapon = match self.scenario {
+            Some(_) => weapons.next(),
+            None => weapons.min_by_key(|c| {
                 (
                     !c.prefer,
                     !world
@@ -1163,8 +1375,14 @@ impl Outfit {
                             .map_or(0, |d| i64::from(d.bashing) + i64::from(d.cutting)),
                     ),
                 )
-            });
+            }),
+        };
         if let Some(c) = weapon {
+            if world.weapon_stats(c.item.kind).is_none()
+                && world.held_tool_stats(c.item.kind).is_some()
+            {
+                world.items.profession_tool = Some((c.item.id, c.item.kind));
+            }
             world.collect(c.item);
             world.items.equip_weapon(Some(c.item.id));
             self.issued.wielded = Some(c.item.id);
@@ -1175,7 +1393,11 @@ impl Outfit {
                 continue;
             }
             let (weight, volume) = world.dimensions(item);
-            if !world.needs_container(item.kind) && load.can_store(weight, volume, false) {
+            // A full vessel that the hands cannot hold here stands on the floor.
+            if !world.needs_container(item.kind)
+                && !world.holds_standing_drink(item.id)
+                && load.can_store(weight, volume, heavy)
+            {
                 world.collect(item);
                 load.weight_mg += weight;
                 load.volume_ml += volume;

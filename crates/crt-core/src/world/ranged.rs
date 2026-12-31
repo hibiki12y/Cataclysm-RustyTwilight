@@ -1,10 +1,13 @@
 //! Single shots, bursts, deliberate aim and throwing.
 //! All costs here are raw moves. World::apply converts them to elapsed time once.
 
+mod aiming;
+pub use aiming::ShotAim;
 mod ammo_effects;
 mod cone;
 mod disabling_ammo;
 pub use disabling_ammo::DisablingAmmoHit;
+pub use explosion::{BlastKind, BlastSight, BombCry, BombSound};
 mod explosion;
 pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
@@ -318,7 +321,7 @@ impl World<'_> {
         }
     }
 
-    fn ranged_state(&mut self) -> &mut RangedState {
+    pub(in crate::world) fn ranged_state(&mut self) -> &mut RangedState {
         self.ranged.as_mut().expect("ranged enabled")
     }
 
@@ -358,9 +361,36 @@ impl World<'_> {
     fn aim_steps(
         &self,
         target: Point,
+        recoil: f64,
+        gun: &crate::GunStats,
+        weapon: Item,
+    ) -> (u32, f64) {
+        let cap = if !self.can_see(target) || !self.zombies.iter().any(|z| z.position == target) {
+            self.square_aim_cap(target)
+        } else {
+            0.
+        };
+        // Keep the established ten-move command exact for older replays.
+        let penalty = 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
+        self.aim_toward(
+            recoil,
+            gun,
+            weapon,
+            aiming::AimGoal {
+                moves: 10,
+                stop: 0.,
+                cap,
+                penalty,
+            },
+        )
+    }
+
+    fn aim_toward(
+        &self,
         mut recoil: f64,
         gun: &crate::GunStats,
         weapon: Item,
+        goal: aiming::AimGoal,
     ) -> (u32, f64) {
         let profile = self.spell_survivor().expect("ranged survivor");
         let def = self.item_definition(weapon).expect("gun definition");
@@ -375,7 +405,7 @@ impl World<'_> {
             .and_then(|id| self.instance(id))
             .map_or_else(
                 || {
-                    if self.mech_weapon().is_some() {
+                    if self.mech_weapon().is_some() || self.shotgun_arm().is_some() {
                         def.volume_for(1)
                     } else {
                         0
@@ -383,8 +413,8 @@ impl World<'_> {
                 },
                 |it| self.dimensions(it).1,
             );
-        let penalty = 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
-        let mut limit = f64::from(gun.sight_dispersion) + penalty;
+        let penalty = goal.penalty;
+        let limit = (f64::from(gun.sight_dispersion) + penalty).max(goal.cap);
         let iron = f64::from(
             self.map
                 .catalog()
@@ -395,12 +425,8 @@ impl World<'_> {
                 .expect("gun")
                 .sight_dispersion,
         ) + penalty;
-        if !self.can_see(target) || !self.zombies.iter().any(|z| z.position == target) {
-            let distance = f64::from(self.distance_to(self.player, target));
-            limit = limit.max(1.0_f64.atan2(distance).to_degrees() * 60.0);
-        }
         let mut moves = 0;
-        while moves < 10 && recoil > limit {
+        while moves < goal.moves && recoil > limit && recoil > goal.stop {
             // ranged::get_fastest_sight can switch from a quick reflex
             // sight to a precise optic midway through the same aim action.
             let (mut sight_speed, mut sight_limit) = if iron < recoil {
@@ -538,7 +564,7 @@ impl World<'_> {
         } else {
             (0, 0)
         };
-        let stats = if weapon_id == 0 || self.fires_power(weapon_id, gun) {
+        let stats = if self.mech_weapon().is_some() || self.fires_power(weapon_id, gun) {
             gun.powered_shot()
         } else {
             catalog
@@ -665,10 +691,8 @@ impl World<'_> {
     }
 
     fn thrown_dimensions(&self, item: ItemInstance) -> (u64, u64) {
-        if self.map.catalog().ammo_stats(item.kind).is_some() {
-            let def = self
-                .item_definition(item.kind)
-                .expect("ammunition definition");
+        if self.map.catalog().ammo_stats(item.kind).is_some() || self.throws_one_charge(item.id) {
+            let def = self.item_definition(item.kind).expect("counted definition");
             (def.weight_for(1), def.volume_for(1))
         } else {
             self.dimensions(item)

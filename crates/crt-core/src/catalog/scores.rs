@@ -94,6 +94,17 @@ impl ScoresCatalog {
         Ok(result)
     }
 
+    /// The words of BN's data for a statistic, for one or for many.
+    /// Every statistic with a name, by its id.
+    pub fn statistics(&self) -> impl Iterator<Item = &str> {
+        self.nouns.iter().map(|noun| noun.statistic.as_str())
+    }
+
+    pub fn statistic_name(&self, id: &str, one: bool) -> Option<&str> {
+        let noun = self.nouns.iter().find(|n| n.statistic == id)?;
+        Some(if one { &noun.one } else { &noun.many })
+    }
+
     /// The scores that have a value. `value` returns None for a statistic that
     /// is not counted.
     pub fn lines(&self, value: impl Fn(&str) -> Option<StatisticValue>) -> Vec<ScoreLine> {

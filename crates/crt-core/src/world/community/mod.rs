@@ -11,6 +11,8 @@ pub use steal::{Pocketed, Steal};
 mod back_bay;
 mod bile;
 mod body;
+mod bottles;
+mod build;
 pub use body::{
     Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
     ResidentEffect, ResidentImplant, ResidentPart, ResidentTrait, Rules,
@@ -25,6 +27,7 @@ pub(in crate::world) use control::Control;
 pub use control::{ControlRefusal, ControlledBody};
 mod convoy;
 pub use convoy::ConvoyStatus;
+pub(in crate::world) use convoy::SPLICER;
 mod data;
 mod dave;
 pub use dave::{DaveDialogue, DaveReply};
@@ -32,6 +35,7 @@ mod defense;
 pub(in crate::world) use defense::{bleeds, Swing};
 mod dialogue;
 pub use dialogue::MissionTopic;
+mod displacement;
 mod distant;
 pub use distant::DistantResident;
 pub(in crate::world) mod events;
@@ -56,9 +60,11 @@ pub use hospital::HospitalProgress;
 pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;
 mod kit;
+mod layers;
 pub use kit::{Handover, KitRefusal};
 mod lift;
 pub use lift::LiftBlocked;
+pub(in crate::world) use lift::{is_elevator_tile, lift_tiles};
 mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;
@@ -88,10 +94,11 @@ mod sites;
 mod solar_array;
 mod supply;
 mod survival;
+pub(in crate::world) use survival::healing_rate;
 pub use survival::{Deed, ResidentDeed};
 mod talk;
 pub use talk::dialogue_mission_gaps;
-pub use talk::{TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
+pub use talk::{Piece, Speech, TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
 pub use teachers::{TeacherSkill, TeacherSpell, TeacherStyle};
@@ -103,6 +110,7 @@ pub use refuge::{Refuge, REFUGEE_MISSION};
 pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod trade;
+pub use bottles::Bottle;
 pub use trade::{Deal, Quote, Refusal};
 mod turns;
 mod webs;
@@ -134,6 +142,7 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    build::BUILD,
     body::PROFILE,
     restock::RESTOCK,
     talk::TALK,
@@ -144,7 +153,9 @@ const FEATURES: &[features::Feature] = &[
     #[cfg(test)]
     features::tests::DRILL,
     kit::KIT,
+    layers::LAYERS,
     combat::COMBAT,
+    turns::DECKS,
     turns::BRAWL,
     survival::SURVIVAL,
     work::LABOR,
@@ -253,11 +264,16 @@ struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     kit: Option<kit::Kit>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    armor_order: Option<Vec<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     defense: Option<defense::Defense>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<Box<body::Profile>>,
+    /// The health limit of every part, if the traits of the class change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restock: Option<restock::Restock>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -408,6 +424,10 @@ impl Npc {
         self.hp > 0
     }
     pub fn max_hp(&self) -> u16 {
+        self.features.build.unwrap_or_else(|| self.plain_hp())
+    }
+    /// The health limit without the traits of the class.
+    fn plain_hp(&self) -> u16 {
         60 + 3 * self.strength
     }
 }
@@ -420,6 +440,9 @@ pub(super) struct State {
     events: Option<events::EventState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<ScenarioMission>,
+    /// A profession can add a destination while the scenario has its own goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profession: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refuge: Option<Refuge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -481,6 +504,9 @@ pub(super) struct Community {
     errands: BTreeSet<u32>,
     /// Where a refugee center can be placed, until the next command.
     offered_refuge: Option<i32>,
+    /// Bleeding on arrival, before combat advances each effect's clock.
+    /// Distant residents already keep their complete imported profiles.
+    starting_bleeds: BTreeMap<u32, Vec<body::Affliction>>,
     /// Unplaced distant BN residents as imported, for restore validation.
     distant_start: BTreeMap<i32, distant::Distant>,
     /// Pre-imported parked-zone absent followers waiting for first entry.
@@ -512,7 +538,8 @@ impl World<'_> {
             .collect();
         let mut fingerprint = crate::fingerprint::Fingerprint::new();
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
-        for item in self.map.catalog().item_definitions() {
+        let items = self.map.catalog().item_definitions();
+        for item in items.filter(|d| !crate::catalog::additions::is_newer(&d.id, self.wave)) {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
         // What a resident dodges with is not part of the class record. A
@@ -542,6 +569,7 @@ impl World<'_> {
             deeds: Vec::new(),
             errands: BTreeSet::new(),
             offered_refuge: None,
+            starting_bleeds: BTreeMap::new(),
             distant_start: BTreeMap::new(),
             waiting_start: BTreeSet::new(),
             state: State {
@@ -661,6 +689,16 @@ impl World<'_> {
                 .at(p)
                 .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
     }
+    /// Whether an import can put a passenger of an aircraft here. The fleet
+    /// arrives after the people.
+    fn imported_aloft(&self, zone: &str, p: Point) -> bool {
+        self.elapsed_moves == 0
+            && zone == self.active_zone()
+            && p != self.player
+            && self.may_hover(&self.map, p)
+            && self.npc_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+    }
     /// Where a resident can walk, which includes a parked vehicle. Nobody is
     /// put there: that is [`Self::npc_square_free`].
     fn npc_can_enter(&self, p: Point) -> bool {
@@ -672,6 +710,15 @@ impl World<'_> {
                 .map
                 .at(p)
                 .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
+    /// The nearest free square of the deck on which somebody arrives.
+    pub(in crate::world) fn near_on_deck(&self, at: Point) -> Option<Point> {
+        let own = self.vehicle_at(at).filter(|v| v.has_decks())?;
+        own.parts
+            .iter()
+            .filter_map(|p| own.position(p.offset))
+            .filter(|&p| distance(p, at) <= 3 && self.npc_can_enter(p))
+            .min_by_key(|&p| (distance(p, at), p.y, p.x))
     }
     fn near_free(&self, at: Point, radius: u16) -> Option<Point> {
         (at.y.saturating_sub(radius)..=at.y.saturating_add(radius))
@@ -700,7 +747,8 @@ impl World<'_> {
     ) -> Result<u32> {
         let c = self.community.as_ref().context("community disabled")?;
         ensure!(
-            c.state.npcs.len() < MAX_NPCS && self.spawn_square_free(&zone, at),
+            c.state.npcs.len() < MAX_NPCS
+                && (self.spawn_square_free(&zone, at) || self.imported_aloft(&zone, at)),
             "blocked NPC position"
         );
         let rule = c
@@ -732,7 +780,8 @@ impl World<'_> {
             // BN gives a shop the goods of its group and nothing else.
             let restocks = self.in_wave(super::gates::NPC_TRADE_RESTOCK);
             let shop = restocks && group.is_some_and(|g| g != "EMPTY_GROUP");
-            let mut contents = if shop {
+            let idle = self.trades_by_talk() && !self.topic_trades(&rule.chat);
+            let mut contents = if shop || idle {
                 Vec::new()
             } else {
                 vec![
@@ -794,7 +843,7 @@ impl World<'_> {
             features: Features::default(),
         };
         if !template.starts_with("bn_resident_") {
-            npc.gear = self.roll_npc_outfit(&class_id, id, seed)?;
+            npc.gear = self.roll_npc_outfit(&class_id, &npc, seed)?;
         }
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Npc(&npc.name, false))?;
@@ -804,6 +853,7 @@ impl World<'_> {
             .state
             .npcs
             .push(npc);
+        self.settle_build(id);
         self.enter_resident_web(id);
         if let Some(seed) = shop_seed {
             self.open_shop(id, seed);
@@ -819,7 +869,15 @@ impl World<'_> {
         seed: u64,
     ) -> Result<Vec<u32>> {
         let section = self.map.section.clone();
-        self.populate_sections(building.unwrap_or(section.as_slice()), seed)
+        self.populate_sections(building.unwrap_or(section.as_slice()), seed, true)
+    }
+
+    /// Populate a scenario area before arrival. A distant NPC should be
+    /// visible, but no mission has been visited by the survivor yet.
+    pub(in crate::world) fn populate_neighbor_residents(&mut self, seed: u64) -> Result<()> {
+        let sections = self.map.floor_sections.clone();
+        self.populate_sections(&sections, seed, false)?;
+        Ok(())
     }
 
     /// A single unrotated sector with a named mapgen definition.
@@ -831,15 +889,24 @@ impl World<'_> {
                 turns: 0,
             }],
             seed,
+            true,
         )
     }
 
     /// Register all residents of one floor together, including rotated
     /// sibling sections. Re-entering never replaces a casualty or recruit.
-    fn populate_sections(&mut self, sections: &[SiteSection], seed: u64) -> Result<Vec<u32>> {
+    fn populate_sections(
+        &mut self,
+        sections: &[SiteSection],
+        seed: u64,
+        entered: bool,
+    ) -> Result<Vec<u32>> {
         let c = self.community.as_ref().context("community disabled")?;
         let zone = self.active_zone().to_owned();
         if c.state.populated.contains(&zone) {
+            if !entered {
+                return Ok(vec![]);
+            }
             if self.map.floor_sections.iter().any(|s| {
                 matches!(
                     s.map.as_str(),
@@ -865,6 +932,11 @@ impl World<'_> {
         next.populate_camp_upgrades()?;
         next.populate_worksites()?;
         next.stock_cabin()?;
+        // BN calls place_npc without force for both mapgen records and
+        // map extras. Keep explicit spawns and quest updates independent.
+        let static_npcs = self.scenario_origin().is_none()
+            || self.map.catalog().options().bool("STATIC_NPC") != Some(false);
+        let sections = if static_npcs { sections } else { &[] };
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
                 if self.start_issuer_present(template) {
@@ -931,7 +1003,7 @@ impl World<'_> {
                 }
             }
         }
-        if next.in_wave(super::gates::W_EXTRAS_WRECKS) {
+        if static_npcs && next.in_wave(super::gates::W_EXTRAS_WRECKS) {
             let residents: Vec<_> = next
                 .annotated_map()
                 .into_iter()
@@ -976,8 +1048,10 @@ impl World<'_> {
         next.populate_ranch(&mut ids)?;
         next.populate_ranch_arrivals(&mut ids)?;
         next.populate_drop(&mut ids)?;
-        next.see_new_works();
-        next.update_objectives()?;
+        if entered {
+            next.see_new_works();
+            next.update_objectives()?;
+        }
         *self = next;
         Ok(ids)
     }
@@ -990,6 +1064,12 @@ impl World<'_> {
         }
     }
 
+    pub(in crate::world) fn forget_community(&mut self, id: &str) {
+        if let Some(c) = &mut self.community {
+            c.state.populated.remove(id);
+        }
+    }
+
     pub fn validate_resident_zones(&self) -> Result<()> {
         if let Some(c) = &self.community {
             ensure!(
@@ -997,6 +1077,87 @@ impl World<'_> {
                     .all(|zone| c.state.populated.contains(zone)),
                 "missing NPC population record"
             );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        annotations::Note,
+        character::StartLocation,
+        overmap::{OterMatch, ScenarioStart, TerrainTarget},
+        Catalog, MapSpec, Survivor, Wave,
+    };
+    use serde_json::json;
+
+    /// Toggle BN's static NPC option on the same field. Both mapgen and
+    /// extras obey it, while explicit spawns, zone registration and older
+    /// campaigns keep their existing behavior.
+    #[test]
+    fn scenario_static_npcs_follow_the_world_option() -> Result<()> {
+        for enabled in [false, true] {
+            let rows = json!([
+                {"type":"terrain","id":"t_rock","name":"rock","symbol":"#","move_cost":0},
+                {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+                {"type":"EXTERNAL_OPTION","name":"STATIC_NPC","stype":"bool","value":enabled},
+                {"type":"EXTERNAL_OPTION","name":"CITY_SIZE","stype":"int","value":0},
+                {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+                {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+                {"type":"npc","id":"guard","class":"helper","faction":"camp"},
+                {"type":"mapgen","method":"json","om_terrain":"field","object":{
+                    "fill_ter":"t_dirt","place_npcs":[{"class":"guard","x":2,"y":3}]
+                }}
+            ]);
+            let dir = std::env::temp_dir().join(format!("crt-static-npcs-{}", std::process::id()));
+            std::fs::create_dir(&dir)?;
+            std::fs::write(dir.join("field.json"), rows.to_string())?;
+            let loaded = Catalog::load_with_start_maps(&dir);
+            std::fs::remove_dir_all(dir)?;
+            let (data, maps) = loaded?;
+            let location = StartLocation {
+                flags: ["ALLOW_OUTSIDE".into()].into(),
+                absolute_place_location: Default::default(),
+                targets: vec![TerrainTarget {
+                    name: "field".into(),
+                    matching: OterMatch::Type,
+                }],
+            };
+            let (mut world, _) = World::new_scenario(
+                &data,
+                &maps,
+                ScenarioStart {
+                    seed: 42,
+                    location: &location,
+                    bordered: false,
+                    map_extra: None,
+                    survivor: Survivor::new(&data),
+                    wave: Wave::CURRENT,
+                },
+            )?;
+            world.enable_community(data.community_catalog()?)?;
+            world
+                .map
+                .add_annotation(Point { x: 57, y: 56 }, Note::Resident { template: "guard" });
+            let sections = world.scenario_sections().unwrap();
+            let fields = sections.iter().filter(|s| s.map == "field").count();
+            assert!(fields > 0);
+            let residents = world.populate_residents(Some(&sections), 42)?;
+            assert_eq!(residents.len(), if enabled { fields + 1 } else { 0 });
+            world.validate_resident_zones()?;
+            assert!(world.populate_residents(Some(&sections), 42)?.is_empty());
+            let at = world.near_free(world.player(), 2).unwrap();
+            world.spawn_npc("guard", at)?;
+            assert_eq!(world.npcs().count(), residents.len() + 1);
+
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec!["......"; 6], "fill_ter": "t_dirt"
+            }))?;
+            let mut legacy = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            legacy.enable_community(data.community_catalog()?)?;
+            assert_eq!(legacy.populate_npcs("field", 42)?.len(), 1);
         }
         Ok(())
     }

@@ -1,7 +1,10 @@
 //! Character creation from BN scenarios, professions and mutation records.
 //! Load this catalog explicitly so existing saves and previews do not pay for it.
+mod bionics;
 mod gear;
+mod location;
 mod select;
+mod styles;
 mod training;
 mod unfinished;
 pub(crate) use training::Predator;
@@ -26,10 +29,11 @@ use crate::{
     Calendar, Catalog, MapLibrary, Survivor,
 };
 pub use gear::{
-    CorpseState, CuffsState, FittedToolMod, ItemBonuses, ItemComponent, ItemLight, NativeItemState,
-    RadioChannel, RobotItemState, StartingItem,
+    CorpseState, CuffsState, DropToken, FittedToolMod, ItemBonuses, ItemComponent, ItemLight,
+    NativeItemState, RadioChannel, RobotItemState, StartingItem,
 };
-pub use select::{Attributes, CharacterOptions, Points};
+pub use location::{OvermapOrigin, StartLocation};
+pub use select::{Attributes, CharacterOptions, CharacterPreview, CreationRules, Points};
 pub use unfinished::{CachedTool, UnfinishedCraft};
 
 pub(crate) const RECORDS: Selection = optional::all(KINDS);
@@ -45,15 +49,51 @@ const KINDS: &[&str] = &[
     "item_group",
 ];
 
+/// A BN profession may grant several companions of the same species.
+#[derive(Debug, Deserialize)]
+pub struct StartingPet {
+    pub name: String,
+    pub amount: u16,
+}
+
+/// A profession grants this intensity directly, without rolling for a dose.
+#[derive(Debug, Deserialize)]
+pub struct StartingAddiction {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub intensity: i32,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Profession {
     #[serde(alias = "ident")]
     pub id: String,
     pub name: String,
     pub female_name: String,
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub female_description: String,
     pub points: i16,
     pub age: Option<AgeRange>,
     pub starting_cash: Option<i32>,
+    #[serde(default, skip_serializing)]
+    pub missions: Vec<String>,
+    #[serde(default, skip_serializing)]
+    pub vehicle: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub pets: Vec<StartingPet>,
+    #[serde(default, skip_serializing)]
+    pub addictions: Vec<StartingAddiction>,
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::catalog::string_set"
+    )]
+    pub perks: BTreeSet<String>,
+    /// One NPC class per teammate, including repeated classes.
+    #[serde(default, skip_serializing)]
+    pub npcs: Vec<String>,
     #[serde(default)]
     pub flags: BTreeSet<String>,
     #[serde(default)]
@@ -64,6 +104,12 @@ pub struct Profession {
     pub allowed_traits: BTreeSet<String>,
     #[serde(default, deserialize_with = "crate::catalog::string_set")]
     pub no_bonus: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub forbids_bionics: bool,
+    #[serde(default, skip_serializing)]
+    pub forbidden_bionics: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub allowed_bionics: BTreeSet<String>,
     /// Keep duplicate storage modules. Each installed copy adds capacity.
     #[serde(default, rename = "CBMs", skip_serializing_if = "Vec::is_empty")]
     pub bionics: Vec<String>,
@@ -82,9 +128,30 @@ pub struct AgeRange {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Scenario {
     pub id: String,
+    #[serde(skip)]
+    pub description: String,
     pub name: String,
     pub points: i16,
     pub allowed_locs: Vec<String>,
+    /// Inherited BN rolls can repeat a slot that the legacy menu coalesced.
+    #[serde(skip)]
+    weighted_locs: Option<Vec<String>>,
+    #[serde(default, skip_serializing)]
+    pub forbids_bionics: bool,
+    #[serde(default, skip_serializing)]
+    pub forbidden_bionics: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub forced_bionics: BTreeSet<String>,
+    #[serde(default, rename = "bionics", skip_serializing)]
+    pub allowed_bionics: BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub missions: Vec<String>,
+    #[serde(default, skip_serializing)]
+    pub vehicle: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub surround_groups: Vec<(String, f32)>,
+    #[serde(default, skip_serializing)]
+    pub map_extra: Option<String>,
     #[serde(default)]
     pub flags: BTreeSet<String>,
     #[serde(default)]
@@ -101,6 +168,56 @@ pub struct Scenario {
     pub forbidden_traits: BTreeSet<String>,
 }
 
+impl Scenario {
+    /// A world without cities cannot offer a scenario that requires one.
+    pub fn selectable(&self, data: &Catalog) -> bool {
+        !self.flags.contains("CITY_START") || data.options().int("CITY_SIZE") != Some(0)
+    }
+
+    /// This controls the extra resident. A profession's own group is independent.
+    pub fn starting_resident(&self, data: &Catalog) -> bool {
+        let options = data.options();
+        options.bool("STATIC_NPC") != Some(false)
+            && match options.text("STARTING_NPC") {
+                Some("always") => true,
+                Some("never") => false,
+                _ => !self.flags.contains("LONE_START"),
+            }
+    }
+
+    /// A siege can come from either the scenario or the world's Black Road option.
+    pub fn surrounded(&self, data: &Catalog) -> bool {
+        !self.surround_groups.is_empty() || data.options().bool("BLACK_ROAD") == Some(true)
+    }
+
+    /// Keep BN assignment order. A profession may add a destination even
+    /// when the scenario already supplies an item objective or a hunt.
+    pub fn opening_missions<'a>(
+        &self,
+        job: &Profession,
+        data: &'a Catalog,
+    ) -> Vec<&'a crate::community::MissionDefinition> {
+        let Ok(catalog) = data.community_catalog() else {
+            return Vec::new();
+        };
+        let mut goals = Vec::new();
+        for id in self.missions.iter().chain(&job.missions) {
+            let Some(goal) = catalog.missions().get(id) else {
+                continue;
+            };
+            if goals.is_empty() {
+                if goal.scenario_goal() || goal.scenario_hunt() {
+                    goals.push(goal);
+                }
+            } else if goal.profession_visit() && goals[0].id != goal.id {
+                goals.push(goal);
+                break;
+            }
+        }
+        goals
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Trait {
     pub id: String,
@@ -108,6 +225,9 @@ pub struct Trait {
     pub points: i16,
     #[serde(default)]
     pub starting_trait: bool,
+    /// BN can offer a trait for manual selection but exclude it from rolls.
+    #[serde(default, skip_serializing)]
+    pub random_starting_trait: Option<bool>,
     #[serde(default)]
     pub flags: BTreeSet<String>,
     #[serde(default)]
@@ -123,16 +243,25 @@ pub struct Trait {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Skill {
     pub id: String,
+    #[serde(skip)]
+    pub description: String,
     pub name: String,
     #[serde(default)]
     pub tags: BTreeSet<String>,
+    /// The heading of the skill on the character screen.
+    #[serde(default, skip_serializing)]
+    pub display_category: String,
 }
 
 #[derive(Debug, Default)]
 pub struct CharacterCatalog {
     pub professions: BTreeMap<String, Profession>,
+    profession_order: Vec<String>,
     locations: BTreeMap<String, Vec<Value>>,
+    placement: BTreeMap<String, StartLocation>,
+    boarded_locations: BTreeSet<String>,
     pub scenarios: BTreeMap<String, Scenario>,
+    scenario_order: Vec<String>,
     pub traits: BTreeMap<String, Trait>,
     pub skills: BTreeMap<String, Skill>,
     mandatory: BTreeSet<String>,
@@ -161,6 +290,23 @@ pub struct CharacterProfile {
     pub points: Points,
 }
 
+/// Reproduce the placement of a scenario's original equipment before play.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScenarioOutfit {
+    /// Earlier starts left even explicitly holstered guns loose.
+    pub loose_guns: bool,
+    /// Some starts holstered guns but left the pouch's magazines loose.
+    pub loose_magazines: bool,
+    /// Earlier starts issued the batteries outside the devices they power.
+    pub loose_cells: bool,
+    /// The items of the profile hold everything that BN puts inside them.
+    pub packed: bool,
+    /// Earlier starts issued the whole load loose if it exceeded a fixed magazine.
+    pub reject_overfilled_guns: bool,
+    /// Carry overflow to the actual starting floor before dropping it.
+    pub transfer_overflow: bool,
+}
+
 /// Physical ids issued by World::equip_profile. Each outer object occurs
 /// once. Installed magazines and liquid stacks have their own nested ids.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -171,6 +317,14 @@ pub struct StartingEquipment {
     pub ground: Vec<u64>,
     pub installed: Vec<u64>,
     pub liquids: Vec<u64>,
+    /// Physical (holster, gun) pairs in the order of the profession's items.
+    pub holstered: Vec<(u64, u64)>,
+    /// Physical (pouch, magazine) pairs, including each identical spare.
+    pub pouched: Vec<(u64, u64)>,
+    /// Physical (device, cell) pairs before any tool has been switched on.
+    pub device_cells: Vec<(u64, u64)>,
+    /// Guns whose requested load exceeded capacity, with the rounds actually issued.
+    pub capped_loads: Vec<(u64, u16)>,
 }
 
 impl CharacterProfile {
@@ -202,6 +356,13 @@ fn label(value: &Value) -> Result<&str> {
         .context("missing name")
 }
 
+fn description(row: &Value, gender: &str) -> String {
+    let text = &row["description"];
+    label(text.get(gender).unwrap_or(text))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn profession(mut row: Value) -> Result<Profession> {
     let name = &row["name"];
     let male = label(name.get("male").unwrap_or(name))?.to_owned();
@@ -225,7 +386,11 @@ fn profession(mut row: Value) -> Result<Profession> {
     if let Some(age) = row["age"].as_u64() {
         row["age"] = serde_json::json!({"min":age,"max":age});
     }
+    let male_description = description(&row, "male");
+    let female_description = description(&row, "female");
     let mut result: Profession = serde_json::from_value(row)?;
+    result.description = male_description;
+    result.female_description = female_description;
     if let Some(age) = &mut result.age {
         if age.max < age.min {
             std::mem::swap(&mut age.min, &mut age.max);
@@ -235,8 +400,28 @@ fn profession(mut row: Value) -> Result<Profession> {
 }
 
 impl CharacterCatalog {
+    /// BN breaks ties between equally priced jobs by first declaration,
+    /// including when it picks the default profession for a scenario.
+    pub fn professions_in_order(&self) -> impl Iterator<Item = &Profession> {
+        self.profession_order
+            .iter()
+            .filter_map(|id| self.professions.get(id))
+    }
+
+    /// Keep BN's declaration order for scenarios with the same point cost.
+    pub fn scenarios_in_order(&self) -> impl Iterator<Item = &Scenario> {
+        self.scenario_order
+            .iter()
+            .filter_map(|id| self.scenarios.get(id))
+    }
+
     pub fn start_locations(&self) -> impl ExactSizeIterator<Item = &str> {
         self.locations.keys().map(String::as_str)
+    }
+
+    /// Start locations can inherit a house layout and add the BOARDED flag.
+    pub fn boarded_start(&self, location: &str) -> bool {
+        self.boarded_locations.contains(location)
     }
 
     /// Resolve exact overmap ids and the distinct BN terrain match modes.
@@ -345,15 +530,28 @@ impl CharacterCatalog {
                         gear::normalize(&mut row)?;
                     }
                     let table = tables.entry(kind.clone()).or_default();
-                    ensure!(
-                        index >= base_len || !table.contains_key(&id),
-                        "duplicate {kind} {id}"
-                    );
+                    let known = table.contains_key(&id);
+                    ensure!(index >= base_len || !known, "duplicate {kind} {id}");
+                    // A mod can replace a record without moving its menu entry.
+                    if !known {
+                        match kind.as_str() {
+                            "profession" => data.profession_order.push(id.clone()),
+                            "scenario" => data.scenario_order.push(id.clone()),
+                            _ => {}
+                        }
+                    }
                     optional::insert_revision(table, id, row)?;
                 }
             }
         }
         for (kind, table) in tables {
+            let mut weights = match kind.as_str() {
+                "scenario" => location::inherited_weights(&table)?,
+                _ => BTreeMap::new(),
+            };
+            if kind == "start_location" {
+                data.placement = location::load(&table)?;
+            }
             for (id, mut row) in optional::inherit(table, gear::inherit)? {
                 if row.get("abstract").is_some() {
                     continue;
@@ -363,6 +561,12 @@ impl CharacterCatalog {
                 }
                 match kind.as_str() {
                     "start_location" => {
+                        if row["flags"]
+                            .as_array()
+                            .is_some_and(|flags| flags.iter().any(|f| f == "BOARDED"))
+                        {
+                            data.boarded_locations.insert(id.clone());
+                        }
                         data.locations
                             .insert(id, serde_json::from_value(row["terrain"].clone())?);
                     }
@@ -371,7 +575,11 @@ impl CharacterCatalog {
                         data.professions.insert(id, job);
                     }
                     "scenario" => {
-                        let scenario: Scenario = serde_json::from_value(row)?;
+                        let text = description(&row, "male");
+                        let mut scenario: Scenario = serde_json::from_value(row)?;
+                        scenario.description = text;
+                        scenario.weighted_locs =
+                            weights.remove(&id).filter(|w| w != &scenario.allowed_locs);
                         ensure!(!scenario.allowed_locs.is_empty(), "no locations for {id}");
                         data.scenarios.insert(id, scenario);
                     }
@@ -379,7 +587,10 @@ impl CharacterCatalog {
                         data.traits.insert(id, serde_json::from_value(row)?);
                     }
                     "skill" => {
-                        data.skills.insert(id, serde_json::from_value(row)?);
+                        let text = description(&row, "male");
+                        let mut skill: Skill = serde_json::from_value(row)?;
+                        skill.description = text;
+                        data.skills.insert(id, skill);
                     }
                     _ => unreachable!(),
                 }

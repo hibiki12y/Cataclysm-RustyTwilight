@@ -182,6 +182,7 @@ impl World<'_> {
             && !has_flag(cell, "NOITEM")
             && !has_flag(cell, "SEALED")
             && !self.item_definition(item.kind).is_some_and(|d| d.liquid)
+            && !self.holds_standing_drink(item.id)
             && weight <= mg
             && volume <= ml
     }

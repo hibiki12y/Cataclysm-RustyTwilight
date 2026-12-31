@@ -54,7 +54,7 @@ struct Notes {
 pub(in crate::world) const BIND: Job = Job {
     id: "make_zombie_slave",
     wave: gates::ZOMBIE_THRALLS,
-    name: ("좀비 노예 만들기", "Create a zombie slave"),
+    name: ("노예 좀비 만들기", "Create a zombie slave"),
     tools: &[Tool::Quality("CUT_FINE", 1)],
     choices: |w, worker, target| w.thrall_choices(worker, target),
     plan: |w, order| w.plan_thrall(order),
@@ -71,7 +71,7 @@ fn words(ko: &str, en: &str) -> Words {
 
 fn gone() -> Words {
     words(
-        "좀비 노예로 만들 시체가 없습니다.",
+        "노예 좀비로 만들 시체가 없습니다!",
         "There's no corpse to make into a zombie slave!",
     )
 }
@@ -117,7 +117,7 @@ impl World<'_> {
             .collect()
     }
 
-    fn knows_trait(&self, id: &str) -> bool {
+    pub(in crate::world) fn knows_trait(&self, id: &str) -> bool {
         self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
     }
 
@@ -169,7 +169,7 @@ impl World<'_> {
         }
         if self.is_riding() {
             return Err(words(
-                "탄 채로는 할 수 없습니다.",
+                "탑승 중에는 할 수 없습니다.",
                 "You cannot do that while mounted.",
             ));
         }
@@ -180,7 +180,7 @@ impl World<'_> {
                 .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
         {
             return Err(words(
-                "물속에서는 할 수 없습니다.",
+                "수중에서는 할 수 없습니다.",
                 "You can't do that while underwater.",
             ));
         }
@@ -306,7 +306,7 @@ impl World<'_> {
             if target.damage == 4000 {
                 target.smash(yields);
                 words(
-                    "시체를 너무 많이 잘라 완전히 으깨졌습니다.",
+                    "시체에 칼질을 지나치게 해서 떡이 되었습니다.",
                     "You cut up the corpse too much, it is thoroughly pulped.",
                 )
             } else {

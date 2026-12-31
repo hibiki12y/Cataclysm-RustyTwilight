@@ -12,6 +12,7 @@ use super::{
     Serialize, Weather, World, SECOND,
 };
 use crate::world::items::has_flag;
+use crate::world::senses::{Optics, FIXED};
 use crate::{Direction, Map};
 use FieldKind::{Fire, Smoke};
 
@@ -458,6 +459,16 @@ impl Fields {
     }
 }
 
+/// What the fields of a square do to light.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct Air {
+    /// How much denser they make the air. Nothing passes 0.
+    pub(in crate::world) veil: f32,
+    pub(in crate::world) glow: u8,
+    /// The light that they set, whatever shines there.
+    pub(in crate::world) shade: Option<f32>,
+}
+
 impl Environment {
     pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
         self.here.unobscured(map, from, to)
@@ -474,8 +485,32 @@ impl Environment {
         map: &Map<'_>,
         glowing: &[(Point, u8)],
         to: Point,
+        optics: Optics,
     ) -> u8 {
-        self.here.light_from(map, glowing, to)
+        self.here.light_from(map, glowing, to, optics)
+    }
+
+    /// Sorted cell indices of fields on one floor that block sight.
+    /// Empty when no field on that floor is opaque (including thin smoke).
+    pub(in crate::world) fn opaque_cells(&self, id: &str, active: bool, map: &Map<'_>) -> Vec<u32> {
+        let fields = if active {
+            Some(&self.here)
+        } else {
+            self.parked.get(id).map(std::sync::Arc::as_ref)
+        };
+        let Some(fields) = fields.filter(|f| !f.cells.is_empty()) else {
+            return Vec::new();
+        };
+        let rules = &map.catalog().climate.fields;
+        fields
+            .cells
+            .iter()
+            .filter_map(|(&i, row)| {
+                row.iter()
+                    .any(|(k, c)| rules[k].opaque[usize::from(c.intensity - 1)])
+                    .then_some(i)
+            })
+            .collect()
     }
 
     /// Whether the smoke of one floor lets a look pass this square.
@@ -500,20 +535,78 @@ impl Environment {
             })
     }
 
+    /// How each square with fields changes the light, on this floor or a
+    /// parked one.
+    pub(in crate::world) fn airs<'w>(
+        &'w self,
+        id: &str,
+        active: bool,
+        map: &'w Map<'_>,
+    ) -> impl Iterator<Item = (Point, Air)> + 'w {
+        let fields = if active {
+            Some(&self.here)
+        } else {
+            self.parked.get(id).map(std::sync::Arc::as_ref)
+        };
+        let cells = fields.into_iter().flat_map(|f| &f.cells);
+        cells.map(|(&i, row)| {
+            let clear = Air {
+                veil: 1.,
+                glow: 0,
+                shade: None,
+            };
+            let air = row.iter().fold(clear, |air, (kind, c)| {
+                let rules = &map.catalog().climate.fields[kind];
+                let level = usize::from(c.intensity - 1);
+                Air {
+                    veil: air.veil * rules.veil[level],
+                    glow: air.glow.max(rules.light[level]),
+                    shade: rules.shade[level].or(air.shade),
+                }
+            });
+            (point(map, i), air)
+        })
+    }
+
     /// Light from a parked floor uses its current fire and smoke density.
+    pub(in crate::world) fn parked_glowing_fields(
+        &self,
+        id: &str,
+        map: &Map<'_>,
+        glow: Glow,
+    ) -> Vec<(Point, u8)> {
+        self.parked
+            .get(id)
+            .map_or_else(Vec::new, |f| f.glowing(map, glow))
+    }
+
+    /// Apply the parked area's smoke to the prefiltered light sources.
+    pub(in crate::world) fn parked_light_pass<'w>(
+        &'w self,
+        id: &str,
+        map: &'w Map<'w>,
+        sources: &'w [(Point, u8)],
+        optics: Optics,
+    ) -> impl Fn(Point) -> u8 + 'w {
+        let fields = self.parked.get(id);
+        move |p| fields.map_or(0, |f| f.light_from(map, sources, p, optics))
+    }
+
+    /// A single query for light through a floor opening.
     pub(in crate::world) fn parked_light(
         &self,
         id: &str,
         map: &Map<'_>,
         at: Point,
         glow: Glow,
+        optics: Optics,
         incident: impl FnOnce(&dyn Fn(Point) -> bool) -> u8,
     ) -> u8 {
         let Some(fields) = self.parked.get(id) else {
             return incident(&|_| true);
         };
         let clear = |from| fields.unobscured(map, from, at);
-        incident(&clear).max(fields.light(map, at, glow))
+        incident(&clear).max(fields.light(map, at, glow, optics))
     }
 }
 
@@ -548,46 +641,19 @@ impl Fields {
             .collect()
     }
 
-    fn light_from(&self, map: &Map<'_>, glowing: &[(Point, u8)], to: Point) -> u8 {
-        glowing
-            .iter()
-            .filter_map(|&(p, power)| {
-                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
-                if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
-                    return None;
-                }
-                Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
-            })
-            .max()
-            .unwrap_or(0)
+    fn light_from(&self, map: &Map<'_>, glowing: &[(Point, u8)], to: Point, optics: Optics) -> u8 {
+        glowing.iter().fold(0, |most, &(p, power)| {
+            let light = optics.lamp(power.into(), optics.shape.between(p, to), FIXED);
+            if light > most && map.sees(p, to) && self.unobscured(map, p, to) {
+                light
+            } else {
+                most
+            }
+        })
     }
 
-    fn light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
-        self.cells
-            .iter()
-            .filter_map(|(&i, row)| {
-                let p = point(map, i);
-                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
-                if d > 16 {
-                    return None;
-                }
-                let power = row
-                    .iter()
-                    .filter(|(&k, _)| {
-                        glow == Glow::All || matches!(k, Fire | FieldKind::Electricity)
-                    })
-                    .map(|(k, c)| {
-                        map.catalog().climate.fields[k].light[usize::from(c.intensity - 1)]
-                    })
-                    .max()
-                    .filter(|&n| n > 0)?;
-                if !map.sees(p, to) || !self.unobscured(map, p, to) {
-                    return None;
-                }
-                Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
-            })
-            .max()
-            .unwrap_or(0)
+    fn light(&self, map: &Map<'_>, to: Point, glow: Glow, optics: Optics) -> u8 {
+        self.light_from(map, &self.glowing(map, glow), to, optics)
     }
 }
 
@@ -637,6 +703,19 @@ impl World<'_> {
         Ok(())
     }
 
+    /// BN `spell::create_field`: thicken a field on several squares. A new one
+    /// starts with the given age, which is below zero for a longer life.
+    pub(in crate::world) fn cast_fields(&mut self, kind: FieldKind, cells: &[(Point, u8, i64)]) {
+        let Some(e) = self.environment.as_mut().filter(|_| !cells.is_empty()) else {
+            return;
+        };
+        for &(p, intensity, age) in cells {
+            e.here.stack(&self.map, p, kind, Cloud { intensity, age });
+        }
+        self.invalidate_visibility();
+        self.observe();
+    }
+
     /// BN `resolve_firestarter_use`: the flammable fields of the square turn
     /// into a fire that holds their fuel. Without any, the new fire starts
     /// ten minutes old. A fire that broke out meanwhile takes the fuel.
@@ -669,8 +748,9 @@ impl World<'_> {
     }
 
     /// `map::move_furn` of a pushed piece: a fire of intensity one goes with
-    /// it and keeps its age. A stronger one stays.
-    pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point) {
+    /// it and keeps its age. A stronger one stays, unless the piece is pulled
+    /// (`game::walk_move`).
+    pub(in crate::world) fn carry_fire(&mut self, from: Point, to: Point, pulled: bool) {
         if !self.in_wave(crate::gates::ITEMS_FIRESTARTING) {
             return;
         }
@@ -678,7 +758,11 @@ impl World<'_> {
         let Some(e) = &mut self.environment else {
             return;
         };
-        let Some(fire) = e.here.cloud(old, Fire).filter(|c| c.intensity == 1) else {
+        let Some(fire) = e
+            .here
+            .cloud(old, Fire)
+            .filter(|c| pulled || c.intensity == 1)
+        else {
             return;
         };
         e.here.erase(old, Fire);

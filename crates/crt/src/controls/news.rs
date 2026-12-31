@@ -1,7 +1,7 @@
 //! What happened to the survivor on their own, told once: it goes to the
 //! message log, and the notable ones also stand on the notice line.
 
-use crt_core::WorldNews;
+use crt_core::{FriendMove, FriendNews, WorldNews};
 
 use super::{Notice, Session};
 use crate::{messages::Message, view::news::line};
@@ -11,16 +11,29 @@ impl Session<'_> {
     pub(crate) fn world_news(&mut self) -> Vec<Message> {
         let news = self.mission.world.take_news();
         let catalog = self.mission.world.map().catalog();
+        let world = &self.mission.world;
+        let called = |name: &str| world.korean_resident_name(name).to_owned();
         let lines: Vec<_> = news
             .iter()
-            .filter_map(|news| Some((news, line(catalog, news)?)))
+            .filter_map(|news| Some((news, line(catalog, news, &called)?)))
             .collect();
         // What the line of the action does not say also stands on the screen.
         let loud = lines.iter().find(|(news, _)| {
             use WorldNews::*;
             matches!(
                 news,
-                Achievement(_) | SlimeTorn | SlimeBorn | SlimeHemmed | OpenGround(_)
+                Achievement(_)
+                    | SlimeTorn
+                    | SlimeBorn
+                    | SlimeHemmed
+                    | OpenGround(_)
+                    | Furniture(_)
+                    | HandsOff
+                    | HeldGone
+                    | Friend(FriendNews {
+                        how: FriendMove::Stuck | FriendMove::Hemmed,
+                        ..
+                    })
             )
         });
         // A save holds one report only, so this stands beside it as a notice.

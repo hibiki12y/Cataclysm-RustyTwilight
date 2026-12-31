@@ -1,4 +1,4 @@
-//! The passive numbers of carried relics: BN's recalculate_enchantment_cache
+//! The passive numbers of relics and implants: BN's recalculate_enchantment_cache
 //! sums every active enchantment, then each rule asks for its own value.
 
 mod grants;
@@ -173,32 +173,19 @@ impl World<'_> {
     }
 
     /// Visit carried outer instances of items having any passive matching
-    /// `keep`, stopping early once `visit` returns `true` or every carried
-    /// unit counted in `Items::quantities` has been visited.
+    /// `keep`, stopping early once `visit` returns `true`.
     fn visit_carried_relics(
         &self,
         keep: impl Fn(&Passive) -> bool,
         mut visit: impl FnMut(u64) -> bool,
     ) -> bool {
         let data = self.map.catalog();
-        let mut remaining = self
-            .items
-            .carried_quantity_sum(|kind| data.relic_passives(kind).iter().any(&keep));
-        if remaining == 0 {
-            return false;
-        }
-        for (first, batch) in self.items.batches() {
-            if batch.position.is_some() || !data.relic_passives(batch.kind).iter().any(&keep) {
-                continue;
-            }
+        let relics = |kind| data.relic_passives(kind).iter().any(&keep);
+        for (first, batch) in self.items.carried_of(relics) {
             for n in 0..batch.units() {
                 if visit(first + u64::from(n)) {
                     return true;
                 }
-            }
-            remaining = remaining.saturating_sub(u32::from(batch.count));
-            if remaining == 0 {
-                break;
             }
         }
         false
@@ -269,7 +256,19 @@ impl World<'_> {
     pub(in crate::world) fn relic_protect(&self, unit: &mut DamageUnit) -> u16 {
         let id = format!("ARMOR_{}", damage_suffix(unit.kind));
         let amount = f64::from(unit.amount);
-        change(unit, self.relic_values().bonus(&id, amount))
+        let mut armor = Term::of(&self.relic_values(), &id);
+        // ENCH_BIO_CARBON shares the incoming damage base with every other
+        // ARMOR enchantment, even when the survivor carries no relics.
+        if self.has_bionic("bio_carbon") {
+            armor.multiply -= match unit.kind {
+                DamageType::Bash => 0.05,
+                DamageType::Cut => 0.10,
+                DamageType::Stab => 0.08,
+                DamageType::Bullet => 0.15,
+                _ => 0.,
+            };
+        }
+        change(unit, armor.add + amount * armor.multiply)
     }
 
     /// item_armor_enchantment_adjust of one worn layer. Returns how much the
@@ -382,8 +381,83 @@ impl World<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Catalog, MapSpec, Point, Survivor, Wave, World};
+    use crate::{BodyPart, Catalog, DamageType, DamageUnit, MapSpec, Point, Survivor, Wave, World};
     use serde_json::json;
+
+    fn starter<'a>(data: &'a Catalog, implants: &[&str]) -> anyhow::Result<World<'a>> {
+        let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"}))?;
+        let mut world = World::new(map.build(data)?, Point { x: 0, y: 0 })?;
+        world.enable_wave(Wave::CURRENT)?;
+        world.set_survivor(Survivor::new(data))?;
+        world.enable_injuries()?;
+        world.enable_combat()?;
+        world.enable_starting_surgery(implants, 8)?;
+        Ok(world)
+    }
+
+    fn hit(world: &mut World, kind: DamageType) -> u16 {
+        let mut unit = DamageUnit {
+            kind,
+            amount: 100,
+            penetration: 0,
+        };
+        world.protect(BodyPart::Torso, &mut unit, None, 100);
+        unit.amount
+    }
+
+    /// Strike an unpowered starter in a catalog without relics. The filament
+    /// protects against four physical kinds, including stabs, and nothing else.
+    #[test]
+    fn carbon_filament_protects_without_power_or_relics() -> anyhow::Result<()> {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"bionic","id":"bio_carbon","enchantments":["ENCH_BIO_CARBON"]}
+        ]);
+        let mut data = Catalog::from_json(&records.to_string())?;
+        data.enable_implant_rules();
+        let mut ordinary = starter(&data, &[])?;
+        let mut world = starter(&data, &["bio_carbon"])?;
+        assert_eq!(world.bionic_power_j(), 0);
+        assert!(!world.bionic_active("bio_carbon"));
+        for kind in DamageType::ALL {
+            assert_eq!(
+                hit(&mut ordinary, kind),
+                100,
+                "{kind:?} without the implant"
+            );
+            let expected = match kind {
+                DamageType::Bash => 95,
+                DamageType::Cut => 90,
+                DamageType::Stab => 92,
+                DamageType::Bullet => 85,
+                _ => 100,
+            };
+            assert_eq!(hit(&mut world, kind), expected, "{kind:?}");
+        }
+        Ok(())
+    }
+
+    /// A vest with an armor enchantment distinguishes additive percentages
+    /// from successive reductions. Both percentages apply before the vest.
+    #[test]
+    fn carbon_filament_adds_to_relics_before_clothing() -> anyhow::Result<()> {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"bionic","id":"bio_carbon","enchantments":["ENCH_BIO_CARBON"]},
+            {"type":"ARMOR","id":"vest","covers":["torso"],"coverage":100,
+             "material_thickness":1,"resistance":{"bullet":10},
+             "relic_data":{"passive_effects":[{"conditions":["WORN"],
+              "values":[{"value":"ARMOR","multiply":-0.2}]}]}}
+        ]);
+        let mut data = Catalog::from_json(&records.to_string())?;
+        data.enable_implant_rules();
+        let mut world = starter(&data, &["bio_carbon"])?;
+        let vest = world.give_starting_item(data.item_kind("vest").unwrap())?;
+        world.apply(crate::Action::ToggleInstance(vest));
+        assert!(world.worn_armor_ids().any(|id| id == vest));
+        assert_eq!(hit(&mut world, DamageType::Bullet), 55);
+        Ok(())
+    }
 
     /// Checks: relic values reach the abilities that spells, dodging and
     /// skills read, only in a game with the rule. Why: these abilities have

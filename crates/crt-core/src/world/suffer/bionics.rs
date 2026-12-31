@@ -208,6 +208,19 @@ impl World<'_> {
 
     /// The moves to the end of the first second with such an event.
     pub(in crate::world) fn until_implant_event(&self, moves: u32) -> u32 {
+        // The remote can lose its vehicle before the next power bill.
+        if self.bionic_active("bio_remote") {
+            return moves.min((SECOND - self.elapsed_moves % SECOND) as u32);
+        }
+        let moves = self.until_memory_check(moves);
+        // The ledger ages at the end of each minute, after the CBM refreshes
+        // morale. A longer wait must finish that minute before refreshing again.
+        let moves = if self.dopamine_active() {
+            let minute = 60 * SECOND;
+            moves.min((minute - self.elapsed_moves % minute) as u32)
+        } else {
+            moves
+        };
         let Some(seed) = self.environment.as_ref().map(|e| e.seed) else {
             return moves;
         };

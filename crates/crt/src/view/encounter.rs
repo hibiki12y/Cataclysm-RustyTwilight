@@ -77,7 +77,7 @@ impl View {
             MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),
             MonsterAttitude::Follow => (AMBER, tr("추적", "Follow")),
             MonsterAttitude::Flee => (WATER, tr("도주", "Flee")),
-            MonsterAttitude::Ignore => (PALE, tr("무관심", "Ignore")),
+            MonsterAttitude::Ignore => (PALE, tr("무시", "Ignore")),
             MonsterAttitude::Friend => (MINT, tr("우호", "Friend")),
         }
     }
@@ -112,7 +112,7 @@ impl View {
         );
         let room = usize::from(cols).saturating_sub(keys.width());
         let weapon = hand.map_or_else(
-            || fit_name(tr("맨손", "Unarmed"), room),
+            || fit_name(tr("비무장", "Unarmed"), room),
             |name| name.fit(room),
         );
         format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
@@ -147,14 +147,14 @@ impl View {
     /// A resident who attacks the survivor, with the sign of the map.
     fn resident_threat(&self, world: &World, npc: &Npc) -> Threat {
         let state = match world.resident_mood(npc.id) {
-            Some(ResidentMood::Fleeing(_)) => self.language.text("도주", "Fleeing"),
-            _ => self.language.text("적대", "Hostile"),
+            Some(ResidentMood::Fleeing(_)) => self.language.text("도망침", "Fleeing"),
+            _ => self.language.text("적대적", "Hostile"),
         };
         Threat {
             at: npc.position,
             tint: DANGER,
             glyph: 'X',
-            name: npc.name.clone(),
+            name: self.language.resident_name(world, &npc.name).to_owned(),
             state: format!("{state}   HP {}", npc.hp),
         }
     }
@@ -219,13 +219,14 @@ impl View {
             self.stamina(game, world.survivor().expect("encounter survivor")),
             self.paint(WATER, self.combat_stats(game)),
             self.held_gun(game).unwrap_or_else(|| {
-                format!(
-                    "{} -{}  / {} {}",
-                    tr("공격당", "Per hit"),
-                    world.stamina_cost(),
-                    tr("거리", "Reach"),
-                    world.reach()
-                )
+                let (cost, reach) = (world.stamina_cost(), world.reach());
+                let range = tr("거리", "Reach");
+                let strike = format!("{} -{cost}  / {range} {reach}", tr("공격당", "Per hit"));
+                // Something as heavy as an engine can be in the hands.
+                match strike.width() > usize::from(SIDEBAR_COLS) {
+                    true => format!("-{cost}/{} / {range} {reach}", tr("타", "hit")),
+                    false => strike,
+                }
             }),
             if crate::controls::CommunityMenu::neighbors(world)
                 .next()
@@ -249,7 +250,7 @@ impl View {
                 format!(
                     "{} {part}  {} {blocked}",
                     tr("피격", "Last"),
-                    tr("막음", "Block")
+                    tr("막기", "Block")
                 ),
             ));
         } else if game.encounter.is_some() {
@@ -346,16 +347,7 @@ impl View {
         let mut lines = vec![
             self.paint(RUST, line(&header)),
             format!("  {}    {}", self.health(game), self.combat_stats(game)),
-            format!(
-                "  {}   {} {}   {} {}   {} {}",
-                self.stamina(game, profile),
-                tr("힘", "STR"),
-                profile.strength,
-                tr("민첩", "DEX"),
-                profile.dexterity,
-                tr("근접", "Melee"),
-                profile.melee
-            ),
+            self.inventory_stat_line(game, profile, cols, "   "),
             self.paint(
                 WATER,
                 line(&if load.storage_ml == 0 {

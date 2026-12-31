@@ -73,6 +73,9 @@ pub struct Leavings {
 /// BN `heal_actor`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Heal {
+    /// BN checks the raw powers before truncating them for HP restoration.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub harmful: bool,
     pub moves: u32,
     pub bandage: Strength,
     pub disinfect: Strength,
@@ -157,6 +160,7 @@ impl Heal {
         );
         let leaves = value.get("used_up_item").map(Leavings::read).transpose()?;
         Ok(Self {
+            harmful: [head, torso, limb].into_iter().any(|power| power < 0.),
             moves,
             bandage: Strength::dressing(bandage, number("bandages_scaling", 0.25 * bandage)?),
             disinfect: Strength::dressing(

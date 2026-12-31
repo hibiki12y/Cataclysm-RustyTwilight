@@ -1,6 +1,8 @@
 //! Tests for companion rules, orders, walking, sleep, gear handover and
 //! snapshot validation (N09).
 
+mod layers;
+
 use super::*;
 use crate::{
     community::{CommunityCatalog, Handover, KitRefusal, NpcGear},
@@ -38,6 +40,12 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"terrain","id":"t_door_o","name":"open door","symbol":"'","move_cost":2,"close":"t_door_c","flags":["TRANSPARENT","DOOR"]},
             {"type":"terrain","id":"t_stairs_down","name":"stairs","symbol":">","move_cost":2,"flags":["TRANSPARENT","GOES_DOWN"]},
             weapon("bat", 26, 3, 1750, 1133, &[]),
+            {"type":"GENERIC","id":"mug","name":"mug","symbol":")","bashing":3,
+                "volume":"250 ml","weight":"200 g","price":100,"price_postapoc":100,
+                "container_data":{"contains":"500 ml","watertight":true}},
+            {"type":"COMESTIBLE","comestible_type":"DRINK","id":"broth","name":"broth","symbol":"~",
+                "phase":"liquid","volume":"250 ml","weight":"250 g","charges":1,"price":50,"price_postapoc":50,
+                "stack_size":1,"calories":10},
             weapon("glued", 12, 1, 500, 1250, &["NO_UNWIELD"]),
             weapon("bomb", 5, 0, 250, 500, &["DANGEROUS"]),
             weapon("box_small", 0, 0, 400, 500, &[]),
@@ -48,6 +56,8 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             weapon("lead_base", 0, 0, 100, 44000, &[]),
             coat("coat_a", 1000, 1000, 500, 10, &[]),
             coat("coat_b", 1000, 1000, 500, 10, &[]),
+            coat("coat_inner", 1000, 1000, 500, 4, &["SKINTIGHT"]),
+            coat("coat_outer", 1000, 1000, 500, 17, &["OUTER"]),
             coat("locked_coat", 500, 500, 500, 10, &["NO_TAKEOFF"]),
             coat("pack", 20000, 100, 100, 0, &[]),
             coat("suit_frame", 0, 500, 500, 10, &["POWERARMOR_EXO"]),
@@ -131,14 +141,21 @@ fn give_stored(w: &mut World<'_>, npc_id: u32, name: &str, slot: &str) -> u64 {
     item
 }
 
+/// Collect the empty pack before wearing it. A survivor with no pockets
+/// would leave a normal supply on the ground, outside the saved inventory.
+fn wear_pack(w: &mut World<'_>) {
+    let kind = w.map.catalog().item_kind("pack").unwrap();
+    w.place_ground_stack(w.player, kind, 1).unwrap();
+    let pack = w.items.last_id;
+    w.collect(w.instance(pack).unwrap());
+    w.items.worn = w.wearing(pack, w.armor_stats(kind).unwrap());
+    let item = w.instance(pack).unwrap();
+    assert!(item.equipped && item.position.is_none());
+}
+
 fn carry_item(w: &mut World<'_>, name: &str) -> u64 {
     if !w.worn_armor_ids().any(|_| true) {
-        let pack_kind = w.map.catalog().item_kind("pack").unwrap();
-        w.place_ground_stack(at(1, 0), pack_kind, 1).unwrap();
-        let pack = w.items.last_id;
-        w.receive_native_supply(pack).unwrap();
-        let stats = w.armor_stats(pack_kind).unwrap();
-        w.items.worn = w.wearing(pack, stats);
+        wear_pack(w);
     }
     let kind = w.map.catalog().item_kind(name).unwrap();
     w.place_ground_stack(at(1, 0), kind, 1).unwrap();
@@ -505,12 +522,7 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
     npc.strength = 8;
     npc.hp = npc.max_hp();
     npc.duty = Duty::Follow;
-    let pack_kind = restored.map.catalog().item_kind("pack").unwrap();
-    restored.place_ground_stack(at(1, 0), pack_kind, 1).unwrap();
-    let pack = restored.items.last_id;
-    restored.receive_native_supply(pack).unwrap();
-    let stats = restored.armor_stats(pack_kind).unwrap();
-    restored.items.worn = restored.wearing(pack, stats);
+    wear_pack(&mut restored);
     let bat = give_stored(&mut restored, id, "bat", "weapon");
     give_stored(&mut restored, id, "pack", "worn");
     let _ = json;
@@ -526,18 +538,110 @@ fn returning_starting_weapon_to_carry_clears_kit_and_keeps_fists() {
     assert!(npc.gear.as_ref().unwrap().carried.contains(&bat));
 }
 
-/// Checks NO_UNWIELD and worn take refusals.
+/// BN `npc::stow_weapon` and `item::on_pickup`: a mug without a lid is full
+/// only in a hand. Give one to a companion, let the companion put it away
+/// and, in a second game, take it into the player's bag. The broth must lie
+/// at the feet of whoever put the mug away, and the game must still load. A
+/// new game has the same rule as an imported one.
 #[test]
-fn worn_and_no_unwield_cannot_be_taken() {
+fn a_companion_spills_a_full_mug_that_leaves_the_hand() {
+    for (taken, native) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (mut w, id) = camp(Wave::CURRENT);
+        w.items.native_inventory = native;
+        w.npc_mut(id).position = at(1, 1);
+        wear_pack(&mut w);
+        let mug = give_stored(&mut w, id, "mug", "weapon");
+        let broth = w.map.catalog().item_kind("broth").unwrap();
+        w.items.last_id += 1;
+        let stack = crate::world::items::LiquidStack {
+            id: w.items.last_id,
+            kind: broth,
+            charges: 2,
+            poison: 0,
+            marks: Default::default(),
+        };
+        w.items.cargo.get_mut(&mug).unwrap().contents = Some(stack);
+        w.check_held_drinks().unwrap();
+        let feet = if taken {
+            w.take_from_companion(id, mug).unwrap();
+            assert!(w.instance(mug).unwrap().position.is_none());
+            assert_eq!(w.contents(mug), None);
+            w.player
+        } else {
+            w.set_resident_grip(id, None, true, 0);
+            assert!(w.npc(id).unwrap().gear.is_some());
+            w.rebuild_companion_gear(id, None, None);
+            assert!(w
+                .npc(id)
+                .unwrap()
+                .gear
+                .as_ref()
+                .unwrap()
+                .carried
+                .contains(&mug));
+            assert_eq!(w.cargo_contents(mug), None);
+            // The player stands beside the companion and sees it.
+            let who = w.npc(id).unwrap().name.clone();
+            let item = w.map.catalog().item_kind("mug").unwrap();
+            assert!(w.has_news(&crate::WorldNews::PutAway { who, item }));
+            at(1, 1)
+        };
+        let broths: Vec<_> = w
+            .items_at(feet)
+            .iter()
+            .filter(|&&(kind, _)| kind == broth)
+            .map(|&(_, n)| n)
+            .collect();
+        assert_eq!(broths, [2], "taken: {taken}");
+        w.check_held_drinks().unwrap();
+    }
+}
+
+/// A mug that is sold out of the hand goes into the shop's store, which holds
+/// no open drink. Put a held full mug there: the broth must lie at the feet
+/// and not in the store, where no save may have it.
+#[test]
+fn a_full_mug_spills_when_it_goes_from_the_hand_into_a_store() {
+    let (mut w, _) = camp(Wave::CURRENT);
+    w.items.native_inventory = true;
+    let mug = carry_item(&mut w, "mug");
+    w.items.equip_weapon(Some(mug));
+    let broth = w.map.catalog().item_kind("broth").unwrap();
+    w.items.last_id += 1;
+    let stack = crate::world::items::LiquidStack {
+        id: w.items.last_id,
+        kind: broth,
+        charges: 2,
+        poison: 0,
+        marks: Default::default(),
+    };
+    w.items.isolate(mug).contents = Some(stack);
+    w.store_stocked_container(mug).unwrap();
+    assert_eq!(w.cargo_contents(mug), None);
+    assert!(w.items_at(w.player).contains(&(broth, 2)));
+    w.check_held_drinks().unwrap();
+}
+
+/// A forced replacement must not bypass NO_TAKEOFF. Try the same coat
+/// through both operations and verify that refusing either changes nothing.
+#[test]
+fn locked_clothing_and_no_unwield_cannot_be_taken() {
     let (mut w, id) = camp(Wave::CURRENT);
     w.npc_mut(id).position = at(1, 1);
     let glued = give_stored(&mut w, id, "glued", "weapon");
     let coat = give_stored(&mut w, id, "locked_coat", "worn");
+    let replacement = carry_item(&mut w, "coat_b");
+    let before = snap_json(&w);
     assert_eq!(w.take_from_companion(id, glued), Err(KitRefusal::HeldFast));
     assert_eq!(
         w.take_from_companion(id, coat),
         Err(KitRefusal::CannotLetGo)
     );
+    assert_eq!(
+        w.give_companion(id, replacement, Handover::Wear),
+        Err(KitRefusal::CannotLetGo)
+    );
+    assert_eq!(snap_json(&w), before);
 }
 
 /// Checks Engagement::Hit respects `struck_until` and expires after 60,000 moves.
@@ -915,4 +1019,114 @@ fn border_stranding_sets_guard_post_and_survives_sleep_restore() {
     old_restored
         .restore_snapshot(&old_snap, |_| Ok(make_floor()))
         .unwrap();
+}
+
+/// Followers in earshot hear BN chat commands. A posted guard and a distant
+/// follower keep their rules. The original group command still reaches the guard.
+#[test]
+fn chat_distinguishes_the_travelling_party_from_the_whole_team() {
+    let row = "........................................";
+    let mut world = world_with(&[row, row, row], at(0, 1), Wave::CURRENT);
+    let [near, guard, far] = [at(1, 0), at(1, 2), at(36, 1)].map(|point| {
+        let id = world.spawn_npc("guard", point).unwrap();
+        let npc = world.npc_mut(id);
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        npc.duty = Duty::Follow;
+        id
+    });
+    world.npc_mut(guard).duty = Duty::Guard;
+    world.set_order_place(guard, Some(at(1, 2)));
+    assert!(world.obeys_player(guard));
+    assert_eq!(world.followers_in_earshot(), [near]);
+    let no_guns = RuleEdit::Force(AllyRule::UseGuns, false);
+    world.edit_companion_rules(Who::Followers, no_guns).unwrap();
+    assert!(!world.npc(near).unwrap().rules().allows(AllyRule::UseGuns));
+    for id in [guard, far] {
+        assert!(world.npc(id).unwrap().rules().forced.is_empty());
+    }
+    world
+        .edit_companion_rules(Who::Followers, RuleEdit::ClearOverrides)
+        .unwrap();
+    assert!(world.npc(near).unwrap().rules().forced.is_empty());
+    assert_eq!(world.elapsed_moves(), 0);
+    for order in [Order::Awake, Order::Danger, Order::AsYouWere] {
+        let before = world.elapsed_moves();
+        let cost = world.elapsed_cost(MOVES_PER_TURN);
+        assert_eq!(world.command(Who::Followers, order).unwrap().heard, [near]);
+        assert_eq!(world.elapsed_moves() - before, u64::from(cost));
+        for id in [guard, far] {
+            assert!(world.npc(id).unwrap().rules().forced.is_empty());
+        }
+    }
+    let report = world.command(Who::Everyone, Order::Danger).unwrap();
+    assert!(report.heard.contains(&guard));
+    assert!(!report.heard.contains(&far));
+    assert_eq!(
+        world
+            .npc(guard)
+            .unwrap()
+            .rules()
+            .forced
+            .get(&AllyRule::AvoidDoors),
+        Some(&true)
+    );
+}
+
+/// What: a game opens again after the survivor has stolen something. Why: the
+/// thing left the pockets of the resident without a record, and the save check
+/// then refused the game for good. How: steal the mug of a resident of the
+/// start and load the game, also without the record as releases before 0.219.0
+/// have written it.
+#[test]
+fn a_game_opens_after_a_theft() {
+    let start = |wave| {
+        let (mut w, id) = camp(wave);
+        let npc = w.npc_mut(id);
+        npc.duty = Duty::Guard;
+        npc.position = at(1, 1);
+        give_stored(&mut w, id, "bat", "weapon");
+        let mug = give_stored(&mut w, id, "mug", "carried");
+        (w, id, mug)
+    };
+    let stolen = |wave| {
+        (0..200)
+            .map(|turns| {
+                let (mut w, id, mug) = start(wave);
+                (0..turns).for_each(|_| {
+                    w.combat_state().rolls.below(2);
+                });
+                let outcome = w.steal_from_resident(id, 0).unwrap();
+                (w, id, (outcome == crate::Steal::Taken).then_some(mug))
+            })
+            .find_map(|(w, id, mug)| Some((w, id, mug?)))
+            .unwrap()
+    };
+    let save = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (wave, forgiven) in [
+        (Wave::CURRENT, false),
+        (Wave::of_release("0.218.0").unwrap(), true),
+    ] {
+        let (w, id, mug) = stolen(wave);
+        let open = |saved: &Value| {
+            let saved: WorldSnapshot = serde_json::from_value(saved.clone()).unwrap();
+            let mut opened = start(wave).0;
+            opened.restore_snapshot(&saved, |_| unreachable!())?;
+            anyhow::Ok(opened)
+        };
+        let kept = save(&w);
+        let opened = open(&kept).unwrap();
+        assert!(opened.instance(mug).is_some());
+        let gear = opened.npc(id).unwrap().gear.as_ref().unwrap();
+        assert!(!gear.carried.contains(&mug));
+        assert_eq!(save(&opened), kept);
+
+        let mut old = kept.clone();
+        let features = old
+            .pointer_mut("/community/npcs/0/features")
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        assert!(features.remove("kit").is_some());
+        assert_eq!(open(&old).is_ok_and(|w| save(&w) == kept), forgiven);
+    }
 }

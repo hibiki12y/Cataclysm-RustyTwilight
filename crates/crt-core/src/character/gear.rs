@@ -5,7 +5,9 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{CharacterCatalog, Profession};
+mod packed;
+
+use super::{CharacterCatalog, CharacterOptions, Profession};
 use crate::{catalog::optional, random::Random, Catalog};
 
 /// Counts describe physical copies. Explicit charges belong to each copy.
@@ -28,9 +30,9 @@ pub struct StartingItem {
     /// BN item_tags belong to one copy, even when its type is shared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alterations: Option<crate::crafting::Alterations>,
-    /// Native BN accumulated rot of the food or contained drink in seconds.
+    /// BN can give fresh food or drink a negative initial rot in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rot_seconds: Option<u32>,
+    pub rot_seconds: Option<i32>,
     /// Only BN bottled raw water and sewage carry a poison strength.
     #[serde(
         default,
@@ -134,6 +136,10 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub running: Option<u32>,
+    /// The running tool took its cell from its own contents. A loose cell
+    /// borrowed on activation, or a running tool in an older save, omits this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loaded_cell: bool,
     /// Remaining BN `item_counter` turns for an imported active non-food item.
     /// Counts down once per second and ends once.
     #[serde(
@@ -261,6 +267,30 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub bonuses: Option<ItemBonuses>,
+    /// What an item on the ground was put down with. The pack never has one.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dropped: Option<DropToken>,
+}
+
+/// BN `item_drop_token`: an item that was put down with a bag names its number.
+/// The bag names its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropToken {
+    /// Together with a number it is unique, also after an import.
+    pub turn: u64,
+    pub number: u64,
+    pub bag: u64,
+}
+
+impl DropToken {
+    fn valid(&self) -> bool {
+        self.number > 0 && self.bag > 0
+    }
 }
 
 /// One crafting component recorded on an imported item.
@@ -402,6 +432,16 @@ impl NativeItemState {
         (self != Self::default()).then_some(self)
     }
 
+    /// The state without the mark of a drop, which tells no two items apart.
+    pub(crate) fn unmarked(&self) -> Option<Self> {
+        let state = self.clone();
+        Self {
+            dropped: None,
+            ..state
+        }
+        .nonempty()
+    }
+
     /// The name that somebody gave this item, as BN wrote it.
     pub fn label(&self) -> Option<&str> {
         self.vars.get("item_label").map(String::as_str)
@@ -415,6 +455,8 @@ impl NativeItemState {
     /// Named variables of a bounded size, and no gun inside a magazine.
     pub fn valid(&self) -> bool {
         *self != Self::default()
+            && (!self.loaded_cell || self.running.is_some())
+            && self.dropped.map_or(true, |token| token.valid())
             && self.fuse != Some(0)
             && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
@@ -630,6 +672,9 @@ impl RobotItemState {
 /// BN keeps the old simple lists and newer inline groups in different
 /// fields. A child supplying a list can still inherit an inline group.
 pub(super) fn normalize(row: &mut Value) -> Result<()> {
+    if let Some(value) = row.get_mut("addictions").filter(|v| v.is_object()) {
+        *value = Value::Array(vec![value.take()]);
+    }
     if let Some(value) = row.get_mut("items") {
         let items = value.as_object_mut().context("invalid profession items")?;
         for key in ["both", "male", "female"] {
@@ -661,9 +706,36 @@ pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
         .context("invalid character template")?;
     object.remove("extend");
     object.remove("delete");
+    let inherit_addictions = child["type"] == "profession" && child.get("addictions").is_none();
     optional::fill_missing(&clean, child)?;
+    if inherit_addictions {
+        let add = child["extend"].get("addictions");
+        let remove = child["delete"].get("addictions");
+        if add.is_some() || remove.is_some() {
+            let mut entries = child["addictions"].as_array().cloned().unwrap_or_default();
+            if let Some(extra) = add {
+                entries.extend(
+                    extra
+                        .as_array()
+                        .map_or(std::slice::from_ref(extra), Vec::as_slice)
+                        .iter()
+                        .cloned(),
+                );
+            }
+            if let Some(deleted) = remove {
+                let exclude = crate::catalog::string_set(deleted)?;
+                entries.retain(|entry| {
+                    !entry["type"]
+                        .as_str()
+                        .is_some_and(|id| exclude.contains(id))
+                });
+            }
+            child["addictions"] = Value::Array(entries);
+        }
+    }
     for field in [
         "professions",
+        "perks",
         "traits",
         "allowed_locs",
         "flags",
@@ -782,6 +854,7 @@ struct Outfit<'a> {
     catalog: &'a CharacterCatalog,
     data: &'a Catalog,
     traits: &'a BTreeSet<String>,
+    group_flags: bool,
     rng: &'a mut Random,
     remaining: usize,
 }
@@ -803,7 +876,7 @@ impl Outfit<'_> {
         for (id, count, entry) in
             self.catalog
                 .groups
-                .outfit(source, self.rng, &mut self.remaining)?
+                .outfit(source, self.rng, &mut self.remaining, self.group_flags)?
         {
             let mut item = StartingItem {
                 id,
@@ -909,7 +982,7 @@ impl CharacterCatalog {
         &self,
         data: &Catalog,
         job: &Profession,
-        female: bool,
+        options: &CharacterOptions,
         traits: &BTreeSet<String>,
         rng: &mut Random,
     ) -> Result<Vec<StartingItem>> {
@@ -917,11 +990,12 @@ impl CharacterCatalog {
             catalog: self,
             data,
             traits,
+            group_flags: options.map_start,
             rng,
             remaining: usize::from(u16::MAX),
         };
         let mut result = Vec::new();
-        let sex = if female { "female" } else { "male" };
+        let sex = if options.female { "female" } else { "male" };
         for key in ["both", sex] {
             if let Some(list) = job.items.get(&format!("legacy_{key}")) {
                 for entry in list.as_array().context("expected legacy items")? {

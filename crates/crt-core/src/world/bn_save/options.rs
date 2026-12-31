@@ -55,7 +55,24 @@ impl NativeOptions {
         *self == Self::default()
     }
 
-    pub(super) fn valid(self) -> bool {
+    /// The settings that a new world of CRT was set up with. The calendar
+    /// and the start of residents read theirs elsewhere.
+    pub(in crate::world) fn of_new_world(options: &GameOptions, mods: bool) -> Self {
+        let scaled = |name: &str, scale: f64, default: u16| {
+            options
+                .asked_number(name, mods)
+                .map_or(default, |n| (n * scale).round() as u16)
+        };
+        let plain = Self::default();
+        Self {
+            rot: scaled("ROT_RATE", 100., plain.rot),
+            construction: scaled("CONSTRUCTION_SCALING", 1., plain.construction),
+            crafting: scaled("CRAFTING_SPEED_MULT", 1., plain.crafting),
+            ..plain
+        }
+    }
+
+    pub(in crate::world) fn valid(self) -> bool {
         self.rot <= 10_000
             && self.construction <= 1000
             && self.crafting <= 1000

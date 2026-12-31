@@ -1,6 +1,16 @@
 //! The map as data. It holds what the survivor sees or remembers and
 //! nothing else: every value comes from `Seen`, which filters it.
-use std::collections::HashMap;
+mod flashes;
+mod floor;
+mod memory;
+mod window;
+
+pub(crate) use flashes::Flashes;
+#[cfg(test)]
+pub(crate) use flashes::TextKind;
+pub(super) use memory::Past;
+use std::collections::{BTreeMap, HashMap};
+pub(crate) use window::MapWindow;
 
 use crt_core::{Direction, Point};
 use serde::Serialize;
@@ -16,8 +26,14 @@ pub(crate) struct Scene {
     pub floor: i8,
     pub width: u16,
     pub height: u16,
+    /// Web coordinates cover the active map and the visible part of its neighbors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<MapWindow>,
     /// Each BN id once. `Id` is an index into this list.
     pub ids: Vec<String>,
+    /// How a tileset without one of these ids draws it, as far as BN says so.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, TileStyle>,
     /// Row by row. A square that was never seen is absent.
     pub cells: Vec<Cell>,
     pub bodies: Vec<Body>,
@@ -34,6 +50,9 @@ pub(crate) struct Scene {
     /// The aiming cursor, which the camera follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<Point>,
+    /// Played once for a new number of `Snapshot::action`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flashes: Option<Flashes>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -64,6 +83,11 @@ pub(crate) enum Cell {
     Memory {
         at: Point,
         glyph: char,
+        /// Missing if only the letter is known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terrain: Option<Sprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<Sprite>,
     },
     Shown {
         at: Point,
@@ -73,16 +97,38 @@ pub(crate) enum Cell {
         /// Missing if the terrain is known but the square is out of sight.
         #[serde(skip_serializing_if = "Option::is_none")]
         contents: Option<Contents>,
+        /// Visible, but too dark for colors. Never set out of sight.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        dim: bool,
     },
 }
 
 impl Cell {
-    #[cfg(any(test, feature = "graphics"))]
     pub fn at(&self) -> Point {
         match *self {
             Self::Memory { at, .. } | Self::Shown { at, .. } => at,
         }
     }
+}
+
+/// BN `looks_like`, and the letter and color of the text map.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct TileStyle {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glyph: Option<char>,
+    /// In the xterm palette.
+    pub color: u8,
+    /// A step onto it succeeds, so the browser may draw it at once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub walk: bool,
+    /// Terrain with a roof or a floor over it, where no rain falls.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub roof: bool,
+    /// The types and flags of a mutation, for the colors of the tileset.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -106,7 +152,8 @@ fn unlinked(links: &u8) -> bool {
 }
 
 /// `links` has one bit each for an equal neighbour in the north, east, south
-/// and west, starting with the lowest. A hidden neighbour never counts.
+/// and west, starting with the lowest. A hidden neighbour never counts. The
+/// two bits above them turn furniture without such a neighbour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Sprite {
     pub id: Id,
@@ -118,16 +165,23 @@ pub(crate) struct Sprite {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct VehicleTile {
     pub facing: Direction,
-    /// Parts on this square from the bottom to the top.
-    pub parts: Vec<Part>,
-    /// The square from which the vehicle is steered and counted.
+    /// The one part that BN draws on this square.
+    pub part: Id,
+    /// The tiles for a tileset without the part, the best one first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<Id>,
+    /// The letter for a tileset without any of these tiles.
+    pub glyph: char,
+    /// The color of the letter in the xterm palette.
+    pub color: u8,
+    /// Picks one of several equal tiles.
+    pub seed: u32,
+    /// A cargo part of this square holds something.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub origin: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Part {
-    pub id: Id,
+    pub laden: bool,
+    /// A vehicle under way leaves no picture in the memory.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub moving: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
     /// A door or curtain that stands open.
@@ -154,6 +208,9 @@ pub(crate) struct Field {
     pub level: u8,
     #[serde(skip_serializing_if = "unlinked")]
     pub links: u8,
+    /// The items of the square do not show through it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub covers: bool,
 }
 
 /// A square of a lower floor, drawn at the place of the air above it.
@@ -179,6 +236,35 @@ pub(crate) struct Below {
     pub monster: Option<Creature>,
 }
 
+/// What a person looks like, drawn in the order of these fields: the body,
+/// `overlays`, clothes, weapon and `pace`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Figure<T> {
+    pub female: bool,
+    /// Effects, mutations and implants by the names of BN, as `effect_onfire`
+    /// or `mutation_active_bio_blade`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<T>,
+    pub worn: Vec<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wielded: Option<T>,
+    /// `run`, `crouch` or `prone`. Nothing for somebody who walks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<&'static str>,
+}
+
+impl<T: Copy> Figure<T> {
+    pub fn map<U>(&self, f: impl Fn(T) -> U) -> Figure<U> {
+        Figure {
+            female: self.female,
+            overlays: self.overlays.iter().map(|&id| f(id)).collect(),
+            worn: self.worn.iter().map(|&id| f(id)).collect(),
+            wielded: self.wielded.map(f),
+            pace: self.pace,
+        }
+    }
+}
+
 /// `rises` says that the corpse can come back, never when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Body {
@@ -187,12 +273,14 @@ pub(crate) struct Body {
     pub rises: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Resident {
     pub at: Point,
-    /// Chooses the clothes. The same person always has the same seed.
+    /// The same person always has the same seed.
     pub seed: u32,
     pub hostile: bool,
+    #[serde(flatten)]
+    pub figure: Figure<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -206,30 +294,29 @@ pub(crate) struct Creature {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Avatar {
     pub at: Point,
-    pub female: bool,
-    pub worn: Vec<Id>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wielded: Option<Id>,
+    #[serde(flatten)]
+    pub figure: Figure<Id>,
 }
 
 impl Scene {
-    pub(super) fn new(seen: Seen) -> Self {
+    pub(super) fn new(seen: &Seen) -> Self {
         Self::new_with_options(
             seen,
             crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Turn),
         )
     }
 
-    pub(super) fn new_with_options(seen: Seen, opts: crt_core::parallel::Options) -> Self {
+    pub(super) fn new_with_options(seen: &Seen, opts: crt_core::parallel::Options) -> Self {
         let (width, height) = seen.size();
         let mut ids = Ids::default();
+        let mut past = seen.past();
         let cells = seen
             .raw_cells(opts)
             .into_iter()
-            .map(|raw| raw.intern(&mut ids))
+            .map(|raw| raw.intern(&mut ids, &mut past))
             .collect();
         let bodies = seen.bodies(&mut ids).collect();
-        let npcs = seen.npcs().collect();
+        let npcs = seen.npcs(&mut ids).collect();
         let monsters = seen.monsters(&mut ids).collect();
         let below = seen.below(&mut ids);
         let player = seen.avatar(&mut ids);
@@ -237,10 +324,12 @@ impl Scene {
         let guided = marks.len();
         marks.extend(seen.marks());
         Self {
+            looks: seen.tile_styles(&ids.list),
             zone: seen.zone().into(),
             floor: seen.floor(),
             width,
             height,
+            window: None,
             cells,
             bodies,
             npcs,
@@ -250,11 +339,11 @@ impl Scene {
             marks,
             guided,
             focus: seen.focus(),
+            flashes: None,
             ids: ids.list,
         }
     }
 
-    #[cfg(any(test, feature = "graphics"))]
     pub fn id(&self, id: Id) -> &str {
         &self.ids[usize::from(id.0)]
     }
@@ -267,7 +356,6 @@ impl Scene {
         index.ok().map(|i| &self.below[i])
     }
 
-    #[cfg(any(test, feature = "graphics"))]
     pub fn cell(&self, at: Point) -> Option<&Cell> {
         let index = self
             .cells

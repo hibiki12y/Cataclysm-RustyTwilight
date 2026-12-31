@@ -7,6 +7,7 @@ pub(in crate::world) use fields::roll_remainder;
 mod hazards;
 pub(in crate::world) use hazards::penetrates;
 pub use hazards::FungalInfection;
+pub use hazards::{StepDanger, StepWarning};
 mod parked;
 mod physiology;
 mod radiation;
@@ -64,6 +65,8 @@ pub(super) struct Environment {
     /// Per-zone last evaluated field/rain time in moves (`gates::SM_PARKED_FIELDS`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parked_at: BTreeMap<String, u64>,
+    #[serde(skip)]
+    pub(super) vents_cache: Option<(u64, String, Vec<Point>)>,
 }
 
 #[cfg(test)]
@@ -118,6 +121,7 @@ impl World<'_> {
             here: Fields::new(&self.map, fuel),
             parked: BTreeMap::new(),
             parked_at: BTreeMap::new(),
+            vents_cache: None,
         });
         self.initialize_sky();
         Ok(())
@@ -364,12 +368,30 @@ impl World<'_> {
         let fuel = self.burns_fuel();
         let managed = self.in_wave(gates::SM_PARKED_FIELDS);
         if let Some(e) = &mut self.environment {
+            if let Some(radiation) = &mut e.radiation {
+                radiation.visit(id, map);
+            }
             e.parked
                 .entry(id.to_owned())
                 .or_insert_with(|| Arc::new(Fields::new(map, fuel)));
         }
         if managed && self.environment.is_some() {
             self.note_parked_zone(id, self.elapsed_moves);
+        }
+    }
+
+    /// Whether no smoke, fire or fallout has reached this zone.
+    pub(in crate::world) fn environment_untouched(&self, id: &str) -> bool {
+        self.environment.as_ref().map_or(true, |e| {
+            e.parked.get(id).map_or(true, |f| f.cells.is_empty())
+                && e.radiation.as_ref().map_or(true, |r| r.untouched(id))
+        })
+    }
+
+    pub(in crate::world) fn forget_environment(&mut self, id: &str) {
+        if let Some(e) = &mut self.environment {
+            e.parked.remove(id);
+            e.parked_at.remove(id);
         }
     }
 
@@ -514,7 +536,11 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn ambient_temperature_at(&self, zone: &str, at: Point) -> f32 {
-        let map = self.zone_map(zone).expect("loaded map");
+        let Some(map) = self.zone_map(zone) else {
+            // Only the upper deck of a vehicle is on a floor that nobody
+            // visited, and that floor is open air.
+            return self.weather().expect("enabled weather").temperature_c;
+        };
         let ambient = self.terrain_temperature_at(map, at).unwrap_or_else(|| {
             if map.elevation() < 0 {
                 6.

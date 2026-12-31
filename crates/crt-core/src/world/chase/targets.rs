@@ -231,14 +231,14 @@ impl World<'_> {
                 return faction;
             }
         }
-        self.monster_definition(m.kind)
+        self.monster_def(m)
             .map_or("", |def| def.default_faction.as_str())
     }
 
     /// Morale and anger. With FACTION_MEMORY the anger against a faction is
     /// only what was saved against it.
     pub(in crate::world) fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
-        let def = self.monster_definition(m.kind);
+        let def = self.monster_def(m);
         let mood = m.mood();
         let morale = mood.morale.unwrap_or_else(|| def.map_or(0, |d| d.morale));
         let anger = match against {
@@ -253,7 +253,7 @@ impl World<'_> {
     fn is_zombie(&self, m: &Monster<'_>) -> bool {
         self.faction_of(m) == "zombie"
             || self
-                .monster_definition(m.kind)
+                .monster_def(m)
                 .is_some_and(|d| d.species.contains("ZOMBIE"))
     }
 
@@ -280,7 +280,7 @@ impl World<'_> {
             return Stance::Friendly;
         }
         let fungal = |m: &Monster<'_>| {
-            self.monster_definition(m.kind)
+            self.monster_def(m)
                 .is_some_and(|d| d.species.contains("FUNGUS"))
         };
         if self.has_mutation("THRESH_MYCUS") && (mine && fungal(other) || theirs && fungal(actor)) {
@@ -368,7 +368,7 @@ impl World<'_> {
         {
             return None;
         }
-        let def = self.monster_definition(actor.kind)?;
+        let def = self.monster_def(actor)?;
         let sight = def.vision_day.max(def.vision_night);
         let clever = actor.has_monster_flag("PRIORITIZE_TARGETS");
         let gap = survivor_gap(self.distance, actor.position, self.player);
@@ -402,7 +402,7 @@ impl World<'_> {
                 let target = &self.zombies[other];
                 let power = if clever {
                     monster_power(
-                        self.monster_definition(target.kind)
+                        self.monster_def(target)
                             .map_or(0, |d| d.combat.size_penalty),
                         target.has_monster_flag("ELECTRONIC"),
                         self.attitude_to_monster(target, actor) == Stance::Hostile,

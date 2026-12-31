@@ -59,7 +59,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             let mut row = PanelRow::new(slot as u64 + 1, cells);
             row.detail = tr(
                 "빈 용기에 담습니다. 남는 물은 시체에 기록됩니다.",
-                "Fills carried containers. The rest stays in the body.",
+                "Fills containers. The rest stays in the body.",
             )
             .into();
             row
@@ -67,7 +67,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         .collect();
     if list.rows.is_empty() {
         list.title = tr(
-            "이 칸에 물을 뽑을 시체가 없습니다.",
+            "이 타일에 적절한 시체가 없습니다.",
             "There is no suitable corpse on this tile.",
         )
         .into();
@@ -115,6 +115,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 pub(crate) fn sign_words(kind: SignKind, language: Language) -> &'static str {
     let tr = |ko, en| language.text(ko, en);
     match kind {
+        SignKind::MotionAlarm => tr("동작 감지 경보가 울립니다!", "Your motion alarm goes off!"),
         SignKind::Scrubbed => tr("방사능 정화 주기 완료", "Scrubbing cycle complete"),
         SignKind::Pixelated => tr("시야가 깨져 보입니다", "Your vision pixelates"),
         SignKind::Spasm => tr("경련으로 쓰러졌습니다", "You spasm and fall"),
@@ -127,6 +128,8 @@ pub(crate) fn sign_words(kind: SignKind, language: Language) -> &'static str {
         ),
         SignKind::Glowing => tr("피부 밑에서 빛이 납니다", "Something glows under your skin"),
         SignKind::PoweredDown => tr("장치의 전력이 끊겼습니다", "An implant powers down"),
+        SignKind::Breathless => tr("숨쉬기가 힘듭니다!", "You're having difficulty breathing!"),
+        SignKind::Crushed => tr("으스러지고 있습니다!", "You're being crushed!"),
     }
 }
 
@@ -234,7 +237,7 @@ mod tests {
         check(
             &game,
             &[(
-                "이 칸에 물을 뽑을 시체가 없습니다.",
+                "이 타일에 적절한 시체가 없습니다.",
                 "There is no suitable corpse on this tile.",
             )],
         );

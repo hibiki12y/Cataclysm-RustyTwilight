@@ -1,5 +1,7 @@
-//! The worn armor from the outermost piece inward (BN's armor layers screen),
-//! and the words for a refused garment.
+//! Worn armor and the words for a refused garment.
+
+pub(crate) mod sort;
+mod window;
 
 use crt_core::{ArmorLayer, WearDenial, World};
 
@@ -13,7 +15,7 @@ pub(crate) fn wear_denial_words(why: WearDenial) -> (&'static str, &'static str)
     use WearDenial as No;
     match why {
         No::Footwear => (
-            "이미 신발을 신고 있습니다.",
+            "이미 신발을 신고 있습니다!",
             "You're already wearing footwear!",
         ),
         No::OverGear => (
@@ -57,6 +59,22 @@ pub(crate) fn wear_denial_words(why: WearDenial) -> (&'static str, &'static str)
             "다른 파워 아머 부품을 먼저 벗어야 합니다.",
             "Take off the other power armor parts first.",
         ),
+        No::NoPlateCarrier => (
+            "호환되는 장비 없이는 장갑판을 착용할 수 없습니다!",
+            "Can't wear mounted armor pieces without a compatible mount!",
+        ),
+        No::PlateCarrierFull => (
+            "착용 가능한 부위보다 장갑판을 더 많이 착용할 수 없습니다!",
+            "Can't wear more mounted armor pieces then compatible mount spots!",
+        ),
+        No::PlatesWorn => (
+            "방탄판을 착용하고 있는 동안에는 플레이트 캐리어를 벗을 수 없습니다.",
+            "You can't take off a plate carrier while wearing armor plates.",
+        ),
+        No::HandsTaken => (
+            "그걸 입으려면 빈 손이 있어야 합니다.",
+            "You don't have a hand free to wear that.",
+        ),
     }
 }
 
@@ -83,7 +101,7 @@ pub(crate) fn armor_list(world: &World, id: &'static str, lang: Language) -> Lis
             .item_definition(kind)
             .map_or_else(String::new, |def| lang.item_name(def).to_owned());
         let layer = world
-            .armor_profile(kind)
+            .armor_instance_profile(item)
             .map_or("", |p| layer_name(lang, p.layer));
         list.rows.push(PanelRow::new(
             item,

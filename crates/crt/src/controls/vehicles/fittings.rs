@@ -72,7 +72,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
     let (state, detail) = match (f.kind, f.holds) {
         (BikeRack, Some(held)) => (held, tr("실은 차량을 내립니다", "Unloads the vehicle")),
         (BikeRack, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr(
                 "옆의 좁은 탈것을 싣습니다",
                 "Loads a narrow vehicle beside it",
@@ -80,7 +80,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
         ),
         (Harness, Some(held)) => (held, tr("마구를 풉니다", "Unharnesses the animal")),
         (Harness, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr(
                 "옆의 길든 동물을 고릅니다",
                 "Choose a tame animal beside you",
@@ -88,7 +88,7 @@ fn row<const N: u8>(game: &Mission, v: &Vehicle, part: Option<usize>, lang: Lang
         ),
         (Carrier, Some(held)) => (held, tr("풀어 줄 칸을 고릅니다", "Choose where to release")),
         (Carrier, None) => (
-            tr("비어 있음", "empty"),
+            tr("비어있음", "empty"),
             tr("옆의 동물을 고릅니다", "Choose a creature beside you"),
         ),
         _ if f.on => (tr("켜짐", "on"), String::new()),
@@ -108,7 +108,7 @@ fn warn(ko: impl Into<String>, en: impl Into<String>) -> anyhow::Error {
 }
 
 /// Show the reason that the rules give.
-fn said<T>(result: Result<T>) -> Result<T> {
+pub(super) fn said<T>(result: Result<T>) -> Result<T> {
     result.map_err(|error| match error.downcast_ref::<FittingRefusal>() {
         Some(FittingRefusal(words)) => warn(words.ko.as_str(), words.en.as_str()),
         None => error,
@@ -153,7 +153,7 @@ fn act<const N: u8>(
         (FittingKind::Harness, Deed::Square(at)) => {
             let animal = world.monsters().iter().find(|m| m.position == *at);
             let Some(slot) = animal.map(|m| m.spawn_index()) else {
-                return Err(warn("그곳에는 동물이 없습니다.", "No creature there."));
+                return Err(warn("해당 위치에 대상이 없습니다.", "No creature there."));
             };
             said(world.harness_animal(vehicle, f.part, slot))?;
         }
@@ -200,7 +200,7 @@ pub(super) const CREW: Device = Device {
             name: lang.text("승무원 자리", "Crew seat").to_owned(),
             state: held.map_or_else(
                 || lang.text("지정 없음", "nobody").to_owned(),
-                |n| n.name.clone(),
+                |n| lang.resident_name(&game.world, &n.name).to_owned(),
             ),
             detail: lang
                 .text("누를 때마다 다음 동료를 고릅니다", "Picks the next ally")
@@ -250,6 +250,11 @@ pub(super) const CARRIER: Device = fitting::<85>(false);
 /// The job of `crt_core` that mends an engine fault.
 const MEND: &str = "mend_vehicle_fault";
 
+/// Device ids 90 through 98 are the nine engine faults, not reactor fuel.
+pub(super) fn is_fault(device: u8) -> bool {
+    (90..90 + ENGINE_FAULTS.len() as u8).contains(&device)
+}
+
 fn faulty<const N: usize>(game: &Mission, v: &Vehicle) -> Vec<Option<usize>> {
     let fault = ENGINE_FAULTS[N].id;
     (0..v.parts.len())
@@ -275,7 +280,7 @@ fn fault_row<const N: usize>(
         .and_then(|&id| game.world.map().catalog().item_kind(id))
         .map(|kind| crate::view::turret_name(lang, game, kind));
     let tool = match fault.quality {
-        "SCREW" => lang.text("드라이버", "screwdriver"),
+        "SCREW" => lang.text("스크류드라이버", "screwdriver"),
         "SCREW_FINE" => lang.text("정밀 드라이버", "fine screwdriver"),
         "WRENCH" => lang.text("렌치", "wrench"),
         _ => lang.text("정밀 렌치", "fine wrench"),
@@ -337,7 +342,7 @@ fn mend<const N: usize>(
 /// The words for a mend that a disturbance stopped.
 pub(super) fn paused_mend(game: &Mission, device: u8) -> Option<Message> {
     let paused = game.world.current_work().is_some_and(|w| w.job == MEND);
-    (device >= 90 && paused).then(|| {
+    (is_fault(device) && paused).then(|| {
         Message::new(
             Tone::Warn,
             "수리가 중단되었습니다. 다시 고르면 이어 합니다.",

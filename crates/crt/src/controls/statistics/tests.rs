@@ -15,6 +15,89 @@ use crate::{
 /// A monster id of a removed mod, 60 columns wide.
 const LONG: &str = "mon_with_a_very_long_identifier_from_a_mod_that_was_removed_";
 
+/// Use both physical keys and the on-screen action to switch tabs. An
+/// empty kill list must not trap its cursor or turn a tab into a game action.
+#[test]
+fn scenario_scoreboard_tabs_are_free_and_survive_a_save() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+    use crate::controls::panels::tests::reload;
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let before = game.mission.world.elapsed_moves();
+    table.done(
+        Command::Panel {
+            id: SCOREBOARD.id.into(),
+        },
+        &mut game,
+    );
+    let achievements = current(&game, Language::En).unwrap();
+    assert_eq!(achievements.title, "[ACHIEVEMENTS]  SCORES  KILLS");
+    assert_eq!(achievements.tabs.as_ref().unwrap().active, 0);
+    assert!(!achievements.rows.is_empty() || achievements.empty.is_some());
+    table.press(Input::Char('t'), &mut game);
+    let scores = current(&game, Language::Ko).unwrap();
+    assert_eq!(scores.title, "도전과제  [통계]  죽인 목록");
+    let tabs = scores.tabs.as_ref().unwrap();
+    assert_eq!(tabs.active, 1);
+    assert_eq!(tabs.labels, ["도전과제", "통계", "죽인 목록"]);
+    assert!(!scores.rows.is_empty());
+    table.done(
+        scores
+            .actions
+            .iter()
+            .find(|a| a.key == Some('t'))
+            .unwrap()
+            .pick
+            .clone(),
+        &mut game,
+    );
+    let kills = current(&game, Language::En).unwrap();
+    assert_eq!(kills.title, "ACHIEVEMENTS  SCORES  [KILLS]");
+    assert_eq!(kills.tabs.as_ref().unwrap().active, 2);
+    assert!(kills.rows.is_empty());
+    assert!(kills.empty.unwrap().contains("haven't killed"));
+    let mut resumed = reload(&game);
+    assert_same(&game, &resumed, "score tabs");
+    let mut bad = resumed.panel().unwrap().clone();
+    bad.tab = Some(3);
+    assert!(resumed.restore_panel(bad).is_err());
+    table.press(Input::Char('t'), &mut resumed);
+    assert_eq!(
+        current(&resumed, Language::En).unwrap().title,
+        achievements.title
+    );
+    table.press(Input::Char('b'), &mut resumed);
+    assert_eq!(resumed.panel().unwrap().tab, Some(2));
+    table.press(Input::Esc, &mut resumed);
+    assert!(resumed.panel().is_none());
+    assert_eq!(resumed.mission.world.elapsed_moves(), before);
+    assert!(resumed.commands().is_empty());
+}
+
+/// Read real imported kills through the common renderer. Count creatures
+/// and people together while keeping the scenario-only menu out of imports.
+#[test]
+fn scoreboard_counts_people_and_monsters_without_changing_legacy_menus() {
+    let mut game = imported(json!({"mon_zombie": 2, LONG: 3}));
+    assert!(game.open_panel(SCOREBOARD.id).is_err());
+    let menu = crate::controls::PanelMenu {
+        tab: Some(2),
+        ..Default::default()
+    };
+    let list = scoreboard(&game, &menu, Language::En);
+    assert_eq!(list.rows[0].detail, "KILL COUNT: 6");
+    assert!(list.rows.iter().any(|r| r.detail.contains("zombie: 2")));
+    assert!(list.rows.iter().any(|r| r.detail == "@ Ann Lee: 1"));
+    assert!(list
+        .rows
+        .iter()
+        .any(|r| r.terms.iter().any(|id| id == LONG)));
+    assert!(game.open_panel(PANEL.id).is_ok());
+}
+
 fn campaign(rules: CampaignRules) -> Session<'static> {
     let (data, maps) = checkout();
     let start = Start {

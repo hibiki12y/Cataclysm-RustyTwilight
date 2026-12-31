@@ -21,6 +21,16 @@ use super::{
 use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
+/// Tile budget from `V_FLIGHT` on, matching `FLIGHT_MOST_AREAS` (2,048 120×120 areas).
+const FLIGHT_MAX_TILES: usize = 1 << 25;
+
+fn max_tiles(wave: Option<super::rules::Wave>) -> usize {
+    if wave.is_some_and(|w| w.reaches(super::gates::V_FLIGHT)) {
+        FLIGHT_MAX_TILES
+    } else {
+        MAX_TILES
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,11 +44,19 @@ struct Feedback {
         skip_serializing_if = "Option::is_none"
     )]
     collapse: Option<super::settlement::Collapse>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    struck: Option<super::settlement::Struck>,
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
     pickups: Vec<(String, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_pickups: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dropped: Option<super::DropNote>,
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
@@ -51,6 +69,8 @@ struct Feedback {
     stopped_running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peeked: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peeked_edge: Option<crate::Direction>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -172,6 +192,12 @@ pub struct WorldSnapshot {
     vehicles: Option<super::vehicles::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mods: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    mod_order: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lua: Option<super::movement::LuaStats>,
     #[cfg(feature = "lua")]
@@ -270,7 +296,14 @@ impl WorldSnapshot {
 
     /// The region of a refugee center that a terminal gave.
     pub fn refuge_region(&self) -> Option<i32> {
-        Some(self.community.as_ref()?.refuge()?.region)
+        let mission = self.community.as_ref()?.refuge()?;
+        mission.target.is_none().then_some(mission.region)
+    }
+
+    /// The terminal's absolute destination is regenerated before drawing
+    /// saved areas, independently of any mission given at game start.
+    pub fn refuge_target(&self) -> Option<[i32; 3]> {
+        self.community.as_ref()?.refuge()?.target
     }
 
     /// The rule wave stamped into this snapshot, if any.
@@ -281,17 +314,22 @@ impl WorldSnapshot {
         self.zones.iter().map(|area| area.id.as_str())
     }
 
+    /// Whether no map describes this floor. Its record rebuilds it.
+    fn made(&self, id: &str) -> bool {
+        self.settlement.as_ref().is_some_and(|s| s.made(id))
+    }
+
     pub fn elapsed_moves(&self) -> u64 {
         self.elapsed_moves
     }
 
-    fn check_zones(&self) -> Result<()> {
+    fn check_zones(&self, initial_zone: &str) -> Result<()> {
         ensure!(
             !self.zones.is_empty() && self.zones.len() <= Self::MAX_ZONES,
             "invalid zone count"
         );
         ensure!(
-            self.visited_zones().any(|id| id == "valley")
+            self.visited_zones().any(|id| id == initial_zone)
                 && self.visited_zones().any(|id| id == self.active),
             "missing active or starting zone"
         );
@@ -342,7 +380,7 @@ impl<'a> World<'a> {
                 total.checked_add(usize::from(map.width()) * usize::from(map.height()))
             })
             .context("zone area overflow")?;
-        ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+        ensure!(tiles <= max_tiles(self.wave), "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             wave: self.wave,
@@ -368,6 +406,10 @@ impl<'a> World<'a> {
             pet_play: self.pet_play,
             pet_training: self.pet_training,
             mods: self.map.catalog().mod_hash(),
+            mod_order: self
+                .in_wave(super::gates::UI_WORLD_SETUP)
+                .then(|| self.map.catalog().mod_order_hash())
+                .flatten(),
             lua: self.lua_stats,
             #[cfg(feature = "lua")]
             lua_storage: self
@@ -430,6 +472,7 @@ impl<'a> World<'a> {
             feedback: Feedback {
                 damage_taken: self.damage_taken,
                 collapse: self.collapse,
+                struck: self.struck.clone(),
                 blocked_damage: self.blocked_damage,
                 damage_dealt: self.damage_dealt,
                 last_hit: self.last_hit,
@@ -440,6 +483,7 @@ impl<'a> World<'a> {
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
                 own_pickups: self.own_pickups.clone(),
+                dropped: self.last_drop,
                 rust: self.last_rust.clone(),
                 rising: self.rising,
                 faded: self
@@ -454,9 +498,10 @@ impl<'a> World<'a> {
                 treated: self.last_treated,
                 stopped_running: self.stopped_running,
                 peeked: self.peeked,
+                peeked_edge: self.peeked_edge,
             },
         };
-        s.check_zones()?;
+        s.check_zones(self.initial_zone_id())?;
         Ok(s)
     }
 
@@ -490,12 +535,13 @@ impl<'a> World<'a> {
         A: FnMut(&str, R) -> Result<Self>,
     {
         let native = self.map.native.is_some();
+        let initial_zone = self.initial_zone_id();
         ensure!(
             self.elapsed_moves == 0
-                && (self.zones.parked.is_empty() || native && self.active_zone() == "valley"),
+                && (self.zones.parked.is_empty() || native && self.active_zone() == initial_zone),
             "restore requires a fresh initial world"
         );
-        s.check_zones()?;
+        s.check_zones(initial_zone)?;
         ensure!(self.wave == s.wave, "changed wave rules");
         ensure!(self.pet_push == s.pet_push, "changed BN pet push rules");
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
@@ -534,11 +580,28 @@ impl<'a> World<'a> {
             "changed BN animal follower rules"
         );
         ensure!(
-            !native || self.visited_zones().eq(s.visited_zones()),
+            !native
+                || self
+                    .visited_zones()
+                    .filter(|id| !self.is_bare_floor(id))
+                    .eq(s.visited_zones().filter(|id| !s.made(id))),
             "changed BN floor set"
         );
+        // A save from Wave 14+ without scripts keeps working across data edits
+        // while the same mods stay in the same order. Earlier saves keep the
+        // exact mod content fingerprint check.
+        let catalog = self.map.catalog();
+        let hash = catalog.mod_hash();
+        let wave_mods = self.in_wave(super::gates::UI_WORLD_SETUP);
+        let expected_order = wave_mods.then(|| catalog.mod_order_hash()).flatten();
         ensure!(
-            s.mods == self.map.catalog().mod_hash(),
+            s.mod_order == expected_order
+                && (s.mods == hash
+                    || (wave_mods
+                        && s.lua.is_none()
+                        && s.mods.is_some()
+                        && hash.is_some()
+                        && s.mod_order.is_some())),
             "changed BN mod identities, order or content"
         );
         ensure!(
@@ -563,6 +626,9 @@ impl<'a> World<'a> {
         next.carriers = Default::default();
         next.drop_states = Default::default();
         next.features = s.features.clone();
+        if let Some(breeding) = &mut next.features.breeding {
+            breeding.forget_hallucinations();
+        }
         next.check_feature_waves()?;
         // The rules below compare the save with the body as it was handed over.
         next.control_baseline()?;
@@ -574,6 +640,16 @@ impl<'a> World<'a> {
         }
         next.restore_player(s)?;
         next.restore_unsaved(s.unsaved.as_ref())?;
+        // A direct restore of the starting area can skip the client's
+        // redraw pass. Rebuild the same marker before checking the journal.
+        if s.refuge_target().is_some()
+            && next.scenario_origin().is_some()
+            && next
+                .scenario_destination(super::community::REFUGEE_MISSION)
+                .is_none()
+        {
+            next.plan_scenario_refuge()?;
+        }
         next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
         // Asks for the hit points and the ridden animal of the save.
@@ -601,7 +677,7 @@ impl<'a> World<'a> {
             Some(crate::parallel::par_map_indexed(
                 &s.zones,
                 opts,
-                |_, area| (area.id != "valley").then(|| prepare_zone(&area.id)),
+                |_, area| (area.id != initial_zone).then(|| prepare_zone(&area.id)),
             ))
         } else {
             None
@@ -610,11 +686,13 @@ impl<'a> World<'a> {
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
             let slot = prepared.next().flatten();
-            let initial = if native {
-                self.native_source(&area.id)?
-            } else if let Some(made) = next.bare_floor_world(&area.id)? {
+            let initial = if let Some(made) =
+                next.bare_floor_world(&area.id, self.native_zone_origin(&area.id))?
+            {
                 made
-            } else if area.id == "valley" {
+            } else if native {
+                self.native_source(&area.id)?
+            } else if area.id == initial_zone {
                 self.clone()
             } else {
                 let pre = match slot {
@@ -646,7 +724,7 @@ impl<'a> World<'a> {
             tiles = tiles
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;
-            ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+            ensure!(tiles <= max_tiles(s.wave), "too many loaded tiles");
             // A phantasm neither lives nor dies, so it is no part of the kill count.
             generated += initial
                 .zombies
@@ -710,11 +788,7 @@ impl<'a> World<'a> {
                         && next.rescued_slot(&area.id) != Some(m.spawn_index)),
                 "a deactivated turret is still present"
             );
-            alive += zone
-                .monsters
-                .iter()
-                .filter(|m| m.summon.is_none() && !m.is_hallucination())
-                .count();
+            alive += zone.monsters.iter().filter(|m| !m.is_passing()).count();
             if active {
                 next.zones.active = Some(area.id.clone());
                 next.map = zone.map;
@@ -763,7 +837,9 @@ impl<'a> World<'a> {
         );
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
+        next.check_held_drinks()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.check_footing()?;
         next.validate_companion_orders()?;
         next.validate_carriers()?;
         if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {
@@ -808,6 +884,7 @@ impl<'a> World<'a> {
         );
         next.validate_mana()?;
         next.validate_features(self)?;
+        next.validate_distant_chat()?;
         next.pool_sprinkler_tanks();
         *self = next;
         Ok(())
@@ -840,10 +917,17 @@ impl<'a> World<'a> {
                     "skill rust requires newer rules"
                 );
                 ensure!(
+                    !learned.rust_changed || self.in_wave(super::gates::UI_WORLD_OPTIONS),
+                    "a changed skill rust requires newer rules"
+                );
+                ensure!(
                     !matches!(learned.rust_mode, Some(crate::character::SkillRust::Off)),
                     "invalid skill rust mode"
                 );
-                learned.validate(initial)?;
+                learned.validate_training(
+                    initial,
+                    self.scenario_origin().map(|_| self.map.catalog()),
+                )?;
                 ensure!(
                     self.in_wave(super::gates::SM_STAT_GROWTH) || learned.stat_growth.is_none(),
                     "stat growth requires a newer wave"
@@ -1025,6 +1109,18 @@ impl<'a> World<'a> {
             "invalid peeked square"
         );
         self.peeked = f.peeked;
+        ensure!(
+            f.peeked_edge.map_or(true, |dir| {
+                f.peeked.is_none()
+                    && self.in_wave(super::gates::UI_LOOK)
+                    && self.in_wave(super::gates::W_INTERIOR)
+                    && self.hp > 0
+                    && self.elapsed_moves > 0
+                    && self.can_peek_neighbor(dir)
+            }),
+            "invalid neighboring peek"
+        );
+        self.peeked_edge = f.peeked_edge;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
         ensure!(
@@ -1032,6 +1128,11 @@ impl<'a> World<'a> {
             "a collapse needs the rules of wave 2"
         );
         self.collapse = f.collapse;
+        ensure!(
+            f.struck.as_ref().map_or(true, |struck| struck.valid(data)),
+            "invalid sound of a blow"
+        );
+        self.struck = f.struck.clone();
         self.blocked_damage = f.blocked_damage;
         self.last_target = f
             .target
@@ -1054,6 +1155,16 @@ impl<'a> World<'a> {
             "invalid record of items picked up"
         );
         self.own_pickups.clone_from(&f.own_pickups);
+        ensure!(
+            f.dropped.map_or(true, |note| {
+                (1..=last).contains(&note.id)
+                    && note.units > 0
+                    && note.began <= s.elapsed_moves
+                    && self.map.at(note.at).is_some()
+            }),
+            "invalid record of a drop"
+        );
+        self.last_drop = f.dropped;
         ensure!(
             f.rust.windows(2).all(|ids| ids[0] < ids[1])
                 && f.rust.iter().all(|&id| self.valid_rust(id)),
@@ -1176,5 +1287,75 @@ mod parallel_tests {
                 assert_eq!(err_run(opts), base_err, "threads={threads} order={order:?}");
             }
         }
+    }
+
+    /// Checks: `FLIGHT_MAX_TILES` (`1 << 25`) raises the snapshot save/restore
+    /// tile cap only from `V_FLIGHT` on, leaving `0.220.0` at `MAX_TILES`
+    /// (`1 << 22`) while fitting 2,048 120×120 areas. Why: flying across
+    /// 1,000+ areas exceeds 2²² tiles, while pre-flight saves keep the older
+    /// limit. How: assert `max_tiles` and capacity math, then save and restore
+    /// 257 zones of 128×128 tiles (4,210,688 > 2²²) at `0.220.0` and `CURRENT`.
+    #[test]
+    fn flight_tile_budget_gates_save_and_restore() {
+        let pre = Wave::of_release("0.220.0").unwrap();
+        assert_eq!(max_tiles(None), MAX_TILES);
+        assert_eq!(max_tiles(Some(pre)), MAX_TILES);
+        assert_eq!(max_tiles(Some(Wave::CURRENT)), FLIGHT_MAX_TILES);
+        assert_eq!(FLIGHT_MAX_TILES, 1 << 25);
+        const _: () = assert!(2048 * 120 * 120 <= FLIGHT_MAX_TILES);
+
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".".repeat(128); 128],
+            "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let big = spec.build(data).unwrap();
+        let zone = Arc::new(crate::world::zones::Zone {
+            map: big.clone(),
+            player: Point { x: 0, y: 0 },
+            ground: crate::world::items::Ground::empty(),
+            monsters: Vec::new(),
+            unplaced: 0,
+            charger: None,
+            paused_at: 0,
+        });
+        let make = |wave: Wave| {
+            let mut w = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            for i in 0..256 {
+                w.zones.parked.insert(format!("z{i}"), Arc::clone(&zone));
+            }
+            w
+        };
+
+        let old = make(pre);
+        let err = old.snapshot().unwrap_err().to_string();
+        assert!(err.contains("too many loaded tiles"), "{err}");
+
+        let flying = make(Wave::CURRENT);
+        let snap = flying.snapshot().unwrap();
+        let mut into = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+        into.enable_wave(Wave::CURRENT).unwrap();
+        into.restore_snapshot(&snap, |_| {
+            let mut z = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+            z.enable_wave(Wave::CURRENT).unwrap();
+            Ok(z)
+        })
+        .unwrap();
+
+        let mut old_into = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+        old_into.enable_wave(pre).unwrap();
+        let mut downgraded = snap;
+        downgraded.wave = Some(pre);
+        let rerr = old_into
+            .restore_snapshot(&downgraded, |_| {
+                let mut z = World::new(big.clone(), Point { x: 0, y: 0 }).unwrap();
+                z.enable_wave(pre).unwrap();
+                Ok(z)
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(rerr.contains("too many loaded tiles"), "{rerr}");
     }
 }

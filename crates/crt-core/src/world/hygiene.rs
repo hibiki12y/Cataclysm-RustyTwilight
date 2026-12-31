@@ -16,7 +16,7 @@ use crate::{
         work::{Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
         World, MOVES_PER_TURN,
     },
-    Point,
+    FieldKind, Item, Point,
 };
 
 const SECOND: u32 = MOVES_PER_TURN;
@@ -42,6 +42,22 @@ impl WashMode {
             "shower" => Some(Self::Shower),
             "bath" => Some(Self::Bath),
             _ => None,
+        }
+    }
+
+    /// The words of BN `get_activity_label` and `get_fixture_label`.
+    fn labels(self) -> [(&'static str, &'static str); 2] {
+        match self {
+            Self::Shower => [("샤워", "shower"), ("샤워기", "shower")],
+            Self::Bath => [("목욕", "bath"), ("욕조", "bathtub")],
+        }
+    }
+
+    /// The Korean name of the wash as an object.
+    fn washed(self) -> &'static str {
+        match self {
+            Self::Shower => "샤워를",
+            Self::Bath => "목욕을",
         }
     }
 
@@ -126,6 +142,90 @@ fn fixture_at(world: &World<'_>, pos: Point) -> Option<(WashMode, Source)> {
         _ => None,
     }
 }
+
+/// The stains that keep a survivor out of a washing place.
+const BLOOD: [FieldKind; 8] = [
+    FieldKind::Blood,
+    FieldKind::GibsFlesh,
+    FieldKind::BloodVeggy,
+    FieldKind::GibsVeggy,
+    FieldKind::BloodInsect,
+    FieldKind::GibsInsect,
+    FieldKind::BloodInvertebrate,
+    FieldKind::GibsInvertebrate,
+];
+
+/// A shower or a bathtub as BN's menu sees it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WashPlace {
+    pub bath: bool,
+    /// The water is cold, and it can be warmed.
+    pub cold: bool,
+    /// How many of the nine squares are bloody.
+    pub bloody: u32,
+    /// The soap that a wash with a cleanser uses.
+    pub soap: Option<Item>,
+}
+
+fn bloody_squares(world: &World<'_>, center: Point) -> Vec<Point> {
+    let near = |n: u16| n.saturating_sub(1)..=n.saturating_add(1);
+    near(center.y)
+        .flat_map(|y| near(center.x).map(move |x| Point { x, y }))
+        .filter(|&p| world.map.at(p).is_some())
+        .filter(|&p| BLOOD.iter().any(|&kind| world.field_at(p, kind) > 0))
+        .collect()
+}
+
+impl World<'_> {
+    /// The shower or the bathtub on this square.
+    pub fn wash_place(&self, at: Point) -> Option<WashPlace> {
+        let (mode, _) = fixture_at(self, at)?;
+        Some(WashPlace {
+            bath: mode == WashMode::Bath,
+            cold: is_cold_weather(self),
+            bloody: bloody_squares(self, at).len() as u32,
+            soap: find_cleanser(self, at)
+                .and_then(|id| self.instance(id))
+                .map(|it| it.kind),
+        })
+    }
+}
+
+/// BN `clean_bloody_room`, which takes no time.
+pub(in crate::world) const CLEAN: Job = Job {
+    id: "wash_clean",
+    wave: gates::SM_HYGIENE_BLOOD,
+    name: ("피 씻어내기", "Clean the blood away"),
+    choices: |world, worker, target| {
+        let bloody = worker == Worker::Survivor
+            && matches!(target, Target::Here)
+            && world.wash_place(world.player).is_some_and(|w| w.bloody > 0);
+        bloody.then(Choice::default).into_iter().collect()
+    },
+    plan: |world, _| match world.wash_place(world.player) {
+        Some(place) if place.bloody > 0 => Ok(Plan::default()),
+        _ => Err(Words::new("닦을 피가 없습니다.", "There is no blood here.")),
+    },
+    finish: |world, _| {
+        let Some((mode, _)) = fixture_at(world, world.player) else {
+            return Ok(Finish::default());
+        };
+        for p in bloody_squares(world, world.player) {
+            for kind in BLOOD {
+                world.remove_field(p, kind);
+            }
+        }
+        let [_, (ko, en)] = mode.labels();
+        Ok(Finish {
+            said: vec![Words::new(
+                format!("{ko}에서 피를 씻어냅니다."),
+                format!("You clean the blood from the {en}."),
+            )],
+            ..Finish::default()
+        })
+    },
+    ..Job::PLAIN
+};
 
 fn parse_pick(pick: &str) -> Option<(bool, bool)> {
     match pick {
@@ -335,24 +435,22 @@ fn consume_cleanser(world: &mut World<'_>, id: u64) {
     }
 }
 
-fn wet_towel(world: &mut World<'_>, pos: Point) {
-    let Some(towel) = world.items_in_reach(pos).find(|&id| {
+/// Dry the survivor with a towel in reach. `None` if there is no dry one.
+fn wet_towel(world: &mut World<'_>, pos: Point) -> Option<()> {
+    let towel = world.items_in_reach(pos).find(|&id| {
         world
             .instance(id)
             .is_some_and(|it| world.item_id(it.kind) == "towel")
-    }) else {
-        return;
-    };
-    let Some(wet) = world.map().catalog().item_kind("towel_wet") else {
-        return;
-    };
-    let position = world.instance(towel).and_then(|it| it.position);
+    })?;
+    let wet = world.map().catalog().item_kind("towel_wet")?;
+    let position = world.instance(towel)?.position;
     let inserted = world
         .insert_items(wet, 1, position)
         .or_else(|_| world.insert_items(wet, 1, Some(pos)));
     if inserted.is_ok() {
         world.dismiss_item(towel);
     }
+    Some(())
 }
 
 impl World<'_> {
@@ -445,25 +543,73 @@ fn wash_plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
             "Warm water is only needed in cold weather.",
         ));
     }
+    let bloody = bloody_squares(world, world.player).len();
+    if bloody > 0 && world.in_wave(gates::SM_HYGIENE_BLOOD) {
+        let [_, (ko, en)] = mode.labels();
+        return Err(Words::new(
+            format!("{ko}이(가) 너무 피투성이라 이대로는 쓸 수 없습니다. 피가 {bloody} 타일에 덮여있으니 먼저 닦으세요."),
+            format!("This {en} is too bloody to use.  Blood covers {bloody} tile(s).  Clean it first."),
+        ));
+    }
     if choose_water(world, world.player, source, mode.water_charges()).is_none() {
-        return Err(world.wash_water_shortage(world.player, mode.water_charges()));
+        return Err(water_shortage(world, mode, source));
     }
     if warm && available_power(world, world.player, source) < mode.power_cost() {
-        return Err(Words::new(
-            "온수를 데울 전력이 부족합니다.",
-            "Not enough power for warm water.",
-        ));
+        return Err(power_shortage(world, mode, source));
     }
     if cleanse && find_cleanser(world, world.player).is_none() {
         return Err(Words::new(
-            "세정제가 필요합니다.",
-            "Need a body cleanser nearby or carried.",
+            "인근에 있거나 소지 중인 바디워시 1개가 있어야 깨끗하게 씻을 수 있습니다.",
+            "Need 1 body cleanser nearby or in inventory to cleanse yourself.",
         ));
     }
     Ok(Plan {
         moves: mode.duration_moves(),
         ..Plan::default()
     })
+}
+
+/// BN `build_water_failure_message`. A charge is a quarter litre.
+fn water_shortage(world: &World<'_>, mode: WashMode, source: Source) -> Words {
+    let pos = world.player;
+    let (clean, regular) = world
+        .wash_network(pos)
+        .filter(|_| source == Source::Fixture)
+        .map_or_else(
+            || {
+                let at = |liquid| available_liquid(world, pos, source, liquid);
+                (at("water_clean"), at("water"))
+            },
+            |omt| world.network_water(omt),
+        );
+    let [need, clean, regular] = [mode.water_charges(), clean, regular].map(|n| f64::from(n) / 4.0);
+    let [(_, en), _] = mode.labels();
+    Words::new(
+        format!(
+            "{need:.1} L의 물이 있어야 {} 시도할 수 있습니다. 잔량: 깨끗한 물 {clean:.1} L / 일반 물 {regular:.1} L.",
+            mode.washed()
+        ),
+        format!("Need {need:.1} L of water for a {en}, currently: {clean:.1} L clean / {regular:.1} L regular."),
+    )
+}
+
+/// The refusals of BN for a warm wash.
+fn power_shortage(world: &World<'_>, mode: WashMode, source: Source) -> Words {
+    let pos = world.player;
+    let need = mode.power_cost();
+    let have = available_power(world, pos, source);
+    let [(ko, en), _] = mode.labels();
+    let grid = source == Source::Fixture && world.wash_network(pos).is_some();
+    if grid && world.grid_at(pos).is_none() {
+        return Words::new(
+            format!("전력 {need}이(가) 충전된 전력망이 있어야 {ko} 물을 데울 수 있습니다. 현재 전력망이 없습니다."),
+            format!("Need an electric grid with {need} power for a warm {en}, currently: no grid."),
+        );
+    }
+    Words::new(
+        format!("전력 {need}이(가) 있어야 {ko} 물을 데울 수 있습니다. 현재 전력은 {have}입니다."),
+        format!("Need {need} power for a warm {en}, currently: {have}."),
+    )
 }
 
 fn wash_start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
@@ -484,9 +630,13 @@ fn wash_start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
         );
         drain_power(world, pos, source, mode.power_cost());
     }
+    let mut soap = None;
     if cleanse {
         let cleanser =
             find_cleanser(world, pos).ok_or_else(|| anyhow::anyhow!("missing body cleanser"))?;
+        soap = world
+            .instance(cleanser)
+            .map(|it| world.item_id(it.kind).to_owned());
         consume_cleanser(world, cleanser);
     }
     drain_liquid(world, pos, source, water, mode.water_charges());
@@ -497,6 +647,9 @@ fn wash_start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
         "clean_water": clean_water,
         "cleansed": cleanse,
     });
+    if let Some(soap) = soap {
+        work.notes["soap"] = soap.into();
+    }
     Ok(())
 }
 
@@ -542,15 +695,86 @@ fn wash_finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             capped: false,
         });
     }
-    wet_towel(world, world.player);
-    Ok(Finish::default())
+    if world.in_wave(gates::W_WASH_HEAT) {
+        let noted = |key: &str| work.notes.get(key).and_then(Value::as_bool) == Some(true);
+        if noted("warm") || noted("cold_wash") {
+            world.wash_temperature(noted("warm"));
+        }
+    }
+    let dried = wet_towel(world, world.player).is_some();
+    if !dried && world.in_wave(gates::SM_HYGIENE_BLOOD) {
+        world.drench();
+    }
+    let soap = work.notes.get("soap").and_then(Value::as_str);
+    let soap = soap
+        .and_then(|id| world.map().catalog().item_definition(id))
+        .map(|def| def.name.as_str());
+    Ok(Finish {
+        said: vec![refreshed(mode, &work.notes, cleansed, soap, dried)],
+        ..Finish::default()
+    })
 }
 
-fn wash_check(_world: &World<'_>, work: &Work) -> Result<()> {
+/// What BN says at the end. Work of an older save does not know its soap.
+fn refreshed(
+    mode: WashMode,
+    notes: &Value,
+    cleansed: bool,
+    soap: Option<&str>,
+    dried: bool,
+) -> Words {
+    let set = |key: &str| notes.get(key).and_then(Value::as_bool) == Some(true);
+    let (warm_ko, warm_en) = match (set("warm"), set("cold_wash")) {
+        (true, _) => ("따뜻한 ", "warm "),
+        (_, true) => ("차가운 ", "cold "),
+        _ => ("", ""),
+    };
+    let [(ko, en), _] = mode.labels();
+    let mut words = (
+        format!("{warm_ko}{ko}을(를) 마치자 몸에 활기가 돌아옵니다."),
+        format!("You finish your {warm_en}{en} feeling refreshed."),
+    );
+    if cleansed {
+        words.0 += &soap.map_or_else(
+            || " 바디워시를 이용해 몸을 깨끗하게 씻었습니다.".to_owned(),
+            |soap| format!(" {soap}(을)를 이용해 몸을 깨끗하게 씻었습니다."),
+        );
+        words.1 += &soap.map_or_else(
+            || "  You cleansed yourself.".to_owned(),
+            |soap| format!("  You cleansed yourself with {soap}."),
+        );
+    }
+    let (ko, en) = if dried {
+        (" 수건으로 몸을 닦았습니다.", "  You dry off with towel.")
+    } else {
+        (
+            " 마른 수건이 없어 몸이 축축하게 젖은 상태입니다.",
+            "  Without a dry towel, you are soaked.",
+        )
+    };
+    words.0 += ko;
+    words.1 += en;
+    Words::new(words.0, words.1)
+}
+
+fn wash_check(world: &World<'_>, work: &Work) -> Result<()> {
     let Some(obj) = work.notes.as_object() else {
         bail!("wash_self notes must be an object");
     };
-    ensure!(obj.len() == 5, "unexpected wash_self notes");
+    let soap = obj.get("soap");
+    ensure!(
+        obj.len() == 5 + usize::from(soap.is_some()),
+        "unexpected wash_self notes"
+    );
+    ensure!(
+        soap.map_or(true, |id| {
+            obj.get("cleansed").and_then(Value::as_bool) == Some(true)
+                && id
+                    .as_str()
+                    .is_some_and(|id| world.map().catalog().item_definition(id).is_some())
+        }),
+        "invalid soap"
+    );
     let mode = obj.get("mode").and_then(Value::as_str);
     ensure!(
         mode.and_then(WashMode::from_id).is_some(),
@@ -597,7 +821,7 @@ fn kit_plan(
     }
     if world.ridden_animal().is_some() {
         return Err(Words::new(
-            "타고 있는 동안에는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted.",
         ));
     }

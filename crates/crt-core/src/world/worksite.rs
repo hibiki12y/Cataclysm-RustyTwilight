@@ -3,7 +3,10 @@
 //! Git keeps the lines of both branches here, so add nothing but rows and `mod`
 //! lines.
 
-mod dig;
+pub(in crate::world) mod alien;
+mod bars;
+pub(in crate::world) mod dig;
+mod examine;
 mod forage;
 mod hacking;
 pub(in crate::world) mod interior;
@@ -13,6 +16,7 @@ mod logging;
 pub(in crate::world) mod machines;
 mod marloss;
 mod payment;
+pub(in crate::world) mod portal;
 mod pry;
 mod temple;
 
@@ -57,11 +61,16 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::CURTAIN_TEAR,
     &interior::LIGHT_SWITCH,
     &interior::SIGN,
+    &interior::OPEN_SAFE,
+    &interior::TRANSFORM,
     &payment::ATM,
     &payment::VENDING,
     &payment::SLOT,
     &payment::GAS_PAY,
     &payment::GAS_PUMP,
+    &alien::NERVES,
+    &alien::SPORES,
+    &bars::SLIP,
     &marloss::HARVEST,
     &ledge::LEAP,
     &ledge::CLIMB_DOWN,
@@ -83,6 +92,9 @@ pub(super) const JOBS: &[&Job] = &[
     &super::settlement::fluid::fixtures::FILL,
     &super::settlement::fluid::fixtures::ASSIGN,
     &super::settlement::fluid::fixtures::UNASSIGN,
+    &super::settlement::fluid::sources::DRINK,
+    &super::settlement::fluid::sources::FILL,
+    &super::settlement::fluid::sources::POUR,
     &super::settlement::fluid::plumbing::ASSIGN,
     &super::settlement::fluid::plumbing::UNASSIGN,
     &machines::NANOFAB,
@@ -96,4 +108,7 @@ pub(super) const JOBS: &[&Job] = &[
     &hacking::SWIPE,
     &hacking::PRESS_MASK,
     &hacking::LOCK_DOORS,
+    &interior::EXTINGUISH,
+    &portal::CLOSE,
+    &portal::SACRIFICE,
 ];

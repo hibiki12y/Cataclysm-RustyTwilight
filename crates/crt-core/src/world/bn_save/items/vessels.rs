@@ -1,7 +1,8 @@
 //! What an item contains: one liquid in a vessel, or solid items that stay
 //! inside it. A warning names the items that CRT must place beside it.
-use super::{children, Inventory, Row, StartingItem};
+use super::{children, CarrierScope, Inventory, Row, StartingItem, IN_HAND};
 use crate::character::FittedToolMod;
+use crate::world::items::{fits_liquid, standing_vessel};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -32,6 +33,19 @@ impl Inventory<'_> {
         else {
             return Ok(None);
         };
+        if standing_vessel(def) {
+            ensure!(
+                self.native_world
+                    && crate::Wave::CURRENT.reaches(crate::gates::B_OPEN_VESSELS)
+                    && row.depth == 0
+                    && (matches!(self.carrier_scope, Some(CarrierScope::Ground { .. }))
+                        || flag == Some(IN_HAND))
+                    && children(child)?.is_empty()
+                    && super::count(child)?
+                        .map_or(true, |n| (1..=u32::from(u16::MAX)).contains(&n)),
+                "invalid liquid stack"
+            );
+        }
         let mut item = self.without_carrier_path(|inv| inv.item(child, flag, row.depth + 1))?;
         // A portable vessel holds at most 65,535 charges in CRT.
         let named = item.charges.unwrap_or_else(|| {
@@ -45,13 +59,7 @@ impl Inventory<'_> {
             u16::MAX
         });
         item.charges = Some(u32::from(n));
-        ensure!(
-            n > 0
-                && (slot.seals || def.unseals_into.is_some() || def.opened_package)
-                && slot.watertight
-                && content.volume_for(n) <= slot.capacity_ml,
-            "invalid liquid stack"
-        );
+        ensure!(fits_liquid(def, content, n), "invalid liquid stack");
         // The vessel has no row of its own, so its damage rides in its state.
         let vessel_damage = if super::wear::exact() {
             vessel.damage.take()
@@ -63,7 +71,9 @@ impl Inventory<'_> {
                 .insert("Liquid container wear was omitted.".into());
         }
         if !slot.seals && def.unseals_into.is_none() {
-            item.flags.insert("bn_opened".into());
+            if def.opened_package {
+                item.flags.insert("bn_opened".into());
+            }
         } else if !slot.seals {
             item.flags.insert("bn_sealed".into());
             let opened = def

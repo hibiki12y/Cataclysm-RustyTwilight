@@ -23,20 +23,37 @@ impl View {
         self.language.terrain_or_furniture_name(obj)
     }
 
+    /// Older shelter survivors can have an occupation in place of a name.
+    pub(super) fn inspected_resident<'a>(&self, mission: &'a Mission, name: &'a str) -> &'a str {
+        if mission.scenario_world() {
+            self.language.resident_name(&mission.world, name)
+        } else {
+            name
+        }
+    }
+
     pub(crate) fn inspect(&self, mission: &Mission, pos: Point) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &mission.world;
         let gaze = world.gaze();
         let visible = gaze.sees(pos);
+        if world.electrosense().contains(&pos) {
+            return tr(
+                "전자기 개체가 있는게 느껴집니다.",
+                "You sense an electric critter.",
+            )
+            .into();
+        }
         if world.antennae_sense(pos) {
-            return tr("생물의 기척", "You sense a critter.").into();
+            return tr("어떤 개체가 있는게 느껴집니다.", "You sense a critter.").into();
         }
         if world.senses_enabled() && !visible {
             if world.warmth().contains(&pos) {
-                return tr("뭔가 따뜻한 것이 보입니다.", "You see something warm.").into();
+                return tr("무언가 따뜻한 것이 느껴집니다.", "You see something warm.").into();
             }
             return if let Some(ch) = world.remembered(pos) {
-                format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
+                let kind = Self::memory_top(world, world.remembered_kind(pos));
+                self.memory_text("  ", ch, kind)
             } else {
                 tr("보이지 않습니다.", "Out of sight").into()
             };
@@ -71,10 +88,10 @@ impl View {
             if let Some(npc) = world.npc_at(pos) {
                 return format!(
                     "{}  {} HP  {}",
-                    npc.name,
+                    self.inspected_resident(mission, &npc.name),
                     npc.hp,
                     if npc.hostile {
-                        tr("적대", "Hostile")
+                        tr("적대적", "Hostile")
                     } else {
                         tr("이웃", "Neighbor")
                     }

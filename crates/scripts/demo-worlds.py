@@ -143,11 +143,13 @@ def survivors(root):
 
     # The 1,000 requested lumps arrive loose. Step off the starting
     # square and back to collect the overflow before heading to the gate.
+    # They weigh 530 kg, and nobody lifts more than four times the capacity
+    # of 13 kg and 4 kg for each point of strength.
     character(
         root / "rider.sav",
         turn=43200,
         name="Rider",
-        str_max=16,
+        str_max=32,
         dex_max=14,
         per_max=10,
         stamina=10000,
@@ -269,6 +271,56 @@ def occupied_bike(world, *, driving):
     for part, actor in [(1, 1), (6, 2)]:
         bike["parts"][part].update(flags=1, passenger_id=actor)
     submap(world, vehicles=[bike])
+
+
+def airborne(world):
+    """An electric helicopter flies east two floors above a meadow."""
+
+    def part(name, base, dx=0, **extra):
+        return dict(id=name, base=item(base), mount_dx=dx, mount_dy=0, **extra)
+
+    character(
+        world / "test.sav",
+        (2405, 2406, 2),
+        turn=43200,
+        in_vehicle=True,
+        controlling_vehicle=True,
+    )
+    overmap(world)
+    battery = part("storage_battery", "storage_battery", -1)
+    battery["base"]["charges"] = 50_000
+    craft = dict(
+        type="SmallFlier1",
+        name="Wasp",
+        owner="your_followers",
+        posx=5,
+        posy=6,
+        faceDir=0,
+        velocity=358,
+        engine_on=True,
+        flying=True,
+        parts=[
+            part("frame_cross", "frame"),
+            part("seat", "seat", flags=1, passenger_id=1),
+            part("controls", "vehicle_controls"),
+            part("frame_cross", "frame", -1),
+            part("engine_electric_large", "motor_large", -1),
+            part("small_civilian_rotors", "small_helicopter_rotor", -1),
+            battery,
+        ],
+    )
+    for z in range(3):
+        terrain = [["t_open_air" if z else "t_grass", 144]]
+        for tile_x in range(99, 103):
+            for tile_y in range(99, 103):
+                chunks = [
+                    dict(version=30, coordinates=[x, y, z], terrain=terrain)
+                    for x in (2 * tile_x, 2 * tile_x + 1)
+                    for y in (2 * tile_y, 2 * tile_y + 1)
+                ]
+                if (tile_x, tile_y, z) == (100, 100, 2):
+                    chunks[0]["vehicles"] = [craft]
+                map_tile(world, tile_x, tile_y, z, chunks)
 
 
 def cable_bikes(world):
@@ -463,6 +515,45 @@ def food_truck(world, *, second_pair=False):
             ]
         )
     submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[truck])
+
+
+def double_decker(world):
+    """A short bus with two decks. The survivor stands on its stairs."""
+
+    def part(name, base, x, y, z, **state):
+        return dict(
+            id=name, base=item(base), mount_dx=x, mount_dy=y, mount_dz=z, **state
+        )
+
+    character(world / "test.sav", (-6, -6, 0), turn=43200)
+    parts = []
+    for x in range(4):
+        for y in range(2):
+            decks = [("aisle_horizontal", "sheet_metal", {})] * 2
+            if x == 0:
+                stored = dict(items=[item("rock")]) if y == 0 else {}
+                decks = [("seat", "seat", {}), ("trunk_floor", "cargo_aisle", stored)]
+            elif (x, y) == (2, 1):
+                decks = [
+                    ("vehicle_stairs", "vehicle_stairs", {}),
+                    ("vehicle_stair_landing", "vehicle_stairs", {}),
+                ]
+            for z, (name, base, state) in enumerate(decks):
+                parts.append(part("frame_horizontal_2", "frame", x, y, z))
+                parts.append(part(name, base, x, y, z, **state))
+    bus = dict(
+        type="bus_double_decker",
+        name="Twins",
+        posx=4,
+        posy=5,
+        faceDir=0,
+        pivot=[0, 0, 0],
+        parts=parts,
+    )
+    submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[bus])
+    # BN does not save a floor of open air. The overmap says what is there.
+    ground = ["empty_rock"] * 10 + ["field"] + ["open_air"] * 10
+    write(world / "o.-1.-1", dict(layers=[[[name, 180 * 180]] for name in ground]))
 
 
 def zombie():
@@ -1032,15 +1123,19 @@ def pet_orders(dest):
 
 
 def pet_bags(dest):
-    """Compare a second carried bag with an original bag containing two items."""
-    for name in ["pet_bag", "pet_packed"]:
+    """Offer bags with and without spare storage, then unload a packed dog."""
+    for name in ["pet_bag", "pet_bag_room", "pet_packed"]:
         world = dest / name
         dog = pet_dog(
             (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
         )
         dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        worn = [item("backpack")]
         inventory = [item("fanny"), item("purse")]
-        if name == "pet_packed":
+        if name == "pet_bag_room":
+            # The waist pack can hold the purse if the backpack comes off.
+            worn.append(inventory.pop(0))
+        elif name == "pet_packed":
             dog.update(storage_item=item("fanny"), inv=[item("rock"), item("rope_6")])
             dog["effects"]["has_bag"] = effect("has_bag", 1)
             inventory = []
@@ -1049,7 +1144,7 @@ def pet_bags(dest):
             (2405, 2405, 0),
             monsters=[dog],
             turn=43200,
-            worn=[item("backpack")],
+            worn=worn,
             inv=inventory,
         )
         submap(world)
@@ -2520,7 +2615,11 @@ def death_effects(dest):
 
 
 def death_spawns(dest):
-    """A single cut reveals a brood, a second generation or a shared truce."""
+    """A single cut reveals a brood, a second generation or a shared truce.
+
+    A step only changes places with an ally, so the truce ends in a reach
+    attack. That needs a long weapon.
+    """
     for name, kind in (
         ("split_worm", "mon_worm"),
         ("split_blob", "mon_blob_large"),
@@ -2542,7 +2641,7 @@ def death_spawns(dest):
             [parent],
             turn=43200,
             worn=[item("backpack")],
-            weapon=item("katana"),
+            weapon=item("naginata" if name == "split_truce" else "katana"),
             skills={"melee": 7, "cutting": 7},
             stamina=10000,
         )
@@ -2836,6 +2935,7 @@ def main():
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
+        double_decker(dest / "double_decker")
         mounts(dest / "mounts")
         companions(dest)
         turrets(dest)
@@ -2855,6 +2955,7 @@ def main():
         tank_water(dest / "tank_water")
         occupied_bike(dest / "driver", driving=True)
         occupied_bike(dest / "passenger", driving=False)
+        airborne(dest / "airborne")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

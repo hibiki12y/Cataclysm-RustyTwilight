@@ -82,6 +82,76 @@ fn missing_files_are_silent() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A scenario uses an installed mod's tile labels and sanitized details,
+/// then the bundled Korean text for other squares in the same game.
+#[test]
+fn scenario_tiles_prefer_installed_names_and_descriptions() {
+    use crt_core::Described;
+    let data = &crate::client::tests::checkout().0;
+    let dead = data.terrain("t_grass_dead").unwrap();
+    let detail = data.description(Described::Terrain, &dead.id).unwrap();
+    let catalog = po("dead grass", "시든 잔디")
+        + &format!("\nmsgid \"{detail}\"\nmsgstr \"<color_green>번역된 설명</color>\"\n");
+    let root = folder("scenario-tiles", &[("mod/lang/ko.po", catalog.as_bytes())]);
+    let mut all = languages(&root, &[&root.join("mod")]);
+    all.enable_survivor_names();
+    let (ko, notices) = all.open(named("ko_KR"));
+    assert!(notices.is_empty());
+    assert_eq!(ko.terrain_or_furniture_name(dead), "시든 잔디");
+    assert_eq!(
+        ko.catalog_description(data, Described::Terrain, &dead.id)
+            .unwrap(),
+        "번역된 설명"
+    );
+    assert_eq!(
+        ko.terrain_or_furniture_name(data.furniture("f_locker").unwrap()),
+        "사물함"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Install a mod beside the offline scenario dictionary. Its translated
+/// description wins and its markup is stripped before the result is shown.
+#[test]
+fn scenario_inventory_honors_installed_names_and_descriptions() {
+    use crate::{
+        client::{status::Status, tests::shelter},
+        view::snapshot::Snapshot,
+    };
+    use crt_core::Described;
+    let data = &crate::client::tests::checkout().0;
+    let detail = data.description(Described::Item, "lighter").unwrap();
+    let catalog = po("Aluminum", "알루미늄 합금")
+        + &format!("\nmsgid \"{detail}\"\nmsgstr \"<color_green>번역한 라이터</color>\"\n");
+    let root = folder("scenario-gear", &[("mod/lang/ko.po", catalog.as_bytes())]);
+    let mut all = languages(&root, &[&root.join("mod")]);
+    all.enable_survivor_names();
+    let (ko, notices) = all.open(named("ko_KR"));
+    assert!(notices.is_empty());
+    let mut game = shelter();
+    game.scenario_action("inventory").unwrap();
+    let lighter = data.item_kind("lighter").unwrap();
+    let mut rows = game.menu.rows(&game.mission.world, game.mode).into_iter();
+    game.menu.id = rows.find(|it| it.kind == lighter).map(|it| it.id);
+    let snapshot = Snapshot::for_web(&game, Status::default(), ko);
+    let inventory = serde_json::to_value(snapshot.inventory.unwrap()).unwrap();
+    let details = &inventory["details"];
+    assert_eq!(details["description"], "번역한 라이터");
+    assert!(
+        details["sections"][0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| {
+                line.as_str().is_some_and(|s| {
+                    s.contains("알루미늄 합금</color>, <color_light_blue>플라스틱<")
+                })
+            }),
+        "{details}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// A broken MO gives one notice, hides the PO of the same name (BN takes the
 /// first file that exists) and leaves the files of the mods alone.
 #[test]
@@ -177,5 +247,27 @@ fn screen_text_and_snapshot_names() {
             id => id,
         };
         assert_eq!(name, expected);
+    }
+}
+
+/// What: the terminal asks for the Korean names of a world of Bright Nights
+/// without any file. Why: only the web did, so the terminal showed English
+/// names (#167). How: open Korean for such a world and for an older campaign.
+#[test]
+fn worlds_of_bright_nights_have_korean_names_without_files() {
+    use crate::client::tests::{campaign, shelter};
+    let data = &crate::client::tests::checkout().0;
+    let locker = data.furniture("f_locker").unwrap();
+    let old = campaign(Default::default(), None);
+    for (game, bundled) in [(shelter(), true), (old, false)] {
+        let mut all = Languages::new(Path::new(""), None);
+        all.enable_names_of(&game.mission);
+        let (en, _) = all.open(named("en_US"));
+        assert_eq!(en, Language::En);
+        let (ko, _) = all.open(named("ko_KR"));
+        assert_eq!(matches!(ko, Language::Loaded(_)), bundled);
+        if bundled {
+            assert_eq!(ko.terrain_or_furniture_name(locker), "사물함");
+        }
     }
 }

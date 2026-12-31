@@ -1,5 +1,16 @@
 //! The look screen: the list of what is in view, the squares, the comparison
 //! and the peek. Only the peek takes time and is recorded.
+mod interaction;
+mod priority;
+pub(crate) use interaction::{
+    dispose::{Disposal, Next, POUR_OUT},
+    nearby_with_edges, NearbyTab, DROP, EXAMINE, JUMP, LIST_ITEMS, PEEK, PICKUP, SMASH,
+};
+pub(crate) use priority::{item_expression, Priority};
+
+#[cfg(test)]
+mod tests;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Point, World};
 
@@ -35,6 +46,16 @@ pub(crate) enum Key {
     Item(u64),
     Monster(u64),
     Npc(u32),
+    /// Read-only locations outside the active map. Their spawn indices and
+    /// local coordinates can coincide with a different creature nearby.
+    EdgeMonster([i16; 2]),
+    EdgeNpc([i16; 2]),
+    /// The visible object at these signed coordinates, never an active-area id.
+    EdgeItem([i16; 2]),
+    EdgeBody([i16; 2]),
+    EdgeVehicle([i16; 2]),
+    /// Coordinates relative to the active map, never a local interaction.
+    EdgeSquare([i16; 2]),
     /// A vehicle with the square of the part that the row shows. A choice has
     /// ended a peek, so the square cannot be found again.
     Vehicle(u32, Point),
@@ -59,6 +80,14 @@ fn point(value: u64) -> Point {
     }
 }
 
+fn signed_square([x, y]: [i16; 2]) -> u64 {
+    u64::from(y as u16) << 16 | u64::from(x as u16)
+}
+
+fn signed_point(value: u64) -> [i16; 2] {
+    [value as i16, (value >> 16) as i16]
+}
+
 impl Key {
     pub(crate) fn id(self) -> u64 {
         let (kind, value) = match self {
@@ -78,8 +107,29 @@ impl Key {
             Key::Compare(id) => (10, id),
             Key::Figure(n) => (11, u64::from(n)),
             Key::Text(n) => (12, u64::from(n)),
+            Key::EdgeMonster(at) => (13, signed_square(at)),
+            Key::EdgeNpc(at) => (14, signed_square(at)),
+            // Preserve the original square id. The next two bits distinguish
+            // objects that can share its position in the nearby list.
+            Key::EdgeSquare(at) => (15, signed_square(at)),
+            Key::EdgeItem(at) => (15, 1 << 32 | signed_square(at)),
+            Key::EdgeBody(at) => (15, 2 << 32 | signed_square(at)),
+            Key::EdgeVehicle(at) => (15, 3 << 32 | signed_square(at)),
         };
         value << 4 | kind
+    }
+
+    /// A V row beyond the active map must keep its signed coordinates
+    /// through selection, the preview reticle and a round trip through LOOK.
+    pub(crate) fn nearby_edge(self) -> Option<[i16; 2]> {
+        match self {
+            Key::EdgeMonster(at)
+            | Key::EdgeNpc(at)
+            | Key::EdgeItem(at)
+            | Key::EdgeBody(at)
+            | Key::EdgeVehicle(at) => Some(at),
+            _ => None,
+        }
     }
 
     /// None for an unknown kind or a value that the kind cannot hold.
@@ -104,6 +154,15 @@ impl Key {
             10 => Key::Compare(value),
             11 => Key::Figure(u16::try_from(value).ok()?),
             12 => Key::Text(u16::try_from(value).ok()?),
+            13 => Key::EdgeMonster(signed_point(value)),
+            14 => Key::EdgeNpc(signed_point(value)),
+            15 => match value >> 32 {
+                0 => Key::EdgeSquare(signed_point(value)),
+                1 => Key::EdgeItem(signed_point(value)),
+                2 => Key::EdgeBody(signed_point(value)),
+                3 => Key::EdgeVehicle(signed_point(value)),
+                _ => return None,
+            },
             _ => return None,
         };
         Some(key).filter(|key| key.id() == id)
@@ -120,7 +179,15 @@ pub(crate) fn place(world: &World, key: Key) -> Option<Point> {
         Key::Npc(id) => world.npcs().find(|n| n.id == id).map(|n| n.position),
         Key::Vehicle(id, at) => world.vehicle(id).map(|_| at),
         Key::Body(slot) => world.corpses().find(|c| c.slot == slot).map(|c| c.position),
-        Key::First | Key::Figure(_) | Key::Text(_) => None,
+        Key::EdgeMonster(_)
+        | Key::EdgeNpc(_)
+        | Key::EdgeItem(_)
+        | Key::EdgeBody(_)
+        | Key::EdgeVehicle(_)
+        | Key::EdgeSquare(_)
+        | Key::First
+        | Key::Figure(_)
+        | Key::Text(_) => None,
     }
 }
 

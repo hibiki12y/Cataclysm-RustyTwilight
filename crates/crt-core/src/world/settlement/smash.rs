@@ -17,14 +17,15 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{index, overhead::Overhead, World};
+use crate::world::worksite::alien::Nerves;
 use crate::{
     character::StartingItem,
     overmap::{LevelCoord, Vertical},
     random::Random,
     world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
-    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, ExplosionStats, InjuryKind,
-    ItemSource, Point, MOVES_PER_TURN,
+    Bash, BodyPart, Catalog, Cell, DamageType, DamageUnit, Definition, Direction, ExplosionStats,
+    InjuryKind, ItemSource, Point, MOVES_PER_TURN,
 };
 
 /// The rule wave that lets a broken support bring down what it carried.
@@ -53,6 +54,36 @@ pub struct Collapse {
     /// It hit a vehicle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vehicle: bool,
+}
+
+/// What the survivor's last blow on a tile sounded like.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Struck {
+    /// BN's words in the source language. Empty when nothing was heard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sound: String,
+    /// Where the sound came from, when the square itself was out of sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen: Option<Direction>,
+    /// The id of a tile that this strength can never break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unharmed: Option<String>,
+    /// What a smashed Mi-Go nerve cluster set off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nerves: Option<Nerves>,
+}
+
+impl Struck {
+    /// The longest text that a save may hold. A mod can write what it likes.
+    const LETTERS: usize = 200;
+
+    pub(in crate::world) fn valid(&self, data: &Catalog) -> bool {
+        self.sound.chars().count() <= Self::LETTERS
+            && self.unharmed.as_deref().map_or(true, |id| {
+                data.terrain(id).is_some() || data.furniture(id).is_some()
+            })
+    }
 }
 
 /// One layer of a square.
@@ -175,21 +206,26 @@ fn fall_scale(size_penalty: Option<i16>) -> u32 {
 }
 
 impl<'a> World<'a> {
+    /// The force of the survivor's blow against a tile.
+    pub(in crate::world) fn smash_force(&self) -> u16 {
+        self.strength().saturating_add(
+            self.weapon_instance()
+                .and_then(|id| self.weapon_condition(id))
+                .map_or(0, |w| w.bashing),
+        )
+    }
+
     /// One strike spends time even when the strength roll fails. Debris
     /// placement and the permanent tile update commit together.
     pub fn bash_at(&mut self, p: Point) -> Result<bool> {
         self.work_square(p)?;
         // What falls on the survivor must stay in the news of this action.
         self.clear_action_feedback();
-        let force = self.strength().saturating_add(
-            self.weapon_instance()
-                .and_then(|id| self.weapon_condition(id))
-                .map_or(0, |w| w.bashing),
-        );
-        let success = self.bash_with_force(p, force)?;
+        let success = self.smash_blow(p)?;
         // BN prices the blow before the lesson that it gives.
         let cost = self.attack_cost();
         self.practice_smash();
+        self.shatter_on_terrain();
         if self.hp == 0 {
             // No time passes for the dead, so nothing else settles the others.
             self.settle_residents();
@@ -197,6 +233,62 @@ impl<'a> World<'a> {
         }
         self.noise(p, 95, self.elapsed_moves);
         self.work_on(self.elapsed_cost(cost))?;
+        Ok(success)
+    }
+
+    /// The blow itself, without its time and its lesson.
+    pub(in crate::world) fn smash_blow(&mut self, p: Point) -> Result<bool> {
+        let force = self.smash_force();
+        let heard = self.in_wave(super::gates::SMASH_SOUNDS);
+        let toward = Direction::ALL
+            .into_iter()
+            .find(|&dir| self.player.neighbor(dir) == Some(p));
+        let rule = self.bash_result(p, false).ok().map(|(_, bash)| bash);
+        // BN `map::bash_ter_furn`: a tile that nothing can break still thuds
+        // under the blow when it is solid. The blow takes its time.
+        let solid = self.map.at(p).is_some_and(|c| c.move_cost().is_none());
+        let (success, sound) = match rule {
+            None if heard && solid => {
+                self.alarm_bashed(p);
+                (false, "thump!")
+            }
+            _ => {
+                let success = self.bash_with_force(p, force)?;
+                let bash = rule.context("nothing to bash")?;
+                let words = if success {
+                    &bash.sound
+                } else {
+                    &bash.fail_sound
+                };
+                // A break without words is silent, a failure without them not.
+                let noise = words.is_empty() && !success;
+                (success, if noise { "a noise" } else { words.as_str() })
+            }
+        };
+        if heard {
+            let cell = self.map.at(p).context("outside the map")?;
+            let lowest = rule.map_or(0, |bash| self.resistance(p, bash)[0]);
+            // One time in ten, by the next die, which stays unspent.
+            let told = !success && force < lowest && {
+                let mut peek = self.settlement.as_ref().context("no settlement")?.rolls;
+                peek.below(10) == 0
+            };
+            let nerves = self.struck.take().and_then(|s| s.nerves);
+            let hard = cell
+                .furniture
+                .filter(|f| self.bash_rule(&f.site).is_some())
+                .unwrap_or(cell.terrain);
+            self.struck = Some(Struck {
+                sound: if self.deafened() {
+                    String::new()
+                } else {
+                    sound.chars().take(Struck::LETTERS).collect()
+                },
+                unseen: toward.filter(|_| !self.can_see(p)),
+                unharmed: told.then(|| hard.id.clone()),
+                nerves,
+            });
+        }
         Ok(success)
     }
 
@@ -222,6 +314,20 @@ impl<'a> World<'a> {
                 }
             }
         }
+    }
+
+    /// A vehicle comes down on the ground, which may give way. Whether it did.
+    pub(in crate::world) fn press_ground(
+        &mut self,
+        p: Point,
+        force: u16,
+        rolls: &mut Random,
+    ) -> bool {
+        let Ok(wreck) = self.smash(p, Blow::Fall(force), rolls) else {
+            return false;
+        };
+        self.deal(wreck.hurts);
+        wreck.broken
     }
 
     /// Pressure tests only solid cover, once per wave. Apply the minimum
@@ -345,7 +451,12 @@ impl<'a> World<'a> {
 
     /// BN `map::bash_vehicle`: the blow lands on one part of the square, drawn
     /// from all of them, against its armor and resistance.
-    fn batter_vehicle(&mut self, p: Point, force: u16, rolls: &mut Random) -> bool {
+    pub(in crate::world) fn batter_vehicle(
+        &mut self,
+        p: Point,
+        force: u16,
+        rolls: &mut Random,
+    ) -> bool {
         let Some(vehicle) = self.vehicle_at(p) else {
             return false;
         };
@@ -444,9 +555,18 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
+        let zone = self.active_zone().to_owned();
+        self.held_furniture_smashed(&zone, p, cell.furniture);
         if !stands {
-            let zone = self.active_zone().to_owned();
             self.clear_sign(&zone, p);
+            // BN `map::bash_furn_success`, whoever broke it.
+            let nervous = before
+                .furniture
+                .is_some_and(|f| f.flags.contains("MIGO_NERVE"));
+            if nervous && self.in_wave(crate::world::gates::W_NERVE_CLUSTER) {
+                let nerves = self.wake_nerves(p, true, rolls);
+                self.struck.get_or_insert_with(Struck::default).nerves = Some(nerves);
+            }
         }
         if cell.terrain.cost > 0 && matches!(blow, Blow::Fall(_)) {
             let zone = self.active_zone().to_owned();
@@ -800,13 +920,29 @@ impl<'a> World<'a> {
         let aligned = next.width() == map.width()
             && next.height() == map.height()
             && next.native.is_some() == map.native.is_some()
-            && next.floor_sections.is_empty()
-            && map.floor_sections.is_empty()
+            // The sections of a drawn area line up with those above it.
+            && (map.native.is_some() && self.in_wave(super::gates::V_FLIGHT)
+                || next.floor_sections.is_empty() && map.floor_sections.is_empty())
             && self
                 .settlement
                 .as_ref()
                 .is_some_and(|s| s.zones.contains_key(&other));
         aligned.then_some(other)
+    }
+
+    /// The visited floor above or below a ledge. The areas of a world generated by BN's
+    /// rules keep the sections of their buildings, which `floor_beside` takes
+    /// for another layout. Their origins in the world tell that they line up.
+    pub(in crate::world) fn floor_past_ledge(&self, zone: &str, dir: Vertical) -> Option<String> {
+        self.floor_beside(zone, dir).or_else(|| {
+            let [x, y, z] = self.zone_map(zone)?.native.as_ref()?.origin;
+            let next = z + if dir == Vertical::Up { 1 } else { -1 };
+            let parked = &self.settlement.as_ref()?.zones;
+            let mut visited = self.visited_zones().filter(|&id| parked.contains_key(id));
+            let native = |id: &str| Some(self.zone_map(id)?.native.as_ref()?.origin);
+            let found = visited.find(|&id| native(id) == Some([x, y, next]))?;
+            Some(found.to_owned())
+        })
     }
 
     pub(super) fn cell_at(&self, spot: &Spot) -> Option<Cell<'a>> {
@@ -1080,6 +1216,7 @@ impl<'a> World<'a> {
             .is_some_and(|old| same_furniture(old, cell));
         self.edit_floor(&spot.zone, spot.at, cell)
             .expect("visited floor");
+        self.held_furniture_smashed(&spot.zone, spot.at, cell.furniture);
         let i = index(&self.map, spot.at);
         {
             let sites = &mut self.settlement.as_mut().expect("settlement").zones;
@@ -1113,8 +1250,9 @@ impl<'a> World<'a> {
                 damage,
             });
         };
-        let buried = active && spot.at == self.player && !self.inside_vehicle();
-        if active && spot.at == self.player {
+        let occupied = active && self.zones.edge.is_none() && spot.at == self.player;
+        let buried = occupied && !self.inside_vehicle();
+        if occupied {
             if buried {
                 hurt(Victim::Survivor, rolls.below(41) as u16);
             }
@@ -1144,6 +1282,11 @@ impl<'a> World<'a> {
     /// The news of a collapse in this action.
     fn collapsed(&mut self) -> &mut Collapse {
         self.collapse.get_or_insert_with(Default::default)
+    }
+
+    /// What the survivor's last blow on a tile sounded like.
+    pub fn struck(&self) -> Option<&Struck> {
+        self.struck.as_ref()
     }
 
     /// What the last action brought down.
@@ -1222,6 +1365,7 @@ impl<'a> World<'a> {
     pub(super) fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
         let (mut spot, mut storeys) = (lower.clone(), 1);
         while self.level_of(&spot.zone) != 0
+            && !self.deck_floor_at(&spot.zone, spot.at)
             && self
                 .cell_at(&spot)
                 .is_some_and(|c| c.terrain.flags.contains("NO_FLOOR"))
@@ -1268,7 +1412,7 @@ impl<'a> World<'a> {
         self.advanced_tactics_enabled()
             && self.lifecycle.is_some()
             && !self.has_pursuits()
-            && m.summon.is_none()
+            && !m.is_passing()
             && m.mission_pet.is_none()
             && !["FLIES", "IMMOBILE", "STATIONARY"]
                 .into_iter()
@@ -1288,32 +1432,23 @@ impl<'a> World<'a> {
         hurts: &mut Vec<Hurt>,
     ) -> Option<()> {
         let now = self.clock(&lower.zone);
-        let parked = self.zones.parked.get_mut(&upper.zone)?;
-        let mut actor = Arc::make_mut(parked).monsters.remove(i);
-        self.collapsed();
-        let defense = self.monster_defenses(&actor);
+        let actor = self.zones.parked.get(&upper.zone)?.monsters.get(i)?;
+        let defense = self.monster_defenses(actor);
         let armor = defense
             .as_ref()
             .map_or(0, |d| d.resistance(DamageType::Bash));
         let scale = fall_scale(defense.as_ref().map(|d| d.size_penalty));
         let turns = rolls.below(u64::from(3 * scale / 10 + 2));
         let prior = actor.spawn_index;
-        self.lifecycle
-            .as_mut()?
-            .migrate(&upper.zone, &lower.zone, &mut actor);
-        self.follow_sampled_body((&upper.zone, prior), (&lower.zone, actor.spawn_index));
-        self.move_drop_state(&upper.zone, prior, &lower.zone, actor.spawn_index);
-        actor.position = lower.at;
+        self.collapsed();
+        let slot = self.rehouse_monster(&upper.zone, prior, (&lower.zone, lower.at))?;
+        let actor = self
+            .actors_mut(&lower.zone)?
+            .iter_mut()
+            .find(|m| m.spawn_index == slot)?;
         actor.credit = 0;
         let down = &mut actor.timers.down_until;
         *down = (*down).max(now + turns * u64::from(MOVES_PER_TURN));
-        let slot = actor.spawn_index;
-        let floor = if lower.zone == self.active_zone() {
-            &mut self.zombies
-        } else {
-            &mut Arc::make_mut(self.zones.parked.get_mut(&lower.zone)?).monsters
-        };
-        floor.insert(floor.partition_point(|m| m.spawn_index < slot), actor);
         // What already struck the creature follows it down.
         for hurt in hurts.iter_mut() {
             if hurt.zone == upper.zone
@@ -1329,6 +1464,39 @@ impl<'a> World<'a> {
             damage: (6 * scale * storeys).saturating_sub(armor / 2) as u16,
         });
         Some(())
+    }
+
+    pub(in crate::world) fn actors_mut(&mut self, zone: &str) -> Option<&mut Vec<Monster<'a>>> {
+        if zone == self.active_zone() {
+            return Some(&mut self.zombies);
+        }
+        let floor = self.zones.parked.get_mut(zone)?;
+        Some(&mut Arc::make_mut(floor).monsters)
+    }
+
+    /// Put a creature on another visited floor. It keeps its origin and its
+    /// clocks, and gets the slot of a visitor there.
+    pub(in crate::world) fn rehouse_monster(
+        &mut self,
+        from: &str,
+        prior: usize,
+        (to, at): (&str, Point),
+    ) -> Option<usize> {
+        self.lifecycle.as_ref()?;
+        self.zone_map(to)?;
+        self.count_population(to);
+        let source = self.actors_mut(from)?;
+        let i = source.iter().position(|m| m.spawn_index == prior)?;
+        let mut actor = source.remove(i);
+        let life = self.lifecycle.as_mut().expect("checked above");
+        life.migrate(from, to, &mut actor);
+        let slot = actor.spawn_index;
+        self.follow_sampled_body((from, prior), (to, slot));
+        self.move_drop_state(from, prior, to, slot);
+        actor.position = at;
+        let floor = self.actors_mut(to).expect("checked above");
+        floor.insert(floor.partition_point(|m| m.spawn_index < slot), actor);
+        Some(slot)
     }
 
     pub(super) fn deal(&mut self, hurts: Vec<Hurt>) {

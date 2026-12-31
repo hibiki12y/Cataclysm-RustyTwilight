@@ -1,6 +1,7 @@
-//! The guns that are built into implants (`BIONIC_GUN`): the survivor aims
-//! and fires them as BN does with the gun that `fake_item` names, and bionic
-//! power takes the place of a round. Only games with the ranged rules.
+//! The guns that are part of the body: those in implants (`BIONIC_GUN`), which
+//! `fake_item` names, and the quills of `ranged_mutation`. The survivor aims
+//! and fires them as BN does, and power or food takes the place of a round.
+//! Only games with the ranged rules.
 
 use anyhow::{anyhow, ensure, Context, Result};
 
@@ -24,14 +25,13 @@ impl World<'_> {
     }
 
     /// One shot of the built-in gun at `target` with the present recoil.
-    fn implant_shot(&self, id: &str, target: Point) -> Result<Shot> {
+    fn body_shot(&self, item: Item, target: Point) -> Result<Shot> {
         ensure!(self.ranged_enabled(), "ranged rules are not active");
         ensure!(
             !self.mutation_powered("SHELL2"),
             "cannot shoot from a shell"
         );
         let data = self.map.catalog();
-        let item = self.implant_gun_item(id)?;
         let (_, gun) = data.mounted_gun(item).context("unknown bionic gun")?;
         let stats = gun.powered_shot();
         ensure!(
@@ -79,9 +79,14 @@ impl World<'_> {
         })
     }
 
+    /// Whether the gun could be fired at this square now.
+    pub(in crate::world) fn body_gun_reaches(&self, item: Item, target: Point) -> bool {
+        self.body_shot(item, target).is_ok()
+    }
+
     /// Steady the built-in gun on `target` for up to ten moves.
     pub(in crate::world) fn aim_implant_gun(&mut self, id: &str, target: Point) -> Result<()> {
-        let shot = self.implant_shot(id, target)?;
+        let shot = self.body_shot(self.implant_gun_item(id)?, target)?;
         ensure!(shot.preview.aim_cost > 0, "the aim cannot get any steadier");
         let state = self.ranged_state();
         state.aim = Some(target);
@@ -89,15 +94,23 @@ impl World<'_> {
         self.advance_activity(shot.preview.aim_cost)
     }
 
-    /// Fire the built-in gun at `target`: hit roll, cover, the effects of the
-    /// gun, noise and recoil. The caller pays the power. Returns the hits and
-    /// the moves that the shot takes, which the caller spends.
     pub(in crate::world) fn fire_implant_gun(
         &mut self,
         id: &str,
         target: Point,
     ) -> Result<(usize, u32)> {
-        let shot = self.implant_shot(id, target)?;
+        self.fire_body_gun(self.implant_gun_item(id)?, target)
+    }
+
+    /// Fire the built-in gun at `target`: hit roll, cover, the effects of the
+    /// gun, noise and recoil. The caller pays the power. Returns the hits and
+    /// the moves that the shot takes, which the caller spends.
+    pub(in crate::world) fn fire_body_gun(
+        &mut self,
+        item: Item,
+        target: Point,
+    ) -> Result<(usize, u32)> {
+        let shot = self.body_shot(item, target)?;
         let (_, gun) = self
             .map
             .catalog()

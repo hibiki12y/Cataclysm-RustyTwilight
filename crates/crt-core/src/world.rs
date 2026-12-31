@@ -22,10 +22,12 @@ mod console;
 mod console_despawn;
 mod consumption;
 pub use items::relics::ArtifactNote;
+pub use items::DropNote;
 mod core_scripts;
 mod death;
 mod devices;
 mod disease;
+mod disturbed;
 mod dogs;
 mod dreams;
 mod drops;
@@ -73,9 +75,14 @@ mod recreation;
 mod rules;
 mod save_fault;
 mod senses;
+mod settings;
+pub use settings::WorldSetting;
 mod settlement;
 pub(crate) mod sleep;
+mod spectacle;
 pub use sleep::{BodyNews, Comfort, Drowse, Outlook, SleepReport, Wake};
+pub use use_notes::UseNote;
+pub use worksite::machines::sampler::GenomeScan;
 mod snapshot;
 mod start_site;
 mod statistics;
@@ -89,6 +96,7 @@ mod timed_events;
 mod training;
 mod translocation;
 mod traps;
+mod use_notes;
 pub mod vehicles;
 mod vitamins;
 mod wear;
@@ -125,10 +133,44 @@ const SHIELD_SEED: u64 = 0x7368_6965_6c64_726e;
 const INJURY_SEED: u64 = 0x696e_6a75_7279_726e;
 const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
+/// Explicit answers to BN's capacity and weapon disposal questions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupGear {
+    Wear,
+    Wield,
+    StowAndWield,
+    DropAndWield,
+    WearAndWield,
+    /// The weapon goes into this worn holster.
+    HolsterAndWield(u64),
+    /// Empty a filled bucket first, then put it into storage.
+    Spill,
+    /// Straight into the hands for the price of a thing from the bag, BN
+    /// `avatar::wield`. A weapon in the hands goes into the bag.
+    Hold,
+    /// Into the bag without moves, because its use follows, BN `use_item`.
+    Use,
+}
+
+/// Why BN asks before it takes an item, in the order of its checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PickupProblem {
+    TooHeavy,
+    /// A bucket cannot go into storage while something is in it.
+    Filled,
+    NoRoom,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Step(Direction),
     Reach(Direction),
+    /// Strike at any square within the reach of the weapon. The player agreed
+    /// to strike the peaceful `resident` there.
+    ReachAt {
+        target: Point,
+        resident: Option<u32>,
+    },
     /// Attack the monster on `target` and, if a controlled technique follows,
     /// throw it toward `toward`.
     Hurl {
@@ -136,6 +178,17 @@ pub enum Action {
         toward: Direction,
     },
     Aim(Point),
+    /// Keep aiming at the selected creature or square, then pull the trigger.
+    AimedShot {
+        target: Point,
+        aim: ShotAim,
+    },
+    /// The player explicitly agreed to an aimed shot at this resident.
+    AimedShotAtResident {
+        target: Point,
+        aim: ShotAim,
+        resident: u32,
+    },
     Shoot(Point),
     Throw {
         id: u64,
@@ -147,6 +200,8 @@ pub enum Action {
     InstallWithKit(u64, GunModKit),
     RemoveGunMod(u64),
     Open(Direction),
+    /// Open a hatch, fitting or vehicle door on the survivor's own square.
+    OpenHere,
     Close(Direction),
     Wait,
     Bandage,
@@ -156,13 +211,23 @@ pub enum Action {
     Shout,
     ToggleGear(Item),
     ToggleInstance(u64),
+    /// Take this into the hands even if it is a garment, or put it away.
+    Wield(u64),
+    /// Put on the garment that the hands hold.
+    Wear(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
+    EquipPickup(u64, PickupGear),
     Consume(u64),
     /// Eat or drink in spite of the warnings of the meal.
     ConsumeAnyway(u64),
     /// Requested sleep in world moves, with 100 moves per second.
     Sleep(u32),
+    /// A bedtime choice can pause before sleep to ask about a nearby enemy.
+    TrySleep {
+        moves: u32,
+        ignore_near: bool,
+    },
     /// Request up to this many units from a nearby charger.
     Charge {
         id: u64,
@@ -179,6 +244,12 @@ pub enum Action {
         to: u64,
     },
     Drop {
+        id: u64,
+        count: u16,
+        position: Point,
+    },
+    /// Part of a counted pack. A legacy Drop of one still means the entire pack.
+    DropCharges {
         id: u64,
         count: u16,
         position: Point,
@@ -202,6 +273,10 @@ pub enum Outcome<I = Item> {
     NoTarget,
     Hit,
     Missed,
+    /// A long weapon reached a square with nobody on it.
+    SwungAtAir,
+    /// Something on the way stopped a long weapon.
+    StruckBarrier,
     Aimed,
     Fired,
     Misfire,
@@ -248,6 +323,8 @@ pub enum Outcome<I = Item> {
     EmptyContainer,
     ContainerFull,
     IncompatibleLiquid,
+    /// An open vessel takes a liquid only in the hand or off the body.
+    OpenVessel,
     Charged(u32),
     Discharged(u32),
     BatteryFull,
@@ -278,6 +355,8 @@ impl<I> Outcome<I> {
             Self::NoTarget => Outcome::NoTarget,
             Self::Hit => Outcome::Hit,
             Self::Missed => Outcome::Missed,
+            Self::SwungAtAir => Outcome::SwungAtAir,
+            Self::StruckBarrier => Outcome::StruckBarrier,
             Self::Aimed => Outcome::Aimed,
             Self::Fired => Outcome::Fired,
             Self::Misfire => Outcome::Misfire,
@@ -324,6 +403,7 @@ impl<I> Outcome<I> {
             Self::EmptyContainer => Outcome::EmptyContainer,
             Self::ContainerFull => Outcome::ContainerFull,
             Self::IncompatibleLiquid => Outcome::IncompatibleLiquid,
+            Self::OpenVessel => Outcome::OpenVessel,
             Self::Charged(value) => Outcome::Charged(value),
             Self::Discharged(value) => Outcome::Discharged(value),
             Self::BatteryFull => Outcome::BatteryFull,
@@ -356,6 +436,8 @@ pub struct Monster<'a> {
     summon: Option<magic::Summon>,
     hallucination: Option<hallucinations::Hallucination>,
     mission_pet: Option<Box<community::events::Pet>>,
+    /// Regenerated with the profession before restoring actor positions and timers.
+    starting_pet: bool,
     // Derived from the generated, clearance-only Hub floor on each reload.
     hub_turret: bool,
     // Derived from mission placement and retained when a visitor changes slots.
@@ -385,6 +467,7 @@ pub struct World<'a> {
     wave: Option<rules::Wave>,
     /// Consent to a theft and what witnesses said, until the client has seen it.
     caught: ownership::Caught,
+    spectacle: spectacle::Spectacle,
     /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
     /// midnight of the first day of play. The import and the scenario set it
     /// while the world is built, so no snapshot holds it.
@@ -463,6 +546,8 @@ pub struct World<'a> {
     stopped_running: bool,
     /// The square of the last look around a corner, until the next action.
     peeked: Option<Point>,
+    /// A curtain or peephole immediately across the scenario area's boundary.
+    peeked_edge: Option<Direction>,
     pub distance: Distance,
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
@@ -480,17 +565,28 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// What running devices let the survivor hear in this action.
+    device_notes: Vec<items::DeviceNote>,
     /// `bio_ads` powered down in this action.
     shield_note: Option<bionics::ShieldNote>,
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
     /// cleared on the next action, so no save holds it.
     last_dose_refusal: Option<(Item, consumption::DoseDenial)>,
+    /// Transient while the client creates the action's localized message.
+    last_door_nudge: Option<DoorNudge>,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
     damage_taken: u16,
     collapse: Option<settlement::Collapse>,
+    struck: Option<settlement::Struck>,
     blocked_damage: u16,
+    /// Moves that the last action was charged. Feedback only, never saved.
+    moves_charged: u32,
+    /// Why the last action did not move the held vehicle. Feedback only.
+    failed_drag: Option<vehicles::FailedDrag<'a>>,
+    /// Furniture that moves with the step that is under way.
+    drag: Option<settlement::drag::Drag>,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind<'a>>,
@@ -500,8 +596,13 @@ pub struct World<'a> {
     items: items::Items,
     last_pickups: Vec<(Item, u32)>,
     last_pickup_blocked: bool,
+    last_drop: Option<DropNote>,
     /// See [`World::haul_report`].
     haul_report: Option<HaulReport>,
+    /// See [`World::take_haul_rest`].
+    haul_rest: Option<HaulRest>,
+    /// See [`World::take_disturbed`].
+    disturbed: Option<Disturbed>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -515,6 +616,11 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// What the last action showed of blasts. Not saved.
+    blast_sights: Vec<BlastSight>,
+    bomb_cries: Vec<BombCry>,
+    /// An EMP took bionic power in this action.
+    pulse_drained: bool,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
     /// The overmap of an imported world and what was drawn from it.
@@ -541,11 +647,29 @@ impl<'a> World<'a> {
             map.standing_cost(player).is_some(),
             "invalid starting position {player:?}"
         );
+        Self::above_ground(map, player)
+    }
+
+    /// The same for somebody whom a vehicle may hold up in the air. The
+    /// fleet checks the seat.
+    pub(in crate::world) fn new_aboard(map: Map<'a>, player: Point) -> Result<Self> {
+        let open = |cell: Cell<'_>| cell.move_cost().is_some();
+        ensure!(
+            map.elevation() > 0 && map.resident(player).is_some_and(open),
+            "invalid starting position {player:?}"
+        );
+        Self::above_ground(map, player)
+    }
+
+    /// Also a floor where only the deck of a vehicle holds somebody.
+    fn above_ground(map: Map<'a>, player: Point) -> Result<Self> {
+        ensure!(map.at(player).is_some(), "invalid position {player:?}");
         Ok(Self {
             map,
             zones: zones::Zones::default(),
             wave: None,
             caught: Default::default(),
+            spectacle: Default::default(),
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
@@ -613,6 +737,7 @@ impl<'a> World<'a> {
             running: false,
             stopped_running: false,
             peeked: None,
+            peeked_edge: None,
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
@@ -626,13 +751,19 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             collapse: None,
+            struck: None,
             blocked_damage: 0,
+            moves_charged: 0,
+            failed_drag: None,
+            drag: None,
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            device_notes: Vec::new(),
             shield_note: None,
             last_dose_refusal: None,
+            last_door_nudge: None,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -640,7 +771,10 @@ impl<'a> World<'a> {
             items: items::Items::default(),
             last_pickups: Vec::new(),
             last_pickup_blocked: false,
+            last_drop: None,
             haul_report: None,
+            haul_rest: None,
+            disturbed: None,
             own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
@@ -653,6 +787,9 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            blast_sights: Vec::new(),
+            bomb_cries: Vec::new(),
+            pulse_drained: false,
             news: Vec::new(),
             unsaved: None,
             slime_hits: Vec::new(),
@@ -690,6 +827,12 @@ impl<'a> World<'a> {
     /// Actual health lost during the last player action, summed across attackers.
     pub fn damage_taken(&self) -> u16 {
         self.damage_taken
+    }
+
+    /// Moves that the last action was charged, before the speed of the
+    /// survivor turned them into time. Activities and waits charge none.
+    pub fn moves_charged(&self) -> u32 {
+        self.moves_charged
     }
 
     /// Damage stopped by armor across all hits during the last action.
@@ -825,6 +968,7 @@ impl<'a> World<'a> {
             zones: self.zones.clone(),
             wave: self.wave,
             caught: self.caught.clone(),
+            spectacle: self.spectacle.clone(),
             cataclysm: self.cataclysm,
             loot_zones: self.loot_zones.clone(),
             features: self.features.clone_for_navigation(),
@@ -892,6 +1036,7 @@ impl<'a> World<'a> {
             running: self.running,
             stopped_running: self.stopped_running,
             peeked: self.peeked,
+            peeked_edge: self.peeked_edge,
             distance: self.distance,
             zombies,
             airborne: self.airborne,
@@ -902,14 +1047,20 @@ impl<'a> World<'a> {
             hp: self.hp,
             suffer_delay: self.suffer_delay,
             dose_notes: self.dose_notes.clone(),
+            device_notes: self.device_notes.clone(),
             shield_note: self.shield_note,
             last_dose_refusal: self.last_dose_refusal,
+            last_door_nudge: self.last_door_nudge,
             injuries: self.injuries.clone(),
             last_treated: self.last_treated,
             kills: self.kills,
             damage_taken: self.damage_taken,
             collapse: self.collapse,
+            struck: self.struck.clone(),
             blocked_damage: self.blocked_damage,
+            moves_charged: self.moves_charged,
+            failed_drag: self.failed_drag.clone(),
+            drag: self.drag,
             last_hit: self.last_hit,
             damage_dealt: self.damage_dealt,
             last_target: self.last_target,
@@ -919,7 +1070,10 @@ impl<'a> World<'a> {
             items: self.items.clone(),
             last_pickups: self.last_pickups.clone(),
             last_pickup_blocked: self.last_pickup_blocked,
+            last_drop: self.last_drop,
             haul_report: self.haul_report,
+            haul_rest: self.haul_rest.clone(),
+            disturbed: self.disturbed.clone(),
             own_pickups: self.own_pickups.clone(),
             healed: self.healed,
             combat: self.combat,
@@ -932,6 +1086,9 @@ impl<'a> World<'a> {
             weapon_wear: self.weapon_wear,
             last_weapon_wear: self.last_weapon_wear,
             last_rust: self.last_rust.clone(),
+            blast_sights: self.blast_sights.clone(),
+            bomb_cries: self.bomb_cries.clone(),
+            pulse_drained: self.pulse_drained,
             news: self.news.clone(),
             unsaved: self.unsaved.clone(),
             slime_hits: self.slime_hits.clone(),
@@ -1043,30 +1200,43 @@ impl<'a> World<'a> {
         self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
+        self.blast_sights.clear();
+        self.bomb_cries.clear();
+        self.pulse_drained = false;
         self.rising = None;
         self.damage_dealt = 0;
         self.last_target = None;
+        self.forget_spectacle();
         self.damage_taken = 0;
         self.collapse = None;
+        self.struck = None;
         self.forget_environmental_harm();
         self.blocked_damage = 0;
+        self.moves_charged = 0;
         self.last_hit = None;
         self.last_pickups.clear();
         self.last_pickup_blocked = false;
+        self.last_drop = None;
         self.haul_report = None;
+        self.haul_rest = None;
+        self.disturbed = None;
         self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.device_notes.clear();
         self.shield_note = None;
         self.last_dose_refusal = None;
+        self.last_door_nudge = None;
         self.peeked = None;
+        self.peeked_edge = None;
     }
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
+        self.failed_drag = None;
         // Somebody else's thing needs the player's agreement first.
         if self.theft_question(action).is_some() && !self.theft_allowed() {
             return Outcome::Blocked;
@@ -1080,9 +1250,15 @@ impl<'a> World<'a> {
             {
                 self.grabbed_step(dir)
             }
+            Action::Step(dir)
+                if self.furniture_grab().is_some() && self.rc_controller().is_none() =>
+            {
+                self.furniture_step(dir)
+            }
             _ => self.apply_action(action, true),
         };
         self.settle_vehicle_grab();
+        self.settle_furniture_grip();
         self.minirose_dead_mans_switch();
         if let Some(stake) = theft.filter(|_| self.elapsed_moves > before) {
             self.after_theft(stake);
@@ -1107,11 +1283,15 @@ impl<'a> World<'a> {
                 action,
                 Action::Step(_)
                     | Action::Reach(_)
+                    | Action::ReachAt { .. }
                     | Action::Hurl { .. }
                     | Action::Open(_)
+                    | Action::OpenHere
                     | Action::Close(_)
                     | Action::Shoot(_)
                     | Action::Aim(_)
+                    | Action::AimedShot { .. }
+                    | Action::AimedShotAtResident { .. }
                     | Action::Throw { .. }
                     | Action::ToggleRun
             )
@@ -1142,7 +1322,12 @@ impl<'a> World<'a> {
                 self.struggle_web();
                 Outcome::Waited
             }
-            Action::Wait => Outcome::Waited,
+            Action::Wait => {
+                if explicit_wait && self.grabbed() && self.scenario_origin().is_some() {
+                    self.try_escape_grab();
+                }
+                Outcome::Waited
+            }
             Action::ToggleLight => match self.toggle_light() {
                 Ok(light) => light,
                 Err(reason) => return reason,
@@ -1153,6 +1338,12 @@ impl<'a> World<'a> {
                 }
                 Outcome::Shouted
             }
+            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim, None),
+            Action::AimedShotAtResident {
+                target,
+                aim,
+                resident,
+            } => return self.aim_and_fire(target, aim, Some(resident)),
             Action::Aim(_)
             | Action::Shoot(_)
             | Action::Throw { .. }
@@ -1168,7 +1359,21 @@ impl<'a> World<'a> {
                 Err(reason) => return reason,
             },
             Action::ToggleRun => return self.toggle_run(),
-            Action::ToggleGear(item) => self.toggle_gear(item),
+            Action::ToggleGear(item) => {
+                let moves = self.shortcut_id(item).ok();
+                if let Some(id) = moves {
+                    self.gather_for(id, self.gear_change(id));
+                }
+                let moves = moves.and_then(|id| self.hand_moves(id, self.gear_change(id)));
+                cost = moves.unwrap_or(cost);
+                self.toggle_gear(item)
+            }
+            Action::Wield(id) => {
+                self.gather_for(id, self.wield_change(id));
+                cost = self.hand_moves(id, self.wield_change(id)).unwrap_or(cost);
+                self.wield_any(id)
+            }
+            Action::Wear(id) => self.wear_from_hand(id, &mut cost),
             Action::ToggleInstance(id) => {
                 if let Some(moves) = self.splint_moves(id) {
                     cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
@@ -1178,6 +1383,8 @@ impl<'a> World<'a> {
                     };
                 }
                 cost = self.dive_tank_change_moves(id).unwrap_or(cost);
+                self.gather_for(id, self.gear_change(id));
+                cost = self.hand_moves(id, self.gear_change(id)).unwrap_or(cost);
                 self.toggle_instance(id)
             }
             Action::SetShieldSide(id, side) => {
@@ -1185,6 +1392,7 @@ impl<'a> World<'a> {
                 self.set_shield_side(id, side)
             }
             Action::Pickup(id) => self.pickup(id),
+            Action::EquipPickup(id, gear) => self.equip_pickup(id, gear, &mut cost),
             Action::Consume(id) | Action::ConsumeAnyway(id) => {
                 cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id, matches!(action, Action::ConsumeAnyway(_))) {
@@ -1198,12 +1406,18 @@ impl<'a> World<'a> {
                     }
                 }
             }
-            Action::Sleep(moves) => {
-                return if self.sleep(moves).is_ok() {
+            Action::Sleep(moves) | Action::TrySleep { moves, .. } => {
+                let nearby = match action {
+                    Action::TrySleep { ignore_near, .. } if self.in_wave(gates::WORK_ASKS) => {
+                        sleep::Nearby::watch(ignore_near)
+                    }
+                    _ => sleep::Nearby::Stop,
+                };
+                return if self.sleep_with(moves, nearby).is_ok() {
                     Outcome::Slept
                 } else {
                     Outcome::Blocked
-                }
+                };
             }
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let charge = matches!(action, Action::Charge { .. });
@@ -1225,7 +1439,26 @@ impl<'a> World<'a> {
                     Ok(moves) => moves,
                     Err(reason) => return reason,
                 };
-                self.drop_item(id, count, position)
+                self.drop_on_purpose(id, count, position)
+            }
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            } => {
+                cost = match self.drop_charge_cost(id, count, position) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                let Ok(part) = self.divide_pack(id, u32::from(count)) else {
+                    return Outcome::Blocked;
+                };
+                let outcome = self.drop_on_purpose(part, 1, position);
+                if matches!(outcome, Outcome::Dropped(_)) {
+                    // As in advanced inventory, merge matching loose rounds on the square.
+                    self.settle_overflowing(position, &[part], false);
+                }
+                outcome
             }
             Action::Treat(part) => {
                 cost = match self.treat(Some(part)) {
@@ -1277,6 +1510,53 @@ impl<'a> World<'a> {
                 };
                 cost = self.attack_cost();
                 self.strike(index, &mut cost, true)
+            }
+            Action::ReachAt { target, resident } => {
+                match self.reach_attack(target, resident, &mut cost) {
+                    refused @ (Outcome::NoTarget | Outcome::OutOfRange) => return refused,
+                    outcome => outcome,
+                }
+            }
+            Action::Step(direction) if self.scenario_melee_target(direction) => {
+                cost = self.attack_cost();
+                self.strike_across_edge(direction, &mut cost)
+            }
+            Action::OpenHere => {
+                let here = self.player;
+                if !self.can_operate_door(here, true) {
+                    return Outcome::Blocked;
+                }
+                if self.vehicle_at(here).is_some() {
+                    if !self.use_vehicle_door(here, here, true) {
+                        return Outcome::Blocked;
+                    }
+                    silent = true;
+                    cost = vehicles::OPEN_MOVES;
+                } else if !self.map.change_door(here, true) {
+                    return Outcome::Blocked;
+                }
+                Outcome::Opened
+            }
+            Action::Step(direction) | Action::Open(direction) | Action::Close(direction)
+                if self.scenario_origin().is_some()
+                    && self
+                        .player
+                        .neighbor(direction)
+                        .and_then(|p| self.map.at(p))
+                        .is_none() =>
+            {
+                let open = !matches!(action, Action::Close(_));
+                let Some(moves) =
+                    self.operate_neighbor_door(direction, open, matches!(action, Action::Step(_)))
+                else {
+                    return Outcome::Blocked;
+                };
+                cost = moves;
+                if open {
+                    Outcome::Opened
+                } else {
+                    Outcome::Closed
+                }
             }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
@@ -1351,7 +1631,13 @@ impl<'a> World<'a> {
                 } else if npc.is_some() && self.swimming() {
                     // Exchanging places must not strand a companion in deep water.
                     return Outcome::Blocked;
-                } else if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
+                } else if walking && self.fixed_friend(direction).is_some() {
+                    return Outcome::Blocked;
+                } else if let Some(index) = self
+                    .zombies
+                    .iter()
+                    .position(|z| z.position == target && !(walking && self.befriended(z)))
+                {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
                     }
@@ -1390,18 +1676,27 @@ impl<'a> World<'a> {
                             Outcome::Opened
                         }
                         (Action::Step(_), Some(moves)) => {
-                            if self.grabbed()
-                                || !self.can_ride_to(target)
-                                || (self.is_riding() && npc.is_some())
-                            {
+                            if !self.can_ride_to(target) || (self.is_riding() && npc.is_some()) {
+                                return Outcome::Blocked;
+                            }
+                            if self.grabbed() && self.scenario_origin().is_none() {
                                 return Outcome::Blocked;
                             }
                             #[cfg(feature = "lua")]
                             if !self.lua_try_move_player(self.player, target, false) {
                                 return Outcome::Blocked;
                             }
+                            if self.grabbed() && !self.try_escape_grab() {
+                                return self.apply_action(Action::Wait, false);
+                            }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
+                            if !self.displace_friend(target) {
+                                self.reset_aim();
+                                let elapsed = movement::elapsed_at_speed(cost, speed);
+                                self.advance_clock(Outcome::Waited, cost, elapsed, load);
+                                return Outcome::Blocked;
+                            }
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
                             haul_from = self.haul_step(target);
@@ -1414,10 +1709,11 @@ impl<'a> World<'a> {
                             Outcome::Moved
                         }
                         _ if car => return Outcome::Blocked,
-                        (Action::Close(_), _)
-                            if self.may_open(target, self.player)
-                                && self.map.change_door(target, false) =>
-                        {
+                        (Action::Close(_), _) if self.may_open(target, self.player) => {
+                            let Some(moves) = self.close_map_door(target) else {
+                                return Outcome::Blocked;
+                            };
+                            cost = moves;
                             Outcome::Closed
                         }
                         (Action::Step(_) | Action::Open(_), _)
@@ -1453,7 +1749,13 @@ impl<'a> World<'a> {
         if result == Outcome::Missed && !self.martial_selection_enabled() && !self.piloting_mech() {
             cost = cost.saturating_add(self.stumble_cost());
         }
-        let elapsed = movement::elapsed_at_speed(cost, speed);
+        // Stamina burns for the walk alone. The furniture has its own price.
+        let effort = if result == Outcome::Moved {
+            self.finish_drag()
+        } else {
+            0
+        };
+        let elapsed = movement::elapsed_at_speed(cost.saturating_add(effort), speed);
         if explicit_wait && action == Action::Wait && !struggle {
             self.search_traps();
             self.beat_out_flames();
@@ -1472,8 +1774,9 @@ impl<'a> World<'a> {
             cost,
             elapsed,
             load,
-            matches!(action, Action::Reach(_)),
+            matches!(action, Action::Reach(_) | Action::ReachAt { .. }),
         );
+        self.moves_charged = self.moves_charged.saturating_add(effort);
         if let Some(old) = haul_from {
             self.follow_haul(old);
         }
@@ -1492,7 +1795,9 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        self.note_overburden(load);
         let elapsed = self.thaw(elapsed);
+        self.moves_charged = self.moves_charged.saturating_add(cost);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
         self.tend_fuses();
@@ -1541,7 +1846,8 @@ impl<'a> World<'a> {
             && (!self.zombies.is_empty()
                 || self.injuries.is_some()
                 || self.has_active_npcs()
-                || self.has_parked_lead())
+                || self.has_parked_lead()
+                || self.has_edge_attackers())
         {
             self.advance_zombies(elapsed);
         }

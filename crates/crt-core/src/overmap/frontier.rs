@@ -26,6 +26,12 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 const WORLD: u16 = REGION_SIZE * SECTOR_SIZE;
+/// BN's `world` special occupies the perimeter of a 180×180 overmap.
+/// Generated games have no absolute BN coordinates. Put their origin at (90, 90).
+const OVERMAP_SIZE: i32 = 180;
+const FIRST: i32 = -OVERMAP_SIZE / 2;
+const LAST: i32 = FIRST + OVERMAP_SIZE - 1;
+const ROCK_BORDER: &str = "rock_border";
 /// Draws of the same extra before a region goes without it.
 const EXTRA_TRIES: usize = 4;
 
@@ -194,6 +200,8 @@ pub struct Frontier {
     /// road-connected vehicle preservation without breaking pre-flag `0.210.0`
     /// saves that regenerate visited frontier zones on restore.
     frontier_spawns: bool,
+    /// Only a new scenario that requests BN's rock wall opts in.
+    bordered: bool,
 }
 
 impl Frontier {
@@ -202,12 +210,36 @@ impl Frontier {
             seed,
             wave: None,
             frontier_spawns: false,
+            bordered: false,
         }
     }
 
     /// The rules decide whether a new region rolls a map extra.
     pub const fn with_wave(self, wave: Option<Wave>) -> Self {
         Self { wave, ..self }
+    }
+
+    /// Surround the starting overmap on all floors without changing the starting map.
+    pub const fn with_bordered(self, bordered: bool) -> Self {
+        Self { bordered, ..self }
+    }
+
+    /// Whether a region can host a traveler or a restored floor.
+    pub fn allows_region(&self, coord: RegionCoord) -> bool {
+        !self.bordered || (coord.x > FIRST && coord.x < LAST && coord.y > FIRST && coord.y < LAST)
+    }
+
+    /// The wall itself is one overmap tile thick. Coordinates beyond it remain hidden.
+    pub fn is_rock_border(&self, coord: RegionCoord) -> bool {
+        !self.allows_region(coord)
+            && (FIRST..=LAST).contains(&coord.x)
+            && (FIRST..=LAST).contains(&coord.y)
+    }
+
+    /// A cardinal neighbor inside the same boundary. Each route checks its own gates.
+    pub fn neighbor(&self, coord: RegionCoord, direction: Direction) -> Option<RegionCoord> {
+        let other = coord.neighbor(direction)?;
+        (self.allows_region(coord) && self.allows_region(other)).then_some(other)
     }
 
     /// Enable opt-in outer frontier wildlife/city spawns and safe road-connected
@@ -276,6 +308,9 @@ impl Frontier {
         if coord == RegionCoord::VALLEY {
             return RegionKind::Valley;
         }
+        if !self.allows_region(coord) {
+            return RegionKind::Special;
+        }
         let (dx, dy) = self.offsets(coord);
         if dx.abs() <= 1 && dy.abs() <= 1 {
             RegionKind::City
@@ -291,7 +326,7 @@ impl Frontier {
     /// Roads use shared, undirected boundaries. Non-road edges remain
     /// walkable as paths between sites.
     pub fn road(&self, coord: RegionCoord, direction: Direction) -> bool {
-        let Some(other) = coord.neighbor(direction) else {
+        let Some(other) = self.neighbor(coord, direction) else {
             return false;
         };
         let (dx, dy) = self.offsets(coord);
@@ -305,7 +340,7 @@ impl Frontier {
     /// Exit in the direction of movement. For a 24×24 pair the transverse
     /// coordinate is derived from the shared boundary, so both sides agree.
     pub fn exit(&self, coord: RegionCoord, map: &Map, direction: Direction) -> Option<Point> {
-        coord.neighbor(direction)?;
+        self.neighbor(coord, direction)?;
         let point = if coord == RegionCoord::VALLEY {
             if (map.width(), map.height()) != (WORLD, WORLD) {
                 return None;
@@ -358,20 +393,30 @@ impl Frontier {
                 roads,
             });
         }
+        let border = self.is_rock_border(coord);
+        ensure!(
+            border || self.allows_region(coord),
+            "outside the starting overmap"
+        );
         let bridge = self.bridge(coord);
         // Without the tables a restore would build other maps than the game did.
         ensure!(
             !self.wave.is_some_and(|w| w.reaches(gates::W_MAPGEN_RULES)) || maps.has_rules(),
             "the maps of this game need the start maps"
         );
-        // No entrance leads to the water under a bridge, so nothing has to be joined.
-        if let Some(part @ BridgePart::Under { .. }) = bridge {
+        // Water under a bridge and solid rock have no entrances to join.
+        let closed = match bridge {
+            Some(part @ BridgePart::Under { .. }) => Some(part.id()),
+            _ if border => Some(ROCK_BORDER),
+            _ => None,
+        };
+        if let Some(id) = closed {
             return Ok(FrontierRegion {
                 coord,
                 seed,
                 kind,
-                map_id: part.id().to_owned(),
-                generated: self.site_map(catalog, maps, coord, part.id())?,
+                map_id: id.to_owned(),
+                generated: self.site_map(catalog, maps, coord, id)?,
                 modified: Vec::new(),
                 extra: None,
                 roads,
@@ -473,6 +518,7 @@ impl Frontier {
     ) -> Result<FrontierRegion<'a>> {
         let region = self.select_base(catalog, maps, coord)?;
         if region.kind == RegionKind::Valley
+            || self.is_rock_border(coord)
             || self
                 .bridge(coord)
                 .is_some_and(|b| matches!(b, BridgePart::Under { .. }))
@@ -509,7 +555,12 @@ impl Frontier {
         };
         // Without the tables a restore would build other maps than the game did.
         ensure!(maps.has_extras(), "map extras need the start maps");
-        let Some(mut extra) = maps.choose_extra(&region.map_id, region.seed) else {
+        let density = catalog
+            .options()
+            .asked_number("EXTRAS_DENSITY", wave.reaches(gates::UI_WORLD_SETUP));
+        let density = density.map_or(1.0, |density| density as f32);
+        let extra = maps.choose_dense_extra(&region.map_id, region.seed, density);
+        let Some(mut extra) = extra else {
             return Ok(region);
         };
         let around = self.surroundings(region.coord);
@@ -569,6 +620,82 @@ impl Frontier {
 mod tests {
     use super::*;
     use crate::MapSpec;
+
+    /// Compare every wall tile with BN's special so a missing corner or a
+    /// misplaced origin cannot close an extra row of playable regions.
+    #[test]
+    fn bordered_perimeter_matches_the_world_special() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/json/overmap/overmap_special/bordered_world.json");
+        let rows: serde_json::Value =
+            serde_json::from_reader(std::fs::File::open(path).unwrap()).unwrap();
+        let special = &rows[0];
+        assert_eq!(special["id"], "world");
+        let expected = special["overmaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry["overmap"], "rock_border");
+                let [x, y, z]: [i32; 3] = serde_json::from_value(entry["point"].clone()).unwrap();
+                assert_eq!(z, 0);
+                RegionCoord::new(x - 90, y - 90)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(expected.len(), 716);
+        let plan = Frontier::new(42).with_bordered(true);
+        for y in -91..=90 {
+            for x in -91..=90 {
+                let at = RegionCoord::new(x, y);
+                assert_eq!(plan.is_rock_border(at), expected.contains(&at), "{at:?}");
+            }
+        }
+    }
+
+    /// Check both sides of a road on each edge and all possible tunnel
+    /// depths. Legacy games still cross these same edges in both directions.
+    #[test]
+    fn bordered_roads_and_tunnels_stop_at_the_outer_wall() {
+        let legacy = Frontier::new(42).with_wave(Some(Wave::CURRENT));
+        let plan = legacy.with_bordered(true);
+        for (at, outward, inward) in [
+            (RegionCoord::new(0, -89), Direction::North, Direction::South),
+            (RegionCoord::new(88, 0), Direction::East, Direction::West),
+            (RegionCoord::new(0, 88), Direction::South, Direction::North),
+            (RegionCoord::new(-89, 0), Direction::West, Direction::East),
+        ] {
+            let wall = at.neighbor(outward).unwrap();
+            assert!(plan.allows_region(at));
+            assert!(plan.is_rock_border(wall));
+            assert!(plan.gate(at, inward).is_some());
+            for (from, dir) in [(at, outward), (wall, inward)] {
+                assert!(legacy.road(from, dir));
+                assert!(legacy.gate(from, dir).is_some());
+                assert!(!plan.road(from, dir));
+                assert!(plan.gate(from, dir).is_none());
+            }
+            let beyond = wall.neighbor(outward).unwrap();
+            assert!(!plan.allows_region(beyond));
+            assert!(!plan.is_rock_border(beyond));
+            assert!(legacy.allows_region(beyond));
+            for z in -10..=10 {
+                assert!(plan.tunnel(LevelCoord { region: wall, z }).is_none());
+                assert!(plan
+                    .tunnel_gate(LevelCoord { region: at, z }, outward)
+                    .is_none());
+            }
+        }
+        // Seed 0 has a cavern whose east passage crosses the future wall.
+        let cave = LevelCoord {
+            region: RegionCoord::new(88, -34),
+            z: -1,
+        };
+        let open = Frontier::new(0).with_wave(Some(Wave::CURRENT));
+        assert!(open.tunnel_gate(cave, Direction::East).is_some());
+        let bounded = open.with_bordered(true);
+        assert!(bounded.tunnel(cave).is_some());
+        assert!(bounded.tunnel_gate(cave, Direction::East).is_none());
+    }
 
     /// What: the check after an extra walks in eight directions. Why: CRT and BN both step
     /// between two diagonal squares, and `mx_roadworks` closes the road for a walker of four.

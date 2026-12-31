@@ -9,7 +9,11 @@ use super::{
     topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
-use crate::Dose;
+use crate::{
+    character::{MoraleGain, MoraleSubject},
+    world::gates,
+    Dose,
+};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -56,6 +60,7 @@ pub(super) enum Effect {
     Reward,
     Fail,
     Follow,
+    StopGuard,
     Guard,
     Hostile,
     /// BN `drop_stolen_item`.
@@ -63,6 +68,8 @@ pub(super) enum Effect {
     /// BN `remove_stolen_status`.
     KeepStolen,
     Calm,
+    /// BN `morale_chat_activity`: ten pleasant minutes.
+    Chat,
     Die,
     Trade,
     Unsupported(String),
@@ -85,7 +92,7 @@ impl Effect {
                 "start_trade" => vec![Self::Trade],
                 "follow" => vec![Self::Follow],
                 "assign_guard" => vec![Self::Guard],
-                "stop_guard" => vec![Self::Follow],
+                "stop_guard" => vec![Self::StopGuard],
                 "hostile" => vec![Self::Hostile],
                 "drop_stolen_item" => vec![Self::DropStolen],
                 "remove_stolen_status" => vec![Self::KeepStolen],
@@ -93,6 +100,7 @@ impl Effect {
                 "end_conversation" => vec![Self::First(super::topics::DONE)],
                 "insult_combat" => vec![Self::First(super::topics::DONE), Self::Hostile],
                 "npc_thankful" => vec![Self::Calm],
+                "morale_chat_activity" => vec![Self::Chat],
                 "npc_die" => vec![Self::Die],
                 "give_equipment" => vec![Self::Equipment, deny("asked_for_item", 3)],
                 "deny_follow" => vec![deny("asked_to_follow", 6)],
@@ -187,6 +195,7 @@ impl Effect {
                 | Self::Reward
                 | Self::Fail
                 | Self::Follow
+                | Self::StopGuard
                 | Self::Guard
         )
     }
@@ -254,6 +263,11 @@ impl World<'_> {
         let mut wallet = npc.balance();
         out.effects.iter().find_map(|effect| match effect {
             Effect::Add(mission) => self.gift_lock(id, mission),
+            Effect::Set(_, key, _)
+                if topics.shares(key) && self.in_wave(gates::W_SHARED_VARIABLES) =>
+            {
+                None
+            }
             Effect::Set(_, key, _) | Effect::Forget(_, key) | Effect::Adjust(_, key, _)
                 if topics.keeps(key) =>
             {
@@ -313,10 +327,10 @@ impl World<'_> {
             Effect::Equipment if !self.keeps_accounts() => {
                 Some(TalkLock::Unsupported("give_equipment".to_owned()))
             }
-            Effect::Follow | Effect::Guard if self.is_vehicle_passenger(id) => {
+            Effect::Follow | Effect::StopGuard | Effect::Guard if self.is_vehicle_passenger(id) => {
                 Some(TalkLock::Unsupported("leave the vehicle first".to_owned()))
             }
-            Effect::Follow => self
+            Effect::Follow | Effect::StopGuard => self
                 .reputation(&npc.faction)
                 .map_or(true, |r| r.likes < 0)
                 .then_some(TalkLock::Distrust),
@@ -558,11 +572,25 @@ impl World<'_> {
                 }
             }
             Effect::Fail => self.for_mission(id, NpcAction::Abandon, report)?,
-            Effect::Follow => self.perform_npc(id, NpcAction::Follow, report)?,
+            Effect::Follow => self.recruit_follow(id)?,
+            Effect::StopGuard => self.perform_npc(id, NpcAction::Follow, report)?,
             Effect::Guard => self.perform_npc(id, NpcAction::Guard, report)?,
             Effect::Hostile => {
                 self.npc_mut(id).hostile = true;
                 self.talk_mut(id).hostile = true;
+            }
+            Effect::Chat => {
+                let bonus = 3 + self.talk_rolls().below(8) as i32;
+                self.add_morale(&MoraleGain {
+                    kind: "morale_chat",
+                    subject: MoraleSubject::None,
+                    bonus,
+                    max: 10,
+                    lasts: 200 * 60,
+                    fades: 150,
+                    capped: false,
+                })?;
+                report.talk.get_or_insert_with(Default::default).chatted = true;
             }
             Effect::DropStolen => self.drop_stolen(id),
             Effect::KeepStolen => self.forgive_goods(),

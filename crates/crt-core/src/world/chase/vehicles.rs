@@ -133,7 +133,7 @@ impl World<'_> {
     /// the line from the target to that helper holds only `GROUP_BASH` ones.
     pub(in crate::world) fn bashing_force(&self, index: usize, target: Point) -> u16 {
         let actor = &self.zombies[index];
-        let Some(def) = self.monster_definition(actor.kind) else {
+        let Some(def) = self.monster_def(actor) else {
             return 0;
         };
         if !def.flags.contains("GROUP_BASH") {
@@ -143,7 +143,7 @@ impl World<'_> {
             self.zombies
                 .iter()
                 .find(|m| m.position == at)
-                .and_then(|m| self.monster_definition(m.kind))
+                .and_then(|m| self.monster_def(m))
                 .filter(|d| d.flags.contains("GROUP_BASH"))
         };
         let force = bashing_zone(target, actor.position)
@@ -266,7 +266,7 @@ impl World<'_> {
         }
         let mass = self.shoved_mass(id).ok_or(ShoveRefusal::Blocked)?;
         let push = self
-            .monster_definition(actor.kind)
+            .monster_def(actor)
             .and_then(|d| Push::of(d.combat.size_penalty, mass))
             .ok_or(ShoveRefusal::MechTooWeak)?;
         let mut rolls = self.vehicle_rolls(index, self.elapsed_moves, 1);
@@ -307,7 +307,7 @@ impl World<'_> {
             return false;
         };
         let Some(push) = self
-            .monster_definition(actor.kind)
+            .monster_def(actor)
             .and_then(|d| Push::of(d.combat.size_penalty, mass))
         else {
             return false;

@@ -1,6 +1,11 @@
+mod chart;
+mod new_world;
+mod travel;
+
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -12,17 +17,37 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 
+pub(crate) use new_world::create;
+
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
-use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
+use crate::mission::tutorial;
+use crate::translate::{Languages, Locale};
+use crate::view::{
+    actions::{has_twin, ActionItem},
+    fit_name, Language, View, MIN_COLS, MIN_ROWS,
+};
 
 /// What selecting a row in a local overlay does.
 #[derive(Clone, Debug, PartialEq)]
 enum Pick {
     Cmd(Command),
+    /// A key of the overmap that opens a line or a list here.
+    Chart(char),
+    /// A map note at this square.
+    Note([i32; 3]),
     Actions,
     Language,
+    /// Save this game and go to the tutorial, which is another one.
+    Tutorial,
+}
+
+/// How the player left the terminal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum End {
+    Quit,
+    Tutorial,
 }
 
 /// A row of an overlay.
@@ -32,11 +57,14 @@ struct Entry {
     pick: Pick,
 }
 
-impl From<ActionItem> for Entry {
-    fn from(item: ActionItem) -> Self {
+impl Entry {
+    fn action(item: ActionItem, pickup: bool, twin: bool) -> Self {
         // A list without a key of its own opens from here.
         let key = match item.key {
             Some('\u{8}') => '←',
+            // W wears and w wields. The pickup list also assigns upper-
+            // and lowercase letters to different rows.
+            Some(key) if pickup || twin => key,
             Some(key) => key.to_ascii_uppercase(),
             None => ' ',
         };
@@ -59,6 +87,21 @@ struct Actions {
 impl Actions {
     fn new(language: Language, session: &Session) -> Self {
         let mut entries = language.choices(session);
+        if let Some(pick) = travel::preview(session) {
+            let label = if session.at_travel_destination() {
+                language.text("목적지로 출발 확인", "Confirm travel to destination")
+            } else {
+                language.text("목적지까지 경로 미리보기", "Preview route to destination")
+            };
+            entries.insert(
+                0,
+                ActionItem {
+                    key: Some('W'),
+                    label: label.into(),
+                    pick,
+                },
+            );
+        }
         if !session.editing()
             && !session.conversation_prompt()
             && matches!(
@@ -75,14 +118,28 @@ impl Actions {
         }
         Self {
             title: language.text("F1   행동 선택", "F1   CHOOSE AN ACTION"),
-            entries: entries.into_iter().map(Entry::from).collect(),
+            entries: entries
+                .iter()
+                .map(|item| {
+                    let twin = item.key.is_some_and(|key| has_twin(key, &entries));
+                    Entry::action(item.clone(), session.menu.pickup.is_some(), twin)
+                })
+                .collect(),
             index: 0,
         }
+        .on_chart(language, session)
+    }
+
+    fn on_chart(mut self, language: Language, session: &Session) -> Self {
+        if travel::preview(session).is_some() {
+            self.entries.splice(1..1, chart::entries(session, language));
+        }
+        self
     }
 
     /// The menu that BN opens with Esc on the map, with the entries that exist
     /// here.
-    fn main(language: Language) -> Self {
+    fn main(language: Language, session: &Session) -> Self {
         let entry = |key: &str, ko, en, pick| Entry {
             key: key.into(),
             label: language.text(ko, en).into(),
@@ -99,6 +156,19 @@ impl Actions {
                     "Language (KO/EN)",
                     Pick::Language,
                 ),
+                if session.course.is_some() {
+                    let panel = crate::controls::tutorial::PANEL;
+                    let id = panel.id.into();
+                    let (ko, en) = panel.label;
+                    entry("T", ko, en, Pick::Cmd(Command::Panel { id }))
+                } else {
+                    entry(
+                        "T",
+                        "저장하고 튜토리얼로",
+                        "Save and go to the tutorial",
+                        Pick::Tutorial,
+                    )
+                },
                 entry(
                     " ",
                     "저장하고 종료",
@@ -121,11 +191,17 @@ impl Actions {
             .any(|entry| matches!(entry.pick, Pick::Actions))
     }
 
+    fn is_notes(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.pick, Pick::Note(_)))
+    }
+
     fn page(rows: u16) -> usize {
         usize::from(rows.saturating_sub(6)).max(1)
     }
 
-    fn frame(&self, language: Language, rows: u16) -> String {
+    fn frame(&self, language: Language, (cols, rows): (u16, u16)) -> String {
         let page = Self::page(rows);
         let start = self.index / page * page;
         let mut lines = vec![
@@ -145,14 +221,17 @@ impl Actions {
                 item.label
             ));
         }
+        let (ko, en) = if self.is_notes() {
+            chart::LIST_KEYS
+        } else {
+            (
+                "  ↑↓ 선택  ←→ 페이지  Enter 실행  F2 언어  Esc 닫기",
+                "  ↑↓ Select  ←→ Page  Enter Choose  F2 Lang  Esc Back",
+            )
+        };
         lines.extend([
             String::new(),
-            language
-                .text(
-                    "  ↑↓ 선택  ←→ 페이지  Enter 실행  F2 언어  Esc 닫기",
-                    "  ↑↓ Select  ←→ Page  Enter Choose  F2 Lang  Esc Back",
-                )
-                .into(),
+            language.text(ko, en).into(),
             language
                 .text(
                     "  목록을 보는 동안 게임 시간은 멈춥니다.",
@@ -160,7 +239,8 @@ impl Actions {
                 )
                 .into(),
         ]);
-        lines.join("\n")
+        let fitted = lines.iter().map(|line| fit_name(line, usize::from(cols)));
+        fitted.collect::<Vec<_>>().join("\n")
     }
     fn navigate(&mut self, code: KeyCode, rows: u16) {
         let n = self.entries.len();
@@ -197,6 +277,11 @@ fn input(code: KeyCode) -> Option<Input> {
 
 fn too_small((cols, rows): (u16, u16)) -> bool {
     cols < MIN_COLS || rows < MIN_ROWS
+}
+
+fn size_hint(language: Language) -> String {
+    let text = language.text("터미널 최소 크기", "Minimum size");
+    format!("{text} {MIN_COLS}x{MIN_ROWS}   Q")
 }
 
 /// What a key asks of the game. None means that it changed the overlay
@@ -242,7 +327,7 @@ fn request(
                     *actions = Actions::list(language, session);
                     None
                 }
-                Pick::Language => None,
+                Pick::Language | Pick::Tutorial | Pick::Chart(_) | Pick::Note(_) => None,
             },
             KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
@@ -264,7 +349,30 @@ fn request(
             _ => None,
         };
     }
-    input(key.code).map(|key| Command::Press { key })
+    if key.modifiers == KeyModifiers::CONTROL
+        && key.code == KeyCode::Char('u')
+        && session.panel().is_some_and(|menu| {
+            menu.id == crate::controls::look::LIST_ITEMS.id && menu.edit.is_some()
+        })
+    {
+        return Some(Command::Key { key: '\u{15}' });
+    }
+    let code = match key.code {
+        KeyCode::Tab | KeyCode::BackTab
+            if !session.editing()
+                && session.menu.pickup.as_ref().is_some_and(|p| {
+                    p.choose_cargo().is_none() && p.overflow.is_none() && p.extended.is_none()
+                }) =>
+        {
+            if key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT) {
+                KeyCode::PageUp
+            } else {
+                KeyCode::PageDown
+            }
+        }
+        code => code,
+    };
+    input(code).map(|key| Command::Press { key })
 }
 
 /// The key that answered a question, until it is released. Most terminals
@@ -306,6 +414,11 @@ impl Answered {
 #[derive(Default)]
 struct Keyboard {
     actions: Option<Actions>,
+    walk: Option<client::walk::Walk>,
+    /// A line or a question of the open overmap.
+    ask: Option<chart::Ask>,
+    /// The highlighted travel answer. No is always selected at first.
+    travel_yes: bool,
     answered: Option<Answered>,
     /// An event that was read to understand the one before it.
     ahead: Option<Event>,
@@ -365,10 +478,22 @@ impl Keyboard {
         if self.held(key, waited, next)? {
             return Ok(None);
         }
+        if let Some(question) = self.travel_question(session) {
+            return Ok(self.travel_answer(question, key, size));
+        }
+        if let Some(cmd) = self.chart_key(key, session, language, size) {
+            return Ok(cmd);
+        }
+        if key.code == KeyCode::Char('W') && self.actions.is_none() && !too_small(size) {
+            if let Some(cmd) = travel::preview(session) {
+                return Ok(travel::plain_press(key).then_some(cmd));
+            }
+        }
         let cmd = request(key, &mut self.actions, session, language, size);
-        // Every command closes an open question.
-        let asked = session.question.filter(|_| cmd.is_some());
-        self.answered = asked.map(|_| Answered::by(key));
+        // A held c can reach the next sleep question in the same keypress.
+        let answered = session.question.is_some() && cmd.is_some()
+            || matches!(&cmd, Some(Command::Press { key: Input::Char(ch) }) if session.sleep_shortcut(*ch).is_some());
+        self.answered = answered.then(|| Answered::by(key));
         Ok(cmd)
     }
 }
@@ -439,28 +564,50 @@ fn idle_for(busy: &AtomicBool, limit: Duration) {
     }
 }
 
+/// The watcher of the terminal. The pages of a new world and the game after
+/// them have the same one.
+struct Watch {
+    lost: HangUp,
+    /// Set while a command runs, which may take any time.
+    busy: Arc<AtomicBool>,
+}
+
+/// Each opened screen calls this, because closing one resets the terminal.
+fn watch_terminal() -> io::Result<&'static Watch> {
+    static WATCH: OnceLock<Watch> = OnceLock::new();
+    #[cfg(unix)]
+    end_each_read()?;
+    if let Some(watch) = WATCH.get() {
+        return Ok(watch);
+    }
+    let watch = start_watch()?;
+    Ok(WATCH.get_or_init(|| watch))
+}
+
 /// A terminal can go away without a hang-up signal, when the game has no
 /// controlling terminal. The reader of crossterm then repeats an empty read
 /// for ever. If that holds the game, give it an idle socket to read instead,
-/// so that it gets back to its loop and saves. `busy` is set while a command
-/// runs, which may take any time.
+/// so that it gets back to its loop and saves.
 #[cfg(unix)]
-fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
+fn start_watch() -> io::Result<Watch> {
     use std::os::unix::net::UnixStream;
     use std::thread;
 
     let lost = HangUp::default();
+    let busy = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&lost))?;
-    end_each_read()?;
     let (idle, open) = UnixStream::pair()?;
     idle.set_nonblocking(true)?;
-    let seen = Arc::clone(&lost);
+    let watch = Watch {
+        lost: Arc::clone(&lost),
+        busy: Arc::clone(&busy),
+    };
     thread::spawn(move || {
         // A terminal that was hung up does not answer as one any more.
-        while !seen.load(Ordering::Relaxed) && io::stdin().is_terminal() {
+        while !lost.load(Ordering::Relaxed) && io::stdin().is_terminal() {
             thread::sleep(TICK);
         }
-        seen.store(true, Ordering::Relaxed);
+        lost.store(true, Ordering::Relaxed);
         // The game usually sees the loss itself and puts the terminal back.
         thread::sleep(Duration::from_millis(500));
         let _ = rustix::stdio::dup2_stdin(&idle);
@@ -469,12 +616,15 @@ fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
         drop(open);
         std::process::exit(1);
     });
-    Ok(lost)
+    Ok(watch)
 }
 
 #[cfg(not(unix))]
-fn watch_terminal(_busy: Arc<AtomicBool>) -> io::Result<HangUp> {
-    Ok(HangUp::default())
+fn start_watch() -> io::Result<Watch> {
+    Ok(Watch {
+        lost: HangUp::default(),
+        busy: Arc::default(),
+    })
 }
 
 /// The next event, or none when the terminal is lost. Never wait for long in
@@ -493,13 +643,49 @@ fn next_event(lost: &AtomicBool) -> io::Result<Option<Event>> {
 pub(crate) fn play<'a>(
     session: &mut Session<'a>,
     view: View,
+    languages: Languages,
     storage: &mut Storage<'a, '_>,
-) -> io::Result<()> {
-    match interact(session, view, storage) {
+) -> io::Result<End> {
+    let tongues = Tongues::new(languages, view.language);
+    match interact(session, view, tongues, storage) {
         // Reading or writing a lost terminal fails. That is no other error.
-        Err(_) if !io::stdin().is_terminal() => Ok(()),
+        Err(_) if !io::stdin().is_terminal() => Ok(End::Quit),
         ended => ended,
     }
+}
+
+/// Ask once, at the first start, whether the player wants to learn the game.
+pub(crate) fn offers_tutorial(save: &Path, language: Language) -> io::Result<bool> {
+    let beside = |name| save.with_file_name(name);
+    let asked = beside(".crt-tutorial-offered");
+    let known = [
+        asked.clone(),
+        beside(tutorial::FIRST_SAVE),
+        tutorial::save_path(Some(save)),
+    ];
+    let shown = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if !shown || known.iter().any(|path| path.exists()) {
+        return Ok(false);
+    }
+    let question = language.text(
+        "이 게임이 처음인가요? 짧은 튜토리얼로 시작할 수 있습니다.\n[T] 튜토리얼   [Enter] 바로 게임 시작",
+        "New here? You can start with a short tutorial.\n[T] Tutorial   [Enter] Straight to the game",
+    );
+    print!("{question}\n> ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    // A folder that cannot be written only means the same question again.
+    let _ = std::fs::write(asked, "");
+    Ok(matches!(answer.trim(), "t" | "T" | "ㅅ" | "y" | "Y"))
+}
+
+/// Whether Enter chooses the way to the tutorial.
+fn picks_tutorial(key: KeyEvent, actions: &Option<Actions>, size: (u16, u16)) -> bool {
+    let menu = actions.as_ref().filter(|_| !too_small(size));
+    key.code == KeyCode::Enter
+        && key.kind != KeyEventKind::Release
+        && menu.is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Tutorial))
 }
 
 fn toggles_language(
@@ -519,17 +705,48 @@ fn toggles_language(
                 .is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Language)))
 }
 
-fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut Session) {
-    view.language = match view.language {
-        Language::Ko => Language::En,
-        Language::En | Language::Loaded(_) => Language::Ko,
-    };
+/// The two languages of F2, Korean and one other, with their files.
+struct Tongues {
+    languages: Languages,
+    other: &'static Locale,
+}
+
+impl Tongues {
+    fn new(languages: Languages, start: Language) -> Self {
+        let other = if start.korean() { Language::En } else { start };
+        Self {
+            languages,
+            other: other.locale(),
+        }
+    }
+
+    /// Files are read once, at the first change. A broken one was reported
+    /// at the start or leaves the texts of the game.
+    fn after(&mut self, language: Language) -> Language {
+        let locale = if language.korean() {
+            self.other
+        } else {
+            Language::Ko.locale()
+        };
+        self.languages.open(locale).0
+    }
+}
+
+fn flip_language(
+    view: &mut View,
+    tongues: &mut Tongues,
+    actions: &mut Option<Actions>,
+    session: &mut Session,
+) {
+    view.language = tongues.after(view.language);
     session.set_export_language(view.language);
     if let Some(menu) = actions {
         let index = menu.index;
         let main = menu.is_main();
         *actions = if main {
-            Some(Actions::main(view.language))
+            Some(Actions::main(view.language, session))
+        } else if menu.is_notes() {
+            chart::notes(session, view.language)
         } else {
             Actions::list(view.language, session)
         };
@@ -542,27 +759,26 @@ fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut S
 fn interact<'a>(
     session: &mut Session<'a>,
     mut view: View,
+    mut tongues: Tongues,
     storage: &mut Storage<'a, '_>,
-) -> io::Result<()> {
+) -> io::Result<End> {
     let _screen = Screen::open()?;
-    let busy = Arc::new(AtomicBool::new(false));
-    let lost = watch_terminal(Arc::clone(&busy))?;
+    let Watch { lost, busy } = watch_terminal()?;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
     let mut slots = Slots::new(storage.manual.path);
-    let mut walk = None;
+    let mut idle = Duration::ZERO;
+    let mut end;
     loop {
+        end = End::Quit;
         let size @ (cols, rows) = terminal::size()?;
         let frame = if too_small(size) {
-            format!(
-                "{} {MIN_COLS}x{MIN_ROWS}   Q",
-                view.language.text("터미널 최소 크기", "Minimum size")
-            )
+            size_hint(view.language)
         } else if let Some(menu) = &keyboard.actions {
-            menu.frame(view.language, rows)
+            menu.frame(view.language, size)
         } else {
-            view.frame(session, cols, rows)
+            keyboard.play_frame(&view, session, cols, rows)
         };
         queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;
@@ -570,20 +786,19 @@ fn interact<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
-        // A car that drives itself takes the next turn when no key comes.
-        let driving = session.autodriving().is_some()
-            && session.question.is_none()
-            && keyboard.actions.is_none()
-            && slots.selected.is_none()
-            && !too_small(size);
-        let cmd = match keyboard.ahead.take() {
-            None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
+        // A queued input always wins, even when the next step is due now.
+        let wait = keyboard.stride_delay(session, &slots, size, ready);
+        let cmd = match (keyboard.ahead.take(), wait) {
+            (None, Some(delay)) if !event::poll(delay)? && !lost.load(Ordering::Relaxed) => {
+                // A timed step is not a new keypress. Count the whole wait
+                // between keys when filtering a held answer.
+                idle += ready.elapsed();
                 Command::Stride {}
             }
-            event => {
+            (event, _) => {
                 let event = match event {
                     Some(event) => event,
-                    None => match next_event(&lost)? {
+                    None => match next_event(lost)? {
                         Some(event) => event,
                         None => break,
                     },
@@ -592,12 +807,18 @@ fn interact<'a>(
                     continue;
                 };
                 if toggles_language(key, &keyboard.actions, session, size) {
-                    flip_language(&mut view, &mut keyboard.actions, session);
+                    flip_language(&mut view, &mut tongues, &mut keyboard.actions, session);
                     continue;
                 }
-                let waited = ready.elapsed();
+                let waited = std::mem::take(&mut idle) + ready.elapsed();
+                let tutorial = picks_tutorial(key, &keyboard.actions, size);
+                if tutorial {
+                    keyboard.actions = None;
+                    end = End::Tutorial;
+                }
                 let next = |limit| event::poll(limit)?.then(event::read).transpose();
                 match keyboard.command(key, waited, next, session, view.language, size)? {
+                    _ if tutorial => Command::SaveQuit {},
                     Some(cmd) => cmd,
                     None => continue,
                 }
@@ -606,7 +827,7 @@ fn interact<'a>(
         // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
             slots: &mut slots,
-            walk: &mut walk,
+            walk: &mut keyboard.walk,
             storage: &mut *storage,
         };
         busy.store(true, Ordering::Relaxed);
@@ -615,12 +836,12 @@ fn interact<'a>(
         match reply {
             Reply::Quit => break,
             Reply::Menu if !too_small(size) => {
-                keyboard.actions = Some(Actions::main(view.language));
+                keyboard.actions = Some(Actions::main(view.language, session));
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok(end)
 }
 
 #[cfg(test)]
@@ -650,6 +871,93 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Tab and Backtab turn pickup pages. Exercise the actual terminal
+    /// events and make sure a filter draft never receives a page command.
+    #[test]
+    fn terminal_pickup_tabs_only_turn_open_pages() {
+        use crate::client::tests::shelter;
+
+        let mut game = shelter();
+        let tab = |game: &Session, code| {
+            request(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &mut None,
+                game,
+                Language::En,
+                (MIN_COLS, MIN_ROWS),
+            )
+        };
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        let world = &mut game.mission.world;
+        let at = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| world.player().neighbor(dir))
+            .find(|&at| world.can_drop_at(at) && world.map().standing_cost(at).is_some())
+            .unwrap();
+        world.place_single_by_id(at, "rock").unwrap();
+        assert!(!world.manual_pickup());
+        game.key('g').unwrap();
+        assert_eq!(game.mode, Mode::Nearby);
+        assert!(game.menu.pickup.is_none());
+        game.cancel();
+        game.scenario_action("pickup").unwrap();
+        assert!(game.menu.pickup.is_some());
+        let menu = Actions::new(Language::En, &game);
+        for key in ["l", "h", "w", "W"] {
+            assert!(menu.entries.iter().any(|entry| entry.key == key));
+        }
+        assert_eq!(
+            tab(&game, KeyCode::Tab),
+            Some(Command::Press {
+                key: Input::PageDown
+            })
+        );
+        assert_eq!(
+            tab(&game, KeyCode::BackTab),
+            Some(Command::Press { key: Input::PageUp })
+        );
+        game.key('/').unwrap();
+        assert!(tab(&game, KeyCode::Tab).is_none());
+        assert!(tab(&game, KeyCode::BackTab).is_none());
+    }
+
+    /// Ctrl+U clears only the V draft. Esc after clearing must restore
+    /// the saved priority and leave the original search in effect.
+    #[test]
+    fn nearby_priority_ctrl_u_edits_only_the_open_line() {
+        use crate::client::tests::{shelter, Table};
+        let mut game = shelter();
+        let world = &mut game.mission.world;
+        let ground = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| world.player().neighbor(dir))
+            .find(|&at| world.gaze().sees_items(at) && world.can_drop_at(at))
+            .unwrap();
+        world.place_single_by_id(ground, "rock").unwrap();
+        game.scenario_action("listitems").unwrap();
+        let mut table = Table::new(&game);
+        table.type_keys("frock", &mut game);
+        table.press(Input::Enter, &mut game);
+        table.type_keys("+rock", &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Char('+'), &mut game);
+        let cmd = request(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut None,
+            &game,
+            Language::Ko,
+            (MIN_COLS, MIN_ROWS),
+        )
+        .unwrap();
+        table.done(cmd, &mut game);
+        assert!(game.text_field().unwrap().text.is_empty());
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.panel().unwrap().filter, "rock");
+        table.press(Input::Char('+'), &mut game);
+        assert_eq!(game.text_field().unwrap().text, "rock");
+        assert!(game.commands().is_empty());
     }
 
     /// Play real terminal keys. R only asks, Y restarts, and F1 or Ctrl+Y
@@ -723,8 +1031,8 @@ mod tests {
                 (vec![KeyCode::Enter], None),
                 (vec![KeyCode::F(1)], None),
             ] {
-                let mut menu = Some(Actions::main(language));
-                let frame = menu.as_ref().unwrap().frame(language, MIN_ROWS);
+                let mut menu = Some(Actions::main(language, &game));
+                let frame = menu.as_ref().unwrap().frame(language, (MIN_COLS, MIN_ROWS));
                 assert!(frame.lines().count() <= usize::from(MIN_ROWS));
                 let wide = |line: &str| line.width() > usize::from(MIN_COLS);
                 assert!(!frame.lines().any(wide), "{frame}");
@@ -766,6 +1074,40 @@ mod tests {
         assert_eq!(game.question, None);
         assert_eq!((game.mode, game.mobility.play), (Mode::Mobility, true));
         assert_eq!(esc(&game), None);
+    }
+
+    /// Holding c must not answer a second sleep question after the next
+    /// half hour. Send consecutive terminal events through the real keyboard.
+    #[test]
+    fn sleep_shortcuts_do_not_repeat_at_the_next_question() {
+        use crate::client::tests::{shelter, Table};
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(Command::Action { id: "sleep".into() }, &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Enter, &mut game);
+        let mut keyboard = Keyboard::default();
+        let mut send = |key, game: &mut Session<'static>| {
+            keyboard
+                .command(
+                    KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+                    Duration::from_millis(40),
+                    |_| Ok(None),
+                    game,
+                    Language::En,
+                    (MIN_COLS, MIN_ROWS),
+                )
+                .unwrap()
+        };
+        let first = send('c', &mut game).unwrap();
+        table.done(first, &mut game);
+        assert!(send('c', &mut game).is_none());
+        let stop = send('S', &mut game).unwrap();
+        table.done(stop, &mut game);
+        assert_eq!(
+            game.commands(),
+            "{sleep:1:.}{sleep-question:2:.}{sleep-question:1:.}"
+        );
     }
 
     /// A terminal sends a held key as many presses: one, a long pause, then
@@ -1007,7 +1349,7 @@ mod tests {
             assert_eq!(actions.index, 0);
             for code in [KeyCode::PageDown, KeyCode::Home, KeyCode::End] {
                 actions.navigate(code, MIN_ROWS);
-                let frame = actions.frame(language, MIN_ROWS);
+                let frame = actions.frame(language, (MIN_COLS, MIN_ROWS));
                 assert!(frame.lines().count() <= usize::from(MIN_ROWS));
                 assert!(frame
                     .lines()
@@ -1034,7 +1376,8 @@ mod tests {
             language: Language::Ko,
             color: false,
         };
-        let mut menu = Some(Actions::main(Language::Ko));
+        let mut tongues = Tongues::new(Languages::new(Path::new(""), None), view.language);
+        let mut menu = Some(Actions::main(Language::Ko, &game));
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert!(toggles_language(
             press(KeyCode::F(2)),
@@ -1042,11 +1385,14 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &mut game);
+        flip_language(&mut view, &mut tongues, &mut menu, &mut game);
         assert_eq!(view.language, Language::En);
         assert_eq!(game.export_language(), Language::En);
         assert!(menu.as_ref().unwrap().is_main());
-        let frame = menu.as_ref().unwrap().frame(view.language, MIN_ROWS);
+        let frame = menu
+            .as_ref()
+            .unwrap()
+            .frame(view.language, (MIN_COLS, MIN_ROWS));
         assert!(frame.contains("Language (KO/EN)"));
         assert!(frame.lines().all(|l| l.width() <= usize::from(MIN_COLS)));
         menu.as_mut().unwrap().index = 2;
@@ -1056,7 +1402,7 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &mut game);
+        flip_language(&mut view, &mut tongues, &mut menu, &mut game);
         assert_eq!(view.language, Language::Ko);
         assert_eq!(game.export_language(), Language::Ko);
         assert_eq!(menu.as_ref().unwrap().index, 2);
@@ -1066,5 +1412,35 @@ mod tests {
             &game,
             (40, 10)
         ));
+    }
+
+    /// What: F2 changes between English and the Korean files that were loaded
+    /// at the start. Why: the first press stayed Korean and dropped the files
+    /// (#166). How: install one entry, press F2 four times and compare.
+    #[test]
+    fn f2_keeps_the_loaded_files() {
+        let root = std::env::temp_dir().join(format!("crt-f2-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/json")).unwrap();
+        std::fs::create_dir_all(root.join("lang/po")).unwrap();
+        let entry = "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+                     \"Content-Transfer-Encoding: 8bit\\n\"\n\n\
+                     msgid \"boxer shorts\"\nmsgstr \"번역된 사각팬티\"\n";
+        std::fs::write(root.join("lang/po/ko.po"), entry).unwrap();
+        let mut languages = Languages::new(&root.join("data/json"), None);
+        let (ko, notices) = languages.open(Language::Ko.locale());
+        assert!(notices.is_empty() && matches!(ko, Language::Loaded(_)));
+        let mut game =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        let mut view = View {
+            language: ko,
+            color: false,
+        };
+        let mut tongues = Tongues::new(languages, ko);
+        for expected in [Language::En, ko, Language::En, ko] {
+            flip_language(&mut view, &mut tongues, &mut None, &mut game);
+            assert_eq!(view.language, expected);
+            assert_eq!(game.export_language(), expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

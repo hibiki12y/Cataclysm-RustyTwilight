@@ -11,7 +11,9 @@ use ThermalPart::*;
 mod contact;
 mod fungus;
 mod residents;
+mod step;
 pub use fungus::FungalInfection;
+pub use step::{StepDanger, StepWarning};
 mod monsters;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

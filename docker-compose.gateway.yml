@@ -39,7 +39,7 @@ services:
     environment:
       CRT_BIND: "127.0.0.1"
       CRT_PORT: "8080"
-      CRT_MODE: campaign
+      CRT_MODE: new
       CRT_LANG: ko
     volumes:
       - saves:/var/lib/crt

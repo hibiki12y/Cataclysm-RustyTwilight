@@ -1141,13 +1141,21 @@ pub struct WirePlan {
     pub to: Node,
     pub connected: bool,
     pub units: u16,
+    /// The tiles of the network here and of the one there.
+    #[serde(skip)]
+    pub sizes: [u16; 2],
     pub meter: bool,
+    /// Power needed when no carried voltmeter can do the job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bionic_cost_j: Option<u64>,
 }
 
 impl World<'_> {
     pub fn wire_plan(&self, direction: usize) -> Option<WirePlan> {
         let [dx, dy, dz] = *crate::world::items::uses::wiring::WIRE_OFFSETS.get(direction)?;
-        let meter = self.has_voltmeter();
+        let cost = self.voltmeter_cost_j();
+        let meter = cost.is_some_and(|cost| self.bionic_power_j() >= cost);
+        let bionic_cost_j = cost.filter(|&cost| cost > 0);
         if let Some(net) = self.networks() {
             let from = net.node(&self.map, self.player)?;
             let to = [from[0] + dx, from[1] + dy, from[2] + dz];
@@ -1163,20 +1171,21 @@ impl World<'_> {
             {
                 return None;
             }
+            let size = |root| net.roots.values().filter(|&&r| r == root).count() as u16;
+            let sizes = [size(current), size(other)];
             let units = if current == other {
                 0
             } else {
-                net.roots
-                    .values()
-                    .filter(|&&r| r == current || r == other)
-                    .count() as u16
+                sizes[0] + sizes[1]
             };
             return Some(WirePlan {
                 from,
                 to,
                 connected,
                 units,
+                sizes,
                 meter,
+                bionic_cost_j,
             });
         }
         if !self.local_wiring_enabled() || self.settlement.is_none() {
@@ -1211,7 +1220,9 @@ impl World<'_> {
             to,
             connected,
             units,
+            sizes: [left_size, right_size],
             meter,
+            bionic_cost_j,
         })
     }
 
@@ -1230,6 +1241,9 @@ impl World<'_> {
             "carry a voltmeter to change wiring"
         );
         let mut next = self.clone();
+        if let Some(cost) = plan.bionic_cost_j {
+            next.drain_bionic_power_j(cost);
+        }
         if plan.units > 0 {
             let req = recipes.resolve(&serde_json::json!({"using":"add_grid_connection"}))?;
             next.consume_requirements(recipes, &req, plan.units)?;

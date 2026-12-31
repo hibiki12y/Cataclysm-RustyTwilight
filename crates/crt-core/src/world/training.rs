@@ -53,6 +53,33 @@ impl World<'_> {
         self.training.as_ref()
     }
 
+    /// Keep the current rank and exercise when pausing or resuming practice.
+    pub fn toggle_skill_training(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.scenario_origin().is_some()
+                && self.hp > 0
+                && self.controlled_companion().is_none(),
+            "no survivor training here"
+        );
+        ensure!(
+            self.map
+                .catalog()
+                .character_catalog()?
+                .skills
+                .contains_key(id),
+            "unknown skill"
+        );
+        let training = self.training.as_mut().context("training unavailable")?;
+        if !training.disabled_training.remove(id) {
+            ensure!(
+                training.disabled_training.len() < 4096,
+                "too many disabled skills"
+            );
+            training.disabled_training.insert(id.to_owned());
+        }
+        Ok(())
+    }
+
     pub fn practice(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
         #[cfg(feature = "lua")]
         if self.lua_session.as_ref().is_some_and(|s| s.no_practice) {
@@ -67,6 +94,7 @@ impl World<'_> {
                 four: has("PRED4"),
             }
         });
+        let focus = self.effective_focus();
         let Some(training) = &mut self.training else {
             return 0;
         };
@@ -75,7 +103,7 @@ impl World<'_> {
             return 0;
         }
         let before = training.level(skill);
-        let earned = training.gain_as(skill, amount, cap, predator);
+        let earned = training.gain_with_focus(skill, amount, cap, predator, focus);
         training.practiced_at(skill, self.elapsed_moves / u64::from(MOVES_PER_TURN));
         let level = training.level(skill);
         if new_rule && level > before {
@@ -260,34 +288,59 @@ impl World<'_> {
         .clamp(1, self.stat_limit(20).into()) as u8
     }
 
-    /// BN `do_skill_rust` for the turns since `from`.
-    fn rust_skills(&mut self, from: u64) {
-        /// The trigger cost of the Memory Coprocessor, in joules.
-        const TRIGGER: u64 = 25;
+    fn rust_rules(&self, training: &Training) -> Rust {
         let has = |flag| self.mutations().any(|m| m.traits.flags.contains(flag));
         let predator = has("PRED2") || has("PRED3") || has("PRED4");
         let factor: f32 = self
             .mutations()
             .map(|m| m.traits.values.skill_rust_multiplier)
             .product();
-        let coprocessor = self.bionic_active("bio_memory") && self.bionic_power_j() > TRIGGER;
-        let to = self.elapsed_moves / u64::from(MOVES_PER_TURN);
-        let Some(training) = self.training.as_mut() else {
-            return;
+        // BN checks for strictly more than the trigger cost before each
+        // skill. A payment can exhaust protection partway through the list.
+        let trigger = self.memory_coprocessor().map(|b| u64::from(b.trigger_j));
+        let coprocessor_saves = match trigger {
+            Some(0) if self.bionic_power_j() > 0 => u64::MAX,
+            Some(cost) if cost > 0 => self.bionic_power_j().saturating_sub(1) / cost,
+            _ => 0,
         };
         let base = crate::character::rust_rate(training.rust_mode(), training.stats.intelligence);
-        let rust = Rust {
+        Rust {
             rate: (base as f32 * factor).max(0.) as u32,
-            coprocessor,
+            coprocessor_saves,
             predator,
+        }
+    }
+
+    /// End a long wait at the next skill check so later upkeep cannot
+    /// consume the power that was available when the skill was protected.
+    pub(super) fn until_memory_check(&self, moves: u32) -> u32 {
+        if self.skill_rust_mode() == SkillRust::Off || self.memory_coprocessor().is_none() {
+            return moves;
+        }
+        let training = self.training().expect("skill rust enabled");
+        let turn = u64::from(MOVES_PER_TURN);
+        let next = training.next_skill_rust(self.elapsed_moves / turn, &self.rust_rules(training));
+        next.map_or(moves, |at| {
+            (at.saturating_mul(turn) - self.elapsed_moves).min(u64::from(moves)) as u32
+        })
+    }
+
+    /// BN `do_skill_rust` for the turns since `from`.
+    fn rust_skills(&mut self, from: u64) {
+        let Some(training) = self.training() else {
+            return;
         };
+        let rust = self.rust_rules(training);
+        let trigger = self.memory_coprocessor().map(|b| u64::from(b.trigger_j));
+        let to = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        let training = self.training.as_mut().expect("checked training");
         let saves = training.rust(from, to, &rust);
         let melee = training.level("melee");
         if let Some(survivor) = self.survivor.as_mut() {
             survivor.melee = melee;
         }
-        for _ in 0..saves {
-            self.drain_bionic_power_j(TRIGGER);
+        if let Some(cost) = trigger {
+            self.drain_bionic_power_j(cost * u64::from(saves));
         }
     }
 

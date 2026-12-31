@@ -6,7 +6,7 @@ pub(super) use save::Installation;
 use super::{index, Area, Map, Point, Trap, World};
 use crate::{
     crafting::RecipeCatalog, fingerprint::Fingerprint, world::senses::square, Direction, Outcome,
-    TrapSetup, TrapTool,
+    TrapSetup, TrapTool, UseDenial,
 };
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -138,8 +138,10 @@ impl<'a> World<'a> {
         let Some(cost) = self.map.at(p).and_then(|cell| cell.move_cost()) else {
             return false;
         };
-        self.vehicle_at(p)
-            .map_or(cost == 2, |v| self.vehicle_aisle(v, p))
+        // A trap would stay in the air when an upper deck leaves.
+        self.vehicle_at(p).map_or(cost == 2, |v| {
+            !v.is_upper_deck() && self.vehicle_aisle(v, p)
+        })
     }
 
     fn supports_wire(&self, p: Point) -> bool {
@@ -188,6 +190,32 @@ impl<'a> World<'a> {
             .cells(&self.map)
             .any(|(at, _)| self.known_trap(at).is_some())
             .then_some(Occupied)
+    }
+
+    /// What the use menu says of a carried trap before it asks for a square.
+    /// None: CRT cannot set this item as a trap.
+    pub(in crate::world) fn trap_listing(&self, id: u64) -> Option<Option<UseDenial>> {
+        let it = self
+            .instance(id)
+            .filter(|_| self.trap_deployment_enabled())?;
+        if it.equipped && self.weapon_instance() != Some(id) {
+            return None;
+        }
+        let def = self.item_definition(it.kind)?;
+        let tool = def.trap_tool.as_ref()?;
+        let trap = self.map.catalog().trap(&tool.surface.trap)?;
+        if def.count_by_charges
+            || tool.surface.moves == 0
+            || self.conjured_seconds(id).is_some()
+            || !self.trap_removable(trap)
+        {
+            return None;
+        }
+        Some(if !tool.allow_underwater && self.oxygen().is_some() {
+            Some(UseDenial::Underwater)
+        } else {
+            self.is_riding().then_some(UseDenial::Mounted)
+        })
     }
 
     /// One row per physical tool, immediately followed by its buried variant

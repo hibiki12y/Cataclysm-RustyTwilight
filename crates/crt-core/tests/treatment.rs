@@ -374,6 +374,21 @@ fn an_imported_splint_and_disinfection_go_on() {
     }
 }
 
+/// The hit points of a tough survivor come over as they are. Scaling them to
+/// the pool without traits and back rounded twice, 57 of 100 to 58.
+#[test]
+fn an_imported_tough_survivor_keeps_the_hit_points() {
+    for hp in 1..=100 {
+        let mut raw = bn_character(json!({}), json!([]), hp, 100, 0);
+        raw["player"]["traits"] = json!(["TOUGH"]);
+        raw["player"]["mutations"] = json!({"TOUGH": {}});
+        let mut w = blank();
+        w.import_bn_save(&parse(&raw)).unwrap();
+        let arm = part(&w, ArmR);
+        assert_eq!((&arm["hp"], &arm["max_hp"]), (&json!(hp), &json!(100)));
+    }
+}
+
 fn save_of_import(w: &World<'_>) -> Value {
     save(w)
 }
@@ -573,4 +588,33 @@ fn a_bottle_shows_its_doses() {
     w.use_item(bottle, found.slot).unwrap();
     assert_eq!(w.contents(bottle).map_or(0, |c| c.charges), doses - 1);
     assert_eq!(part(&w, ArmL)["damage_disinfected"], 54);
+}
+
+/// What: a night of sleep heals a hurt torso and arm, and a broken leg less.
+/// Why: a survivor without mutations did not heal at all before midnight. How:
+/// sleep from noon to the evening with needs, and with the rules of 0.210.0.
+#[test]
+fn a_night_of_sleep_heals() {
+    let healed = |wave: Wave| {
+        let mut w = patient(wave);
+        w.enable_needs().unwrap();
+        for part in [Torso, ArmL, LegR] {
+            w.injure(part, if part == LegR { 200 } else { 40 }).unwrap();
+        }
+        let hp = |w: &World<'_>| [Torso, ArmL, LegR].map(|p| w.injuries().unwrap().part(p).hp);
+        let before = hp(&w);
+        let end = w.elapsed_moves() + 8 * 3600 * 100;
+        while w.elapsed_moves() < end {
+            w.sleep((end - w.elapsed_moves()) as u32).unwrap();
+        }
+        let after = hp(&w);
+        [0, 1, 2].map(|i| after[i] - before[i])
+    };
+    // BN: 28800 s * 0.0002 HP * 0.85 = 4.9 HP on average.
+    let [torso, arm, leg] = healed(Wave::CURRENT);
+    assert!((2..=9).contains(&torso), "{torso}");
+    assert_eq!(torso, arm);
+    assert!(leg < arm, "{leg}");
+    let older = Wave::of_release("0.210.0").unwrap();
+    assert_eq!(healed(older), [0; 3]);
 }

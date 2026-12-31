@@ -16,6 +16,8 @@ use crate::{Map, Point};
 pub(super) struct Zones<'a> {
     pub(super) active: Option<String>,
     pub(super) parked: BTreeMap<String, Arc<Zone<'a>>>,
+    /// Only while a blow is being resolved on an adjacent map.
+    pub(super) edge: Option<Box<super::combat::EdgeCombat<'a>>>,
     /// Creatures that died of lost fractional HP during initial BN catch-up
     /// still occupy source slots when the first checkpoint is regenerated.
     pub(super) initial_losses: Arc<Vec<Monster<'a>>>,
@@ -32,17 +34,97 @@ pub(super) struct Zone<'a> {
     pub(super) paused_at: u64,
 }
 
+impl Zone<'_> {
+    /// Old sessions suspended a monster's last sighting while away.
+    /// Layered campaigns age it on the same clock as its stun and rally.
+    fn resume_monster_clocks(&mut self, now: u64, layered: bool) {
+        let away = now.saturating_sub(self.paused_at);
+        for actor in &mut self.monsters {
+            actor.expire_friendship(now);
+            actor.expire_retreat(now);
+            if let Some((_, deadline)) = &mut actor.last_seen {
+                if !layered {
+                    *deadline = deadline.saturating_add(away);
+                } else if *deadline < now {
+                    actor.last_seen = None;
+                }
+            }
+        }
+    }
+}
+
 /// Explicit passage endpoints recorded when transitioning via a vehicle or ramp.
 #[derive(Clone, Copy)]
 pub(super) struct Crossing {
     pub(super) driver: Option<u32>,
+    /// The deck of a vehicle on which the stairs of the vehicle end.
+    pub(super) deck: Option<u32>,
     pub(super) from: Point,
     pub(super) to: Point,
 }
 
 impl<'a> World<'a> {
+    /// Exchange just the map-local contents. Carried items stay with the
+    /// survivor, even if a secondary effect destroyed or dropped one.
+    pub(super) fn swap_area_contents(&mut self, zone: &mut Zone<'a>) {
+        zone.ground = self
+            .items
+            .change_ground(replace(&mut zone.ground, Ground::empty()));
+        self.swap_area_creatures(zone);
+    }
+
+    /// The map with its creatures, without the items.
+    fn swap_area_creatures(&mut self, zone: &mut Zone<'a>) {
+        std::mem::swap(&mut self.map, &mut zone.map);
+        std::mem::swap(&mut self.zombies, &mut zone.monsters);
+    }
+
+    /// Run a local operation on a parked map without crossing, advancing
+    /// time or changing the square reserved for a return. The inventory,
+    /// random streams and combat report remain those of the same survivor.
+    pub(in crate::world) fn with_parked_area<T>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        let mut floor = self.zones.parked.remove(id)?;
+        let zone = Arc::make_mut(&mut floor);
+        let next = replace(&mut zone.ground, Ground::empty());
+        let (home, visit) = self.items.visit_ground(next);
+        self.swap_area_creatures(zone);
+        let player = replace(&mut self.player, zone.player);
+        let active = self.zones.active.replace(id.to_owned());
+        // A ridden slot belongs to the source even if a slot here has the same number.
+        let mounts = self.mounts.take();
+        self.swap_parked_fields(id);
+        let result = f(self);
+        self.swap_parked_fields(id);
+        self.mounts = mounts;
+        self.zones.active = active;
+        self.player = player;
+        self.swap_area_creatures(zone);
+        zone.ground = self.items.leave_ground(home, visit);
+        self.zones.parked.insert(id.to_owned(), floor);
+        Some(result)
+    }
+
+    /// A direct interaction can give a parked actor a new timed effect.
+    /// Its checkpoint must use the time of that interaction for validation.
+    pub(in crate::world) fn touch_parked_area(&mut self, id: &str) {
+        let layered = self.layered_floors_enabled();
+        if let Some(area) = self.zones.parked.get_mut(id) {
+            let area = Arc::make_mut(area);
+            area.resume_monster_clocks(self.elapsed_moves, layered);
+            area.paused_at = self.elapsed_moves;
+            self.end_pursuit_from(id);
+        }
+    }
+
     pub fn active_zone(&self) -> &str {
-        self.zones.active.as_deref().unwrap_or("valley")
+        self.zones
+            .active
+            .as_deref()
+            .unwrap_or_else(|| self.initial_zone_id())
     }
 
     /// Every visited zone, including the active map, in lexical id order.
@@ -133,6 +215,7 @@ impl<'a> World<'a> {
             Some(arrival),
             Some(Crossing {
                 driver: None,
+                deck: None,
                 from,
                 to,
             }),
@@ -197,7 +280,8 @@ impl<'a> World<'a> {
         );
         ensure!(
             self.boarded_vehicle().map(|v| v.id) == driver
-                && self.vehicle_in_zone(id, landing).map(|v| v.id) == driver,
+                && self.vehicle_in_zone(id, landing).map(|v| v.id)
+                    == crossing.and_then(|c| c.deck).or(driver),
             "vehicle blocking transition"
         );
         // On foot one does not leave the map from a vehicle square. A drive
@@ -206,7 +290,10 @@ impl<'a> World<'a> {
             !self.in_wave(super::gates::VEH_ACCESS_DOORS)
                 || crossing.is_some()
                 || self.boarded_vehicle().is_some()
-                || self.vehicle_at(self.player).is_none(),
+                // Over the side of an upper deck one goes down.
+                || self
+                    .vehicle_at(self.player)
+                    .map_or(true, super::vehicles::Vehicle::is_upper_deck),
             "vehicle blocking transition"
         );
         let fresh = destination.is_some();
@@ -283,21 +370,7 @@ impl<'a> World<'a> {
         self.departing_pursuit(id, &next.map, gates);
         self.park_offscreen(id);
 
-        // Old sessions suspended a monster's last sighting while away.
-        // Layered campaigns age it on the same clock as its stun and rally.
-        let away = self.elapsed_moves.saturating_sub(next.paused_at);
-        let layered = self.layered_floors_enabled();
-        for actor in &mut next.monsters {
-            actor.expire_friendship(self.elapsed_moves);
-            actor.expire_retreat(self.elapsed_moves);
-            if let Some((_, deadline)) = &mut actor.last_seen {
-                if !layered {
-                    *deadline = deadline.saturating_add(away);
-                } else if *deadline < self.elapsed_moves {
-                    actor.last_seen = None;
-                }
-            }
-        }
+        next.resume_monster_clocks(self.elapsed_moves, self.layered_floors_enabled());
         let previous = Zone {
             map: replace(&mut self.map, next.map),
             player: replace(&mut self.player, landing),
@@ -319,6 +392,7 @@ impl<'a> World<'a> {
         self.enter_traps();
         self.enter_settlement(next.paused_at);
         self.refresh_vehicle_sight();
+        self.sync_helm_senses(&old);
         self.change_senses_zone(&old, id);
         let stayed = self.monster_slots();
         self.advance_lifecycle(next.paused_at, true);
@@ -329,7 +403,9 @@ impl<'a> World<'a> {
             self.own_ground(&faction, a, b);
         }
         self.haul_report = None;
+        self.haul_rest = None;
         self.haul_across(&old, departure, driver.is_some());
+        self.settle_furniture_grip();
         self.observe();
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);

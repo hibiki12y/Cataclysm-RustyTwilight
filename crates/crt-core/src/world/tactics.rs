@@ -2,7 +2,9 @@
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
 mod advanced;
+mod bile_spray;
 pub(super) mod bosses;
+mod chickenbot;
 pub(in crate::world) mod control;
 mod deployers;
 mod effects;
@@ -12,9 +14,12 @@ mod named;
 mod nurse;
 pub(in crate::world) mod plants;
 mod robots;
+#[cfg(test)]
+mod scenario;
 mod self_destruct;
 mod speech;
-mod spellcasting;
+mod spell_attacks;
+pub(in crate::world) mod spellcasting;
 pub(super) mod support;
 pub(in crate::world) mod swarm;
 mod trails;
@@ -505,6 +510,9 @@ pub(super) struct TacticsState {
     pub(super) last_attacker: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) notices: Vec<named::SavedNotice>,
+    /// The breath that a crowd left, in worlds with CROWD_CRUSH.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) breath: Option<u8>,
 }
 
 impl TacticsState {
@@ -589,6 +597,7 @@ impl<'a> World<'a> {
             last: None,
             last_attacker: None,
             notices: Vec::new(),
+            breath: None,
         });
         Ok(())
     }
@@ -692,9 +701,42 @@ impl<'a> World<'a> {
             return Ok(self.webbed() == 0 && self.mount_webbed() == 0 && !self.grabbed());
         }
         ensure!(self.hp > 0 && self.grabbed(), "not held");
+        self.try_escape_grab();
+        self.apply_action(Action::Wait, false);
+        Ok(!self.grabbed())
+    }
+
+    /// BN checks the grip on an explicit pause or a step away. A successful
+    /// step still moves, so the roll itself must never advance the clock.
+    pub(super) fn try_escape_grab(&mut self) -> bool {
         let survivor = self.survivor.expect("combat survivor");
         let force = u64::from(survivor.strength) + u64::from(survivor.dexterity) / 2;
         let trained = self.available_techniques().any(|t| t.grab_break);
+        if self.scenario_origin().is_some() {
+            // BN compares one strength roll against the combined intensity
+            // of the current grip. Escaping releases every adjacent holder.
+            let intensity: u64 = self
+                .grabbers()
+                .map(|actor| {
+                    u64::from(
+                        self.map
+                            .catalog()
+                            .monster_definition(actor.kind.id())
+                            .map_or(1, MonsterDefinition::grab_strength),
+                    )
+                })
+                .sum();
+            let rolls = &mut self.tactics.as_mut().expect("tactics").rolls;
+            let free = trained
+                || rolls.below(u64::from(survivor.strength) + 1)
+                    >= intensity.min(8) + rolls.below(intensity.abs_diff(8) + 1);
+            if free {
+                self.release_grabs(None);
+            }
+            self.running = false;
+            self.reset_aim();
+            return free;
+        }
         let rolls = &mut self.tactics.as_mut().expect("tactics").rolls;
         let now = self.elapsed_moves;
         let data = self.map.catalog();
@@ -711,8 +753,24 @@ impl<'a> World<'a> {
         }
         self.running = false;
         self.reset_aim();
-        self.apply_action(Action::Wait, false);
-        Ok(!self.grabbed())
+        !self.grabbed()
+    }
+
+    /// Crossing the area edge bypasses the local step handler. Do the same
+    /// checks before generating any destination and pay once on failure.
+    pub fn struggle_before_crossing(&mut self, dir: crate::Direction) -> bool {
+        if self.scenario_origin().is_none() || self.hp == 0 {
+            return false;
+        }
+        if self.knocked_down() || self.webbed() > 0 || self.mount_webbed() > 0 {
+            self.apply_action(Action::Step(dir), false);
+            return true;
+        }
+        if self.grabbed() && !self.try_escape_grab() {
+            self.apply_action(Action::Wait, false);
+            return true;
+        }
+        false
     }
 
     pub(super) fn pack_target(&self, index: usize, now: u64) -> Option<Point> {
@@ -1034,6 +1092,13 @@ impl<'a> World<'a> {
                 "invalid special attack source"
             );
             self.check_notices(&t.notices)?;
+            ensure!(
+                t.breath.is_none()
+                    || (self.in_wave(gates::UI_WORLD_SETUP)
+                        && self.asked_bool("CROWD_CRUSH") == Some(true)
+                        && t.breath.is_some_and(|b| b <= self.max_oxygen())),
+                "breath without the rule of crowds"
+            );
         }
         self.tactics = s.cloned();
         Ok(())

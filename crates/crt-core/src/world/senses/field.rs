@@ -1,8 +1,11 @@
 //! Local propagation. Sound can cross a closed door with attenuation.
 //! A scent needs a path and cannot pass a sealed diagonal corner.
 
-use super::{distance, index, points, square};
-use crate::{world::items::has_flag, Map, Point};
+use super::{
+    daylight::{self, Optics},
+    distance, index, points, square,
+};
+use crate::{world::items::has_flag, Distance, Map, Point};
 
 #[derive(Clone, Copy)]
 pub(super) enum Signal {
@@ -34,6 +37,17 @@ impl Field {
         }
         let pos = usize::from(ly) * usize::from(self.width) + usize::from(lx);
         self.values.get(pos).filter(|&&v| v != 0)
+    }
+}
+
+/// Loss of a sound entering a square, including a step across a map edge.
+pub(super) fn sound_obstacle(cell: crate::Cell<'_>) -> u8 {
+    if cell.move_cost().is_some() {
+        0
+    } else if cell.terrain.open.is_some() || cell.transparent() {
+        10
+    } else {
+        24
     }
 }
 
@@ -174,15 +188,7 @@ impl Signal {
                 };
                 match self {
                     Self::Sound => {
-                        let obstacle = if cell.move_cost().is_none() {
-                            if cell.terrain.open.is_some() || cell.transparent() {
-                                10
-                            } else {
-                                24
-                            }
-                        } else {
-                            0
-                        };
+                        let obstacle = sound_obstacle(cell);
                         costs.card_loss[idx] = obstacle + 3;
                         costs.diag_loss[idx] = obstacle + 4;
                         costs.pass[idx] = 0xFF;
@@ -224,22 +230,40 @@ impl Signal {
 pub(super) struct Light {
     /// Percent of incident daylight reaching this tile.
     pub(super) sky: u8,
+    /// The same while the sun is up, which also shines around corners.
+    pub(super) spread: u8,
     pub(super) emitted: u8,
     pub(super) transparent: bool,
+    /// The open sky is above.
+    pub(super) exposed: bool,
+}
+
+impl Light {
+    /// The light of the sky that arrives here.
+    pub(super) fn sunlit(self, sky: u8, sun_up: bool) -> u8 {
+        let share = if sun_up {
+            self.sky.max(self.spread)
+        } else {
+            self.sky
+        };
+        (u16::from(sky) * u16::from(share) / 100) as u8
+    }
 }
 
 /// Scan the map once when entering. Daylight pushes outward only from
 /// exposed transparent tiles (zero work underground). Fixed sources and
 /// sunlight both need line of sight.
-pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
-    let exposed: Vec<_> = points(map).map(|p| map.admits_daylight(p)).collect();
+pub(super) fn lighting(map: &Map<'_>, optics: Optics) -> (Vec<Light>, Vec<(Point, u16)>) {
+    let shape = optics.shape;
+    let exposed: Vec<_> = points(map).map(|p| optics.exposed(map, p)).collect();
     let mut output = vec![Light::default(); exposed.len()];
     let mut emitters = Vec::new();
     for p in points(map) {
         let cell = map.at(p).expect("map tile");
         let i = index(map, p) as usize;
         output[i].transparent = cell.transparent();
-        if exposed[i] {
+        output[i].exposed = exposed[i];
+        if exposed[i] && !optics.indoors {
             output[i].sky = 100;
             if output[i].transparent {
                 for q in square(map, p, 4) {
@@ -247,7 +271,7 @@ pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
                     if exposed[qi] {
                         continue;
                     }
-                    let value = 100 - distance(p, q) as u8 * 20;
+                    let value = daylight(shape.between(p, q));
                     if value > output[qi].sky && map.sees(p, q) {
                         output[qi].sky = value;
                     }
@@ -262,13 +286,16 @@ pub(super) fn lighting(map: &Map<'_>) -> (Vec<Light>, Vec<(Point, u16)>) {
             continue;
         }
         emitters.push((p, power));
-        for q in square(map, p, 16) {
-            let value = falloff(power, distance(p, q));
+        for q in square(map, p, optics.span(power, FIXED)) {
+            let value = optics.lamp(power, shape.between(p, q), FIXED);
             let tile = &mut output[index(map, q) as usize];
             if value > tile.emitted && map.sees(p, q) {
                 tile.emitted = value;
             }
         }
+    }
+    if optics.indoors {
+        daylight::fill(&mut output, map, shape);
     }
     (output, emitters)
 }
@@ -280,10 +307,49 @@ pub(super) fn update_door_lighting(
     emitters: &[(Point, u16)],
     map: &Map<'_>,
     door: Point,
+    optics: Optics,
 ) {
+    let shape = optics.shape;
     let Some(cell) = map.at(door) else { return };
-    lights[index(map, door) as usize].transparent = cell.transparent();
+    let light = &mut lights[index(map, door) as usize];
+    light.transparent = cell.transparent();
+    light.exposed = optics.exposed(map, door);
+    if optics.indoors {
+        daylight::update(lights, map, shape, door);
+    } else {
+        update_older_sky(lights, map, door, shape);
+    }
 
+    let strongest = emitters.iter().map(|&(_, power)| power).max().unwrap_or(0);
+    let far = optics.span(strongest, FIXED);
+    let em_x0 = door.x.saturating_sub(far);
+    let em_y0 = door.y.saturating_sub(far);
+    let em_x1 = door.x.saturating_add(far).min(map.width() - 1);
+    let em_y1 = door.y.saturating_add(far).min(map.height() - 1);
+    let in_em = |q: Point| q.x >= em_x0 && q.x <= em_x1 && q.y >= em_y0 && q.y <= em_y1;
+
+    for q in square(map, door, far) {
+        lights[index(map, q) as usize].emitted = 0;
+    }
+    for &(src, power) in emitters {
+        if distance(src, door) > 2 * far {
+            continue;
+        }
+        for q in square(map, src, optics.span(power, FIXED)) {
+            if !in_em(q) {
+                continue;
+            }
+            let value = optics.lamp(power, shape.between(src, q), FIXED);
+            let tile = &mut lights[index(map, q) as usize];
+            if value > tile.emitted && map.sees(src, q) {
+                tile.emitted = value;
+            }
+        }
+    }
+}
+
+/// Worlds before `B_DARK_SIGHT`: the sky shines four squares far.
+fn update_older_sky(lights: &mut [Light], map: &Map<'_>, door: Point, shape: Distance) {
     let sky_x0 = door.x.saturating_sub(4);
     let sky_y0 = door.y.saturating_sub(4);
     let sky_x1 = door.x.saturating_add(4).min(map.width() - 1);
@@ -302,39 +368,25 @@ pub(super) fn update_door_lighting(
                     continue;
                 }
                 let qi = index(map, q) as usize;
-                let value = 100 - distance(p, q) as u8 * 20;
+                let value = daylight(shape.between(p, q));
                 if value > lights[qi].sky && map.sees(p, q) {
                     lights[qi].sky = value;
                 }
             }
         }
     }
-
-    let em_x0 = door.x.saturating_sub(16);
-    let em_y0 = door.y.saturating_sub(16);
-    let em_x1 = door.x.saturating_add(16).min(map.width() - 1);
-    let em_y1 = door.y.saturating_add(16).min(map.height() - 1);
-    let in_em = |q: Point| q.x >= em_x0 && q.x <= em_x1 && q.y >= em_y0 && q.y <= em_y1;
-
-    for q in square(map, door, 16) {
-        lights[index(map, q) as usize].emitted = 0;
-    }
-    for &(src, power) in emitters {
-        if distance(src, door) > 32 {
-            continue;
-        }
-        for q in square(map, src, 16) {
-            if !in_em(q) {
-                continue;
-            }
-            let value = falloff(power, distance(src, q));
-            let tile = &mut lights[index(map, q) as usize];
-            if value > tile.emitted && map.sees(src, q) {
-                tile.emitted = value;
-            }
-        }
-    }
 }
+
+/// Percent of the daylight that is left this far from an opening.
+fn daylight(range: u16) -> u8 {
+    100u16.saturating_sub(range * 20) as u8
+}
+
+/// Terrain, furniture and fires of older worlds shine sixteen squares far,
+/// also toward the corners.
+pub(in crate::world) const FIXED: u16 = 16;
+/// A light of older worlds that moves shines twelve squares far.
+pub(in crate::world) const PORTABLE: u16 = 12;
 
 /// Bound the local radius and attenuate point sources by distance squared.
 pub(super) fn falloff(power: u16, range: u16) -> u8 {
@@ -393,18 +445,22 @@ mod tests {
         values
     }
 
-    fn naive_lighting(map: &Map<'_>) -> Vec<Light> {
-        let exposed: Vec<_> = points(map).map(|p| map.admits_daylight(p)).collect();
+    fn naive_lighting(map: &Map<'_>, optics: Optics) -> Vec<Light> {
+        let shape = optics.shape;
+        let exposed: Vec<_> = points(map).map(|p| optics.exposed(map, p)).collect();
         let mut output = vec![Light::default(); exposed.len()];
         for p in points(map) {
             let cell = map.at(p).expect("map tile");
             let i = index(map, p) as usize;
             output[i].transparent = cell.transparent();
-            if exposed[i] {
+            output[i].exposed = exposed[i];
+            if optics.indoors {
+                (output[i].sky, output[i].spread) = daylight::naive(map, shape, p);
+            } else if exposed[i] {
                 output[i].sky = 100;
             } else {
                 for q in square(map, p, 4) {
-                    let value = 100 - distance(p, q) as u8 * 20;
+                    let value = daylight(shape.between(p, q));
                     if value > output[i].sky
                         && exposed[index(map, q) as usize]
                         && map.at(q).is_some_and(|c| c.transparent())
@@ -421,8 +477,8 @@ mod tests {
             if power == 0 {
                 continue;
             }
-            for q in square(map, p, 16) {
-                let value = falloff(power, distance(p, q));
+            for q in points(map) {
+                let value = optics.lamp(power, shape.between(p, q), FIXED);
                 let tile = &mut output[index(map, q) as usize];
                 if value > tile.emitted && map.sees(p, q) {
                     tile.emitted = value;
@@ -457,7 +513,7 @@ mod tests {
             }
         }))
         .unwrap();
-        let mut map = spec.build(data()).unwrap();
+        let map = spec.build(data()).unwrap();
         let seeds = [
             (Point { x: 2, y: 3 }, 255u8),
             (Point { x: 10, y: 4 }, 180),
@@ -474,22 +530,28 @@ mod tests {
         let empty = Signal::Scent.spread(&map, []);
         assert_eq!(empty.get(&Point { x: 0, y: 0 }), None);
 
-        let (mut lights, emitters) = lighting(&map);
-        assert_eq!(lights, naive_lighting(&map));
         let door = Point { x: 6, y: 3 };
-        assert!(map.change_door(door, true));
-        update_door_lighting(&mut lights, &emitters, &map, door);
-        assert_eq!(lights, naive_lighting(&map));
-        assert!(map.change_door(door, false));
-        update_door_lighting(&mut lights, &emitters, &map, door);
-        assert_eq!(lights, naive_lighting(&map));
-
-        map.bury();
-        let (mut under, under_emitters) = lighting(&map);
-        assert_eq!(under, naive_lighting(&map));
-        assert!(map.change_door(door, true));
-        update_door_lighting(&mut under, &under_emitters, &map, door);
-        assert_eq!(under, naive_lighting(&map));
+        for (outdoors, shape, indoors) in [
+            (true, Distance::Square, false),
+            (true, Distance::Circular, false),
+            (true, Distance::Square, true),
+            (true, Distance::Circular, true),
+            (false, Distance::Square, false),
+            (false, Distance::Circular, true),
+        ] {
+            let optics = Optics { shape, indoors };
+            let mut map = map.clone();
+            if !outdoors {
+                map.bury();
+            }
+            let (mut lights, emitters) = lighting(&map, optics);
+            assert_eq!(lights, naive_lighting(&map, optics));
+            for open in [true, false] {
+                assert!(map.change_door(door, open));
+                update_door_lighting(&mut lights, &emitters, &map, door, optics);
+                assert_eq!(lights, naive_lighting(&map, optics));
+            }
+        }
 
         // Also cover the >30x30 Signal::Scent path (`crt_kernel::spread_signal` with seal_diagonals=true).
         let mut grid: Vec<String> = vec![".".repeat(40); 40];

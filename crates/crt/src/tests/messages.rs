@@ -200,6 +200,8 @@ fn past_messages_are_read_and_searched() {
     let mut searches = vec![
         ("식 17", "소식 17번", "News 17!"),
         ("NEWS 23", "소식 23번", "News 23!"),
+        ("부정적", "천장이", "The roof"),
+        // The word from before the log used those of BN still finds the kind.
         ("위험", "천장이", "The roof"),
         ("bad", "천장이", "The roof"),
     ];
@@ -214,6 +216,7 @@ fn past_messages_are_read_and_searched() {
         let list =
             serde_json::to_value(Snapshot::new(&game, Status::default(), Language::En)).unwrap();
         assert_eq!(list["list"]["rows"].as_array().unwrap().len(), 1, "{word}");
+        assert!(!list["list"]["rows"].to_string().contains("위험"), "{word}");
         // The search ends with the list.
         table.press(Input::Esc, &mut game);
         table.type_keys("\\", &mut game);
@@ -768,6 +771,36 @@ fn a_walk_to_an_exit_tells_of_every_step() {
     assert!(early > 0);
 }
 
+/// A free inspection separates two pace changes in the log even though
+/// the action recorder can still compress their keys after a reload.
+#[test]
+fn a_free_observation_between_pace_changes_stays_in_the_log() {
+    let mut game = armed(42);
+    game.key('!').unwrap();
+    let now = game.mission.world.elapsed_moves();
+    game.observe_message(note("That is a wooden floor."));
+    assert_eq!(game.commands(), "!");
+    let mut copy = reload(&game);
+    for session in [&mut game, &mut copy] {
+        session.key('!').unwrap();
+        session.key('!').unwrap();
+        assert_eq!(session.mission.world.elapsed_moves(), now);
+        assert_eq!(
+            texts(session, Language::En),
+            [
+                ("Started running.".into(), 1),
+                ("That is a wooden floor.".into(), 1),
+                ("Started running.".into(), 1),
+            ]
+        );
+    }
+    let bad = History {
+        observation: true,
+        ..History::default()
+    };
+    assert!(bad.restore(now).is_err());
+}
+
 /// Change the pace several times in a row. The record keeps one key for three
 /// changes, so the log keeps only the last change of such a row. Eating also
 /// ends with the key `!` and must not be mistaken for a change of pace.
@@ -934,7 +967,7 @@ fn a_new_level_from_practice_is_told() {
     for (language, wanted) in [
         (
             Language::Ko,
-            format!("근접 전투 기술 레벨이 {next}(으)로 올랐습니다!"),
+            format!("근접전투 기술 레벨이 {next}(으)로 올랐습니다!"),
         ),
         (
             Language::En,
@@ -948,7 +981,7 @@ fn a_new_level_from_practice_is_told() {
     assert_eq!(game.panel().unwrap().id, ID);
     let [ko, ko_wide, en, en_wide] = frames(&game);
     for frame in [ko, ko_wide] {
-        assert!(frame.contains("근접 전투 기술 레벨이"), "{frame}");
+        assert!(frame.contains("근접전투 기술 레벨이"), "{frame}");
     }
     for frame in [en, en_wide] {
         assert!(frame.contains("Your skill in Melee"), "{frame}");
@@ -1357,4 +1390,42 @@ fn unseen_resident_attack_and_death_are_not_logged() {
             .any(|(t, _)| t.contains("Cook was hit") || t.contains("Cook died")),
         "{en:?}"
     );
+}
+
+/// BN names the garment when a survivor dresses or undresses. Do both in the
+/// world of a scenario and compare the sentences, which were a verb and a name
+/// before. The small missions keep their short words.
+#[test]
+fn clothes_are_named_in_a_sentence() {
+    let mut game = crate::client::tests::shelter();
+    let world = &mut game.mission.world;
+    let mut give = |id: &str| {
+        let kind = world.map().catalog().item_kind(id).unwrap();
+        world.give_starting_item(kind).unwrap()
+    };
+    let hat = give("hat_ball");
+    let say = |game: &Session, language, outcome| {
+        let view = View {
+            language,
+            color: false,
+        };
+        view.gear_sentence(&game.mission, outcome).unwrap()
+    };
+    for start in ["You put on your ", "You take off your "] {
+        let done = game
+            .mission
+            .world
+            .apply(crt_core::Action::ToggleInstance(hat));
+        let en = say(&game, Language::En, done);
+        assert_eq!(en, format!("{start}baseball cap."), "{done:?}");
+        let ko = say(&game, Language::Ko, done);
+        assert!(ko.contains("(을)를 ") && !ko.contains('%'), "{ko}");
+    }
+    let small = Session::new(armed(42).initial.clone());
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let told = view.gear_sentence(&small.mission, crt_core::Outcome::Reloaded);
+    assert_eq!(told.is_some(), small.mission.scenario_world());
 }

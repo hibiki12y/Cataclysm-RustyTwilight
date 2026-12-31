@@ -2,13 +2,13 @@
 //! BN's `add_vehicle` settles them.
 
 use super::{
-    super::{data::VehicleCatalog, Vehicle, FACINGS, MAX_PARTS, MAX_VEHICLES},
+    super::{data::VehicleCatalog, decks::Finish, Vehicle, FACINGS, MAX_PARTS, MAX_VEHICLES},
     condition::{fill_reactors, Condition, Draft},
     wreck,
 };
 use crate::{
     annotations::{Note, VehicleNote, VehicleSource},
-    mapgen::{spawn_rates::vehicle_chance, weights::Weighted},
+    mapgen::spawn_rates::vehicle_chance,
     overmap::SiteSection,
     random::Random,
     world::World,
@@ -16,12 +16,13 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
 const FAULT_STREAM: u64 = 0x656e_6766_6175_6c74;
 const REACTOR_STREAM: u64 = 0x7665_685f_7265_6163;
+const DECK_STREAM: u64 = 0x7665_685f_6465_636b;
 const CRASH_STREAM: u64 = 0x7665_685f_6372_6173;
 const CART: &str = "shopping_cart";
 
@@ -73,7 +74,7 @@ impl World<'_> {
         sections: &[(SiteSection, Vec<Request>)],
         seed: u64,
         made: &mut Vec<u32>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(u32, Finish)>> {
         let convoy = self
             .field_target()
             .and_then(|(job, _, _)| self.mission_definition(job))
@@ -129,6 +130,10 @@ impl World<'_> {
                 };
                 let mut v = Draft::of(v, &data, self.map.catalog());
                 v.status = Some(request.status);
+                v.finish = Finish::Worn {
+                    fuel: request.fuel,
+                    wear: request.wear,
+                };
                 for i in 0..v.vehicle.parts.len() {
                     let part = &v.vehicle.parts[i];
                     let durability = data.parts()[&part.part].durability;
@@ -164,6 +169,7 @@ impl World<'_> {
             self.crash_wrecks(&mut lot, &notes, &data);
         }
         made.clear();
+        let mut tall = Vec::new();
         let mut cond_locks = Vec::new();
         let mut req_locks = Vec::new();
         let refrigeration = self.vehicle_refrigeration_enabled();
@@ -172,6 +178,7 @@ impl World<'_> {
             let held = draft.held.clone();
             let locked = draft.locked;
             let status = draft.status;
+            let finish = draft.finish;
             let mut v = draft.finish();
             if refrigeration {
                 v.cargo_parts = held;
@@ -184,6 +191,16 @@ impl World<'_> {
                 req_locks.push((v.id, status));
             }
             v.sync_part_ids(&fleet.data);
+            // A vehicle that ran into another one has lost its upper decks.
+            if !v.systems.wreck
+                && fleet
+                    .data
+                    .prototypes()
+                    .get(&v.prototype)
+                    .is_some_and(|model| !model.decks.is_empty())
+            {
+                tall.push((v.id, finish));
+            }
             fleet.state.vehicles.push(v);
         }
         self.stock_turrets(made, seed)?;
@@ -205,6 +222,7 @@ impl World<'_> {
                     1 => rolls.below(100) < 34,
                     _ => false,
                 };
+                let lock = self.door_locks(id, lock, &door_data);
                 applied.entry(id).or_insert(lock);
             }
             for &id in made.iter() {
@@ -217,6 +235,22 @@ impl World<'_> {
         }
         self.refresh_vehicle_sight();
         self.refresh_senses();
+        Ok(tall)
+    }
+
+    /// Raise and fill the upper decks of new vehicles.
+    pub(super) fn finish_decks(&mut self, tall: &[(u32, Finish)], seed: u64) -> Result<()> {
+        for &(id, finish) in tall {
+            // A hook of a mod can have put another vehicle there.
+            if self.vehicle(id).is_some_and(Vehicle::has_decks) {
+                continue;
+            }
+            self.raise_decks(id, finish)?;
+            for deck in self.deck_ids(id).into_iter().skip(1) {
+                self.fill_deck(deck, seed)?;
+                self.stock_turrets(&[deck], seed)?;
+            }
+        }
         Ok(())
     }
 
@@ -259,15 +293,9 @@ impl World<'_> {
             return Ok(());
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        let model = match data.groups().get(&note.vehicle) {
-            Some(group) => {
-                let choices =
-                    Weighted::from_counts(group.iter().map(|(name, n)| (name.as_str(), *n)))
-                        .map_err(anyhow::Error::msg)?;
-                *choices.pick(&mut choice_rolls)
-            }
-            None => &note.vehicle,
-        };
+        let model = data
+            .choose(&note.vehicle, &mut choice_rolls)
+            .context("empty vehicle group")?;
         let mut rolls = Random(note_seed ^ NOTE_STREAM);
         let condition = Condition::roll(note.fuel, note.status, &mut rolls);
         let facing = FACINGS[((note.rotation.rem_euclid(360) + 22) / 45) as usize % 8];
@@ -279,6 +307,10 @@ impl World<'_> {
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
         v.locked = Some(condition.locked);
+        v.finish = Finish::Rolled {
+            condition,
+            seed: note_seed ^ DECK_STREAM,
+        };
         if self.in_wave(crate::world::gates::ITEMS_ENGINE_FAULTS) {
             if let Some(destroyed) = condition.engine_wear() {
                 let mut rolls = Random(note_seed ^ FAULT_STREAM);

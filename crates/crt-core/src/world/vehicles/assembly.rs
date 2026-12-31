@@ -1,5 +1,6 @@
 //! A new chassis starts with BN's vehicle construction, then ordinary
 //! installation takes over. Packed vehicles retain every mount and their id.
+use super::fittings::permit;
 use super::{Vehicle, VehiclePart, VehicleReport, World, MAX_VEHICLES, NO_PACKAGE};
 use crate::{
     catalog::duration,
@@ -199,6 +200,11 @@ impl World<'_> {
                 && v.cooling_parts.is_empty(),
             "park and leave the vehicle before folding"
         );
+        permit!(
+            !v.has_decks(),
+            "여러 층으로 된 차량은 접을 수 없습니다.",
+            "A vehicle with several decks cannot be folded."
+        );
         let data = &self.fleet.as_ref().expect("fleet").data;
         let foldable = v
             .parts
@@ -263,9 +269,9 @@ impl World<'_> {
         v.zone = self.active_zone().to_owned();
         v.facing = Direction::East;
         ensure!(
-            v.parts
-                .iter()
-                .all(|p| v.position(p.offset).is_some_and(|at| self.has_room(&v, at))),
+            v.parts.iter().all(|p| v
+                .position(p.offset)
+                .is_some_and(|at| self.unfolding_room(&v, at))),
             "unfolding area blocked"
         );
         let mut next = self.clone();

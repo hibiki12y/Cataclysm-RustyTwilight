@@ -39,7 +39,7 @@ impl View {
         npc: &Npc,
     ) -> Option<[String; 3]> {
         let tr = |ko, en| self.language.text(ko, en);
-        let name = &npc.name;
+        let name = self.language.resident_name(world, &npc.name);
         let mut keys = tr("Y 계속   N 취소", "Y proceed   N cancel");
         let what = match menu.accost? {
             Accost::Attack => format!("{}: {name}", tr("공격", "Attack")),
@@ -65,7 +65,7 @@ impl View {
         Some([
             what,
             tr(
-                "공격받을 수 있습니다!  계속할까요?",
+                "공격받을 수 있습니다! 계속 진행합니까?",
                 "You may be attacked!  Proceed?",
             )
             .to_owned(),

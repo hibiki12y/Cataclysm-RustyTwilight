@@ -18,20 +18,20 @@ use crate::{
 fn stop_text(stop: AutodriveStop) -> (&'static str, &'static str) {
     match stop {
         AutodriveStop::Arrived => ("목적지에 도착했습니다.", "You have arrived."),
-        AutodriveStop::Blocked => ("앞길이 없습니다.", "Can't see a path forward."),
+        AutodriveStop::Blocked => ("나아갈 길을 찾을 수 없습니다.", "Can't see a path forward."),
         AutodriveStop::HostileSpotted => ("적이 보여 멈췄습니다.", "Stopped: enemy seen."),
         AutodriveStop::Damaged => ("다쳐서 멈췄습니다.", "Stopped: you were hurt."),
         AutodriveStop::NoPath => ("갈 수 있는 길이 없습니다.", "There is no path."),
         AutodriveStop::NoPower => ("동력이 끊겼습니다.", "Out of power."),
         AutodriveStop::Collision => ("부딪혀 멈췄습니다.", "Stopped by a crash."),
-        AutodriveStop::Cancelled => ("자동 주행을 취소했습니다.", "Auto-drive canceled."),
+        AutodriveStop::Cancelled => ("자동운전 취소됨", "Auto-drive canceled."),
     }
 }
 
 /// The row of the driver's vehicle. Its state says why the last run stopped.
 pub(super) fn rows(game: &Mission, v: &Vehicle, lang: Language) -> Vec<Row> {
-    let driving = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id);
-    if !(game.world.autodrive_enabled() && driving && v.engine_on) {
+    let driving = game.world.is_aboard(v.id) && game.world.lead_deck(v).engine_on;
+    if !(game.world.autodrive_enabled() && driving) {
         return Vec::new();
     }
     let last = game.world.vehicle_autodrive_stop_reason(v.id);
@@ -261,6 +261,13 @@ mod tests {
                 "{frame}"
             );
         }
+        // The browser shows a loaded Korean, not `Language::Ko`.
+        let view = crate::view::View {
+            language: crate::translate::Tongue::bundled_korean(),
+            color: false,
+        };
+        let frame = view.frame(&game, 80, 24);
+        assert!(frame.contains("자동 주행 중"), "{frame}");
         drive(&mut game);
         let world = &game.mission.world;
         assert_eq!(

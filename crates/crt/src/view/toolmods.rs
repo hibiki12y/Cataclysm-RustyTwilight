@@ -12,7 +12,7 @@ use crate::{
 };
 
 fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
-    language.item_name_of(world, kind)
+    super::names::said_name(language, world, kind)
 }
 
 fn denial(language: Language, denial: ToolModDenial) -> String {
@@ -34,9 +34,7 @@ fn denial(language: Language, denial: ToolModDenial) -> String {
             "소환한 물건은 개조할 수 없습니다.",
             "Conjured items cannot be modified.",
         ),
-        ToolModDenial::NoScrewdriver => {
-            ("나사를 돌릴 공구가 필요합니다.", "You need a screwdriver.")
-        }
+        ToolModDenial::NoScrewdriver => ("스크류드라이버가 필요합니다.", "You need a screwdriver."),
         ToolModDenial::WeakScrewdriver(n) => {
             return language
                 .text(
@@ -75,7 +73,7 @@ fn detail(language: Language, world: &World, offer: &ToolModOffer) -> String {
         lines.push(
             language
                 .text(
-                    &format!("먼저 충전량 {n}을 버립니다."),
+                    &format!("먼저 충전량 {n}을(를) 버립니다."),
                     &format!("Its {n} charges are lost first."),
                 )
                 .to_owned(),

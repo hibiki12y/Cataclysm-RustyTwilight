@@ -1,10 +1,29 @@
 //! Load from physical items. Equipped gear still weighs something, but only
 //! stowed items occupy space and only worn clothing provides storage.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::items::Worn;
-use super::{Item, ItemInstance, LiquidStack, Survivor, World, MOVES_PER_TURN};
+use super::sleep::one_in;
+use super::suffer::{stream, Suffering};
+use super::{gates, Item, ItemInstance, LiquidStack, Survivor, World, WorldNews, MOVES_PER_TURN};
+use crate::CombatCondition;
+
+/// BN `Character::suffer_while_awake`: more than four times the capacity, of
+/// the survivor or of the mount, throws the survivor down each second.
+pub(super) const COLLAPSE: Suffering = Suffering {
+    name: "overload",
+    wave: gates::CARRY_OVERLOAD,
+    applies: |w| {
+        w.combat_effects_enabled() && !w.in_sleep_state() && !w.passed_out() && w.crushed_by_load()
+    },
+    act: |w, second, _| {
+        let from = second * u64::from(MOVES_PER_TURN);
+        w.inflict_from(from, CombatCondition::Downed, w.elapsed_moves, 2);
+    },
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Load {
@@ -78,11 +97,96 @@ impl Load {
 impl Survivor {
     /// Creature::weight_capacity for a medium human plus Character's strength bonus.
     pub fn weight_capacity_mg(self) -> u64 {
-        (13 + u64::from(self.strength) * 4) * 1_000_000
+        weight_capacity_mg(self.strength)
     }
 }
 
+pub(in crate::world) fn weight_capacity_mg(strength: u8) -> u64 {
+    (13 + u64::from(strength) * 4) * 1_000_000
+}
+
 impl World<'_> {
+    /// Whether a pickup may load the survivor up to four times the capacity.
+    /// BN asks its option `DANGEROUS_PICKUPS` only for other new items, such
+    /// as a crafted one.
+    pub(in crate::world) fn lifts_overload(&self) -> bool {
+        self.dangerous_pickups || self.in_wave(gates::CARRY_OVERLOAD)
+    }
+
+    /// Whether the survivor can put this weight from the ground into something
+    /// that he carries. BN fills containers and reloads without a look at it.
+    pub(in crate::world) fn takes_up(&self, weight_mg: u64) -> bool {
+        !self.limited_inventory()
+            || self.in_wave(gates::ITEMS_UNWEIGHED)
+            || self.load().can_lift(weight_mg, self.dangerous_pickups)
+    }
+
+    /// BN `Character::i_add_or_drop`: what comes out of something stays in the
+    /// pack only up to the plain capacity. `weight_mg` is not yet in the load.
+    pub(in crate::world) fn keeps_loose(&self, weight_mg: u64) -> bool {
+        !self.limited_inventory()
+            || !self.in_wave(gates::ITEMS_UNWEIGHED)
+            || self.load().can_lift(weight_mg, self.dangerous_pickups)
+    }
+
+    /// Whether [`COLLAPSE`] keeps the survivor on the ground.
+    pub(in crate::world) fn pinned_by_load(&self) -> bool {
+        self.in_wave(COLLAPSE.wave) && (COLLAPSE.applies)(self)
+    }
+
+    /// Whether the load of the survivor or of the mount is above BN's limit.
+    pub(in crate::world) fn crushed_by_load(&self) -> bool {
+        if let Some(mount) = self.ridden_animal() {
+            return self.overloads(mount);
+        }
+        let load = self.load();
+        self.survivor.is_some() && load.weight_mg > load.capacity_mg.saturating_mul(4)
+    }
+
+    /// BN `Character::burn_move_stamina`: a step with too much weight can hurt
+    /// a survivor without breath or with a bad back.
+    pub(super) fn strain_under_load(&mut self, load: Load, breathless: bool) {
+        if load.weight_mg <= load.capacity_mg
+            || !self.in_wave(gates::CARRY_OVERLOAD)
+            || !(breathless || self.has_mutation("BADBACK"))
+        {
+            return;
+        }
+        let Some(seed) = self.environment.as_ref().map(|e| e.seed) else {
+            return;
+        };
+        // 1 in 25 at first, and more often for each half of the capacity.
+        let halves = load.weight_mg.saturating_mul(5) / (load.capacity_mg / 2).max(1);
+        let chance = 35_i32.saturating_sub(i32::try_from(halves).unwrap_or(i32::MAX));
+        let mut rolls = stream(seed, "overload_strain", self.elapsed_moves);
+        if !one_in(&mut rolls, chance.max(1)) {
+            return;
+        }
+        self.tell_news(WorldNews::Strained);
+        // One more pain for every 800 grams, up to 100.
+        let excess = (load.weight_mg - load.capacity_mg) / 800_000;
+        let pain = self.injuries().map_or(0, |h| h.pain());
+        if excess > u64::from(pain) && pain < 100 && !self.has_mutation("NOPAIN") {
+            self.spell_pain(-1);
+        }
+    }
+
+    /// BN `pickup::do_pickup` says once that the load is too much now.
+    /// `before` is the load at the start of the action.
+    pub(super) fn note_overburden(&mut self, before: Load) {
+        if self.last_pickups.is_empty()
+            || before.weight_mg > before.capacity_mg
+            || !self.in_wave(gates::CARRY_OVERLOAD)
+            || self.has_news(&WorldNews::Overburdened)
+        {
+            return;
+        }
+        let load = self.load();
+        if load.weight_mg > load.capacity_mg {
+            self.tell_news(WorldNews::Overburdened);
+        }
+    }
+
     /// Actual milligrams and milliliters for one instance, including the
     /// remaining uses of a partially consumed or split bandage pack.
     pub fn dimensions(&self, instance: ItemInstance) -> (u64, u64) {
@@ -192,7 +296,7 @@ impl World<'_> {
         full.speed_penalty() > load.speed_penalty()
     }
 
-    fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
+    pub(super) fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, |mut s| {
                 s.strength = self.implant_strength(s.strength);
@@ -216,6 +320,15 @@ impl World<'_> {
                 .storage_ml
                 .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
         }
+        // BN counts ammunition in the extended arm as part of the wielded
+        // weapon. Its shells take no pocket space until they are unloaded.
+        if let Some((ammo, rounds)) = self
+            .shotgun_shells()
+            .filter(|_| self.shotgun_arm().is_some())
+        {
+            let def = self.item_definition(ammo).expect("loaded shotgun shells");
+            load.weight_mg = load.weight_mg.saturating_add(def.weight_for(rounds));
+        }
         if self.has_artifact_effect(crate::catalog::ArtifactPassive::CarryMore) {
             load.capacity_mg = load.capacity_mg.saturating_add(22_500_000);
         }
@@ -236,24 +349,36 @@ impl World<'_> {
         {
             load.storage_ml = (load.storage_ml as f64 * f64::from(modifier)) as u64;
         }
-        for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
-            if dropped == Some(first) {
+        // The gear takes no space, except that a proposed swap can pick one
+        // unit of a batch. Filled containers and already equipped units have
+        // their own batch.
+        let gear: BTreeMap<u64, bool> = dropped
+            .map(|id| (id, true))
+            .into_iter()
+            .chain(weapon.into_iter().chain(worn.ids()).filter_map(|id| {
+                let first = self.items.batch(id)?.0;
+                (dropped != Some(first)).then_some((first, false))
+            }))
+            .collect();
+        let all = self.carried_sum();
+        let (mut weight_mg, mut volume_ml) = (all.weight_mg, all.volume_ml);
+        for (first, gone) in gear {
+            let batch = self.items.batch(first).filter(|(id, _)| *id == first);
+            let Some((_, batch)) = batch.filter(|(_, b)| b.position.is_none()) else {
                 continue;
-            }
-            let (weight, mut volume) =
+            };
+            let (weight, volume) =
                 self.physical_dimensions(first, batch.kind, batch.count, batch.contents);
-            load.weight_mg = load.weight_mg.saturating_add(weight);
-            // A proposed swap can pick a unit in the middle of a batch.
-            // Filled containers and already equipped units have their own batch.
-            if weapon
-                .into_iter()
-                .chain(worn.ids())
-                .any(|id| id >= first && id - first < u64::from(batch.units()))
-            {
-                volume = self.batch_dimensions(batch.kind, batch.count - 1, None).1;
+            volume_ml = volume_ml.saturating_sub(volume);
+            if gone {
+                weight_mg = weight_mg.saturating_sub(weight);
+            } else {
+                volume_ml = volume_ml
+                    .saturating_add(self.batch_dimensions(batch.kind, batch.count - 1, None).1);
             }
-            load.volume_ml = load.volume_ml.saturating_add(volume);
         }
+        load.weight_mg = load.weight_mg.saturating_add(weight_mg);
+        load.volume_ml = load.volume_ml.saturating_add(volume_ml);
         load
     }
 

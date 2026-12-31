@@ -11,6 +11,7 @@ pub(super) use evolution::NativeEvolution;
 pub(super) use options::NativeOptions;
 mod item_state;
 mod items;
+pub(super) use items::IN_HAND;
 use items::{children, count, read_shield_side, Inventory};
 mod lua_state;
 pub(super) use lua_state::LuaState;
@@ -55,7 +56,7 @@ mod nearby;
 use nearby::{check_values, Budget};
 pub(super) use nearby::{choose_spawn, Absent, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
 pub use nearby::{ImportLimit, LimitExceeded};
-pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
+pub use nearby::{LiftFloor, NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 pub(super) use nearby::{Unsaved, UnsavedState};
 mod options;
 pub(in crate::world) mod progress;
@@ -94,6 +95,13 @@ pub struct BnSave {
     /// BN `calendar_start`. Imports before 0.209.0 did not keep it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cataclysm: Option<i64>,
+    /// The initial setting belongs to the imported world. Earlier CRT imports omitted it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    safe_mode: bool,
+    /// BN `manual_combat_mode`: the player chooses each technique. Imports before
+    /// 0.220.0 did not keep it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_combat: bool,
     /// BN's counters and times. Imports before their wave have none.
     #[serde(
         default,
@@ -112,6 +120,9 @@ pub struct BnSave {
     memory: nearby::Memory,
     #[serde(default, skip_serializing_if = "super::vitamins::Vitamins::is_empty")]
     vitamins: super::vitamins::Vitamins,
+    /// Who goes back to an upper deck of a vehicle in the new game.
+    #[serde(skip)]
+    pub(super) waiting: Vec<super::vehicles::Waiting>,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -639,12 +650,15 @@ impl BnSave {
             keep_resident_gear: native_world && wave.reaches(super::gates::NPC_STARTING_GEAR),
             vehicle_contents_enabled: native_world
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
+            flight_enabled: native_world && wave.reaches(super::gates::V_FLIGHT),
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
             suits_enabled: native_world && wave.reaches(super::gates::ITEMS_POWER_ARMOR),
+            rebreathers_run: native_world && wave.reaches(super::gates::SM_REBREATHER),
             tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             runs_enabled: false,
+            bags_enabled: false,
             ownership: native_world && wave.reaches(super::gates::ITEMS_OWNERSHIP),
             traps_enabled: false,
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
@@ -673,12 +687,7 @@ impl BnSave {
             .weapon
             .filter(|w| w["typeid"] != "null" && !mech_weapon.is_some_and(|id| w["typeid"] == id))
         {
-            items.push(inventory.profile_item(
-                &weapon,
-                Some("auto_wield"),
-                items.len(),
-                &mut cages,
-            )?);
+            items.push(inventory.profile_item(&weapon, Some(IN_HAND), items.len(), &mut cages)?);
         }
         for row in &player.inv {
             items.push(inventory.profile_item(
@@ -755,6 +764,11 @@ impl BnSave {
             version,
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
+            // BN's ON (1) and STOP (2) both check threats before the next step.
+            // `game::unserialize` turns OFF (0) on when the option SAFEMODE is
+            // on, as it is by default. A world has no copy of that option.
+            safe_mode: native_world && matches!(root["run_mode"].as_i64(), Some(0..=2)),
+            manual_combat: root["manual_combat_mode"].as_bool().unwrap_or(false),
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
@@ -787,6 +801,7 @@ impl BnSave {
             body_task: None,
             multi_task: None,
             native_inventory: true,
+            waiting: Vec::new(),
             native_records: false,
             native_provision: false,
             base_height: Some(player.base_height.unwrap_or(175)),
@@ -998,7 +1013,7 @@ impl BnSave {
                             || save.in_wave(super::gates::B_TAINTED_FOOD))
                         && item
                             .rot_seconds
-                            .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
+                            .map_or(true, |n| inventory && n != 0)
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
@@ -1042,6 +1057,7 @@ impl BnSave {
                                 || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
+                            && (s.dropped.is_none() || save.in_wave(super::gates::BAG_GROUPS))
                             && (!s.heats_food
                                 || save.in_wave(super::gates::ITEMS_FOOD_HEATING))
                             && (s.magazine.is_none() || item.magazine.is_some())
@@ -1159,6 +1175,10 @@ impl BnSave {
         ensure!(
             !self.native_provision || self.native_records,
             "invalid BN mission provision rules"
+        );
+        ensure!(
+            !self.safe_mode || (self.has_world() && self.in_wave(super::gates::UI_SAFE_MODE)),
+            "invalid BN safe mode"
         );
         ensure!(
             !self.native_records
@@ -1539,6 +1559,14 @@ impl BnSave {
     pub fn includes_native_inventory(&self) -> bool {
         self.native_inventory
     }
+    /// Whether the imported world started with safe mode enabled.
+    pub fn safe_mode_enabled(&self) -> bool {
+        self.safe_mode
+    }
+    /// Whether BN let the player choose the technique of each attack.
+    pub fn manual_combat(&self) -> bool {
+        self.manual_combat
+    }
     /// Older CRT imports lack both the initial dose and map readings.
     pub fn radiation(&self) -> Option<u16> {
         self.radiation
@@ -1658,7 +1686,7 @@ impl World<'_> {
             }
             equipment
         } else {
-            next.equip_profile(&save.profile)?
+            next.equip_saved_profile(&save.profile)?
         };
         next.enable_needs()?;
         if let Some(actors) = &save.actors {

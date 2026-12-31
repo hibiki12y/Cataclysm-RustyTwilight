@@ -26,7 +26,7 @@ pub(super) struct Kit {
     pub(super) got: BTreeSet<u64>,
     /// The worn layers in dressing order, after the first change of clothes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    worn: Option<Vec<u64>>,
+    pub(super) worn: Option<Vec<u64>>,
 }
 
 impl Kit {
@@ -80,6 +80,35 @@ impl Kit {
     }
 }
 
+impl Npc {
+    /// Forget an item that left the resident, in the record that explains it.
+    /// A save compares these records with the gear.
+    pub(super) fn forget_item(&mut self, item: u64) {
+        if self.forget_fetched(item) || self.forget_found(item) {
+            return;
+        }
+        let kit = self.features.kit.get_or_insert_with(Kit::default);
+        kit.lose(item, true);
+        if kit.is_empty() {
+            self.features.kit = None;
+        }
+    }
+
+    /// Remove the lost copy from the dressing history. A garment the
+    /// survivor supplied was never part of the initial defense record.
+    pub(super) fn forget_ruined_garment(&mut self, id: u64) -> bool {
+        let Some(kit) = &mut self.features.kit else {
+            return false;
+        };
+        let supplied = kit.got.contains(&id);
+        kit.lose(id, false);
+        if kit.is_empty() {
+            self.features.kit = None;
+        }
+        supplied
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Handover {
     Carry,
@@ -121,30 +150,180 @@ pub(super) const KIT: Feature = Feature {
     ..Feature::NONE
 };
 
+impl Case<'_, '_> {
+    fn late_gear(&self) -> bool {
+        self.start.is_none() && self.world.in_wave(gates::NPC_STARTING_GEAR)
+    }
+
+    /// Earlier outfit rolls saved a sheath's contents in the worn slot, and
+    /// whatever else the class lists among its clothes.
+    /// Require the actual class declaration and a single original copy.
+    /// Traded items must pass the same clothing check as the dressing menu.
+    fn original_accessory(&self, id: u64, kind: Item) -> bool {
+        if !self.late_gear()
+            || self.npc.exchanged()
+            || self.npc.template.starts_with(super::random::TEAM)
+            || self.npc.template.starts_with("bn_resident_")
+            || self.world.holds_solids(id)
+            || self.world.cargo_contents(id).is_some()
+            || self
+                .world
+                .item_definition(kind)
+                .is_some_and(|d| d.liquid || d.flags.contains("NO_DROP"))
+            || !self
+                .world
+                .cargo_item(id)
+                .is_some_and(|item| item.count == 1)
+        {
+            return false;
+        }
+        let Some(community) = self.world.community.as_ref() else {
+            return false;
+        };
+        let Some(template) = community.data.templates().get(&self.npc.template) else {
+            return false;
+        };
+        let data = self.world.map.catalog();
+        let Some(group) = data
+            .npc_class_gear(&template.class)
+            .and_then(|g| g.worn_override.as_deref())
+        else {
+            return false;
+        };
+        // Pickups and handovers have their own provenance. They neither
+        // justify wearing a loose knife nor duplicate an original one.
+        let mut added = NpcGear::default();
+        (super::survival::SURVIVAL.gear)(self.npc, &mut added);
+        (super::fetched::FETCHED.gear)(self.npc, &mut added);
+        let acquired = |item| {
+            added.carried.contains(&item)
+                || self
+                    .npc
+                    .features
+                    .kit
+                    .as_ref()
+                    .is_some_and(|kit| kit.got.contains(&item))
+        };
+        if acquired(id) {
+            return false;
+        }
+        let Some(holder) = self.world.outfit_holder(group, kind) else {
+            // Three refugees list the blade that they may also wield.
+            return data
+                .item_groups
+                .members(group)
+                .is_some_and(|kinds| kinds.iter().any(|k| k == data.item_id(kind)));
+        };
+        if self.world.scenario_outfits() {
+            return false;
+        }
+        let duplicate = |k| k == kind || k == holder;
+        self.npc.equipment_ids().all(|other| {
+            other == id
+                || acquired(other)
+                || !self
+                    .world
+                    .cargo_item(other)
+                    .is_some_and(|it| duplicate(it.kind))
+                    && !self.world.nested(other).any(|it| duplicate(it.kind))
+        })
+    }
+
+    /// Arrivals have no starting inventory to replay. A spent or ruined
+    /// copy must have existed, be gone everywhere and have exactly one
+    /// loss record, including across residents and across the two causes.
+    pub(super) fn late_gear_loss(&self, id: u64) -> bool {
+        self.late_gear()
+            && (1..=self.world.last_item_id()).contains(&id)
+            && self.world.kind_anywhere(id).is_none()
+            && !self
+                .world
+                .npcs()
+                .any(|n| n.equipment_ids().any(|held| held == id))
+            && !self
+                .npc
+                .features
+                .kit
+                .as_ref()
+                .is_some_and(|kit| kit.got.contains(&id) || kit.gone.contains(&id))
+            && self
+                .saved
+                .npcs
+                .iter()
+                .map(|n| {
+                    let ruined = n
+                        .features
+                        .defense
+                        .as_ref()
+                        .is_some_and(|d| d.ruined.contains(&id));
+                    usize::from(ruined) + usize::from(n.spent_gear(id))
+                })
+                .sum::<usize>()
+                == 1
+    }
+}
+
 fn check(case: &Case<'_, '_>) -> Result<()> {
     let npc = case.npc;
+    // An arrival has no immutable starting outfit. Its saved worn list
+    // alone cannot turn arbitrary cargo into a garment.
+    if case.late_gear() && !npc.exchanged() {
+        ensure!(
+            npc.worn_ids().iter().all(|&id| case
+                .world
+                .cargo_item(id)
+                .is_some_and(|it| case.world.resident_clothing(it.kind)
+                    || case.original_accessory(id, it.kind))),
+            "non-armor worn by arriving companion"
+        );
+    }
     let Some(kit) = &npc.features.kit else {
         return Ok(());
     };
     ensure!(npc.alive() && !kit.is_empty(), "invalid companion kit");
-    let start_gear = case.start.and_then(|s| s.gear.as_ref());
-    let start_ids: BTreeSet<u64> = start_gear.iter().flat_map(|g| g.ids()).collect();
-    let start_worn: BTreeSet<u64> = start_gear
-        .iter()
-        .flat_map(|g| g.worn.iter().copied())
-        .collect();
-    // A resident who arrived after the start has no gear to compare with,
-    // yet can lose what it brought.
-    let late = case.start.is_none() && case.world.in_wave(gates::NPC_STARTING_GEAR);
+    let (start_ids, start_worn): (BTreeSet<_>, BTreeSet<_>) =
+        if let Some(outfit) = case.world.exchanged_outfit(npc) {
+            (
+                outfit.ids().collect(),
+                outfit.worn.iter().copied().collect(),
+            )
+        } else if let Some(gear) = case.start.and_then(|s| s.gear.as_ref()) {
+            (gear.ids().collect(), gear.worn.iter().copied().collect())
+        } else if case.late_gear() {
+            // The saved gear is the physical inventory of a later arrival.
+            // Undo trades to identify the pieces it kept, including any
+            // original pair which the class outfit allowed on the same layer.
+            let mut ids: BTreeSet<_> = npc.gear.iter().flat_map(NpcGear::ids).collect();
+            ensure!(
+                kit.worn
+                    .as_deref()
+                    .map_or(true, |worn| worn == npc.worn_ids())
+                    && kit.got.iter().all(|id| ids.remove(id))
+                    && kit
+                        .gone
+                        .iter()
+                        .all(|&id| (1..=case.world.last_item_id()).contains(&id) && ids.insert(id)),
+                "inconsistent equipment of arriving companion"
+            );
+            let worn = npc
+                .worn_ids()
+                .iter()
+                .copied()
+                .filter(|id| ids.contains(id))
+                .collect();
+            (ids, worn)
+        } else {
+            Default::default()
+        };
     ensure!(
-        (late || kit.gone.iter().all(|id| start_ids.contains(id)))
+        kit.gone.iter().all(|id| start_ids.contains(id))
             && kit.got.iter().all(|id| !start_ids.contains(id))
             && kit.gone.is_disjoint(&kit.got),
         "invalid companion kit membership"
     );
     if let Some(worn) = &kit.worn {
         let mut seen = BTreeSet::new();
-        let mut kinds: Vec<(u64, Item)> = Vec::with_capacity(worn.len());
+        let mut kinds = Vec::with_capacity(worn.len());
         for &id in worn {
             ensure!(
                 seen.insert(id)
@@ -156,30 +335,36 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 .world
                 .cargo_item(id)
                 .ok_or_else(|| anyhow::anyhow!("missing worn companion cargo"))?;
+            // A known starting outfit may include accessories without
+            // combat stats. A new layer follows the same rule as the menu.
             ensure!(
-                case.world.armor_stats(item.kind).is_some(),
+                case.start
+                    .is_some_and(|initial| initial.worn_ids().contains(&id))
+                    || case.world.resident_clothing(item.kind)
+                    || case.original_accessory(id, item.kind),
                 "non-armor worn by companion"
             );
-            kinds.push((id, item.kind));
-        }
-        for (i, &(a_id, a_kind)) in kinds.iter().enumerate() {
-            for &(b_id, b_kind) in &kinds[i + 1..] {
-                if start_worn.contains(&a_id) && start_worn.contains(&b_id) {
-                    continue;
-                }
-                if let Some(stats) = case.world.armor_stats(b_kind) {
-                    ensure!(
-                        !case.world.garments_clash(a_kind, b_kind, stats),
-                        "clashing garments worn by companion"
-                    );
-                }
-            }
+            ensure!(
+                start_worn.contains(&id) || case.world.companion_layers_fit(item.kind, &kinds),
+                "clashing garments worn by companion"
+            );
+            kinds.push(item.kind);
         }
     }
     Ok(())
 }
 
 impl World<'_> {
+    /// BN accessories can be real clothing without a combat profile.
+    pub(super) fn resident_clothing(&self, kind: Item) -> bool {
+        self.armor_stats(kind).is_some()
+            || self.item_definition(kind).is_some_and(|def| {
+                matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+                    && !def.count_by_charges
+                    && !def.liquid
+            })
+    }
+
     /// Free volume in ml and free weight in mg for a companion.
     pub fn companion_room(&self, id: u32) -> (u64, u64) {
         let Some(npc) = self.npc(id) else {
@@ -193,7 +378,7 @@ impl World<'_> {
         )
     }
 
-    fn companion_load(&self, npc: &Npc) -> (u64, u64, u64) {
+    pub(super) fn companion_load(&self, npc: &Npc) -> (u64, u64, u64) {
         let Some(gear) = npc.gear.as_ref() else {
             return (0, 0, 0);
         };
@@ -324,6 +509,7 @@ impl World<'_> {
                         continue;
                     };
                     if self.garments_clash(old_item.kind, it.kind, stats) {
+                        self.check_companion_takeoff(old_id, worn_ids)?;
                         let (_, v) = self.cargo_dimensions(old_id).unwrap_or_default();
                         displaced_vol = displaced_vol.saturating_add(v);
                     } else if let Some(def) = self.item_definition(old_item.kind) {
@@ -413,7 +599,33 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Whether an item currently held or carried by `id` can be taken back.
+    /// BN applies the same takeoff restrictions when replacing a garment
+    /// and when retrieving it directly from the wearer.
+    pub(super) fn check_companion_takeoff(
+        &self,
+        item: u64,
+        worn: &[u64],
+    ) -> std::result::Result<(), KitRefusal> {
+        let kind = self.cargo_item(item).ok_or(KitRefusal::OutOfReach)?.kind;
+        let others = worn
+            .iter()
+            .copied()
+            .filter(|&id| id != item)
+            .filter_map(|id| Some(self.cargo_item(id)?.kind));
+        if let Some(why) = self.takeoff_denial(kind, others) {
+            return Err(KitRefusal::CannotWear(why));
+        }
+        if !self.armor_order_enabled()
+            || self
+                .item_definition(kind)
+                .map_or(true, |d| d.flags.contains("NO_TAKEOFF"))
+        {
+            return Err(KitRefusal::CannotLetGo);
+        }
+        Ok(())
+    }
+
+    /// Whether an item currently held, carried or worn by `id` can be taken back.
     pub fn companion_can_take(&self, id: u32, item: u64) -> std::result::Result<(), KitRefusal> {
         self.check_companion_contact(id)?;
         let gear = self
@@ -424,26 +636,7 @@ impl World<'_> {
             return Ok(());
         }
         if gear.worn.contains(&item) {
-            // BN `can_takeoff`: an exoskeleton stays while parts hang on it.
-            let kind = |id| Some(self.cargo_item(id)?.kind);
-            let others = gear.worn.iter().filter(|&&other| other != item);
-            if kind(item)
-                .is_some_and(|k| self.holds_components(k, others.filter_map(|&other| kind(other))))
-            {
-                return Err(KitRefusal::CannotWear(WearDenial::ComponentsWorn));
-            }
-            // BN `can_takeoff`: power armor comes off once nothing hangs on it.
-            if self.in_wave(gates::ITEMS_POWER_ARMOR)
-                && kind(item).is_some_and(|k| {
-                    self.power_piece(k)
-                        && !self
-                            .item_definition(k)
-                            .is_some_and(|d| d.flags.contains("NO_TAKEOFF"))
-                })
-            {
-                return Ok(());
-            }
-            return Err(KitRefusal::CannotLetGo);
+            return self.check_companion_takeoff(item, &gear.worn);
         }
         if gear.weapon == Some(item) {
             let no_unwield = self
@@ -484,19 +677,11 @@ impl World<'_> {
                 .unwrap_or_default()
         });
         let zone = self.active_zone().to_owned();
-        let took_found = self.take_survival_found(id, item);
         let npc = self.npc_mut(id);
-        if !took_found {
+        npc.forget_item(item);
+        if let Some(worn) = worn_left {
             let kit = npc.features.kit.get_or_insert_with(Kit::default);
-            if !kit.got.remove(&item) {
-                kit.gone.insert(item);
-            }
-            if let Some(worn) = worn_left {
-                kit.worn = Some(worn);
-            }
-            if kit.is_empty() {
-                npc.features.kit = None;
-            }
+            kit.worn = Some(worn);
         }
         if was_weapon {
             self.set_resident_grip(id, None, true, 0);
@@ -518,24 +703,19 @@ impl World<'_> {
         }
         let item = npc.gear.as_ref()?.weapon?;
         let zone = npc.zone.clone();
-        let took_found = self.take_survival_found(id, item);
-        let npc = self.npc_mut(id);
-        if !took_found {
-            let kit = npc.features.kit.get_or_insert_with(Kit::default);
-            if !kit.got.remove(&item) {
-                kit.gone.insert(item);
-            }
-            if kit.is_empty() {
-                npc.features.kit = None;
-            }
-        }
+        self.npc_mut(id).forget_item(item);
         self.set_resident_grip(id, None, true, 0);
         self.rebuild_companion_gear(id, None, Some(item));
         self.drop_stored_items(&zone, pos, std::iter::once(item));
         Some(item)
     }
 
-    fn rebuild_companion_gear(&mut self, id: u32, add: Option<u64>, remove: Option<u64>) {
+    pub(super) fn rebuild_companion_gear(
+        &mut self,
+        id: u32,
+        add: Option<u64>,
+        remove: Option<u64>,
+    ) {
         let npc = self.resident(id);
         let mut gear = npc.gear.clone().unwrap_or_default();
         if let Some(item) = add {
@@ -557,7 +737,10 @@ impl World<'_> {
             kit.apply(&mut gear);
         }
         Self::regrip_gear(npc, &mut gear);
+        npc.order_survival_pickups(&mut gear);
         let any = gear.ids().next().is_some();
         self.npc_mut(id).gear = any.then_some(gear);
+        self.refresh_companion_layers(id);
+        self.put_away_resident_drinks(id);
     }
 }

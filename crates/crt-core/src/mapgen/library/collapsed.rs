@@ -1,6 +1,6 @@
 //! The collapsed tower has two complete sibling grids. Keep them out of
 //! the ordinary start index and roll the whole floor before its mission update.
-use super::{nested, Catalog, MapLibrary, Point, Random};
+use super::{nested, Catalog, GeneratedMap, MapLibrary, Point, Random};
 use crate::{
     mapgen::{spawn::Range, SiteFloor, SiteSection, Spawn, SpawnKind},
     overmap::Vertical,
@@ -68,11 +68,49 @@ fn damage(map: &mut Map<'_>, at: Point, debris_rng: Option<&mut Random>, spawns:
 }
 
 impl MapLibrary {
+    /// Draw the actual damaged grid before cropping the requested section.
+    /// A newly visited basement has no mission photonics cache yet.
+    pub(in crate::mapgen) fn scenario_tower<'a>(
+        &self,
+        data: &'a Catalog,
+        id: &str,
+        seed: u64,
+        turns: u16,
+    ) -> Result<Option<GeneratedMap<'a>>> {
+        let Some((&z, _)) = self
+            .collapsed
+            .iter()
+            .find(|(_, (grid, _))| grid.ids().any(|name| name == id))
+        else {
+            return Ok(None);
+        };
+        let mut floor = self.draw_tower(data, z, None, seed, true)?;
+        let section = floor
+            .sections
+            .iter()
+            .find(|s| s.map == id)
+            .context("missing tower section")?;
+        Self::crop(&mut floor.generated, section.origin)?;
+        nested::rotate_section(&mut floor.generated, turns)?;
+        Ok(Some(floor.generated))
+    }
+
     pub(in crate::mapgen) fn tower_floor<'a>(
         &self,
         data: &'a Catalog,
         z: i8,
         updates: &[Value],
+        seed: u64,
+        with_debris: bool,
+    ) -> Result<SiteFloor<'a>> {
+        self.draw_tower(data, z, (z == -1).then_some(updates), seed, with_debris)
+    }
+
+    fn draw_tower<'a>(
+        &self,
+        data: &'a Catalog,
+        z: i8,
+        mission: Option<&[Value]>,
         seed: u64,
         with_debris: bool,
     ) -> Result<SiteFloor<'a>> {
@@ -87,7 +125,7 @@ impl MapLibrary {
         let impacts: Vec<Impact> =
             serde_json::from_value(rows.remove("set").context("missing tower damage")?)?;
         ensure!(impacts.len() == 6, "unexpected tower damage rectangles");
-        if z == -1 {
+        if let Some(updates) = mission {
             let [update] = updates else {
                 anyhow::bail!("missing tower update")
             };
@@ -143,7 +181,7 @@ impl MapLibrary {
                 damage(map, at, debris_rng.as_mut(), &mut debris);
             }
         }
-        if z == -1 {
+        if mission.is_some() {
             let at = Point { x: 10, y: 22 };
             let mut items = generated
                 .spawns

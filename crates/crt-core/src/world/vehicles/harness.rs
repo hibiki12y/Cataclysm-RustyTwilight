@@ -200,7 +200,7 @@ fn prune_harnessed(world: &mut World<'_>, vehicle_id: u32, _elapsed: u64) {
     }
 }
 
-fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool {
+pub(super) fn within_reach(world: &World<'_>, vehicle_id: u32, dest: crate::Point) -> bool {
     if world.boarded_vehicle().is_some_and(|v| v.id == vehicle_id) {
         return true;
     }
@@ -369,7 +369,7 @@ impl World<'_> {
                 && self
                     .npcs()
                     .all(|n| !n.alive() || n.zone != active || n.position != dest),
-            "마구 자리가 막혀 있습니다.",
+            "하네스가 가로막혀있습니다.",
             "The harness is blocked."
         );
         let Some(animal) = self.zombies.iter().find(|m| {
@@ -389,7 +389,7 @@ impl World<'_> {
         );
         permit!(
             animal_can_be_harnessed(self, animal),
-            "마구를 맬 수 없는 동물입니다.",
+            "이 개체는 하네스를 채울 수 없습니다.",
             "This creature cannot be harnessed."
         );
         permit!(

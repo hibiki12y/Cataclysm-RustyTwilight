@@ -5,7 +5,6 @@ use crate::{
     world::community::{distance, NativeTarget},
     Direction, Point,
 };
-use std::sync::Arc;
 
 impl World<'_> {
     /// A visitor's local ID can change at each boundary. Route both
@@ -91,23 +90,7 @@ impl World<'_> {
             let Some(at) = self.dog_landing(x != tx) else {
                 break;
             };
-            let target = self.active_zone().to_owned();
-            let src = Arc::make_mut(self.zones.parked.get_mut(old).expect("previous area"));
-            let idx = src
-                .monsters
-                .binary_search_by_key(&slot, |m| m.spawn_index)
-                .expect("departing dog");
-            let mut dog = src.monsters.remove(idx);
-            self.lifecycle
-                .as_mut()
-                .expect("creature migration enabled")
-                .migrate(old, &target, &mut dog);
-            self.move_drop_state(old, slot, &target, dog.spawn_index);
-            dog.position = at;
-            let index = self
-                .zombies
-                .partition_point(|m| m.spawn_index < dog.spawn_index);
-            self.zombies.insert(index, dog);
+            let index = self.bring_monster_here(old, slot, at);
             self.on_monster_trap(index, self.elapsed_moves);
         }
     }

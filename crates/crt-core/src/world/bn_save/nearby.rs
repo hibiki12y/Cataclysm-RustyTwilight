@@ -7,6 +7,7 @@ mod actors;
 pub(super) use activities::omitted;
 pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask, MultiTask};
 pub(super) use actors::{ContainedAnimal, ContainedCat, UNPLACED};
+mod bags;
 mod boarding;
 mod consoles;
 mod crops;
@@ -40,6 +41,7 @@ mod floors;
 pub use floors::NativeStairPush;
 mod generate;
 pub(in crate::world::bn_save) use generate::Atlas;
+pub use generate::LiftFloor;
 pub(in crate::world) use generate::{Unsaved, UnsavedState};
 mod residents;
 mod source;
@@ -77,6 +79,20 @@ pub(super) struct Nearby {
     actors: actors::Actors,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boarding: Option<boarding::Boarding>,
+    /// Initial grip on the starting floor, after separating racked vehicles.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    grab: Option<crate::vehicles::VehicleGrab>,
+    /// The square of the furniture in the hands of the survivor.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    held: Option<Point>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
     /// Safe-reference map for the starting area's ground items. `None` marks
@@ -107,6 +123,9 @@ struct Chunk {
     at: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sky: Option<[u16; SUB as usize]>,
+    /// The squares with nothing above them, if `sky` differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bare: Option<[u16; SUB as usize]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     consoles: Vec<consoles::Console>,
     #[serde(default, skip_serializing_if = "zero")]
@@ -236,6 +255,12 @@ impl Nearby {
                 "invalid BN daylight mask"
             );
             ensure!(
+                c.bare.map_or(true, |rows| c
+                    .sky
+                    .is_some_and(|sky| (rows.iter()).zip(sky).all(|(r, s)| r & !s == 0))),
+                "invalid BN roof mask"
+            );
+            ensure!(
                 c.at.x < SIDE
                     && c.at.y < SIDE
                     && c.at.x % SUB == 0
@@ -321,7 +346,7 @@ impl Nearby {
         }
         self.validate_vehicle_cables()?;
         for vehicle in &self.fleet {
-            vehicle.validate(saved)?;
+            vehicle.validate(&saved)?;
         }
         let mut stacks = HashSet::new();
         for (at, stack) in &self.ground {
@@ -361,6 +386,8 @@ impl Nearby {
             carried: vec![],
             actors: Default::default(),
             boarding: None,
+            grab: None,
+            held: None,
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),
@@ -476,6 +503,7 @@ impl Nearby {
                 let consoles = consoles::read(&sm.computers, terminals_enabled)?;
                 area.chunks.push(Chunk {
                     sky: None,
+                    bare: None,
                     consoles,
                     at,
                     terrain,
@@ -538,12 +566,14 @@ impl Nearby {
                             }
                         }
                     }
+                    let tokens = bags::tokens(&raw_items, inventory);
                     let stack = raw_items
                         .iter()
+                        .zip(tokens)
                         .enumerate()
-                        .map(|(item_index, it)| {
+                        .map(|(item_index, (it, token))| {
                             let start = inventory.carried.len();
-                            let item =
+                            let mut item =
                                 inventory.in_ground_slot(0, stack_index, item_index, |inv| {
                                     inv.item(it, None, 0)
                                 })?;
@@ -557,6 +587,10 @@ impl Nearby {
                                     path,
                                     animal: entry.animal,
                                 });
+                            }
+                            if token.is_some() {
+                                let state = item.native.get_or_insert_with(Default::default);
+                                state.dropped = token;
                             }
                             Ok(item)
                         })
@@ -640,11 +674,16 @@ impl Nearby {
                     .chunks
                     .iter()
                     .fold(0, |mask, c| mask | 1 << (c.at.y / SUB * 10 + c.at.x / SUB)),
-                connections: travel::connections(&map),
+                connections: travel::connections(&map, false),
                 sky: self
                     .chunks
                     .iter()
                     .filter_map(|c| c.sky.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
+                    .collect(),
+                bare: self
+                    .chunks
+                    .iter()
+                    .filter_map(|c| c.bare.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
                     .collect(),
                 offsets: self
                     .chunks
@@ -749,6 +788,9 @@ impl BnSave {
             vehicle_contents_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_CONTENTS)),
+            flight_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::V_FLIGHT)),
             active_tools_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_ACTIVE_TOOLS)),
@@ -758,6 +800,9 @@ impl BnSave {
             suits_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_POWER_ARMOR)),
+            rebreathers_run: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::SM_REBREATHER)),
             tailoring_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_CLOTHING_MODS)),
@@ -767,6 +812,9 @@ impl BnSave {
             runs_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_FERMENTERS_MILL)),
+            bags_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::BAG_GROUPS)),
             ownership: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_OWNERSHIP)),
@@ -797,6 +845,22 @@ impl BnSave {
         let terminals_enabled = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
+        let raw = &body["player"];
+        let upstairs = raw["in_vehicle"] == true && raw.get("mounted_creature").is_none();
+        let left = if upstairs {
+            let id = raw["id"].as_i64().and_then(|id| i32::try_from(id).ok());
+            travel::leave_upper_deck(
+                &mut source,
+                player,
+                id,
+                &mut inventory,
+                terminals_enabled,
+                opts,
+            )?
+        } else {
+            None
+        };
+        let (player, mut people) = left.unwrap_or((player, Default::default()));
         let mut area = Nearby::read_with_options(
             &mut source,
             player,
@@ -806,18 +870,34 @@ impl BnSave {
             opts,
         )?
         .context("missing BN starting floor")?;
+        people.seat_again(&mut area);
+        people.hold_wheel(&mut area, raw["controlling_vehicle"] == true);
         // What BN never saved is drawn later from the overmap, which the import keeps.
         let mut atlas = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_UNSAVED_AREAS))
             .then(Atlas::default);
+        // The pilot of an aircraft lands on ground that no stair joins.
+        let aloft = save
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::V_FLIGHT))
+            && player[2] > 0
+            && body["player"]["in_vehicle"] == true
+            && area.fleet.iter().any(|car| car.motion.flying);
         let mut floors = area.connected_floors(
             &mut source,
             &mut inventory,
             terminals_enabled,
             atlas.as_mut(),
+            aloft,
             opts,
         )?;
+        let mut areas: Vec<_> = std::iter::once(&mut area).chain(&mut floors).collect();
+        if !vehicles::sort_by_floor(&mut areas) {
+            inventory
+                .warnings
+                .insert("A vehicle on a floor that was not imported was omitted.".into());
+        }
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {
                 save.carried_animals.push(super::cages::Carried {
@@ -851,8 +931,10 @@ impl BnSave {
                 atlas.as_mut(),
                 save.wave
                     .is_some_and(|w| w.reaches(crate::world::gates::NPC_DISTANT_FOLLOWERS)),
+                &mut people,
             )?,
         );
+        save.waiting = people.waiting;
         save.atlas = atlas.filter(|a| !a.is_empty()).map(Box::new);
         if save.atlas.is_some() {
             inventory.warnings.remove(UNSAVED_ROCK);
@@ -867,6 +949,8 @@ impl BnSave {
         let links = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_LINKS));
+        let mut parking = vehicles::Parking::new(&area, &floors, player, &body["player"]);
+        parking.look_up(std::iter::once(&area).chain(&floors), data)?;
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, links, &mut inventory)?;
         if links {
@@ -877,6 +961,7 @@ impl BnSave {
         }
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
+            parking.place(current, position, &mut inventory)?;
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
             current.place_hordes(position, &mut inventory, &mut monsters)?;
         }
@@ -949,6 +1034,16 @@ impl BnSave {
             preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
+        // A survivor moved out of an invalid seat must not grab a different
+        // vehicle at the same offset from their new position.
+        if position == player {
+            save.nearby.as_mut().expect("starting floor").grab =
+                vehicles::saved_grab(&preview, &body["player"]);
+            if save.in_wave(crate::world::gates::FURNITURE_GRAB) {
+                save.nearby.as_mut().expect("starting floor").held =
+                    vehicles::held_square(preview.player(), &body["player"], "OBJECT_FURNITURE");
+            }
+        }
         let nodes = save.wiring.as_ref().map(|w| w.nodes.clone());
         let (entry, cable) = preview.unlinked_grids(&nodes.unwrap_or_default());
         if entry {
@@ -1120,6 +1215,7 @@ impl BnSave {
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next, drawing, unsupported)?;
+        next.drop_native_overflow();
         if let Some(fluids) = &self.fluids {
             next.install_native_fluids(fluids)?;
         }

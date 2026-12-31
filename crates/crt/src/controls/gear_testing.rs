@@ -6,7 +6,7 @@ use crate::{
         Command,
     },
     controls::Session,
-    mission::{CampaignRules, ClockStart, Start},
+    mission::{CampaignRules, ClockStart, InjuryStart, Start},
     view::{Language, View},
 };
 use crt_core::{character::CharacterOptions, Survivor};
@@ -48,12 +48,50 @@ pub(crate) fn game_as(
     (game, ids)
 }
 
+/// A new survivor in a cemetery by day, with zombies on all sides.
+pub(crate) fn surrounded(rules: CampaignRules) -> Session<'static> {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Kim".into()),
+        scenario: "surrounded".into(),
+        profession: "unemployed".into(),
+        location: Some("sloc_cemetery".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mission = Start {
+        campaign: true,
+        campaign_rules: rules,
+        scenario_world: true,
+        frontier_spawns: Some(false),
+        seed: Some(42),
+        character: Some(&options),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        injury_start: Some(InjuryStart::default()),
+        ..Default::default()
+    };
+    Session::new(mission.build(data, Some(maps)).unwrap())
+}
+
 /// The save rebuilds the start of a campaign and compares it, so an item can
 /// come into the bag only after that.
 pub(crate) fn give(game: &mut Session, id: &str) -> u64 {
     let world = &mut game.mission.world;
     let kind = world.map().catalog().item_kind(id).unwrap();
     world.give_starting_item(kind).unwrap()
+}
+
+/// An item with a note of its own, so that no other copy shares its line.
+pub(crate) fn give_unique(game: &mut Session, id: &str) -> u64 {
+    let id = give(game, id);
+    let world = &mut game.mission.world;
+    let note = ("test_copy".to_owned(), id.to_string());
+    let write = world.update_item_state(id, |state| state.vars.extend([note]));
+    write.unwrap();
+    id
 }
 
 /// Commands arrive as JSON, as from a client in another process.

@@ -114,7 +114,7 @@ fn examine(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             world.register_translocator(at, text)?;
             game.tell(Message::new(
                 Tone::Plain,
-                "이동 장치를 등록했습니다.",
+                "전송 관문을 활성화합니다.",
                 "Translocator gate active.",
             ));
             Ok(Step::Changed)
@@ -428,7 +428,7 @@ mod tests {
         frames(
             &game,
             &[(
-                "당신의 shopping_cart 이(가) 사라졌습니다.",
+                "당신의 shopping_cart이(가) 사라졌습니다.",
                 "Your shopping_cart winks out of existence.",
             )],
         );

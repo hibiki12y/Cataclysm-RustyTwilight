@@ -257,7 +257,7 @@ impl World<'_> {
     }
 
     /// Pay the moves of an action; what is missing is paid later.
-    fn spend_moves(&mut self, id: u32, cost: u32) {
+    pub(super) fn spend_moves(&mut self, id: u32, cost: u32) {
         let npc = self.npc_mut(id);
         if cost <= npc.moves {
             npc.moves -= cost;
@@ -438,14 +438,21 @@ impl World<'_> {
             .flat_map(|g| &g.worn)
             .filter_map(|&item| self.armor_stats(self.cargo_item(item)?.kind))
             .collect();
+        let (clumsy, dull) = if npc.dazed(self.elapsed_moves) {
+            (2, 5)
+        } else {
+            (0, 0)
+        };
         Fighter {
             body: Survivor {
                 strength: strength.min(255) as u8,
-                dexterity: self.resident_dexterity(id).clamp(0, 255) as u8,
+                dexterity: (self.resident_dexterity(id) - clumsy).clamp(0, 255) as u8,
                 melee: level("melee"),
                 stamina: self.map.catalog().stamina_rules().maximum,
             },
-            perception: class.map_or(8, |k| k.instructor.stats(seed, id).1),
+            perception: class
+                .map_or(8, |k| k.instructor.stats(seed, id).1)
+                .saturating_sub(dull),
             bravery: self.bravery_of(id),
             skills: [
                 level("unarmed"),
@@ -493,7 +500,7 @@ impl World<'_> {
     }
 
     fn reach_of(&self, held: Held) -> u8 {
-        held.and_then(|(kind, _)| self.weapon_stats(kind))
+        held.and_then(|(kind, _)| self.grip_stats(kind))
             .map_or(1, |w| w.reach.max(1))
     }
 
@@ -522,7 +529,7 @@ impl World<'_> {
     }
 
     fn attack_moves(&self, fighter: &Fighter, held: Held) -> u32 {
-        let stats: Option<WeaponStats> = held.and_then(|(kind, _)| self.weapon_stats(kind));
+        let stats: Option<WeaponStats> = held.and_then(|(kind, _)| self.grip_stats(kind));
         fighter.body.swing_cost(
             stats,
             fighter.body.stamina,
@@ -864,7 +871,6 @@ impl World<'_> {
         let hostile = npc.hostile;
         let follows = npc.duty == Duty::Follow;
         let ally = self.is_resident_ally_of(npc);
-        let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         let mut state = npc.features.combat.clone().unwrap_or_default();
         state.run_until = state.run_until.filter(|&until| until > now);
         state.shy_until = state.shy_until.filter(|&until| until > now);
@@ -941,7 +947,8 @@ impl World<'_> {
             } else {
                 None
             };
-            let range = gun_range.unwrap_or_else(|| u16::from(self.reach_of(held)));
+            let range = gun_range
+                .unwrap_or_else(|| u16::from(self.reach_of(self.held_by_resident(held_id))));
             let mut near = if follow_close { gap } else { 6 };
             if engagement == Engagement::FreeFire {
                 near = 6.max(range);
@@ -1182,7 +1189,7 @@ impl World<'_> {
             MOVES_PER_TURN,
             self.occupied_mounts().filter(|_| !doors),
             self.in_wave(gates::W_LOCKS),
-            |cost, _| cost,
+            |cost, _, _| cost,
             (&decks, &|a, b| self.vehicle_wall(a, b)),
         );
         let step = route
@@ -1269,7 +1276,7 @@ impl World<'_> {
             return false;
         }
         let guns = self.resident_guns();
-        let ally = Self::is_resident_ally(npc);
+        let ally = self.is_resident_ally_of(npc);
         let rules = npc.rules().into_owned();
         let fighter = self.fighter(id);
         let old_danger = npc
@@ -1333,6 +1340,7 @@ impl World<'_> {
         if let Some(own) = &mut npc.gear {
             weapons::regrip(own, item);
         }
+        self.put_away_resident_drinks(id);
         self.spoil_aim(id);
         // Fifteen moves to put away the old one and fifteen to take the new.
         let cost = [gear.weapon, item].iter().flatten().count() as u32 * 15;
@@ -1358,7 +1366,12 @@ impl World<'_> {
         let at = npc.position;
         let item = npc.gear.as_ref().and_then(|g| g.weapon);
         let held = self.held_by_resident(item);
-        let accuracy = self.accuracy(&fighter, held, held.is_none());
+        let accuracy = self.accuracy(&fighter, held, held.is_none())
+            - if npc.zapped(self.elapsed_moves) {
+                100.
+            } else {
+                0.
+            };
         let mut cost = self.attack_moves(&fighter, held);
         let stumble = item.and_then(|item| self.cargo_dimensions(item)).map_or(
             0,
@@ -1545,6 +1558,7 @@ impl World<'_> {
         if teaches {
             self.practice_failed_dodge(contact.struck(melee));
         }
+        self.shock_resident_attacker(id);
         false
     }
 }

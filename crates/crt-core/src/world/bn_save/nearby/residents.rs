@@ -4,8 +4,12 @@
 
 pub(super) mod profile;
 
-use super::{Inventory, StartingItem};
+use super::{
+    super::items::{children, IN_HAND},
+    Inventory, StartingItem,
+};
 use crate::world::community::{InstructorRecord, ResidentState};
+use crate::world::items::standing_vessel;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -65,18 +69,26 @@ struct Stomach {
 }
 
 impl Inventory<'_> {
-    fn resident_item(&mut self, row: &Value, into: &mut Vec<StartingItem>) -> Result<()> {
+    fn resident_item(
+        &mut self,
+        row: &Value,
+        held: bool,
+        into: &mut Vec<StartingItem>,
+    ) -> Result<()> {
         let name = row["typeid"]
             .as_str()
             .context("missing BN resident item id")?;
         let name = super::super::items::current_id(self.data, name);
-        if self.data.item_definition(name).is_none() {
+        let Some(def) = self.data.item_definition(name) else {
             self.charge_item()?;
             self.warnings
                 .insert("Unknown NPC equipment was omitted.".into());
             return Ok(());
-        }
-        into.extend(self.lasting_item(row, Some("no_auto_equip"))?);
+        };
+        // Only a hand keeps an open vessel upright.
+        let upright = held && standing_vessel(def) && !children(row)?.is_empty();
+        let flag = if upright { IN_HAND } else { "no_auto_equip" };
+        into.extend(self.lasting_item(row, Some(flag))?);
         Ok(())
     }
 }
@@ -225,10 +237,10 @@ impl ResidentState {
             carried: vec![],
         };
         if let Some(item) = raw.weapon.filter(|it| it["typeid"] != "null") {
-            inventory.resident_item(&item, &mut state.weapon)?;
+            inventory.resident_item(&item, true, &mut state.weapon)?;
         }
         for item in &raw.worn {
-            inventory.resident_item(item, &mut state.worn)?;
+            inventory.resident_item(item, false, &mut state.worn)?;
         }
         // BN sells the whole inventory of a shopkeeper (`npc::is_shopkeeper`).
         let shopkeeper = n["mission"] == 3
@@ -274,7 +286,7 @@ impl ResidentState {
                 inventory.charge_item()?;
                 *stock.entry(name.into()).or_default() += 1;
             } else {
-                inventory.resident_item(item, &mut state.carried)?;
+                inventory.resident_item(item, false, &mut state.carried)?;
             }
         }
         Ok(state)
@@ -299,6 +311,7 @@ mod tests {
             turn: 0,
             native_world: true,
             runs_enabled: false,
+            bags_enabled: false,
             traps_enabled: false,
             cataclysm: 0,
             data: &data,
@@ -311,9 +324,11 @@ mod tests {
             shooting,
             keep_resident_gear: false,
             vehicle_contents_enabled: false,
+            flight_enabled: false,
             active_tools_enabled: false,
             emitters_enabled: false,
             suits_enabled: false,
+            rebreathers_run: false,
             tailoring_enabled: false,
             carriers_enabled: false,
             import_state: false,

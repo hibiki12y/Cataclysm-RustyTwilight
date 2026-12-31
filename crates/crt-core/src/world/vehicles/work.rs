@@ -7,16 +7,80 @@ use super::{
 use crate::{
     catalog::duration,
     crafting::{Component, RecipeCatalog},
+    world::{
+        disturbed::{Disturbed, WorkSpan},
+        gates,
+    },
     MOVES_PER_TURN,
 };
-use anyhow::{ensure, Context, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VehicleWork {
-    Install { part: String, offset: [i16; 2] },
+    Install {
+        part: String,
+        offset: [i16; 2],
+    },
+    /// The first frame of a new deck on top of the vehicle.
+    Raise {
+        part: String,
+        offset: [i16; 2],
+    },
     Remove(usize),
     Repair(usize),
+}
+
+impl VehicleWork {
+    /// The part, its mount and the name of the rule in the data.
+    fn subject<'a>(&'a self, v: &'a Vehicle) -> Result<(&'a str, [i16; 2], &'static str)> {
+        let (index, key) = match self {
+            Self::Install { part, offset } | Self::Raise { part, offset } => {
+                return Ok((part, *offset, "install"));
+            }
+            Self::Repair(index) => (index, "repair"),
+            Self::Remove(index) => (index, "removal"),
+        };
+        let part = v.parts.get(*index).context("unknown part index")?;
+        Ok((&part.part, part.offset, key))
+    }
+}
+
+/// Work on a vehicle that something disturbed. As in BN it goes on where it
+/// was when the same work is chosen again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VehicleJob {
+    vehicle: u32,
+    work: VehicleWork,
+    part: String,
+    offset: [i16; 2],
+    span: WorkSpan,
+}
+
+impl VehicleJob {
+    pub fn vehicle(&self) -> u32 {
+        self.vehicle
+    }
+
+    pub fn work(&self) -> &VehicleWork {
+        &self.work
+    }
+
+    pub fn span(&self) -> WorkSpan {
+        self.span
+    }
+
+    /// Other damage or work can move the parts of a vehicle to other numbers.
+    fn fits(&self, v: &Vehicle) -> bool {
+        self.vehicle == v.id
+            && self
+                .work
+                .subject(v)
+                .is_ok_and(|(part, offset, _)| part == self.part && offset == self.offset)
+    }
 }
 
 impl Vehicle {
@@ -44,26 +108,10 @@ impl Vehicle {
                 })
             })
     }
-    pub(super) fn connected(&self) -> bool {
-        let mut cells: BTreeSet<_> = self.parts.iter().map(|p| p.offset).collect();
-        let Some(first) = cells.pop_first() else {
-            return false;
-        };
-        let mut check = vec![first];
-        while let Some([x, y]) = check.pop() {
-            for [dx, dy] in [[-1, 0], [1, 0], [0, -1], [0, 1]] {
-                if let (Some(a), Some(b)) = (x.checked_add(dx), y.checked_add(dy)) {
-                    if cells.remove(&[a, b]) {
-                        check.push([a, b]);
-                    }
-                }
-            }
-        }
-        cells.is_empty()
-    }
 }
 
 impl World<'_> {
+    /// Do the work to its end, whatever comes.
     pub fn vehicle_work(
         &mut self,
         id: u32,
@@ -71,38 +119,159 @@ impl World<'_> {
         recipes: &RecipeCatalog,
         skills: &BTreeMap<String, u8>,
     ) -> Result<VehicleReport> {
+        let (next, report) = self.change_vehicle(id, work, recipes, skills, true)?;
+        *self = next;
+        Ok(report)
+    }
+
+    /// Work until something disturbs it, as BN's activity. The materials go
+    /// into the vehicle at the end. [`World::take_disturbed`] has the rest.
+    pub fn start_vehicle_work(
+        &mut self,
+        id: u32,
+        work: VehicleWork,
+        recipes: &RecipeCatalog,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<VehicleReport> {
+        if !self.in_wave(gates::LOST_WORK_ASKS) {
+            return self.vehicle_work(id, work, recipes, skills);
+        }
+        self.change_vehicle(id, work.clone(), recipes, skills, false)?;
+        let v = self.vehicle(id).context("unknown vehicle")?;
+        let (part, offset, _) = work.subject(v)?;
+        let moves = self.vehicle_work_moves(v, &work)?;
+        let kept = self.fleet.as_ref().expect("enabled").state.job.as_ref();
+        let kept = kept.filter(|job| job.work == work && job.fits(v));
+        let span = WorkSpan::new(self.elapsed_moves, moves);
+        let job = VehicleJob {
+            vehicle: id,
+            part: part.to_owned(),
+            offset,
+            span: kept.map_or(span, |job| job.span.resumed(self.elapsed_moves)),
+            work,
+        };
+        self.do_vehicle_job(job, recipes, skills)
+    }
+
+    /// Go on at the moment when something disturbed the work.
+    pub fn vehicle_work_on(
+        &mut self,
+        work: &Disturbed,
+        recipes: &RecipeCatalog,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<VehicleReport> {
+        self.ensure_can_go_on(work)?;
+        match work {
+            Disturbed::Vehicle(job) => self.do_vehicle_job(job.clone(), recipes, skills),
+            _ => bail!("no work on a vehicle"),
+        }
+    }
+
+    fn do_vehicle_job(
+        &mut self,
+        mut job: VehicleJob,
+        recipes: &RecipeCatalog,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<VehicleReport> {
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        let done = next.pass_span(&mut job.span, Self::advance_activity)?;
+        let changed = if done && next.at_vehicle_job(&job) {
+            next.change_vehicle(job.vehicle, job.work.clone(), recipes, skills, false)
+                .ok()
+        } else {
+            None
+        };
+        let (mut world, mut report) = changed.unwrap_or_else(|| {
+            let interrupted = VehicleReport {
+                interrupted: true,
+                ..VehicleReport::default()
+            };
+            (next, interrupted)
+        });
+        world.fleet.as_mut().expect("enabled").state.job = report.interrupted.then(|| job.clone());
+        if report.interrupted && !done {
+            world.pause_work(Disturbed::Vehicle(job));
+        }
+        report.elapsed = world.elapsed_moves - self.elapsed_moves;
+        *self = world;
+        Ok(report)
+    }
+
+    /// Whether the survivor can still do this work here.
+    pub(in crate::world) fn at_vehicle_job(&self, job: &VehicleJob) -> bool {
+        !self.grabbed()
+            && self.vehicle(job.vehicle).is_some_and(|v| {
+                let target = match job.work {
+                    VehicleWork::Raise { .. } => self
+                        .deck_to_raise(job.vehicle)
+                        .is_ok_and(|deck| self.deck_in_reach(&deck)),
+                    _ => self.deck_in_reach(v),
+                };
+                job.fits(v) && self.off_the_vehicle(v) && target && !self.under_way(v)
+            })
+    }
+
+    fn vehicle_work_moves(&self, v: &Vehicle, work: &VehicleWork) -> Result<u32> {
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let (part, _, key) = work.subject(v)?;
+        let def = data.parts().get(part).context("unknown vehicle part")?;
+        let rule = def
+            .requirements
+            .get(key)
+            .context("unsupported vehicle work")?;
+        let moves = match rule.get("time") {
+            None => MOVES_PER_TURN,
+            Some(v) if v.is_u64() => u32::try_from(v.as_u64().expect("number"))?,
+            Some(v) => u32::try_from(duration(v).context("invalid work time")?)?
+                .checked_mul(MOVES_PER_TURN)
+                .context("work time overflow")?,
+        };
+        let moves = match self.asked_int("VEHICLE_WORK_SCALING") {
+            Some(percent) => (u64::from(moves) * percent as u64 / 100)
+                .try_into()
+                .context("work time overflow")?,
+            None => moves,
+        };
+        Ok(moves.max(1))
+    }
+
+    /// The world after the work. Without `timed` it takes no time.
+    fn change_vehicle(
+        &self,
+        id: u32,
+        work: VehicleWork,
+        recipes: &RecipeCatalog,
+        skills: &BTreeMap<String, u8>,
+        timed: bool,
+    ) -> Result<(Self, VehicleReport)> {
         use VehicleWork::*;
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(
             !self.conjured_vehicle(id),
             "a conjured vehicle cannot be worked on"
         );
-        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let raised = matches!(work, Raise { .. });
+        let mut v = if raised {
+            self.deck_to_raise(id)?
+        } else {
+            self.vehicle(id).context("unknown vehicle")?.clone()
+        };
+        let host = self.vehicle(id).context("unknown vehicle")?;
         ensure!(
             self.hp > 0
-                && self.boarded_vehicle().is_none()
-                && self.nearby(&v)
+                && self.off_the_vehicle(host)
+                && self.deck_in_reach(&v)
                 && !self.vehicle_has_cables(id)
-                && !v.engine_on
+                && !self.under_way(host)
                 && !v.shines(),
             "park and leave vehicle before working"
         );
         let data = &self.fleet.as_ref().expect("enabled").data;
-        let (name, offset, key) = match &work {
-            Install { part, offset } => (part.as_str(), *offset, "install"),
-            Repair(i) | Remove(i) => {
-                let current = v.parts.get(*i).context("unknown part index")?;
-                (
-                    current.part.as_str(),
-                    current.offset,
-                    if matches!(work, Repair(_)) {
-                        "repair"
-                    } else {
-                        "removal"
-                    },
-                )
-            }
-        };
+        let seen = v.clone();
+        let (name, offset, key) = work.subject(&seen)?;
+        let name = name.to_owned();
+        let name = name.as_str();
         let def = data.parts().get(name).context("unknown vehicle part")?;
         let rule = def
             .requirements
@@ -117,18 +286,12 @@ impl World<'_> {
                 "requires {skill} {level}"
             );
         }
-        let moves = match rule.get("time") {
-            None => MOVES_PER_TURN,
-            Some(v) if v.is_u64() => u32::try_from(v.as_u64().expect("number"))?,
-            Some(v) => u32::try_from(duration(v).context("invalid work time")?)?
-                .checked_mul(MOVES_PER_TURN)
-                .context("work time overflow")?,
-        };
+        let moves = self.vehicle_work_moves(&v, &work)?;
         if !matches!(work, Repair(_)) {
-            self.ensure_jacked(&v, name)?;
+            self.ensure_jacked(host, name)?;
         }
         let at = v.position(offset).context("part outside map")?;
-        ensure!(self.can_access_items(at), "mount out of reach");
+        ensure!(self.mount_in_reach(&v, at), "mount out of reach");
         let mut requirements = recipes.resolve(rule)?;
         let mut next = self.clone();
         let mut report = VehicleReport::default();
@@ -139,11 +302,26 @@ impl World<'_> {
         let mut released = None;
         let mut removed_part = None;
         let mut drained = Vec::new();
+        let mut ended = false;
         match work {
-            Install { part, .. } => {
+            Install { part, .. } | Raise { part, .. } => {
                 ensure!(
-                    v.parts.len() < MAX_PARTS && (v.occupies(at) || self.has_room(&v, at)),
+                    v.parts.len() < MAX_PARTS
+                        && (v.occupies(at)
+                            || if v.is_upper_deck() {
+                                self.lowest_deck(id).is_some_and(|base| {
+                                    self.deck_square_is_free(base, &v.zone, offset)
+                                })
+                            } else {
+                                self.has_room(&v, at)
+                            }),
                     "invalid mount position"
+                );
+                self.check_deck_mount(&v, def, offset)?;
+                super::fittings::permit!(
+                    !raised || self.racked_vehicles(host.base()).is_empty(),
+                    "거치대에 실은 차량을 먼저 내리세요.",
+                    "Unload the bike rack first."
                 );
                 let frame = def.location == "structure";
                 ensure!(
@@ -185,7 +363,7 @@ impl World<'_> {
                 }
                 super::noise::join(&v, &mut new, data);
                 v.parts.push(new);
-                ensure!(!frame || v.connected(), "detached frame");
+                ensure!(!frame || self.stays_joined(&v), "detached frame");
                 if turrets && def.has_flag("TURRET") {
                     let kind = self.map.catalog().item_kind(&def.item);
                     let gun = self.instances().find(|it| {
@@ -229,17 +407,19 @@ impl World<'_> {
                 let mut old = v.parts.remove(i);
                 removed_part = Some(i);
                 super::labels::keep(&mut v, &old);
+                // The frames of the lowest deck keep an upper one in place.
+                ended = v.parts.is_empty() && v.is_upper_deck();
                 ensure!(
-                    !v.parts.is_empty() && old.charges == 0,
+                    (!v.parts.is_empty() || ended) && old.charges == 0,
                     "empty tank or retain a frame"
                 );
                 if def.location == "structure" {
                     ensure!(
-                        v.prototype != "none" || offset != [0, 0],
+                        v.is_upper_deck() || v.prototype != "none" || offset != [0, 0],
                         "retain the starting frame"
                     );
                     ensure!(
-                        !v.occupies(at) && v.connected(),
+                        !v.occupies(at) && self.stays_joined(&v),
                         "removal would disconnect the frame"
                     );
                 }
@@ -269,7 +449,7 @@ impl World<'_> {
                 if old.hp > 0 {
                     ensure!(self.can_drop_at(self.player), "no room for removed part");
                     match World::turret_gun_of(&old) {
-                        Some(gun) => released = Some((v.zone.clone(), gun)),
+                        Some(gun) => released = Some(gun),
                         None => recover = true,
                     }
                 }
@@ -280,22 +460,39 @@ impl World<'_> {
                 v.parts[i].hp = def.durability;
             }
         }
-        self.ensure_nobody_is_shut_in(self.vehicle(id).expect("checked"), &v)?;
+        if !raised {
+            self.ensure_nobody_is_shut_in(host, &v)?;
+        }
+        let bared = (removed_part.is_some() && v.is_upper_deck()).then(|| v.zone.clone());
         next.consume_requirements(recipes, &requirements, 1)?;
-        *next.vehicle_mut(id) = v;
+        let id = if raised {
+            next.add_deck(v.base(), v)?
+        } else if ended {
+            next.end_deck(id);
+            id
+        } else {
+            *next.vehicle_mut(id) = v;
+            id
+        };
+        if let Some(ref zone) = bared {
+            next.let_fall(zone, &[at]);
+        }
         if let Some(removed) = removed_part {
             next.shift_rack_parts(id, removed);
         }
         if let Some((part, gun)) = mounted {
             next.mount_gun(TurretRef { vehicle: id, part }, gun)?;
         }
-        if let Some((zone, gun)) = released {
+        if let Some(gun) = released {
+            let zone = self.active_zone().to_owned();
             next.drop_stored_items(&zone, self.player, std::iter::once(gun));
             report.produced.push(gun);
         }
         next.refresh_vehicle_sight();
         next.reset_aim();
-        next.advance_time(moves.max(1))?;
+        if timed {
+            next.advance_time(moves)?;
+        }
         if recover && next.hp > 0 {
             next.make_product(&def.item, 1, self.player, None, &mut report.produced)?;
         }
@@ -311,10 +508,12 @@ impl World<'_> {
                     )?;
                 }
             }
+            if let Some(zone) = bared.filter(|z| z == next.active_zone()) {
+                next.let_fall(&zone, &[self.player]);
+            }
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
-        *self = next;
-        Ok(report)
+        Ok((next, report))
     }
 
     /// Work on a vehicle must leave whoever stands in it a way to be there.
@@ -329,14 +528,21 @@ impl World<'_> {
                 v.tread(data, offset).is_some() || v.left_behind_a_door(data, offset)
             })
         };
-        let shut = std::iter::once(self.player)
+        let here = (before.zone == self.active_zone()).then_some(self.player);
+        let shut = here
+            .into_iter()
             .chain(
                 self.npcs()
                     .filter(|n| n.alive() && n.zone == before.zone)
                     .map(|n| n.position),
             )
-            .chain(self.zombies.iter().map(|z| z.position))
-            .any(|at| before.occupies(at) && free(before, at) && !free(after, at));
+            .chain(self.monsters_in(&before.zone).iter().map(|z| z.position))
+            .filter(|&at| before.occupies(at))
+            // Whoever stands on an upper deck would fall.
+            .any(|at| {
+                free(before, at) && !free(after, at)
+                    || before.is_upper_deck() && !after.occupies(at)
+            });
         ensure!(!shut, "someone is standing there");
         Ok(())
     }

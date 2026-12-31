@@ -97,7 +97,11 @@ impl Scene {
                 {"point":[0,0,-1],"overmap":"a_north"},{"point":[0,0,0],"overmap":"a_north"},
                 {"point":[0,0,1],"overmap":"a_north"}]}
         ]);
-        let root = std::env::temp_dir().join(format!("crt-hacking-{}-{name}", std::process::id()));
+        // Two tests of one process can use the same name at the same time.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = std::process::id();
+        let root = std::env::temp_dir().join(format!("crt-hacking-{id}-{n}-{name}"));
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("source.json"), content.to_string()).unwrap();
         let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();

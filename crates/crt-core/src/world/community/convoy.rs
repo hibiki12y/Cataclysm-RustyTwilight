@@ -72,7 +72,7 @@ impl MissionDefinition {
 }
 
 use super::{Download, Encounter, NpcReport, QuestStatus, State, World};
-use crate::{Point, MOVES_PER_TURN};
+use crate::{world::items::UseDenial, Point, MOVES_PER_TURN};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -162,6 +162,8 @@ impl World<'_> {
     }
 }
 
+/// BN `iuse::mind_splicer`, the use of the kit.
+pub(in crate::world) const SPLICER: &str = "MIND_SPLICER";
 const BODY: &str = "rmi2_corpse";
 const MINUTE: u32 = 60 * MOVES_PER_TURN;
 const SEGMENT: u32 = 10 * MINUTE;
@@ -351,9 +353,63 @@ impl World<'_> {
         })
     }
 
+    /// Put the survivor on the casualty of this site and end the monsters
+    /// there, so that a client test needs no fight on the way.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn stand_on_test_casualty(&mut self) -> Result<Point> {
+        let corpse = self.convoy_status().and_then(|s| s.corpse);
+        while !self.zombies.is_empty() {
+            ensure!(self.kill_monster(0), "fixture monster stays");
+        }
+        self.player = corpse.context("missing fixture casualty")?;
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(self.player)
+    }
+
+    /// Whether the kit has nothing to do on this square.
+    pub(in crate::world) fn splicer_denial(&self, kit: u64) -> Option<UseDenial> {
+        if self.is_riding() {
+            return Some(UseDenial::Mounted);
+        }
+        let ready = self.convoy_status().is_some_and(|s| {
+            s.active
+                && s.on_site
+                && s.kit == kit
+                && s.corpse == Some(self.player)
+                && s.download.is_none()
+        });
+        (!ready).then_some(UseDenial::NothingHere)
+    }
+
+    /// Use the kit on the casualty until the copy is on `card`, as BN's
+    /// activity does. False means that something interrupted the work; the
+    /// same card goes on from there.
+    pub fn splice_mind(&mut self, kit: u64, card: u64) -> Result<bool> {
+        ensure!(self.hp > 0, "only the living use items");
+        if let Some(denial) = self.splicer_denial(kit) {
+            anyhow::bail!("the item cannot be used now: {denial:?}");
+        }
+        let mut next = self.clone();
+        let done = loop {
+            let status = next.convoy_status().context("no convoy assignment")?;
+            if status.download.is_some() {
+                break true;
+            }
+            let index = status.cards.iter().position(|&id| id == card);
+            if !next.run_convoy(index.context("carry a data card")?)? {
+                break next.convoy_status().is_some_and(|s| s.download.is_some());
+            }
+        };
+        *self = next;
+        Ok(done)
+    }
+
     /// Spend at most ten minutes per confirmation. An attack, symptom or
-    /// interruption records just the time actually spent on the scan.
-    pub(super) fn run_convoy(&mut self, index: usize) -> Result<()> {
+    /// interruption records just the time actually spent on the scan. True
+    /// means that nothing cut the time short.
+    pub(super) fn run_convoy(&mut self, index: usize) -> Result<bool> {
         let status = self.convoy_status().context("no convoy assignment")?;
         ensure!(
             status.active && status.on_site && status.corpse == Some(self.player),
@@ -390,7 +446,7 @@ impl World<'_> {
             .as_mut()
             .expect("issued")
             .recording = Some(scan);
-        Ok(())
+        Ok(moves == budget && self.hp > 0)
     }
 
     pub(super) fn turn_in_convoy(&mut self, giver: u32) -> Result<()> {

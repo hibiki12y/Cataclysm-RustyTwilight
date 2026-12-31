@@ -16,6 +16,8 @@
 - Keep one re-export per line in both `crt-core` exports files. Git merges these lists
   with `merge=union`. Check the exported paths and aliases before and after splitting
   a group, then run `outputs/crt-port/tests/prepare_trunk_test.py` to exercise a merge.
+- Those commands leave out the optional features. After a change in a file such as
+  `world/lua.rs`, run Clippy again with `--features cataclysm-rusty-twilight/lua`.
 - A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
   file, add `#[path = "../NAME.rs"]` and `mod NAME;` to the suite whose first comment fits, in
   alphabetical order. Do not add a `[[test]]` entry: each executable compiles and links by itself.
@@ -26,9 +28,13 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Exercise a changed wait prompt in `crates/scripts/web-bn-wait.mjs`.
+  Check the clock when the question opens and again after the answer.
 - Test the documented gateway setup with disposable certificates. Check that a failed
   directory creation or a wrong issuer stops setup. Duplicate invites and failed
   cancellations must leave the active access file and permissions unchanged.
+- During gateway creation tests, let a spectator observe a turn and the final quit.
+  Verify that the viewer receives the exit signal while private turn results stay hidden.
 - Announce gateway readiness only after binding. Hold a port open to check
   failed startup, then send an immediate HTTPS request without a retry.
 - For gateway browser tests, wait for a visible canvas with distinct pixels.
@@ -36,7 +42,12 @@
   a delayed frame passes in WebKit and a permanently blank frame times out.
 - A reconnecting player's welcome follows the disconnect flush. Synchronize
   web save tests on that event, then check the saved actions and file bytes.
+  Restart the lobby and resume a character with an unoptimized debug binary
+  as well. Its request worker decodes the whole checkpoint on its own stack.
+  Compare the HUD and the public place name for a roof start at (1,0).
   A fixed wait for a file can race a successful slow sync.
+  On reconnect, synchronize with lobby WebSocket notifications. Repeated
+  HTTP status requests can block the same worker that accepts a connection.
 - Revoke a gateway session while a browser write is blocked and while a delivered frame
   is returning from the TLS writer. Check the game disconnect and explicit close code.
   A static retry must recheck access without restarting the overall request deadline.
@@ -61,6 +72,326 @@
 - Keep new lobby accounts private until the account file has been replaced.
   Check a failed write and a retry, and delay the first account sync during
   both lobby tests. Wait for the registration response without repeating it.
+- Use `http::serve_json_status` for successful POST replies. `serve_json` accepts
+  only GET and HEAD. Exercise character preview, launch and resume over HTTP.
+- For a new web game, verify the overmap, adjacent terrain, starting floor,
+  residents and routes as well as the character menu. Rusty Twilight names
+  the release. A BN start must never overlay a legacy demonstration region.
+  Resume a pre-change web save with the same character and seed to check both paths.
+  Check that NC_NONE draws a common class at a new shelter and that an older
+  shelter still restores its scavenger. At seed 27, check bridge shapes after
+  placing special driveways. At seed 42, check the dark side of an evac
+  shelter wall, open and close the east curtain and remove it only once.
+  Count the four nail charges, take two and verify the two left after saving.
+  Delay the reply to Apply in the pickup quantity dialog. Press Enter,
+  Escape and Down once its controls are disabled. Only the quantity command
+  may be sent. Check the keys again after the dialog closes.
+  After `merge_rounds` combines physical stacks, count `loose_rounds` on
+  the surviving ids. Check both ammunition and stones, including a reload.
+  Walk over a stack before picking it up. New web starts leave it in place
+  unless the player enables auto pickup and adds an include rule. Reload
+  the setting, check the original carry limits and test an older automatic save.
+  Interrupt a pickup from the next map after the first item and answer Yes.
+  The remaining items must stay on that map and the debt of moves on the
+  survivor's map. Save at the question, answer No and replay the commands.
+  Keep few `Session` values in one test function. An unoptimized build
+  overflows the 2 MB stack of a test thread, which `test-parallel.py` raises.
+  Reproduce free examination messages separately when comparing a
+  replay with a checkpoint. They are saved but do not record a key.
+  Repeat with two items underfoot and a split stack before a neighboring
+  pickup. Replay only the items taken before the interruption.
+  For a blocked safe-mode step, check the enemy name and both current keys
+  on the map and in P. A new survivor without language files must see the
+  same Korean name in the warning and the nearby list. Reload before moving.
+  Check zero, one and multiple adjacent targets with automatic selection on
+  and off. Compare clicks and keys across an area boundary and inspect the
+  exact stack, action time and original square after crossing back.
+  Dismantle a shelter sheet and mark the rags and thread. Check the
+  clock and remaining charges for full and partial selections, then replay
+  an older save that collected each rag individually. To fill the bag after
+  disassembly, take off the second sheet. Starting gear requires turn zero.
+  With the knife in hand, request nine rags plus the thread, then ten
+  plus the thread from the same save. Only the second request asks about
+  the rags. Cancel either question and check the thread is already stored.
+  After a swap, drop the whole pile and split it again. Compare the charges,
+  mass and volume and replay an older command that took just nine.
+  Cycle z and Z on the map, in look mode and while aiming. Repeat keydown
+  before keyup to check held zoom. Hold a prompt key through dismissal, then
+  check the position and action count on the next reply. Test wheel and
+  pinch limits and cancel a touch before a one-finger pan. Open and close
+  the menu during a pinch, both with and without moving a finger. Check
+  that the zoom and center stay fixed until a new touch starts. Verify
+  small badges against the projected tile, including isometric diamonds.
+  At a map edge, check that population changes neither the clock nor a
+  pending mission. Place an operable door as the only visible crossing,
+  open it, walk through and reload. Check a solid wall separately.
+  Keep bn_save assertions about English game messages in tests.rs or a
+  tests directory. The import translation check reads other files as warnings.
+  Use a fresh scenario for each mapgen fixture. Clones share previews
+  by origin. Test a lone boarded peephole and a covered window separately.
+  Pay for the view, reload and verify the blocked step remains blocked.
+  Inspecting the map or adding a spectator must never populate an area.
+  Delay the LOOK hover reply until a click has left the preview. The reply
+  can precede the cursor snapshot for the same tile and turn. Check the
+  displayed description after that snapshot and before opening details.
+  Zoom over a new LOOK square, then point back at the original square
+  before its reply. Test e, T and a reverse zoom separately. Deliver the
+  older reply first and check the reticle and camera after each frame.
+  Switch languages over a preview and check e on that square. In free
+  LOOK, Enter and a left mouse click should exit. A touch must still
+  position the cursor, including after resuming across the map edge.
+  When inspecting a different floor, pick against the rendered floor
+  and cancel a button held through the change. In V, follow a filtered
+  creature with x and restore the chosen row and original camera on Esc.
+  In a curtain menu, try both uppercase T and a filtered-out lowercase t
+  before testing removal. Confirm that neither can remove the curtain.
+  Try End followed by Enter on Peek. Stand in a double door and try both
+  halves. Opening a fitting underfoot must refresh visibility as well.
+  Select Tear down, filter for "closed", and press Enter twice. Only Peek
+  should run. Compare the live preview with the submitted rows and try a
+  disabled shortcut before tapping the row to read the reason.
+  Pan before LOOK, change zoom and return to the original view. Search V
+  across a boundary and check the results again after losing sight.
+  Open details and comparison on a filtered V result and verify the row
+  and filter on return. Read localized labels from the DOM in Firefox.
+  Reopen the item filter with f, change it and cancel. Check the original
+  location. After T, deliver a delayed reset or tab command from the old
+  list and verify the route survives. With two adjacent terminals, restore
+  a search in both languages and compare the editor identity and text.
+  Check its translated label separately.
+  After Esc in the V search editor, verify the original filter even when
+  it hid every row. Use r or R before searching for a different name.
+  Set both V priorities and cancel an edit on the second item location.
+  Check the original order after clearing both rules, including on mobile.
+  In V, try r on a filtered item and on a creature with a custom rule.
+  Replay the rule edit and check an older selection cannot change it.
+  At a fireplace, keep one empty and one charged lighter. Replay the
+  ignition and check which copy was used. Test missing fuel separately.
+  Compare e then t and C then t across a map edge. Cut sight without a
+  turn, reload and make sure the old answer cannot reopen the exchange.
+  Test a free look at a boarded door menu separately from the paid peek.
+  For a portable table, test t, T and a filtered-out T on both sides.
+  Reload with an item on the tile and check its physical id after folding.
+  While the owner searches the overmap with a private waypoint, compare
+  the spectator's chart and mini map against their original positions.
+  Reopen the map from a door prompt and check those positions again.
+  Preview a W route, cancel the question and send a stale answer. Start a
+  walk across a boundary, stop it and send a delayed stride. Reload and
+  compare the position, clock and recorded steps with manual movement.
+  Watchers must not receive the preview or the upcoming steps.
+  During a W walk, decline a stop and press Esc again before moving.
+  Send the first answer again. The new question must stay open, and a
+  queued stride must leave the position and clock unchanged.
+  In `web-bn-walking.mjs`, check that Esc keeps the pending route.
+  Release delayed strides after the player confirms the stop.
+  In a terminal, compare the save at a W question with the save on the
+  same open chart. The mode persists, the preview and question do not.
+  Compare the final timed walk with a manual trip, including a narrow
+  terminal and a held answer key.
+  Tap E, P and c on a 320×568 display with an active danger note.
+  Wrap past both ends with the arrows and skip disabled rows. A literal
+  period must not confirm a highlighted item. Compare a right click on
+  the same tile with e and a direction. Recompute its position when the
+  mobile HUD returns and changes the height of the map. Test a click
+  between resizing the canvas and painting the next frame. A delayed
+  direction must not move the player after examining the floor. Send a
+  second map click before TARGET opens and verify it cannot fire.
+  Verify both sides of an inventory transfer before submitting a quantity.
+  Reopen the same stack with another destination, then deliver the old
+  form. Recheck the active filter, trade partner and pickup source too.
+  When changing an editor, check its complete JSON in the list snapshot,
+  including the panel, physical row and field used for stale submissions.
+  Confirm that CENTER during a peek uses the window and leaves the body
+  in place. Recheck the camera after moving the pointer and changing floors.
+  In Korean, open the lighter and inspect both its text and materials,
+  then search V for the nails from a dismantled curtain and switch to English.
+  Press Page Down twice in the curtain menu, then compare the wheel's
+  clamped movement. Do not let a filter select a disabled first hit when
+  a later enabled row is available. Hold a direction through reconnect.
+  Resume an NPC treatment with two copies of the same remedy. Check the
+  chosen copy and limb after replay. Restore a companion's pending armor
+  order and verify that exiting pays once and preserves the player's order.
+  Remove and re-equip a damaged garment, then reload after auto pickup.
+  Check the physical copy, its damage, and the order of same-layer items.
+  When changing outfit containers, reload the mercenary's worn sheath
+  and its single knife. Replay older equipment with the original item ids.
+  Exercise both the dialogue mission and the trade chain through restore.
+  For a test survivor without pockets, collect a pack before equipping it.
+  A successful supply grant may leave that pack on the ground.
+  Close a peek and verify that an item behind the curtain disappears
+  from both the live map and V. Reopen a save made during the peek too.
+  In TARGET, compare wheel input and Page Up/Down with multiple targets.
+  Pick the center while following a target and while moving the view.
+  Two left clicks must spend no ammo. A right click fires one shot.
+  Keep a moving test target away from other adjacent actors it could hit.
+  Check that the same monster moves during paid aim and that the cursor
+  leaves the vacated square. Check hostile NPCs, neutral residents and pets.
+  With the toolbar open, check that a direction prompt and all adjacent
+  squares remain clickable. Resize V with the last item selected and
+  select it again after the footer has wrapped.
+  Compare isometric movement with the screen direction and leave list
+  navigation and overmap directions unchanged.
+  Check all nine touch targets in the direction prompt at 568×300 and
+  320×568 in Korean and English. Compare the first tap on a survivor's
+  wound entry with w and read a disabled row's reason without acting.
+  With a damaged bicycle, check both the saddle and the pedals. A working
+  part on the selected mount can still provide controls.
+  Blindfold tests need the web catalog's implant rules before creation.
+  Use the catalog and maps from the same `Catalog::load_with_start_maps`
+  call when enabling implants in a scenario test. To put a second copy
+  under the survivor, drop a carried item. `place_single_by_id` excludes
+  the survivor's own square.
+  Register new modules after adding their dependencies. Rebuild the final
+  sources together when a shared core API changed during a running build.
+  In WebKit open M on a different floor from the notes list, then reconnect
+  and check the danger radius. The previous sheet can redraw before Locate.
+  Check M for missions and C for chat. Compare C then t with e on the
+  same resident. Check response letters before and after filtering, the
+  visible history after F2, and the separate Y confirmation for danger.
+  Walk out of reach and verify both a safe reply and a locked trade.
+  Check C then o with two followers and a posted guard. Reopen a full
+  128-character draft, replace it in one command and reject stale edits.
+  Inspect both full and incremental watcher frames for unsent speech.
+  Restart a solo container with both slots present and verify it offers
+  Continue before loading either one.
+- Edit test terrain with `World::place_test_terrain` so the saved map and
+  its fingerprint change together. Check a boundary door before opening,
+  between the opening and the step, and after reloading on the far side.
+  Register each saved vehicle-system field with its own validation row.
+  Save a renamed cart during a mount label edit and replay both changes.
+- At a scenario boundary, check both sides before and after a crossing,
+  reload and compare the visible terrain with memory on each floor.
+  Exercise the browser keys and action menu against the same BN bindings.
+  Reconnect to a fully explored window under the browser message limit.
+  Compare the reconstructed cells, including compact memories, on both sides.
+  Move the look cursor across each boundary by keyboard and pointer, then
+  compare the reticle, tooltip and detail page before and after a reload.
+  Keep action prompts local. Check menu selection again after resizing.
+  Check both --web and --lobby over WebSocket. Inspect the player's
+  displayed square as player and spectator, click an adjacent square,
+  then move the look cursor across an active boundary in a hosted room.
+  Pan and zoom with a note on another floor. Check the cursor and clock,
+  resume the note and ensure the spectator receives neither text nor position.
+  Try E, P and c on the same scenario overmap with both web keymaps.
+  In CRT, P saves and all three keys must leave the BN marks unchanged.
+  Select inventory rows after a category switch using the new order. Compare
+  Korean and English category filters, including excluded terms, on the same ids.
+  Check both replay and checkpoint validation after changing training.
+  To place an item under the survivor in a test, give it and then drop it.
+  Record dynamic monster births and reload both before and after a kill.
+- Compare the New Game keys with `src/main_menu.cpp` and `src/newcharacter.cpp`.
+  R opens the rolled character for editing. D and O enter play directly when
+  the slot is empty. Cancel a delayed roll, check an existing save and repeat
+  as a guest in the lobby before confirming that only the intended game starts.
+  Previews omit the name. Check it in the overview and the first checkpoint.
+  Cancel a draft discard after a delayed preview rebuilds the selected trait.
+  Check that the replacement row receives keyboard focus.
+  Check the sixth row (Continue) at 320×568 and use the keyboard to reach
+  every choice in a landscape window only 300 pixels tall.
+- Compare the full decimal value of `u64::MAX` in the creation form, the
+  player's toolbar and the checkpoint. Keep it out of spectator frames.
+  Paste an overlong seed and a 33-character name with surrogate pairs.
+  Check that the form reports each error without trimming away digits.
+- Sign in from a private watch link as the world owner. Preserve the
+  read-only role across login and expiry without accepting a redirect URL.
+- After restoring a zone owned by a different faction, check earlier reports in
+  both the web sidebar and the message log. Keep the player's own reports visible.
+- Limit the bundled Korean survivor vocabulary to character creation and its games.
+  Check the original terminal names and search results as well as the browser.
+  After reconnecting, compare the world clock and saved commands. The WebSocket
+  action counter begins at zero for a new session.
+- Check starting mission names with multi-ID overmap terrains that inherit
+  from an abstract parent, including the mansion and military helipad.
+- Test pilot starts by reloading a real outfit. A flag on the charged
+  headset group applies to the outer earmuffs. Use the same sensory armor
+  rules when dressing a new survivor and when checking a snapshot.
+- Check seed 42 of the Sheltered rancher in the empty LMOE shelter. Keep
+  the surface stairs clear and verify all three cows on the actual starting
+  floor before play, after a turn and after reloading.
+- Check the Bionic Lab-tech in the Lab Patient scenario with seed 42.
+  The chemistry set starts with its battery inside. In older saves the loose
+  battery must reach the underground floor without occupying the surface stairs.
+- When testing a hunt with a kill by another creature, enable a source of
+  non-player deaths before the first turn and restore the parked target map.
+  Open the journal at the hunt and again beyond it. Check both objectives
+  and their directions without requiring an extra field action. Spend a turn
+  before crossing regions in a test. Arrival at turn zero is world setup.
+- Compare the heist crew's actual rifle, inserted drum and rounds after
+  reloading. A magazine can be the first item in a nested weapon group.
+- Test the Police Officer's first f and Enter before handling any items.
+  Reload before and after drawing. The original holster, gun and magazine
+  ids must survive, and an older save must keep its loose pistol.
+  Find the carried radio, flashlight and tazer by position and type. The map
+  can have other copies. Check that each device contains a 300-charge cell.
+  Turn on the flashlight after loading and check all three charge levels.
+  Older saves keep their loose cells even when both magazines are pouched.
+  Check that draw numbers are visible in the desktop menu and still
+  select the same guns after filtering. The menu hides its cursor.
+- Wield a gun as the Bionic Gangster before testing the Shotgun Arm's
+  empty-hand check. Account for all 20 shells across firing and resume.
+- For the Police Sniper, check the M24's five loaded rounds and the
+  separate 20-round pack before drawing. Fire once, reload and reopen the
+  save. An older save must keep its empty M24 and both loose packs.
+  Check that the hip holster precedes the back holster on a new survivor.
+  Enter and 1 draw the USP. Filtering to the M24 keeps 2. An earlier
+  checkpoint keeps the order in which its holsters were worn.
+- Check both outfits for each profession with `all_scenario_outfits_match_bn_and_reload`.
+  The Survivor starts empty-handed. The shower victim holds the issued
+  soap, and a second bar cannot assume its identity in a save.
+- Count free locked traits against each 12-point limit. Check the Lab
+  Patient and Davy Jones before rolling additional traits at random.
+- Compare normal and surrounded starts in the same school. Check both
+  sides of the five-tile radius behind glass and the forty-tile open path.
+- Compare the available point modes, age range, starting resident and
+  city restrictions with the actual save and the startup notices about
+  unsupported options. Keep the last valid choice across mod overrides.
+  At zero points, roll a paid start that can refund stats. At 1,000
+  points per pool, check the English preview indicator at 320 pixels.
+- During gateway tests, wait for the initial preview to finish before
+  revoking a draft's access. Keep endpoint diagnostics free of credentials.
+  Hold a launch past the status interval and block the first checkpoint.
+  Stop the owner's poll during launch and resume it after a failed write.
+- Compare the profession preview and the live survivor sheet. Check a
+  timed addiction, a reading perk and an infected limb in both languages.
+  Leave a companion guarding a starting floor and inspect Orders from
+  another floor or region. Check the same name and elevation as the HUD.
+- Compare the final level in skill selection, the preview and the trained
+  character. The Blackbelt starts at nine in unarmed combat and the World's
+  Greatest Athlete starts at the swimming cap.
+- Change from Temporal Anomaly to Infected in the browser. Restore the
+  default profession and the bionics tab even if the old job is still allowed.
+  Select a location explicitly before asserting a particular starting map.
+  Check translations for scenario-only implants as well as ordinary starters.
+- Check the keyboard path after a search or list choice replaces the focused
+  element. Cycle between seven and eight steps, reroll and switch languages.
+  Include bundled bionic switches and both directions of a trait conflict.
+- Check a real folded drone, including turning after a reload and refusing a
+  link with broken rotors. Keep the test vehicle systems consistent with
+  remote vehicles that can move without wheels.
+- Use the Bionic Surgeon's battery to check the local charger hint on a
+  school start. Keep it independent of the fixed shelter charger.
+- Change accounts in another tab before sending chat or starting a game.
+  Measure the reconnect window from the player disconnect, even after a
+  long pause. Spectator connections must not extend it.
+  After changing characters, expect 404 on the previous player's status
+  and WebSocket links. Keep save keys out of spectator links.
+- Verify the first checkpoint before the first WebSocket connection. Retry
+  after a failed write and preserve the draft. Check that reselecting an
+  unchanged alternate slot keeps both backups and resumes that slot.
+  Restart a solo game without `--load`, cancel replacement, compare both
+  files, then press L. Test confirmed replacement and its backups as well.
+  Repeat with identical bytes, a tied timestamp and a clock rollback.
+  After loading slot one, pressing P must also select it for resume if
+  the server stops before the next automatic save.
+  Repeat the same 60 turns from slot one with one and two worker threads.
+  Stop after the periodic save and check the resume choice and backup
+  with both a normal clock and a manual file dated five minutes ahead.
+  Navigate between saved presets by keyboard and switch languages.
+  On a guest draft, change accounts from a second tab and wait through
+  a lobby refresh before signing back in as the original player.
+- When the lobby acknowledges play, verify a checkpoint already exists.
+  Resume an autosave from slot 2, fail Save and quit once, and compare
+  both manual files after retrying.
 - In the lobby, queue HTTP 101 and the welcome message before the first update. Check
   spectator refusal with a valid key command and account for other users joining.
   Keep the default `crt-lobby/` directory out of Git and Docker build contexts.
@@ -112,6 +443,10 @@
   waiting and resuming in a different process. Preserve spaces inside inventory searches.
 - Select a partial stack on the first row and sort again before dropping it. The chosen
   quantity must stay with its physical id, even after reloading.
+  For loose charges, check the partial mark and quantity in the terminal and browser.
+  Drop one of two curtain nails with Right and Enter separately. Replay an older
+  `*1.` command and verify that it still drops a whole pack. Save with P
+  before confirmation too. Restore a legacy full mark and a new partial mark twice.
 - Check loose `NO_DROP` items in manual survival as well as automatic pickup. Without
   a container, `bio_laser_gun` can permanently occupy the jacket's entire storage.
 - Test pickup, drop, movement and explicit open separately. In BN a locked safe
@@ -125,6 +460,9 @@
 - When an item conversion changes whether food spoils, reload the
   result after cooling. Stable items cannot carry pre-import rot or a
   temperature correction, even when their former contents were perishable.
+- Test BN rot in both the core and the checkpoint CLI. A perishable can
+  start at `-1`. Use a value below `i32::MIN` to check that a rejected
+  import leaves a previous save intact.
 - Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
@@ -195,6 +533,14 @@
   the changes, while a shared-HP mission can still finish.
 - When checking a resumed shot, read the inserted magazine number and rounds
   from the gun. It becomes a separate inventory row only after unloading.
+- Check both spare magazines of a new Police Officer in the worn leg
+  pouch. Fire once, reload from the second row and resume. Compare the
+  three magazine ids and round counts with earlier loose and packed saves.
+  Check space for the old magazine before removing the spare. Compare
+  Esc in the source list and at ejection. For a full-bag restore test,
+  enable manual pickup after equipping the character and set the same
+  rule on a fresh, unplayed world for restore. Two .45 ACP packs cover
+  35 rounds, since each pack holds 30.
 - While testing a return trip, distinguish a crossing from a step. Stepping
   onto a dropped weapon collects it in automatic mode. Crossing directly
   onto the same tile leaves the weapon there for deliberate pickup.
@@ -291,6 +637,8 @@
   and parse the seed separately from the F1 hint in `--overmap` output.
 - Imported BN vehicles on the map start unfolded. Restore a physical
   vehicle with cargo and compare the cargo ids and mounts after restart.
+  A held cart can have the grip on the frame and the items in the basket.
+  Check the part numbers separately, then release the cart and reload again.
 - Link each isolated verification tree directly to the checkout data.
   Moving or retiring an earlier worktree must not hide inputs mid-test.
 - Keep named field targets on their assigned map. Ordinary actors in
@@ -505,6 +853,12 @@
   turn, since a silent step can move the rider without a footstep event.
 - Place test equipment on an accessible neighboring square before pickup.
   Initial item placement rejects the survivor’s square.
+  Use the shelter from `web::creation::tests::travel` for capacity prompts.
+  The shelter in `client::tests` starts with automatic pickup. Check both
+  question stages before and after a save, including the item in hand.
+  Compare physical terminal `g` with the browser's `pickup` action in a
+  manual scenario. Check a typed quantity and a saved mark separately
+  from the comma list and from old `g` replays that use physical ids.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.
@@ -689,6 +1043,9 @@
 - For a BN import round trip through a screen, prepare the mission,
   activate the imported compatibility data and then activate the start
   before creating the session. The checkpoint needs the original input.
+- For each `restore_snapshot` in a test, build or clone a fresh initial
+  world with the same rules. A world that has spent moves cannot load
+  the next checkpoint, even when it produced the first one.
 - Test an imported power network by changing a cable endpoint and a
   single joule of the initial battery state. Reload must reject each edit
   even if the current network can still supply the same consumers.
@@ -720,9 +1077,14 @@
   before the assigned one. Reload between those attacks. In a deferred
   submap spawn, distinguish the saved center from a member's final square.
   Check the original mission UID on that member after entering the map.
+- `Vehicle::mount_at` converts a square to an offset even on another
+  vehicle. Put a rider on a second parked vehicle when testing who
+  moves with a vehicle that turns or advances.
 - Test a native monster in an intact vehicle aisle, then on a broken
   aisle and on a bare frame. The SWAT truck can contain a living zombie
   when importing an unrelated mission on a different map.
+- Test a mount that reaches a parked vehicle across a saved area border.
+  Keep the neighbor in place and check a collision within one area separately.
 - At 56 columns, verify the last digit of the mission counter in the
   52-cell journal row and the 54-cell chart with signed overmap coordinates.
 - Check BN prefix matches with the complete base id, a suffixed id and
@@ -733,7 +1095,7 @@
   `world.in_wave(gates::ITS_PACKAGE)`, or the same of a `BnSave`. Never write
   a wave number or `gates::OPEN` in a rule, and never add a flag, a
   `CampaignRules` variant or a `Revision` for one. Only a release changes
-  gates: it gives the finished ones their number, raises `OPEN`, raises the
+  gates: it gives the finished ones their number, raises `OPEN`, names there the last commit of the old release, raises the
   workspace version in `Cargo.toml` and `Cargo.lock` and appends one row to
   `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a new rule
   needs out of the snapshot while it is empty.
@@ -979,6 +1341,9 @@
 - In a single imported submap, count the 12×12 saved tiles separately
   from the surrounding rock. For a miss through the aimed square, target
   the smaller rider. A horse fills the entire square.
+- In a shot at a neutral resident, compare a live refusal, an accepted shot and a
+  blocked old sight key at the end of a save. Reload and replay each. A bystander
+  entering the line of fire must still stop an aimed shot after confirmation.
 - An immobile monster can fire. Check range on a diagonal using the world's
   distance option and shoot through a creature with a lower spawn slot.
   A miss passing through the aimed square must never reroll against it.
@@ -1018,6 +1383,8 @@
   Mark its lifecycle `Fate` and make the restore validator check the mark.
 - `World::pickup` refuses for lack of room only with `manual_pickup`. A
   test of a refused pickup must enable it and resume with the same rule.
+  Run the full terminal smoke test after changing the default. In the pet
+  bag menu, offer a worn pack only if the other gear still fits without it.
 - The movement panel prints four commands per 52-column row and cuts the
   last one. Keep a command label short and check it at 56×21 in Korean.
 - Prove each refusal test fails without its guard. Mounting moves the
@@ -1191,6 +1558,7 @@
   and actual process exit. Exercise alternate slots with the real binary on
   Linux using `node crates/scripts/check-web-slots.mjs /absolute/path/to/crt`.
   Set `CRT_PLAYWRIGHT_DIR` to a local Playwright package with installed browsers.
+  Use the live Esc menu and F3 slot cards. A player's role badge is hidden.
   Verify that resuming an autosave preserves slot 1 until a manual save or load.
 - Display translation (`crates/crt/src/translate.rs`, `view/names.rs`,
   `view/effects.rs`) is strictly view-layer and offline-only (reads local repo

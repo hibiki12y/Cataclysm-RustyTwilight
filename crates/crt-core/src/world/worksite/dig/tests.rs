@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::*;
 use crate::{
     world::work::{Offer, WorkEnd, WorkReport},
-    Calendar, Cell, Map, Survivor, Wave, WorldSnapshot,
+    Action, Calendar, Cell, Direction, Map, Outcome, Survivor, Wave, WorldSnapshot,
 };
 
 const HOME: Point = Point { x: 5, y: 5 };
@@ -415,6 +415,137 @@ fn a_grave_can_be_exhumed_across_a_save() {
         save(&world).to_string().contains("morale_gravedigger"),
         "missing morale_gravedigger in snapshot"
     );
+}
+
+/// Unsupported garments still use the wear draw. Compare the dice against
+/// the original roll for both kinds of clothing and keep wear where possible.
+#[test]
+fn grave_clothing_keeps_the_wear_roll() {
+    let world = yard();
+    let mut rolls = Random(42);
+    let mut expected = rolls;
+    for supported in [false, true] {
+        let (kind, def) = data()
+            .item_entries()
+            .find(|(kind, def)| {
+                def.kind == "ARMOR"
+                    && def.max_damage > 1
+                    && !def.count_by_charges
+                    && (world.damage_limit(*kind) > 0) == supported
+            })
+            .expect("the yard supports some, but not all, BN armor");
+        let damage = 1 + expected.below(u64::from(def.max_damage - 1)) as u32;
+        assert_eq!(
+            grave_wear(&world, &def.id, &mut rolls),
+            supported.then_some(damage.min(world.damage_limit(kind)))
+        );
+        assert_eq!(rolls, expected);
+    }
+    assert_eq!(grave_wear(&world, "rock", &mut rolls), None);
+    assert_eq!(rolls, expected);
+}
+
+/// Finish a nearly complete dig at different times until the desired roll.
+fn exhumed(fresh: &World<'static>, open: bool) -> World<'static> {
+    let mut yard = fresh.clone();
+    set(&mut yard, HOME, "t_grave");
+    give(&mut yard, "shovel");
+    let order = order(&yard, &DIG_PIT, HOME, Some(EASTWARD));
+    (0..128)
+        .find_map(|_| {
+            yard.advance_time(100).unwrap();
+            let mut trial = yard.clone();
+            let work = Work::imported(&trial, &DIG_PIT, order.clone(), 150_000, 100).unwrap();
+            assert_eq!(
+                trial.resume_work(work, LONG).unwrap().end,
+                WorkEnd::Finished
+            );
+            let coffin = trial.map.at(HOME)?.furniture?;
+            (coffin.id == if open { "f_coffin_o" } else { "f_coffin_c" }).then_some(trial)
+        })
+        .expect("a coffin of the requested kind")
+}
+
+/// After a dig BN counts the blocked origin as zero. Walk off the coffin,
+/// then check that neither a step nor a route can enter it from outside.
+fn leave_coffin(world: &mut World<'_>) {
+    assert_eq!(world.player(), HOME);
+    assert_eq!(world.map.standing_cost(HOME), None);
+    assert_eq!(world.walk_cost(HOME, WEST), Some(50));
+    let route = world.walking_route(WEST).unwrap();
+    assert_eq!(route.steps, [Direction::West]);
+    let before = world.elapsed_moves();
+    assert_eq!(world.apply(Action::Step(Direction::West)), Outcome::Moved);
+    assert_eq!(world.elapsed_moves() - before, route.moves);
+    assert_eq!(world.player(), WEST);
+    assert!(world.walking_route(HOME).is_none());
+    assert_eq!(world.apply(Action::Step(Direction::East)), Outcome::Blocked);
+    assert_eq!(world.player(), WEST);
+}
+
+/// A closed coffin also appears under the digger. Restore immediately after
+/// the job and reject the same obstacle without a dig or on unrelated ground.
+#[test]
+fn a_closed_coffin_is_only_a_way_out_for_its_digger() {
+    let world = exhumed(&yard(), false);
+    let saved = save(&world);
+    let mut copy = load(yard(), &saved);
+    assert_eq!(save(&copy), saved);
+    leave_coffin(&mut copy);
+    let mut no_event = world.clone();
+    no_event.features.statistics = None;
+    let mut wrong_ground = world.clone();
+    set(&mut wrong_ground, HOME, "t_dirt");
+    let mut barrier = world;
+    let mut cell = tile("t_pit_shallow");
+    cell.furniture = Some(data().furniture("f_crate_c").unwrap());
+    barrier.edit_site(HOME, cell);
+    for invalid in [no_event, wrong_ground, barrier] {
+        let snap = invalid.snapshot().unwrap();
+        let err = yard()
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(err.root_cause().to_string(), "invalid zone starting point");
+    }
+}
+
+/// Reload both the live undead and its death so a map spawn cannot stand in
+/// for a creature released during play. The open coffin stays underfoot.
+#[test]
+fn an_exhumed_monster_survives_a_save() {
+    let mut fresh = yard();
+    fresh.enable_lifecycle(42).unwrap();
+    let world = exhumed(&fresh, true);
+    let [undead] = world.monsters() else {
+        panic!("one creature per coffin");
+    };
+    assert!(UNDEAD.contains(&undead.kind.id()));
+    assert_eq!(undead.position, EAST);
+    // The former map spawn rolled detailed death drops from this stream.
+    let mut original = fresh.clone();
+    original.spawn_monster(EAST, undead.kind.id()).unwrap();
+    let drops = original.drop_state_for(original.active_zone(), 0).unwrap();
+    assert_eq!(world.drop_rolls, original.drop_rolls);
+    assert_eq!(
+        world.drop_state_for(world.active_zone(), undead.spawn_index()),
+        Some(drops)
+    );
+    let saved = save(&world);
+    let mut copy = load(fresh.clone(), &saved);
+    assert_eq!(copy.monsters(), world.monsters());
+    assert_eq!(save(&copy), saved);
+    assert_eq!(
+        copy.drop_state_for(copy.active_zone(), undead.spawn_index()),
+        Some(drops)
+    );
+    assert!(copy.release_wild(&EXHUMED, EAST, undead.kind.id()).is_err());
+    assert_eq!(save(&copy), saved);
+    assert_eq!(copy.drop_states, world.drop_states);
+    assert!(copy.kill_monster(0));
+    let dead = save(&copy);
+    let mut reloaded = load(fresh, &dead);
+    assert_eq!(save(&reloaded), dead);
+    leave_coffin(&mut reloaded);
 }
 
 /// What: BN `ACT_DIG`, `ACT_DIG_CHANNEL`, and `ACT_CLEAR_RUBBLE` rows resume

@@ -8,8 +8,12 @@ pub(super) mod tests;
 use super::{key_char, with_window, Storage, Window};
 use crate::{
     checkpoint::{self, Autosave, Slot},
-    client::slots::Slots,
+    client::{
+        slots::Slots,
+        tutorial::{first as first_tutorial, resume as resume_tutorial},
+    },
     controls::Session,
+    mission::tutorial::{self, Wish},
     translate::{Languages, Locale, LOCALES},
 };
 use anyhow::{Context, Result};
@@ -113,7 +117,9 @@ fn title_error(
 
 /// Only preparation errors can return to the menu. Propagate errors from
 /// play or the final save to the caller just like direct campaign launches.
-struct Played(Result<()>);
+///
+/// The wish says how the player left the tutorial.
+struct Played(Result<()>, Option<Wish>);
 
 struct Paths<'a> {
     data: &'a Path,
@@ -263,8 +269,43 @@ impl Title {
         }
     }
 
+    /// Turn to the page that makes a survivor, or say why it cannot open.
+    fn create(&mut self, window: &mut Window, paths: &Paths) -> Result<()> {
+        if self.creator.is_none() {
+            self.busy(window)?;
+            match Creator::load(paths.data) {
+                Ok(c) => {
+                    self.draft.normalize(&c);
+                    self.creator = Some(c);
+                }
+                Err(e) => {
+                    eprintln!("character data load error: {e:#}");
+                    let text = window.client.language.text(
+                        "캐릭터 데이터를 불러올 수 없습니다.",
+                        "Cannot load character data.",
+                    );
+                    self.error = Some(text.into());
+                    return Ok(());
+                }
+            }
+        }
+        self.page = Page::Create;
+        self.index = 0;
+        Ok(())
+    }
+
+    /// Whoever has no save yet finds the cursor on the tutorial.
+    fn greet(&mut self, slots: &Slots, paths: &Paths) {
+        let learned = tutorial::save_path(paths.save);
+        let mut known = slots.paths.iter().chain([&learned]);
+        if !known.any(|path| path.exists()) {
+            self.index = 1;
+        }
+    }
+
     fn run(&mut self, window: &mut Window, paths: &Paths) -> Result<()> {
         use Action::*;
+        self.greet(&window.client.slots, paths);
         loop {
             self.draw(window)?;
             let Some(action) = self.event(window.events.wait_event()) else {
@@ -287,37 +328,18 @@ impl Title {
                     self.error = window.client.error.take();
                 }
                 Language => unreachable!("begin turns the page"),
-                New => {
-                    if self.creator.is_none() {
-                        self.busy(window)?;
-                        match Creator::load(paths.data) {
-                            Ok(c) => {
-                                self.draft.normalize(&c);
-                                self.creator = Some(c);
-                            }
-                            Err(e) => {
-                                eprintln!("character data load error: {e:#}");
-                                self.error = Some(
-                                    window
-                                        .client
-                                        .language
-                                        .text(
-                                            "캐릭터 데이터를 불러올 수 없습니다.",
-                                            "Cannot load character data.",
-                                        )
-                                        .into(),
-                                );
-                                continue;
-                            }
-                        }
-                    }
-                    self.page = Page::Create;
-                    self.index = 0;
-                }
+                New => self.create(window, paths)?,
                 Tutorial => {
                     self.busy(window)?;
                     match self.tutorial(window, paths) {
-                        Ok(Played(exit)) => return exit,
+                        Ok(Played(Ok(()), Some(wish))) => {
+                            self.index = 0;
+                            if wish == Wish::Create {
+                                self.draft.options = tutorial::suggestion();
+                                self.create(window, paths)?;
+                            }
+                        }
+                        Ok(Played(exit, _)) => return exit,
                         Err(e) => {
                             eprintln!("{e:#}");
                             self.error = Some(e.to_string());
@@ -350,7 +372,7 @@ impl Title {
                         self.resume(window, paths)
                     };
                     match result {
-                        Ok(Played(exit)) => return exit,
+                        Ok(Played(exit, _)) => return exit,
                         Err(e) => {
                             self.confirm_overwrite = false;
                             eprintln!("{e:#}");
@@ -381,18 +403,33 @@ impl Title {
         window.campaign(paths, game, &creator.data, creator.maps(), None, false)
     }
 
-    /// The tutorial has slots of its own, beside those of the campaigns.
+    /// The tutorial has slots of its own, beside those of the campaigns. Its
+    /// progress is always kept. The wish says how the player left it.
     fn tutorial(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
         let (data, maps) = crate::compat::start_maps(paths.data, None)?;
-        let game = crate::mission::tutorial_session(&data, &maps)?;
-        let path = crate::mission::tutorial_path(paths.save);
-        window.client.slots = Slots::new(&path);
+        let path = tutorial::save_path(paths.save);
+        let saved = path.try_exists()?.then(|| checkpoint::load(&path));
+        let saved = saved.transpose()?;
+        let resuming = saved.is_some();
+        let game = saved.map(|saved| resume_tutorial(saved, &data, &maps));
+        let game = match game.transpose()?.flatten() {
+            Some(game) => game,
+            None => {
+                if path.with_file_name(tutorial::FIRST_SAVE).exists() {
+                    tutorial::tell_new(window.client.language);
+                }
+                first_tutorial(&data, &maps)?
+            }
+        };
+        let slots = std::mem::replace(&mut window.client.slots, Slots::new(&path));
         let paths = Paths {
             data: paths.data,
-            save: paths.save.map(|_| path.as_path()),
+            save: Some(path.as_path()),
             auto: None,
         };
-        window.campaign(&paths, game, &data, &maps, None, false)
+        let played = window.campaign(&paths, game, &data, &maps, None, resuming);
+        window.client.slots = slots;
+        played
     }
 
     fn resume(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
@@ -435,6 +472,7 @@ impl Title {
         options.add_artifacts(&mut data, Some(&saved))?;
         load_resume_powers(&saved, &mut data, paths.data, plan.as_ref())?;
         crate::mod_notice::print(&data, &[], lang);
+        let data = saved.world_catalog(&data)?.unwrap_or(data);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;
         window.campaign(paths, game, &data, &maps, plan.as_ref(), true)
@@ -488,6 +526,6 @@ impl Window<'_, '_, '_> {
             }
             autosave.save(&game)
         });
-        Ok(Played(exit))
+        Ok(Played(exit, game.course.and_then(|course| course.wish)))
     }
 }

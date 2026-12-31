@@ -144,7 +144,8 @@ impl World<'_> {
             "workshop rules require a fresh world"
         );
         let learning = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
-        let rules = self.map().catalog().recipe_catalog()?.rules(learning);
+        let recipes = self.map().catalog().recipe_catalog()?;
+        let rules = recipes.of_wave(self.wave).rules(learning);
         self.items.workshop = Some(Workshop {
             seed,
             rules,
@@ -391,7 +392,7 @@ impl World<'_> {
                         && j.tool.is_none()
                         && j.adjustment.is_none()
                         && recipes.chapter(&j.kind).is_some_and(|b| {
-                            b.moves.div_ceil(60) <= j.total && j.total <= b.moves.saturating_mul(10)
+                            b.moves.div_ceil(60) <= j.total && j.total <= b.moves.saturating_mul(40)
                         })
                 }
             };
@@ -457,6 +458,29 @@ impl World<'_> {
             unreachable!()
         };
         Ok(m.chance)
+    }
+
+    /// The actual carried tool that the workshop would use on this item.
+    /// A fixture, an implant or a plan drawing from multiple kits cannot
+    /// represent the single tool selected in BN's item action menu.
+    pub fn carried_repair_tool(&self, recipes: &RecipeCatalog, id: u64) -> Option<u64> {
+        let workshop = self.items.workshop.as_ref()?;
+        if self.oxygen().is_some()
+            || self.is_riding()
+            || self.fine_vision() > 4.
+            || self.holds_animal(id)
+            || (self.gun_upkeep() && self.firearm(id))
+        {
+            return None;
+        }
+        let plan = self.repair_plan(recipes, id, &workshop.known).ok()?;
+        let kind = plan.tool()?;
+        let mut tools = plan.use_items.reusable.iter().filter_map(|&tool| {
+            let it = self.instance(tool)?;
+            (self.item_id(it.kind) == kind).then_some(it)
+        });
+        let tool = tools.next()?;
+        (tool.position.is_none() && tools.next().is_none()).then_some(tool.id)
     }
 
     pub(in crate::world::items) fn repair_difficulty(
@@ -635,7 +659,7 @@ impl World<'_> {
             .definition_for_item(it.kind)
             .context("unknown work item")?;
         ensure!(
-            !it.equipped
+            (it.position.is_some() || self.in_bag_or_hand(&it))
                 && !def.liquid
                 && self.unloaded_for_work(id)
                 && self.conjured_seconds(id).is_none()
@@ -734,6 +758,12 @@ impl World<'_> {
         })
     }
 
+    /// Whether the item can be taken apart here and now.
+    pub(in crate::world::items) fn can_dismantle(&self, id: u64) -> bool {
+        let recipes = self.map().catalog().recipe_catalog();
+        self.repair_outcomes() && recipes.is_ok_and(|r| self.recovery_plan(r, id).is_ok())
+    }
+
     fn study_plan(&self, recipes: &RecipeCatalog, id: u64) -> Result<Plan> {
         let it = self.instance(id).context("missing work item")?;
         let kind = self.item_id(it.kind);
@@ -785,6 +815,13 @@ impl World<'_> {
         let id = report.item;
         let action = report.action.clone();
         let plan = self.work_plan(recipes, id, &action, known)?;
+        // Only a book that is still closed needs the light.
+        ensure!(
+            action != ItemWork::Study
+                || !self.too_dark_to_read()
+                || self.work_remaining(id, action.clone()).is_some(),
+            "too dark to read"
+        );
         let started = self.elapsed_moves;
         let mut job = Job {
             item: id,
@@ -829,6 +866,9 @@ impl World<'_> {
         if job.worked == 0 && self.gun_upkeep() && matches!(action, ItemWork::Maintain(_)) {
             self.copy_part_faults(id)?;
         }
+        if job.worked == 0 && matches!(action, ItemWork::Study) {
+            self.enjoy_book(recipes, &job.kind, Some(job.total))?;
+        }
         self.advance_tending_activity(budget.min(job.total - job.worked))?;
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
@@ -856,6 +896,7 @@ impl World<'_> {
         report.skill = confirmed.skill;
         match confirmed.task {
             Task::Study(book) => {
+                self.enjoy_book(recipes, &job.kind, None)?;
                 self.learn(&book, recipes, report, known);
                 report.completed = true;
                 return Ok(());
@@ -1017,7 +1058,7 @@ impl World<'_> {
             self.items.isolate(id);
             self.spill_at_item(id);
             if self.gun_upkeep() {
-                self.spill_gun(id);
+                self.spill_gun(id)?;
             }
             self.release_toolmods(id, true, self.player)?;
             self.items.consume_one(id);

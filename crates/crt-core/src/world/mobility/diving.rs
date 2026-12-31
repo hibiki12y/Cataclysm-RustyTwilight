@@ -2,7 +2,7 @@
 //! (`S14`, `src/iuse.cpp: iuse::dive_tank, iuse::oxygen_bottle`).
 
 use super::World;
-use crate::world::gates;
+use crate::world::{gates, items::active::is_rebreather};
 use crate::{ArmorLayer, ArmorStats, Item, Outcome, MOVES_PER_TURN};
 
 /// Summary of what an `OXYGEN_BOTTLE` breath did (BN `iuse::oxygen_bottle`).
@@ -143,21 +143,48 @@ impl World<'_> {
     /// lasts adds 20 oxygen when fewer than 10 are left (BN). Returns the turns
     /// still to take from the oxygen.
     pub(in crate::world) fn breathe_from_tank(&mut self, turns: u64) -> u64 {
-        let Some(tank) = self.active_dive_tank() else {
-            return turns;
-        };
-        let Some(mut oxygen) = self.oxygen() else {
-            return turns;
-        };
-        let supplied = self.tool_seconds(tank).map_or(turns, |air| turns.min(air));
         let max = self.max_oxygen();
-        for _ in 0..supplied {
-            if oxygen < 10 {
-                oxygen = oxygen.saturating_add(20).min(max);
+        self.breathe_from(self.active_dive_tank(), turns, |oxygen| {
+            let filled = if oxygen < 10 {
+                oxygen.saturating_add(20).min(max)
+            } else {
+                oxygen
+            };
+            filled.saturating_sub(1)
+        })
+    }
+
+    /// Breathe `turns` underwater through a worn rebreather that runs: each turn
+    /// that the filter lasts adds 12 oxygen when fewer than 12 are left (BN
+    /// `Character::suffer_while_underwater`). Returns the turns still to take.
+    pub(in crate::world) fn breathe_from_mask(&mut self, turns: u64) -> u64 {
+        let mask = self.worn_armor_ids().find(|&id| {
+            self.tool_running(id)
+                && self
+                    .instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(is_rebreather)
+        });
+        self.breathe_from(mask, turns, |oxygen| {
+            let left = oxygen.saturating_sub(1);
+            if left < 12 {
+                left + 12
+            } else {
+                left
             }
-            oxygen = oxygen.saturating_sub(1);
-        }
-        self.mobility.as_mut().expect("enabled").oxygen = Some(oxygen);
+        })
+    }
+
+    /// Let `turn` change the oxygen for each turn that the tool `source` lasts.
+    fn breathe_from(&mut self, source: Option<u64>, turns: u64, turn: impl Fn(u8) -> u8) -> u64 {
+        let (Some(source), Some(oxygen)) = (source, self.oxygen()) else {
+            return turns;
+        };
+        let supplied = self
+            .tool_seconds(source)
+            .map_or(turns, |air| turns.min(air));
+        let left = (0..supplied).fold(oxygen, |oxygen, _| turn(oxygen));
+        self.mobility.as_mut().expect("enabled").oxygen = Some(left);
         turns - supplied
     }
 
@@ -234,6 +261,7 @@ mod tests {
     fn catalog() -> Catalog {
         let rows = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"terrain","id":"t_water_dp","name":"deep water","symbol":"~","move_cost":8,"flags":["TRANSPARENT","SWIMMABLE","DEEP_WATER"]},
             {"type":"TOOL","id":"oxygen_tank","name":"oxygen tank","symbol":";",
              "weight":"2000 g","volume":"2 L","initial_charges":5,"max_charges":5,"charges_per_use":1,
@@ -248,7 +276,7 @@ mod tests {
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": rows,
             "fill_ter": "t_floor",
-            "terrain": { "~": "t_water_dp" },
+            "terrain": { "~": "t_water_dp", ",": "t_dirt" },
         }))
         .unwrap();
         let mut w = World::new(spec.build(data).unwrap(), at(2, 2)).unwrap();
@@ -337,6 +365,167 @@ mod tests {
         assert!(old.active_dive_tank().is_none());
         assert_eq!(old.use_dive_tank(old_tank), Err(Outcome::Blocked));
         assert_eq!(old.use_oxygen_bottle(old_tank), Err(Outcome::Blocked));
+    }
+
+    /// Carry the item and put it on.
+    fn put_on(w: &mut World<'_>, id: &str) -> u64 {
+        let id = w.place_single_by_id(at(2, 3), id).unwrap();
+        w.apply(Action::Pickup(id));
+        let mut worn = w.apply(Action::ToggleInstance(id));
+        // The hands take a thing first that also counts as a weapon.
+        if matches!(worn, Outcome::Wielded(_)) {
+            worn = w.apply(Action::Wear(id));
+        }
+        assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+        id
+    }
+
+    /// Checks that a real rebreather turns on, keeps a diver alive while its
+    /// filter lasts, survives a save and turns itself off when the filter is
+    /// used up. A game of release 0.214.0 still refuses to turn it on.
+    #[test]
+    fn a_rebreather_recycles_the_breath_while_its_filter_lasts() {
+        let water = vec![".....", ".....", "..~..", ".....", "....."];
+        // A survivor wears masks with the rules of fungal infections.
+        let start = || {
+            let mut w = setup_on(real(), Wave::CURRENT, water.clone());
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.enable_environment(crate::Calendar::new(45, 12, 30).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_fungal_monsters().unwrap();
+            w.enable_fungal_infections().unwrap();
+            w
+        };
+        let mut w = start();
+        let mask = put_on(&mut w, "rebreather");
+        assert_eq!(w.tool_charges(mask), Some(60));
+        w.use_item(mask, 0).unwrap();
+        assert!(w.tool_running(mask));
+        assert_eq!(w.tool_charges(mask), Some(59), "the start takes one charge");
+
+        w.restore_underwater(12);
+        w.use_oxygen(1);
+        assert_eq!(w.oxygen(), Some(23));
+        // Far past one breath. A charge lasts 30 seconds and the tenth is not
+        // yet used up.
+        let hp = w.hp();
+        w.advance_time(300 * MOVES_PER_TURN).unwrap();
+        assert_eq!((w.hp(), w.tool_charges(mask)), (hp, Some(50)));
+
+        let snap = w.snapshot().unwrap();
+        let mut restored = start();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert!(restored.tool_running(mask));
+        restored.advance_time(1_520 * MOVES_PER_TURN).unwrap();
+        assert!(!restored.tool_running(mask));
+        let kind = restored.instance(mask).unwrap().kind;
+        assert_eq!(restored.item_id(kind), "rebreather");
+        restored.snapshot().unwrap();
+
+        let mut old = setup(real(), Wave::of_release("0.214.0").unwrap());
+        let mask = old.place_single_by_id(at(2, 3), "rebreather").unwrap();
+        old.apply(Action::Pickup(mask));
+        assert!(old.use_item(mask, 0).is_err());
+    }
+
+    /// Checks what fins and webbed hands do to swimming and walking. Their
+    /// volume alone would only slow a swimmer. The same steps in the wave
+    /// before give the cost without the rule: with a strength of 8 the fins
+    /// save 15 x 8, the free webbed hands 60 + 5 x 8, and a walk on fins
+    /// costs half as much again.
+    #[test]
+    fn fins_and_webs_help_a_swimmer() {
+        let costs = |wave, traits: &[&str], worn: &[&str]| {
+            let mut w = setup(real(), wave);
+            w.enable_mutations(traits).unwrap();
+            for id in worn {
+                put_on(&mut w, id);
+            }
+            let swim = i64::from(w.swim_cost().unwrap());
+            (swim, w.movement_cost(100, false, false))
+        };
+        let before = Wave::of_release("0.214.0").unwrap();
+        for (traits, worn, saved, slower) in [
+            (&[][..], &["swim_fins"][..], 120, 50),
+            (&["WEBBED"], &[], 100, 0),
+            (&["WEBBED"], &["swim_fins"], 220, 50),
+            (&["WEBBED"], &["gloves_leather"], 0, 0),
+        ] {
+            let (swim, walk) = costs(Wave::CURRENT, traits, worn);
+            let (old_swim, old_walk) = costs(before, traits, worn);
+            assert_eq!(old_swim - swim, saved, "{traits:?} {worn:?}");
+            assert_eq!(walk - old_walk, slower, "{traits:?} {worn:?}");
+        }
+    }
+
+    /// Checks how skates, roller shoes and the suit that saves moisture change
+    /// a step. Wheels are fast only on a flat road, and the floor of a house
+    /// is one. The same steps with the rules of 0.218.0 give the cost without
+    /// the rule, encumbrance included. 141 is a flat diagonal step, and 200 a
+    /// step that is not flat even on a road.
+    #[test]
+    fn wheels_are_fast_on_a_road_and_slow_elsewhere() {
+        let before = Wave::of_release("0.218.0").unwrap();
+        for (id, road, rough) in [
+            ("roller_blades", -50, 50),
+            ("rollerskates", -30, 30),
+            ("roller_shoes_on", -15, 10),
+            ("stillsuit", 10, 10),
+            ("sneakers", 0, 0),
+        ] {
+            for (row, flat) in [(".....", road), (",,,,,", rough)] {
+                let worn = |wave| {
+                    let mut w = setup_on(real(), wave, vec![row; 5]);
+                    put_on(&mut w, id);
+                    w
+                };
+                let (new, old) = (worn(Wave::CURRENT), worn(before));
+                let added = |base, diagonal| {
+                    i64::from(new.movement_cost(base, diagonal, false))
+                        - i64::from(old.movement_cost(base, diagonal, false))
+                };
+                assert_eq!(added(100, false), flat, "{id} on {row}");
+                assert_eq!(added(200, false), 2 * rough, "{id} on {row}");
+                let diagonal = flat as f64 * std::f64::consts::SQRT_2;
+                assert!((added(141, true) as f64 - diagonal).abs() <= 1.);
+            }
+        }
+    }
+
+    /// Checks that a walk on skates is planned along the road beside it, and
+    /// that the plan names the time which the steps then take. The square
+    /// that a step leaves counts, so the plan must price each square itself.
+    #[test]
+    fn a_walk_on_skates_follows_the_road() {
+        let rows = vec![
+            ",,,,,,,,,",
+            ",,,,,,,,,",
+            ",,,,,,,,,",
+            ".........",
+            ",,,,,,,,,",
+        ];
+        let mut w = setup_on(real(), Wave::CURRENT, rows);
+        let goal = at(8, 2);
+        let on_road = |w: &World<'_>| {
+            let route = w.walking_route(goal).unwrap();
+            route.squares.iter().filter(|p| p.y == 3).count()
+        };
+        assert_eq!(on_road(&w), 0, "on foot the straight way is the shortest");
+        put_on(&mut w, "roller_blades");
+        assert_eq!(on_road(&w), 6, "straight onto the road, diagonally off it");
+        let route = w.walking_route(goal).unwrap();
+        let start = w.elapsed_moves();
+        for step in route.steps {
+            w.apply(Action::Step(step));
+        }
+        assert_eq!((w.player(), w.elapsed_moves() - start), (goal, route.moves));
     }
 
     /// Checks `OXYGEN_BOTTLE` priority order (smoke > asthma > stim+painkiller)

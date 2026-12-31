@@ -192,12 +192,9 @@ impl World<'_> {
             ensure!(!self.needs_container(kind), "item requires a container");
             let load = self.load();
             let (weight, volume) = self.dimensions(item);
+            ensure!(self.takes_up(weight), "item is too heavy");
             ensure!(
-                load.can_lift(weight, self.dangerous_pickups),
-                "item is too heavy"
-            );
-            ensure!(
-                load.can_store(weight, volume, self.dangerous_pickups),
+                load.volume_ml.saturating_add(volume) <= load.storage_ml,
                 "not enough storage space"
             );
         }

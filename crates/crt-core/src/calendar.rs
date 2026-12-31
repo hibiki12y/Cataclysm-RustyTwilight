@@ -53,6 +53,32 @@ pub struct Calendar {
     /// ETERNAL_SEASON keeps the initial season, 0 for spring to 3 for winter.
     #[serde(skip_serializing_if = "Option::is_none")]
     eternal: Option<u8>,
+    #[serde(skip_serializing_if = "SunHours::is_default")]
+    sun: SunHours,
+}
+
+/// The hours of sunrise and sunset on the first day of each season, from
+/// spring to winter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct SunHours {
+    pub rise: [u8; 4],
+    pub set: [u8; 4],
+}
+
+impl Default for SunHours {
+    fn default() -> Self {
+        // The SUNRISE and SUNSET options in src/options.cpp.
+        Self {
+            rise: [6, 5, 6, 7],
+            set: [19, 21, 19, 17],
+        }
+    }
+}
+
+impl SunHours {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for Calendar {
@@ -62,6 +88,7 @@ impl Default for Calendar {
             start_seconds: 15 * DAY + 8 * HOUR,
             season_days: 30,
             eternal: None,
+            sun: SunHours::default(),
         }
     }
 }
@@ -72,6 +99,7 @@ impl Calendar {
             start_seconds: u64::from(turn),
             season_days: 30,
             eternal: None,
+            sun: SunHours::default(),
         }
     }
 
@@ -82,6 +110,11 @@ impl Calendar {
             eternal: eternal.filter(|season| *season < 4),
             ..self
         }
+    }
+
+    /// The hours of the sun that a new world set.
+    pub(crate) fn with_sun(self, sun: SunHours) -> Self {
+        Self { sun, ..self }
     }
 
     /// Where the year stands, from zero at the start of spring. A frozen
@@ -100,12 +133,20 @@ impl Calendar {
             start_seconds: u64::from(start_day) * DAY + u64::from(start_hour) * HOUR,
             season_days,
             eternal: None,
+            sun: SunHours::default(),
         })
     }
 
     /// Growth scaling uses the selected season length relative to 14 days.
     pub fn season_days(self) -> u8 {
         self.season_days
+    }
+
+    /// The day of the year from zero, if the season never changes. BN names no
+    /// season then.
+    pub fn eternal_day(self, moves: u64) -> Option<u64> {
+        self.eternal?;
+        Some(self.at(moves).days % (4 * u64::from(self.season_days)))
     }
 
     pub(crate) fn seconds(self, moves: u64) -> u64 {
@@ -145,12 +186,13 @@ impl Calendar {
         let progress = (days % length) as f64 / length as f64;
         // Mirror calc_sun_event's double interpolation and truncation to minutes.
         // Rounding or simplifying to an integer slope changes some dates by a minute.
-        let event = |hours: [f64; 4]| {
+        let event = |hours: [u8; 4]| {
+            let hours = hours.map(f64::from);
             let time = hours[index] * (1.0 - progress) + hours[(index + 1) % 4] * progress;
             (time * 60.0) as u16
         };
-        let sunrise_minutes = event([6.0, 5.0, 6.0, 7.0]);
-        let sunset_minutes = event([19.0, 21.0, 19.0, 17.0]);
+        let sunrise_minutes = event(self.sun.rise);
+        let sunset_minutes = event(self.sun.set);
         let sunrise = u64::from(sunrise_minutes) * 60;
         let sunset = u64::from(sunset_minutes) * 60;
         let is_day = (sunrise + HOUR..=sunset).contains(&now);

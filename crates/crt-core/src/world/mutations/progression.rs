@@ -34,7 +34,7 @@ impl Mutations {
             let mut seen = BTreeSet::new();
             let mut queue = VecDeque::from([(root, 8_u64)]);
             while let Some((id, weight)) = queue.pop_front() {
-                if self.base.contains(id) || !seen.insert(id) {
+                if self.base.contains(id) || self.born.contains(id) || !seen.insert(id) {
                     continue;
                 }
                 let Some(m) = data.mutation(id) else { continue };
@@ -70,6 +70,12 @@ impl Mutations {
                 (tier != 0).then_some((def.id.as_str(), tier))
             })
             .next()
+    }
+
+    /// BN `mutation_category_level`.
+    pub(in crate::world) fn category_level(&self, data: &Catalog, category: &str) -> u32 {
+        let score = self.scores(data).get(category).copied().unwrap_or(0);
+        u32::try_from(score).unwrap_or(u32::MAX)
     }
 
     /// BN `get_highest_category()` paired with its dream strength band:
@@ -670,6 +676,7 @@ impl<'a> World<'a> {
         }
         state.update(data);
         self.mutations = Some(state);
+        self.recalc_health();
         self.displace_mutation_gear();
         self.invalidate_visibility();
     }

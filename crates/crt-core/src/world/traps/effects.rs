@@ -11,6 +11,25 @@ fn spell_id(t: &Trap) -> Option<&str> {
     t.spell_data.as_ref()?.get("id")?.as_str()
 }
 
+fn spell_effect(id: &str) -> &str {
+    if id == "spell_trap_can_alarm_trigger" {
+        "spell_trap_can_alarm_effect"
+    } else {
+        id
+    }
+}
+
+pub(super) fn single_square_spell(world: &World, trap: &Trap) -> bool {
+    spell_id(trap)
+        .and_then(|id| world.map.catalog().spell(spell_effect(id)))
+        .is_some_and(|spell| {
+            spell.radius(0) == 0
+                && spell.trap_fire().is_none()
+                && (matches!(spell.effect, Some(SpellEffect::Noise))
+                    || spell.trap_damage().is_some())
+        })
+}
+
 pub(super) fn active(t: &Trap) -> bool {
     matches!(
         t.action.as_str(),
@@ -437,13 +456,7 @@ impl World<'_> {
             }
             "spell" => {
                 if let Some(id) = spell_id(t) {
-                    let alarm = id == "spell_trap_can_alarm_trigger";
-                    let effect = if alarm {
-                        "spell_trap_can_alarm_effect"
-                    } else {
-                        id
-                    };
-                    if let Some(spell) = self.map.catalog().spell(effect) {
+                    if let Some(spell) = self.map.catalog().spell(spell_effect(id)) {
                         let (min, max) = spell.power(0);
                         let power = self
                             .roll_trap(min.max(0) as u32, max.max(0) as u32)
@@ -461,15 +474,17 @@ impl World<'_> {
                             noise = power.min(255) as u8;
                         } else if let Some(kind) = spell.trap_damage().filter(|_| power > 0) {
                             if actor.is_none() && self.equipment_blocks_enabled() {
-                                self.spell_hit_player(
-                                    spell,
-                                    AttackSource::Trap,
-                                    DamageUnit {
-                                        kind,
-                                        amount: power,
-                                        penetration: spell.penetration(0),
-                                    },
-                                );
+                                self.with_survivor_area(|world| {
+                                    world.spell_hit_player(
+                                        spell,
+                                        AttackSource::Trap,
+                                        DamageUnit {
+                                            kind,
+                                            amount: power,
+                                            penetration: spell.penetration(0),
+                                        },
+                                    )
+                                });
                             } else {
                                 hits.push((Torso, kind, power));
                             }
@@ -510,7 +525,11 @@ impl World<'_> {
                 }
             }
         }
-        self.trap_hits(actor, hits, armor, seen);
+        if misfire && actor.is_none() && self.zones.edge.is_some() && !hits.is_empty() {
+            self.with_survivor_area(|world| world.trap_hits(None, hits, armor, seen));
+        } else {
+            self.trap_hits(actor, hits, armor, seen);
+        }
         if t.remove_on_trigger {
             self.trap_area_mut().remove(key);
         }

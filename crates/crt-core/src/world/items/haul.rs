@@ -96,6 +96,29 @@ pub struct HaulReport {
     pub stopped: bool,
 }
 
+/// The items that a disturbed haul has not brought yet.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaulRest {
+    /// The parked floor where they lie. None: the floor of the survivor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone: Option<String>,
+    at: Point,
+    /// In the order in which they come.
+    ids: Vec<u64>,
+}
+
+impl HaulRest {
+    pub fn count(&self) -> u32 {
+        u32::try_from(self.ids.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Whether a save can hold this.
+    pub fn valid(&self) -> bool {
+        !self.ids.is_empty() && self.ids.windows(2).all(|pair| pair[0] > pair[1])
+    }
+}
+
 impl World<'_> {
     pub fn hauling(&self) -> bool {
         !self.is_riding()
@@ -304,6 +327,11 @@ impl World<'_> {
             return;
         }
         ids.sort_by_key(|&id| Reverse(id));
+        self.bring_hauled(old, &ids);
+    }
+
+    /// Bring these items of another square of this floor, one at a time.
+    fn bring_hauled(&mut self, old: Point, ids: &[u64]) {
         let mut credit = 0;
         for (index, &id) in ids.iter().enumerate() {
             // The time of an earlier item can end this one. BN skips it.
@@ -320,8 +348,7 @@ impl World<'_> {
             self.invalidate_visibility();
             self.settle_hauled(id);
             if !self.pay_haul(cost, speed, &mut credit) {
-                let left = (ids.len() - index - 1) as u32;
-                self.haul_report.get_or_insert_with(Default::default).left += left;
+                self.leave_hauled(None, old, &ids[index + 1..]);
                 break;
             }
         }
@@ -365,22 +392,67 @@ impl World<'_> {
             return;
         }
         ids.sort_by_key(|&id| Reverse(id));
+        self.bring_parked(&trail, &ids);
+    }
+
+    /// Bring these items of a parked floor, one at a time.
+    fn bring_parked(&mut self, trail: &Trail, ids: &[u64]) {
         let mut credit = 0;
         for (index, &id) in ids.iter().enumerate() {
             let speed = self.speed();
             // The time of an earlier item can end this one. BN skips it.
-            if !self.fetch_parked(&trail, id) {
+            if !self.fetch_parked(trail, id) {
                 continue;
             }
             let cost = self.haul_cost(id);
             self.settle_hauled(id);
             if !self.pay_haul(cost, speed, &mut credit) {
-                let left = (ids.len() - index - 1) as u32;
-                self.haul_report.get_or_insert_with(Default::default).left += left;
+                self.leave_hauled(Some(&trail.zone), trail.at, &ids[index + 1..]);
                 break;
             }
         }
         self.end_empty_haul();
+    }
+
+    /// Something ended the haul of this step before these items came.
+    fn leave_hauled(&mut self, zone: Option<&str>, at: Point, ids: &[u64]) {
+        self.haul_report.get_or_insert_with(Default::default).left += ids.len() as u32;
+        self.haul_rest = (!ids.is_empty() && self.hauling()).then(|| HaulRest {
+            zone: zone.map(str::to_owned),
+            at,
+            ids: ids.to_vec(),
+        });
+    }
+
+    /// What the last action could not bring because something disturbed it, for
+    /// [`World::haul_on`]. The report does not count these items as left any
+    /// more, so whoever drops them has to tell the player.
+    pub fn take_haul_rest(&mut self) -> Option<HaulRest> {
+        let rest = self.haul_rest.take().filter(|_| self.hauling())?;
+        if let Some(report) = &mut self.haul_report {
+            report.left = report.left.saturating_sub(rest.count());
+        }
+        Some(rest)
+    }
+
+    /// Bring what [`World::take_haul_rest`] gave, without another step.
+    pub fn haul_on(&mut self, rest: &HaulRest) -> Result<()> {
+        ensure!(self.hp > 0 && self.hauling(), "no haul to go on with");
+        // One command can go on several times, and it tells the sum.
+        let report = self.haul_report.take();
+        self.clear_action_feedback();
+        self.haul_report = report;
+        match &rest.zone {
+            None => self.bring_hauled(rest.at, &rest.ids),
+            Some(zone) => {
+                let trail = Trail {
+                    zone: zone.clone(),
+                    at: rest.at,
+                };
+                self.bring_parked(&trail, &rest.ids);
+            }
+        }
+        Ok(())
     }
 
     /// Bring one item of a parked floor to the survivor's square. The other
@@ -438,6 +510,36 @@ impl World<'_> {
         self.items.insert_batch(id, taken);
         self.invalidate_visibility();
         true
+    }
+
+    /// Bring all items of the square `from` on a parked floor to `to` here.
+    pub(in crate::world) fn carry_parked(&mut self, zone: &str, from: Point, to: Point) {
+        let Some(floor) = self.zones.parked.get_mut(zone) else {
+            return;
+        };
+        let Some(tile) = floor.ground.stacks.get(&from) else {
+            return;
+        };
+        let firsts: Vec<u64> = tile.batches.iter().copied().collect();
+        let ground = &mut std::sync::Arc::make_mut(floor).ground;
+        let mut taken = Vec::with_capacity(firsts.len());
+        for first in firsts {
+            taken.push((first, ground.batches[&first]));
+            ground.batches.remove(&first);
+        }
+        ground.stacks.remove(&from);
+        for (first, batch) in taken {
+            // As above: the clock of the parked floor is under the first id.
+            let mut aging = Ground {
+                batches: super::batch_index::BatchIndex::from_map([(first, batch)].into(), 0),
+                stacks: Default::default(),
+            };
+            self.resume_food_temperature(&mut aging);
+            let mut batch = aging.batches[&first];
+            batch.position = Some(to);
+            self.items.insert_batch(first, batch);
+        }
+        self.invalidate_visibility();
     }
 }
 

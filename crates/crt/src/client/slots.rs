@@ -123,7 +123,11 @@ impl Slots {
                     data: storage.manual.data,
                     data_dir: storage.manual.data_dir,
                 };
-                storage.autosave.save_slot(&slot, game)?;
+                if index == 0 {
+                    storage.autosave.save_primary(&slot, game)?;
+                } else {
+                    storage.autosave.save_slot(&slot, game)?;
+                }
             }
             Action::Read => {
                 let saved = checkpoint::load(path)?;
@@ -145,12 +149,12 @@ impl Slots {
                     .map_or(&[][..], |s| s.approved_scripts());
                 let export_dir = game.export_dir().map(Path::to_path_buf);
                 let export_language = game.export_language();
-                let mut restored = checkpoint::restore_authorized(
-                    saved,
-                    storage.manual.data,
-                    storage.maps,
-                    approved,
-                )?;
+                let data = storage.manual.data;
+                let mut restored = match storage.maps.filter(|_| tutorial) {
+                    Some(maps) => super::tutorial::resume(saved, data, maps)?
+                        .context("this save is from the tutorial before the current one")?,
+                    None => checkpoint::restore_authorized(saved, data, storage.maps, approved)?,
+                };
                 restored.set_export_dir(export_dir.as_deref());
                 restored.set_export_language(export_language);
                 storage.autosave.reset_interval(&restored);
@@ -356,7 +360,7 @@ mod tests {
             data_dir: &root,
             data,
         };
-        let mut game = Session::new(
+        let mut game = Box::new(Session::new(
             crate::mission::Start {
                 campaign: true,
                 seed: Some(42),
@@ -365,11 +369,14 @@ mod tests {
             }
             .build(data, Some(maps))
             .unwrap(),
-        );
+        ));
         game.set_export_dir(Some(&root));
         game.set_export_language(Language::En);
 
-        let tutorial_game = crate::mission::tutorial::session(data, maps).unwrap();
+        let tutorial_bytes = {
+            let tutorial_game = Box::new(crate::client::tutorial::first(data, maps).unwrap());
+            checkpoint::encode(data, &tutorial_game).unwrap()
+        };
 
         let mut slots = Slots::new(&path);
         let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
@@ -385,11 +392,7 @@ mod tests {
         let campaign_bytes = checkpoint::encode(data, &game).unwrap();
         slots.select(Some(1));
         assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
-        std::fs::write(
-            &slots.paths[2],
-            checkpoint::encode(data, &tutorial_game).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(&slots.paths[2], tutorial_bytes).unwrap();
 
         game.replay("555").unwrap();
         let before_mismatch = checkpoint::encode(data, &game).unwrap();

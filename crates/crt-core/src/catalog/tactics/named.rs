@@ -184,7 +184,10 @@ impl Tactics {
 impl crate::Catalog {
     /// Give a species an attack without a data file.
     pub(crate) fn declare_attack(&mut self, monster: &str, attack: AttackDeclaration) {
-        let species = self.monsters.definitions.get_mut(monster).expect("species");
+        let species = std::sync::Arc::make_mut(&mut self.monsters)
+            .definitions
+            .get_mut(monster)
+            .expect("species");
         let declared = &mut species.tactics.declared;
         declared.insert(attack.id.clone(), attack);
     }

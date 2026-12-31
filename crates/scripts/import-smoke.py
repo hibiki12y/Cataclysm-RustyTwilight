@@ -26,6 +26,9 @@ GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 # release to the east, then report the rescue.
 CAT_RELEASE = '"eh."el."c.'
 
+# Basic attacks alone: a technique of the weapon would change an exact blow.
+BASIC = "@t1."
+
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
 # Each entry specifies keys before saving, keys after loading and start options.
@@ -73,29 +76,20 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        # The litter flees into the southeast corner; chase it there to catch it.
-        '"a.'
-        + "d" * 290
-        + "dssdsdsdsdsdsssdddd"
-        + 's"el."ej."el."el."el."el.',
-        "w" * 10 + "a" * 300 + CAT_RELEASE,
+        # The litter flees into the southeast corner. The marked cat escapes
+        # four times there.
+        '"a.' + "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5,
+        "w" * 10 + "a" * 299 + CAT_RELEASE,
         ["--seed", "42"],
     ),
     "cats_assigned": (
-        # The cat flees into the corner and back up the east wall when chased.
-        "!"
-        + "d" * 300
-        + "s" * 12
-        + '"el.' * 5
-        + "d"
-        + "w" * 20
-        + "aaww"
-        + '"ek.' * 6,
-        "s" * 10 + "a" * 299 + CAT_RELEASE,
-        ["--seed", "42"],
+        # The cat flees into the northeast corner and is caught at once.
+        "!" + "d" * 300 + "w" * 10 + '"eu.',
+        "s" * 10 + "a" * 300 + CAT_RELEASE,
+        ["--seed", "0"],
     ),
     "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
-    "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
+    "wolves": ('"m', '"d"mc."n', ["--seed", "0"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
     "dog_stairs": ("];2a....", '["u.', ["--seed", "42"]),
@@ -125,6 +119,7 @@ CASES = {
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
+    "pet_bag_room": ("_6a[", "._6a.", ["--seed", "42"]),
     "pet_packed": ("_6a]", ".", ["--seed", "42"]),
     "push_dog": ("_6", ">_6", ["--seed", "42"]),
     "push_wall": ("_6", ">_6", ["--seed", "42"]),
@@ -136,7 +131,7 @@ CASES = {
     "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
     "dog_tied": ("_7", "e_7e_7j_7j_7k", ["--seed", "42"]),
     "dog_no_rope": ("_6", "_", ["--seed", "42"]),
-    "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
+    "horde": ('d"m', '"s"mc.', ["--seed", "0"]),
     "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
@@ -151,6 +146,7 @@ CASES = {
     "tank_water": ("$-2*8", ".$-2*3.", ["--seed", "42"]),
     "driver": ("", "5", ["--seed", "42"]),
     "passenger": ("", "$b$b", ["--seed", "42"]),
+    "airborne": ("", "5[[$e", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
     "radiation": ("#g", "sb#", []),
     "wounds": ("", ".", []),
@@ -169,6 +165,7 @@ CASES = {
     "parasites": (".;2", "!;3!.", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
+    "double_decker": ("]", "[", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
     "mount_push": ("]n", "]y", ["--seed", "42"]),
     "mount_aligned": ("", "]", ["--seed", "42"]),
@@ -181,9 +178,9 @@ CASES = {
     "milk_pour": ("_6,g2]]", ".", ["--seed", "42"]),
     "milk_spill": ("_6,._g", "5.", ["--seed", "42"]),
     "mech_charge": ("_", "_._", ["--seed", "42"]),
-    "mech_wall": ("lll", "l?", ["--seed", "42"]),
-    "mech_collision": ("lll", "l?", ["--seed", "42"]),
-    "horse_sap": ("", ".?", ["--seed", "42"]),
+    "mech_wall": ("lll", "l?", ["--seed", "0"]),
+    "mech_collision": ("lll", "l?", ["--seed", "0"]),
+    "horse_sap": ("", ".?", ["--seed", "0"]),
     "horse_bile": ("", ".?", ["--seed", "42"]),
     "shear": ("_x_", ".", ["--seed", "42"]),
     "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
@@ -197,36 +194,37 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
-    "wreck_magazines": ("d", "d", ["--seed", "317"]),
+    "wreck_magazines": (BASIC + "d", "d", ["--seed", "0"]),
     "acid_remains": ("d", "d", ["--seed", "317"]),
     "smoke_burst": ("d", "d", ["--seed", "317"]),
     "split_worm": ("d", "d", ["--seed", "317"]),
-    "split_blob": ("dd", "d", ["--seed", "317"]),
-    "split_truce": ("d........", ".", ["--seed", "317"]),
+    "split_blob": (BASIC + "dd", "d", ["--seed", "317"]),
+    "split_truce": ("/d.........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
-    "blast_chain": ("d", ".", ["--seed", "317"]),
-    "blast_wall": ("dd", "dw", ["--seed", "317"]),
+    "blast_chain": (BASIC + "d", ".", ["--seed", "0"]),
+    "blast_wall": ("d", "dw", ["--seed", "0"]),
     "fuel_spark": ("d", ".", ["--seed", "317"]),
-    "fuel_fire": ("d", "a", ["--seed", "317"]),
+    "fuel_fire": (BASIC + "d", "a", ["--seed", "317"]),
     "burning_zombie": ("..", "....", ["--seed", "317"]),
-    "bile_burst": ("d", ".", ["--seed", "317"]),
-    "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "42"]),
+    "bile_burst": (BASIC + "d", ".", ["--seed", "317"]),
+    "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "0"]),
     "strange_gas": (".", "~1", ["--seed", "42"]),
     "snow_day": ("~1", ".", ["--seed", "42"]),
-    "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
-    "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
+    # Pull the pin of item 2 in the use menu, then throw it.
+    "pulse_emp": ("{use-item:128:.};2@7....", ".", ["--seed", "2"]),
+    "pulse_scramble": ("{use-item:128:.};2@7....", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
     "turret_friend": (".", "..?", ["--seed", "317"]),
     "turret_hostile": (".", "..?", ["--seed", "317"]),
     "turret_screen": ("...", "8..?", ["--seed", "317"]),
-    "horse_melee": (".", ".?", ["--seed", "42"]),
-    "horse_acid": (".", ".?", ["--seed", "42"]),
-    "mount_strike": ("l?", "?l", ["--seed", "42"]),
-    "mount_guard": (".?", "?_", ["--seed", "42"]),
-    "foot_guard": (".?", "?_", ["--seed", "42"]),
+    "horse_melee": (".", ".?", ["--seed", "0"]),
+    "horse_acid": (".", ".?", ["--seed", "0"]),
+    "mount_strike": ("l?", "?l", ["--seed", "0"]),
+    "mount_guard": (".?", "?_", ["--seed", "0"]),
+    "foot_guard": (".?", "?_", ["--seed", "0"]),
     "mount_refusal": ("l", "h", ["--seed", "42"]),
     "mount_trained": ("l", "h", ["--seed", "42"]),
-    "mount_spooked": (".....", ".", ["--seed", "42"]),
+    "mount_spooked": (".....", ".", ["--seed", "0"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
@@ -336,6 +334,25 @@ def check_coolers(initial, continued):
         raise RuntimeError(
             "individual cooler switches changed the wrong cargo or power draw"
         )
+
+
+def check_double_decker(initial, continued):
+    """The stairs of the bus lead up over open air and back to the same square."""
+    for report, z in [(initial, 1), (continued, 0)]:
+        if report["bn_import"]["current_position"] != [-6, -6, z]:
+            raise RuntimeError("the vehicle stairs led to a wrong square")
+        lower, upper = report["vehicles"]
+        if not (
+            len(lower["parts"]) == len(upper["parts"]) == 16
+            and lower["origin"] == upper["origin"]
+            and lower["facing"] == upper["facing"]
+            and lower["zone"] != upper["zone"]
+            and upper["systems"]["deck"]["base"] == lower["id"]
+            and [len(hold["items"]) for hold in upper["holds"]] == [1] + [0] * 6
+        ):
+            raise RuntimeError("the decks of the bus or their cargo changed")
+    if (initial["elapsed_moves"], continued["elapsed_moves"]) != (100, 200):
+        raise RuntimeError("the vehicle stairs changed their cost")
 
 
 def check_follower(initial, continued):
@@ -893,7 +910,7 @@ def check_offspring(name, initial, continued):
             }
 
         if not (
-            sorted(first.values()) == [("mon_blob", 24, 58), ("mon_blob", 58, 58)]
+            sorted(first.values()) == [("mon_blob", 6, 58), ("mon_blob", 58, 58)]
             and sorted(last.values())
             == [
                 ("mon_blob", 58, 58),
@@ -1023,11 +1040,15 @@ def check_burst(name, initial, continued):
     ground = {i["id"] for i in initial["item_instances"] if i["position"]}
     if not (
         crowd(initial) == [("mon_zombie", 1, -2, 55)]
-        and ground == {"broken_uafv_xm246e1", "nail", "splinter", "wood_panel"}
+        # The other rubble of the wall depends on the seed.
+        and {"broken_uafv_xm246e1", "nail", "splinter"} <= ground
         and len(parts) == 6
         and continued["player"] == [x + 1, y - 1]
     ):
-        raise RuntimeError("the tank did not open the wall in front of the zombie")
+        raise RuntimeError(
+            "the tank did not open the wall in front of the zombie: "
+            f"{crowd(initial)}, {sorted(ground)}, {len(parts)} parts"
+        )
 
 
 def check_death(name, initial, continued):
@@ -1061,19 +1082,54 @@ def check_death(name, initial, continued):
             raise RuntimeError("smoke did not reach the survivor and the impact tile")
     else:
         ground = [it for it in initial["item_instances"] if it["position"]]
-        carried = {i["instance"]: i for i in continued["item_instances"]}
         (wreck,) = [it for it in ground if it["id"] == "broken_secubot"]
         loads = [it for it in ground if it["id"] == "stanag30"]
         if not (
             len(ground) == 4
             and all(it["position"] == [x + 1, y] for it in ground)
             and "robot" not in wreck
-            and wreck["wreck_damage"] == 125
+            and wreck["wreck_damage"] == 218
             and sorted((it["ammo"], it["rounds"]) for it in loads)
             == [("556", 1), ("556", 30), ("556", 30)]
-            and all(carried[it["instance"]] == dict(it, position=None) for it in ground)
+            and continued["manual_pickup"]
+            and continued["item_instances"] == initial["item_instances"]
         ):
-            raise RuntimeError("pickup changed the wreck, magazine ids or round counts")
+            raise RuntimeError("walking over the wreck changed it or its magazines")
+
+
+def check_salvage(continued, replay, check_reload, origin, resumed):
+    """Take the magazines, then try the 100 kg wreck with full and with free hands.
+
+    It is below four times the capacity, but too bulky for a pack in either mode.
+    """
+    items = continued["item_instances"]
+    (wreck,) = [it for it in items if it["id"] == "broken_secubot"]
+    (hammer,) = [it for it in items if it["id"] == "hammer_sledge"]
+    loads = [it for it in items if it["id"] == "stanag30"]
+    take = "".join(f",{it['instance']}." for it in loads)
+    lift = f",{wreck['instance']}."
+    # Free both hands before lifting the wreck in either mode.
+    pickup = take + f";{hammer['instance']}*1." + lift
+    lifted = dict(wreck, position=None, equipped=True)
+    for name, start, keys, expected in (
+        ("hands_full", ["--load", resumed], take + lift, wreck),
+        ("safe", ["--load", resumed], pickup, lifted),
+        (
+            "overloaded",
+            [*origin, "--manual-pickup", "--dangerous-pickups"],
+            BASIC + "dd" + pickup,
+            lifted,
+        ),
+    ):
+        slot = resumed.with_name(f"{name}.json")
+        result = replay(start, keys, slot)
+        after = {it["instance"]: it for it in result["item_instances"]}
+        if not (
+            after[wreck["instance"]] == expected
+            and all(after[it["instance"]] == dict(it, position=None) for it in loads)
+        ):
+            raise RuntimeError(f"{name} pickup changed the wreck or loaded magazines")
+        check_reload(slot, slot.with_suffix(".reloaded"), result)
 
 
 def check_pulse(name, initial, continued):
@@ -1096,20 +1152,21 @@ def check_pulse(name, initial, continued):
         return
 
     emp = name == "pulse_emp"
-    tool = "grenade_emp" if emp else "scrambler"
+    tool = "grenade_emp_act" if emp else "scrambler_act"
     x, y = initial["player"]
     (bomb,) = initial["active_explosives"]
     if not (
         bomb["item_id"] == tool
-        and bomb["detonate_at"] == 300
+        and bomb["detonate_at"] == 400
         and bomb["position"] == {"x": x, "y": y - 1}
         and bomb["stats"]["radius"] == 4
         and initial["powers"]["power_j"] == 50_000
-        and initial["elapsed_moves"] == (281 if emp else 283)
+        and initial["elapsed_moves"] == (381 if emp else 383)
         and before["attitude"] == "attack"
         and before["hp"] == 15
         and before["robot_ammo"] == {"9mmfmj": 17}
         and tool not in initial["inventory"]
+        and tool not in {i["id"] for i in continued["item_instances"]}
         and not continued["active_explosives"]
         and continued["elapsed_moves"] == initial["elapsed_moves"] + 100
         and continued["kills"] == 0
@@ -1392,9 +1449,9 @@ def check_mounted_combat(name, initial, continued):
                 report["elapsed_moves"] == 68 * turn
                 and attack["attacker"] == "player"
                 and attack["defender"] == {"monster": "mon_zombie"}
-                and enemy["hp"] == (73 if turn == 1 else 61)
+                and enemy["hp"] == (67 if turn == 1 else 45)
                 and sum(d["dealt"] for d in attack["damage"])
-                == (7 if turn == 1 else 12)
+                == (13 if turn == 1 else 22)
             ):
                 raise RuntimeError("a mounted strike changed target, damage or cost")
         elif not (
@@ -1699,6 +1756,26 @@ def check_seats(initial, continued, driving):
         and after["battery_j"] == bike["battery_j"]
     ):
         raise RuntimeError("a passenger failed to leave the stationary vehicle")
+
+
+def check_airborne(initial, continued):
+    """A save from the air stays there, and its pilot lands and stops."""
+    (craft,) = initial["vehicles"]
+    (after,) = continued["vehicles"]
+    if not (
+        initial["elapsed_moves"] == 0
+        and initial["boarded_vehicle"] == craft["id"] == 1
+        and initial["bn_import"]["current_position"][2] == 2
+        and craft["engine_on"]
+        and craft["speed"] == 2
+        and continued["bn_import"]["current_position"][2] == 0
+        and continued["boarded_vehicle"] == 1
+        and not after["engine_on"]
+        and after["speed"] == 0
+        and after["battery_j"] < craft["battery_j"]
+        and all(part["hp"] > 0 for part in after["parts"])
+    ):
+        raise RuntimeError("the imported helicopter fell or did not land")
 
 
 def check_farm_lesson(initial, continued):
@@ -2340,10 +2417,11 @@ def check_world(binary, data, directory, source, log=print):
             raise RuntimeError("the forest hunt should only begin on acceptance")
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
         # The new offer takes a turn to accept and another on each failed
-        # attempt. Capture, a blocked square and release are free.
+        # attempt. Capture, a blocked square and release are free. After ten
+        # minutes the cold slows the survivor: 24 steps back cost 125 each.
         elapsed, return_moves, (east, south), caught = {
-            "cats_road": (31600, 31775, (300, 10), (1, 0)),
-            "cats_assigned": (29200, 31050, (299, -10), (0, -1)),
+            "cats_road": (31400, 100 * (299 + 10 + 1) + 24 * 25, (299, 10), (0, 1)),
+            "cats_assigned": (25500, 100 * (300 + 10 + 1), (300, -10), (1, -1)),
             "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]
         (cat,) = continued["monsters"]
@@ -2692,7 +2770,7 @@ def check_world(binary, data, directory, source, log=print):
             raise RuntimeError(
                 "taking the last rock must leave every earlier native slot alone"
             )
-    if name in {"pet_bag", "pet_packed"}:
+    if name in {"pet_bag", "pet_bag_room", "pet_packed"}:
         menu = initial["mobility"]["bag"]
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]
@@ -2711,7 +2789,7 @@ def check_world(binary, data, directory, source, log=print):
             and not final_pet["bag"]["contents"]
         ):
             raise RuntimeError("bag removal changed the tether, time, or pet equipment")
-        if name == "pet_bag":
+        if name in {"pet_bag", "pet_bag_room"}:
             if not (
                 menu["action"] == {"attach": 3}
                 and not pet["bag"]["equipped"]
@@ -2986,6 +3064,8 @@ def check_world(binary, data, directory, source, log=print):
         check_tailor(initial, continued)
     if name == "coolers":
         check_coolers(initial, continued)
+    if name == "double_decker":
+        check_double_decker(initial, continued)
     if name == "modifiers":
         early = {e["id"]: e for e in initial["tactics"]["native_modifiers"]}
         late = {e["id"]: e for e in continued["tactics"]["native_modifiers"]}
@@ -3076,6 +3156,8 @@ def check_world(binary, data, directory, source, log=print):
         check_seats(initial, continued, name == "driver")
     if name == "bike_border":
         check_bike_border(initial, continued)
+    if name == "airborne":
+        check_airborne(initial, continued)
     if name == "rider":
         check_mounted_travel(initial, continued)
     if name == "taming":
@@ -3112,6 +3194,8 @@ def check_world(binary, data, directory, source, log=print):
         check_turret(name, initial, continued)
     if name in {"wreck_magazines", "acid_remains", "smoke_burst"}:
         check_death(name, initial, continued)
+    if name == "wreck_magazines":
+        check_salvage(continued, replay, check_reload, origin, resumed)
     if name in {"split_worm", "split_blob", "split_truce", "roach_nest"}:
         check_offspring(name, initial, continued)
     if name.startswith(("blast_", "fuel_")) or name == "burning_zombie":

@@ -49,7 +49,8 @@ impl World<'_> {
             // BN includes the primary weapon in a quest's crafting inventory.
             // With no pockets, picking up a trade writ puts it in the hand.
             let in_hand = (purpose == Transfer::Barter
-                || purpose == Transfer::Report && self.mission_chains_enabled())
+                || purpose == Transfer::Report
+                    && (self.mission_chains_enabled() || self.in_wave(gates::ITEMS_REPORT_HELD)))
                 && self.weapon_instance() == Some(id)
                 && !self
                     .item_definition(it.kind)
@@ -305,7 +306,7 @@ impl World<'_> {
             let mut containers: Vec<_> = self
                 .instances()
                 .filter(|it| {
-                    !it.equipped
+                    (it.position.is_some() || self.in_bag_or_hand(it))
                         && it
                             .position
                             .map_or(true, |p| !carried && self.can_access_items(p))

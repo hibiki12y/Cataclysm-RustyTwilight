@@ -9,16 +9,16 @@ use std::collections::BTreeMap;
 use crt_core::{
     parallel::{par_map_range, Options, PoolKind},
     vehicles::Vehicle,
-    Direction, Gaze, Item, Point, World,
+    Definition, Direction, DisplayedPart, Gaze, Item, Point, World,
 };
 
 use super::{
-    campaign,
+    campaign::{self, map_colors},
     flames::on_fire,
     marks::{Mark, Shape, Tone},
     scene::{
-        Avatar, Body, Cell, Contents, Creature, Field, Ids, Part, Resident, Sprite, Trap,
-        VehicleTile,
+        Avatar, Body, Cell, Contents, Creature, Field, Ids, Past, Resident, Sprite, TileStyle,
+        Trap, VehicleTile,
     },
     weather::field_look,
     Language, View,
@@ -40,12 +40,14 @@ pub(super) enum RawCell<'a> {
     Memory {
         at: Point,
         glyph: char,
+        kind: u16,
     },
     Shown {
         at: Point,
         terrain: RawSprite<'a>,
         furniture: Option<RawSprite<'a>>,
         contents: Option<RawContents<'a>>,
+        dim: bool,
     },
 }
 
@@ -55,8 +57,42 @@ pub(super) struct RawSprite<'a> {
     links: u8,
 }
 
+/// Whether two equal things, or two of one group such as the counters and the
+/// sink of a kitchen, join their pictures. BN lets a group decide alone.
+pub(super) fn joined(here: &Definition, next: &Definition) -> bool {
+    here.id == next.id || (here.connect_group.is_some() && here.connect_group == next.connect_group)
+}
+
+/// What furniture that stands alone puts its back to.
+pub(super) fn wall(def: &Definition) -> bool {
+    ["WALL", "WINDOW", "DOOR"]
+        .iter()
+        .any(|&flag| def.flags.contains(flag))
+}
+
+/// Whether a seat on this square turns to a workbench.
+pub(super) fn aligns((ground, object): (Option<&Definition>, Option<&Definition>)) -> bool {
+    [ground, object]
+        .into_iter()
+        .flatten()
+        .any(|def| def.flags.contains("ALIGN_WORKBENCH"))
+}
+
+/// The turn of furniture without equal neighbors in bits 4 and 5, from the
+/// sides with a workbench, which it faces, or else with a wall behind it.
+/// BN cata_tiles::get_tile_values_with_ter.
+pub(super) fn aligned(benches: u8, walls: u8) -> u8 {
+    let turn = match if benches == 0 { walls } else { benches } {
+        4 | 14 => 2,
+        2 | 5 | 6 | 7 => 1,
+        8 | 12 | 13 => 3,
+        _ => 0,
+    };
+    (if benches == 0 { turn } else { (turn + 2) % 4 }) << 4
+}
+
 pub(super) struct RawContents<'a> {
-    vehicle: Option<RawVehicleTile<'a>>,
+    vehicle: Option<Box<RawVehicleTile<'a>>>,
     item: Option<&'a str>,
     more_items: bool,
     trap: Option<RawTrap<'a>>,
@@ -65,8 +101,25 @@ pub(super) struct RawContents<'a> {
 
 struct RawVehicleTile<'a> {
     facing: Direction,
-    parts: Vec<(&'a str, bool, bool)>,
-    origin: bool,
+    moving: bool,
+    shown: DisplayedPart<'a>,
+}
+
+impl RawVehicleTile<'_> {
+    fn intern(self, ids: &mut Ids) -> VehicleTile {
+        VehicleTile {
+            facing: self.facing,
+            part: ids.id(self.shown.part),
+            looks: self.shown.looks.iter().map(|id| ids.id(id)).collect(),
+            glyph: self.shown.glyph,
+            color: map_colors(self.shown.color).0,
+            seed: self.shown.seed,
+            laden: self.shown.laden,
+            moving: self.moving,
+            broken: self.shown.broken,
+            open: self.shown.open,
+        }
+    }
 }
 
 struct RawTrap<'a> {
@@ -82,20 +135,23 @@ struct RawField<'a> {
     tone: Tone,
     level: u8,
     links: u8,
+    covers: bool,
 }
 
 impl RawCell<'_> {
     /// Intern ids in the exact declaration order of `Scene`/`Contents`.
-    pub(super) fn intern(self, ids: &mut Ids) -> Cell {
+    pub(super) fn intern(self, ids: &mut Ids, past: &mut Past) -> Cell {
         match self {
-            Self::Memory { at, glyph } => Cell::Memory { at, glyph },
+            Self::Memory { at, glyph, kind } => past.cell(at, glyph, kind, ids),
             Self::Shown {
                 at,
                 terrain,
                 furniture,
                 contents,
+                dim,
             } => Cell::Shown {
                 at,
+                dim,
                 terrain: Sprite {
                     id: ids.id(terrain.id),
                     glyph: terrain.glyph,
@@ -107,20 +163,8 @@ impl RawCell<'_> {
                     links: f.links,
                 }),
                 contents: contents.map(|c| {
-                    // Preserve original interning order: vehicle parts before item/trap/field.
-                    let vehicle = c.vehicle.map(|v| VehicleTile {
-                        facing: v.facing,
-                        parts: v
-                            .parts
-                            .into_iter()
-                            .map(|(id, broken, open)| Part {
-                                id: ids.id(id),
-                                broken,
-                                open,
-                            })
-                            .collect(),
-                        origin: v.origin,
-                    });
+                    // Intern the vehicle before the item, the trap and the field.
+                    let vehicle = c.vehicle.map(|v| v.intern(ids));
                     Contents {
                         item: c.item.map(|id| ids.id(id)),
                         more_items: c.more_items,
@@ -136,6 +180,7 @@ impl RawCell<'_> {
                             tone: f.tone,
                             level: f.level,
                             links: f.links,
+                            covers: f.covers,
                         }),
                         vehicle,
                     }
@@ -151,7 +196,7 @@ pub(super) struct Seen<'s, 'a> {
     /// each square several times, and one answer can cost a line of sight.
     sight: Vec<bool>,
     /// Active-zone vehicle tile index built once per frame (first vehicle wins).
-    vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)>,
+    vehicles: BTreeMap<(u16, u16), &'s Vehicle>,
     /// The eyes, at the corner after a peek.
     gaze: Gaze<'s, 'a>,
 }
@@ -216,18 +261,10 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .collect()
         };
         let zone = world.active_zone();
-        let mut vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)> = BTreeMap::new();
+        let mut vehicles: BTreeMap<(u16, u16), &'s Vehicle> = BTreeMap::new();
         for v in world.vehicles().filter(|v| v.zone == zone) {
-            for (idx, part) in v.parts.iter().enumerate() {
-                let Some(at) = v.position(part.offset) else {
-                    continue;
-                };
-                let entry = vehicles
-                    .entry((at.y, at.x))
-                    .or_insert_with(|| (v, Vec::new()));
-                if std::ptr::eq(entry.0, v) {
-                    entry.1.push(idx);
-                }
+            for at in v.parts.iter().filter_map(|part| v.position(part.offset)) {
+                vehicles.entry((at.y, at.x)).or_insert(v);
             }
         }
         Self {
@@ -246,8 +283,42 @@ impl<'s, 'a> Seen<'s, 'a> {
         &self.gaze
     }
 
+    /// The kinds of what is remembered, none of them drawn yet.
+    pub(super) fn past(&self) -> Past<'a> {
+        Past::new(self.world())
+    }
+
     pub(super) fn world(&self) -> &'s World<'a> {
         &self.game.mission.world
+    }
+
+    /// How to draw the ids of a scene with a tileset that lacks them. This
+    /// is BN's data on the ids alone, nothing about the map.
+    pub fn tile_styles(&self, ids: &[String]) -> BTreeMap<String, TileStyle> {
+        let catalog = self.world().map().catalog();
+        ids.iter()
+            .filter_map(|id| {
+                if let Some(mutation) = id.strip_prefix("mutation_") {
+                    let mutation = mutation.strip_prefix("active_").unwrap_or(mutation);
+                    let kinds = catalog.overlay_kinds(mutation);
+                    let style = TileStyle {
+                        kinds,
+                        ..TileStyle::default()
+                    };
+                    return (!style.kinds.is_empty()).then(|| (id.clone(), style));
+                }
+                let look = catalog.tile_look(id)?;
+                let style = TileStyle {
+                    tiles: look.tiles.clone(),
+                    glyph: look.symbol,
+                    color: map_colors(&look.color).0,
+                    walk: crt_core::Map::plain_footing(catalog, id),
+                    roof: catalog.terrain(id).is_some_and(|t| t.roof.is_some()),
+                    kinds: Vec::new(),
+                };
+                Some((id.clone(), style))
+            })
+            .collect()
     }
 
     fn sees(&self, at: Point) -> bool {
@@ -318,7 +389,8 @@ impl<'s, 'a> Seen<'s, 'a> {
         let cell = map.at(at)?;
         if !self.known(at) {
             let glyph = self.world().remembered(at)?;
-            return Some(RawCell::Memory { at, glyph });
+            let kind = self.world().remembered_kind(at);
+            return Some(RawCell::Memory { at, glyph, kind });
         }
         let terrain = RawSprite {
             id: &cell.terrain.id,
@@ -331,35 +403,59 @@ impl<'s, 'a> Seen<'s, 'a> {
         let furniture = cell.furniture.map(|def| RawSprite {
             id: &def.id,
             glyph: def.symbol,
-            links: self.links(at, |_, next| {
-                map.at(next)
-                    .and_then(|c| c.furniture)
-                    .is_some_and(|f| f.id == def.id)
-            }),
+            links: {
+                let near = |next: Point| map.at(next).map(|c| (c.terrain, c.furniture));
+                let links = self.links(at, |_, next| {
+                    near(next).is_some_and(|(_, f)| f.is_some_and(|f| joined(def, f)))
+                });
+                let side = |square: &dyn Fn(&Definition, Option<&Definition>) -> bool| {
+                    self.links(at, |_, next| near(next).is_some_and(|(t, f)| square(t, f)))
+                };
+                let bench = |f: &Definition| map.catalog().is_workbench(&f.id);
+                match links {
+                    0 => aligned(
+                        if aligns((Some(cell.terrain), Some(def))) {
+                            side(&|_, f| f.is_some_and(bench))
+                        } else {
+                            0
+                        },
+                        side(&|t, f| wall(t) || f.is_some_and(wall)),
+                    ),
+                    _ => links,
+                }
+            },
         });
         Some(RawCell::Shown {
             at,
             terrain,
             furniture,
             contents: self.sees(at).then(|| self.raw_contents(at)),
+            dim: self.sees(at) && self.gaze.dim(at),
         })
     }
 
-    pub(super) fn vehicle_tile(&self, v: &Vehicle, at: Point, ids: &mut Ids) -> VehicleTile {
-        VehicleTile {
+    /// `above` is for a square that shows through the air of a higher floor.
+    pub(super) fn vehicle_tile(
+        &self,
+        v: &Vehicle,
+        at: Point,
+        above: bool,
+        ids: &mut Ids,
+    ) -> Option<VehicleTile> {
+        self.raw_vehicle(v, at, above).map(|tile| tile.intern(ids))
+    }
+
+    fn raw_vehicle<'v>(
+        &'v self,
+        v: &'v Vehicle,
+        at: Point,
+        above: bool,
+    ) -> Option<RawVehicleTile<'v>> {
+        Some(RawVehicleTile {
             facing: v.facing,
-            parts: v
-                .parts
-                .iter()
-                .filter(|part| v.position(part.offset) == Some(at))
-                .map(|part| Part {
-                    id: ids.id(&part.part),
-                    broken: part.hp == 0,
-                    open: part.systems.is_open(),
-                })
-                .collect(),
-            origin: at == v.origin,
-        }
+            moving: v.speed != 0,
+            shown: self.world().displayed_part(v, at, above)?,
+        })
     }
 
     fn raw_contents(&self, at: Point) -> RawContents<'_> {
@@ -367,17 +463,8 @@ impl<'s, 'a> Seen<'s, 'a> {
         let vehicle = self
             .vehicles
             .get(&(at.y, at.x))
-            .map(|(v, indices)| RawVehicleTile {
-                facing: v.facing,
-                parts: indices
-                    .iter()
-                    .map(|&idx| {
-                        let part = &v.parts[idx];
-                        (part.part.as_str(), part.hp == 0, part.systems.is_open())
-                    })
-                    .collect(),
-                origin: at == v.origin,
-            });
+            .and_then(|v| self.raw_vehicle(v, at, false))
+            .map(Box::new);
         // The battery that the mission asks for shows also in a container.
         let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
             && (!super::mapgen_area(&self.game.mission)
@@ -416,6 +503,7 @@ impl<'s, 'a> Seen<'s, 'a> {
             glyph: look.glyph,
             tone: look.tone,
             level,
+            covers: look.covers,
             links: self.links(at, |_, next| {
                 self.sees(next)
                     && self
@@ -437,14 +525,15 @@ impl<'s, 'a> Seen<'s, 'a> {
         })
     }
 
-    pub fn npcs(&self) -> impl Iterator<Item = Resident> + '_ {
+    pub fn npcs<'b>(&'b self, ids: &'b mut Ids) -> impl Iterator<Item = Resident> + 'b {
         self.world()
             .npcs()
             .filter(|n| n.zone == self.zone() && n.alive() && self.sees(n.position))
-            .map(|n| Resident {
+            .map(move |n| Resident {
                 at: n.position,
                 seed: n.id,
                 hostile: n.hostile,
+                figure: self.resident_figure(n.id, ids),
             })
     }
 
@@ -466,20 +555,9 @@ impl<'s, 'a> Seen<'s, 'a> {
     }
 
     pub fn avatar(&self, ids: &mut Ids) -> Avatar {
-        let world = self.world();
         Avatar {
-            at: world.player(),
-            female: self
-                .game
-                .mission
-                .character()
-                .is_some_and(|profile| profile.female),
-            worn: world
-                .worn_armor_ids()
-                .filter_map(|id| world.instance(id))
-                .map(|it| ids.id(world.item_id(it.kind)))
-                .collect(),
-            wielded: world.weapon().map(|item| ids.id(world.item_id(item))),
+            at: self.world().player(),
+            figure: self.own_figure(ids),
         }
     }
 
@@ -503,8 +581,8 @@ impl<'s, 'a> Seen<'s, 'a> {
             .collect()
     }
 
-    /// Every other sign in drawing order. The player chose the aiming cursor,
-    /// so it is the only one that may lie on a hidden square.
+    /// Every other sign in drawing order. Nonvisual senses and the player's
+    /// cursor can mark a square without revealing its terrain.
     pub fn marks(&self) -> Vec<Mark> {
         let mission = &self.game.mission;
         let world = self.world();
@@ -514,19 +592,22 @@ impl<'s, 'a> Seen<'s, 'a> {
             tone,
             glyph,
         };
-        let exits = SIDES.into_iter().filter_map(|to| {
-            let chosen = self.game.guide_exit == Some(to);
-            Some(Mark {
-                at: mission.region_exit(to)?,
-                shape: Shape::Arrow { to },
-                tone: if chosen { Tone::Warn } else { Tone::Good },
-                glyph: None,
-            })
-        });
+        let exits = SIDES
+            .into_iter()
+            .filter(|_| !mission.scenario_world())
+            .filter_map(|to| {
+                let chosen = self.game.guide_exit == Some(to);
+                Some(Mark {
+                    at: mission.region_exit(to)?,
+                    shape: Shape::Arrow { to },
+                    tone: if chosen { Tone::Warn } else { Tone::Good },
+                    glyph: None,
+                })
+            });
         let stair = self
             .game
             .guide_stair
-            .filter(|&at| at != world.player())
+            .filter(|&at| !mission.scenario_world() && at != world.player())
             .map(|at| frame(at, Tone::Warn, None));
         let gate = mission.sector_gate();
         let goals = [mission.target(), gate].into_iter().flatten().map(|at| {
@@ -559,16 +640,32 @@ impl<'s, 'a> Seen<'s, 'a> {
                 glyph: None,
             })
             .chain(walls);
+        let turrets = self.game.turret_aim().map(|aim| aim.paths(world));
+        let mut fire: Vec<_> = turrets.into_iter().flatten().collect();
+        fire.sort_unstable_by_key(|at| (at.y, at.x));
+        let fire = fire.into_iter().map(|at| Mark {
+            at,
+            shape: Shape::Dot { size: 4 },
+            tone: Tone::Danger,
+            glyph: None,
+        });
+        let mut contacts = world.warmth();
+        let electric = world.electrosense();
+        if !electric.is_empty() {
+            contacts.extend(electric);
+            contacts.sort_unstable_by_key(|at| (at.y, at.x));
+            contacts.dedup();
+        }
         exits
             .chain(stair)
             .chain(goals)
             .chain(charges)
             .chain(path)
+            .chain(fire)
             .filter(|mark| self.known(mark.at))
-            // Warmth shows through the dark, on squares that are not in view.
+            // Warmth shows through darkness and electric signals through walls.
             .chain(
-                world
-                    .warmth()
+                contacts
                     .into_iter()
                     .map(|at| frame(at, Tone::Danger, Some('?'))),
             )

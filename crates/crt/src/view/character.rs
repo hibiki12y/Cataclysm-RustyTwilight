@@ -2,7 +2,7 @@
 //! the other two lists scroll by entries, so a resize can show more rows
 //! without losing the top one.
 
-use crt_core::character::{CharacterProfile, MoraleSource, MoraleSubject, Training};
+use crt_core::character::{Attributes, CharacterProfile, MoraleSource, MoraleSubject, Training};
 use crt_core::Catalog;
 use unicode_width::UnicodeWidthStr;
 
@@ -12,33 +12,33 @@ use crate::{controls::Session, mission::Mission};
 impl Language {
     pub(crate) fn skill(self, id: &str) -> &str {
         match id {
-            "barter" => self.text("거래", "Bartering"),
-            "speech" => self.text("화술", "Speaking"),
+            "barter" => self.text("흥정", "Bartering"),
+            "speech" => self.text("대화술", "Speaking"),
             "computer" => self.text("컴퓨터", "Computers"),
-            "firstaid" => self.text("응급처치", "First Aid"),
+            "firstaid" => self.text("응급치료", "First Aid"),
             "mechanics" => self.text("기계공학", "Mechanics"),
-            "traps" => self.text("함정", "Trapping"),
+            "traps" => self.text("함정설치", "Trapping"),
             "driving" => self.text("운전", "Driving"),
             "swimming" => self.text("운동", "Athletics"),
             "fabrication" => self.text("제작", "Fabrication"),
             "cooking" => self.text("요리", "Cooking"),
             "tailor" => self.text("재봉", "Tailoring"),
-            "survival" => self.text("생존", "Survival"),
+            "survival" => self.text("생존술", "Survival"),
             "electronics" => self.text("전자공학", "Electronics"),
             "archery" => self.text("궁술", "Archery"),
             "gun" => self.text("사격술", "Marksmanship"),
-            "launcher" => self.text("발사기", "Launchers"),
+            "launcher" => self.text("유탄 발사기", "Launchers"),
             "pistol" => self.text("권총", "Handguns"),
             "rifle" => self.text("소총", "Rifles"),
             "shotgun" => self.text("산탄총", "Shotguns"),
             "smg" => self.text("기관단총", "Submachine Guns"),
             "throw" => self.text("투척", "Throwing"),
-            "melee" => self.text("근접 전투", "Melee"),
-            "bashing" => self.text("타격 무기", "Bashing Weapons"),
-            "cutting" => self.text("절단 무기", "Cutting Weapons"),
+            "melee" => self.text("근접전투", "Melee"),
+            "bashing" => self.text("타격무기", "Bashing Weapons"),
+            "cutting" => self.text("절단무기", "Cutting Weapons"),
             "dodge" => self.text("회피", "Dodging"),
-            "stabbing" => self.text("관통 무기", "Piercing Weapons"),
-            "unarmed" => self.text("맨손 격투", "Unarmed Combat"),
+            "stabbing" => self.text("관통무기", "Piercing Weapons"),
+            "unarmed" => self.text("비무장전투", "Unarmed Combat"),
             "weapon" => self.text("무기", "Weapon"),
             _ => id,
         }
@@ -75,7 +75,7 @@ impl Language {
             "mutagen" => "변이에 대한 기대",
             "feeling_good" => "좋은 기분",
             "shower" => "샤워함",
-            "bath" => "목욕함",
+            "bath" => "목욕",
             "cleansed_self" => "몸을 씻음",
             "support" => "격려를 받음",
             "photos" => "사진을 봄",
@@ -149,16 +149,104 @@ impl Language {
             "indoor_misery" => "폐소공포",
             "outdoor_misery" => "광장공포",
             "clutter_intolerant" => "어수선한 주변",
-            "perm_debug" => "디버그 사기",
+            "perm_debug" => "디버그 의욕",
             _ => english,
         }
     }
 }
 
 impl View {
+    /// Paint an effective stat value, appending `(base)` when modified.
+    pub(super) fn paint_stat(&self, cur: u8, base: Option<u8>, neutral: Option<u8>) -> String {
+        if let Some(orig) = base.filter(|&orig| orig != cur) {
+            let tone = if cur > orig { MINT } else { DANGER };
+            format!(
+                "{}{}",
+                self.paint(tone, cur),
+                self.paint(DIM, format!("({orig})"))
+            )
+        } else {
+            match neutral {
+                Some(tone) => self.paint(tone, cur),
+                None => cur.to_string(),
+            }
+        }
+    }
+
+    /// Build the `Stamina ... STR ... DEX ... Melee ...` header row for `I`,
+    /// displaying effective stats with `(base)` when modified while keeping the
+    /// row within `cols`.
+    pub(super) fn inventory_stat_line(
+        &self,
+        game: &Mission,
+        base: crt_core::Survivor,
+        cols: u16,
+        gap: &str,
+    ) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let (effective, orig) = if world.controlled_companion().is_some() {
+            (base, None)
+        } else {
+            let start = Attributes {
+                strength: base.strength,
+                dexterity: base.dexterity,
+                ..Default::default()
+            };
+            let lasting = world.base_attributes(start);
+            (world.effective_survivor().unwrap_or(base), Some(lasting))
+        };
+        let stamina = self.stamina(game, effective);
+        let str_label = tr("힘", "STR");
+        let dex_label = tr("민첩", "DEX");
+        let melee_label = tr("근접전투", "Melee");
+        let full = format!(
+            "  {stamina}   {str_label} {}{gap}{dex_label} {}{gap}{melee_label} {}",
+            self.paint_stat(effective.strength, orig.map(|b| b.strength), None),
+            self.paint_stat(effective.dexterity, orig.map(|b| b.dexterity), None),
+            effective.melee,
+        );
+        if super::screen::painted_width(&full) <= usize::from(cols) {
+            return full;
+        }
+        let compact = format!(
+            "  {stamina} {str_label} {} {dex_label} {} {melee_label} {}",
+            self.paint_stat(effective.strength, orig.map(|b| b.strength), None),
+            self.paint_stat(effective.dexterity, orig.map(|b| b.dexterity), None),
+            effective.melee,
+        );
+        if super::screen::painted_width(&compact) <= usize::from(cols) {
+            return compact;
+        }
+        let short = |cur: u8, orig: Option<u8>| match orig.filter(|&o| o != cur) {
+            Some(o) => self.paint(if cur > o { MINT } else { DANGER }, cur),
+            None => cur.to_string(),
+        };
+        let bare = format!(
+            "  {stamina} {str_label} {} {dex_label} {} {melee_label} {}",
+            short(effective.strength, orig.map(|b| b.strength)),
+            short(effective.dexterity, orig.map(|b| b.dexterity)),
+            effective.melee,
+        );
+        if super::screen::painted_width(&bare) <= usize::from(cols) {
+            return bare;
+        }
+        let plain = format!(
+            "{} {str_label} {} {dex_label} {} {melee_label} {}",
+            super::screen::strip_color(&stamina),
+            effective.strength,
+            effective.dexterity,
+            effective.melee,
+        );
+        format!(
+            "  {}",
+            fit_name(&plain, usize::from(cols.saturating_sub(2)))
+        )
+    }
+
     fn character_overview(
         &self,
-        data: &Catalog,
+        game: &Mission,
         profile: &CharacterProfile,
         controlled: Option<&crt_core::community::ControlledBody>,
         training: &Training,
@@ -167,7 +255,14 @@ impl View {
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
-        let stats = controlled.map_or(profile.stats, |body| body.stats);
+        let data = game.world.map().catalog();
+        let (stats, base) = match controlled {
+            Some(body) => (body.stats, None),
+            None => (
+                game.world.effective_attributes().unwrap_or(profile.stats),
+                Some(game.world.base_attributes(profile.stats)),
+            ),
+        };
         let sex = if profile.female {
             tr("여성", "Female")
         } else {
@@ -176,7 +271,11 @@ impl View {
         let person = if controlled.is_some() {
             tr("동료 몸 조종 중", "Controlling companion").to_owned()
         } else {
-            format!("{sex}   {} {}", tr("나이", "Age"), profile.age)
+            let mut person = format!("{sex}   {} {}", tr("나이", "Age"), profile.age);
+            if let Some(height) = game.character_options().and_then(|o| o.height_cm) {
+                person.push_str(&format!("   {height} cm"));
+            }
+            person
         };
         let experience = format!("{} {}", tr("누적 경험치", "Total XP"), training.experience);
         // The causes need the empty rows and the one of the experience.
@@ -198,8 +297,7 @@ impl View {
         } else {
             let title_text = self
                 .language
-                .lookup_inline(&profile.title, None, None)
-                .unwrap_or(&profile.title);
+                .profession_title(&profile.title, profile.female);
             let prof_name =
                 self.language
                     .named(data, crt_core::Named::Profession, &profile.profession);
@@ -209,7 +307,9 @@ impl View {
             let loc_name =
                 self.language
                     .named(data, crt_core::Named::StartLocation, &profile.location);
-            let prof_line = if profile.title == profile.profession || title_text.is_empty() {
+            let prof_line = if game.survivor_name().is_some() {
+                format!("{}   {title_text}", tr("직업", "Profession"))
+            } else if profile.title == profile.profession || title_text.is_empty() {
                 format!("{}   {prof_name}", tr("직업", "Profession"))
             } else if prof_name != title_text && prof_name != profile.profession {
                 format!("{}   {title_text} ({prof_name})", tr("직업", "Profession"))
@@ -217,7 +317,13 @@ impl View {
                 format!("{}   {title_text}", tr("직업", "Profession"))
             };
             vec![
-                self.paint(AMBER, line(&prof_line)),
+                self.paint(
+                    AMBER,
+                    line(&match game.survivor_name() {
+                        Some(name) => format!("{name}   {prof_line}"),
+                        None => prof_line,
+                    }),
+                ),
                 line(&format!("{}   {scenario_name}", tr("시나리오", "Scenario"))),
                 line(&format!(
                     "{}   {loc_name}",
@@ -228,31 +334,59 @@ impl View {
             ]
         };
         lines.extend(spacer);
-        lines.extend([
-            self.paint(
-                WATER,
-                line(&format!(
-                    "{} {}   {} {}   {} {}   {} {}",
-                    tr("힘", "STR"),
-                    stats.strength,
-                    tr("민첩", "DEX"),
-                    stats.dexterity,
-                    tr("지능", "INT"),
-                    stats.intelligence,
-                    tr("지각", "PER"),
-                    stats.perception,
-                )),
+        let stat_entries = [
+            (tr("힘", "STR"), stats.strength, base.map(|b| b.strength)),
+            (
+                tr("민첩", "DEX"),
+                stats.dexterity,
+                base.map(|b| b.dexterity),
             ),
+            (
+                tr("지능", "INT"),
+                stats.intelligence,
+                base.map(|b| b.intelligence),
+            ),
+            (
+                tr("지각", "PER"),
+                stats.perception,
+                base.map(|b| b.perception),
+            ),
+        ];
+        let stat_plain = stat_entries
+            .iter()
+            .map(|&(label, cur, orig)| match orig.filter(|&b| b != cur) {
+                Some(b) => format!("{label} {cur}({b})"),
+                None => format!("{label} {cur}"),
+            })
+            .collect::<Vec<_>>()
+            .join("   ");
+        let stat_line = if stat_plain.width() > width {
+            self.paint(WATER, line(&stat_plain))
+        } else {
+            let parts: Vec<String> = stat_entries
+                .iter()
+                .map(|&(label, cur, orig)| {
+                    format!(
+                        "{} {}",
+                        self.paint(WATER, label),
+                        self.paint_stat(cur, orig, Some(WATER)),
+                    )
+                })
+                .collect();
+            format!("  {}", parts.join("   "))
+        };
+        lines.extend([
+            stat_line,
             self.paint(
                 MINT,
                 line(&format!(
                     "{} {:+}   {} {}   {} {}",
-                    tr("사기", "Morale"),
+                    tr("의욕", "Morale"),
                     training.effective_morale(),
                     tr("집중력", "Focus"),
                     training.focus,
                     tr("학습 시", "Effective"),
-                    training.effective_focus(),
+                    game.world.effective_focus(),
                 )),
             ),
         ]);
@@ -345,7 +479,7 @@ impl View {
 
     /// The name of a cause in at most `room` columns. The name of an item is
     /// cut first, so that the words about it stay.
-    fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
+    pub(crate) fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
         let data = game.world.map().catalog();
         let name = self.language.morale(&source.kind, data);
         if !name.contains('%') {
@@ -445,7 +579,7 @@ impl View {
             // other lines of the page.
             let causes = self.morale_causes(session, width, usize::from(rows).saturating_sub(16));
             lines.extend(self.character_overview(
-                data,
+                game,
                 profile,
                 controlled.as_ref(),
                 training,
@@ -457,8 +591,9 @@ impl View {
                 Some(body) => body.traits.iter().map(String::as_str).collect(),
                 None => profile.traits.iter().map(String::as_str).collect(),
             };
+            let skills = session.character_skills();
             let count = if page == 1 {
-                training.skills.len()
+                skills.len()
             } else {
                 trait_list.len()
             };
@@ -469,7 +604,7 @@ impl View {
             let first = if count == 0 { 0 } else { start + 1 };
             let range = format!("{first}–{end}/{count}");
             let heading = if page == 1 {
-                let name = format!("{}  {range}", tr("기술명", "Skill"));
+                let name = format!("{}  {range}", tr("기술", "Skill"));
                 let gap = " ".repeat(18_usize.saturating_sub(name.width()));
                 format!(
                     "{name}{gap}{}",
@@ -479,7 +614,7 @@ impl View {
                     )
                 )
             } else {
-                format!("{}  {range}", tr("보유 특성", "Traits"))
+                format!("{}  {range}", tr("특성", "Traits"))
             };
             lines.push(self.paint(WATER, line(&heading)));
             if count == 0 {
@@ -489,11 +624,14 @@ impl View {
                     tr("특성이 없습니다.", "No traits.")
                 }));
             } else if page == 1 {
-                for (id, level) in training.skills.iter().skip(start).take(room) {
+                for id in skills.into_iter().skip(start).take(room) {
+                    let level = training.level(id);
                     let name = fit_name(self.language.skill(id), 18);
                     let gap = " ".repeat(20_usize.saturating_sub(name.width()));
                     let practice = training.practice.get(id).copied().unwrap_or_default();
-                    let progress = if *level >= 10 {
+                    let progress = if !training.is_training(id) {
+                        tr("훈련 중지", "Training off").into()
+                    } else if level >= 10 {
                         tr("최고 레벨", "Max level").into()
                     } else {
                         format!("{practice}/{}", training.required(id))

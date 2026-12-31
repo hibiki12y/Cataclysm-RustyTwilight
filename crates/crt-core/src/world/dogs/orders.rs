@@ -29,7 +29,7 @@ impl Monster<'_> {
     }
 
     fn companion_menu(&self) -> bool {
-        if self.summon.is_some() || !self.friendly_animal() {
+        if self.is_passing() || !self.friendly_animal() {
             return false;
         }
         // A payment or hacking prompt takes priority over mfriend_menu.
@@ -138,7 +138,9 @@ impl World<'_> {
         ensure!(
             !m.is_docile()
                 || self.rescue_dogs && m.responds_to_whistle()
-                || self.pet_orders && m.accepts_pet_orders(),
+                || self.pet_orders && m.accepts_pet_orders()
+                // A control laptop orders every robot.
+                || m.electronic(),
             "invalid companion combat order"
         );
         Ok(())

@@ -74,9 +74,14 @@ fn order(at: Point, pick: &str) -> Order {
     }
 }
 
+/// Do a job to its end. Its report must name all the time that passed, also
+/// the time of a climb, which the effect of the job spends.
 fn run(w: &mut World<'static>, job: &str, at: Point, pick: &str) {
+    let before = w.elapsed_moves();
     let report = w.start_work(job, order(at, pick), 100_000).unwrap();
     assert_eq!(report.end, WorkEnd::Finished, "{job}: {report:?}");
+    let passed = w.elapsed_moves() - before;
+    assert_eq!(u64::from(report.moves), passed, "{job}");
 }
 
 /// The reason or the note of one menu line.
@@ -328,4 +333,55 @@ fn a_leap_can_crash_through_a_closed_window() {
         w.apply(crate::Action::Wait);
     }
     assert!(broken);
+}
+
+/// What: the parts of BN's ledge menu and when each is there. Why: the client
+/// builds `iexamine::ledge` from these answers alone. How: look east from the
+/// same square over plain floor, over air above open ground, beside walls that
+/// can be climbed, two storeys high, and with a hook in the hand and hung.
+#[test]
+fn the_menu_of_a_ledge_follows_its_conditions() {
+    use crate::Direction::East;
+    let asks = |w: &World<'_>| w.ledge_question(EDGE).map(|words| words.en);
+    let offered = |w: &World<'_>| -> Vec<_> {
+        let offers = w.examine_offers(EDGE);
+        offers.iter().map(|o| o.job.id).collect()
+    };
+    let solid = tower(Wave::CURRENT, &[FLAT, FLAT], survivor());
+    assert_eq!(solid.ledge_ahead(East), None);
+    let ground = tower(Wave::CURRENT, &[HOLE], survivor());
+    assert_eq!(ground.ledge_ahead(East), None, "BN keeps the ground solid");
+
+    let open = tower(Wave::CURRENT, &[FLAT, HOLE], survivor());
+    assert_eq!(open.ledge_ahead(East), Some(EDGE));
+    let ids = offered(&open);
+    assert!(
+        ids.contains(&"leap") && ids.contains(&"climb_down"),
+        "{ids:?}"
+    );
+    assert!(!ids.contains(&"pull_up_rope"), "{ids:?}");
+    assert_eq!(open.ledge_pick(EDGE), "");
+    let question = asks(&open).expect("no way back");
+    assert!(
+        question.starts_with("You probably won't be able to get"),
+        "{question}"
+    );
+
+    let walled = [[".www.", ".....", ".www."], HOLE];
+    let walled = tower(Wave::CURRENT, &walled, survivor());
+    assert_eq!(asks(&walled), None, "the wall leads up again");
+    let high = tower(Wave::CURRENT, &[FLAT, HOLE, HOLE], survivor());
+    assert_eq!(
+        asks(&high).as_deref(),
+        Some("Looks like 2 stories.  Jump down?")
+    );
+
+    let mut hook = tower(Wave::CURRENT, &[FLAT, HOLE], survivor());
+    give(&mut hook, "grapnel");
+    assert_eq!((hook.ledge_pick(EDGE), asks(&hook)), ("grapnel", None));
+    assert!(hook.ledge_rope(EDGE).is_none());
+    run(&mut hook, "climb_down", EDGE, "grapnel");
+    run(&mut hook, "climb_up", HERE, "");
+    assert_eq!(hook.ledge_rope(EDGE).map(|f| &*f.id), Some("f_rope_up"));
+    assert!(offered(&hook).contains(&"pull_up_rope"));
 }

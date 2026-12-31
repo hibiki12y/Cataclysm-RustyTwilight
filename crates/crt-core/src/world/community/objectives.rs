@@ -1,7 +1,7 @@
 //! A quest points to a particular overmap section or resident. A subject
 //! that moves, follows or dies keeps its permanent NPC id across reloads.
 use super::{Duty, Goal, Npc, PersonGoal, Quest, QuestStatus, State, World};
-use crate::{overmap::SiteSection, Map, Point, MOVES_PER_TURN};
+use crate::{overmap::SiteSection, world::gates, Map, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -59,11 +59,17 @@ fn contacted(action: PersonGoal, target: &Npc, spoken: bool) -> bool {
 }
 
 impl World<'_> {
+    /// BN checks the same days_since_cataclysm condition in missions and dialogue.
+    /// Older campaigns counted from the first spring even if play began later.
     pub(super) fn quest_days(&self) -> u64 {
-        self.senses.as_ref().map_or(
-            self.elapsed_moves / (86_400 * u64::from(MOVES_PER_TURN)),
-            |s| s.calendar.at(self.elapsed_moves).days,
-        )
+        let days = if self.in_wave(gates::NPC_MISSION_DAYS) {
+            self.days_since_cataclysm()
+        } else {
+            self.senses
+                .as_ref()
+                .map(|s| s.calendar.at(self.elapsed_moves).days)
+        };
+        days.unwrap_or(self.elapsed_moves / (86_400 * u64::from(MOVES_PER_TURN)))
     }
 
     /// Entering a building does not grant credit for its other sections.
@@ -253,7 +259,7 @@ impl World<'_> {
         })
     }
 
-    /// A map visit or contact is ready to report to the original giver.
+    /// The active objective is ready to report to the original giver.
     pub fn quest_ready(&self, giver: u32) -> bool {
         self.npc(giver)
             .and_then(|n| n.quest.as_ref())
@@ -308,6 +314,9 @@ impl World<'_> {
             .and_then(|n| n.quest.as_ref())
             .and_then(|q| q.evidence.as_ref());
         match (goal, evidence) {
+            (Goal::Days(days), _) if self.in_wave(gates::NPC_MISSION_DAYS) => {
+                self.quest_days() >= u64::from(*days)
+            }
             (Goal::KillType(_), _) => self
                 .npc(giver)
                 .and_then(|n| n.quest.as_ref())

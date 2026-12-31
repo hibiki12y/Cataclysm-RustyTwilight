@@ -7,6 +7,22 @@ fn shelter() -> Session<'static> {
     campaign(None)
 }
 
+/// The same shelter without a ray of the sun.
+fn midnight() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        clock: crate::mission::ClockStart {
+            hour: Some(0),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
 /// A campaign of 0.208.0, where work keeps its ingredients on the floor and
 /// always runs at full speed.
 fn earlier() -> Session<'static> {
@@ -150,12 +166,12 @@ fn abandoning_work_releases_the_ingredients_and_is_replayable() {
     });
 }
 
-/// The shelter is dark, so the menu names light as the cause of the slow
-/// work. The lamp brings back full speed. The time on the screen is the time
+/// The shelter is dark at midnight, while by day the sun comes in through its
+/// windows. So the menu names light as the cause of the slow work. The lamp brings back full speed. The time on the screen is the time
 /// that the work takes, and light and lamp survive a save.
 #[test]
 fn the_menu_names_the_speed_and_what_changes_it() {
-    let mut dark = shelter();
+    let mut dark = midnight();
     dark.replay("+/pointy_stick.]").unwrap();
     shows(
         &dark,
@@ -166,7 +182,7 @@ fn the_menu_names_the_speed_and_what_changes_it() {
             ("(1/4)  ×2   heavy stick", "(1/4)  ×2   heavy stick"),
         ],
     );
-    let mut lit = shelter();
+    let mut lit = midnight();
     lit.replay("^+/pointy_stick.]").unwrap();
     screens(&lit, |lang, screen| {
         let line = lang.text("속도 100%", "Speed 100%");
@@ -234,9 +250,9 @@ fn the_menu_refuses_work_without_light_or_courage() {
         &game,
         &[
             ("속도 0%", "Speed 0%"),
-            ("사기", "Morale"),
+            ("의욕", "Morale"),
             (
-                "사기가 너무 낮아 제작할 수 없습니다.",
+                "의욕이 너무 낮아 제작할 수 없습니다.",
                 "Your morale is too low to craft this.",
             ),
         ],
@@ -513,7 +529,7 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
     game.replay("b").unwrap();
     screens(&game, |lang, screen| {
         assert!(
-            screen.contains(lang.text("독서", "Read")) && screen.contains("40 XP"),
+            screen.contains(lang.text("읽기", "Read")) && screen.contains("40 XP"),
             "{screen}"
         )
     });
@@ -531,6 +547,79 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
             "{screen}"
         )
     });
+}
+
+/// What: the client says that it is too dark to read. Why: a refusal without
+/// a reason does not tell a player to switch on a lamp. How: open a book at
+/// midnight with its own key, which spends nothing, and look at its row in the
+/// list of books. The lamp ends both refusals, and stopping halfway and
+/// putting it out brings them back. A martial arts manual is a book too, on
+/// the page of the item and on the page of manuals.
+#[test]
+fn a_dark_room_refuses_a_book_with_its_reason() {
+    use crate::client::{tests::Table, Command, Input, Refused};
+    use crt_core::crafting::ItemWork;
+    let words = [
+        (Language::Ko, "너무 어두워서 읽을 수 없습니다!"),
+        (Language::En, "It's too dark to read!"),
+    ];
+    let mut game = midnight();
+    let (data, _) = populated_catalog();
+    let manual = data.item_kind("manual_karate").unwrap();
+    let manual = game.mission.world.give_starting_item(manual).unwrap();
+    let refused = |game: &mut Session<'static>| {
+        let before = game.mission.world.elapsed_moves();
+        let error = game.replay(",56b").unwrap_err();
+        assert!(format!("{error:?}").contains(words[1].1), "{error:?}");
+        game.cancel();
+        // A player at the keys reads the reason, also after a second try.
+        let mut live = Session::new(game.mission.clone());
+        let mut desk = Table::new(&live);
+        desk.type_keys(",56", &mut live);
+        for _ in 0..2 {
+            let key = Input::Char('b');
+            desk.refused(Command::Press { key }, &mut live, Refused::NotNow);
+            for (language, text) in words {
+                let screen = sized_frame(&live, language, MIN_COLS, MIN_ROWS);
+                assert!(screen.contains(text), "{screen}");
+            }
+        }
+        for world in [&live.mission.world, &game.mission.world] {
+            assert_eq!(world.elapsed_moves(), before);
+        }
+        let book = game.mission.world.instance(56).unwrap();
+        for (language, text) in words {
+            let view = View {
+                language,
+                color: false,
+            };
+            assert_eq!(view.item_denial(game, "read", book).as_deref(), Some(text));
+        }
+    };
+    refused(&mut game);
+    game.replay("^").unwrap();
+    let recipes = data.recipe_catalog().unwrap();
+    let world = &mut game.mission.world;
+    let work = world.item_work_for(recipes, 56, ItemWork::Study, 600, &Default::default());
+    assert!(work.unwrap().remaining.is_some());
+    let book = game.mission.world.instance(56).unwrap();
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    assert_eq!(view.item_denial(&game, "read", book), None);
+    game.replay("^").unwrap();
+    refused(&mut game);
+    for keys in [format!(";{manual}b"), "@m.".to_owned()] {
+        let mut game = Session::new(game.mission.clone());
+        let error = game.replay(&keys).unwrap_err();
+        assert!(format!("{error:?}").contains(words[1].1), "{error:?}");
+        game.cancel();
+        game.replay(&format!("^;{manual}b")).unwrap();
+        assert!(game.mission.world.knows_style("style_karate"));
+    }
+    game.replay("^,56b").unwrap();
+    assert!(game.mission.work_report().unwrap().completed);
 }
 
 /// Select a worn bat and a newly sewn garment through both ordinary
@@ -724,7 +813,7 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
     game.key('l').unwrap();
     screens(&game, |lang, screen| {
         for hint in [
-            lang.text("탄피 배출", "Eject spent casing"),
+            lang.text("탄피 제거", "Eject spent casing"),
             lang.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate"),
             lang.text("정비 가능", "Ready for maintenance"),
             "1.00s",
@@ -783,12 +872,12 @@ fn split_armor_lists_every_group_of_parts() {
     for (id, ko, en) in [
         (
             vest,
-            "몸통 100%/13  양팔·양다리 40%/6",
+            "상체 100%/13  양팔·양다리 40%/6",
             "Torso 100%/13  Arms·Legs 40%/6",
         ),
         (
             suit,
-            "몸통·양팔 90%/5  양다리 30%/0",
+            "상체·양팔 90%/5  양다리 30%/0",
             "Torso·Arms 90%/5  Legs 30%/0",
         ),
     ] {
@@ -1237,7 +1326,7 @@ fn a_cleaning_tool_opens_the_gun_fault_list() {
     game.key('l').unwrap();
     shows(
         &game,
-        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+        &[("탄피 제거", "Eject spent casing"), ("1.00s", "1.00s")],
     );
 }
 
@@ -1706,6 +1795,11 @@ fn paused_book_work_shows_hint_report_and_start_line() {
         y: game.mission.world.player().y,
     };
     let _ = game.mission.world.spawn_monster(at, "mon_zombie");
+    // The import begins at one in the morning.
+    assert_eq!(
+        game.mission.world.apply(crt_core::Action::ToggleLight),
+        crt_core::Outcome::LightOn
+    );
     game.mission
         .item_work(book, crt_core::crafting::ItemWork::Study)
         .unwrap();

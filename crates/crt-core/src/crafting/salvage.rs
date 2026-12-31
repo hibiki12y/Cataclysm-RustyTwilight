@@ -190,8 +190,9 @@ impl SalvageCatalog {
             .min()
     }
 
-    /// The exact amounts before any loss, in the order of the product ids.
-    /// Every material counts in the share, also those that give nothing.
+    /// BN's `salvage_results`: the exact amounts before any loss, in the order
+    /// of the product ids. Every material counts in the share, also those that
+    /// give nothing. BN does not ask here which tools there are.
     pub fn yields<'a>(
         &self,
         materials: impl ExactSizeIterator<Item = &'a str>,
@@ -210,6 +211,27 @@ impl SalvageCatalog {
             *all.entry(product.clone()).or_insert(0.0) += weight_mg as f32 * share / one as f32;
         }
         all
+    }
+
+    /// The materials that BN's `prompt_warnings` names. `can_cut` says if a
+    /// tool for the material is there. BN is silent on a share that is too
+    /// light for one piece of the product.
+    pub fn without_tool<'a>(
+        &self,
+        materials: impl ExactSizeIterator<Item = &'a str>,
+        weight_mg: u64,
+        unit: impl Fn(&str) -> Option<u64>,
+        can_cut: impl Fn(&Scrap) -> bool,
+    ) -> Vec<&'a str> {
+        let share = weight_mg / (materials.len() as u64).max(1);
+        materials
+            .filter(|material| {
+                self.materials.get(*material).is_some_and(|scrap| {
+                    let one = scrap.product.as_deref().and_then(&unit);
+                    one.is_some_and(|one| one <= share) && !can_cut(scrap)
+                })
+            })
+            .collect()
     }
 
     /// BN's `moves_to_salvage`, which truncates after each material.
@@ -378,6 +400,34 @@ mod tests {
             floor(&yields, 0.95),
             [pair("kevlar_plate", 2), pair("plastic_chunk", 13)]
         );
+    }
+
+    /// What: a cut gives the shares of both materials, and BN names those
+    /// without a tool. Why: BN's `complete_salvage` never asks for the tools.
+    /// How: two materials give the same scrap but need different tools.
+    #[test]
+    fn a_missing_tool_is_named_but_costs_no_share() {
+        let table = SalvageCatalog::build(&[
+            json!({"type":"material","id":"a","salvaged_into":"scrap"}),
+            json!({"type":"material","id":"b","salvaged_into":"scrap"}),
+            json!({"type":"tool_quality","id":"A","salvagable_materials":["a"]}),
+            json!({"type":"tool_quality","id":"B","salvagable_materials":["b"]}),
+        ])
+        .unwrap();
+        let unit = |_: &str| Some(50);
+        let named = |weight| {
+            table.without_tool(["a", "b"].into_iter(), weight, unit, |s| {
+                s.qualities.contains("A")
+            })
+        };
+        assert_eq!(
+            table.yields(["a", "b"].into_iter(), 250, unit)["scrap"],
+            5.0
+        );
+        assert_eq!(named(250), ["b"]);
+        assert_eq!(named(100), ["b"]);
+        // BN does not warn of a share that is too small for one piece.
+        assert!(named(99).is_empty());
     }
 
     /// Why: acceptance line 1, skill changes only the chance of one loss of

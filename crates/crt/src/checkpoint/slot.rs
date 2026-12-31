@@ -7,6 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{Catalog, MOVES_PER_TURN};
@@ -46,6 +47,24 @@ fn regular_file(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e.into()),
     }
+}
+
+fn checkpoint_time(path: &Path) -> Option<SystemTime> {
+    let meta = path.symlink_metadata().ok()?;
+    (meta.is_file() && meta.len() > 0).then_some(meta.modified().ok()?)
+}
+
+/// Match the container launcher. A manual save wins a timestamp tie.
+/// Only offer nonempty regular files, never a path supplied by the browser.
+pub(crate) fn latest_save<P: AsRef<Path>>(
+    automatic: Option<P>,
+    manual: Option<P>,
+) -> Option<(P, SystemTime)> {
+    automatic
+        .into_iter()
+        .chain(manual)
+        .filter_map(|path| checkpoint_time(path.as_ref()).map(|time| (path, time)))
+        .max_by_key(|(_, time)| *time)
 }
 
 /// A newer release may add fields that prevent parsing the full file.
@@ -110,33 +129,6 @@ pub(super) fn load(path: &Path) -> Result<Checkpoint> {
     Ok(game)
 }
 
-/// A tutorial and a campaign never take the place of each other.
-pub(super) fn check_kind(path: &Path, bytes: &[u8], session: &Session) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Header {
-        game: Kind,
-    }
-    #[derive(serde::Deserialize)]
-    struct Kind {
-        #[serde(default)]
-        tutorial: bool,
-    }
-    if let Ok(Header { game }) = serde_json::from_slice(bytes) {
-        let tutorial = session.initial.tutorial().is_some();
-        ensure!(
-            game.tutorial == tutorial,
-            "{} holds a {}. Choose another file",
-            path.display(),
-            if game.tutorial {
-                "tutorial game"
-            } else {
-                "game that is not the tutorial"
-            }
-        );
-    }
-    Ok(())
-}
-
 /// A failed write leaves the old checkpoint in place. Remove only a
 /// temporary file this process created, including on validation errors.
 struct Pending {
@@ -153,8 +145,30 @@ impl Pending {
     }
 
     fn write(target: &Path, bytes: &[u8]) -> Result<Self> {
+        Self::write_after(target, bytes, None)
+    }
+
+    /// A launcher that compares timestamps must find the active alternate
+    /// slot's autosave even on filesystems with coarse modification times.
+    fn write_after(target: &Path, bytes: &[u8], after: Option<SystemTime>) -> Result<Self> {
         let (tmp, mut file) = Self::create(target)?;
         file.write_all(bytes)?;
+        if let Some(time) = after {
+            for step in [
+                Duration::from_nanos(1),
+                Duration::from_millis(1),
+                Duration::from_secs(2),
+            ] {
+                if file.metadata()?.modified()? > time {
+                    break;
+                }
+                file.set_modified(time.checked_add(step).context("save timestamp overflow")?)?;
+            }
+            ensure!(
+                file.metadata()?.modified()? > time,
+                "cannot order save timestamps"
+            );
+        }
         file.sync_all()?;
         Ok(tmp)
     }
@@ -187,23 +201,55 @@ impl Drop for Pending {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Game,
+    Tutorial,
+    /// Of the tutorial before the current one. Nothing writes over it.
+    FirstTutorial,
+}
+
+impl Kind {
+    fn of(session: &Session) -> Self {
+        match session.initial.tutorial() {
+            Some(_) => Self::Tutorial,
+            None => Self::Game,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
     len: u64,
     hash: u64,
-    tutorial: Option<bool>,
+    kind: Kind,
 }
 
 impl Stamp {
-    fn of(bytes: &[u8], tutorial: Option<bool>) -> Self {
+    fn of(bytes: &[u8], kind: Kind) -> Self {
         Self {
             len: bytes.len() as u64,
             hash: hash_bytes(bytes),
-            tutorial,
+            kind,
         }
     }
 
     fn matches(self, len: u64, hash: u64) -> bool {
         self.len == len && self.hash == hash
+    }
+
+    /// A tutorial and a campaign never take the place of each other.
+    fn check_kind(self, path: &Path, kind: Kind) -> Result<()> {
+        ensure!(
+            self.kind == kind,
+            "{} holds a {}. Choose another file",
+            path.display(),
+            match self.kind {
+                Kind::Tutorial => "tutorial game",
+                Kind::FirstTutorial => "game of an older tutorial",
+                Kind::Game => "game that is not the tutorial",
+            }
+        );
+        Ok(())
     }
 }
 
@@ -238,29 +284,16 @@ fn existing_cached(
     let stamp = Stamp {
         len,
         hash,
-        tutorial: Some(parsed.tutorial),
+        kind: match (parsed.first_tutorial(), parsed.tutorial) {
+            (true, _) => Kind::FirstTutorial,
+            (_, true) => Kind::Tutorial,
+            _ => Kind::Game,
+        },
     };
     if let Some(map) = cache {
         map.insert(path.to_path_buf(), stamp);
     }
     Ok(Some((bytes, stamp)))
-}
-
-fn check_kind_stamp(path: &Path, stamp: Stamp, session: &Session) -> Result<()> {
-    if let Some(saved_tutorial) = stamp.tutorial {
-        let tutorial = session.initial.tutorial().is_some();
-        ensure!(
-            saved_tutorial == tutorial,
-            "{} holds a {}. Choose another file",
-            path.display(),
-            if saved_tutorial {
-                "tutorial game"
-            } else {
-                "game that is not the tutorial"
-            }
-        );
-    }
-    Ok(())
 }
 
 pub struct Slot<'a> {
@@ -299,54 +332,21 @@ impl Slot<'_> {
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {
-        self.save_cached(session, None)
+        write_job(self.prepare(session, None)?, &mut BTreeMap::new())
     }
 
-    fn save_cached(
-        &self,
-        session: &Session,
-        mut cache: Option<&mut BTreeMap<PathBuf, Stamp>>,
-    ) -> Result<()> {
+    fn prepare(&self, session: &Session, previous: Option<&Path>) -> Result<WriteJob> {
         let backup = self.validate()?;
         let bytes = encode(self.data, session)?;
-        let tutorial = session.initial.tutorial().is_some();
-        let next_stamp = Stamp::of(&bytes, Some(tutorial));
-        let previous = existing_cached(self.path, cache.as_deref_mut())?;
-        if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(bytes.as_slice()) {
-            // P followed by exit, or a shared manual and automatic path.
-            return Ok(());
-        }
-        if let Some((old, stamp)) = &previous {
-            if stamp.tutorial.is_some() {
-                check_kind_stamp(self.path, *stamp, session)?;
-            } else {
-                check_kind(self.path, old, session)?;
-            }
-        }
-        let previous_backup = existing_cached(&backup, cache.as_deref_mut())?;
-        let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
-        let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
-        let next = Pending::write(self.path, &bytes)?;
-        if let Some((old, old_stamp)) = &previous {
-            let written = Pending::write(&backup, old)?.publish(&backup, prev_bak_bytes);
-            if let Some(map) = cache.as_deref_mut() {
-                if written.is_ok() {
-                    map.insert(backup.clone(), *old_stamp);
-                } else {
-                    map.remove(&backup);
-                }
-            }
-            written?;
-        }
-        let published = next.publish(self.path, prev_bytes);
-        if let Some(map) = cache {
-            if published.is_ok() {
-                map.insert(self.path.to_path_buf(), next_stamp);
-            } else {
-                map.remove(self.path);
-            }
-        }
-        published
+        Ok(WriteJob {
+            path: self.path.to_owned(),
+            backup,
+            stamp: Stamp::of(&bytes, Kind::of(session)),
+            bytes,
+            after: previous
+                .filter(|path| *path != self.path)
+                .and_then(checkpoint_time),
+        })
     }
 }
 
@@ -396,7 +396,7 @@ struct WriteJob {
     backup: PathBuf,
     bytes: Vec<u8>,
     stamp: Stamp,
-    tutorial: bool,
+    after: Option<SystemTime>,
 }
 
 struct AsyncWriter {
@@ -406,29 +406,28 @@ struct AsyncWriter {
     outstanding: bool,
 }
 
+/// Manual, periodic and exit saves use the same publication rules, whether
+/// the caller writes immediately or sends the work to the background thread.
 fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
     let previous = existing_cached(&job.path, Some(cache))?;
-    if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(job.bytes.as_slice()) {
-        return Ok(());
-    }
-    if let Some((_, stamp)) = &previous {
-        if let Some(saved_tutorial) = stamp.tutorial {
-            ensure!(
-                saved_tutorial == job.tutorial,
-                "{} holds a {}. Choose another file",
-                job.path.display(),
-                if saved_tutorial {
-                    "tutorial game"
-                } else {
-                    "game that is not the tutorial"
+    if let Some((old, stamp)) = &previous {
+        stamp.check_kind(&job.path, job.stamp.kind)?;
+        if *old == job.bytes {
+            // A replay can return to exactly the previous checkpoint. Make
+            // it the resume target without rotating a distinct backup.
+            if let Some(time) = job.after {
+                if job.path.symlink_metadata()?.modified()? <= time {
+                    Pending::write_after(&job.path, &job.bytes, job.after)?
+                        .publish(&job.path, Some(old))?;
                 }
-            );
+            }
+            return Ok(());
         }
     }
     let previous_backup = existing_cached(&job.backup, Some(cache))?;
     let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
     let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
-    let next = Pending::write(&job.path, &job.bytes)?;
+    let next = Pending::write_after(&job.path, &job.bytes, job.after)?;
     if let Some((old, old_stamp)) = &previous {
         let written = Pending::write(&job.backup, old)?.publish(&job.backup, prev_bak_bytes);
         if written.is_ok() {
@@ -448,6 +447,7 @@ fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> 
 }
 
 pub struct Autosave<'a> {
+    primary: &'a Path,
     slot: Option<Slot<'a>>,
     saved_at: u64,
     zone: String,
@@ -497,15 +497,12 @@ impl<'a> Autosave<'a> {
         }
         // Refuse at the start, not when the game is over and must be saved.
         for slot in slot.iter().chain([manual]) {
-            if let Some((old, stamp)) = existing_cached(slot.path, Some(&mut verified))? {
-                if stamp.tutorial.is_some() {
-                    check_kind_stamp(slot.path, stamp, session)?;
-                } else {
-                    check_kind(slot.path, &old, session)?;
-                }
+            if let Some((_, stamp)) = existing_cached(slot.path, Some(&mut verified))? {
+                stamp.check_kind(slot.path, Kind::of(session))?;
             }
         }
         Ok(Self {
+            primary: manual.path,
             slot,
             saved_at: session.mission.world.elapsed_moves(),
             zone: session.mission.world.active_zone().to_owned(),
@@ -554,17 +551,7 @@ impl<'a> Autosave<'a> {
             return Ok(());
         };
         self.flush()?;
-        let backup = slot.validate()?;
-        let bytes = encode(slot.data, session)?;
-        let tutorial = session.initial.tutorial().is_some();
-        let stamp = Stamp::of(&bytes, Some(tutorial));
-        let job = WriteJob {
-            path: slot.path.to_path_buf(),
-            backup,
-            bytes,
-            stamp,
-            tutorial,
-        };
+        let job = slot.prepare(session, Some(self.primary))?;
         let mut guard = self.writer.borrow_mut();
         if guard.is_none() {
             let (tx, rx_job) = std::sync::mpsc::sync_channel::<WriteJob>(1);
@@ -638,6 +625,11 @@ impl<'a> Autosave<'a> {
         Ok(())
     }
 
+    /// Whether the background thread still has a save to finish.
+    fn writing(&self) -> bool {
+        self.writer.borrow().as_ref().is_some_and(|w| w.outstanding)
+    }
+
     fn poll_background(&mut self) -> Result<()> {
         let outcome = {
             let mut guard = self.writer.borrow_mut();
@@ -705,6 +697,11 @@ impl<'a> Autosave<'a> {
             return Ok(());
         }
         self.poll_background()?;
+        // A slow disk can hold the last save for seconds. The game goes on, and
+        // the first input after that save makes the next one if it is due.
+        if self.writing() {
+            return Ok(());
+        }
         if self.retry_needed
             || self.zone != zone
             || now.saturating_sub(self.saved_at) >= u64::from(MOVES_PER_TURN) * 60
@@ -716,7 +713,7 @@ impl<'a> Autosave<'a> {
             {
                 self.save_background(session)
             } else {
-                self.save(session)
+                self.save_for_resume(session, Some(self.primary))
             };
             if let Err(err) = saved {
                 self.retry_needed = true;
@@ -733,23 +730,40 @@ impl<'a> Autosave<'a> {
     /// session's verified `(len, hash)` stamp cache instead of re-parsing
     /// previously validated files from disk.
     pub(crate) fn save_slot(&self, slot: &Slot<'_>, session: &Session) -> Result<()> {
+        self.save_slot_after(slot, session, None)
+    }
+
+    /// A player who explicitly saves slot one has chosen it for the next
+    /// resume, including when its bytes already match the current game.
+    pub(crate) fn save_primary(&self, slot: &Slot<'_>, session: &Session) -> Result<()> {
+        self.save_slot_after(slot, session, self.slot.as_ref().map(|s| s.path))
+    }
+
+    fn save_slot_after(
+        &self,
+        slot: &Slot<'_>,
+        session: &Session,
+        previous: Option<&Path>,
+    ) -> Result<()> {
         self.flush()?;
+        let job = slot.prepare(session, previous)?;
         let mut cache = self
             .verified
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot.save_cached(session, Some(&mut cache))
+        write_job(job, &mut cache)
     }
 
     /// Both interactive exits and successful headless replays pass here.
     pub fn save(&self, session: &Session) -> Result<()> {
-        self.flush()?;
+        self.save_for_resume(session, None)
+    }
+
+    /// A new character, resumed autosave or alternate slot takes priority
+    /// over an inactive first slot, even if the system clock moved back.
+    pub(crate) fn save_for_resume(&self, session: &Session, primary: Option<&Path>) -> Result<()> {
         if let Some(slot) = &self.slot {
-            let mut cache = self
-                .verified
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            slot.save_cached(session, Some(&mut cache))
+            self.save_slot_after(slot, session, primary)
                 .with_context(|| format!("autosaving {}", slot.path.display()))?;
         }
         Ok(())

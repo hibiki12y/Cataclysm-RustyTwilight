@@ -161,7 +161,7 @@ impl<'a> World<'a> {
         if !self.turrets_enabled() || v.zone != self.active_zone() || v.folded_item.is_some() {
             return Vec::new();
         }
-        let is_turret = |p: &VehiclePart| fleet.data.parts()[&p.part].flags.contains("TURRET");
+        let is_turret = |p: &VehiclePart| fleet.data.part_def(p).flags.contains("TURRET");
         v.parts
             .iter()
             .enumerate()
@@ -203,9 +203,7 @@ impl<'a> World<'a> {
             Some(id) => self.mounted_stats(id, kind),
             None if self.gun_mods_enabled() => {
                 let parts: Vec<_> = catalog.default_mods(kind).collect();
-                catalog
-                    .assembled_mounted(kind, &parts, self.gun_mod_rules())
-                    .ok()
+                self.assembled_on_mount(kind, &parts).ok()
             }
             None => Some(Cow::Borrowed(plain)),
         }
@@ -239,7 +237,7 @@ impl<'a> World<'a> {
             .filter_map(|name| catalog.item_kind(name))
             .filter(|&kind| {
                 catalog
-                    .turret_ammo(kind)
+                    .loaded_ammo(kind)
                     .is_some_and(|round| gun.stats.accepts_ammo(round))
             })
             .collect()
@@ -402,7 +400,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn turret_range(&self, at: TurretRef, gun: &TurretGun<'_>) -> u16 {
         let round = self
             .turret_round(at, gun)
-            .and_then(|kind| self.map.catalog().turret_ammo(kind));
+            .and_then(|kind| self.map.catalog().loaded_ammo(kind));
         crate::Catalog::turret_range(&gun.stats, round)
     }
 
@@ -607,7 +605,7 @@ impl<'a> World<'a> {
             let Some(prototype) = data.prototypes().get(&v.prototype) else {
                 continue;
             };
-            for mount in &prototype.parts {
+            for mount in prototype.deck(v.level()) {
                 let chance = mount.extra.get::<u64>("ammo")?.unwrap_or(0);
                 if chance == 0 {
                     continue;
@@ -891,7 +889,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
                 .context("unknown turret gun")?;
             let round = catalog
                 .item_kind(liquid)
-                .and_then(|kind| catalog.turret_ammo(kind));
+                .and_then(|kind| catalog.loaded_ammo(kind));
             ensure!(
                 definition.flags.contains("USE_TANKS")
                     && round.is_some_and(|r| gun.accepts_ammo(r)),

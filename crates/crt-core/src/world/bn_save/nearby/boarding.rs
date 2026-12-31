@@ -1,7 +1,7 @@
 //! Join the map's passenger flags to the independently saved avatar and NPCs.
 //! BN clears passenger_flag when someone gets out but can leave passenger_id.
 use super::{Abs, BnSave, Inventory, Nearby, Point};
-use crate::Direction;
+use crate::{world::vehicles::AIR_SPEEDS, Direction};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +20,9 @@ pub(super) struct Motion {
     pub floating: bool,
     pub vertical_velocity: i32,
     pub is_locked: bool,
+    /// The driver sits on an upper deck and takes the wheel there later.
+    #[serde(skip)]
+    pub steered_above: bool,
     #[serde(skip)]
     pub claims: Vec<(usize, Option<i32>, i32)>,
 }
@@ -59,9 +62,10 @@ impl Boarding {
         ensure!(
             self.avatar > 0
                 && seat(self.seat) == Some(at)
-                && (-2..=4).contains(&self.speed)
-                && (self.speed == 0 || self.engine_on)
-                && (!self.engine_on || self.controlling)
+                && (area.origin[2] > 0 && AIR_SPEEDS.contains(&self.speed)
+                    || (-2..=4).contains(&self.speed)
+                        && (self.speed == 0 || self.engine_on)
+                        && (!self.engine_on || self.controlling))
                 && !(self.controlling && self.locked)
                 && self.passengers.len() <= area.actors.residents.len()
                 && !area.actors.residents.iter().any(|n| n.id == self.avatar)
@@ -223,6 +227,7 @@ impl Nearby {
             else {
                 continue;
             };
+            let controls = controls && !motion.steered_above;
             let car = source.chassis(i as u32 + 1);
             // Who does not steer and has no seat stands there like anybody.
             if !controls && source.parked() && car.native_floor(data, here) {
@@ -235,13 +240,21 @@ impl Nearby {
             if controls && !controlling {
                 inventory.warnings.insert("Saved controls were locked, damaged or unavailable. The survivor starts as a passenger.".into());
             }
-            let engine_on = motion.engine_on && controlling && car.native_powered(data);
+            // Above the ground an engine without a pilot goes on: to turn it
+            // off would drop everybody.
+            let airspeed = (motion.flying && self.origin[2] > 0)
+                .then(|| car.native_airspeed(data, motion.velocity))
+                .flatten();
+            let engine_on =
+                motion.engine_on && (controlling || airspeed.is_some()) && car.native_powered(data);
             let supported = !motion.skidding
                 && !motion.falling
                 && !motion.flying
                 && !motion.floating
                 && motion.vertical_velocity == 0;
-            let speed = if engine_on && supported {
+            let speed = if let Some(airspeed) = airspeed {
+                airspeed
+            } else if engine_on && supported {
                 car.native_speed(data, inventory.data, motion.velocity)
             } else {
                 0
@@ -251,7 +264,7 @@ impl Nearby {
                     "Saved vehicle engine turned off. No usable driver or drive power.".into(),
                 );
             }
-            if motion.velocity != 0 {
+            if motion.velocity != 0 && airspeed.is_none() {
                 inventory.warnings.insert(format!(
                     "Saved vehicle velocity {} cm/s converts to {speed} squares per second after rounding and land speed limits. Unsupported motion stops.",
                     motion.velocity

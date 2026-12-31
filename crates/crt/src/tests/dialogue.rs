@@ -1,7 +1,7 @@
 //! The list of a whole conversation, played as a client plays it, with the
 //! residents of the data.
 use crt_core::{
-    community::{NpcAction, QuestStatus, TalkReply, TalkTrial},
+    community::{NpcAction, QuestStatus, Speech, TalkReply, TalkTrial},
     Action, Direction, Survivor, Wave,
 };
 use serde_json::{json, Value};
@@ -22,6 +22,7 @@ use crate::{
     },
     messages::Message,
     mission::{CampaignRules, Start},
+    translate::Tongue,
     view::{
         community::topics,
         marks::Tone,
@@ -202,7 +203,7 @@ fn a_dangerous_reply_needs_y() {
     assert!(encode(&game) == before);
     let locked = list(&game, Language::En).rows[0].clone();
     assert!(!locked.enabled);
-    assert!(locked.detail.contains("Not in CRT yet: flee"), "{locked:?}");
+    assert!(locked.detail.contains("Not in CRT yet."), "{locked:?}");
     table.done(command('y'), &mut game);
     assert!(game.mission.world.npc(id).unwrap().hostile);
     assert_eq!(game.mode, Mode::Move);
@@ -516,7 +517,7 @@ fn a_filter_without_a_find_fits() {
         game.key(c).unwrap();
     }
     for frame in frames(&game) {
-        assert!(frame.contains("Nothing found.") || frame.contains("찾은 항목이 없습니다."));
+        assert!(frame.contains("Nothing found.") || frame.contains("아무것도 찾지 못했습니다."));
     }
     game.key('\n').unwrap();
     frames(&game);
@@ -564,6 +565,7 @@ fn a_lie_and_a_helpless_reply_have_their_rows() {
     let world = &game.mission.world;
     let reply = TalkReply {
         text: "Trust me.".into(),
+        speech: "Trust me.".into(),
         trial: Some((TalkTrial::Lie, 10)),
         locked: None,
         hostile: false,
@@ -668,4 +670,77 @@ fn a_reply_that_gives_a_mission_starts_and_ends_it() {
             .sum::<u32>()
     };
     assert_eq!(coins(&game), 8, "the reward of the data");
+}
+
+fn hangul(text: &str) -> bool {
+    text.chars().any(|c| ('가'..='힣').contains(&c))
+}
+
+/// Walk through talks with the first reply of each topic. A web game without
+/// translation files must show every line and reply in Korean, with the words
+/// of all tags in place. The save, the English screen and the ids of the
+/// replies must not know about it, and a loaded game must show the same Korean.
+#[test]
+fn a_whole_talk_is_korean_without_translation_files() {
+    let ko = Tongue::bundled_korean();
+    for template in [
+        "evac_broker",
+        "evac_merchant",
+        "isherwood_jack",
+        "NPC_scrap_trader",
+        "ranch_scavenger_1",
+        "refugee_FatimaalJadir",
+        "robofac_merc_1",
+        "survivor_cop",
+    ] {
+        let (mut game, id) = talk_with(template);
+        for _ in 0..8 {
+            if game.mission.world.talking_to() != Some(id) {
+                break;
+            }
+            let view = game.mission.world.conversation(id).unwrap();
+            assert!(!hangul(&view.line), "{template}: the rules stay English");
+            let (korean, english) = (list(&game, ko), list(&game, Language::En));
+            let ids = |list: &ListPanel| list.rows.iter().map(|r| r.id).collect::<Vec<_>>();
+            assert_eq!(ids(&korean), ids(&english));
+            let passage = korean.passage.as_ref().unwrap();
+            let rows = korean.rows.iter().map(|row| &row.cells[0]);
+            for text in passage.paragraphs.iter().chain(rows) {
+                let mute = !text.chars().any(char::is_alphabetic);
+                assert!(hangul(text) || mute, "{template}: {text}");
+                let open = ["<", "%s", "????"].iter().any(|mark| text.contains(mark));
+                assert!(!open, "{template}: {text}");
+            }
+            let loaded = list(&reload(&game), ko);
+            assert_eq!(loaded.passage.unwrap().paragraphs, passage.paragraphs);
+            assert_eq!(loaded.rows, korean.rows);
+            assert!(!hangul(&String::from_utf8_lossy(&encode(&game))));
+            let Some(row) = korean.rows.iter().find(|row| row.enabled && !row.danger) else {
+                break;
+            };
+            game.pick("talk", row.id, '.').unwrap();
+        }
+    }
+}
+
+/// Bright Nights has two Korean versions of the broker's story, one for each
+/// gender. The table must keep both, and the gender of the speaker chooses.
+#[test]
+fn the_gender_of_the_speaker_chooses_the_korean_line() {
+    let data = &checkout().0;
+    let catalog = data.community_catalog().unwrap();
+    let texts = catalog.speech_texts();
+    let story = texts
+        .iter()
+        .find(|t| t.starts_with("I oversee the food stocks"));
+    let mut speech = Speech::from(*story.unwrap());
+    let man = Tongue::bundled_korean().speech_with(data, &str::to_owned, &speech);
+    speech.woman = true;
+    let woman = Tongue::bundled_korean().speech_with(data, &str::to_owned, &speech);
+    assert!(hangul(&man) && hangul(&woman));
+    assert_ne!(man, woman);
+    assert_eq!(
+        speech.text(),
+        Language::En.speech_with(data, &str::to_owned, &speech)
+    );
 }

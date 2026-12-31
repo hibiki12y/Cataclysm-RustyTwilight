@@ -16,7 +16,9 @@ use crate::character::CuffsState;
 use crate::random::Random;
 use crate::world::consumption::DoseNote;
 use crate::world::gates;
-use crate::{BodyPart, FieldKind, InjuryKind, MonsterCondition, Point, UseAction, UseRule};
+use crate::{
+    BodyPart, Direction, FieldKind, InjuryKind, MonsterCondition, Point, UseAction, UseRule,
+};
 
 pub(in crate::world) const TAZER: &str = "TAZER";
 pub(in crate::world) const TAZER2: &str = "TAZER2";
@@ -36,7 +38,6 @@ const EHANDCUFFS_SHOCK_PENALTY: u32 = 50;
 const EHANDCUFFS_SIREN_VOLUME: u8 = 70;
 const EHANDCUFFS_DEAD_VOLUME: u8 = 40;
 const MINUTE_SECONDS: u64 = 60;
-const BIO_SHOCK_ID: &str = "bio_shock";
 
 /// Outcome of using a directional combat tool (`tazer`, `tazer2`, `extinguisher`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -255,6 +256,39 @@ impl<'a> World<'a> {
         let damage = rng_range(&mut rng, 5, 25) as u16;
         let _ = self.hurt_monster(index, damage);
         Ok((CombatToolOutcome::Shocked { damage }, TAZER_MOVES))
+    }
+
+    /// BN `iuse::throwable_extinguisher_act`: heat sets the thrown thing off.
+    pub(in crate::world) fn quench_thrown(&mut self, id: u64, at: Point) {
+        const BANG: u8 = 90;
+        let ready = self.in_wave(gates::F_SITE_WORK)
+            && self.fire_intensity(at) > 0
+            && self
+                .instance(id)
+                .and_then(|it| self.item_definition(it.kind))
+                .is_some_and(|def| def.use_actions.contains("THROWABLE_EXTINGUISHER_ACT"));
+        if !ready {
+            return;
+        }
+        self.dismiss_item(id);
+        let _ = self.emit_sound(at, BANG);
+        let mut rolls = self.combat_tool_rng(id, 0x4558_5449_4e47_0003);
+        self.damp_fire(at, 2);
+        for near in Direction::ALL
+            .into_iter()
+            .filter_map(|way| at.neighbor(way))
+        {
+            let open = self.map.at(near).is_some_and(|c| c.move_cost().is_some());
+            if open {
+                self.damp_fire(near, rng_range(&mut rolls, 0, 2) as u8);
+            }
+        }
+    }
+
+    fn damp_fire(&mut self, at: Point, steps: u8) {
+        for _ in 0..steps.min(self.fire_intensity(at)) {
+            self.reduce_fire(at);
+        }
     }
 
     fn apply_extinguisher(
@@ -575,20 +609,14 @@ impl<'a> World<'a> {
             return;
         }
         let mut rng = self.combat_tool_rng(id, 0x4355_4646_5300_0004 ^ to);
-        if carried && self.bionic_active(BIO_SHOCK_ID) && rng.below(5) == 0 {
-            if let Some(cost) = self
-                .map
-                .catalog()
-                .bionic(BIO_SHOCK_ID)
-                .map(|b| u64::from(b.activation_j))
-            {
-                if self.bionic_power_j() >= cost {
-                    self.change_implant_power(-i64::try_from(cost).unwrap_or(i64::MAX));
-                    self.clear_cuffs(id);
-                    self.push_dose_note(DoseNote::CuffsBionic);
-                    return;
-                }
-            }
+        if let Some(cost) = self
+            .electroshock_cost()
+            .filter(|_| carried && rng.below(5) == 0)
+        {
+            self.drain_bionic_power_j(cost);
+            self.clear_cuffs(id);
+            self.push_dose_note(DoseNote::CuffsBionic);
+            return;
         }
         if to / MINUTE_SECONDS > from / MINUTE_SECONDS {
             self.noise(at, EHANDCUFFS_SIREN_VOLUME, self.elapsed_moves);
@@ -742,6 +770,29 @@ mod tests {
         assert_eq!(report.moves, EXTINGUISHER_MOVES);
         assert!(w.fire_intensity(target) < before_fire);
         assert_eq!(w.power(ext).unwrap().1, before_charges - 1);
+    }
+
+    /// What: a thrown extinguisher goes off in a fire and puts it down by two
+    /// steps, and stays whole on a square without fire. Why: BN
+    /// `throwable_extinguisher_act`. How: throw one on each kind of square.
+    #[test]
+    fn a_thrown_extinguisher_goes_off_in_a_fire() {
+        let data = catalog();
+        let mut w = yard(&data, &[".....", ".....", "....."], Point { x: 1, y: 1 });
+        w.enable_environment(crate::Calendar::new(0, 8, 91).unwrap(), 0)
+            .unwrap();
+        let (fire, dry) = (Point { x: 3, y: 1 }, Point { x: 1, y: 2 });
+        for _ in 0..3 {
+            w.light_fire(fire);
+        }
+        let before = w.fire_intensity(fire);
+        let mut left = |at| {
+            let id = w.place_single_by_id(at, "throw_extinguisher").unwrap();
+            w.quench_thrown(id, at);
+            (w.instance(id).is_some(), w.fire_intensity(at))
+        };
+        assert_eq!(left(dry), (true, 0));
+        assert_eq!(left(fire), (false, before.saturating_sub(2)));
     }
 
     /// Pheromone spends charges and calms zombies in radius without making them friendly.

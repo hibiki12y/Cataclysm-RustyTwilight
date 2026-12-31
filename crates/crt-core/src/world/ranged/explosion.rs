@@ -4,8 +4,10 @@
 mod cookoff;
 mod damage;
 mod fling;
+mod sights;
 
 pub(in crate::world) use damage::{Contact, Frame};
+pub use sights::{BlastKind, BlastSight, BombCry, BombSound};
 
 use super::{ActiveExplosive, RangedReport};
 use crate::{
@@ -519,7 +521,18 @@ impl World<'_> {
 
     fn apply_blast(&mut self, blast: Blast, now: u64, frame: Frame, queue: &mut BlastQueue) {
         queue.started += 1;
-        let rider = frame.rider;
+        self.see_blast(&blast);
+        // The reserved return square on a map hosting an edge attack is empty.
+        // Its survivor is reached by the part of this wave on the next map.
+        let frame = if self.zones.edge.is_some() {
+            self.capture_edge_sight();
+            Frame {
+                rider: None,
+                ..frame
+            }
+        } else {
+            frame
+        };
         let damaging = self.blast_damage_enabled();
         let Blast {
             center,
@@ -531,10 +544,18 @@ impl World<'_> {
         // The loudness of a death follows its own pressure. Tools and shells
         // keep the volume earlier campaigns were played with.
         let volume = volume.unwrap_or(match source {
+            // BN counts the strongest part, and fire is less loud.
+            Source::Survivor | Source::Nobody | Source::Item(_)
+                if self.in_wave(crate::world::gates::COMBAT_ARMED_BOMBS) =>
+            {
+                let base = stats.damage.max(stats.fragment_damage);
+                let extra = if fiery { 70 } else { 90 };
+                base.saturating_add(extra).min(191) as u8
+            }
             Source::Survivor | Source::Nobody | Source::Item(_) => 150,
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         });
-        self.noise(center, volume, now);
+        self.bomb_noise(center, volume, now, BombSound::Blast(volume));
         #[cfg(feature = "lua")]
         self.lua_explosion_start(center, stats.damage as i32, stats.radius as i32, fiery);
         if damaging {
@@ -580,12 +601,17 @@ impl World<'_> {
                 Some((m.spawn_index, distance))
             })
             .collect();
-        let rider = rider.and_then(|p| self.exposed(center, p, extent));
+        let rider = if self.zones.edge.is_some() {
+            self.edge_blast_distance(center, extent)
+        } else {
+            frame.rider.and_then(|p| self.exposed(center, p, extent))
+        };
         for (slot, distance) in caught {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
             let actor = &self.zombies[index];
+            let seen = self.zones.edge.is_none() || self.can_see(actor.position);
             let defenses = self.monster_defenses(actor);
             let profile = defenses.as_deref();
             let mut report = source.report(Combatant::Monster(actor.kind.id().to_owned()));
@@ -638,7 +664,7 @@ impl World<'_> {
                         world.hit_in(index, damage, KillCredit::Other, queue)
                     }
                 });
-                if self.combat_enabled() && outcome != Outcome::Blocked {
+                if seen && self.combat_enabled() && outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }
             }
@@ -646,50 +672,54 @@ impl World<'_> {
         if let Some(distance) = rider {
             if !self.combat_enabled() {
                 // A simple world has a single health pool and no worn armor.
-                self.receive_damage(
-                    BodyPart::Torso,
-                    wave(stats, distance, 0),
-                    crate::InjuryKind::Bash,
-                );
+                self.with_survivor_area(|world| {
+                    world.receive_damage(
+                        BodyPart::Torso,
+                        wave(stats, distance, 0),
+                        crate::InjuryKind::Bash,
+                    );
+                });
                 return;
             }
-            // BN applies fragments before pressure and rolls the latter separately
-            // for vital parts (50–100%) and limbs (75–125%).
-            if distance <= stats.fragment_range && stats.fragment_damage > 0 {
-                for part in BodyPart::MAIN {
-                    self.blast_part(
-                        &source,
-                        part,
-                        stats.fragment_type,
-                        stats.fragment_damage,
-                        stats.fragment_armor_percent,
-                    );
+            self.with_survivor_area(|world| {
+                // BN applies fragments before pressure and rolls the latter separately
+                // for vital parts (50–100%) and limbs (75–125%).
+                if distance <= stats.fragment_range && stats.fragment_damage > 0 {
+                    for part in BodyPart::MAIN {
+                        world.blast_part(
+                            &source,
+                            part,
+                            stats.fragment_type,
+                            stats.fragment_damage,
+                            stats.fragment_armor_percent,
+                        );
+                    }
                 }
-            }
-            let base = u32::from(wave(stats, distance, 0));
-            if base > 0 {
-                for part in BodyPart::MAIN {
-                    let (low, high, armor) = if part.is_vital() {
-                        (base / 2, base, 50)
-                    } else {
-                        (base * 3 / 4, base * 5 / 4, 40)
-                    };
-                    let rolls = match &mut source {
-                        Source::Survivor | Source::Nobody | Source::Item(_) => {
-                            &mut self.ranged_state().rolls
-                        }
-                        Source::Monster { rolls, .. } => rolls,
-                    };
-                    let damage = low + rolls.below(u64::from(high - low) + 1) as u32;
-                    self.blast_part(
-                        &source,
-                        part,
-                        DamageType::Bash,
-                        damage.min(u32::from(u16::MAX)) as u16,
-                        armor,
-                    );
+                let base = u32::from(wave(stats, distance, 0));
+                if base > 0 {
+                    for part in BodyPart::MAIN {
+                        let (low, high, armor) = if part.is_vital() {
+                            (base / 2, base, 50)
+                        } else {
+                            (base * 3 / 4, base * 5 / 4, 40)
+                        };
+                        let rolls = match &mut source {
+                            Source::Survivor | Source::Nobody | Source::Item(_) => {
+                                &mut world.ranged_state().rolls
+                            }
+                            Source::Monster { rolls, .. } => rolls,
+                        };
+                        let damage = low + rolls.below(u64::from(high - low) + 1) as u32;
+                        world.blast_part(
+                            &source,
+                            part,
+                            DamageType::Bash,
+                            damage.min(u32::from(u16::MAX)) as u16,
+                            armor,
+                        );
+                    }
                 }
-            }
+            });
         }
         self.apply_nuclear_tear(center, stats.damage, stats.radius);
     }

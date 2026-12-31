@@ -9,7 +9,10 @@ pub(crate) use snapshot::MapDelta;
 pub(crate) use route::Deck;
 pub use route::Route;
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
 
@@ -66,6 +69,18 @@ impl Cell<'_> {
         !self.furniture.is_some_and(|f| f.id == "f_safe_c")
     }
 
+    /// An opaque fixture can give a view of the next area without a walkable exit.
+    pub(crate) fn has_peek_opening(self) -> bool {
+        matches!(
+            self.furniture
+                .unwrap_or(self.terrain)
+                .site
+                .examine
+                .as_deref(),
+            Some("door_peephole" | "curtains")
+        )
+    }
+
     pub fn transparent(self) -> bool {
         use crate::catalog::flags::TileFlags;
         self.terrain.flag_bits.has(TileFlags::TRANSPARENT)
@@ -84,6 +99,23 @@ pub enum Distance {
 }
 
 impl Distance {
+    /// BN `rl_dist`. Circular distances round, so a circle has no steps
+    /// where the root is cut to a whole square.
+    pub(crate) fn between(self, a: Point, b: Point) -> u16 {
+        self.length(a.x.abs_diff(b.x), a.y.abs_diff(b.y))
+    }
+
+    /// The same for the two sides of an offset.
+    pub(crate) fn length(self, dx: u16, dy: u16) -> u16 {
+        match self {
+            Self::Square => dx.max(dy),
+            Self::Circular => {
+                let (x, y) = (f64::from(dx), f64::from(dy));
+                ((x * x + y * y).sqrt() + 0.5) as u16
+            }
+        }
+    }
+
     pub(crate) fn cost(self, start: u16, end: u16, diagonal: bool) -> u32 {
         // map::combined_movecost multiplies before dividing, including on odd sums.
         let factor = if diagonal && self == Self::Circular {
@@ -115,6 +147,9 @@ pub(crate) struct NativeFloor {
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
     /// Saved ceiling exposure, one 12-bit row per submap row.
     pub(crate) sky: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
+    /// The squares with nothing above them, where [`Self::sky`] cannot tell
+    /// it: that mask closes over a roof of two squares. Older imports have none.
+    pub(crate) bare: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
     /// Constructions that BN had begun, by rows and then columns. Behind an
     /// own `Arc`, because each roof change copies the floor.
     pub(crate) sites: std::sync::Arc<Vec<(Point, sites::SavedSite)>>,
@@ -170,6 +205,13 @@ pub struct Map<'a> {
     altered: std::collections::BTreeMap<usize, Cell<'a>>,
     /// Monotonic counter bumped whenever cells or passages mutate. Transient (not serialized).
     topology_epoch: u64,
+    /// See [`Map::stamp`]. Transient too.
+    stamp: u64,
+}
+
+fn next_stamp() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl<'a> Map<'a> {
@@ -217,6 +259,7 @@ impl<'a> Map<'a> {
             daylit: Default::default(),
             altered: Default::default(),
             topology_epoch: 0,
+            stamp: next_stamp(),
         }
     }
 
@@ -224,22 +267,32 @@ impl<'a> Map<'a> {
         self.topology_epoch
     }
 
+    /// Two maps with the same stamp have the same tiles, ceilings and level. Clones
+    /// keep it until one of them changes. It only names what is cached, so it
+    /// must not reach a rule or a save.
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Tiles, ceilings or the level changed.
+    pub(crate) fn touch(&mut self) {
+        self.topology_epoch = self.topology_epoch.wrapping_add(1);
+        self.stamp = next_stamp();
+    }
+
     /// Put a hand-drawn floor one level under the ground, where it is dark.
     pub fn bury(&mut self) {
-        let was_ground = self.elevation == 0;
-        self.elevation = -1;
-        if was_ground {
-            self.rebuild_passages();
-        }
+        self.set_elevation(-1);
     }
 
     /// A single-floor preview uses raw BN movement costs. On an actual
     /// upper level, air is transparent but cannot support a standing actor.
     pub(crate) fn set_elevation(&mut self, z: i8) {
-        let flip = (self.elevation == 0) != (z == 0);
-        self.elevation = z;
-        if flip {
+        let before = std::mem::replace(&mut self.elevation, z);
+        if (before == 0) != (z == 0) {
             self.rebuild_passages();
+        } else if before != z {
+            self.touch();
         }
     }
 
@@ -287,15 +340,38 @@ impl<'a> Map<'a> {
         self.overhead.get(&(p.x, p.y)).copied()
     }
 
+    /// Imported ceilings already include BN's 3×3 check on the floor above.
+    /// A submap without a saved ceiling still uses the terrain around the actor.
+    pub(crate) fn saved_outside(&self, p: Point) -> Option<bool> {
+        let rows = self.native.as_ref()?.sky.get(&(p.x / 12, p.y / 12))?;
+        Some(rows[usize::from(p.y % 12)] & (1 << (p.x % 12)) != 0)
+    }
+
     pub(crate) fn admits_daylight(&self, p: Point) -> bool {
-        if let Some(rows) = self
-            .native
-            .as_ref()
-            .and_then(|n| n.sky.get(&(p.x / 12, p.y / 12)))
-        {
-            return rows[(p.y % 12) as usize] & (1 << (p.x % 12)) != 0;
+        if let Some(outside) = self.saved_outside(p) {
+            return outside;
         }
         self.daylit.contains(&(p.x, p.y)) || self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
+    /// Whether nothing covers the square itself. The mask of an imported area
+    /// counts a square beside open sky as outside too (`outside_cache`), so
+    /// there every square around `p` has to be outside.
+    pub(crate) fn uncovered(&self, p: Point) -> bool {
+        let bare = self.native.as_ref().map(|n| &n.bare);
+        if let Some(rows) = bare.and_then(|b| b.get(&(p.x / 12, p.y / 12))) {
+            return rows[usize::from(p.y % 12)] & (1 << (p.x % 12)) != 0;
+        }
+        let masked = self
+            .native
+            .as_ref()
+            .is_some_and(|n| n.sky.contains_key(&(p.x / 12, p.y / 12)));
+        self.admits_daylight(p)
+            && (!masked
+                || Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| p.neighbor(d))
+                    .all(|q| self.at(q).is_none() || self.admits_daylight(q)))
     }
 
     pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
@@ -305,7 +381,7 @@ impl<'a> Map<'a> {
             self.daylit.remove(&(p.x, p.y))
         };
         if changed {
-            self.topology_epoch = self.topology_epoch.wrapping_add(1);
+            self.touch();
         }
     }
 
@@ -321,7 +397,7 @@ impl<'a> Map<'a> {
             }
         }
         if changed {
-            self.topology_epoch = self.topology_epoch.wrapping_add(1);
+            self.touch();
         }
     }
 
@@ -329,8 +405,11 @@ impl<'a> Map<'a> {
         self.elevation >= 0 && self.admits_daylight(p) && self.overhead_at(p).is_none()
     }
 
-    /// BN `!is_outside`: no open sky over the square or over one next to it.
-    pub(crate) fn inside(&self, p: Point) -> bool {
+    /// BN `!is_outside` reads the actor's square. Only expand an uncached roof edge.
+    pub fn inside(&self, p: Point) -> bool {
+        if let Some(outside) = self.saved_outside(p) {
+            return !outside;
+        }
         let near = Direction::ALL.into_iter().filter_map(|d| p.neighbor(d));
         !std::iter::once(p)
             .chain(near)
@@ -355,6 +434,25 @@ impl<'a> Map<'a> {
                 .terrain
                 .flag_bits
                 .has(crate::catalog::flags::TileFlags::NO_FLOOR)
+    }
+
+    /// Whether a survivor on foot can plainly step on this terrain or
+    /// furniture anywhere. A fact of the game data, not of any square.
+    pub fn plain_footing(catalog: &Catalog, id: &str) -> bool {
+        use crate::catalog::flags::TileFlags;
+        catalog.terrain(id).map_or_else(
+            || {
+                catalog
+                    .furniture(id)
+                    .is_some_and(|f| u16::try_from(f.cost).is_ok())
+            },
+            |t| {
+                t.cost > 0
+                    && !t.flag_bits.has(TileFlags::NO_FLOOR)
+                    && !t.flags.contains("DEEP_WATER")
+                    && !t.flags.contains("DESTROY_ITEM")
+            },
+        )
     }
 
     fn walk_cost(&self, cell: Cell<'_>) -> Option<u16> {
@@ -455,21 +553,18 @@ impl<'a> Map<'a> {
             .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
             .filter(|&p| keep(at(p)));
         let width = self.width;
-        let cells = Arc::make_mut(&mut self.cells);
+        // Each section changes only its own cells. Rebuilding the whole
+        // 120×120 passage cache after each of the 25 pastes repeats all work.
         for p in squares {
             let target = at(p);
             let i = usize::from(target.y) * usize::from(width) + usize::from(target.x);
-            cells[i] = section.cells[section.index(p).expect("section square")];
-        }
-        for p in (0..section.height)
-            .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
-            .filter(|&p| keep(at(p)))
-        {
+            Arc::make_mut(&mut self.cells)[i] =
+                section.cells[section.index(p).expect("section square")];
+            self.sync_passage(i);
             if let Some(&level) = section.blood.get(&(p.y, p.x)) {
-                self.mark_blood(at(p), level);
+                self.mark_blood(target, level);
             }
         }
-        self.rebuild_passages();
         for (p, strength) in section.irradiated_squares() {
             if keep(at(p)) {
                 self.radiation.set(at(p), strength);
@@ -681,5 +776,44 @@ impl<'a> Map<'a> {
         });
         cell.furniture = Some(self.catalog.furniture(target?)?);
         Some(cell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The browser draws a step at once where the data promises that it works.
+    /// Floors, stairs and a chair do. Walls, closed doors, air, deep water,
+    /// lava and solid furniture do not, and neither do unknown ids.
+    #[test]
+    fn plain_footing_leaves_out_whatever_needs_the_rules() {
+        let data = crate::catalog::checkout::data();
+        for (id, plain) in [
+            ("t_floor", true),
+            ("t_grass", true),
+            ("t_stairs_down", true),
+            ("f_chair", true),
+            ("t_wall", false),
+            ("t_door_c", false),
+            ("t_open_air", false),
+            ("t_water_dp", false),
+            ("t_lava", false),
+            ("f_bookcase", false),
+            ("no_such_tile", false),
+        ] {
+            assert_eq!(Map::plain_footing(data, id), plain, "{id}");
+        }
+    }
+
+    /// BN `trigdist` rounds the straight distance, `square_dist` takes the
+    /// longer axis. 42 squares on both axes are still inside a view of 60.
+    #[test]
+    fn distances_follow_the_circledist_option() {
+        for (dx, dy, circle, square) in [(60, 0, 60, 60), (42, 42, 59, 42), (43, 43, 61, 43)] {
+            assert_eq!(Distance::Circular.length(dx, dy), circle);
+            assert_eq!(Distance::Square.length(dx, dy), square);
+        }
+        assert_eq!(Distance::Circular.length(1, 1), 1);
     }
 }

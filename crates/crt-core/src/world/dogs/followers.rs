@@ -10,7 +10,7 @@ impl World<'_> {
     pub fn enable_native_animal_followers(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
-                && self.map.native.is_some()
+                && self.companion_rules_open()
                 && self.advanced_tactics_enabled()
                 && self.lifecycle_enabled()
                 && self.rescue_dogs
@@ -36,7 +36,7 @@ impl World<'_> {
         animal: &Monster<'_>,
         now: u64,
     ) -> Option<bool> {
-        if !self.animal_followers || animal.summon.is_some() {
+        if !self.animal_followers || animal.is_passing() {
             return None;
         }
         let def = animal.definition?;

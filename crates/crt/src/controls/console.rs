@@ -1,11 +1,12 @@
 //! The terminal list: the screens of the consoles next to the survivor. The
 //! rules are in `world::console` of the core, the rows in `view::console`.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::Direction;
+use crt_core::{Direction, Point, TerminalView};
 
 use super::{
-    panels::{Deed, PanelDef, Step},
-    Session,
+    look::Key,
+    panels::{Deed, Page, PanelDef, Step, FILTER_LIMIT},
+    PanelMenu, Session,
 };
 use crate::view::console::{done, hacked, list, needs_confirmation};
 
@@ -39,6 +40,90 @@ pub(crate) const PAGE: u64 = 600;
 /// The id of the row at `slot` of the terminal in this direction.
 pub(crate) fn row(direction: usize, slot: u64) -> u64 {
     1 + direction as u64 * BLOCK + slot
+}
+
+impl PanelMenu {
+    /// A terminal opened by e belongs to one adjacent map square. A direct
+    /// Terminal command and old checkpoints have no page and list them all.
+    pub(super) fn examined_terminal(&self) -> Option<Point> {
+        if self.id != PANEL.id {
+            return None;
+        }
+        let [Page { key, row: 0 }] = self.pages.as_slice() else {
+            return None;
+        };
+        let Key::Square(at) = Key::read(*key)? else {
+            return None;
+        };
+        Some(at)
+    }
+
+    fn terminal_in_reach<'g>(&self, game: &'g Session) -> Option<TerminalView<'g>> {
+        let world = &game.mission.world;
+        let at = self.examined_terminal()?;
+        let view = world.terminal(at)?;
+        if view.denial.is_some()
+            || !game.mission.scenario_world()
+            || world.mutation_powered("SHELL2")
+            || world.vehicle_wall(world.player(), at)
+            || !world.can_see(at)
+        {
+            return None;
+        }
+        Some(view)
+    }
+
+    pub(crate) fn terminal_views<'g>(&self, game: &'g Session) -> Vec<TerminalView<'g>> {
+        if self.pages.is_empty() {
+            game.mission.world.terminals()
+        } else {
+            self.terminal_in_reach(game).into_iter().collect()
+        }
+    }
+
+    /// A failed hack can destroy this computer while another one remains.
+    /// Close the menu instead of redirecting the next key to its neighbor.
+    pub(super) fn terminal_still_present(&self, game: &Session) -> bool {
+        self.id != PANEL.id || self.pages.is_empty() || self.terminal_in_reach(game).is_some()
+    }
+
+    pub(super) fn valid_terminal_scope(&self, game: &Session) -> bool {
+        if self.id != PANEL.id || self.pages.is_empty() {
+            return true;
+        }
+        let Some(view) = self.terminal_in_reach(game) else {
+            return false;
+        };
+        self.cursor.is_none()
+            && self
+                .edit
+                .as_ref()
+                .map_or(true, |e| e.is_filter() && e.limit == FILTER_LIMIT)
+            && self.row.map_or(true, |id| {
+                if id == 0 {
+                    return true;
+                }
+                // The last command's screen is transient. Its text rows are
+                // allowed to disappear on load, never to change direction.
+                let slot = (id - 1) % BLOCK;
+                Direction::ALL.into_iter().enumerate().any(|(index, d)| {
+                    game.mission.world.player().neighbor(d) == Some(view.at)
+                        && id == row(index, slot)
+                }) && match slot {
+                    HEADER => true,
+                    LOGIN => view.login.is_some(),
+                    PAGE.. => true,
+                    WARNING.. => view.security > 0,
+                    _ => {
+                        slot < COMMANDS
+                            && view
+                                .commands
+                                .iter()
+                                .any(|cmd| u64::from(cmd.option) == slot)
+                    }
+                }
+            })
+    }
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
@@ -99,7 +184,8 @@ mod tests {
         },
         controls::step_key,
         mission::{CampaignRules, Start},
-        view::{snapshot::Snapshot, Language, View},
+        translate::Tongue,
+        view::{panels::current, snapshot::Snapshot, Language, View},
     };
     use crt_core::{
         annotations::Note, character::CharacterOptions, overmap::RegionCoord, Point, Survivor, Wave,
@@ -125,12 +211,18 @@ mod tests {
             character: Some(&options),
             ..Default::default()
         };
-        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        walk_to_computer(Session::new(start.build(data, Some(maps)).unwrap()))
+    }
+
+    fn walk_to_computer(mut game: Session<'static>) -> (Session<'static>, Point) {
         let world = &game.mission.world;
         let terminals = world
             .map()
             .annotations()
-            .filter(|entry| matches!(entry.note, Note::Console(_)))
+            .filter(|entry| {
+                matches!(&entry.note, Note::Console(c)
+                if c.options.iter().any(|o| o.action == "emerg_ref_center"))
+            })
             .map(|entry| entry.position);
         let (terminal, route) = terminals
             .flat_map(|at| {
@@ -209,8 +301,8 @@ mod tests {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
                 "Evac shelter computer".into(),
-                text("비상 안내", "Emergency Message"),
-                text("외부 전원 차단", "Disable External Power"),
+                text("비상 메시지", "Emergency Message"),
+                text("외부 전원 비활성화", "Disable External Power"),
                 text("연락처", "Contact Us"),
                 text("(불가)", "(no)"),
             ]
@@ -340,6 +432,89 @@ mod tests {
         assert!(done.completed_at.is_some(), "{done:?}");
         let arrived = reload(&copy);
         assert_same(&copy, &arrived, "arrived");
+    }
+
+    /// Walk to a generated shelter's computer and use Contact Us twice.
+    /// Its one destination must be a real entrance with a three-tile reveal,
+    /// survive reload and replay, and reject a relocated checkpoint marker.
+    #[test]
+    fn scenario_shelter_terminal_marks_the_generated_center_once() {
+        use crate::mission::InjuryStart;
+        use crt_core::community::REFUGEE_MISSION;
+
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            name: Some("Lee".into()),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let initial = Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            injury_start: Some(InjuryStart::default()),
+            combat: true,
+            ranged: true,
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let (mut game, at) = walk_to_computer(Session::new(initial.clone()));
+        game.open_panel(PANEL.id).unwrap();
+        let contact = command(&game, at, "emerg_ref_center");
+        game.pick(PANEL.id, contact, super::super::panels::SELECT)
+            .unwrap();
+        assert_eq!(game.mission.world.scenario_marker(REFUGEE_MISSION), None);
+        game.pick(PANEL.id, contact, '.').unwrap();
+        let world = &game.mission.world;
+        let mission = world.refuge_mission().unwrap().clone();
+        let target @ [x, y, z] = mission.target.unwrap();
+        assert_eq!(z, 0);
+        assert_eq!(world.refugee_center_region(), None);
+        assert_eq!(mission.completed_at, None);
+        assert_eq!(world.scenario_marker(REFUGEE_MISSION), Some(target));
+        assert!(world.scenario_mission_at(target));
+        assert!(world
+            .scenario_terrain(target)
+            .unwrap()
+            .starts_with("refctr_S3e_"));
+        assert!(world.scenario_mission_reveals([x + 3, y, 0]));
+        assert!(!world.scenario_mission_reveals([x + 4, y, 0]));
+        assert!(!world.scenario_mission_reveals([x, y, -1]));
+        check_frames(&game, |lang| {
+            vec![lang
+                .text("피난민 센터를 찾았습니다!", "REFUGEE CENTER FOUND!")
+                .to_owned()]
+        });
+        game.cancel();
+        let mut loaded = reload(&game);
+        assert_same(&game, &loaded, "generated center");
+        assert_eq!(
+            loaded.mission.world.scenario_marker(REFUGEE_MISSION),
+            Some(target)
+        );
+        loaded.open_panel(PANEL.id).unwrap();
+        loaded.pick(PANEL.id, contact, '.').unwrap();
+        assert_eq!(loaded.mission.world.refuge_mission(), Some(&mission));
+        loaded.cancel();
+        let mut replayed = Session::new(initial);
+        replayed.replay(loaded.commands()).unwrap();
+        assert_same(&loaded, &replayed, "repeated contact");
+
+        let mut forged: serde_json::Value = serde_json::from_slice(&encode(&game)).unwrap();
+        forged["game"]["state"]["world"]["community"]["refuge"]["target"][0] = json!(x + 1);
+        let bytes = checkpoint::signed(forged).unwrap();
+        let err = checkpoint::decode_with_maps(&bytes, data, maps)
+            .err()
+            .unwrap();
+        assert!(
+            format!("{err:#}").contains("changed refugee center destination"),
+            "{err:#}"
+        );
     }
 
     /// Dangerous commands require 'y' and reject '.', even when choose is
@@ -495,6 +670,37 @@ mod tests {
         replayed.replay(&record).unwrap();
         send(&mut table, json!({"cmd": "back"}), &mut game);
         assert_same(&game, &replayed, "replayed");
+    }
+
+    /// A web game has no translation files. Its computer and every sign and
+    /// wall of the shelter must be Korean from the built-in table, with the
+    /// same names in place of the tags, and the map keeps the English text.
+    #[test]
+    fn a_shelter_computer_and_the_writing_around_it_are_korean() {
+        let korean = Tongue::bundled_korean();
+        let hangul = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+        let (mut game, at) = game(CampaignRules::default());
+        let row = command(&game, at, "emerg_mess");
+        game.open_panel(PANEL.id).unwrap();
+        game.pick(PANEL.id, row, '.').unwrap();
+        let list = current(&game, korean).unwrap();
+        assert!(list.rows[0].cells[0].contains("비상 대피소 컴퓨터"));
+        for row in &list.rows {
+            let words = row.cells[0].chars().any(char::is_alphabetic);
+            assert!(!words || hangul(&row.cells[0]), "{:?}", row.cells);
+        }
+        let mut seen = 0;
+        for entry in game.mission.world.map().annotations() {
+            let (Note::Sign(text) | Note::Graffiti(text)) = &entry.note else {
+                continue;
+            };
+            seen += 1;
+            assert_eq!(Language::En.writing(text), text.read(None));
+            let shown = korean.writing(text);
+            assert!(hangul(&shown), "{shown}");
+            assert!(!shown.contains(['<', '>']), "{shown}");
+        }
+        assert!(seen > 0, "a vandalized shelter has graffiti");
     }
 
     /// The list exists only beside a terminal and only with the rules of this

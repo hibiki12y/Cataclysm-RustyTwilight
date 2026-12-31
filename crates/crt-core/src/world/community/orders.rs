@@ -59,6 +59,7 @@ pub enum RuleEdit {
     Recharge(u8),
     Toggle(AllyRule),
     Force(AllyRule, bool),
+    ClearOverrides,
     CopyFrom(u32),
 }
 
@@ -66,6 +67,8 @@ pub enum RuleEdit {
 pub enum Who {
     One(u32),
     Everyone,
+    /// BN's chat commands address the nearby travelling party, not posted guards.
+    Followers,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -546,7 +549,7 @@ impl World<'_> {
                 MOVES_PER_TURN,
                 blocked,
                 self.in_wave(gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
@@ -606,7 +609,13 @@ impl World<'_> {
             .collect()
     }
 
-    /// Edit the rules of one obeying companion or all of them. Free of time.
+    /// The same followers who could be asked to guard a post can hear
+    /// temporary instructions. Guards only join after a follow order.
+    pub fn followers_in_earshot(&self) -> Vec<u32> {
+        self.commands_heard_by(Order::Guard)
+    }
+
+    /// Edit companion rules. This takes no time.
     pub fn edit_companion_rules(
         &mut self,
         who: Who,
@@ -626,6 +635,13 @@ impl World<'_> {
                     return Err(OrderRefusal::NotYours);
                 }
                 vec![id]
+            }
+            Who::Followers => {
+                let ids = self.followers_in_earshot();
+                if ids.is_empty() {
+                    return Err(OrderRefusal::NobodyHears);
+                }
+                ids
             }
             Who::Everyone => {
                 let ids: Vec<u32> = self
@@ -657,6 +673,7 @@ impl World<'_> {
                 RuleEdit::Recharge(p) => rules.recharge = p,
                 RuleEdit::Toggle(r) => rules.toggle(r),
                 RuleEdit::Force(r, state) => rules.force_toggle(r, state),
+                RuleEdit::ClearOverrides => rules.clear_forced(),
                 RuleEdit::CopyFrom(_) => {
                     if let Some(ref src) = copied {
                         rules = src.clone();
@@ -711,9 +728,12 @@ impl World<'_> {
                 }
                 vec![id]
             }
-            Who::Everyone => {
+            Who::Everyone | Who::Followers => {
                 let mut chosen = Vec::new();
                 for id in listeners {
+                    if who == Who::Followers && self.resident(id).duty != Duty::Follow {
+                        continue;
+                    }
                     if matches!(order, Order::Go(_) | Order::Guard) && self.is_vehicle_passenger(id)
                     {
                         continue;
@@ -805,10 +825,13 @@ impl World<'_> {
                 }
             }
         }
-        // Wake everyone else who heard the shout too.
-        for id in self.commands_heard_by(Order::Awake) {
-            if self.companion_is_asleep(id) {
-                self.set_order_rest(id, None);
+        // The legacy orders panel also wakes other companions in range.
+        // The chat menu already woke the members of the travelling party.
+        if who != Who::Followers {
+            for id in self.commands_heard_by(Order::Awake) {
+                if self.companion_is_asleep(id) {
+                    self.set_order_rest(id, None);
+                }
             }
         }
         let volume = self.order_shout_volume().min(255) as u8;

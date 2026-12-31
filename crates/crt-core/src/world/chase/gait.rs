@@ -95,8 +95,11 @@ fn stability(actor: &Monster<'_>, size: i16, stunned: bool, rolls: &mut Random) 
 }
 
 impl<'a> World<'a> {
-    fn gait_definition(&self, actor: &Monster<'_>) -> Option<&'a MonsterDefinition> {
-        self.monster_definition(actor.kind)
+    fn gait_definition<'b>(&self, actor: &Monster<'b>) -> Option<&'b MonsterDefinition>
+    where
+        'a: 'b,
+    {
+        self.monster_def(actor)
     }
 
     /// Flags of the individual. The fixed actors have no definition of their
@@ -115,9 +118,13 @@ impl<'a> World<'a> {
     }
 
     pub(in crate::world) fn gait(&self, actor: &Monster<'_>) -> Gait {
+        let def = self.gait_definition(actor);
         Gait::new(
-            |flag| self.gait_flag(actor, flag),
-            self.size_of(actor),
+            |flag| {
+                actor.has_monster_flag(flag)
+                    || (actor.definition.is_none() && def.is_some_and(|d| d.has_flag(flag)))
+            },
+            def.map_or(0, |d| d.combat.size_penalty),
             actor.timers.state.buried.is_some(),
         )
     }
@@ -265,12 +272,13 @@ impl<'a> World<'a> {
         let tile = |id| has_flag(cell, id);
         let fly = flag("FLIES");
         let tiny = self.size_of(actor) == 30;
+        let air = tile("NO_FLOOR") && !self.deck_holds(self.active_zone(), to);
         let complex = flag("PATH_AVOID_DANGER_2");
         let simple = complex || flag("PATH_AVOID_DANGER_1");
         (simple || flag("PATH_AVOID_FIRE")) && cell.terrain.id == "t_lava"
             || (simple || flag("PATH_AVOID_FALL"))
                 && !fly
-                && (tile("NO_FLOOR")
+                && (air
                     || !tiny
                         && !flag("CLIMBS")
                         && matches!(
@@ -1284,9 +1292,17 @@ impl<'a> World<'a> {
     /// Whether the monster stumbles at all while it has nothing to do.
     fn may_stumble(&self, index: usize) -> bool {
         let actor = &self.zombies[index];
+        let def = actor
+            .definition
+            .is_none()
+            .then(|| self.gait_definition(actor))
+            .flatten();
         !["IMMOBILE", "RIDEABLE_MECH", "STATIONARY"]
             .iter()
-            .any(|flag| self.gait_flag(actor, flag))
+            .any(|flag| {
+                actor.has_monster_flag(flag)
+                    || (actor.definition.is_none() && def.is_some_and(|d| d.has_flag(flag)))
+            })
     }
 
     /// An idle monster pays 100 moves and stumbles, again and again.
@@ -1612,6 +1628,7 @@ mod tests {
         // Open sky over x 0..=2, a roof from x 3: the spread mask reaches 3.
         let row = 0b0000_0000_1111;
         m.native = Some(Arc::new(NativeFloor {
+            bare: Default::default(),
             origin: [0; 3],
             saved: 1,
             connections: [0; 6],

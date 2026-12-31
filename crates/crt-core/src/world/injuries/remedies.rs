@@ -4,6 +4,7 @@
 use anyhow::{bail, ensure, Context, Result};
 
 use super::super::disease::WoundCare;
+use super::super::sleep::Comfort;
 use super::super::work::{
     Answer, Ask, Choice, Interruption, Job, Order, Pace, Plan, Target, Words, Worker,
 };
@@ -69,7 +70,7 @@ fn roll(rolls: &mut Random, value: f64) -> u16 {
 }
 
 /// A draw with a chance in millionths. A certain one draws nothing.
-fn chance(rolls: &mut Random, ppm: u32) -> bool {
+pub(in crate::world) fn chance(rolls: &mut Random, ppm: u32) -> bool {
     match ppm {
         0 => false,
         1_000_000.. => true,
@@ -278,6 +279,48 @@ impl Injuries {
     }
 }
 
+/// The body window uses the same treatment priority for either patient.
+pub(in crate::world) struct DressingNeed {
+    pub missing: u16,
+    pub bleeding: bool,
+    pub bitten: bool,
+    pub bandage: Option<u32>,
+    pub disinfect: Option<u32>,
+}
+
+impl DressingNeed {
+    pub(in crate::world) fn priority(&self, heal: &Heal, level: u8, rules: &DressingRules) -> i32 {
+        let better = |power: i32, second: bool, left: Option<u32>| {
+            let Some(left) = left else {
+                return 500 + i32::from(self.missing);
+            };
+            let now = rules.intensity(second, left) as i32;
+            if power > now {
+                100 + power - now
+            } else {
+                0
+            }
+        };
+        let (bandage, disinfect) = (heal.bandage.at(level), heal.disinfect.at(level));
+        let mut best = 0;
+        if bandage > 0 {
+            best = if self.bleeding {
+                2000
+            } else {
+                better(bandage, false, self.bandage)
+            };
+        }
+        if disinfect > 0 && !self.bleeding {
+            best = best.max(if self.bitten {
+                1000
+            } else {
+                better(disinfect, true, self.disinfect)
+            });
+        }
+        best
+    }
+}
+
 /// What one remedy did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CareReport {
@@ -298,7 +341,26 @@ pub struct CareReport {
 }
 
 impl CareReport {
-    fn new(part: BodyPart) -> Self {
+    /// Only wounds present at the time of treatment contribute to first aid
+    /// practice. A failed cure gives the same practice as a successful one.
+    pub(in crate::world) fn practice(self, rule: &Heal, level: u8) -> u32 {
+        let mut practice = i64::from(rule.limb_practice);
+        for (result, chance) in [
+            (self.bleed, rule.bleed),
+            (self.bite, rule.bite),
+            (self.infection, rule.infect),
+        ] {
+            if result.is_some() {
+                practice += i64::from(chance.practice);
+            }
+        }
+        for strength in [rule.bandage, rule.disinfect] {
+            practice += 3000 * i64::from(strength.at(level).max(0));
+        }
+        (practice / 1000).max(9) as u32
+    }
+
+    pub(in crate::world) fn new(part: BodyPart) -> Self {
         Self {
             part,
             gained: 0,
@@ -324,18 +386,50 @@ impl<'a> World<'a> {
         self.injuries.is_some() && self.dressing_care().is_some()
     }
 
-    /// Comfort of the bed comes with sleep quality; until then asleep is 1.
-    fn rest_quality(&self) -> f64 {
-        f64::from(u8::from(self.needs.as_ref().is_some_and(|n| n.sleeping)))
+    /// `Character::rest_quality`. In older games every sleep is the best one.
+    pub(in crate::world) fn rest_quality(&self) -> f64 {
+        let Some(n) = self.needs() else {
+            return 0.;
+        };
+        if !self.in_wave(gates::SM_NATURAL_HEALING) {
+            return f64::from(u8::from(n.sleeping));
+        }
+        // The `rest_amount` of ACT_TRY_SLEEP is 0.2 and 0.1 of all others.
+        let rest = match (n.sleeping, n.live.trying, n.live.resting) {
+            (true, ..) => 0.85,
+            (_, true, _) => 0.2,
+            (.., true) => 0.1,
+            _ => return 0.,
+        };
+        rest + match self.sleep_comfort() {
+            Comfort::Very => 0.15,
+            Comfort::Comfortable => 0.1,
+            Comfort::Slight => 0.05,
+            Comfort::Neutral | Comfort::Uncomfortable => 0.,
+        }
     }
 
-    pub(super) fn care(&self) -> Option<Care> {
+    /// Run an activity to which BN gives a `rest_amount` of 0.1.
+    pub(in crate::world) fn restful<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+        if let Some(n) = &mut self.needs {
+            n.live.resting = true;
+        }
+        let done = act(self);
+        if let Some(n) = &mut self.needs {
+            n.live.resting = false;
+        }
+        done
+    }
+
+    /// `due` tells that the time to heal has come. Otherwise nothing heals.
+    pub(super) fn care(&self, due: bool) -> Option<Care> {
         let rules = self.dressing_care()?;
         let e = self.mutation_modifiers();
         let health = self.needs.as_ref().map_or(0, |n| n.health);
         let health = f64::from(health);
+        let rest = if due { self.rest_quality() } else { 0. };
         let factor = (1. + f64::from(e.healing_resting))
-            * (1. + self.rest_quality())
+            * (1. + rest)
             * (1. + health / if health > 0. { 200. } else { 400. })
             * (1. + f64::from(e.hp_modifier.min(0.)));
         let mut splinted = [false; BodyPart::MAIN.len()];
@@ -345,7 +439,7 @@ impl<'a> World<'a> {
         Some(Care {
             rules,
             factor: factor.max(0.),
-            natural: self.mutation_healing(),
+            natural: if due { self.natural_healing() } else { 0. },
             mending: self.mending_rate(),
             splinted,
             painless: self.has_mutation("NOPAIN"),
@@ -366,7 +460,7 @@ impl<'a> World<'a> {
     }
 
     /// `Character::mod_pain` for pain that a treatment causes.
-    fn feel_pain(&mut self, amount: u16) {
+    pub(super) fn feel_pain(&mut self, amount: u16) {
         // No narcosis yet: sm-bionic-survival plans it.
         if self.has_mutation("NOPAIN") {
             return;
@@ -414,38 +508,16 @@ impl<'a> World<'a> {
         };
         let rules = self.map.catalog().dressing_rules();
         let level = self.skill("firstaid");
-        let (bandage, disinfect) = (heal.bandage.at(level), heal.disinfect.at(level));
         let score = |part: BodyPart| {
             let p = health.part(part);
-            let missing = i32::from(p.max_hp - p.hp);
-            let better = |level: i32, on: bool, second: bool, left: u32| {
-                if !on {
-                    return 500 + missing;
-                }
-                let now = rules.intensity(second, left) as i32;
-                if level > now {
-                    100 + level - now
-                } else {
-                    0
-                }
-            };
-            let mut best = 0;
-            if bandage > 0 {
-                best = if p.bleeding > 0 {
-                    2000
-                } else {
-                    better(bandage, p.bandaged, false, p.bandage_seconds)
-                };
+            DressingNeed {
+                missing: p.max_hp - p.hp,
+                bleeding: p.bleeding > 0,
+                bitten: p.bitten,
+                bandage: p.bandaged.then_some(p.bandage_seconds),
+                disinfect: (p.disinfected_seconds > 0).then_some(p.disinfected_seconds),
             }
-            if disinfect > 0 && p.bleeding == 0 {
-                let on = p.disinfected_seconds > 0;
-                best = best.max(if p.bitten {
-                    1000
-                } else {
-                    better(disinfect, on, true, p.disinfected_seconds)
-                });
-            }
-            best
+            .priority(heal, level, rules)
         };
         // The first of the highest values wins.
         parts
@@ -488,7 +560,6 @@ impl<'a> World<'a> {
             report.gained = state.heal(value.min(i32::from(u16::MAX)) as u16);
         }
         let rolls = &mut self.injury_rolls;
-        let mut practice = i64::from(rule.limb_practice);
         if state.bleeding > 0 {
             let stopped = chance(rolls, rule.bleed.ppm);
             if stopped {
@@ -496,7 +567,6 @@ impl<'a> World<'a> {
                 state.bleed_seconds = 0;
             }
             report.bleed = Some(stopped);
-            practice += i64::from(rule.bleed.practice);
         }
         if state.bitten {
             let cleaned = chance(rolls, rule.bite.ppm);
@@ -504,7 +574,6 @@ impl<'a> World<'a> {
                 state.clear_wound();
             }
             report.bite = Some(cleaned);
-            practice += i64::from(rule.bite.practice);
         }
         let mut recover = 0;
         if state.infected {
@@ -514,7 +583,6 @@ impl<'a> World<'a> {
                 state.clear_wound();
             }
             report.infection = Some(cured);
-            practice += i64::from(rule.infect.practice);
         }
         let missing = state.max_hp - state.hp;
         for disinfect in [false, true] {
@@ -539,7 +607,6 @@ impl<'a> World<'a> {
                 state.damage_bandaged = missing;
                 report.bandage = shown;
             }
-            practice += 3000 * i64::from(power);
         }
         if recover > 0 {
             if let Some(timers) = self.needs.as_mut().and_then(|n| n.disease.as_mut()) {
@@ -572,7 +639,7 @@ impl<'a> World<'a> {
             }
         }
         if practise {
-            self.practice("firstaid", (practice / 1000).max(9) as u32, 10);
+            self.practice("firstaid", report.practice(rule, level), 10);
         }
         report
     }
@@ -643,7 +710,7 @@ impl<'a> World<'a> {
         } else {
             let id = self
                 .instances()
-                .filter(|it| it.position.is_none() && it.kind == kind && !it.equipped)
+                .filter(|it| it.kind == kind && self.in_bag_or_hand(it))
                 .map(|it| it.id)
                 .last()
                 .ok_or(Outcome::NoBandage)?;
@@ -668,7 +735,7 @@ impl<'a> World<'a> {
     /// The HP that the dressings of a part give in a day, in hundredths, with
     /// rest, health, traits and a break that has no splint.
     pub fn medicine_per_day_x100(&self, part: BodyPart) -> Option<u32> {
-        let care = self.care()?;
+        let care = self.care(true)?;
         let state = self.injuries.as_ref()?.part(part);
         let bandage = state.bandaged.then_some(state.bandage_seconds);
         let disinfect = (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
@@ -728,7 +795,7 @@ impl<'a> World<'a> {
         }
         let level = self.skill("firstaid");
         self.instances()
-            .filter(|it| it.position.is_none() && !it.equipped && it.kind != Item::Bandage)
+            .filter(|it| self.in_bag_or_hand(it) && it.kind != Item::Bandage)
             .filter_map(|it| {
                 let action = self.bandage_use(it.kind)?;
                 let UseRule::Heal(heal) = &action.rule else {
@@ -851,6 +918,14 @@ impl<'a> World<'a> {
         if !self.allows_remedy_bandages() || self.food(id).is_some() {
             return None;
         }
+        self.carried_heal_use(id)
+    }
+
+    /// NPC treatment checks the heal actor even on edible items.
+    pub(in crate::world) fn carried_heal_use(
+        &self,
+        id: u64,
+    ) -> Option<(usize, Item, &'a UseAction)> {
         let it = self.instance(id)?;
         if it.position.is_some() {
             return None;
@@ -1135,14 +1210,14 @@ impl<'a> World<'a> {
 /// The first slot of the actions of a liquid.
 pub(crate) const LIQUID_SLOT: usize = 32;
 
-fn part_words(part: BodyPart) -> (&'static str, &'static str) {
+pub(super) fn part_words(part: BodyPart) -> (&'static str, &'static str) {
     match part.main() {
         BodyPart::Head => ("머리", "head"),
         BodyPart::ArmL => ("왼팔", "left arm"),
         BodyPart::ArmR => ("오른팔", "right arm"),
         BodyPart::LegL => ("왼다리", "left leg"),
         BodyPart::LegR => ("오른다리", "right leg"),
-        _ => ("몸통", "torso"),
+        _ => ("상체", "torso"),
     }
 }
 
@@ -1217,11 +1292,11 @@ fn refusal(denial: UseDenial) -> Words {
         ),
         UseDenial::NoFire => Words::new("불이 필요합니다.", "You need a source of flame."),
         UseDenial::Mounted => Words::new(
-            "타고 있는 동안에는 할 수 없습니다.",
+            "탑승 중에는 소작을 시도할 수 없습니다.",
             "You cannot cauterize while mounted.",
         ),
         UseDenial::Underwater => Words::new(
-            "물속에서는 할 수 없습니다.",
+            "수중에서는 할 수 없습니다.",
             "You can't do that while underwater.",
         ),
         _ => Words::new(

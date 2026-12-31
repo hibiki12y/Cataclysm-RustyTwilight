@@ -409,7 +409,7 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
     let save = save.unwrap();
     let start = Start {
         campaign: true,
-        seed: Some(42),
+        seed: Some(0),
         bn_import: Some(&save),
         weapon_wear: WeaponWear::Always,
         ..Default::default()
@@ -423,7 +423,7 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
         game.key('.').unwrap();
         for lang in [Language::Ko, Language::En] {
             let target = lang.body_part(part);
-            let amount = format!("#1 {} {prevented} {target}", lang.text("막음", "blocked"));
+            let amount = format!("#1 {} {prevented} {target}", lang.text("막기", "blocked"));
             let (warning, state) = match wear {
                 Some(n) => (
                     lang.text("방어구 손상", "Armor wear"),
@@ -855,7 +855,7 @@ fn contact_blow_names_effects_in_message_log() {
         let game = hit_session.unwrap_or_else(|| panic!("{monster} hit with {ids:?}"));
         let news = crate::view::messages::news(&game, true, false);
         for lang in [Language::Ko, Language::En] {
-            let first = lang.text("독에 부은 상처", "Poisoned Wound");
+            let first = lang.text("중독된 상처", "Poisoned Wound");
             let line = news
                 .iter()
                 .map(|m| m.text(lang))

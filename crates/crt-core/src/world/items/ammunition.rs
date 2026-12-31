@@ -8,6 +8,23 @@ use anyhow::{ensure, Context, Result};
 use super::{has_flag, Batch, Item, Outcome, Quantities, World};
 use crate::{GunStats, Point, Side};
 
+mod manual;
+pub use manual::MagazineDisposition;
+#[cfg(test)]
+mod tests;
+
+/// One carried pack or detached magazine in BN's default ammunition list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AmmoChoice {
+    pub id: u64,
+    pub kind: Item,
+    pub ammo: Option<Item>,
+    pub rounds: u16,
+    /// The bandolier or magazine pouch displayed in the source column.
+    pub holder: Option<Item>,
+    pub selected: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RangedWeaponState {
     pub weapon: Item,
@@ -35,6 +52,8 @@ pub(super) struct Installed {
 pub(super) struct Ammunition {
     pub(super) condition: BTreeMap<u64, super::GunCondition>,
     pub(super) modes: BTreeMap<u64, String>,
+    /// Physical weapon id to physical pack or magazine id.
+    pub(super) preferred: BTreeMap<u64, u64>,
     pub(super) loads: BTreeMap<u64, Load>,
     pub(super) mods: BTreeMap<u64, Vec<Installed>>,
     pub(super) installed: BTreeMap<u64, Installed>,
@@ -58,6 +77,8 @@ impl Ammunition {
     pub(super) fn discard(&mut self, id: u64, quantities: &mut BTreeMap<Item, Quantities>) {
         self.loads.remove(&id);
         self.modes.remove(&id);
+        self.preferred
+            .retain(|&gun, source| gun != id && *source != id);
         self.condition.remove(&id);
         for part in self.mods.remove(&id).into_iter().flatten() {
             self.loads.remove(&part.id);
@@ -68,6 +89,7 @@ impl Ammunition {
         }
         if let Some(mag) = self.installed.remove(&id) {
             self.loads.remove(&mag.id);
+            self.preferred.retain(|_, source| *source != mag.id);
             quantities
                 .get_mut(&mag.batch.kind)
                 .expect("installed magazine")
@@ -140,7 +162,7 @@ impl World<'_> {
             .filter(|it| it.position.is_none() && !it.equipped)
             .ok_or_else(|| anyhow::anyhow!("starting weapon must be carried"))?;
         ensure!(
-            self.weapon_stats(it.kind).is_some() && !self.incompatible_gear(it),
+            self.grip_stats(it.kind).is_some() && !self.incompatible_gear(it),
             "cannot wield starting item {}",
             self.item_id(it.kind)
         );
@@ -205,9 +227,16 @@ impl World<'_> {
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
             let def = self.item_definition(mag.batch.kind).expect("magazine");
-            // The cell in a running tool has no well.
-            let well = self.map.catalog().gun_stats(kind);
-            let well = well.map_or(0, |gun| gun.magazine_well_ml);
+            // A running tool keeps the well its loaded cell occupied when off.
+            // A borrowed cell still needs room in the pack when it returns.
+            let well = if self.item_state(id).is_some_and(|state| state.loaded_cell) {
+                self.item_definition(kind).map_or(0, |d| d.magazine_well_ml)
+            } else {
+                self.map
+                    .catalog()
+                    .gun_stats(kind)
+                    .map_or(0, |gun| gun.magazine_well_ml)
+            };
             extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }
@@ -267,7 +296,7 @@ impl World<'_> {
         round: Item,
     ) -> bool {
         let catalog = self.map.catalog();
-        let Some(stats) = catalog.ammo_stats(round) else {
+        let Some(stats) = catalog.ammo_for_holder(round, magazine.is_none().then_some(gun)) else {
             return false;
         };
         if !gun.accepts_ammo(stats) {
@@ -286,24 +315,159 @@ impl World<'_> {
         }
     }
 
+    /// The preferred physical source can be temporarily unavailable, such as
+    /// a magazine currently fitted to the weapon.
+    pub fn preferred_ammo(&self, weapon: u64) -> Option<u64> {
+        self.items.ammo.preferred.get(&weapon).copied()
+    }
+
+    /// Check saved references only after all zones have been restored. A
+    /// dropped gun, stowed pack or inserted magazine keeps its physical id.
+    pub(super) fn preference_fits(&self, weapon: u64, source: u64) -> bool {
+        let Some(gun) = self
+            .kind_anywhere(weapon)
+            .and_then(|kind| self.fitted_gun(weapon, kind, 0))
+        else {
+            return false;
+        };
+        let Some(kind) = self.kind_anywhere(source).or_else(|| {
+            self.items
+                .ammo
+                .installed
+                .values()
+                .find(|m| m.id == source)
+                .map(|m| m.batch.kind)
+        }) else {
+            return false;
+        };
+        let data = self.map.catalog();
+        data.ammo_stats(kind)
+            .is_some_and(|ammo| gun.accepts_ammo(ammo))
+            || (data.magazine_stats(kind).is_some() && gun.accepts_magazine(self.item_id(kind)))
+    }
+
+    /// Like BN's include_potential and include_empty_mags, include compatible
+    /// ammunition even when a reload would first require removing a magazine.
+    pub fn default_ammo_sources(&self) -> Vec<AmmoChoice> {
+        let Some(weapon) = self.firing_weapon_id().filter(|&id| id != 0) else {
+            return Vec::new();
+        };
+        self.ammo_choices_for(weapon)
+    }
+
+    fn ammo_choices_for(&self, weapon: u64) -> Vec<AmmoChoice> {
+        if !self.ranged_enabled() || self.hp == 0 {
+            return Vec::new();
+        }
+        let Some(gun) = self.firing_gun(weapon) else {
+            return Vec::new();
+        };
+        let data = self.map.catalog();
+        let preferred = self.preferred_ammo(weapon);
+        let accepts = |kind| data.ammo_stats(kind).is_some_and(|a| gun.accepts_ammo(a));
+        let mut choices = Vec::new();
+        for (host, id, kind, rounds) in self.bandolier_packs() {
+            if accepts(kind) {
+                choices.push(AmmoChoice {
+                    id,
+                    kind,
+                    ammo: Some(kind),
+                    rounds,
+                    holder: self.items.batch(host).map(|(_, b)| b.kind),
+                    selected: preferred == Some(id),
+                });
+            }
+        }
+        for item in self.accessible_instances(false) {
+            let (id, kind) = (item.id, item.kind);
+            let away = item.equipped && !self.worn_at_hand(&item);
+            if id == weapon || away || self.holds_solids(id) {
+                continue;
+            }
+            let (ammo, rounds) = if accepts(kind) {
+                (Some(kind), self.loose_rounds(id).unwrap_or_default())
+            } else if gun.accepts_magazine(self.item_id(kind))
+                && data.magazine_stats(kind).is_some()
+            {
+                match self.magazine_load(id) {
+                    Some((ammo, n)) if self.accepts_round(&gun, Some(kind), ammo) => {
+                        (Some(ammo), n)
+                    }
+                    Some(_) => continue,
+                    None => (None, 0),
+                }
+            } else {
+                continue;
+            };
+            choices.push(AmmoChoice {
+                id,
+                kind,
+                ammo,
+                rounds,
+                holder: None,
+                selected: preferred == Some(id),
+            });
+        }
+        choices
+    }
+
+    /// Picking the marked source again clears the preference. This action
+    /// never draws ammunition, advances time or changes the weapon's load.
+    pub fn select_default_ammo(&mut self, source: u64) -> Result<bool> {
+        let weapon = self.weapon_instance().context("no wielded gun")?;
+        ensure!(
+            self.default_ammo_sources().iter().any(|s| s.id == source),
+            "unavailable ammunition"
+        );
+        Ok(self.toggle_ammo(weapon, source))
+    }
+
+    fn toggle_ammo(&mut self, weapon: u64, source: u64) -> bool {
+        if self.preferred_ammo(weapon) == Some(source) {
+            self.items.ammo.preferred.remove(&weapon);
+            return false;
+        }
+        self.items.isolate(weapon);
+        self.items.ammo.preferred.insert(weapon, source);
+        true
+    }
+
     fn loose_source(
         &self,
+        weapon: u64,
         gun: &GunStats,
         magazine: Option<Item>,
         current: Option<Item>,
     ) -> Option<(u64, Load)> {
-        // BN offers the pack that is quickest to draw first.
-        let stored = self.bandolier_source(|kind, _| {
+        let accepts = |kind| {
             current.map_or(true, |ammo| ammo == kind) && self.accepts_round(gun, magazine, kind)
-        });
+        };
+        if let Some(id) = self.preferred_ammo(weapon) {
+            if let Some((_, batch)) = self.items.batch(id) {
+                if batch.position.is_none() && accepts(batch.kind) {
+                    if let Some(rounds) = self.loose_rounds(id) {
+                        return Some((
+                            id,
+                            Load {
+                                ammo: batch.kind,
+                                rounds,
+                            },
+                        ));
+                    }
+                }
+            } else if let Some((_, _, ammo, rounds)) =
+                self.bandolier_source(|kind, held| held == id && accepts(kind))
+            {
+                return Some((id, Load { ammo, rounds }));
+            }
+        }
+        // BN offers the pack that is quickest to draw first.
+        let stored = self.bandolier_source(|kind, _| accepts(kind));
         if let Some((_, pack, ammo, rounds)) = stored {
             return Some((pack, Load { ammo, rounds }));
         }
         self.items.batches().find_map(|(id, batch)| {
-            if batch.position.is_some()
-                || current.is_some_and(|ammo| ammo != batch.kind)
-                || !self.accepts_round(gun, magazine, batch.kind)
-            {
+            if batch.position.is_some() || !accepts(batch.kind) {
                 return None;
             }
             let rounds = self.loose_rounds(id)?;
@@ -317,20 +481,48 @@ impl World<'_> {
         })
     }
 
+    /// Id zero belongs to an integrated weapon, never an inventory batch.
+    /// Keep the shotgun's internal load on the body even when it is stowed.
+    fn gun_load_at(&self, holder: u64) -> Option<Load> {
+        if holder == 0 {
+            let (ammo, rounds) = self.shotgun_shells()?;
+            return Some(Load { ammo, rounds });
+        }
+        self.items.ammo.loads.get(&holder).copied()
+    }
+
+    /// The rounds in a gun, or in its magazine, wherever the gun is.
+    pub(super) fn rounds_in_gun(&self, gun: u64) -> u16 {
+        let holder = self.items.ammo.installed.get(&gun).map_or(gun, |m| m.id);
+        self.gun_load_at(holder).map_or(0, |load| load.rounds)
+    }
+
+    fn clear_gun_load(&mut self, holder: u64, load: Load) {
+        if holder == 0 {
+            self.set_shotgun_shells(load.ammo, 0);
+        } else {
+            self.items.ammo.loads.remove(&holder);
+        }
+    }
+
     pub fn ranged_weapon(&self, id: u64) -> Option<RangedWeaponState> {
         if !self.ranged_enabled() {
             return None;
         }
-        let weapon = self.items.batch(id)?.1.kind;
+        let weapon = if id == 0 {
+            self.shotgun_arm()?
+        } else {
+            self.items.batch(id)?.1.kind
+        };
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(id)?;
+        let gun = &*self.firing_gun(id)?;
         if let Some(state) = self.ups_ranged(id, gun) {
             return Some(state);
         }
         let installed = self.items.ammo.installed.get(&id);
         let magazine = installed.map(|m| m.batch.kind);
         let magazine_id = installed.map(|m| m.id);
-        let load = self.items.ammo.loads.get(&magazine_id.unwrap_or(id));
+        let load = self.gun_load_at(magazine_id.unwrap_or(id));
         let capacity = if let Some(mag) = magazine {
             catalog.magazine_stats(mag)?.capacity
         } else if gun.reload_and_shoot {
@@ -342,7 +534,7 @@ impl World<'_> {
             if !gun.reload_and_shoot || self.weapon_instance() != Some(id) {
                 return None;
             }
-            let (_, source) = self.loose_source(gun, None, None)?;
+            let (_, source) = self.loose_source(id, gun, None, None)?;
             (source.rounds >= gun.ammo_to_fire).then_some(source.ammo)
         });
         let strength = self.survivor.map_or(8, |s| s.strength);
@@ -364,7 +556,7 @@ impl World<'_> {
         if self.ranged_enabled() && self.mech_weapon().is_some() {
             return self.mech_ranged();
         }
-        self.ranged_weapon(self.weapon_instance()?)
+        self.ranged_weapon(self.firing_weapon_id()?)
     }
 
     /// BN prices obtaining the selected quantity separately from inserting it.
@@ -391,6 +583,19 @@ impl World<'_> {
         rounds: u16,
         ammo: Item,
     ) -> (u32, u32) {
+        let (handling, insert, _) = self.magazine_handling(kind, strength, rounds, ammo);
+        (100 + handling, gun.reload_cost(strength, insert))
+    }
+
+    /// Handling, insertion penalty (including bulky magazines), and mass.
+    /// Both automatic and selected reloads handle the same physical magazine.
+    fn magazine_handling(
+        &self,
+        kind: Item,
+        strength: u8,
+        rounds: u16,
+        ammo: Item,
+    ) -> (u32, u32, u64) {
         let def = self.item_definition(kind).expect("magazine");
         let left = self.hand_encumbrance(Side::Left);
         let right = self.hand_encumbrance(Side::Right);
@@ -409,21 +614,21 @@ impl World<'_> {
         } else {
             handling
         };
-        (100 + handling, gun.reload_cost(strength, insert))
+        (handling, insert, mass)
     }
 
     fn plan_reload(&self) -> Result<Reload, Outcome> {
         if !self.ranged_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
         }
-        self.plan_reload_of(self.weapon_instance().ok_or(Outcome::NoGun)?)
+        self.plan_reload_of(self.firing_weapon_id().ok_or(Outcome::NoGun)?)
     }
 
     /// The reload of one carried gun, wielded or borrowed from a turret.
     fn plan_reload_of(&self, weapon: u64) -> Result<Reload, Outcome> {
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.firing_gun(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
         let mut insert = None;
         let mut magazine = current.magazine;
@@ -432,7 +637,10 @@ impl World<'_> {
             // Prefer a loaded magazine. Do not choose an empty magazine of
             // another supported caliber if it cannot use the carried rounds.
             let mut compatible = false;
-            for (id, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
+            let preferred = self.preferred_ammo(weapon);
+            let mut loaded_choice = false;
+            for batch in self.accessible_instances(false) {
+                let id = batch.id;
                 // An installed magazine has no place in a save for solids.
                 if !gun.accepts_magazine(self.item_id(batch.kind)) || self.holds_solids(id) {
                     continue;
@@ -442,19 +650,26 @@ impl World<'_> {
                 };
                 compatible = true;
                 let loaded = self.items.ammo.loads.get(&id);
-                if let Some(l) = loaded {
+                let selected = if let Some(l) = loaded {
                     if !self.accepts_round(gun, Some(batch.kind), l.ammo) {
                         continue;
                     }
-                } else if insert.is_some()
-                    || self.loose_source(gun, Some(batch.kind), None).is_none()
-                {
+                    preferred == Some(id)
+                } else {
+                    let Some((pack, _)) = self.loose_source(weapon, gun, Some(batch.kind), None)
+                    else {
+                        continue;
+                    };
+                    preferred == Some(id) || preferred == Some(pack)
+                };
+                if !selected && (loaded_choice || (insert.is_some() && loaded.is_none())) {
                     continue;
                 }
                 magazine = Some(batch.kind);
                 capacity = stats.capacity;
                 insert = Some(id);
-                if loaded.is_some() {
+                loaded_choice = loaded.is_some();
+                if selected || (loaded_choice && preferred.is_none()) {
                     break;
                 }
             }
@@ -467,7 +682,7 @@ impl World<'_> {
             }
         }
         let holder = insert.or(current.magazine_id).unwrap_or(weapon);
-        let existing = self.items.ammo.loads.get(&holder).copied();
+        let existing = self.gun_load_at(holder);
         let mut cost = 0_u32;
         let (source, load) = if let (Some(_), Some(load)) = (insert, existing) {
             (None, load)
@@ -477,7 +692,7 @@ impl World<'_> {
                 return Err(Outcome::MagazineFull);
             }
             let (pack, available) = self
-                .loose_source(gun, magazine, existing.map(|l| l.ammo))
+                .loose_source(weapon, gun, magazine, existing.map(|l| l.ammo))
                 .ok_or(Outcome::NoAmmo)?;
             let quantity = if gun.reload_one && magazine.is_none() {
                 1
@@ -521,13 +736,15 @@ impl World<'_> {
             added =
                 added.saturating_add(self.item_definition(mag).expect("magazine").weight_for(1));
         }
-        let item = self.instance(weapon).expect("weapon");
-        // Nobody holds a turret gun while it takes rounds.
-        if self.hands_restricted()
+        // Turrets and the integral arm have no carried weapon to support.
+        if weapon != 0
+            && self.hands_restricted()
             && !self.items.mounted.is_some_and(|m| m.0 == weapon)
-            && self.needs_two_hands(item, self.dimensions(item).0.saturating_add(added))
         {
-            return Err(Outcome::HandsBusy);
+            let item = self.instance(weapon).expect("weapon");
+            if self.needs_two_hands(item, self.dimensions(item).0.saturating_add(added)) {
+                return Err(Outcome::HandsBusy);
+            }
         }
         if self.fouled_reload(weapon) {
             cost = cost.saturating_add(2500);
@@ -560,13 +777,21 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn install_magazine(&mut self, weapon: u64, id: u64) {
-        let batch = *self.items.isolate(id);
-        self.items.remove_batch(id);
-        self.items
-            .quantities
-            .get_mut(&batch.kind)
-            .expect("carried magazine")
-            .carried -= 1;
+        // A nested magazine already left the carried item count when it
+        // went into the pouch. Its ammunition stays attached to the same id.
+        let batch = if self.is_nested(id) {
+            self.items.nested.remove(id)
+        } else {
+            self.take_off_worn(id);
+            let batch = *self.items.isolate(id);
+            self.items.remove_batch(id);
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried magazine")
+                .carried -= 1;
+            batch
+        };
         self.items
             .ammo
             .installed
@@ -600,6 +825,11 @@ impl World<'_> {
         }
         if let Some(id) = source {
             self.spend_loose(id, load.rounds);
+            if weapon == 0 {
+                let old = self.shotgun_shells().map_or(0, |(_, n)| n);
+                self.set_shotgun_shells(load.ammo, old + load.rounds);
+                return cost;
+            }
             let holder = self
                 .items
                 .ammo
@@ -617,10 +847,18 @@ impl World<'_> {
         cost
     }
 
-    pub(super) fn return_location(&self, volume: u64) -> Result<Option<Point>, Outcome> {
+    /// Where a part or a round goes that comes out of something. `weight_mg` is
+    /// what the load does not count yet.
+    pub(super) fn return_location(
+        &self,
+        weight_mg: u64,
+        volume: u64,
+    ) -> Result<Option<Point>, Outcome> {
         if self.limited_inventory() {
             let load = self.load();
-            if load.volume_ml.saturating_add(volume) > load.storage_ml {
+            if load.volume_ml.saturating_add(volume) > load.storage_ml
+                || !self.keeps_loose(weight_mg)
+            {
                 if !self.can_drop_at(self.player) {
                     return Err(Outcome::NoStorage);
                 }
@@ -633,35 +871,38 @@ impl World<'_> {
     /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
     /// rounds fall where the weapon was. Removable gunmods are destroyed with
     /// it, and CRT has no physical mod of another kind.
-    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) -> Result<()> {
         let Some((_, batch)) = self.items.batch(weapon) else {
-            return;
+            return Ok(());
         };
-        let place = batch.position.or(Some(self.player));
+        let place = batch.position.unwrap_or(self.player);
         let rounds = self.items.ammo.loads.remove(&weapon);
         let magazine = self.items.ammo.installed.remove(&weapon);
         if let Some(mut part) = magazine {
-            part.batch.position = place;
+            part.batch.position = Some(place);
             self.items.insert_batch(part.id, part.batch);
         }
         if let Some(load) = rounds {
-            let id = self
-                .insert_items(load.ammo, 1, place)
-                .expect("spilled rounds have room on the ground");
-            self.items.portions.insert(id, load.rounds);
+            if self.map.catalog().ammo_stats(load.ammo).is_none() {
+                self.place_loose_liquid(place, load.ammo, load.rounds, None)?;
+            } else {
+                let id = self.insert_items(load.ammo, 1, Some(place))?;
+                self.items.portions.insert(id, load.rounds);
+            }
         }
+        Ok(())
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
-        let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
+        let weapon = self.firing_weapon_id().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.firing_gun(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
-        if let Some(mut mag) = self.items.ammo.installed.get(&weapon).copied() {
+        if let Some(mag) = self.items.ammo.installed.get(&weapon) {
             let kind = mag.batch.kind;
             let def = self.item_definition(kind).expect("installed magazine");
-            let position = self.return_location(def.volume_for(1))?;
+            let position = self.return_location(0, def.volume_for(1))?;
             let cost = self
                 .insert_cost(
                     gun,
@@ -671,16 +912,7 @@ impl World<'_> {
                     current.ammo.unwrap_or(kind),
                 )
                 .1;
-            self.items.ammo.installed.remove(&weapon);
-            mag.batch.position = position;
-            self.items.insert_batch(mag.id, mag.batch);
-            if position.is_none() {
-                self.items
-                    .quantities
-                    .get_mut(&kind)
-                    .expect("installed magazine")
-                    .carried += 1;
-            }
+            self.eject_magazine(weapon, position);
             return Ok((cost / 2).max(1));
         }
         let (holder, magazine) = if gun.integral() || gun.reload_and_shoot {
@@ -695,14 +927,7 @@ impl World<'_> {
                 })
                 .ok_or(Outcome::NoAmmo)?
         };
-        let load = self
-            .items
-            .ammo
-            .loads
-            .get(&holder)
-            .copied()
-            .ok_or(Outcome::NoAmmo)?;
-        let def = self.item_definition(load.ammo).expect("round");
+        let load = self.gun_load_at(holder).ok_or(Outcome::NoAmmo)?;
         let h = self.round_handling(load.ammo, load.rounds);
         let cost = if let Some(kind) = magazine {
             catalog
@@ -712,9 +937,44 @@ impl World<'_> {
         } else {
             gun.reload_cost(strength, h)
         };
+        self.recover_rounds(holder, load, false)?;
+        Ok((cost / 2).clamp(1, 200))
+    }
+
+    fn eject_magazine(&mut self, weapon: u64, position: Option<Point>) {
+        let mut mag = self
+            .items
+            .ammo
+            .installed
+            .remove(&weapon)
+            .expect("installed magazine");
+        mag.batch.position = position;
+        self.items.insert_batch(mag.id, mag.batch);
+        if position.is_none() {
+            self.items
+                .quantities
+                .get_mut(&mag.batch.kind)
+                .expect("installed magazine")
+                .carried += 1;
+        }
+    }
+
+    /// A heavy load recovered from the ground goes straight back there.
+    fn recover_rounds(&mut self, holder: u64, load: Load, drop: bool) -> Result<(), Outcome> {
+        let def = self.item_definition(load.ammo).expect("round");
+        if self.map.catalog().ammo_stats(load.ammo).is_none() {
+            // Filling may touch several vessels before running out of room.
+            // Leave the reservoir and every vessel intact on failure.
+            let mut next = self.clone();
+            next.clear_gun_load(holder, load);
+            next.fill_product(load.ammo, load.rounds, 0, &mut Vec::new())
+                .map_err(|_| Outcome::NoStorage)?;
+            *self = next;
+            return Ok(());
+        }
         let existing = self.items.batches().find_map(|(id, b)| {
             // Loaded rounds have no state, so they join only a plain pack.
-            if !b.carried(load.ammo) || self.items.native.get(id).is_some() {
+            if drop || !b.carried(load.ammo) || self.items.native.get(id).is_some() {
                 return None;
             }
             let old = self.loose_rounds(id)?;
@@ -723,22 +983,26 @@ impl World<'_> {
         });
         if let Some((id, old, new)) = existing {
             if self
-                .return_location(def.volume_for(new).saturating_sub(def.volume_for(old)))?
+                .return_location(0, def.volume_for(new).saturating_sub(def.volume_for(old)))?
                 .is_none()
             {
                 self.items.isolate(id);
                 self.items.portions.insert(id, new);
-                self.items.ammo.loads.remove(&holder);
-                return Ok((cost / 2).clamp(1, 200));
+                self.clear_gun_load(holder, load);
+                return Ok(());
             }
         }
-        let position = self.return_location(def.volume_for(load.rounds))?;
+        let position = if drop {
+            Some(self.player)
+        } else {
+            self.return_location(0, def.volume_for(load.rounds))?
+        };
         let id = self
             .insert_items(load.ammo, 1, position)
             .map_err(|_| Outcome::Blocked)?;
         self.items.portions.insert(id, load.rounds);
-        self.items.ammo.loads.remove(&holder);
-        Ok((cost / 2).clamp(1, 200))
+        self.clear_gun_load(holder, load);
+        Ok(())
     }
 
     pub(in crate::world) fn mounted_load(&self, weapon: u64) -> MountedLoad {
@@ -789,8 +1053,10 @@ impl World<'_> {
         } = self.mounted_load(weapon);
         if let Some((id, mag)) = magazine {
             let def = self.item_definition(mag).expect("installed magazine");
-            let position = self.return_location(def.volume_for(1))?;
             let (ammo, rounds) = load.unwrap_or((mag, 0));
+            let inside = self.item_definition(ammo).expect("round");
+            let weight = def.weight_for(1).saturating_add(inside.weight_for(rounds));
+            let position = self.return_location(weight, def.volume_for(1))?;
             let cost = self.insert_cost(&gun, mag, strength, rounds, ammo).1;
             let mut installed = self
                 .items
@@ -823,13 +1089,16 @@ impl World<'_> {
         });
         let grown = existing.filter(|&(_, old, new)| {
             let added = def.volume_for(new).saturating_sub(def.volume_for(old));
-            matches!(self.return_location(added), Ok(None))
+            matches!(
+                self.return_location(def.weight_for(rounds), added),
+                Ok(None)
+            )
         });
         if let Some((id, _, new)) = grown {
             self.items.isolate(id);
             self.items.portions.insert(id, new);
         } else {
-            let position = self.return_location(def.volume_for(rounds))?;
+            let position = self.return_location(def.weight_for(rounds), def.volume_for(rounds))?;
             let id = self
                 .insert_items(ammo, 1, position)
                 .map_err(|_| Outcome::Blocked)?;
@@ -840,6 +1109,12 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn consume_round(&mut self) -> Option<Item> {
+        if let Some(arm) = self.shotgun_arm() {
+            let required = self.map.catalog().gun_stats(arm)?.ammo_to_fire;
+            let (ammo, rounds) = self.shotgun_shells()?;
+            self.set_shotgun_shells(ammo, rounds.checked_sub(required)?);
+            return Some(ammo);
+        }
         let weapon = self.weapon_instance()?;
         let gun = self.fitted_gun_stats(weapon)?;
         let drain = self.ups_drain(weapon);
@@ -884,10 +1159,32 @@ impl World<'_> {
             && self.mount_powered()
             && self.instance(id).is_some_and(|it| {
                 it.position.is_none()
-                    && (!it.equipped || self.weapon_instance() == Some(id))
+                    && (!it.equipped
+                        || self.weapon_instance() == Some(id)
+                        || self.can_throw_worn(id))
                     && !self.needs_container(it.kind)
                     && self.item_definition(it.kind).is_some()
             })
+    }
+
+    /// BN `plthrow` also takes a garment that can come off. What the pockets
+    /// of the others cannot hold keeps it on, as for a drop.
+    fn can_throw_worn(&self, id: u64) -> bool {
+        self.in_wave(crate::world::gates::ITEMS_THROW_WORN)
+            && self.worn_armor_ids().any(|worn| worn == id)
+            && matches!(
+                self.dress_change(id),
+                Outcome::Removed(_) | Outcome::NoStorage
+            )
+            && self.drop_cost(id, 1).is_ok()
+    }
+
+    /// Take the garment off that is about to leave the survivor.
+    pub(in crate::world) fn take_off_worn(&mut self, id: u64) {
+        if self.worn_armor_ids().any(|worn| worn == id) {
+            self.items.worn.remove(id);
+            self.took_off(id);
+        }
     }
 
     pub(in crate::world) fn can_land(&self, position: Point) -> bool {
@@ -920,13 +1217,19 @@ impl World<'_> {
                 self.items.native.divide(id, self.items.last_id);
                 self.spend_loose(id, 1);
             } else {
-                let outcome = self.place_carried(id, item.count, position);
+                let Some(id) = self.thrown_piece(id) else {
+                    return false;
+                };
+                let count = self.instance(id).map_or(item.count, |it| it.count);
+                let outcome = self.place_carried(id, count, position);
                 if matches!(outcome, Outcome::Dropped(_)) {
                     self.trigger_drop_action(id, position);
                     return true;
                 }
                 return false;
             }
+        } else if self.holds_piles() && self.throws_one_charge(id) {
+            self.consume_material(id, 1);
         } else {
             self.items.isolate(id);
             if self.items.weapon == Some(id) {
@@ -935,5 +1238,13 @@ impl World<'_> {
             self.items.consume_one(id);
         }
         true
+    }
+
+    /// What flies of this pack: one charge as an item of its own.
+    fn thrown_piece(&mut self, id: u64) -> Option<u64> {
+        match self.throws_one_charge(id) {
+            true => self.divide_pack(id, 1).ok(),
+            false => Some(id),
+        }
     }
 }

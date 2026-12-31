@@ -1,6 +1,7 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+pub(crate) mod browser;
 #[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
@@ -10,10 +11,13 @@ pub(crate) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, BuildSpecial, Construction, Direction, ItemInstance, Point};
+use crt_core::{
+    community::WinchResult, gates, BuildSpecial, Construction, Direction, Disturbed, ItemInstance,
+    Point,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, step_key, Mode, Notice, Session};
+use super::{direction_for_key, interrupt::Task, rest::Look, step_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -78,7 +82,11 @@ impl HomesteadInput {
                     _ => false,
                 }
             }),
-            Self::Wire => game.world.has_native_networks(),
+            Self::Wire => {
+                game.world.has_native_networks()
+                    || game.world.local_wiring_enabled()
+                        && game.world.has_bionic("bio_electrosense_voltmeter")
+            }
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
             Self::Deploy => game.world.trap_deployment_enabled(),
@@ -187,6 +195,8 @@ pub struct HomesteadMenu {
     /// `-` asked once about the construction on the selected square.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser: Option<browser::Browser>,
 }
 
 impl Default for HomesteadMenu {
@@ -203,6 +213,7 @@ impl Default for HomesteadMenu {
             number: None,
             blocked: false,
             confirm: false,
+            browser: None,
         }
     }
 }
@@ -325,7 +336,8 @@ impl HomesteadMenu {
         if mode != Mode::Homestead {
             return *self == Self::default();
         }
-        if !game.world.settlement_enabled()
+        if self.browser.is_some()
+            || !game.world.settlement_enabled()
             || !self.input.available(game)
             || game.phase.finished()
             || game.recipes().is_none()
@@ -424,6 +436,30 @@ impl<'a> Mission<'a> {
             .building
             .as_ref()?
             .ledge_height(&self.world, point)
+    }
+
+    /// The choice of the build menu that goes on with the paused job.
+    fn paused_build(&self) -> Result<HomesteadMenu> {
+        let world = &self.world;
+        let job = world.current_build().context("nothing to build")?;
+        ensure!(
+            job.origin == world.player() && job.zone == world.active_zone(),
+            "return to the building site"
+        );
+        let target = Direction::ALL
+            .into_iter()
+            .find(|&d| world.player().neighbor(d) == Some(job.target))
+            .context("invalid work site")?;
+        Ok(HomesteadMenu {
+            input: HomesteadInput::Build,
+            target,
+            index: takedown::number(self, &job.blueprint)?,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn resume_build(&mut self) -> Result<()> {
+        self.homestead(&self.paused_build()?)
     }
 
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
@@ -606,6 +642,31 @@ impl<'a> Mission<'a> {
         )
     }
 
+    /// Go on at a winch. True unless something disturbs it again.
+    pub(super) fn winch_on(&mut self, rest: &Disturbed) -> Result<bool> {
+        let &Disturbed::Winch { control, span } = rest else {
+            bail!("not a winch");
+        };
+        let mut next = self.world.clone();
+        let result = next.winch_on(rest)?;
+        let report = HomesteadReport {
+            input: HomesteadInput::Gate,
+            target: control,
+            destination: None,
+            moves: next.elapsed_moves() - span.began(),
+            completed: result.completed(),
+            harvested: 0,
+            leftovers: 0,
+            winch: Some(result),
+            reclaimed: None,
+            takedown: None,
+            news: None,
+            unsated: false,
+        };
+        self.finish_homestead(next, report)?;
+        Ok(result != WinchResult::Interrupted)
+    }
+
     /// The callback tells its own result in the Lua messages, so no work
     /// report is kept.
     #[cfg(feature = "lua")]
@@ -689,6 +750,12 @@ impl Session<'_> {
         let menu = &self.homestead;
         let mut details = json!(menu);
         let game = &self.mission;
+        if menu.browsing() {
+            let choices = menu.projects(self);
+            details["matches"] = json!(choices.len());
+            details["plan"] = json!(choices.get(menu.index).map(|project| project.group()));
+            return details;
+        }
         if let Some(site) = menu
             .site_square(game)
             .and_then(|p| game.world.build_site(p))
@@ -802,6 +869,9 @@ impl Session<'_> {
 
     pub(super) fn homestead_key(&mut self, key: char) -> Result<()> {
         use HomesteadInput::*;
+        if self.homestead.browsing() {
+            return self.construction_key(key);
+        }
         let site = self.homestead.site_square(&self.mission);
         let menu = &mut self.homestead;
         menu.blocked = false;
@@ -849,28 +919,13 @@ impl Session<'_> {
                     .world
                     .has_build_sites()
                     .then(|| step_key(menu.target));
-                let job = self.mission.world.current_build().expect("active job");
+                let look = (key == '>').then(|| Look::new(&self.mission.world));
                 if key == '-' {
                     self.mission.world.cancel_build();
                     self.mission.clear_work_reports();
                     self.mission.last = None;
                 } else {
-                    let world = &self.mission.world;
-                    ensure!(
-                        job.origin == world.player() && job.zone == world.active_zone(),
-                        "return to the building site"
-                    );
-                    let target = Direction::ALL
-                        .into_iter()
-                        .find(|&d| world.player().neighbor(d) == Some(job.target))
-                        .context("invalid work site")?;
-                    let index = takedown::number(&self.mission, &job.blueprint)?;
-                    let resume = HomesteadMenu {
-                        input: Build,
-                        target,
-                        index,
-                        ..Default::default()
-                    };
+                    let resume = self.mission.paused_build()?;
                     if let Err(error) = self.mission.homestead(&resume) {
                         // Show the reason in the build panel. Nothing changed.
                         let gate = gates::ITEMS_DECONSTRUCTION_CONDITIONS;
@@ -887,6 +942,9 @@ impl Session<'_> {
                 self.commands.push('|');
                 self.commands.extend(direction);
                 self.commands.push(key);
+                if let Some(look) = look {
+                    self.ask_about(&look, Task::Build);
+                }
                 self.commit_commands();
                 // Older games replay without the words.
                 if key == '-' && self.mission.world.in_wave(2) {
@@ -960,6 +1018,8 @@ impl Session<'_> {
             '.' => {
                 ensure!(menu.number != Some(0), "enter a row number");
                 let command = menu.command(&self.mission)?;
+                let look = Look::new(&self.mission.world);
+                let builds = menu.input == Build;
                 if let Err(error) = self.mission.homestead(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -968,7 +1028,13 @@ impl Session<'_> {
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
+                if builds {
+                    self.ask_about(&look, Task::Build);
+                }
                 self.commit_commands();
+                if !builds {
+                    self.follow_work(look, Default::default());
+                }
             }
             _ => {
                 let input = HomesteadInput::ALL

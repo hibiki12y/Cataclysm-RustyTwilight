@@ -16,7 +16,7 @@ use std::collections::HashSet;
 mod push;
 pub use push::NativeStairPush;
 
-fn squares() -> impl Iterator<Item = Point> {
+pub(super) fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
 
@@ -38,7 +38,17 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        let mut world = World::new(map, at)?;
+        let above =
+            zone_index > 0 && (save.in_wave(gates::VEH_DECKS) || save.in_wave(gates::V_FLIGHT));
+        let mut world = if self.boarding.is_some() && self.origin[2] > 0 {
+            // The seat of an aircraft.
+            World::new_aboard(map, at)?
+        } else if above {
+            // A floor with nothing but air, or with the deck of a vehicle.
+            World::above_ground(map, at)?
+        } else {
+            World::new(map, at)?
+        };
         world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
         // installed gun parts and wear as the survivor. Select the rules
@@ -190,11 +200,26 @@ impl Nearby {
         }
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
+            .or_else(|| {
+                // Below an aircraft there can be nothing but air.
+                let sky = save.in_wave(gates::V_FLIGHT) && self.origin[2] > 0;
+                let open = |p: &Point| map.at(*p).is_some_and(|c| c.move_cost().is_some());
+                squares()
+                    .find(|p| sky && !occupied.contains(p) && open(p))
+                    .or_else(|| save.in_wave(gates::VEH_DECKS).then(|| air(&map)).flatten())
+            })
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
         self.world(map, at, save, 0, zone_index, zone_name)
     }
+}
+/// A square of open air, where only the deck of a vehicle holds somebody.
+pub(super) fn air(map: &Map<'_>) -> Option<Point> {
+    squares().find(|&p| {
+        map.resident(p)
+            .is_some_and(|cell| cell.terrain.has_flag("NO_FLOOR"))
+    })
 }
 impl BnSave {
     pub fn includes_floors(&self) -> bool {
@@ -225,8 +250,14 @@ impl BnSave {
                 "invalid native floors"
             );
             let zs = self.floor_heights();
+            // BN does not save the plain air between an aircraft and the ground.
+            let top = self.nearby.as_ref().map_or(0, |start| start.origin[2]);
+            let air = |low: i32, high: i32| {
+                self.in_wave(gates::V_FLIGHT) && low >= 0 && low < high && high <= top
+            };
             ensure!(
-                zs.windows(2).all(|p| p[0].checked_add(1) == Some(p[1])),
+                zs.windows(2)
+                    .all(|p| p[0].checked_add(1) == Some(p[1]) || air(p[0], p[1])),
                 "missing or duplicate BN floor"
             );
         }
@@ -289,7 +320,20 @@ impl BnSave {
                 );
                 record.validate(area, self.position.context("missing driver position")?)?;
             }
-            for car in &area.fleet {
+            if let Some(grab) = area.grab {
+                ensure!(
+                    i == 0
+                        && self.in_wave(gates::VEH_SHOVE)
+                        && area.boarding.is_none()
+                        && (1..=area.fleet.len()).contains(&(grab.vehicle as usize)),
+                    crate::world::SaveFault::VehicleGrab
+                );
+            }
+            ensure!(
+                area.held.is_none() || i == 0 && self.in_wave(gates::FURNITURE_GRAB),
+                "unexpected BN furniture grab"
+            );
+            for car in area.fleet.iter().flat_map(|car| car.all_decks()) {
                 car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
@@ -329,7 +373,11 @@ impl BnSave {
                     "duplicate absent BN resident"
                 );
             }
-            vehicles += area.fleet.len();
+            vehicles += area
+                .fleet
+                .iter()
+                .map(|car| car.all_decks().count())
+                .sum::<usize>();
             monsters += area.actors.monsters.len();
             for (count, max, limit) in [
                 (vehicles, MAX_VEHICLES, ImportLimit::Vehicles),
@@ -401,7 +449,8 @@ impl BnSave {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
             for record in &area.fleet {
-                let mut vehicle = record.materialize(w, fleet.len() as u32 + 1)?;
+                let mut vehicle =
+                    record.materialize(w, fleet.len() as u32 + 1, record.stored_j() > 0)?;
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
@@ -446,6 +495,14 @@ impl BnSave {
                 .collect();
             w.place_distant_on_import(&zones)?;
         }
+        // Vehicles keep the numbers of the save. Their upper decks follow.
+        let cars = self.native_areas().flat_map(|area| &area.fleet);
+        for (i, car) in cars.enumerate().filter(|(_, car)| car.has_decks()) {
+            let next = fleet.len() as u32 + 1;
+            let decks = car.raise(w, &mut fleet[i], next)?;
+            links.extend(car.deck_links().map(|own| (0, own)));
+            fleet.extend(decks);
+        }
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
         if let Some(seats) = &mut boarding {
@@ -457,6 +514,12 @@ impl BnSave {
             .filter_map(|((_, r), v)| Some((v.id, r.engine_on, r.autopilot?)))
             .collect();
         w.import_bn_fleet(fleet, boarding.as_ref())?;
+        if let Some(grab) = start.grab {
+            w.grab_vehicle(grab.vehicle, grab.part)?;
+        }
+        if let Some(at) = start.held {
+            w.import_furniture_grab(at);
+        }
         w.import_bn_autopilots(&autopilots)?;
         w.import_grid_entries();
         let cooled = !coolers.is_empty();
@@ -502,7 +565,7 @@ impl<'a> World<'a> {
     /// Regenerate the immutable source of a preloaded zone. All live item
     /// instances, weather, residents and vehicles are checked separately.
     pub(in crate::world) fn native_source(&self, id: &str) -> Result<Self> {
-        if id == "valley" {
+        if id == self.initial_zone_id() {
             let mut start = self.clone();
             if !self.zones.initial_losses.is_empty() {
                 start
@@ -514,7 +577,7 @@ impl<'a> World<'a> {
             return Ok(start);
         }
         let z = self.zones.parked.get(id).context("unknown native floor")?;
-        let mut initial = Self::new(z.map.clone(), z.player)?;
+        let mut initial = Self::above_ground(z.map.clone(), z.player)?;
         initial.zombies = z.monsters.clone();
         initial.unplaced_monsters = z.unplaced;
         initial.charger = z.charger;
@@ -533,10 +596,14 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
         let [x, y, _] = self.map.native.as_ref()?.origin;
         let z = self.level_coord()?.neighbor(dir)?.z;
-        let id = name([x, y, i32::from(z)], start);
+        let id = self.native_zone_name([x, y, i32::from(z)], start);
         let zone = self.zones.parked.get(&id)?;
         let at = closest(&zone.map, self.player, dir.opposite(), self.distance)?;
         if self.vehicle_in_zone(&id, at).is_some()

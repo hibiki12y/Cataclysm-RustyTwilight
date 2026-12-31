@@ -64,6 +64,10 @@ impl<'a> Map<'a> {
                 hash.record(&src.sky.iter().collect::<Vec<_>>())
                     .expect("saved BN ceilings");
             }
+            if !src.bare.is_empty() {
+                hash.record(&src.bare.iter().collect::<Vec<_>>())
+                    .expect("saved BN roofs");
+            }
             // Another counter or other materials are another map.
             if !src.sites.is_empty() {
                 hash.record(src.sites.as_ref())

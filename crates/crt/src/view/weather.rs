@@ -12,7 +12,7 @@ impl Language {
     fn thermal_part(self, part: crt_core::ThermalPart) -> &'static str {
         use crt_core::ThermalPart::*;
         match part {
-            Torso => self.text("몸통", "Torso"),
+            Torso => self.text("상체", "Torso"),
             Head => self.text("머리", "Head"),
             ArmL => self.text("왼팔", "L arm"),
             ArmR => self.text("오른팔", "R arm"),
@@ -25,10 +25,10 @@ impl Language {
             Mouth => self.text("입", "Mouth"),
         }
     }
-    fn weather_name(self, id: &str) -> &str {
+    pub(super) fn weather_name(self, id: &str) -> &str {
         match id {
             "clear" => self.text("맑음", "Clear"),
-            "sunny" => self.text("쾌청", "Sunny"),
+            "sunny" => self.text("쨍쨍함", "Sunny"),
             "cloudy" => self.text("흐림", "Cloudy"),
             "light_drizzle" => self.text("이슬비", "Light drizzle"),
             "drizzle" => self.text("가랑비", "Drizzle"),
@@ -39,16 +39,16 @@ impl Language {
             "acid_drizzle" => self.text("약한 산성비", "Acid drizzle"),
             "acid_rain" => self.text("산성비", "Acid rain"),
             "light_flurries" => self.text("약한 눈발", "Light flurries"),
-            "flurries" => self.text("눈발", "Flurries"),
+            "flurries" => self.text("가랑눈", "Flurries"),
             "snowing" => self.text("눈", "Snow"),
             "snowstorm" => self.text("눈보라", "Snowstorm"),
             _ => id,
         }
     }
 
-    pub(super) fn field_name(self, kind: FieldKind) -> &'static str {
+    pub(crate) fn field_name(self, kind: FieldKind) -> &'static str {
         match kind {
-            FieldKind::Fire => self.text("불", "Fire"),
+            FieldKind::Fire => self.text("화염", "Fire"),
             FieldKind::Smoke => self.text("연기", "Smoke"),
             FieldKind::ToxicGas => self.text("독가스", "Toxic gas"),
             FieldKind::NuclearGas => self.text("방사성 가스", "Nuclear gas"),
@@ -57,7 +57,7 @@ impl Language {
             FieldKind::FungicidalGas => self.text("살균 가스", "Fungicidal gas"),
             FieldKind::Bile => self.text("담즙", "Bile"),
             FieldKind::Milk => self.text("우유 웅덩이", "Spilled milk"),
-            FieldKind::Acid => self.text("산성 액체", "Acid"),
+            FieldKind::Acid => self.text("강산", "Acid"),
             FieldKind::Electricity => self.text("전류", "Electricity"),
             FieldKind::Water => self.text("물웅덩이", "Water puddle"),
             FieldKind::ColdAir => self.text("냉기", "Cold air"),
@@ -221,7 +221,41 @@ pub(crate) struct Look {
     pub fallback: Option<&'static str>,
     pub glyph: char,
     pub tone: Tone,
+    /// BN `display_items: false`: the items of the square do not show.
+    pub covers: bool,
 }
+
+/// The fields of BN `field_type.json` with `display_items: false`.
+const COVERS: &[&str] = &[
+    "fd_acid_vent",
+    "fd_bees",
+    "fd_dazzling",
+    "fd_electricity",
+    "fd_fatigue",
+    "fd_fire",
+    "fd_fire_vent",
+    "fd_flame_burst",
+    "fd_fog",
+    "fd_fungal_haze",
+    "fd_fungicidal_gas",
+    "fd_gas_vent",
+    "fd_incendiary",
+    "fd_insecticidal_gas",
+    "fd_laser",
+    "fd_nuke_gas",
+    "fd_plasma",
+    "fd_pollen_triffid",
+    "fd_push_items",
+    "fd_relax_gas",
+    "fd_shock_vent",
+    "fd_smoke",
+    "fd_smoke_vent",
+    "fd_swamp_gas",
+    "fd_tear_gas",
+    "fd_tindalos_rift",
+    "fd_toxic_gas",
+    "fd_web",
+];
 
 pub(crate) fn field_look(kind: FieldKind) -> Look {
     let (color, glyph) = symbol(kind);
@@ -289,6 +323,7 @@ pub(crate) fn field_look(kind: FieldKind) -> Look {
         fallback,
         glyph,
         tone,
+        covers: COVERS.contains(&kind.id()),
     }
 }
 
@@ -483,7 +518,7 @@ impl View {
                 "{} {:+}   {} {}   {} +{}",
                 tr("광량", "Light"),
                 now.light_modifier,
-                tr("소음", "Sound"),
+                tr("소리", "Sound"),
                 if now.sound_attenuation == 0 {
                     "0".to_owned()
                 } else {
@@ -508,11 +543,11 @@ impl View {
             )),
             line(&format!(
                 "{} {}   {} {}   {} {}",
-                tr("방사선", "Radiation"),
+                tr("방사능", "Radiation"),
                 body.radiation,
                 tr("연기", "Smoke"),
                 body.smoke,
-                tr("중독", "Poison"),
+                tr("독", "Poison"),
                 body.poison
             )),
             self.paint(
@@ -540,7 +575,7 @@ impl View {
             } else if risk.frostbite() == 2 {
                 tr("동상", "Frostbite")
             } else if risk.frostbite() == 1 {
-                tr("경도 동상", "Frostnip")
+                tr("약한 동상", "Frostnip")
             } else if risk.frostbite_timer > 0 {
                 tr("동상 위험", "Frost risk")
             } else if parts[0].cold() > 0 {
@@ -550,7 +585,7 @@ impl View {
             } else if coldest.cold() > 0 {
                 tr("추위", "Cold")
             } else {
-                tr("정상", "Normal")
+                tr("보통", "Normal")
             };
             let affected = if risk.frostbite_timer > 0 {
                 risk
@@ -580,7 +615,7 @@ impl View {
                     self.language.thermal_part(affected.part),
                     tr("젖음", "Wet"),
                     affected.wetness,
-                    tr("보온", "Warmth"),
+                    tr("보온력", "Warmth"),
                     protection.warmth
                 )),
             );
@@ -665,7 +700,7 @@ impl View {
             if let Some(fungus) = world.fungal_infection() {
                 contact.push(format!(
                     "{} {} · {}s · −{}",
-                    tr("균류 감염", "Fungal infection"),
+                    tr("진균체 감염", "Fungal infection"),
                     fungus.intensity,
                     fungus.seconds,
                     body.fungal_penalty
@@ -673,7 +708,7 @@ impl View {
             } else if body.fungal_penalty > 0 {
                 contact.push(format!(
                     "{} −{}",
-                    tr("균류 감염", "Fungal infection"),
+                    tr("진균체 감염", "Fungal infection"),
                     body.fungal_penalty
                 ));
             }
@@ -712,7 +747,7 @@ impl View {
         }
         if legend {
             lines.push(line(tr(
-                "▲ 불   ≋ 연기   ☠ 독가스   ☢ 방사성 가스",
+                "▲ 화염   ≋ 연기   ☠ 독가스   ☢ 방사성 가스",
                 "▲ Fire   ≋ Smoke   ☠ Toxic gas   ☢ Nuclear gas",
             )));
         } else if !contact.is_empty() {

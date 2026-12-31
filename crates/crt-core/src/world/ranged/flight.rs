@@ -78,6 +78,13 @@ pub(super) struct Volley {
     pub load: Load,
 }
 
+/// How a thrown vessel ends where it lands.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Breakage {
+    Shatters,
+    Bursts,
+}
+
 struct Flight {
     path: Vec<Point>,
     impact: Point,
@@ -1004,7 +1011,7 @@ impl World<'_> {
             .and_then(|id| self.firing_gun(id))
             .map(|g| g.reliability.effects.grading());
         // A mech gun has no round.
-        self.load_of(gun, ammo, weapon == Some(0))
+        self.load_of(gun, ammo, self.mech_weapon().is_some())
     }
 
     pub(super) fn load_of(
@@ -1016,7 +1023,7 @@ impl World<'_> {
         let round = self
             .map
             .catalog()
-            .turret_ammo(ammo)
+            .loaded_ammo(ammo)
             .filter(|_| !mech)
             .map(|a| a.effects.grading());
         let mut load = Load::default();
@@ -1241,7 +1248,7 @@ impl World<'_> {
     /// Pure read-only exit-square check matching `release_hostile_riders` when
     /// `newly_hostile` turns hostile, avoiding a full `World::clone()`.
     fn can_release_hostile_riders(&self, newly_hostile: u32) -> bool {
-        let Some(v) = self.boarded_vehicle() else {
+        let Some(v) = self.boarded_vehicle().filter(|v| !v.is_upper_deck()) else {
             return true;
         };
         let angers_new = self
@@ -1343,7 +1350,7 @@ impl World<'_> {
             if self.hp == 0 || self.firing_weapon_id() != Some(event.weapon) {
                 break;
             }
-            if event.weapon == 0 {
+            if event.weapon == 0 && self.mech_weapon().is_some() {
                 let (cost, _) = self.mech_gun().expect("integrated gun");
                 if self.mech_charge().unwrap_or(0) < cost {
                     break;
@@ -1456,7 +1463,9 @@ impl World<'_> {
         self.mark_grazed(strikes);
         self.set_down_angry(aimed);
         let gun_id = if event.weapon == 0 {
-            "integrated_gun".to_owned()
+            self.shotgun_arm()
+                .map_or("integrated_gun", |item| self.item_id(item))
+                .to_owned()
         } else {
             self.instance(event.weapon)
                 .map(|g| self.item_id(g.kind).to_owned())
@@ -1719,6 +1728,7 @@ impl World<'_> {
     fn throw_along(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
         let aimed = self.aimed_resident(target)?;
+        self.take_off_worn(id);
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -1790,6 +1800,20 @@ impl World<'_> {
         load.thrown = thrown;
         load.thrown_item = Some(item.kind);
         let mut rolls = self.ranged_state().rolls;
+        let breaks = self.breaks_when_thrown(id, survivor.strength, &mut rolls);
+        if breaks == Some(Breakage::Shatters) {
+            let (_, volume) = self.thrown_dimensions(item);
+            let cut = u16::try_from(volume / 500).unwrap_or(u16::MAX);
+            match damage.iter_mut().find(|u| u.kind == DamageType::Cut) {
+                Some(unit) => unit.amount = unit.amount.saturating_add(cut),
+                None if cut > 0 => damage.push(DamageUnit {
+                    kind: DamageType::Cut,
+                    amount: cut,
+                    penetration: 0,
+                }),
+                None => {}
+            }
+        }
         let speed = if shot_paths {
             super::spread::throw_speed(throw_skill, strength)
         } else {
@@ -1853,11 +1877,16 @@ impl World<'_> {
                 &mut rolls,
             )
         };
-        let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
+        // BN's throw arms nothing: only what bursts on the impact goes off.
+        let inert = !burning && self.in_wave(gates::COMBAT_ARMED_BOMBS);
+        let explosive = self
+            .charge_stats(id)
+            .filter(|stats| !(inert && stats.fuse > 0));
         // A monster that the throw tangled keeps the item.
         let taken = self.bound_monsters() > held;
         let lands = explosive.is_none() && !taken;
+        let split = self.throws_one_charge(id);
         let released = if burning {
             self.release_lit(id, flight.landing)
         } else {
@@ -1928,7 +1957,55 @@ impl World<'_> {
         } else if !burning && self.in_wave(gates::ROBOT_DEPLOY) {
             let _ = self.deploy_thrown_robot(id, flight.landing);
         }
+        self.quench_thrown(id, flight_end);
+        if let Some(how) = breaks.filter(|_| lands && !burning) {
+            let landed = if split { self.items.last_id } else { id };
+            self.break_thrown(landed, flight_end, how);
+        }
         Ok(preview.move_cost)
+    }
+
+    /// What BN `ranged::throw_item` decides before the throw: whether glass
+    /// shatters, by its volume and the strength of the arm, and whether a
+    /// flexible vessel is full enough to burst. Only glass costs a roll.
+    fn breaks_when_thrown(&self, id: u64, strength: u8, rolls: &mut Random) -> Option<Breakage> {
+        if !self.in_wave(gates::ITEMS_FILL_BUCKETS) {
+            return None;
+        }
+        let item = self.instance(id)?;
+        let traits = self.map.catalog().blast_traits(item.kind)?;
+        if traits.shatters && !self.tool_running(id) {
+            let (_, volume) = self.thrown_dimensions(item);
+            // BN `rng( 0, 2_liter - volume )`: nothing larger survives.
+            let light = 2000_u64.saturating_sub(volume);
+            if light == 0 || rolls.below(light + 1) < u64::from(strength) * 100 {
+                return Some(Breakage::Shatters);
+            }
+        }
+        let limit = u64::from(traits.bursts_at?);
+        let room = self.item_definition(item.kind)?.container?.capacity_ml;
+        let stack = self.contents(id)?;
+        let filled = self.item_definition(stack.kind)?.volume_for(stack.charges);
+        (filled * 100 >= limit * room).then_some(Breakage::Bursts)
+    }
+
+    /// BN `drop_or_embed_projectile` for a vessel that breaks: the contents
+    /// stay on the square and the vessel is gone.
+    fn break_thrown(&mut self, id: u64, at: Point, how: Breakage) {
+        const GLASS: u8 = 75;
+        let Some(item) = self.instance(id) else {
+            return;
+        };
+        if self.can_see(at) {
+            self.tell_news(crate::world::WorldNews::Broke {
+                item: item.kind,
+                burst: how == Breakage::Bursts,
+            });
+        }
+        self.shatter(id, at);
+        if how == Breakage::Shatters {
+            let _ = self.emit_sound(at, GLASS);
+        }
     }
 }
 

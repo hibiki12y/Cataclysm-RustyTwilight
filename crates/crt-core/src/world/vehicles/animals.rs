@@ -157,7 +157,7 @@ impl<'a> World<'a> {
             let Some(m) = self
                 .zombies
                 .iter()
-                .find(|m| m.position == at && self.can_see_monster(m))
+                .find(|m| m.position == at && self.catchable(m))
             else {
                 continue;
             };
@@ -204,7 +204,7 @@ impl<'a> World<'a> {
         );
         permit!(
             self.ridden_animal().is_none(),
-            "탈것에 탄 채로는 할 수 없습니다.",
+            "탑승 중에는 할 수 없습니다.",
             "You cannot do that while mounted."
         );
         let (part_id, part_pos, base_item, occupied) = {

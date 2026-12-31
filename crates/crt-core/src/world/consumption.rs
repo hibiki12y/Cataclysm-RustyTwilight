@@ -8,6 +8,7 @@ mod drugs;
 pub(super) mod history;
 pub(in crate::world) mod marloss;
 mod meal;
+mod remedies;
 mod smoking;
 mod stimulant;
 
@@ -189,6 +190,7 @@ const BEFORE: &[Effect] = &[
             let Some(medicine) = world.medicine(serving.kind) else {
                 return;
             };
+            world.note_treatment(medicine);
             let needs = world.needs.as_mut().expect("needs enabled");
             let treated = needs.take_medicine(medicine);
             if !world.has_mutation("NOPAIN") {
@@ -218,6 +220,13 @@ const BEFORE: &[Effect] = &[
         apply: |world, serving| world.apply_dose_action(serving),
         preview: None,
         moves: Some(|world, kind, moves| world.drug_moves(kind, moves)),
+    },
+    Effect {
+        gate: Some(gates::SM_FOOD_ACTIONS),
+        attempt: None,
+        apply: |world, serving| world.apply_food_action(serving),
+        preview: None,
+        moves: None,
     },
     Effect {
         gate: Some(gates::SM_MARLOSS),
@@ -278,7 +287,7 @@ impl World<'_> {
         gate.map_or(true, |gate| self.in_wave(gate))
     }
 
-    pub(super) fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
+    pub(in crate::world) fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
         self.item_definition(kind)
             .is_some_and(|d| d.flags.contains(flag))
     }

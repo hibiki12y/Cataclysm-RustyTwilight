@@ -124,7 +124,7 @@ pub(super) fn message(english: &str, fallback: (&str, &str)) -> Words {
 
 pub(super) fn riding_refusal() -> Words {
     Words::new(
-        "탈것을 탄 채로는 할 수 없습니다.",
+        "탑승 중에는 할 수 없습니다.",
         "You cannot do that while mounted.",
     )
 }
@@ -135,8 +135,8 @@ pub(super) fn blocked_refusal() -> Words {
 
 fn weak_tool(quality: i16) -> Words {
     Words::new(
-        format!("이 도구로는 힘이 모자랍니다. PRY {quality}이 필요합니다."),
-        format!("Not enough leverage: PRY {quality} is needed."),
+        format!("이 도구로는 힘이 모자랍니다. 지레 {quality}이(가) 필요합니다."),
+        format!("Not enough leverage: prying {quality} is needed."),
     )
 }
 
@@ -446,7 +446,7 @@ fn finish_nails(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     world.reshape(at, false, next)?;
     Ok(Finish {
         said: vec![Words::new(
-            "못을 뽑았습니다.",
+            "지형에 지레질하여 못을 뽑아냅니다.",
             "You pry out the nails from the terrain.",
         )],
         ..Finish::default()
@@ -456,7 +456,7 @@ fn finish_nails(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 pub(super) const NAILS: Job = Job {
     id: "pull_nails",
     wave: gates::W_LOCKS,
-    name: ("못 뽑기", "Pull out nails"),
+    name: ("못 빼내기", "Pull out nails"),
     activities: &[Activity {
         id: "ACT_PRY_NAILS",
         read: |_, worker, saved| placed(worker, saved),

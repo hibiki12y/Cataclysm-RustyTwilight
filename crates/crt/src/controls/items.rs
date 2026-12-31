@@ -6,8 +6,19 @@ use crt_core::crafting::{GunMaintenance, GunService, ItemWork};
 use crt_core::{Action, ItemInstance, Outcome, Side, World};
 use serde::{Deserialize, Serialize};
 
-use super::{direction_for_key, step_key, Mode, Session};
+use super::{direction_for_key, interrupt::Task, rest::Look, step_key, Mode, Session};
 use crate::view::names::label;
+
+mod comparison;
+mod multidrop;
+pub(crate) use multidrop::DropRest;
+pub(super) mod pickup;
+pub(crate) use pickup::PickupRest;
+pub(crate) use pickup::{Answer, GearChoice, PickupRow, Tie, PAGE as PICKUP_PAGE};
+pub(super) mod selector;
+pub(crate) use selector::Rating;
+pub(crate) mod stacks;
+pub(super) use selector::{matches_filter, matches_visible_type};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +55,26 @@ fn requirements(service: &GunService) -> usize {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemMenu {
+    /// An explicit BN command keeps its intent when the list is filtered or saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selector: Option<selector::Selector>,
+    /// BN's Tab toggles between moving by item and by category.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_category: bool,
+    /// BN pickup from a particular square, independent of the text filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pickup_at: Option<crt_core::Point>,
+    /// Explicit scenario pickup. Numeric ids in older replays still use
+    /// the ordinary nearby list, which never has a pending selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pickup: Option<pickup::PickupMenu>,
+    /// The marks of a scenario's drop list. Old saves and replays without
+    /// them still drop the one selected item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) drop: Option<multidrop::DropMenu>,
+    /// The marks of the comparison list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) compare: Option<comparison::CompareMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
@@ -57,12 +88,19 @@ pub struct ItemMenu {
     typing_id: bool,
     pub count: Option<u16>,
     pub aiming: bool,
+    /// The next direction (or . underfoot) drops part of a counted pack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    split_drop: bool,
     /// The selected robot is waiting for a deployment direction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deploying: bool,
     /// The selected food has warnings and waits for the answer to eat it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirm_meal: bool,
+    /// The question of `confirm_meal` has Yes chosen. BN's `query_yn` starts on
+    /// No, so a loaded game does too.
+    #[serde(skip)]
+    pub(crate) chose_yes: bool,
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
@@ -81,14 +119,45 @@ pub struct ItemMenu {
 }
 
 /// Whether `!` must ask first: the meal can be eaten and has warnings.
-fn asks_before_eating(world: &World, id: u64) -> bool {
+pub(crate) fn asks_before_eating(world: &World, id: u64) -> bool {
     world.consume_cost(id).is_some()
         && world
             .meal_preview(id)
             .is_some_and(|meal| !meal.warnings.is_empty())
 }
 
+/// BN `Character::takeoff`: a worn item that does not fit in the bags can
+/// only go to the ground, and BN asks for that first.
+pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
+    world.instance(id).is_some_and(|it| {
+        it.equipped
+            && world.worn_armor_ids().any(|worn| worn == id)
+            && world.dress_change(id) == Outcome::NoStorage
+            && world.drop_cost(id, it.count).is_ok()
+    })
+}
+
 impl ItemMenu {
+    /// Ask about one item and wait for the answer, with No chosen.
+    fn ask_about(&mut self, id: u64) {
+        self.id = Some(id);
+        self.typing_id = false;
+        self.confirm_meal = true;
+        self.chose_yes = false;
+    }
+
+    pub(crate) fn editing_selector(&self) -> bool {
+        (self.selector.is_some() || self.pickup.is_some()) && self.editing
+    }
+
+    fn filter_char(&self, ch: char) -> bool {
+        if self.selector.is_some() || self.pickup.is_some() {
+            !crate::view::screen::unprintable(ch)
+        } else {
+            ch == ' ' || ch.is_ascii_graphic()
+        }
+    }
+
     /// Left is a direction only after entering a prompt. Selecting an
     /// item and pressing Left must never activate it.
     pub(crate) fn item_left_arrow(&self) -> Option<char> {
@@ -105,6 +174,14 @@ impl ItemMenu {
             self.maintenance.is_some(),
         ];
         prompts.into_iter().filter(|&open| open).count() <= 1
+            && self.selector.map_or(true, |s| s.valid(self, mode))
+            && (self.drop.is_none() && self.compare.is_none() || self.selector.is_some())
+            && (!self.by_category || self.selector.is_some())
+            && (self.pickup_at.is_none() || mode == Mode::Nearby)
+            && self
+                .pickup
+                .as_ref()
+                .map_or(true, |pick| pick.valid(self, mode))
             && (!prompts.contains(&true)
                 || (!self.gun_mods
                     && self.id.is_some()
@@ -126,11 +203,9 @@ impl ItemMenu {
             && (self.letter.is_none()
                 || (!self.editing && !self.aiming && !self.gun_mods && self.pour_from.is_none()))
             && self.filter.len() <= 64
-            && self
-                .filter
-                .chars()
-                .all(|ch| ch == ' ' || ch.is_ascii_graphic())
+            && self.filter.chars().all(|ch| self.filter_char(ch))
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
+            && (!self.split_drop || self.aiming && self.count.is_some() && self.selector.is_none())
             && !(self.editing && self.aiming)
             && (self.pour_from.is_none()
                 || (self.pour_from != Some(0) && !self.aiming && self.count.is_none()))
@@ -148,22 +223,42 @@ impl ItemMenu {
             }
     }
 
-    fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
+    fn on_list(&self, world: &World, mode: Mode, it: ItemInstance) -> bool {
         match it.position {
             None => mode == Mode::Carried,
-            Some(pos) => mode == Mode::Nearby && world.can_pick_up_at(pos),
+            Some(pos) => {
+                mode == Mode::Nearby
+                    && self.pickup_at.map_or(true, |at| at == pos)
+                    && world.can_pick_up_at(pos)
+            }
         }
     }
 
     /// The source must still be on the original list after replaying a checkpoint.
     pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
+        if self.selector.is_some_and(|s| !s.valid_source(self, world)) {
+            return false;
+        }
+        if let Some(pick) = &self.pickup {
+            return pick.valid(self, mode) && pick.valid_source(self, world);
+        }
+        if self.pickup_at.is_some_and(|at| {
+            mode != Mode::Nearby
+                || world.is_riding()
+                || world.mutation_powered("SHELL2")
+                || !world.can_pick_up_at(at)
+                || world.ground_instances_at(at).next().is_none()
+        }) {
+            return false;
+        }
         #[cfg(feature = "lua")]
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
         if self.confirm_meal {
             return self.id.is_some_and(|id| {
-                self.index(&self.rows(world, mode)).is_some() && asks_before_eating(world, id)
+                self.index(&self.rows(world, mode)).is_some()
+                    && (asks_before_eating(world, id) || asks_before_undressing(world, id))
             });
         }
         if self.deploying {
@@ -201,7 +296,31 @@ impl ItemMenu {
             && world.contents(from).is_some()
             && world
                 .instance(from)
-                .is_some_and(|it| Self::on_list(world, mode, it))
+                .is_some_and(|it| self.on_list(world, mode, it))
+    }
+
+    /// Live drops, replay and a pending Lua question must name the same units.
+    fn drop_action(&self, world: &World, it: ItemInstance, key: char) -> Option<Action> {
+        let position = if self.aiming && !(self.split_drop && key == '.') {
+            world.player().neighbor(direction_for_key(key)?)?
+        } else {
+            world.player()
+        };
+        let id = it.id;
+        let count = self.count.unwrap_or(it.count);
+        Some(if self.split_drop {
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            }
+        } else {
+            Action::Drop {
+                id,
+                count,
+                position,
+            }
+        })
     }
 
     #[cfg(feature = "lua")]
@@ -219,21 +338,20 @@ impl ItemMenu {
             return None;
         }
         let rows = self.rows(world, mode);
-        let it = rows[self.index(&rows)?];
+        let it = match self.index(&rows) {
+            Some(index) => rows[index],
+            None => self.named_cargo(world, mode)?,
+        };
         let action = match (mode, self.aiming, key) {
             (Mode::Nearby, false, '.') => Action::Pickup(it.id),
+            (Mode::Nearby, false, key) => {
+                Action::EquipPickup(it.id, pickup::recorded_gear(world, key)?)
+            }
             (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
+            (Mode::Carried, false, 'x') => Action::Wield(it.id),
+            (Mode::Carried, false, '&') => Action::Wear(it.id),
             (Mode::Carried, aiming, key) if aiming || key == '.' => {
-                let position = if aiming {
-                    world.player().neighbor(direction_for_key(key)?)?
-                } else {
-                    world.player()
-                };
-                Action::Drop {
-                    id: it.id,
-                    count: self.count.unwrap_or(it.count),
-                    position,
-                }
+                self.drop_action(world, it, key)?
             }
             _ => return None,
         };
@@ -241,7 +359,15 @@ impl ItemMenu {
         Some((action, q, yes))
     }
 
-    pub fn rows(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
+    /// Every physical item of the list.
+    fn copies(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
+        if mode == Mode::Nearby && self.pickup.is_some() {
+            return self
+                .pickup_rows(world)
+                .into_iter()
+                .map(|row| row.item)
+                .collect();
+        }
         if self.gun_mods {
             return world
                 .weapon_instance()
@@ -265,8 +391,18 @@ impl ItemMenu {
                     .item_definition(kind)
                     .is_some_and(|def| def.name.to_ascii_lowercase().contains(&self.filter))
         };
-        let mut items: Vec<_> = world
-            .instances()
+        let source: Box<dyn Iterator<Item = ItemInstance> + '_> = if self.compare.is_some() {
+            Box::new(comparison::candidates(world).into_iter())
+        } else if matches!(
+            self.selector,
+            Some(selector::Selector::Apply | selector::Selector::Wield)
+        ) {
+            Box::new(world.instances().chain(world.cargo_in_reach()))
+        } else {
+            Box::new(world.instances())
+        };
+        let targets = self.selector.and_then(|selector| selector.targets(world));
+        let mut items: Vec<_> = source
             .filter(|it| {
                 let available = if let Some(from) = self.pour_from {
                     // Ground and carried targets share one list. Keep compatible
@@ -280,17 +416,26 @@ impl ItemMenu {
                                 | Outcome::HandsBusy
                                 | Outcome::ContainerFull
                         )
+                } else if let Some(targets) = &targets {
+                    targets.contains(&it.id)
+                } else if let Some(selector) = self.selector {
+                    selector.accepts(world, *it)
+                        || self.drop.is_some() && world.can_plan_drop(it.id)
                 } else {
-                    Self::on_list(world, mode, *it)
+                    self.on_list(world, mode, *it)
                 };
-                available
-                    && (self.filter.is_empty()
-                        || matches_filter(it.kind)
-                        || label(world, it.id)
-                            .is_some_and(|name| name.to_ascii_lowercase().contains(&self.filter))
-                        || world
-                            .contents(it.id)
-                            .is_some_and(|stack| matches_filter(stack.kind)))
+                if !available || self.filter.is_empty() {
+                    return available;
+                }
+                if self.selector.is_some() {
+                    return selector::matches_filter(world, *it, &self.filter);
+                }
+                matches_filter(it.kind)
+                    || label(world, it.id)
+                        .is_some_and(|name| name.to_ascii_lowercase().contains(&self.filter))
+                    || world
+                        .contents(it.id)
+                        .is_some_and(|stack| matches_filter(stack.kind))
             })
             .collect();
         match self.sort {
@@ -302,7 +447,21 @@ impl ItemMenu {
             Sort::Weight => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).0)),
             Sort::Volume => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).1)),
         }
+        if self.selector.is_some() {
+            // Each BN source column keeps its own order, and the bag its
+            // categories. Tab only lets the cursor skip from one to the next.
+            items.sort_by_cached_key(|it| selector::group(world, *it));
+        }
         items
+    }
+
+    /// A command of the ground list can also name a piece of cargo in reach,
+    /// which only the lists of BN show.
+    fn named_cargo(&self, world: &World, mode: Mode) -> Option<ItemInstance> {
+        let id = self.id.filter(|_| mode == Mode::Nearby)?;
+        world
+            .cargo_item(id)
+            .filter(|_| world.reach_square(id).is_some())
     }
 
     pub fn index(&self, rows: &[ItemInstance]) -> Option<usize> {
@@ -352,6 +511,15 @@ impl Session<'_> {
     }
 
     pub fn cancel(&mut self) {
+        self.reset_controls();
+        self.finish_inactive_peek();
+    }
+
+    /// A switch between LOOK and its nearby list keeps the same viewpoint.
+    pub(super) fn reset_controls(&mut self) {
+        self.map_travel.put_away();
+        self.overmap_search = None;
+        self.public_overmap_center = None;
         self.stair_push = None;
         self.theft = None;
         self.mode = Mode::Move;
@@ -373,7 +541,7 @@ impl Session<'_> {
         self.notice = None;
     }
 
-    fn request_item(&mut self, key: char, action: Action) -> Result<()> {
+    pub(super) fn request_item(&mut self, key: char, action: Action) -> Result<()> {
         #[cfg(feature = "lua")]
         if self.mission.world.lua_item_question(action)?.is_some() {
             self.menu.callback_key = Some(key);
@@ -497,8 +665,28 @@ impl Session<'_> {
     }
 
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
+        self.item_key_from(key, super::KeyOrigin::Player)
+    }
+
+    pub(super) fn item_key_from(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
+        if self.menu.pickup.is_some() {
+            return self.pickup_key(key);
+        }
+        if let Some(selector) = self.menu.selector {
+            return self.selector_key(selector, key);
+        }
+        self.item_list_key_from(key.to_ascii_lowercase(), origin)
+    }
+
+    fn item_list_key(&mut self, key: char) -> Result<()> {
+        self.item_list_key_from(key, super::KeyOrigin::Player)
+    }
+
+    fn item_list_key_from(&mut self, key: char, origin: super::KeyOrigin) -> Result<()> {
         let carried = self.mode == Mode::Carried;
-        if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
+        if !self.menu.editing_selector()
+            && matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ','))
+        {
             self.cancel();
             return Ok(());
         }
@@ -524,11 +712,12 @@ impl Session<'_> {
         }
         if self.menu.editing {
             match key {
-                '.' | '/' => self.menu.editing = false,
+                '.' | '/' if self.menu.selector.is_none() => self.menu.editing = false,
+                '\n' if self.menu.selector.is_some() => self.menu.editing = false,
                 '\u{8}' => {
                     self.menu.filter.pop();
                 }
-                ch if (ch == ' ' || ch.is_ascii_graphic()) && self.menu.filter.len() < 64 => {
+                ch if self.menu.filter_char(ch) && self.menu.filter.len() + ch.len_utf8() <= 64 => {
                     self.menu.filter.push(ch)
                 }
                 _ => bail!("invalid item search"),
@@ -546,6 +735,19 @@ impl Session<'_> {
         if self.menu.confirm_meal {
             // Only Enter eats. A second `!` must not.
             if key == '.' {
+                let it = selected()?;
+                if asks_before_undressing(world, it.id) {
+                    let position = world.player();
+                    self.menu.confirm_meal = false;
+                    return self.request_item(
+                        key,
+                        Action::Drop {
+                            id: it.id,
+                            count: it.count,
+                            position,
+                        },
+                    );
+                }
                 self.act(key, Action::ConsumeAnyway(selected()?.id));
             } else {
                 self.menu.confirm_meal = false;
@@ -557,23 +759,35 @@ impl Session<'_> {
             return self.place_robot(selected()?.id, Some(direction));
         }
         if self.menu.aiming {
-            let direction = direction_for_key(key).context("expected a drop direction")?;
-            let position = world.player().neighbor(direction).context("outside map")?;
-            let it = selected()?;
-            let count = self.menu.count.unwrap_or(it.count);
-            return self.request_item(
-                step_key(direction),
-                Action::Drop {
-                    id: it.id,
-                    count,
-                    position,
-                },
-            );
+            let action = self
+                .menu
+                .drop_action(world, selected()?, key)
+                .context("expected a drop direction")?;
+            return self.request_item(direction_for_key(key).map_or(key, step_key), action);
         }
         if self.menu.gun_mods
             && !matches!(key, 'w' | 'k' | 's' | 'j' | '0'..='9' | '\u{8}' | 'g' | '.')
         {
             bail!("select a fitted part and use G to remove it");
+        }
+        if !carried && self.menu.pour_from.is_none() {
+            match origin {
+                super::KeyOrigin::Replay => {
+                    if let Some(gear) = pickup::recorded_gear(world, key) {
+                        let cargo = self.menu.named_cargo(world, self.mode);
+                        let it = cargo.map_or_else(selected, Ok)?;
+                        return self.request_item(key, Action::EquipPickup(it.id, gear));
+                    }
+                }
+                super::KeyOrigin::Player if key == '.' && self.mission.asks_at_pickup() => {
+                    let item = selected()?;
+                    if self.ask_single_pickup(item) {
+                        return Ok(());
+                    }
+                    return self.request_item(key, Action::Pickup(item.id));
+                }
+                _ => {}
+            }
         }
         match (key, self.menu.pour_from) {
             ('=' | '\'', None) if !self.menu.gun_mods && world.item_letters_enabled() => {
@@ -644,6 +858,11 @@ impl Session<'_> {
             }
             ('/', pour_from) => {
                 self.menu = ItemMenu {
+                    pickup_at: self.menu.pickup_at,
+                    selector: self.menu.selector,
+                    drop: self.menu.drop.take(),
+                    compare: self.menu.compare.take(),
+                    by_category: self.menu.by_category,
                     sort: self.menu.sort,
                     pour_from,
                     editing: true,
@@ -738,7 +957,13 @@ impl Session<'_> {
                     self.commit_setting();
                     return Ok(());
                 }
-                if key == 'y' {
+                let world = &self.mission.world;
+                if key == 'b'
+                    && world.in_wave(crt_core::gates::SM_MANUALS)
+                    && world.martial_manual(id).is_some()
+                {
+                    self.read_manual(id)?;
+                } else if key == 'y' {
                     self.mission.purify_water(id)?;
                 } else {
                     let task = match key {
@@ -746,7 +971,16 @@ impl Session<'_> {
                         'm' => ItemWork::Repair,
                         _ => ItemWork::Dismantle,
                     };
+                    // An imported survivor may read already. BN lets them go on.
+                    let world = &self.mission.world;
+                    let open = world.elapsed_moves() == 0
+                        && world.work_remaining(id, task.clone()).is_some();
+                    if task == ItemWork::Study && !open {
+                        super::uses::ensure_reading_light(world)?;
+                    }
+                    let look = Look::new(&self.mission.world);
                     self.mission.item_work(id, task)?;
+                    self.ask_about(&look, Task::Item);
                 }
                 let mut keys = key.to_string();
                 keys.extend(answer);
@@ -792,10 +1026,8 @@ impl Session<'_> {
                     "expected an item selection or the menu key to cancel"
                 );
                 if asks_before_eating(world, id) {
-                    self.menu.id = Some(id);
-                    self.menu.typing_id = false;
+                    self.menu.ask_about(id);
                     self.menu.count = None;
-                    self.menu.confirm_meal = true;
                 } else if world.consume_cost(id).is_some()
                     || world.food(id).is_some()
                     || world
@@ -832,6 +1064,7 @@ impl Session<'_> {
                 ensure!(world.contents(from).is_some(), "select a filled container");
                 self.menu = ItemMenu {
                     pour_from: Some(from),
+                    pickup_at: self.menu.pickup_at,
                     sort: self.menu.sort,
                     ..Default::default()
                 };
@@ -867,18 +1100,68 @@ impl Session<'_> {
                 let side = if key == '[' { Side::Left } else { Side::Right };
                 self.act(key, Action::SetShieldSide(id, side));
             }
-            ('e', None) if carried && self.mission.survival => {
+            // BN `w` and `W` for a garment, which `e` puts on or takes off.
+            ('x', None) if carried && self.mission.survival => {
+                let id = selected()?.id;
+                ensure!(
+                    world.wield_change(id) != Outcome::Blocked,
+                    "item cannot be wielded"
+                );
+                if matches!(origin, super::KeyOrigin::Player) && self.ask_before_wield(id) {
+                    return Ok(());
+                }
+                self.request_item(key, Action::Wield(id))?;
+            }
+            ('&', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
                 if self.tell_wear_denial(id) {
+                    return Ok(());
+                }
+                if self.menu.selector.is_some() && asks_before_undressing(&self.mission.world, id) {
+                    self.menu.ask_about(id);
+                    return Ok(());
+                }
+                ensure!(
+                    self.mission.world.wear_change(id) != Outcome::Blocked,
+                    "item cannot be worn"
+                );
+                self.request_item(key, Action::Wear(id))?;
+            }
+            ('e', None) if carried && self.mission.survival => {
+                let id = selected()?.id;
+                // This key takes a gun on a strap in hand.
+                let hands = world.weapon_instance() == Some(id) || world.has_sling(id);
+                if !hands && self.tell_wear_denial(id) {
+                    return Ok(());
+                }
+                if !hands
+                    && self.menu.selector.is_some()
+                    && asks_before_undressing(&self.mission.world, id)
+                {
+                    self.menu.ask_about(id);
                     return Ok(());
                 }
                 ensure!(
                     self.mission.world.gear_change(id) != Outcome::Blocked,
                     "item cannot be equipped"
                 );
+                if matches!(origin, super::KeyOrigin::Player) && self.ask_before_gear(id) {
+                    return Ok(());
+                }
                 self.request_item(key, Action::ToggleInstance(id))?;
             }
             ('.', None) if !carried => self.request_item(key, Action::Pickup(selected()?.id))?,
+            // A distinct verb keeps older *1 drops of a whole pack replayable.
+            ('p', None) if carried && self.menu.count.is_some() => {
+                let it = selected()?;
+                let count = self.menu.count.context("missing drop quantity")?;
+                ensure!(
+                    it.count == 1 && (1..world.drop_units(it)).contains(&count),
+                    "invalid drop quantity"
+                );
+                self.menu.aiming = true;
+                self.menu.split_drop = true;
+            }
             ('.' | 'd', None) if carried => {
                 let it = selected()?;
                 let count = self.menu.count.unwrap_or(it.count);

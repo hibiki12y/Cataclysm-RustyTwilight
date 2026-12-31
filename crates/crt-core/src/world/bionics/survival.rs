@@ -40,9 +40,10 @@ pub(in crate::world) const FILTERED: [&str; 25] = [
     "meth",
 ];
 
-/// What a device last did on its own. No rule reads it: it is for messages.
+/// What a device last did on its own. A fresh motion alert also interrupts work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum SignKind {
+    MotionAlarm,
     Scrubbed,
     Pixelated,
     Spasm,
@@ -52,6 +53,9 @@ pub enum SignKind {
     Discharged,
     Glowing,
     PoweredDown,
+    /// The holders press the breath out of the survivor.
+    Breathless,
+    Crushed,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -107,9 +111,10 @@ impl World<'_> {
 
     /// Whether the player can run the device once.
     pub fn bionic_runs(&self, b: &Bionic) -> bool {
-        (self.survival_implants()
-            && added_kind(&b.id) == Some(Kind::Once)
-            && self.has_bionic(&b.id))
+        (b.id == "bio_blood_anal" && self.has_blood_analyzer())
+            || (self.survival_implants()
+                && added_kind(&b.id) == Some(Kind::Once)
+                && self.has_bionic(&b.id))
             || self.bionic_sense_runs(b)
     }
 
@@ -129,13 +134,14 @@ impl World<'_> {
             || self.operations().is_some_and(|o| o.installed_ever(cancels))
     }
 
-    /// The burden that faulty implants put on a BN body part.
+    /// Faulty implants and deployed shock absorbers burden a BN body part.
     pub fn implant_encumbrance(&self, part: &str) -> u32 {
         self.survival_modules()
             .flat_map(|b| &b.extras.encumbrance)
             .filter(|(id, _)| id == part)
             .map(|&(_, n)| u32::from(n))
-            .sum()
+            .sum::<u32>()
+            .saturating_add(self.absorber_encumbrance(part))
     }
 
     pub(in crate::world) fn implant_food_fun(&self) -> i32 {
@@ -172,7 +178,13 @@ impl World<'_> {
 
     pub(in crate::world) fn show_sign(&mut self, kind: SignKind, second: u64) {
         if let Some(state) = &mut self.bionics {
-            state.sign = Some(ImplantSign { kind, second });
+            // A faulty implant must not hide an alert in the same turn.
+            if !state
+                .sign
+                .is_some_and(|s| s.kind == SignKind::MotionAlarm && s.second == second)
+            {
+                state.sign = Some(ImplantSign { kind, second });
+            }
         }
     }
 
@@ -239,13 +251,19 @@ impl World<'_> {
         })
     }
 
-    /// Carried vessels with room for clean water, in inventory order.
+    /// Vessels with room for clean water, in inventory order: the carried ones
+    /// and, as for BN `liquid_handler::consume_liquid`, those at the feet.
     pub fn water_vessels(&self) -> Vec<u64> {
         let Some(water) = self.map.catalog().item_kind("water_clean") else {
             return Vec::new();
         };
+        let feet = self.in_wave(crate::gates::ITEMS_FILL_BUCKETS);
+        let near = |it: &crate::ItemInstance| match it.position {
+            None => true,
+            Some(p) => feet && p == self.player && self.usable_here(it.id, it.position),
+        };
         self.instances()
-            .filter(|it| it.position.is_none() && self.remaining_charges(it.id, water) > 0)
+            .filter(|it| near(it) && self.remaining_charges(it.id, water) > 0)
             .map(|it| it.id)
             .collect()
     }

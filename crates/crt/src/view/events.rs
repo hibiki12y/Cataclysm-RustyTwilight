@@ -15,7 +15,7 @@ impl View {
         let mut news = Vec::new();
         if collapse.buried {
             news.push(tr(
-                "떨어지는 잔해에 깔렸습니다!",
+                "떨어지는 잔해에 맞아 짓눌렸습니다!",
                 "You are crushed by the falling debris!",
             ));
         }
@@ -46,11 +46,11 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         Some(match game.world.rising()? {
             Rising::Corpse => tr(
-                "근처의 시체가 일어나 다가옵니다!",
+                "주변의 시체가 일어나 이쪽으로 다가옵니다!",
                 "A nearby corpse rises and moves towards you!",
             ),
             Rising::Robot => tr(
-                "근처의 로봇이 스스로 수리하고 일어섭니다!",
+                "주변의 로봇이 스스로를 수리해 일어납니다!",
                 "A nearby robot has repaired itself and stands up!",
             ),
         })
@@ -70,7 +70,7 @@ impl View {
         }
         let start = session.action_start();
         if let Some(name) = session.mission.world.vanished_vehicle_since(start) {
-            let ko = format!("  당신의 {name} 이(가) 사라졌습니다.");
+            let ko = format!("  당신의 {name}이(가) 사라졌습니다.");
             let en = format!("  Your {name} winks out of existence.");
             let text = self.language.text(&ko, &en);
             return Some(self.paint(DANGER, fit_name(text, cols.into())));

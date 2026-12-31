@@ -43,6 +43,11 @@ pub(super) struct MissionState {
     diary: crate::mission::Diary,
     #[serde(default, skip_serializing_if = "crate::safe_mode::SafeMode::is_empty")]
     safe_mode: crate::safe_mode::SafeMode,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::controls::ScenarioControls::is_empty"
+    )]
+    scenario_controls: crate::controls::ScenarioControls,
     #[serde(default, skip_serializing_if = "crate::map_notes::MapNotes::is_empty")]
     map_notes: crate::map_notes::MapNotes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,9 +57,10 @@ pub(super) struct MissionState {
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
-    /// The tutorial lessons that were shown.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    lessons: std::collections::BTreeSet<String>,
+    /// What a save of the first tutorial showed. It is only read, so that
+    /// such a file is known for what it is.
+    #[serde(default, skip_serializing, rename = "lessons")]
+    _lessons: std::collections::BTreeSet<String>,
     last: Option<(Outcome<String>, u64)>,
     /// When an action without an outcome began. Only the news that [`dated`]
     /// looks for need it.
@@ -144,12 +150,13 @@ impl MissionState {
             messages: session.history.clone(),
             diary: game.diary.clone(),
             safe_mode: session.safe_mode.clone(),
+            scenario_controls: session.scenario_controls.clone(),
             map_notes: session.map_notes.clone(),
             overmap_route: session.overmap_route.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
-            lessons: game.tutorial().map(|t| t.seen.clone()).unwrap_or_default(),
+            _lessons: Default::default(),
             last,
             began: Some(session.action_start()).filter(|&at| {
                 game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
@@ -169,11 +176,12 @@ impl MissionState {
         data: &'a Catalog,
     ) -> Result<()> {
         let initial = &session.initial;
+        let initial_zone = initial.world.initial_zone_id();
         let sector = initial.sector.as_ref();
         ensure!(
             initial
                 .world
-                .zone_map("valley")
+                .zone_map(initial_zone)
                 .and_then(|map| map.at(self.battery))
                 .is_some(),
             "invalid saved battery coordinates"
@@ -189,22 +197,20 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
-        if let Some(region) = self.world.refuge_region() {
-            game.restore_refuge(region)?;
+        // Session startup may have populated visible neighbors. A save
+        // supplies its own exact set, including saves made before preloading.
+        if initial.scenario_world() {
+            game.world = initial.world.clone();
         }
+        game.restore_refuge(&self.world)?;
         game.redraw_native_areas(&self.world)?;
-        let tutorial = initial.tutorial().is_some();
         let opts = crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Batch);
-        let prepared_campaign = match game
-            .campaign
-            .as_ref()
-            .filter(|c| !tutorial && !c.is_imported())
-        {
+        let prepared_campaign = match game.campaign.as_ref().filter(|c| !c.is_imported()) {
             Some(campaign) => {
                 let ids: Vec<_> = self
                     .world
                     .visited_zones()
-                    .filter(|&id| id != "valley")
+                    .filter(|&id| id != initial_zone)
                     .collect();
                 if ids.len() > 1 && opts.threads > 1 {
                     let results = crt_core::parallel::par_map_indexed(&ids, opts, |_, &id| {
@@ -224,36 +230,35 @@ impl MissionState {
         };
         let mut prepared_campaign = prepared_campaign;
         game.world.restore_snapshot(&self.world, |id| {
-            if tutorial {
-                return initial.tutorial_floor(data, id);
-            }
             if let Some(campaign) = &mut game.campaign {
-                if let Some(res) = prepared_campaign
+                let mut region = if let Some(res) = prepared_campaign
                     .as_mut()
                     .and_then(|m| m.get_mut(id))
                     .and_then(std::collections::VecDeque::pop_front)
                 {
-                    return campaign.commit_restore_region(res?);
+                    campaign.commit_restore_region(res?)?
+                } else {
+                    campaign.restore_region(data, id)?
+                };
+                // Only the original landing was cleared, even if the
+                // survivor has since moved to another floor.
+                if campaign.protect_start && id == initial.world.active_zone() {
+                    region.clear_starting_monsters(initial.world.player())?;
                 }
-                return campaign.restore_region(data, id);
+                return Ok(region);
             }
             ensure!(initial.sector_id() == Some(id), "unknown saved zone {id}");
             Ok(sector.context("missing linked sector")?.world.clone())
         })?;
         if let Some(campaign) = &game.campaign {
-            campaign.validate(&campaign.tunneled(&game.world))?;
+            // Native scenario areas use the adjacency and floor checks in
+            // restore_snapshot instead of the legacy campaign road network.
+            if !initial.scenario_world() {
+                campaign.validate(&campaign.tunneled(&game.world))?;
+            }
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
-            if tutorial {
-                let zones: std::collections::BTreeSet<_> = game.world.visited_zones().collect();
-                ensure!(
-                    zones.contains("valley")
-                        && zones
-                            .iter()
-                            .all(|&z| z == "valley" || z == crate::mission::tutorial::BASEMENT),
-                    "invalid tutorial floors"
-                );
-            } else if game.levels_enabled() {
+            if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
                 if let Some(start) = campaign
                     .start_site
@@ -309,6 +314,7 @@ impl MissionState {
                     && (report.input.transfer() || report.transferred == 0)
                     && report.valid_cable(&game.world)
                     && report.valid_tank(&game.world, v)
+                    && (!report.interrupted || report.input.work() && report.produced == 0)
                     && (report.ignition.is_none()
                         || report.input == VehicleInput::Drive
                             && game.world.in_wave(crt_core::gates::VEH_IGNITION))
@@ -369,7 +375,11 @@ impl MissionState {
                 .context("no cat campaign")?
                 .cat_report = Some(report);
         }
-        if let Some(report) = &self.community_report {
+        // Before 0.219.0 a hallucination that vanished left an empty report.
+        let vanished = |r: &&crate::controls::CommunityReport| {
+            r.moves == 0 && game.world.npc(r.id).is_some_and(|n| !n.alive())
+        };
+        if let Some(report) = self.community_report.as_ref().filter(|r| !vanished(r)) {
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
             let training = report.input == CommunityInput::Train;
@@ -553,7 +563,8 @@ impl MissionState {
                     } else if report.input == HomesteadInput::Disarm {
                         use crt_core::TrapOutcome::{Disarmed, Failed, Misfire};
                         game.world.trap_event().is_some_and(|e| {
-                            e.position == report.target
+                            e.zone.is_none()
+                                && e.position == report.target
                                 && matches!(e.outcome, Disarmed | Failed | Misfire)
                                 && report.completed == (e.outcome == Disarmed)
                         })
@@ -636,23 +647,6 @@ impl MissionState {
         ensure!(valid, "saved mission phase is inconsistent with the world");
         game.battery = self.battery;
         game.sector_battery = self.sector_battery;
-        let seen = self.lessons.clone();
-        ensure!(
-            seen.iter()
-                .all(|id| crate::view::tutorial::LESSONS.iter().any(|l| l.id == id)),
-            "unknown tutorial lesson"
-        );
-        let lessons_on = game.lessons_on();
-        match game.campaign.as_mut().and_then(|c| c.tutorial.as_mut()) {
-            Some(tutorial) => {
-                ensure!(
-                    seen.is_empty() || lessons_on,
-                    "tutorial lessons without their rules"
-                );
-                tutorial.seen = seen;
-            }
-            None => ensure!(seen.is_empty(), "lessons without a tutorial"),
-        }
         game.phase = self.phase;
         game.last = self
             .last
@@ -686,7 +680,10 @@ impl MissionState {
             );
         }
         session.legacy_pickup = saved.legacy_pickup;
-        session.report = self.message.clone();
+        session.report = self
+            .message
+            .clone()
+            .filter(|message| message.visible(&session.mission.world));
         session.resume_clock(self.began);
         session.announced = self.notice.clone();
         session.notice = self.notice.clone().map(Notice::Kept);
@@ -703,6 +700,9 @@ impl MissionState {
             "safe mode requires newer rules"
         );
         session.safe_mode = self.safe_mode.restore()?;
+        self.scenario_controls.validate(&session.mission)?;
+        session.scenario_controls = self.scenario_controls.clone();
+        session.ask_interrupted();
         ensure!(
             (self.map_notes.is_empty() && self.overmap_route.is_none())
                 || session
@@ -712,6 +712,10 @@ impl MissionState {
             "overmap travel requires its rule wave"
         );
         self.map_notes.validate()?;
+        ensure!(
+            !self.map_notes.has_marks() || session.mission.scenario_world(),
+            "overmap marks require a scenario world"
+        );
         if let Some(route) = &self.overmap_route {
             route.validate(&session.mission)?;
         }

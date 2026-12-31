@@ -121,8 +121,8 @@ fn every_row_of_the_checkout_is_read() {
             );
         }
     }
-    assert_eq!((cars.prototypes().len(), models, rows), (266, 159, 1746));
-    assert_eq!((items, groups, neither, both), (967, 776, 4, 1));
+    assert_eq!((cars.prototypes().len(), models, rows), (267, 160, 1754));
+    assert_eq!((items, groups, neither, both), (967, 784, 4, 1));
     assert_eq!((ammo, magazine), (49, 25));
 }
 

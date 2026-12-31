@@ -119,8 +119,8 @@ fn a_zone_is_made_across_a_save() {
     assert_eq!(tints.len(), 6);
     assert!(tints.iter().all(|mark| mark.tone == Tone::Good));
     for (frame, words) in frames(&game).iter().zip([
-        ["구역 관리자", "새 구역: 물품: 음식"],
-        ["구역 관리자", "새 구역: 물품: 음식"],
+        ["영역 관리자", "새 영역: 물품: 음식"],
+        ["영역 관리자", "새 영역: 물품: 음식"],
         ["Zone manager", "New zone: Loot: Food"],
         ["Zone manager", "New zone: Loot: Food"],
     ]) {
@@ -347,8 +347,8 @@ fn the_filter_takes_ids_and_says_when_nothing_matches() {
     let found = list(&game);
     assert!(found.rows.is_empty() && found.actions.is_empty() && tints(&game).is_empty());
     for (frame, words) in frames(&game).iter().zip([
-        "찾은 항목이 없습니다.",
-        "찾은 항목이 없습니다.",
+        "아무것도 찾지 못했습니다.",
+        "아무것도 찾지 못했습니다.",
         "Nothing found.",
         "Nothing found.",
     ]) {
@@ -370,7 +370,7 @@ fn zones_of_other_groups_stay_hidden() {
     let id = add(&mut table, &mut game, "LOOT_FOOD");
     table.done(act(id, 'e'), &mut game);
     enter(&mut table, &mut game, "Secret");
-    // The next report replaces the one with the name.
+    // A later report moves the name into the journal and the web sidebar.
     let own = add(&mut table, &mut game, "LOOT_GUNS");
     let mut file: Value = serde_json::from_slice(&encode(&game)).unwrap();
     let zone = file["game"]["state"]["world"]["loot_zones"]["zones"].get_mut(0);
@@ -388,6 +388,7 @@ fn zones_of_other_groups_stay_hidden() {
         ))
         .unwrap();
         assert!(!shown.contains("Secret"));
+        assert!(shown.contains(language.text("물품: 총기", "Loot: Guns")));
     }
     table.refused(act(id, 'x'), &mut game, Refused::Gone);
     table.done(act(own, 'x'), &mut game);
@@ -523,4 +524,337 @@ fn another_floor_offers_no_going_on() {
         .enter_zone_at("small", Some(other), Point { x: 1, y: 0 })
         .unwrap();
     assert!(!offered(&game));
+}
+
+/// BN only offers actions for enabled zones of the player within ten squares.
+/// Try an empty menu, a distant plot, a disabled plot and a foreign one after
+/// a checkpoint. None may start work or consume a turn.
+#[test]
+fn scenario_zone_activities_filter_nearby_zones() {
+    let mut game = crate::client::tests::shelter();
+    let before = game.mission.world.elapsed_moves();
+    let here = game.mission.world.player();
+    game.open_panel(ACTIVITIES.id).unwrap();
+    assert!(list(&game).rows.is_empty());
+    assert!(list(&game).empty.unwrap().contains("no compatible zone"));
+    assert!(frames(&game).iter().all(|frame| frame.contains('Y')));
+    let world = &mut game.mission.world;
+    let distant = Point {
+        x: if here.x >= 11 {
+            here.x - 11
+        } else {
+            here.x + 11
+        },
+        ..here
+    };
+    let zone = world.add_loot_zone("FARM_PLOT", distant, distant).unwrap();
+    assert!(list(&game).rows.is_empty());
+    let world = &mut game.mission.world;
+    world.place_loot_zone(zone, here, here).unwrap();
+    world.enable_loot_zone(zone, false).unwrap();
+    assert!(list(&game).rows.is_empty());
+    assert!(game.pick(ACTIVITIES.id, u64::from('m'), '.').is_err());
+    assert!(game.replay("{zone-activities:109:.}").is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    game.mission.world.enable_loot_zone(zone, true).unwrap();
+    game.open_panel(ACTIVITIES.id).unwrap();
+    assert_eq!(list(&game).rows.len(), 2);
+    let mut saved: Value = serde_json::from_slice(&encode(&game)).unwrap();
+    saved["game"]["state"]["world"]["loot_zones"]["zones"][0]["faction"] = "free_merchants".into();
+    let (data, maps) = checkout();
+    let bytes = checkpoint::signed(saved).unwrap();
+    let restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert!(list(&restored).rows.is_empty());
+    assert!(self::game().open_panel(ACTIVITIES.id).is_err());
+}
+
+/// Mark one of each zone at the shelter. The two actions on a corpse or
+/// farm plot and the two case-sensitive pairs must match BN's loot menu.
+/// Missing resources should explain the refusal without a recorded action.
+#[test]
+fn scenario_zone_activities_follow_bn_order_and_case() {
+    let mut game = crate::client::tests::shelter();
+    let world = &mut game.mission.world;
+    let at = world.player();
+    let before = world.elapsed_moves();
+    for kind in [
+        "LOOT_UNSORTED",
+        "FARM_PLOT",
+        "CONSTRUCTION_BLUEPRINT",
+        "CHOP_TREES",
+        "LOOT_WOOD",
+        "VEHICLE_DECONSTRUCT",
+        "VEHICLE_REPAIR",
+        "LOOT_CORPSE",
+        "MINING",
+    ] {
+        world.add_loot_zone(kind, at, at).unwrap();
+    }
+    game.open_panel(ACTIVITIES.id).unwrap();
+    let rows = list(&game).rows;
+    assert_eq!(
+        rows.iter().map(|r| r.cells[0].as_str()).collect::<String>(),
+        "ofcmCPvVBDM"
+    );
+    for row in &rows {
+        assert_eq!(row.id, u64::from(row.cells[0].as_bytes()[0]));
+        assert!(!row.detail.is_empty());
+    }
+    assert!(!rows[1].enabled && rows[1].detail.contains("fertilizer"));
+    assert!(!rows[6].enabled && !rows[7].enabled);
+    assert!(game.pick(ACTIVITIES.id, rows[1].id, '.').is_err());
+    game.pick(ACTIVITIES.id, rows[1].id, crate::controls::panels::SELECT)
+        .unwrap();
+    frames(&game);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+}
+
+/// A real stick on one of the empty squares beside the survivor has a single
+/// destination. Keep the original scenario as the checkpoint's rule source.
+fn sorting_shelter() -> (Session<'static>, u64, Point) {
+    let mut game = crate::client::tests::shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let empty: Vec<_> = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|dir| here.neighbor(dir))
+        .filter(|&p| {
+            world.can_drop_at(p)
+                && world.items_at(p).is_empty()
+                && world.map().standing_cost(p).is_some()
+                && world.vehicle_at(p).is_none()
+        })
+        .take(2)
+        .collect();
+    let (source, dest) = (empty[0], empty[1]);
+    world
+        .add_loot_zone("LOOT_UNSORTED", source, source)
+        .unwrap();
+    world.add_loot_zone("LOOT_WOOD", dest, dest).unwrap();
+    let item = world.place_single_by_id(source, "stick").unwrap();
+    (game, item, dest)
+}
+
+/// O starts sorting on the survivor's behalf, while Y only changes zones.
+/// Compare the moved stack and time with the job engine, then replay the
+/// recorded action and reject an attempt to sort an already empty source.
+#[test]
+fn scenario_zone_activities_pay_for_sorting_once() {
+    let (mut game, item, dest) = sorting_shelter();
+    let mut reference = game.mission.world.clone();
+    let order = reference
+        .work_offers(Worker::Survivor, &Target::Here)
+        .into_iter()
+        .find(|offer| offer.job.id == "sort_loot")
+        .unwrap()
+        .order;
+    let report = reference.start_work("sort_loot", order, u32::MAX).unwrap();
+    assert!(report.moves > 0);
+    game.open_panel(PANEL.id).unwrap();
+    assert!(!list(&game)
+        .actions
+        .iter()
+        .any(|item| item.label == "Sort loot"));
+    game.pick(PANEL.id, 0, 'g').unwrap();
+    assert!(game.commands().is_empty());
+    game.open_panel(ACTIVITIES.id).unwrap();
+    let row = &list(&game).rows[0];
+    assert!(row.enabled);
+    assert_eq!(row.cells, ["o", "Sort out my loot"]);
+    assert!(game.pick(ACTIVITIES.id, row.id, 'g').is_err());
+    game.pick(ACTIVITIES.id, row.id, '.').unwrap();
+    assert!(game.panel().is_none());
+    assert_eq!(game.commands(), "{zone-activities:111:.}");
+    assert_eq!(
+        game.mission.world.instance(item).unwrap().position,
+        Some(dest)
+    );
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        reference.elapsed_moves()
+    );
+    let (mut repeated, _, _) = sorting_shelter();
+    repeated.replay(game.commands()).unwrap();
+    assert_same(&game, &repeated, "replayed sort");
+    game.open_panel(ACTIVITIES.id).unwrap();
+    let empty = &list(&game).rows[0];
+    assert!(!empty.enabled && empty.detail.contains("nothing to sort"));
+    assert!(game.pick(ACTIVITIES.id, row.id, '.').is_err());
+    assert_eq!(game.commands(), "{zone-activities:111:.}");
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        reference.elapsed_moves()
+    );
+}
+
+/// Pause after the first move of a carry. Restoring the open O menu must
+/// continue that carry, without charging again for the original move.
+#[test]
+fn scenario_zone_activities_resume_an_interrupted_carry() {
+    let (mut game, item, dest) = sorting_shelter();
+    let world = &mut game.mission.world;
+    let order = world
+        .work_offers(Worker::Survivor, &Target::Here)
+        .into_iter()
+        .find(|offer| offer.job.id == "sort_loot")
+        .unwrap()
+        .order;
+    world.start_work("sort_loot", order, 1).unwrap();
+    let mut reference = world.clone();
+    reference.continue_work(u32::MAX).unwrap();
+    game.open_panel(ACTIVITIES.id).unwrap();
+    let mut restored = reload(&game);
+    let row = &list(&restored).rows[0];
+    assert_eq!(row.cells.last().unwrap(), "Resume");
+    restored.pick(ACTIVITIES.id, row.id, '.').unwrap();
+    assert_eq!(
+        restored.mission.world.elapsed_moves(),
+        reference.elapsed_moves()
+    );
+    assert_eq!(
+        restored.mission.world.instance(item).unwrap().position,
+        Some(dest)
+    );
+    assert!(restored.mission.world.current_work().is_none());
+}
+
+/// In a BN world Y starts with saved zones, A opens the type picker and
+/// Enter edits a saved row. Restore at each prompt so a cancelled name or
+/// second corner never leaves a zone or spends a move.
+#[test]
+fn scenario_zone_manager_adds_and_edits_a_named_area() {
+    let mut game = crate::client::tests::shelter();
+    let before = game.mission.world.elapsed_moves();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    assert!(list(&game).rows.is_empty());
+    assert!(list(&game).actions.iter().any(|item| item.key == Some('a')));
+    frames(&game);
+    table.done(act(0, 'a'), &mut game);
+    let id = template(&game, "LOOT_FOOD");
+    assert!(list(&game).rows.iter().any(|row| row.id == id));
+    table.done(act(id, '.'), &mut game);
+    assert!(game.text_field().is_some());
+    table.press(Input::Esc, &mut game);
+    assert!(game.panel().unwrap().adding_zone());
+    table.done(act(id, '.'), &mut game);
+    enter(&mut table, &mut game, "cancelled");
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Esc, &mut game);
+    assert!(game.panel().unwrap().zone_view.is_default());
+    assert!(game.commands().is_empty());
+    table.done(act(id, '.'), &mut game);
+    enter(&mut table, &mut game, "주방, food");
+    table.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    assert_eq!(game.mission.world.loot_zones().count(), 0);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(zones(&game), ["on|주방, food|Loot: Food"]);
+    assert_eq!(tints(&game).len(), 2);
+    assert!(game.commands().contains(":create="));
+    table.done(act(id, '.'), &mut game);
+    let editor = list(&game);
+    assert_eq!(editor.rows.len(), 5);
+    assert_eq!(editor.rows[0].cells, ["1", "Edit name"]);
+    assert!(!editor.rows[2].enabled);
+    assert_eq!(editor.rows[4].cells, ["5", "Move position"]);
+    let mut game = reload(&game);
+    let mut invalid = game.panel().unwrap().clone();
+    invalid.pages[0].row = u64::MAX;
+    assert!(game.restore_panel(invalid).is_err());
+    table.done(act(5, '.'), &mut game);
+    assert!(!game.map_cursor().unwrap().area);
+    table.press(Input::Down, &mut game);
+    table.press(Input::Enter, &mut game);
+    let here = game.mission.world.player();
+    let rect = game
+        .mission
+        .world
+        .loot_zone_area(game.mission.world.loot_zone(id).unwrap())
+        .unwrap();
+    assert_eq!(
+        rect[0],
+        Point {
+            x: here.x,
+            y: here.y + 1
+        }
+    );
+    assert_eq!(
+        rect[1],
+        Point {
+            x: here.x + 1,
+            y: here.y + 1
+        }
+    );
+    table.done(act(id, 'd'), &mut game);
+    assert!(!game.mission.world.loot_zone(id).unwrap().enabled());
+    assert!(game.pick(ID, id, 'd').is_err());
+    table.done(act(id, 'e'), &mut game);
+    assert!(game.mission.world.loot_zone(id).unwrap().enabled());
+    table.done(act(id, '.'), &mut game);
+    table.done(act(2, '.'), &mut game);
+    let mut game = reload(&game);
+    let books = template(&game, "LOOT_BOOKS");
+    assert!(list(&game)
+        .rows
+        .iter()
+        .any(|row| row.id == books && row.cells == ["Loot: Books"]));
+    table.done(act(books, '.'), &mut game);
+    assert_eq!(
+        game.mission.world.loot_zone(id).unwrap().kind(),
+        "LOOT_BOOKS"
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    game.cancel();
+    assert_same(&game, &replayed(&game), "BN zone edits");
+}
+
+/// Change the display settings and inspect the selected area on the overmap.
+/// Verify the marks, the hidden zone between two reordered rows, and the
+/// untouched clock to separate free navigation from the priority change.
+#[test]
+fn scenario_zone_manager_preserves_hidden_priorities_and_overlays() {
+    let mut game = crate::client::tests::shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let far = Point {
+        x: if here.x >= 51 {
+            here.x - 51
+        } else {
+            here.x + 51
+        },
+        ..here
+    };
+    let near = world.add_loot_zone("LOOT_FOOD", here, here).unwrap();
+    let hidden = world.add_loot_zone("LOOT_BOOKS", far, far).unwrap();
+    let other = world.add_loot_zone("LOOT_WOOD", here, here).unwrap();
+    let before = world.elapsed_moves();
+    let [x, y] = world.atlas_tile(far);
+    let target = [x, y, i32::from(world.elevation())];
+    game.open_panel(ID).unwrap();
+    let ids = |game: &Session| list(game).rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(ids(&game), [near, other]);
+    assert_eq!(tints(&game).len(), 1);
+    game.pick(ID, 0, 'o').unwrap();
+    assert!(tints(&game).is_empty());
+    game.pick(ID, 0, 'g').unwrap();
+    assert!(list(&game)
+        .marks
+        .iter()
+        .any(|mark| matches!(mark.shape, Shape::Dot { .. })));
+    assert!(game.commands().is_empty());
+    game.pick(ID, near, 'u').unwrap();
+    assert_eq!(ids(&game), [other, near]);
+    game.pick(ID, 0, 'f').unwrap();
+    let mut game = reload(&game);
+    assert_eq!(ids(&game), [other, hidden, near]);
+    let commands = game.commands().to_owned();
+    game.pick(ID, hidden, 'm').unwrap();
+    assert_eq!(game.mode, crate::controls::Mode::Overmap);
+    assert_eq!(game.overmap_center(), target);
+    assert_eq!(game.commands(), commands);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
 }

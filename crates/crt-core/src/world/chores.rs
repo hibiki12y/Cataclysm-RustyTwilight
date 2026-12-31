@@ -217,7 +217,7 @@ impl World<'_> {
             crate::MOVES_PER_TURN,
             closed.iter().copied(),
             self.in_wave(crate::gates::W_LOCKS),
-            |base, _| base,
+            |base, _, _| base,
             // Every vehicle square is closed to a walk, see `closed_to`.
             (&Default::default(), &|a, b| self.vehicle_wall(a, b)),
         )?;
@@ -407,7 +407,7 @@ pub(in crate::world) fn told(world: &World<'_>, worker: Worker, words: Words) ->
         Worker::Survivor => words,
         Worker::Resident(id) => match world.npc(id) {
             Some(npc) => Words::new(
-                format!("{}: {}", npc.name, words.ko),
+                format!("{}: {}", world.korean_resident_name(&npc.name), words.ko),
                 format!("{}: {}", npc.name, words.en),
             ),
             None => words,

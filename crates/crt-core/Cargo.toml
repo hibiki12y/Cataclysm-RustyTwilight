@@ -10,6 +10,8 @@ publish.workspace = true
 autotests = false
 
 [features]
+# Client tests build controlled sites on real generated maps.
+test-fixtures = []
 asm-kernels = ["crt-kernel/asm-kernels"]
 bn-sqlite = ["dep:rusqlite", "dep:miniz_oxide"]
 lua = ["dep:mlua"]

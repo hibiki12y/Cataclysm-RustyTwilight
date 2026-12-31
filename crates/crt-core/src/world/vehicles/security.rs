@@ -99,11 +99,11 @@ pub(super) fn ring(world: &mut World<'_>, id: u32, start: u64) {
     let Some(v) = world.vehicle(id) else {
         return;
     };
-    if !v.alarm() || v.zone != world.active_zone() {
+    if !v.alarm() || !world.is_heard(v) {
         return;
     }
     let data = world.fleet.as_ref().expect("enabled").data.clone();
-    let works = alarm_works(v, &data);
+    let works = alarm_works(&world.whole(v), &data);
     let origin = v.origin;
     let seed = world.ignition_seed();
     let first = start / SECOND + 1;
@@ -145,13 +145,15 @@ pub(super) fn silence(v: &mut Vehicle) {
 
 fn locked_at(world: &World<'_>, at: crate::Point) -> Option<(u32, VehicleCatalog)> {
     let fleet = world.fleet.as_ref()?;
-    let v = world
-        .vehicle_at(at)
-        .filter(|v| v.zone == world.active_zone() && v.folded_item.is_none() && v.locked())?;
+    let v = world.vehicle_at(at).filter(|v| {
+        v.zone == world.active_zone()
+            && v.folded_item.is_none()
+            && world.lowest_deck(v.id).is_some_and(Vehicle::locked)
+    })?;
     let has_controls = v.parts.iter().any(|p| {
         v.position(p.offset) == Some(at) && fleet.data.parts()[&p.part].flags.contains("CONTROLS")
     });
-    has_controls.then(|| (v.id, fleet.data.clone()))
+    has_controls.then(|| (v.base(), fleet.data.clone()))
 }
 
 fn choices(world: &World<'_>, worker: Worker, target: &Target) -> Vec<Choice> {
@@ -185,7 +187,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         return Err(Words::new("먼저 제동하세요.", "Brake first."));
     }
     let skill = world.skill("mechanics").min(MAX_SKILL);
-    if skill == 0 && !v.alarm() && !alarm_works(v, &data) {
+    if skill == 0 && !v.alarm() && !alarm_works(&world.whole(v), &data) {
         return Err(Words::new(
             "직결하려면 기계 기술이 필요합니다.",
             "You need some mechanics skill to hotwire this.",
@@ -262,33 +264,33 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         .clone();
     let v = world.vehicle(id).context("unknown hotwire vehicle")?;
     let was_ringing = v.alarm();
-    let works = alarm_works(v, &data);
+    let works = alarm_works(&world.whole(v), &data);
     let mut said = Vec::new();
     let (unlocked, alarm) = match hotwire(skill, was_ringing, &mut work.rolls) {
         Wire::Clean => {
             said.push(Words::new(
-                "이 전선이면 시동이 걸립니다.",
+                "이 전선을 합선시키면 엔진에 시동이 걸릴 것입니다.",
                 "This wire will start the engine.",
             ));
             (true, was_ringing)
         }
         Wire::Rough => {
             said.push(Words::new(
-                "아마 이 전선이면 시동이 걸릴 것입니다.",
+                "이 전선을 합선시키면 엔진에 시동이 걸릴 것 같습니다.",
                 "This wire will probably start the engine.",
             ));
             (true, works)
         }
         Wire::Last => {
             said.push(Words::new(
-                "남은 전선은 이것뿐입니다. 시동이 걸릴 것입니다.",
+                "소거법으로 이야기하자면, 이 전선을 합선시키면 엔진에 시동이 걸릴 것입니다.",
                 "By process of elimination, this wire will start the engine.",
             ));
             (true, was_ringing)
         }
         Wire::Wrong => {
             said.push(Words::new(
-                "시동선은 언제나 빨간 선 아니었나요?",
+                "시동이 걸리는건 항상 빨간 전선이더라. 안 그래?",
                 "The red wire always starts the engine, doesn't it?",
             ));
             (false, works)
@@ -317,7 +319,7 @@ impl World<'_> {
         if !self.ignition_enabled() {
             return None;
         }
-        let v = self.vehicle(id)?;
+        let v = &*self.whole(self.vehicle(id)?);
         let data = &self.fleet.as_ref()?.data;
         let pair = controls_and_security(v, data);
         let works = v.charge() > 0 && pair.is_some();
@@ -343,25 +345,26 @@ impl World<'_> {
         let Some(data) = self.fleet.as_ref().map(|f| f.data.clone()) else {
             return false;
         };
-        let Some(v) = self.vehicle(id) else {
+        let Some(v) = self.lowest_deck(id) else {
             return false;
         };
-        if v.alarm() || !alarm_works(v, &data) {
+        if v.alarm() || !alarm_works(&self.whole(v), &data) {
             return false;
         }
+        let id = v.id;
         self.vehicle_mut(id).set_ignition(|ig| ig.alarm = true);
         true
     }
 
+    /// The lowest deck, which has the lock and the alarm.
     fn ensure_security_access(&self, id: u32) -> Result<Vehicle> {
         ensure!(self.ignition_enabled(), "vehicle security disabled");
-        let v = self.vehicle(id).context("unknown vehicle")?.clone();
-        let aboard = self.boarded_vehicle().map(|v| v.id);
+        let v = self.lowest_deck(id).context("unknown vehicle")?.clone();
         ensure!(
             self.hp > 0
                 && !self.grabbed()
-                && self.nearby(&v)
-                && aboard.map_or(true, |active| active == id),
+                && self.nearby(self.deck_here(&v))
+                && (self.boarded_vehicle().is_none() || self.is_aboard(id)),
             "vehicle out of reach"
         );
         ensure!(v.speed == 0, "brake first");
@@ -373,23 +376,30 @@ impl World<'_> {
         let v = self.ensure_security_access(id)?;
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         ensure!(v.locked() && !v.alarm(), "cannot trigger alarm now");
-        ensure!(alarm_works(&v, &data), "alarm does not work");
-        self.vehicle_mut(id).set_ignition(|ig| ig.alarm = true);
+        ensure!(alarm_works(&self.whole(&v), &data), "alarm does not work");
+        self.vehicle_mut(v.id).set_ignition(|ig| ig.alarm = true);
         Ok(())
     }
 
     /// BN `smash_security_system`: one roll for controls, device and silencing.
     /// Costs no time and uses `DamageType::True` so mount armor cannot absorb it.
     pub fn disarm_alarm(&mut self, id: u32) -> Result<Disarm> {
-        let mut v = self.ensure_security_access(id)?;
+        let lead = self.ensure_security_access(id)?;
+        let id = lead.id;
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        ensure!(!v.locked() && v.alarm(), "cannot disarm alarm now");
+        ensure!(!lead.locked() && lead.alarm(), "cannot disarm alarm now");
+        // The device can be on another deck than the lock.
+        let mut v = self
+            .decks(id)
+            .find(|deck| matches!(controls_and_security(deck, &data), Some((_, Some(_)))))
+            .unwrap_or(&lead)
+            .clone();
         let (device_idx, Some(controls_idx)) =
             controls_and_security(&v, &data).context("no working security system")?
         else {
             anyhow::bail!("no working controls with the alarm");
         };
-        let tries = v.systems.ignition.as_ref().map_or(0, |i| i.tries);
+        let tries = lead.systems.ignition.as_ref().map_or(0, |i| i.tries);
         let mut rolls = ignition_dice(self.ignition_seed(), KIND_SMASH, id, u64::from(tries));
         let roll = 1 + rolls.below(100) as u8;
         let outcome = smash(self.skill("mechanics"), roll);
@@ -439,13 +449,14 @@ impl World<'_> {
                 stopped = true;
             }
         }
-        v.set_ignition(|ig| {
+        let deck = v.id;
+        *self.vehicle_mut(deck) = v;
+        self.vehicle_mut(id).set_ignition(|ig| {
             ig.tries = ig.tries.saturating_add(1);
             if stopped {
                 ig.alarm = false;
             }
         });
-        *self.vehicle_mut(id) = v;
         self.settle_broken_parts();
         self.refresh_vehicle_sight();
         Ok(Disarm {

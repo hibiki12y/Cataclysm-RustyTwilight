@@ -10,7 +10,7 @@ use super::{
     HitResult, Impact, Passed, Random, Reach, Target,
 };
 use crate::catalog::{Energy, Firearm, FlightTags, Round};
-use crate::gates::COMBAT_LINE_OF_FIRE;
+use crate::gates::{COMBAT_FLAT_SHOTS, COMBAT_LINE_OF_FIRE, COMBAT_RESIDENT_ROUNDS};
 use crate::{
     world::gates,
     world::ranged::{
@@ -904,6 +904,8 @@ impl World<'_> {
                 )
             }
         };
+        // BN keeps the part and the critical hit, and changes the factor only.
+        let flat = cartridge.is_some_and(|c| c.flight.flat) && self.in_wave(COMBAT_FLAT_SHOTS);
         let (part, scale, critical) = if let Some((_, by)) = resident_by {
             let build = match defender {
                 Target::Monster(slot) => self.monster_index(slot).map_or_else(Build::person, |i| {
@@ -913,7 +915,7 @@ impl World<'_> {
                 _ => Build::person(),
             };
             let g = grade(error, &by, &build, &mut self.combat_state().rolls);
-            let mut scale = g.severity;
+            let mut scale = if flat { 1.0 } else { g.severity };
             if g.graze {
                 for unit in &mut units {
                     unit.amount = (f64::from(unit.amount) * scale).round() as u16;
@@ -923,7 +925,7 @@ impl World<'_> {
             (g.part, scale, g.critical)
         } else {
             let rules = WoundRules {
-                flat: kind == Some(AcidAccurate),
+                flat: kind == Some(AcidAccurate) || flat,
                 critical: cartridge.is_some(),
                 no_crits,
                 cap_all_limbs: matches!(defender, Target::Resident(_))
@@ -964,7 +966,12 @@ impl World<'_> {
                 let damage = report.impact_damage();
                 report.cap_damage(self.zombies[i].hp);
                 let witnessed = !self.asleep() && !self.attacker_unseen(shot.origin);
+                let dealt = damage.min(u32::from(self.zombies[i].hp));
                 self.resident_hits_monster(shooter, i, report, damage, witnessed);
+                if let Some(round) = cartridge.filter(|_| self.in_wave(COMBAT_RESIDENT_ROUNDS)) {
+                    let drop = round.drop.clone();
+                    self.disable_by_round(slot, round, drop, (dealt, critical, part));
+                }
                 return Some(passed);
             }
             let hp = self.zombies[i].hp;
@@ -996,28 +1003,9 @@ impl World<'_> {
                 self.monster_hit_reaction(slot, origin, dealt, true, now);
             }
             if let Payload::Bullet { round, .. } = shot.payload {
-                if self.in_wave(gates::COMBAT_GUN_PAYLOADS)
-                    && self.in_wave(gates::COMBAT_DISABLING_AMMO)
-                    && self.in_wave(gates::COMBAT_CONDITIONS)
-                    && round.shot.flight.disabling.any()
-                    && self.monster_index(slot).is_some()
-                {
+                if self.in_wave(gates::COMBAT_GUN_PAYLOADS) {
                     let drop = self.round_drop(round);
-                    let mut effects = round.shot.flight.disabling.ids();
-                    if drop.is_none() {
-                        effects.remove("TANGLE");
-                    }
-                    let applied = self.apply_disabling_ammo_effects(
-                        slot,
-                        crate::DisablingAmmoHit {
-                            effects: &effects,
-                            damage_dealt: dealt,
-                            critical,
-                            head_shot: part == BodyPart::Head,
-                            drop_item: drop.as_deref(),
-                        },
-                    );
-                    debug_assert!(applied.is_ok(), "{applied:?}");
+                    self.disable_by_round(slot, &round.shot, drop, (dealt, critical, part));
                 }
             }
             return Some(passed);

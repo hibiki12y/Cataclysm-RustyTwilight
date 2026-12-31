@@ -1,6 +1,7 @@
 //! Adjacent site work. Only the selected blueprint needs a physical
 //! requirements preview, even on a map with hundreds of available plans.
 
+pub(crate) mod browser;
 mod takedown;
 mod work;
 pub(crate) use takedown::takedown_block_text;
@@ -109,7 +110,7 @@ impl Language {
                 "There is a trap on the site.",
             ),
             "too dark for construction" => self.text(
-                "너무 어두워 지금은 건설할 수 없습니다.",
+                "지금 건설하기에는 너무 어둡습니다.",
                 "It is too dark to construct right now.",
             ),
             "unsupported construction" => self.text(
@@ -171,7 +172,7 @@ impl Language {
     }
 
     /// Matches `HomesteadMenu::condition_count`.
-    fn condition_rows(self, game: &Mission, plan: &Construction) -> Vec<String> {
+    fn condition_rows(self, game: &Mission, plan: &Construction, browsing: bool) -> Vec<String> {
         if !game.world.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
             return Vec::new();
         }
@@ -182,7 +183,7 @@ impl Language {
                     .into(),
             );
         }
-        if plan.rules.dark_craftable {
+        if plan.rules.dark_craftable && !browsing {
             rows.push(self.text("빛   어두워도 가능", "Light   not needed").into());
         }
         let data = game.world.map().catalog();
@@ -374,6 +375,13 @@ impl View {
         let width = place.width();
         let report = game.homestead_report()?;
         let lang = self.language;
+        if report.input == HomesteadInput::Bash && game.world.struck().is_some() {
+            // The log has a message for each of these sentences.
+            let told = self.struck(game).into_iter().next();
+            return told
+                .filter(|_| place != Place::Log)
+                .map(|(_, text)| fit_name(&text, width));
+        }
         if let Some(text) = lang.site_result(game, report) {
             return Some(fit_name(&text, width));
         }
@@ -459,6 +467,9 @@ impl View {
         let game = &session.mission;
         let world = &game.world;
         let menu = &session.homestead;
+        if menu.browsing() {
+            return self.construction_panel(session, cols, rows);
+        }
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
         let width = usize::from(cols.saturating_sub(4));
@@ -546,10 +557,10 @@ impl View {
         }
         if menu.input == Wire {
             let directions = [
-                tr("북", "North"),
-                tr("동", "East"),
-                tr("남", "South"),
-                tr("서", "West"),
+                tr("북쪽", "North"),
+                tr("동쪽", "East"),
+                tr("남쪽", "South"),
+                tr("서쪽", "West"),
                 tr("위", "Up"),
                 tr("아래", "Down"),
             ];
@@ -585,7 +596,18 @@ impl View {
                         plan.units
                     )));
                 }
-                if !plan.meter {
+                if let Some(cost) = plan.bionic_cost_j {
+                    let meter = tr("내장 전압계", "Built-in voltmeter");
+                    let low = if plan.meter {
+                        ""
+                    } else {
+                        tr("  전력 부족", "  Low power")
+                    };
+                    lines.push(self.paint(
+                        if plan.meter { WATER } else { DANGER },
+                        line(&format!("{meter}  {cost} J{low}")),
+                    ));
+                } else if !plan.meter {
                     lines.push(self.paint(
                         DANGER,
                         line(tr("전압계를 소지하세요.", "Carry a voltmeter.")),
@@ -650,7 +672,7 @@ impl View {
                 lines.push(available);
                 if let Ok(req) = recipes.resolve(&plan.requirements) {
                     let mut details = lang.requirement_rows(data, &req, &plan.skills, 1);
-                    details.extend(lang.condition_rows(game, plan));
+                    details.extend(lang.condition_rows(game, plan, false));
                     let first = if details.is_empty() {
                         0
                     } else {
@@ -817,7 +839,7 @@ impl View {
                 });
             }
         } else {
-            if world.has_native_networks() {
+            if Wire.available(game) {
                 lines.push(line(tr(
                     "W 전력망 배선   J/K 방향 선택",
                     "W grid wiring   J/K choose direction",

@@ -7,16 +7,35 @@
  */
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
+import { GoalClock, LIT, renderGoals } from './goals.js';
 import {
+  OPTION_TABS,
+  buildActionMenuItems,
+  buildPauseMenuItems,
+  captureBindingKey,
+  moveCharacterFocus,
+  powerInput,
+  powerKey,
+  ruleColumnKey,
+  moveVehicleView,
+  openMapNote,
+  overmapScrollTarget,
+  renderActionMenuModal,
   renderHelpModal,
-  renderHud,
-  renderLessonModal,
   renderListModal,
+  renderLookSheet,
+  renderLogModal,
+  moveOption,
   renderMenuModal,
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
+  showNewestMessage,
   renderSlotModal,
+  renderUtilityBar,
+  resetTravelDialog,
+  scrollSheetText,
+  turnTextPage,
 } from './panels.js';
 import {
   accessEndedMessage,
@@ -24,57 +43,74 @@ import {
   buildRoomEndpoints,
   canSendCommand,
   computeReconnectDelayMs,
+  cycleSidebarStyle,
+  toggleSidebarPanel,
+  SIDEBAR_STYLES,
+  detectStairUnderPlayer,
+  edgeDirection,
+  EDGE_SCROLL_RATES,
   getSafeStorage,
   htmlLangTag,
+  inspectTarget,
   isFramedWindow,
   isKorean,
-  isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
+  loadTutorial,
+  saveTutorial,
+  tutorialRoom,
   LOCALES,
   localizeInspectText,
+  lookCursorFocus,
+  mapClickCommand,
   MAX_RECONNECT_ATTEMPTS,
+  normalizeKeymapMode,
   normalizeLocale,
   normalizeServerLocales,
+  normalizeSidebarStyle,
+  overmapOffset,
   parseRole,
   parseServerMessage,
   planEditSubmission,
-  refusalText,
+  pointedLookCommand,
   resolveEffectiveRole,
+  resolveGameplayKey,
   resolveInitialLanguage,
   resolveWatcherKeyAction,
   savePreferences,
+  commandStep,
+  mapSquare,
+  MAX_UNANSWERED_REPEATS,
+  restoreRepeats,
+  Unanswered,
+  walksFreely,
   SceneReconstructor,
   selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
+  strideStep,
+  onFoot,
+  MAX_UNANSWERED_STRIDES,
+  menuWheelCommand,
+  targetWheelCommand,
   translateDomKey,
-  ZOOMS,
+  MAX_ZOOM_STEPS,
+  nextZoom,
+  zoomPixels,
+  zoomScale,
+  showColors,
 } from './protocol.js';
-import { MapRenderer } from './renderer.js';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js';
 
 const els = {
   appShell: document.getElementById('app'),
+  utilityToggle: document.getElementById('utility-toggle'),
+  utilityStrip: document.getElementById('utility-strip'),
   roleBadge: document.getElementById('role-badge'),
-  hudClock: document.getElementById('hud-clock'),
   hudSeed: document.getElementById('hud-seed'),
-  gaugeHp: document.getElementById('gauge-hp'),
-  hpLabel: document.getElementById('hp-label'),
-  hpValue: document.getElementById('hp-value'),
-  hpFill: document.getElementById('hp-fill'),
-  gaugeStamina: document.getElementById('gauge-stamina'),
-  staminaLabel: document.getElementById('stamina-label'),
-  staminaValue: document.getElementById('stamina-value'),
-  staminaFill: document.getElementById('stamina-fill'),
-  hudPower: document.getElementById('hud-power'),
-  hudMana: document.getElementById('hud-mana'),
-  hudPace: document.getElementById('hud-pace'),
-  hudNeeds: document.getElementById('hud-needs'),
-  needHunger: document.getElementById('need-hunger'),
-  needThirst: document.getElementById('need-thirst'),
-  needFatigue: document.getElementById('need-fatigue'),
-  tilesetSelect: /** @type {HTMLSelectElement} */ (document.getElementById('tileset-select')),
-  langSelect: /** @type {HTMLSelectElement} */ (document.getElementById('lang-select')),
+  tilesetSelect: /** @type {HTMLSelectElement | null} */ (document.getElementById('tileset-select')),
+  langSelect: /** @type {HTMLSelectElement | null} */ (document.getElementById('lang-select')),
   zoomOut: document.getElementById('zoom-out'),
   zoomValue: document.getElementById('zoom-value'),
   zoomIn: document.getElementById('zoom-in'),
@@ -82,58 +118,89 @@ const els = {
   cameraCenter: document.getElementById('camera-center'),
   volumeControl: document.getElementById('volume-control'),
   volumeIcon: document.getElementById('volume-icon'),
-  volumeSlider: /** @type {HTMLInputElement} */ (document.getElementById('volume-slider')),
-  hudObjective: document.getElementById('hud-objective'),
-  hudWarnings: document.getElementById('hud-warnings'),
+  volumeSlider: /** @type {HTMLInputElement | null} */ (document.getElementById('volume-slider')),
+  btnStripMenu: document.getElementById('btn-strip-menu'),
+  btnStripHelp: document.getElementById('btn-strip-help'),
+  btnLobby: document.getElementById('btn-lobby'),
+  btnLogout: /** @type {HTMLButtonElement | null} */ (document.getElementById('btn-logout')),
   viewportPane: document.getElementById('viewport-pane'),
   mapCanvas: /** @type {HTMLCanvasElement} */ (document.getElementById('map-canvas')),
   cursorBanner: document.getElementById('cursor-banner'),
   screenModal: document.getElementById('screen-modal'),
   listModal: document.getElementById('list-modal'),
   statusBanner: document.getElementById('status-banner'),
-  inspectTitle: document.getElementById('inspect-title'),
-  inspectCoords: document.getElementById('inspect-coords'),
-  inspectText: document.getElementById('inspect-text'),
-  actionsTitle: document.getElementById('actions-title'),
-  playerCoords: document.getElementById('player-coords'),
-  actionsGrid: document.getElementById('actions-grid'),
-  logTitle: document.getElementById('log-title'),
-  messageLog: document.getElementById('message-log'),
-  slotsTitle: document.getElementById('slots-title'),
-  slotsActive: document.getElementById('slots-active'),
-  slotsRow: document.getElementById('slots-row'),
-  slotsPending: document.getElementById('slots-pending'),
-  btnSave: document.getElementById('btn-save'),
-  btnLoad: document.getElementById('btn-load'),
-  btnRestart: document.getElementById('btn-restart'),
-  btnQuit: document.getElementById('btn-quit'),
-  btnLobby: document.getElementById('btn-lobby'),
-  btnLogout: document.getElementById('btn-logout'),
+  viewportFooter: document.getElementById('viewport-footer'),
   noticeText: document.getElementById('notice-text'),
-  hintText: document.getElementById('hint-text'),
   routeBar: document.getElementById('route-bar'),
   routeText: document.getElementById('route-text'),
   btnWalk: document.getElementById('btn-walk'),
   btnStop: document.getElementById('btn-stop'),
+  bnSidebar: document.getElementById('bn-sidebar'),
+  bnHintRow: document.getElementById('bn-hint-row'),
+  hintHelp: document.getElementById('hint-help'),
+  hintLayout: document.getElementById('hint-layout'),
+  hintMenu: document.getElementById('hint-menu'),
+  survivorRow: document.getElementById('survivor-row'),
+  btnCharacter: document.getElementById('btn-character'),
+  btnActions: document.getElementById('btn-actions'),
+  bnChar: document.getElementById('bn-char'),
+  bnLocBlock: document.getElementById('bn-loc-block'),
+  bnLocLines: document.getElementById('bn-loc-lines'),
+  bnOvermap: document.getElementById('bn-overmap'),
+  bnPlace: document.getElementById('bn-place'),
+  bnCoords: document.getElementById('bn-coords'),
+  bnLimbs: document.getElementById('bn-limbs'),
+  bnStats: document.getElementById('bn-stats'),
+  bnNeeds: document.getElementById('bn-needs'),
+  bnWield: document.getElementById('bn-wield'),
+  bnCarry: document.getElementById('bn-carry'),
+  bnEnv: document.getElementById('bn-env'),
+  bnAlerts: document.getElementById('bn-alerts'),
+  lookOverlay: document.getElementById('look-overlay'),
+  inspectTitle: document.getElementById('inspect-title'),
+  inspectCoords: document.getElementById('inspect-coords'),
+  inspectText: document.getElementById('inspect-text'),
+  bnCompass: document.getElementById('bn-compass'),
+  bnMana: document.getElementById('bn-mana'),
+  bnSound: document.getElementById('bn-sound'),
+  lookSheet: document.getElementById('look-sheet'),
+  goalPanel: document.getElementById('goal-panel'),
+  bnMap: /** @type {HTMLCanvasElement | null} */ (document.getElementById('bn-map')),
+  bnLogSection: document.getElementById('bn-log-section'),
+  bnVehicle: document.getElementById('bn-vehicle'),
+  logTitle: document.getElementById('log-title'),
+  messageLog: document.getElementById('message-log'),
   slotModal: document.getElementById('slot-modal'),
   helpModal: document.getElementById('help-modal'),
   menuModal: document.getElementById('menu-modal'),
-  lessonModal: document.getElementById('lesson-modal'),
+  logModal: document.getElementById('log-modal'),
+  actionMenuModal: document.getElementById('action-menu-modal'),
   questionModal: document.getElementById('question-modal'),
 };
 
 const framed = isFramedWindow(window);
 const requestedRole = parseRole(window.location.search);
 const roomEndpoints = buildRoomEndpoints(window.location.search, requestedRole);
+const inTutorial = tutorialRoom(roomEndpoints.roomId);
 let role = requestedRole;
-const prefs = loadPreferences(getSafeStorage(window));
+let prefs = loadPreferences(getSafeStorage(window), role);
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = htmlLangTag(activeLang);
+if (prefs.colors) showColors(prefs.colors, document.documentElement.style);
+if (els.appShell) {
+  els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
+}
 const renderer = new MapRenderer(els.mapCanvas);
 const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
+const unanswered = new Unanswered();
+const goalClock = new GoalClock();
+let goalTimer = null;
+let goalLevel = 0;
+// Wide pages have room for the finished goals.
+let goalsOpen = !window.matchMedia?.('(max-width: 680px)').matches;
 
 let serverTilesets = [...TILESETS];
 let serverLocales = normalizeServerLocales(LOCALES);
@@ -145,15 +212,36 @@ let connected = false;
 let gateway = false;
 let accessEnded = false;
 let welcomed = false;
+/** The mods of the game, which bring tiles of their own. @type {string[]} */
+let worldMods = [];
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
+let helpKeybindings = false;
+let logOpen = false;
+let showMinimap = true;
+let localQuestion = null;
+let actionMenuOpen = false;
+let actionMenuIndex = 0;
+let actionMenuCategory = '';
 let menuOpen = false;
+/** @type {'pause' | 'options'} */
+let menuView = 'pause';
+let sidebarCursor = { column: 0, row: 0 };
+let menuIndex = 0;
+/** @type {'ui' | 'gfx' | 'audio'} */
+let optionsTab = 'ui';
 /** @type {boolean[] | null} */
 let cachedSlotsUsed = null;
-/** @type {number | null} */
-let prevSnapshotAction = null;
 let pendingStopSuppress = false;
+let pendingRecipeKey = false;
+/** @type {number | null} */
+let pendingTravelSerial = null;
+let edgeScroll = null;
+let pendingChartStep = null;
+// Ignore new edge gestures while a key, click or language change can
+// still replace the chart. Each of these receives a snapshot.
+let chartRepliesDue = 0;
 let lastMode = null;
 let hadModalOpen = false;
 let reconnectAttempt = 0;
@@ -164,9 +252,6 @@ let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
 let inspectState = null;
 let lastInspectKey = '';
-/** @type {Array<{ kind: 'event' | 'msg' | 'refused', baseText: string, count: number, text: string }>} */
-const logs = [];
-let lastLogKey = '';
 let tilesetLoading = false;
 let loadingTilesetName = '';
 /** @type {string | null} */
@@ -174,26 +259,55 @@ let tilesetError = null;
 let atlasLoadSeq = 0;
 /** @type {AbortController | null} */
 let atlasAbortController = null;
+/** The pictures that the pack on the map still loads. @type {AbortController | null} */
+let picturesAbortController = null;
+/** Whether the banner tells about pictures for the next frame. */
+let picturesBanner = false;
 /** @type {number | null} */
 let strideTimer = null;
+/** When the last stride was sent, or the route was started. */
+let strideAt = -Infinity;
 /** @type {number | null} */
 let rafId = null;
+/** @type {number | null} */
+let idleTimer = null;
+/** Players who ask for less motion get a still map, as with BN's option. */
+const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let renderDirty = true;
+// Newer panels wait for the next frame to be measured.
+let panelsDirty = true;
 /** @type {AudioContext | null} */
 let audioCtx = null;
 
-// Drag-pan pointer tracking.
-let pointerDown = false;
+// A pinch owns both touches until they are lifted, including a cancelled one.
+const pointers = new Map();
+let pinchDistance = 0;
 let pointerDragged = false;
 let pointerStart = { x: 0, y: 0 };
-let panStart = [0, 0];
+
+// A server may downgrade a player request to read-only access. Only the
+// effective role can select the preference record to write.
+function storePreferences() {
+  if (welcomed) savePreferences(getSafeStorage(window), prefs, role);
+}
+
+/** The letters of bionics and traits that `=` changed, and how to keep them. */
+function powerLetters() {
+  return {
+    saved: prefs.power_letters,
+    store: letters => {
+      prefs.power_letters = { ...prefs.power_letters, ...letters };
+      storePreferences();
+    },
+  };
+}
 
 /**
  * Shows a centered status overlay when connecting, loading tilesets, or closed.
  * @param {string | null} text
  * @param {boolean} [isError=false]
  */
-function setStatusBanner(text, isError = false) {
+function setStatusBanner(text, isError = false, loading = false) {
   if (playerConflict) {
     return;
   }
@@ -204,7 +318,7 @@ function setStatusBanner(text, isError = false) {
   }
   els.statusBanner.hidden = false;
   els.statusBanner.textContent = text;
-  els.statusBanner.className = `status-banner${isError ? ' error' : ''}`;
+  els.statusBanner.className = `status-banner${isError ? ' error' : ''}${loading ? ' loading' : ''}`;
 }
 
 /**
@@ -213,7 +327,9 @@ function setStatusBanner(text, isError = false) {
  * @returns {boolean}
  */
 function sendMessage(message) {
-  if (framed) {
+  // An open socket can still be waiting for its own role and map. Never
+  // submit input from the previous view or queue it for the new one.
+  if (framed || !welcomed) {
     return false;
   }
   const guarded = buildClientMessage(role, message);
@@ -221,13 +337,69 @@ function sendMessage(message) {
     return false;
   }
   ws.send(JSON.stringify(guarded));
+  // Language changes also receive a snapshot. Inspections have their own reply.
+  if (message.type === 'command' || message.type === 'language') {
+    if (snapshot?.mode === 'overmap') chartRepliesDue++;
+    const { cmd, key } = message.command ?? {};
+    pendingRecipeKey = cmd === 'press' && snapshot?.mode === 'crafting' && snapshot.editing &&
+      (key?.char != null || key === 'backspace');
+    const stride = cmd === 'stride' || cmd === 'stride_ahead';
+    if (stride || cmd === 'walk') strideAt = performance.now();
+    const step = !onFoot(snapshot) ? null : stride ? strideStep(snapshot, unanswered.strides ?? Infinity)
+      : walksFreely(snapshot) ? commandStep(message.command) : null;
+    unanswered.sent(step, stride);
+    // Take the step on the screen now. The reply corrects it if need be.
+    if (step) scheduleRender();
+    renderer.queueLookInput(message.command);
+  }
   return true;
+}
+
+// Only a fresh pointer can change the starting square of a command.
+// An unacknowledged zoom is a preview, not another mouse movement.
+function lookCommand(command) {
+  return pointedLookCommand(snapshot, role, renderer.hovered, command, Boolean(renderer.lookView?.pending.length));
 }
 
 /**
  * @param {Record<string, any>} command
+ * @param {boolean} [scrolling]
  */
-function sendCommand(command) {
+function sendCommand(command, scrolling = false) {
+  if (!scrolling) stopEdgeScroll();
+  if (scrollSheetText(els.screenModal, snapshot, command)) return true;
+  // A chart command made for the old center cannot safely be replayed
+  // at the next one. Keyboard navigation and closing remain available.
+  if (pendingChartStep && command?.cmd === 'map_note') return false;
+  if (command?.cmd === 'panel' && command.id === 'look' && prefs.keymap === 'bn' &&
+      canSendCommand(role) && snapshot?.map && snapshot.mode === 'move' && snapshot.scene?.window) {
+    const { scene, action } = snapshot;
+    const center = renderer.lookStart(scene, prefs.fixed_camera, currentZoomWidth());
+    if (center && (center.x !== scene.player.at.x || center.y !== scene.player.at.y)) {
+      command = { cmd: 'start_look', origin: [...scene.window.origin, scene.floor],
+        at: [center.x, center.y], action };
+    }
+  }
+  if (renderer.hovered && lookCursorFocus(snapshot, role)) {
+    command = lookCommand(command);
+    // Do not reapply the mouse position to a repeated direction while the
+    // first command is in flight. A fresh pointer movement can override it.
+    renderer.hovered = null;
+    // A hover reply can arrive before the click moves the server cursor.
+    // It will be discarded against the old focus. Ask again when the new
+    // snapshot arrives, even if it has exactly the same x, y and turn.
+    lastInspectKey = '';
+  }
+  if (((command?.cmd === 'press' && command.key?.char === '0') ||
+       (command?.cmd === 'key' && command.key === '0')) && !renderer.lookView && lookCursorFocus(snapshot, role)) {
+    // LOOK resets both the server cursor and a manually panned or fixed camera.
+    renderer.pan = [0, 0];
+    renderer.anchor = { ...snapshot.scene.player.at };
+    scheduleRender();
+  }
+  if (command?.cmd === 'action' && ['examine', 'pickup', 'jump', 'open', 'close'].includes(command.id) && !prefs.auto_select_target) {
+    command = { ...command, id: command.id + '_manual' };
+  }
   if (
     command &&
     snapshot?.status?.route?.moving === true &&
@@ -241,7 +413,18 @@ function sendCommand(command) {
     }
     pendingStopSuppress = true;
   }
-  return sendMessage({ type: 'command', command });
+  // Touch and keyboard share one W request. A copy of the old chart
+  // can arrive before its reply, including during a language change.
+  const travel = command?.cmd === 'map_note' && command.action?.op === 'travel';
+  if (travel && pendingTravelSerial !== null) return false;
+  const sent = sendMessage({ type: 'command', command });
+  if (sent) keyRepeatGuard.onCommand(command);
+  if (sent && travel) {
+    pendingTravelSerial = command.action.serial;
+    const button = els.screenModal.querySelector('.om-travel');
+    if (button) button.disabled = true;
+  }
+  return sent;
 }
 
 /**
@@ -278,11 +461,13 @@ function playSoundCues(cues) {
               : id === 'environment'
                 ? 95
                 : 320;
-      osc.type = id === 'pl_footstep' ? 'triangle' : 'square';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.5), now + 0.07);
+      const boom = id === 'explosion' || id === 'flashbang';
+      const length = boom ? 0.6 : 0.08;
+      osc.type = id === 'pl_footstep' ? 'triangle' : boom ? 'sawtooth' : 'square';
+      osc.frequency.setValueAtTime(boom ? 110 : id === 'bomb_ticking' ? 1100 : freq, now);
+      osc.frequency.exponentialRampToValueAtTime(boom ? 28 : Math.max(45, freq * 0.5), now + length * 0.875);
       gain.gain.setValueAtTime(gainLevel, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.onended = () => {
@@ -290,44 +475,62 @@ function playSoundCues(cues) {
         gain.disconnect();
       };
       osc.start(now);
-      osc.stop(now + 0.085);
+      osc.stop(now + length + 0.005);
     }
   } catch {
     // Ignore audio errors in headless or restricted environments.
   }
 }
 
+function hasLocalOverlay() {
+  return helpOpen || logOpen || menuOpen || actionMenuOpen || Boolean(localQuestion);
+}
+
+function canUseMapPointer() {
+  return snapshot?.map && !hasLocalOverlay() && !snapshot.question &&
+    snapshot.status?.route?.confirm_stop == null &&
+    snapshot.status?.slots?.selected == null;
+}
+
+// Reading a menu must not silently spend turns on an outstanding route.
+function canStride() {
+  return canSendCommand(role) && connected && welcomed && !quitReceived && !pendingStopSuppress &&
+    !hasLocalOverlay() && !snapshot?.question &&
+    snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
+}
+
 /**
- * Schedules or cancels the auto-walk Stride timer.
+ * Schedules or cancels the auto-walk Stride timer. Over a distant connection
+ * the next strides go out before the first reply. The server checks each one
+ * against the danger it finds then, and drops the rest once the route ends.
  */
 function syncStrideTimer() {
-  const shouldWalk =
-    canSendCommand(role) &&
-    connected &&
-    !quitReceived &&
-    snapshot &&
-    !snapshot.question &&
-    !snapshot.lesson &&
-    snapshot.status?.route?.moving === true;
+  const ahead = unanswered.strides;
+  const shouldWalk = canStride() && ahead !== null &&
+    ahead < Math.min(snapshot.status.route.steps?.length || 1, MAX_UNANSWERED_STRIDES);
 
   if (shouldWalk && strideTimer === null) {
     strideTimer = window.setTimeout(() => {
       strideTimer = null;
-      if (
-        canSendCommand(role) &&
-        connected &&
-        snapshot &&
-        !snapshot.question &&
-        !snapshot.lesson &&
-        snapshot.status?.route?.moving === true
-      ) {
-        sendCommand({ cmd: 'stride' });
+      if (canStride() && unanswered.strides !== null) {
+        sendCommand({ cmd: unanswered.strides ? 'stride_ahead' : 'stride' });
+        syncStrideTimer();
       }
-    }, STRIDE_INTERVAL_MS);
+    }, Math.max(0, strideAt + STRIDE_INTERVAL_MS - performance.now()));
   } else if (!shouldWalk && strideTimer !== null) {
     window.clearTimeout(strideTimer);
     strideTimer = null;
   }
+}
+
+/** BN's look window, for the square under the mouse if there is one. */
+function paintLookSheet() {
+  if (!els.lookSheet) return;
+  const pointed = lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene));
+  renderLookSheet(els.lookSheet, snapshot, role, activeLang, {
+    pointed: pointed && inspectState?.x === pointed.x && inspectState.y === pointed.y ? inspectState : null,
+    onCommand: sendCommand, onToggleMinimap: () => dispatchLocalAction('toggle_minimap'),
+  });
 }
 
 /**
@@ -336,88 +539,126 @@ function syncStrideTimer() {
  */
 function requestInspect(force = false) {
   if (!snapshot || !connected) return;
-  const scene = snapshot.scene;
-  if (!scene) return;
-  const target =
-    (snapshot.map && !snapshot.question && !snapshot.lesson && renderer.hovered) ||
-    ((snapshot.mode === 'panel' || snapshot.mode === 'aim') && scene.focus) ||
-    scene.player?.at;
+  const target = inspectTarget(snapshot, role, renderer.visiblePointer(snapshot?.scene));
   if (!target) return;
-  const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
+  // The reply to the last step asks again. A description of a square that
+  // the survivor is about to leave would only delay the next step.
+  if (!force && unanswered.walking) return;
+  const key = `${snapshot.action}:${activeLang}:${snapshot.scene.floor}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
   lastInspectKey = key;
   sendMessage({ type: 'inspect', x: target.x, y: target.y });
 }
 
-/**
- * Appends new event/message entries to the rolling sidebar log without duplicating
- * across zero-time modal toggles or language switches, collapsing repeats with ×N.
- * @param {any} snap
- */
-function recordSnapshotLogs(snap) {
-  if (!snap) return;
-  if (
-    prevSnapshotAction !== null &&
-    typeof snap.action === 'number' &&
-    snap.action < prevSnapshotAction
-  ) {
-    logs.length = 0;
-    lastLogKey = '';
-    pushLog('event', isKorean(activeLang) ? '--- 저장 상태 불러옴 ---' : '--- Loaded save ---');
-  }
-  if (typeof snap.action === 'number') {
-    prevSnapshotAction = snap.action;
-  }
-  const rawEvent = typeof snap.hud?.event === 'string' ? snap.hud.event.trim() : '';
-  const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
-  const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
-  const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
-  const key = `${event}|${msg}`;
-  if (key === lastLogKey) return;
-  lastLogKey = key;
-  if (event) pushLog('event', event);
-  if (msg && msg !== event) pushLog('msg', msg);
+function approxClockActive() {
+  return Boolean(snapshot?.hud?.approx_clock && !snapshot?.hud?.clock);
 }
 
+function sidebarState() {
+  return {
+    snapshot,
+    showMinimap,
+    role,
+    prefs: { ...prefs, language: activeLang },
+    inspectState,
+    hovered: renderer.visiblePointer(snapshot?.scene),
+    tilesetLoading,
+    tilesetError,
+  };
+}
+
+const sidebarHandlers = {
+  onOpenLog: () => toggleLog(),
+  onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
+};
+
 /**
- * @param {'event' | 'msg' | 'refused'} kind
- * @param {string} text
+ * The parts of the sidebar that need its layout. Measuring in each reply
+ * made the browser lay out the page again for pictures nobody saw.
  */
-function pushLog(kind, text) {
-  if (!text) return;
-  const last = logs[logs.length - 1];
-  if (last && last.kind === kind && last.baseText === text) {
-    last.count += 1;
-    last.text = `${text} ×${last.count}`;
-    return;
-  }
-  logs.push({ kind, baseText: text, count: 1, text });
-  if (logs.length > 60) {
-    logs.splice(0, logs.length - 60);
-  }
+function finishPanels() {
+  panelsDirty = false;
+  showNewestMessage(els);
+  if (els.bnMap?.clientHeight) drawPixelMinimap(els.bnMap, snapshot?.scene, renderer.atlas);
 }
 
 /**
  * Triggers a Canvas2D frame draw (looping only while camera easing is active).
+ * @param {boolean} [map] false when only the panels changed
  */
-function scheduleRender() {
+function scheduleRender(map = true) {
   if (framed || accessEnded) return;
-  renderDirty = true;
+  renderDirty ||= map;
   if (rafId !== null) return;
   const frame = (nowMs) => {
     rafId = null;
-    if (!renderDirty && !renderer.motion) return;
+    if (panelsDirty) finishPanels();
+    if (!renderDirty) return;
     renderDirty = false;
     const animating = renderer.render(snapshot, {
       zoomIndex: prefs.zoom,
+      zoomSteps: prefs.zoom_steps,
       fixedCamera: prefs.fixed_camera,
+      lookPointer: lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene)),
+      goal: goalLevel >= LIT ? snapshot?.goals?.mark : null,
+      steps: onFoot(snapshot) ? unanswered.steps() : [],
+      still: calmMotion?.matches === true,
       nowMs,
     });
+    followPictures();
+    // Fire, water and rain move on while the player looks at the map.
+    if (renderer.moving && snapshot?.map && idleTimer === null) {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = null;
+        scheduleRender();
+      }, REDRAW_MS);
+    }
     if (animating) {
+      renderDirty = true;
       rafId = window.requestAnimationFrame(frame);
     }
   };
   rafId = window.requestAnimationFrame(frame);
+}
+
+/** Hints come by the clock, so the panel wakes itself up for the next one. */
+function paintGoals() {
+  const goals = snapshot?.goals;
+  if (goalTimer !== null) window.clearTimeout(goalTimer);
+  goalTimer = null;
+  const now = performance.now();
+  goalLevel = goalClock.level(goals, now);
+  renderGoals(els.goalPanel, snapshot, {
+    lang: activeLang,
+    level: goalLevel,
+    bindings: prefs.bindings,
+    canMutate: canSendCommand(role) && connected,
+    open: goalsOpen,
+  }, {
+    onToggle: () => {
+      goalsOpen = !goalsOpen;
+      paintGoals();
+    },
+    onChapters: () => sendCommand({ cmd: 'panel', id: 'tutorial' }),
+    onAction: (item) => {
+      if (item.local) dispatchLocalAction(item.local);
+      else sendCommand(item.pick);
+    },
+    onBack: () => sendCommand({ cmd: 'back' }),
+  });
+  if (!goals) return;
+  const wait = goalClock.next(now);
+  if (wait !== null) {
+    goalTimer = window.setTimeout(() => {
+      paintGoals();
+      scheduleRender();
+    }, wait + 50);
+  }
+  const storage = getSafeStorage(window);
+  const known = loadTutorial(storage);
+  if (goals.finished.some(id => !known.done.includes(id))) {
+    saveTutorial(storage, { offered: true, done: [...new Set([...known.done, ...goals.finished])] });
+  }
 }
 
 /**
@@ -425,135 +666,324 @@ function scheduleRender() {
  */
 function updateUI() {
   if (accessEnded) return;
-  if (els.btnLobby) {
-    els.btnLobby.hidden = !(roomEndpoints.roomId !== null && !gateway);
-    els.btnLobby.textContent = isKorean(activeLang) ? '로비' : 'Lobby';
+  // A captured touch can outlive a dialog, even without a move while it is open.
+  if (pointers.size && !canUseMapPointer()) resetPointers();
+  syncStrideTimer();
+  if (els.appShell) {
+    els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
   }
-  els.btnLogout.hidden = !gateway;
-  els.btnLogout.textContent = isKorean(activeLang) ? '로그아웃' : 'Sign out';
-  els.tilesetSelect.hidden = gateway || !welcomed;
-  renderHud(
+  const showLobby = roomEndpoints.roomId !== null && !gateway;
+  const showLogout = gateway;
+  const approx = approxClockActive();
+
+  if (els.tilesetSelect) {
+    els.tilesetSelect.hidden = gateway || !welcomed;
+  }
+  renderUtilityBar(
     els,
     {
       snapshot,
       role,
       prefs: { ...prefs, language: activeLang },
+      zoomWidth: currentZoomWidth(),
       tilesets: serverTilesets,
       locales: serverLocales,
       lastRefused,
       connected,
       tilesetLoading,
       tilesetError,
+      gateway,
+      welcomed,
+      showLobby,
+      showLogout,
+      showUtilityBar: prefs.show_utility_bar,
     },
     {
       onWalk: () => sendCommand({ cmd: 'walk' }),
       onStop: () => sendCommand({ cmd: 'stop' }),
+      onToggleUtilityBar: () => toggleUtilityBar(),
+      onOpenMenu: () => toggleMenu(),
+      onCharacter: () => sendCommand(snapshot?.mode === 'character' ? { cmd: 'back' } : { cmd: 'key', key: '%' }),
+      onActions: () => toggleActionMenu(),
+      onOpenHelp: () => toggleHelp(),
+      onOpenKeybindings: () => toggleHelp(true),
+      onSidebarOptions: () => dispatchLocalAction('sidebar_options'),
+      onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
+      onLobby: () => performLobbyNav(),
+      onLogout: () => performLogout(),
     },
   );
 
-  renderSidebar(
-    els,
-    {
-      snapshot,
-      role,
-      lang: activeLang,
-      inspect: inspectState,
-      logs,
-      usedSlots: cachedSlotsUsed,
-    },
-    {
-      onCommand: sendCommand,
-      onSelectSlot: (index) => sendCommand({ cmd: 'slot', index }),
-    },
-  );
+  paintGoals();
+  renderSidebar(els, sidebarState(), sidebarHandlers);
+  paintLookSheet();
+  panelsDirty = true;
 
-  renderListModal(els.listModal, els.cursorBanner, snapshot, role, activeLang, {
+  // The server translates the entries. Switch the surrounding labels in
+  // the same frame so a slow F2 reply never leaves a two-language sheet.
+  const snapshotLang = normalizeLocale(snapshot?.language) ?? activeLang;
+  const projection = renderer.atlas?.projection ?? 'square';
+  const onEditSubmit = submitEditText.bind(null, snapshot);
+  renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
+    keymap: prefs.keymap,
+    bindings: prefs.bindings,
+    aimView: renderer.aimView?.mode,
+    onAimView: dispatchLocalAction,
+    lang: snapshotLang,
+    onClientOptions: () => {
+      sendCommand({ cmd: 'back' });
+      menuOpen = true;
+      menuView = 'options';
+      updateUI();
+    },
     onCommand: sendCommand,
-    onEditSubmit: submitEditText,
+    onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderScreenModal(els.screenModal, snapshot, role, activeLang, {
+  renderScreenModal(els.screenModal, snapshot, role, snapshotLang, {
+    keymap: prefs.keymap,
+    keyRepeatGuard,
+    deferTravel: hasLocalOverlay(),
+    travelPending: () => pendingTravelSerial !== null || pendingChartStep !== null,
+    projection,
+    drawChart: renderer.chartSprites ? (...args) => renderer.drawOvermap(...args) : null,
     onCommand: sendCommand,
+    onSkillOffer: askSkillPurchase,
+    onLocal: dispatchLocalAction,
+    powerLetters: powerLetters(),
+    onEditSubmit,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderSlotModal(els.slotModal, snapshot, role, activeLang, {
+  if (edgeScroll) scheduleEdgeScroll();
+
+  renderSlotModal(els.slotModal, snapshot, role, snapshotLang, {
     onCommand: sendCommand,
   });
 
-  renderHelpModal(els.helpModal, helpOpen, activeLang, {
+  renderHelpModal(els.helpModal, helpOpen, activeLang, prefs.keymap, {
+    snapshot,
+    role,
+    keybindings: helpKeybindings,
+    projection,
+    bindings: prefs.bindings,
+    onBindings: changeGameplayKeys,
+    scenario: snapshot?.overmap_mini?.kind === 'scenario',
     onClose: () => {
       helpOpen = false;
       updateUI();
     },
   });
 
-  renderMenuModal(els.menuModal, menuOpen && !snapshot?.question, role, activeLang, {
+  renderLogModal(els.logModal, logOpen, snapshot?.messages, activeLang, approx, {
+    now: snapshot?.log_now,
+    keymap: prefs.keymap,
+    bindings: canSendCommand(role) && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && prefs.bindings,
+    onClose: () => {
+      logOpen = false;
+      updateUI();
+    },
+  });
+
+  renderActionMenuModal(
+    els.actionMenuModal,
+    actionMenuOpen && !snapshot?.question && canSendCommand(role),
+    snapshot,
+    role,
+    activeLang,
+    actionMenuIndex,
+    {
+      category: actionMenuCategory,
+      keymap: prefs.keymap,
+      bindings: prefs.bindings,
+      onClose: backFromActionMenu,
+      onPick: pickActionMenuItem,
+    },
+  );
+
+  const menuState = {
+    open: menuOpen && !snapshot?.question,
+    menuView,
+    sidebarCursor,
+    menuIndex,
+    optionsTab,
+    role,
+    prefs: { ...prefs, language: activeLang },
+    zoomWidth: currentZoomWidth(),
+    tilesets: serverTilesets,
+    locales: serverLocales,
+    sidebarStyle: prefs.sidebar_style,
+    keymapMode: prefs.keymap,
+    showUtilityBar: prefs.show_utility_bar,
+    gateway,
+    roomId: roomEndpoints.roomId,
+    showLobby,
+    showLogout,
+    connected,
+    usedSlots: cachedSlotsUsed,
+    snapshot,
+  };
+  const menuHandlers = {
+    onTogglePanel: togglePanel,
     onResume: () => {
       menuOpen = false;
+      menuView = 'pause';
       updateUI();
+    },
+    onActions: toggleActionMenu,
+    onPanel: (id) => {
+      menuOpen = false;
+      sendCommand({ cmd: 'panel', id });
+      updateUI();
+    },
+    onSaveQuit: () => dispatchLocalAction('confirm_save_quit'),
+    onOpenOptions: () => {
+      menuView = 'options';
+      updateUI();
+    },
+    onColors: () => {
+      menuView = 'options';
+      optionsTab = 'colors';
+      updateUI();
+    },
+    onColor: (id, color) => {
+      prefs.colors = { ...prefs.colors, [id]: color || undefined };
+      storePreferences();
+      showColors(prefs.colors, document.documentElement.style);
+      updateUI();
+    },
+    onGameOptions: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'panel', id: 'options' });
+      updateUI();
+    },
+    onBackToPause: () => {
+      menuView = 'pause';
+      updateUI();
+    },
+    onOptionsTab: (tab) => {
+      if (OPTION_TABS.includes(tab)) {
+        optionsTab = tab;
+        updateUI();
+      }
     },
     onSlots: () => {
       menuOpen = false;
+      menuView = 'pause';
       toggleSlots();
     },
-    onHelp: () => {
+    onSave: () => {
       menuOpen = false;
-      helpOpen = true;
+      menuView = 'pause';
+      sendCommand({ cmd: 'save' });
+      updateUI();
+    },
+    onLoad: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      // Loading requires a selected slot and a second, explicit confirmation.
+      sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
+      updateUI();
+    },
+    onHelp: () => openHelpTopics(),
+    onKeybindings: () => toggleHelp(true),
+    onLog: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      logOpen = true;
       updateUI();
     },
     onRestart: () => {
       menuOpen = false;
+      menuView = 'pause';
       sendCommand({ cmd: 'restart' });
       updateUI();
     },
     onQuit: () => {
+      const cmd = showLobby ? 'save_quit' : 'quit';
+      if (prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && !snapshot.hud?.finished) {
+        askQuit(cmd);
+        return;
+      }
       menuOpen = false;
-      sendCommand({ cmd: 'quit' });
+      menuView = 'pause';
+      sendCommand({ cmd });
       updateUI();
     },
-  });
+    onLobby: () => performLobbyNav(),
+    onLogout: () => performLogout(),
+    onTileset: (name) => loadTileset(name),
+    onLanguage: (nextLang) => setLanguage(nextLang),
+    onZoomIn: () => zoomBy(1),
+    onZoomOut: () => zoomBy(-1),
+    onZoomSteps: steps => {
+      if (Number.isInteger(steps) && steps >= 1 && steps <= MAX_ZOOM_STEPS) {
+        setZoom(Math.round(prefs.zoom * steps / prefs.zoom_steps), steps);
+      }
+    },
+    onEdgeScroll: rate => {
+      if (!EDGE_SCROLL_RATES.includes(rate)) return;
+      prefs.edge_scroll = rate;
+      storePreferences();
+      updateUI();
+    },
+    onAutoSelectTarget: () => {
+      prefs.auto_select_target = !prefs.auto_select_target;
+      storePreferences();
+      updateUI();
+    },
+    onCameraToggle: () => toggleCamera(),
+    onCameraCenter: () => centerCamera(),
+    onVolume: (nextVol) => setVolume(nextVol),
+    onSidebarStyle: (next) =>
+      typeof next === 'string' ? setSidebarStyle(next) : cycleSidebarStyleLocal(),
+    onKeymapMode: (next) =>
+      typeof next === 'string'
+        ? setKeymapMode(next)
+        : setKeymapMode(prefs.keymap === 'bn' ? 'crt' : 'bn'),
+    onToggleUtilityBar: () => toggleUtilityBar(),
+  };
+  lastMenuState = menuState;
+  lastMenuHandlers = menuHandlers;
+  renderMenuModal(els.menuModal, menuState, menuHandlers);
 
-  renderLessonModal(els.lessonModal, snapshot, role, {
-    onCommand: sendCommand,
-  });
-
-  renderQuestionModal(els.questionModal, snapshot, role, {
-    onCommand: sendCommand,
+  renderQuestionModal(els.questionModal, localQuestion ?? snapshot, role, {
+    onCommand: localQuestion ? answerLocalQuestion : sendCommand,
   });
 
   scheduleRender();
 }
 
 /**
- * Syncs a Step::Text edit field's final value with the server and submits '\n'.
+ * @param {any} rendered
  * @param {string} prevText
  * @param {string} nextText
  */
-function submitEditText(prevText, nextText) {
-  if (!canSendCommand(role)) return;
-  const { eraseCount, added } = planEditSubmission(prevText, nextText, snapshot?.list?.edit?.limit);
-  for (let i = 0; i < eraseCount; i += 1) {
-    sendCommand({ cmd: 'key', key: '\u0008' });
+function submitEditText(rendered, prevText, nextText) {
+  if (!canSendCommand(role)) return false;
+  // Queue Enter behind a live recipe key if the new filter has not arrived.
+  // Never queue it behind Escape, where it would start crafting.
+  if (rendered === snapshot && rendered?.editing && rendered.recipes && unanswered.count) {
+    return pendingRecipeKey && prevText === nextText && sendCommand({ cmd: 'press', key: 'enter' });
   }
-  if (added.length > 0) {
-    sendCommand({ cmd: 'text', text: added });
-  }
-  sendCommand({ cmd: 'key', key: '\n' });
+  const command = planEditSubmission(rendered, prevText, nextText);
+  return !!command && sendCommand(command);
 }
 
 /**
  * Loads a tileset asynchronously, cancelling any superseded load with AbortController.
  * @param {string} name
+ * @param {boolean} [again] load a pack once more, for a game with other mods
  */
-async function loadTileset(name) {
+async function loadTileset(name, again = false) {
   if (framed || !welcomed || gateway || accessEnded) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
-  if (tilesetLoading && loadingTilesetName === chosen) {
+  if (!again && tilesetLoading && loadingTilesetName === chosen) {
     return;
   }
-  if (!tilesetLoading && renderer.atlas?.name === chosen) {
+  if (!again && !tilesetLoading && renderer.atlas?.name === chosen) {
     return;
   }
   if (atlasAbortController) {
@@ -561,46 +991,80 @@ async function loadTileset(name) {
   }
   const controller = new AbortController();
   atlasAbortController = controller;
+  renderer.coming = null;
   const seq = ++atlasLoadSeq;
   tilesetLoading = true;
   loadingTilesetName = chosen;
   tilesetError = null;
   const ko = isKorean(activeLang);
-  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`);
+  setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`, false, true);
   updateUI();
   try {
     const atlas = await TileAtlas.load(chosen, {
       signal: controller.signal,
-      onProgress: (done, total) => {
-        if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-        setStatusBanner(
-          ko
-            ? `타일셋 로딩 중: ${chosen} (${done}/${total})`
-            : `Loading tileset: ${chosen} (${done}/${total})`,
-        );
+      mods: worldMods,
+      onPicture: (needed, error) => {
+        if (controller.signal.aborted) return;
+        if (error) return failTileset(chosen, error);
+        // The panels hold pictures too: the small map and the chart.
+        const { waits } = (renderer.coming ?? renderer.atlas).pictures;
+        if (needed && !waits) updateUI();
+        else followPictures();
       },
     });
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
-    atlasAbortController = null;
-    renderer.setAtlas(atlas, prefs.zoom);
-    prefs.tileset = chosen;
-    savePreferences(getSafeStorage(window), prefs);
-    tilesetLoading = false;
-    loadingTilesetName = '';
-    if (connected) {
-      setStatusBanner(null);
-    }
+    renderer.coming = atlas;
     updateUI();
   } catch (err) {
     if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    failTileset(chosen, err);
+  }
+}
+
+/** A pack or one of its pictures cannot be loaded. The pack before stays. */
+function failTileset(name, err) {
+  if (tilesetLoading && loadingTilesetName === name) {
+    atlasAbortController?.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
-    tilesetError = isKorean(activeLang)
-      ? `타일셋 불러오기 실패 (${chosen}): ${err?.message ?? err}`
-      : `Tileset load failed (${chosen}): ${err?.message ?? err}`;
-    setStatusBanner(tilesetError, true);
+  }
+  tilesetError = isKorean(activeLang)
+    ? `타일셋 불러오기 실패 (${name}): ${err?.message ?? err}`
+    : `Tileset load failed (${name}): ${err?.message ?? err}`;
+  picturesBanner = false;
+  setStatusBanner(tilesetError, true);
+  updateUI();
+}
+
+/** After a frame: tell what it waits for, or bring the rest of a new pack. */
+function followPictures() {
+  const atlas = renderer.coming ?? renderer.atlas;
+  if (renderer.coming || renderer.held) {
+    if (!connected) return;
+    const { here, wanted } = atlas.pictures;
+    const count = `${atlas.name} (${here}/${wanted})`;
+    picturesBanner = true;
+    setStatusBanner(isKorean(activeLang) ? `타일셋 로딩 중: ${count}` : `Loading tileset: ${count}`, false, true);
+    return;
+  }
+  if (tilesetLoading && atlas?.name === loadingTilesetName) {
+    picturesAbortController?.abort();
+    picturesAbortController = atlasAbortController;
+    atlasAbortController = null;
+    clearHover();
+    prefs.tileset = atlas.name;
+    storePreferences();
+    tilesetLoading = false;
+    loadingTilesetName = '';
+    picturesBanner = true;
+    atlas.pictures?.rest();
     updateUI();
+  }
+  if (picturesBanner && connected) {
+    picturesBanner = false;
+    setStatusBanner(null);
   }
 }
 
@@ -614,15 +1078,91 @@ function setLanguage(nextLang) {
   activeLang = normalized;
   prefs.language = activeLang;
   document.documentElement.lang = htmlLangTag(activeLang);
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   sendMessage({ type: 'language', language: activeLang });
   requestInspect(true);
   updateUI();
 }
 
-function toggleHelp() {
-  helpOpen = !helpOpen;
-  if (helpOpen) menuOpen = false;
+function changeGameplayKeys(bindings, id) {
+  if (!helpOpen || !helpKeybindings || !canSendCommand(role)) return;
+  const query = els.helpModal.querySelector('#help-filter')?.value;
+  const scroll = els.helpModal.querySelector('.help-grid')?.scrollTop;
+  prefs.bindings = bindings;
+  storePreferences();
+  updateUI();
+  const filter = els.helpModal.querySelector('#help-filter');
+  if (filter && query) {
+    filter.value = query;
+    filter.dispatchEvent(new Event('input'));
+  }
+  const list = els.helpModal.querySelector('.help-grid');
+  if (list && scroll) list.scrollTop = scroll;
+  if (id) {
+    const row = Array.from(list?.querySelectorAll('button[data-binding]') ?? [])
+      .find(node => node.dataset.binding === id && !node.hidden);
+    (row ?? filter)?.focus();
+  }
+}
+
+// BN's help is a menu of topics. A watcher and the older campaigns have only
+// the overview of the keys.
+function openHelpTopics() {
+  const pick = canSendCommand(role) && prefs.keymap === 'bn' &&
+    snapshot?.actions?.find(item => item.pick?.cmd === 'panel' && item.pick.id === 'help')?.pick;
+  if (!pick) {
+    toggleHelp();
+    return;
+  }
+  menuOpen = logOpen = helpOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  sendCommand(pick);
+  updateUI();
+}
+
+function toggleHelp(keybindings = false) {
+  helpOpen = !helpOpen || helpKeybindings !== keybindings;
+  helpKeybindings = keybindings;
+  if (helpOpen) {
+    menuOpen = false;
+    logOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleLog() {
+  logOpen = !logOpen;
+  if (logOpen) {
+    menuOpen = false;
+    helpOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleMenu() {
+  menuOpen = !menuOpen;
+  if (menuOpen) {
+    menuIndex = 0;
+    menuView = 'pause';
+    helpOpen = false;
+    logOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleActionMenu() {
+  if (!canSendCommand(role) || !snapshot?.map || snapshot?.mode !== 'move') return;
+  actionMenuOpen = !actionMenuOpen;
+  if (actionMenuOpen) {
+    actionMenuCategory = '';
+    actionMenuIndex = 0;
+    menuOpen = false;
+    helpOpen = false;
+    logOpen = false;
+  }
   updateUI();
 }
 
@@ -631,14 +1171,63 @@ function toggleSlots() {
   const open = snapshot.status?.slots?.selected != null;
   const target = open ? null : (snapshot.status?.slots?.active ?? 0);
   helpOpen = false;
+  logOpen = false;
+  actionMenuOpen = false;
   menuOpen = false;
   sendCommand({ cmd: 'slot', index: target });
+}
+
+function setSidebarStyle(next) {
+  prefs.sidebar_style = normalizeSidebarStyle(next);
+  if (els.appShell) {
+    els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
+  }
+  storePreferences();
+  updateUI();
+  scheduleRender();
+}
+
+function togglePanel(id) {
+  prefs.hidden_panels = toggleSidebarPanel(prefs, id);
+  storePreferences();
+  updateUI();
+  scheduleRender();
+}
+
+function cycleSidebarStyleLocal() {
+  setSidebarStyle(cycleSidebarStyle(prefs.sidebar_style));
+}
+
+function setKeymapMode(next) {
+  prefs.keymap = normalizeKeymapMode(next);
+  syncCursorCamera();
+  storePreferences();
+  updateUI();
+}
+
+function toggleUtilityBar() {
+  prefs.show_utility_bar = !prefs.show_utility_bar;
+  storePreferences();
+  updateUI();
+  scheduleRender();
+}
+
+function setVolume(raw) {
+  prefs.volume = Math.max(0, Math.min(100, Number(raw) || 0));
+  storePreferences();
+  if (els.volumeIcon) {
+    els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
+  }
+  if (els.volumeSlider && els.volumeSlider.value !== String(prefs.volume)) {
+    els.volumeSlider.value = String(prefs.volume);
+  }
 }
 
 function showPlayerConflictBanner() {
   if (atlasAbortController) {
     atlasAbortController.abort();
     atlasAbortController = null;
+    renderer.coming = null;
     tilesetLoading = false;
     loadingTilesetName = '';
   }
@@ -680,9 +1269,9 @@ function toggleLanguage() {
 function toggleCamera() {
   prefs.fixed_camera = !prefs.fixed_camera;
   if (prefs.fixed_camera && snapshot?.scene?.player?.at) {
-    renderer.anchor = { ...(snapshot.scene.focus ?? snapshot.scene.player.at) };
+    renderer.anchor = { ...(renderer.lookView?.center ?? snapshot.scene.focus ?? snapshot.scene.player.at) };
   }
-  savePreferences(getSafeStorage(window), prefs);
+  storePreferences();
   updateUI();
 }
 
@@ -697,27 +1286,105 @@ function cycleTileset() {
   loadTileset(next);
 }
 
-/**
- * @param {number} delta
- */
-function zoomBy(delta) {
-  const next = Math.max(0, Math.min(ZOOMS.length - 1, prefs.zoom + Math.sign(delta)));
-  if (next === prefs.zoom) return;
-  prefs.zoom = next;
-  savePreferences(getSafeStorage(window), prefs);
+function currentZoomWidth() {
+  return zoomPixels(renderer.atlas, prefs.zoom, prefs.zoom_steps);
+}
+
+function clearHover() {
+  if (!renderer.hovered) return;
+  renderer.hovered = null;
+  requestInspect();
+}
+
+function zoomBy(delta, wrap = true) {
+  setZoom(nextZoom(prefs.zoom, prefs.zoom_steps, delta, wrap), prefs.zoom_steps);
+}
+
+function setZoom(index, steps) {
+  stopEdgeScroll();
+  if (index === prefs.zoom && steps === prefs.zoom_steps) return;
+  const projection = renderer.atlas?.projection ?? 'square';
+  const width = currentZoomWidth();
+  prefs.zoom = index;
+  prefs.zoom_steps = steps;
+  const focus = lookCursorFocus(snapshot, role, renderer.visiblePointer(snapshot?.scene));
+  if (focus) {
+    const pick = lookCommand({ cmd: 'key', key: ' ' });
+    if (pick.cmd === 'look_at') sendCommand(pick);
+    renderer.zoomLook(focus);
+  } else {
+    renderer.pan = reprojectPan(projection, renderer.pan, width, projection, currentZoomWidth());
+  }
+  clearHover();
+  storePreferences();
   updateUI();
 }
 
+function syncCursorCamera(rejected = false) {
+  const player = canSendCommand(role);
+  // An extended description temporarily covers the map but belongs to LOOK.
+  const looking = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'look';
+  const aiming = player && prefs.keymap === 'bn' && snapshot?.mode === 'aim' &&
+    snapshot.overmap_mini?.kind === 'scenario';
+  const nearby = player && snapshot?.mode === 'panel' && snapshot.list?.id === 'listitems';
+  renderer.syncCursorCamera({
+    looking, trackLook: prefs.keymap === 'bn' && (looking || nearby) && !!snapshot.scene?.window,
+    focus: lookCursorFocus(snapshot, role), rejected, width: currentZoomWidth(),
+    aimScene: aiming ? snapshot.scene : null, fixedCamera: prefs.fixed_camera,
+  });
+}
+
 /**
- * Applies a newly received Snapshot and runs sound dedup, logs, inspect, and stride timer.
+ * Applies a newly received Snapshot and runs sound dedup, inspect, and stride timer.
  * @param {any} nextSnapshot
  * @param {string | null} [refusedCode=null]
+ * @param {boolean} [ignored=false]
  */
-function applySnapshot(nextSnapshot, refusedCode = null) {
+function applySnapshot(nextSnapshot, refusedCode = null, ignored = false) {
+  keyRepeatGuard.onSnapshot(nextSnapshot);
+  chartRepliesDue = nextSnapshot?.mode === 'overmap' ? Math.max(0, chartRepliesDue - 1) : 0;
+  if (pendingChartStep) {
+    const sheet = nextSnapshot?.mode === 'overmap' && nextSnapshot.map_notes;
+    const center = !sheet?.travel?.confirm && !sheet?.search && sheet?.center;
+    const same = at => at.every((n, i) => center?.[i] === n);
+    // A language refresh can repeat the old chart before the pan reply.
+    if (refusedCode || ignored || !same(pendingChartStep.action.center)) {
+      if (refusedCode || ignored || !same(pendingChartStep.at)) stopEdgeScroll();
+      pendingChartStep = null;
+    }
+  }
+  // A refused answer can leave the same revision open for another try.
+  if (refusedCode || ignored) resetTravelDialog(els.screenModal);
+  if (refusedCode || ignored || nextSnapshot?.map_notes?.travel?.serial !== pendingTravelSerial) {
+    pendingTravelSerial = null;
+  }
+  if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.hud?.finished) {
+    localQuestion = null;
+  }
+  const previousOrigin = snapshot?.scene?.window?.origin;
+  const nextOrigin = nextSnapshot?.scene?.window?.origin;
+  if (snapshot?.scene?.zone !== nextSnapshot?.scene?.zone ||
+      snapshot?.scene?.floor !== nextSnapshot?.scene?.floor ||
+      previousOrigin?.[0] !== nextOrigin?.[0] || previousOrigin?.[1] !== nextOrigin?.[1] ||
+      Boolean(lookCursorFocus(snapshot, role)) !== Boolean(lookCursorFocus(nextSnapshot, role)) ||
+      snapshot?.mode !== nextSnapshot?.mode || snapshot?.action !== nextSnapshot?.action) {
+    // A held click belongs to the map where the press began.
+    stopEdgeScroll();
+    resetPointers();
+    renderer.hovered = null;
+    inspectState = null;
+    lastInspectKey = '';
+  }
+  const step = onFoot(snapshot) ? unanswered.next() : null;
+  // The scene keeps one cell map. Ask before the new frame changes it.
+  const guess = step ? renderer.walkAhead(snapshot.scene, [step]) : null;
+  const guessed = guess && guess !== snapshot.scene.player.at ? mapSquare(snapshot.scene, guess) : null;
   snapshot =
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
       : nextSnapshot;
+  unanswered.answered(guessed && mapSquare(snapshot?.scene) === guessed);
+  syncCursorCamera(ignored || !!refusedCode);
   if (Array.isArray(snapshot?.status?.slots?.used)) {
     cachedSlotsUsed = snapshot.status.slots.used.slice(0, 4);
   }
@@ -725,7 +1392,6 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
     !snapshot?.map ||
       snapshot?.list ||
       snapshot?.question ||
-      snapshot?.lesson ||
       snapshot?.status?.slots?.selected != null,
   );
   if (
@@ -734,14 +1400,17 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   ) {
     if (
       document.activeElement instanceof HTMLElement &&
-      els.actionsGrid.contains(document.activeElement)
+      els.bnSidebar?.contains(document.activeElement)
     ) {
       document.activeElement.blur();
     }
+    actionMenuOpen = false;
   }
   lastMode = snapshot?.mode ?? null;
   hadModalOpen = modalOpen;
-  if (!snapshot?.map || snapshot?.question || snapshot?.lesson) {
+  // sendCommand already consumed the previous LOOK preview. A language
+  // refresh or a delayed reply must keep any newer pointer on this map.
+  if (!snapshot?.map || snapshot?.question || snapshot.status?.slots?.selected != null) {
     renderer.hovered = null;
   }
   if (snapshot?.status?.route?.moving === true) {
@@ -751,13 +1420,12 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   // Record shown sprites synchronously on every WS snapshot so backgrounded
   // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
   renderer.rememberShownCells(snapshot?.scene, snapshot?.action);
-  if (refusedCode) {
-    pushLog('refused', refusalText(refusedCode, activeLang));
+  // Blasts play once, like the sounds, and never for the first snapshot.
+  if (soundCursor.seen !== null && snapshot?.heard?.action > soundCursor.seen) {
+    renderer.startBlasts(snapshot.scene, snapshot.heard.blasts, performance.now(), calmMotion?.matches === true);
   }
-  recordSnapshotLogs(snapshot);
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
-  syncStrideTimer();
   requestInspect(false);
   updateUI();
 }
@@ -768,28 +1436,49 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
  */
 function handleServerMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
+  restoreRepeats(msg.snapshot, msg.type === 'welcome' ? null : snapshot);
   switch (msg.type) {
     case 'welcome': {
+      unanswered.reset();
       reconnectAttempt = 0;
+      connected = true;
+      resetEdgeInput();
+      resetPointers();
+      resetTravelDialog(els.screenModal);
+      pendingTravelSerial = null;
+      // A fresh socket may resume the same turn, zone and cursor position.
+      inspectState = null;
+      lastInspectKey = '';
+      localQuestion = null;
       playerConflict = false;
       helpOpen = false;
+      logOpen = false;
+      actionMenuOpen = false;
+      actionMenuIndex = 0;
       menuOpen = false;
       pendingStopSuppress = false;
-      prevSnapshotAction = null;
       cachedSlotsUsed = null;
-      logs.length = 0;
-      lastLogKey = '';
-      role = resolveEffectiveRole(requestedRole, msg.role);
+      const effective = resolveEffectiveRole(requestedRole, msg.role);
+      if (role !== effective) {
+        role = effective;
+        prefs = loadPreferences(getSafeStorage(window), role);
+        showColors(prefs.colors, document.documentElement.style);
+      }
       welcomed = true;
       gateway = msg.gateway === true;
       if (gateway) {
         // The gateway permits built-in canvas glyphs only. Keep the user's
         // local tileset preference intact and never request a sprite sheet.
         atlasAbortController?.abort();
+        picturesAbortController?.abort();
+        renderer.coming = null;
         renderer.atlas = null;
         tilesetLoading = false;
         tilesetError = null;
       }
+      const mods = Array.isArray(msg.mods) ? msg.mods.filter((id) => typeof id === 'string') : [];
+      const otherMods = mods.join() !== worldMods.join();
+      worldMods = mods;
       if (!gateway && Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
@@ -808,7 +1497,7 @@ function handleServerMessage(msg) {
         : fallbackTileset;
       if (!gateway && preferredTileset !== prefs.tileset) {
         prefs.tileset = preferredTileset;
-        savePreferences(getSafeStorage(window), prefs);
+        storePreferences();
       }
       soundCursor.reset();
       sceneReconstructor.reset();
@@ -819,8 +1508,8 @@ function handleServerMessage(msg) {
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
-      if (!gateway && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
-        loadTileset(preferredTileset);
+      if (!gateway && (otherMods || (renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset))) {
+        loadTileset(preferredTileset, otherMods);
       } else if (!tilesetLoading) {
         setStatusBanner(null);
       }
@@ -829,14 +1518,28 @@ function handleServerMessage(msg) {
     case 'snapshot': {
       if (msg.reply === 'menu') {
         menuOpen = !menuOpen;
-        if (menuOpen) helpOpen = false;
+        if (menuOpen) {
+          menuIndex = 0;
+          menuView = 'pause';
+          helpOpen = false;
+          logOpen = false;
+          actionMenuOpen = false;
+        }
         applySnapshot(msg.snapshot, null);
         break;
       }
       if (msg.reply === 'quit') {
+        if (roomEndpoints.roomId !== null && !gateway) {
+          const exit = msg.snapshot?.goals?.exit;
+          const target = exit ? (exit === 'create' ? '/#create' : '/#tutorial') : role === 'watch' || msg.snapshot?.hud?.finished ? '/#runs' : '/#load';
+          performLobbyNav(target);
+          return;
+        }
         quitReceived = true;
         menuOpen = false;
         helpOpen = false;
+        logOpen = false;
+        actionMenuOpen = false;
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -848,7 +1551,7 @@ function handleServerMessage(msg) {
           isKorean(activeLang) ? '게임이 종료되었습니다.' : 'Session ended.',
         );
       }
-      applySnapshot(msg.snapshot, null);
+      applySnapshot(msg.snapshot, null, msg.reply === 'ignored');
       break;
     }
     case 'refused': {
@@ -872,13 +1575,18 @@ function handleServerMessage(msg) {
       break;
     }
     case 'inspect': {
+      // Never replace a newer cursor description with a delayed hover reply.
+      const focus = inspectTarget(snapshot, role, renderer.visiblePointer(snapshot?.scene));
+      if (!focus || focus.x !== msg.x || focus.y !== msg.y) break;
       inspectState = {
         x: msg.x,
         y: msg.y,
         text: localizeInspectText(msg.text ?? '', activeLang),
       };
-      els.inspectCoords.textContent = `${inspectState.x}, ${inspectState.y}`;
-      els.inspectText.textContent = inspectState.text || '—';
+      renderSidebar(els, sidebarState(), sidebarHandlers);
+      paintLookSheet();
+      panelsDirty = true;
+      scheduleRender(false);
       break;
     }
   }
@@ -887,9 +1595,14 @@ function handleServerMessage(msg) {
 /** Remove the old game from sight and keep this page disconnected. */
 function endAccess(message) {
   if (accessEnded) return;
+  // A guest has no account to sign in to, and loses nothing.
+  if (inTutorial) message = isKorean(activeLang) ? '튜토리얼 연결이 끊겼습니다. 로비에서 이어서 할 수 있습니다.'
+    : 'The tutorial was disconnected. You can go on from the lobby.';
   accessEnded = true;
+  stopEdgeScroll();
   if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
   atlasAbortController?.abort();
+  picturesAbortController?.abort();
   connected = false;
   const socket = ws;
   ws = null;
@@ -897,7 +1610,6 @@ function endAccess(message) {
   snapshot = null;
   inspectState = null;
   cachedSlotsUsed = null;
-  logs.length = 0;
   if (rafId !== null) window.cancelAnimationFrame(rafId);
   rafId = null;
   renderDirty = false;
@@ -925,7 +1637,7 @@ function endAccess(message) {
   document.body.replaceChildren(panel);
 }
 
-els.btnLobby?.addEventListener('click', () => {
+function performLobbyNav(target = role === 'watch' ? '/#watch' : inTutorial ? '/#tutorial' : '/#load') {
   quitReceived = true;
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -938,16 +1650,50 @@ els.btnLobby?.addEventListener('click', () => {
       prev.close();
     }
   }
-  window.location.assign('/');
-});
+  window.location.replace(target);
+}
+
+async function performLogout() {
+  if (!gateway || accessEnded) return;
+  if (els.btnLogout) els.btnLogout.disabled = true;
+  try {
+    const result = await fetch('/auth/logout', {
+      method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
+    });
+    const message = accessEndedMessage(result.ok ? 401 : result.status, activeLang);
+    if (message) {
+      endAccess(message);
+      return;
+    }
+  } catch {
+    // A lost request is not proof that the server retired this session.
+  }
+  if (els.btnLogout) els.btnLogout.disabled = false;
+  setStatusBanner(isKorean(activeLang) ? '로그아웃을 확인하지 못했습니다. 다시 시도하세요.'
+    : 'Could not confirm sign-out. Try again.', true);
+}
+
+// History navigation detaches the socket before its close handler can run.
+// Keep the editor and its draft, but retire input tied to this connection.
+function pauseInput() {
+  resetEdgeInput();
+  connected = false;
+  welcomed = false;
+  resetPointers();
+  syncStrideTimer();
+  // A held prompt answer is still the same physical key after reconnect.
+  // Its keyup or a fresh non-repeating keydown releases the guard.
+}
 
 // A history restore must authenticate again before drawing private state.
 window.addEventListener('pagehide', (event) => {
+  stopEdgeScroll();
   if (event.persisted && gateway) {
     endAccess(accessEndedMessage(401, activeLang));
     return;
   }
   if (!gateway && roomEndpoints.roomId !== null) {
+    pauseInput();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -966,26 +1712,6 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted && !gateway && roomEndpoints.roomId !== null && !ws && !accessEnded && !quitReceived) {
     connect();
   }
-});
-
-els.btnLogout.addEventListener('click', async () => {
-  if (!gateway || accessEnded) return;
-  els.btnLogout.disabled = true;
-  try {
-    const result = await fetch('/auth/logout', {
-      method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
-    });
-    const message = accessEndedMessage(result.ok ? 401 : result.status, activeLang);
-    if (message) {
-      endAccess(message);
-      return;
-    }
-  } catch {
-    // A lost request is not proof that the server retired this session.
-  }
-  els.btnLogout.disabled = false;
-  setStatusBanner(isKorean(activeLang) ? '로그아웃을 확인하지 못했습니다. 다시 시도하세요.'
-    : 'Could not confirm sign-out. Try again.', true);
 });
 
 function connect() {
@@ -1021,13 +1747,6 @@ function connect() {
   socket.addEventListener('open', () => {
     if (ws !== socket) return;
     opened = true;
-    connected = true;
-    quitReceived = false;
-    playerConflict = false;
-    if (!tilesetLoading && !tilesetError) {
-      setStatusBanner(null);
-    }
-    updateUI();
   });
 
   socket.addEventListener('message', (ev) => {
@@ -1041,13 +1760,10 @@ function connect() {
   socket.addEventListener('close', async (event) => {
     if (ws !== socket) return;
     ws = null;
-    connected = false;
-    pointerDown = false;
-    pointerDragged = false;
-    syncStrideTimer();
+    pauseInput();
+    localQuestion = null;
     sceneReconstructor.reset();
     renderer.resetMemory();
-    keyRepeatGuard.reset();
     const ended = accessEndedMessage(event.code, activeLang);
     if (ended) {
       endAccess(ended);
@@ -1154,97 +1870,214 @@ window.addEventListener(
   { passive: true },
 );
 
-// Top HUD controls
-els.tilesetSelect.addEventListener('change', () => {
+// Utility strip controls (toggle/menu/help/lobby/logout wired via renderUtilityBar .onclick)
+els.tilesetSelect?.addEventListener('change', () => {
+  if (!els.tilesetSelect) return;
   loadTileset(els.tilesetSelect.value);
   els.tilesetSelect.blur();
 });
-els.langSelect.addEventListener('change', () => {
+els.langSelect?.addEventListener('change', () => {
+  if (!els.langSelect) return;
   setLanguage(els.langSelect.value);
   els.langSelect.blur();
 });
-els.zoomOut.addEventListener('click', () => zoomBy(-1));
-els.zoomIn.addEventListener('click', () => zoomBy(1));
-els.cameraToggle.addEventListener('click', toggleCamera);
-els.cameraCenter.addEventListener('click', centerCamera);
-els.volumeSlider.addEventListener('input', () => {
-  prefs.volume = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
-  savePreferences(getSafeStorage(window), prefs);
-  els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
+els.zoomOut?.addEventListener('click', () => zoomBy(-1));
+els.zoomIn?.addEventListener('click', () => zoomBy(1));
+els.cameraToggle?.addEventListener('click', toggleCamera);
+els.cameraCenter?.addEventListener('click', centerCamera);
+els.volumeSlider?.addEventListener('input', () => {
+  if (!els.volumeSlider) return;
+  setVolume(els.volumeSlider.value);
 });
 
-// Sidebar system buttons
-els.btnSave.addEventListener('click', () => sendCommand({ cmd: 'save' }));
-els.btnLoad.addEventListener('click', () => sendCommand({ cmd: 'load' }));
-els.btnRestart.addEventListener('click', () => sendCommand({ cmd: 'restart' }));
-els.btnQuit.addEventListener('click', () => sendCommand({ cmd: 'quit' }));
+// Only a mouse hovering over free LOOK or the interactive chart can arm
+// edge scrolling. A keyboard action or a different gesture ends it.
+function stopEdgeScroll() {
+  if (edgeScroll?.timer != null) window.clearTimeout(edgeScroll.timer);
+  edgeScroll = null;
+}
+
+function resetEdgeInput() {
+  stopEdgeScroll();
+  pendingChartStep = null;
+  chartRepliesDue = 0;
+}
+
+function edgeTarget(chart) {
+  if (prefs.keymap !== 'bn' || prefs.edge_scroll < 0 || !connected || !welcomed || quitReceived ||
+      document.hidden || document.hasFocus?.() === false || pointers.size || hasLocalOverlay() ||
+      !canSendCommand(role) || snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.hud?.finished || snapshot.editing) return null;
+  if (chart) {
+    if (snapshot.mode !== 'overmap' || pendingTravelSerial !== null ||
+        chartRepliesDue > (pendingChartStep ? 1 : 0)) return null;
+    return overmapScrollTarget(els.screenModal);
+  }
+  if (!lookCursorFocus(snapshot, role) || !renderer.lookView || renderer.lookView.pending.length) return null;
+  return { viewport: els.mapCanvas };
+}
+
+function scheduleEdgeScroll() {
+  const state = edgeScroll;
+  if (!edgeTarget(state.chart)) return stopEdgeScroll();
+  if (state.timer != null || pendingChartStep) return;
+  state.timer = window.setTimeout(() => {
+    if (state !== edgeScroll) return;
+    state.timer = null;
+    const target = edgeTarget(state.chart);
+    const direction = target && edgeDirection(target.viewport.getBoundingClientRect(), state.x, state.y);
+    if (!direction) return stopEdgeScroll();
+    const speed = state.chart ? 2 : Math.max(1, Math.trunc(1 / zoomScale(prefs.zoom, prefs.zoom_steps)));
+    const step = speed * (state.moved ? 2 : 1);
+    state.moved = false;
+    const dx = direction.dx * step;
+    const dy = direction.dy * step;
+    if (state.chart) {
+      // Wait for the new chart before starting another interval. A slow
+      // connection must never accumulate a queue of cursor commands.
+      const command = overmapOffset(target.center, target.size, dx, dy);
+      if (!command || !sendCommand(command, true)) return stopEdgeScroll();
+      pendingChartStep = command;
+      const travel = els.screenModal.querySelector('.om-travel');
+      if (travel) travel.disabled = true;
+      return;
+    }
+    if (!renderer.scrollLook(snapshot.scene, prefs.fixed_camera, currentZoomWidth(), dx, dy)) return stopEdgeScroll();
+    scheduleRender();
+    scheduleEdgeScroll();
+  }, prefs.edge_scroll);
+}
+
+function moveAtEdge(ev, chart) {
+  const target = ev.pointerType === 'mouse' && !ev.buttons && edgeTarget(chart);
+  const { clientX: x, clientY: y } = ev;
+  if (!target || (chart && !target.viewport.contains(ev.target)) ||
+      !edgeDirection(target.viewport.getBoundingClientRect(), x, y)) {
+    stopEdgeScroll();
+    return false;
+  }
+  if (edgeScroll?.chart !== chart) {
+    stopEdgeScroll();
+    edgeScroll = { chart, moved: true };
+  }
+  if (edgeScroll.x !== x || edgeScroll.y !== y) edgeScroll.moved = true;
+  edgeScroll.x = x;
+  edgeScroll.y = y;
+  scheduleEdgeScroll();
+  return true;
+}
+
+document.addEventListener('visibilitychange', stopEdgeScroll);
+els.screenModal.addEventListener('pointermove', ev => moveAtEdge(ev, true));
+for (const event of ['pointerleave', 'pointercancel', 'pointerdown', 'lostpointercapture', 'wheel']) {
+  els.screenModal.addEventListener(event, stopEdgeScroll, { passive: true });
+}
 
 // Canvas pointer interactions (hover inspect, drag-pan, click, wheel-zoom)
 els.mapCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
+function resetPointers() {
+  pointers.clear();
+  pinchDistance = 0;
+  pointerDragged = false;
+}
+
+function fingerDistance() {
+  const [a, b] = pointers.values();
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
 els.mapCanvas.addEventListener('pointerdown', (ev) => {
-  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
-    return;
-  }
-  if (ev.button === 0 || ev.button === 1) {
-    pointerDown = true;
+  stopEdgeScroll();
+  if (!canUseMapPointer()) return;
+  if (ev.button === 0 || ev.button === 1 || ev.button === 2) {
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    els.mapCanvas.setPointerCapture(ev.pointerId);
+    if (pointers.size > 1) {
+      pointerDragged = true;
+      pinchDistance = fingerDistance();
+      return;
+    }
     pointerDragged = false;
     pointerStart = { x: ev.clientX, y: ev.clientY };
-    panStart = [...renderer.pan];
-    els.mapCanvas.setPointerCapture(ev.pointerId);
   }
 });
 
 els.mapCanvas.addEventListener('pointermove', (ev) => {
-  if (pointerDown) {
-    const dx = ev.clientX - pointerStart.x;
-    const dy = ev.clientY - pointerStart.y;
-    if (Math.hypot(dx, dy) > 5) {
-      pointerDragged = true;
+  if (!canUseMapPointer() || (renderer.lookView && moveAtEdge(ev, false))) return;
+  const previous = pointers.get(ev.pointerId);
+  if (previous) {
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size >= 2) {
+      const distance = fingerDistance();
+      // Cross a perceptible distance before changing a discrete zoom step.
+      if (Math.abs(distance - pinchDistance) >= Math.max(12, pinchDistance * 0.25)) {
+        zoomBy(distance - pinchDistance, false);
+        pinchDistance = distance;
+      }
+      return;
     }
-    if (pointerDragged) {
-      renderer.pan = [Math.round(panStart[0] + dx), Math.round(panStart[1] + dy)];
+    // Once dragging, apply only the latest pointer delta to the current
+    // pan. A wheel event or zoom key may have changed its scale mid-drag.
+    const start = pointerDragged ? previous : pointerStart;
+    if (pointerDragged || Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 5) {
+      pointerDragged = true;
+      clearHover();
+      renderer.pan = [
+        renderer.pan[0] + Math.round(ev.clientX) - Math.round(start.x),
+        renderer.pan[1] + Math.round(ev.clientY) - Math.round(start.y),
+      ];
       scheduleRender();
       return;
     }
   }
-  const picked = renderer.pickClient(ev.clientX, ev.clientY);
+  // A mouse may preview a square without dragging the camera. Touch
+  // contacts and captured buttons commit only through pointerup.
+  if (previous || ev.pointerType === 'touch') return;
+  const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot?.scene);
   const changed =
     picked?.x !== renderer.hovered?.x || picked?.y !== renderer.hovered?.y;
   if (changed) {
     renderer.hovered = picked;
+    const target = lookCursorFocus(snapshot, role, picked);
+    if (target && (target.x !== inspectState?.x || target.y !== inspectState?.y)) els.lookOverlay.hidden = true;
     requestInspect(false);
     scheduleRender();
   }
 });
 
-els.mapCanvas.addEventListener('pointerup', (ev) => {
-  const wasDrag = pointerDragged;
-  if (pointerDown) {
-    pointerDown = false;
-    pointerDragged = false;
-    try {
-      els.mapCanvas.releasePointerCapture(ev.pointerId);
-    } catch {
-      // Ignore if capture was already released.
-    }
+function releasePointer(ev) {
+  stopEdgeScroll();
+  if (!pointers.delete(ev.pointerId)) return false;
+  if (pointers.size) {
+    pointerDragged = true;
+    if (pointers.size >= 2) pinchDistance = fingerDistance();
+    return false;
   }
-  if (wasDrag) return;
-  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
+  const clicked = !pointerDragged;
+  resetPointers();
+  return clicked;
+}
+els.mapCanvas.addEventListener('pointercancel', releasePointer);
+els.mapCanvas.addEventListener('lostpointercapture', releasePointer);
+els.mapCanvas.addEventListener('pointerup', (ev) => {
+  if (!releasePointer(ev) || !canUseMapPointer()) return;
+  if (ev.button !== 0 && ev.button !== 2) return;
+  const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot.scene);
+  if (!picked) return;
+  // A mouse previews the square on hover, so SELECT finishes free LOOK.
+  // Touch still needs a tap to put the cursor on a square before using e.
+  if (ev.pointerType === 'mouse' && ev.button === 0 && prefs.keymap === 'bn' && lookCursorFocus(snapshot, role)) {
+    sendCommand({ cmd: 'press', key: 'esc' });
     return;
   }
-  if (ev.button !== 0 && ev.button !== 2) return;
-  const picked = renderer.pickClient(ev.clientX, ev.clientY);
-  if (!picked) return;
-  sendCommand({
-    cmd: 'click',
-    x: picked.x,
-    y: picked.y,
-    button: ev.button === 2 ? 'secondary' : 'primary',
-  });
+  const command = mapClickCommand(snapshot, picked, ev, prefs.keymap);
+  if (command) sendCommand(command);
 });
 
 els.mapCanvas.addEventListener('pointerleave', () => {
+  stopEdgeScroll();
+  // Keep the last LOOK square available to the action buttons beside the map.
+  if (lookCursorFocus(snapshot, role)) return;
   if (renderer.hovered) {
     renderer.hovered = null;
     requestInspect(false);
@@ -1255,18 +2088,40 @@ els.mapCanvas.addEventListener('pointerleave', () => {
 els.mapCanvas.addEventListener(
   'wheel',
   (ev) => {
+    stopEdgeScroll();
+    if (!canUseMapPointer()) return;
     ev.preventDefault();
-    if (ev.deltaY < 0) zoomBy(1);
-    else if (ev.deltaY > 0) zoomBy(-1);
+    const target = targetWheelCommand(ev, snapshot, { role, keymap: prefs.keymap });
+    if (target) sendCommand(target);
+    else if (ev.deltaY) zoomBy(-ev.deltaY, false);
   },
   { passive: false },
 );
 
-// Blur mouse-clicked HUD/sidebar/footer buttons so Enter/Space stay on the game.
+els.listModal.addEventListener('wheel', (ev) => {
+  if (hasLocalOverlay() || ev.target?.closest?.('.list-detail, .passage-box, .edit-input')) return;
+  const selection = menuWheelCommand(ev, snapshot, { role, keymap: prefs.keymap });
+  if (selection) {
+    ev.preventDefault();
+    sendCommand(selection);
+  }
+}, { passive: false });
+
+// Blur mouse-clicked utility/sidebar/footer buttons so Enter/Space stay on the game.
 document.addEventListener('click', (ev) => {
   if (ev.detail > 0 && ev.target instanceof Element) {
     const btn = ev.target.closest('button');
-    if (btn && (btn.closest('.hud-bar') || btn.closest('.sidebar') || btn.closest('.footer-bar'))) {
+    if (
+      btn &&
+      (btn.closest('.utility-strip') ||
+        btn.closest('.corner-bar') ||
+        btn.closest('.utility-corner') ||
+        btn.closest('.viewport-footer') ||
+        btn.closest('.bn-sidebar') ||
+        btn.closest('.sidebar') ||
+        btn.closest('.hud-bar') ||
+        btn.closest('.footer-bar'))
+    ) {
       btn.blur();
     }
   }
@@ -1277,146 +2132,590 @@ window.addEventListener('keyup', (ev) => {
 });
 
 window.addEventListener('blur', () => {
-  keyRepeatGuard.reset();
+  stopEdgeScroll();
+  resetPointers();
 });
+
+function closeTopLocalOverlay() {
+  if (helpOpen) {
+    helpOpen = false;
+    updateUI();
+    return true;
+  }
+  if (logOpen) {
+    logOpen = false;
+    updateUI();
+    return true;
+  }
+  if (actionMenuOpen) {
+    actionMenuOpen = false;
+    updateUI();
+    return true;
+  }
+  if (menuOpen) {
+    if (menuView === 'options') {
+      menuView = 'pause';
+      updateUI();
+      return true;
+    }
+    menuOpen = false;
+    menuView = 'pause';
+    updateUI();
+    return true;
+  }
+  return false;
+}
+
+/** @type {any} */
+let lastMenuState = null;
+/** @type {any} */
+let lastMenuHandlers = null;
+
+// Treat the keys displayed on the current menu as local bindings. In
+// particular, moving across a disabled save or loading row never runs it.
+function menuNavigation(items, current, key) {
+  const indices = items.flatMap((item, index) => item.disabled ? [] : [index]);
+  if (!indices.length) return null;
+  const i = Math.max(0, indices.indexOf(current));
+  switch (key) {
+    case 'ArrowDown': case 'j': return indices[(i + 1) % indices.length];
+    case 'ArrowUp': case 'k': return indices[(i + indices.length - 1) % indices.length];
+    case 'PageDown': return indices[Math.min(i + 10, indices.length - 1)];
+    case 'PageUp': return indices[Math.max(i - 10, 0)];
+    case 'Home': return indices[0];
+    case 'End': return indices.at(-1);
+    default: return null;
+  }
+}
+
+function handleMenuKey(ev, key = ev.key) {
+  if (key === 'Escape' || (menuView === 'pause' && key === 'ArrowLeft')) {
+    ev.preventDefault();
+    closeTopLocalOverlay();
+    return;
+  }
+  if (menuView === 'sidebar') {
+    if (key === 'F1' || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    ev.preventDefault();
+    const moved = moveSidebarCursor(sidebarCursor, key);
+    if (moved) sidebarCursor = moved;
+    else if (['q', 'Q', ' '].includes(key)) return void closeTopLocalOverlay();
+    else if (key === 'Tab' && sidebarCursor.column === 0) return togglePanel(SIDEBAR_PANELS[sidebarCursor.row][0]);
+    else if (key === 'Enter' && sidebarCursor.column === 1) return setSidebarStyle(SIDEBAR_STYLES[sidebarCursor.row]);
+    updateUI();
+    return;
+  }
+  if (menuView === 'options') {
+    if (moveOption(els.menuModal, key)) ev.preventDefault();
+    else if (key === 'Tab') {
+      ev.preventDefault();
+      const step = ev.shiftKey ? -1 : 1;
+      optionsTab = OPTION_TABS[(OPTION_TABS.indexOf(optionsTab) + step + OPTION_TABS.length) % OPTION_TABS.length];
+      updateUI();
+    }
+    return;
+  }
+  if (!lastMenuState || !lastMenuHandlers) return;
+  const items = buildPauseMenuItems(lastMenuState, lastMenuHandlers);
+  const next = menuNavigation(items, menuIndex, key);
+  if (next != null) {
+    ev.preventDefault();
+    menuIndex = next;
+    updateUI();
+    return;
+  }
+  if (key === 'S' && canSendCommand(role)) {
+    ev.preventDefault();
+    dispatchLocalAction('confirm_save_quit');
+    return;
+  }
+  if (key === 'F1' || key === '0') {
+    ev.preventDefault();
+    if (key === '0') openHelpTopics();
+    else toggleHelp();
+    return;
+  }
+  const index = ['Enter', ' ', 'ArrowRight'].includes(key) ? menuIndex : items.findIndex(item => item.key === key);
+  const chosen = items[index];
+  if (!chosen || chosen.disabled) return;
+  ev.preventDefault();
+  // A right arrow enters a submenu. Never use it to save or end a game.
+  if (key === 'ArrowRight' && !chosen.submenu) return;
+  menuIndex = index;
+  chosen.run?.();
+}
+
+function actionMenuItems() {
+  return buildActionMenuItems(snapshot, activeLang, actionMenuCategory, prefs.keymap, prefs.bindings);
+}
+
+function backFromActionMenu() {
+  if (actionMenuCategory) {
+    const parent = actionMenuCategory;
+    actionMenuCategory = '';
+    actionMenuIndex = Math.max(0, actionMenuItems().findIndex(item => item.category === parent));
+  } else {
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function pickActionMenuItem(item) {
+  if (!actionMenuOpen || !item || !canSendCommand(role)) return;
+  if (item.back) {
+    backFromActionMenu();
+  } else if (item.category) {
+    actionMenuCategory = item.category;
+    actionMenuIndex = 0;
+    updateUI();
+  } else {
+    actionMenuOpen = false;
+    if (item.local) dispatchLocalAction(item.local);
+    else if (item.pick) sendCommand(item.pick);
+    updateUI();
+  }
+}
+
+function handleActionMenuKey(ev, key = ev.key) {
+  if (key === 'Escape' || key === 'ArrowLeft') {
+    ev.preventDefault();
+    backFromActionMenu();
+    return;
+  }
+  if (key === '?' || key === 'F1') {
+    ev.preventDefault();
+    toggleHelp(key === '?' && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario');
+    return;
+  }
+  const items = actionMenuItems();
+  // Home is BN's diary binding when the Info category is open.
+  const label = key === ' ' ? 'Space' : key === 'Tab' && ev.shiftKey ? 'Shift+Tab' : key;
+  const shortcut = items.find(item => item.key === label);
+  const next = shortcut ? null : menuNavigation(items, actionMenuIndex, key);
+  if (next != null) {
+    ev.preventDefault();
+    actionMenuIndex = next;
+    updateUI();
+    return;
+  }
+  const chosen = shortcut ?? (['Enter', ' ', '.', 'ArrowRight'].includes(key) ? items[actionMenuIndex] : null);
+  if (!chosen) return;
+  ev.preventDefault();
+  if (key !== 'ArrowRight' || chosen.category) pickActionMenuItem(chosen);
+}
+
+// Both forms of quitting end the session immediately. Confirm locally so
+// cancelling cannot write a slot or answer a server-side question.
+function askQuit(cmd) {
+  if (!canSendCommand(role) || !connected || localQuestion || !snapshot || snapshot.question ||
+      snapshot.hud?.finished || snapshot.status?.slots?.selected != null) return;
+  const ko = isKorean(activeLang);
+  helpOpen = logOpen = menuOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  const save = cmd === 'save_quit';
+  askLocalQuestion(
+    save ? (ko ? '저장 후 종료' : 'Save and quit') : (ko ? '게임 종료' : 'Quit game'),
+    save ? (ko ? '진행 상황을 저장하고 게임을 종료할까요?' : 'Save your progress and quit the game?')
+      : (ko ? '현재 게임을 종료할까요?' : 'Quit the current game?'),
+    { exit: cmd },
+  );
+}
+
+// The cost can change when the selected row changes. Only the frame that
+// supplied this offer may authorize the purchase, even across a reconnect.
+function askSkillPurchase(sheet) {
+  if (!canSendCommand(role) || !connected || localQuestion || snapshot?.character_sheet !== sheet ||
+      snapshot.question || snapshot.hud?.finished || !sheet.can_train ||
+      sheet.page !== 1 || !sheet.skill_prompt?.question || !sheet.skills?.[sheet.offset]) return;
+  askLocalQuestion(sheet.skills[sheet.offset].name, sheet.skill_prompt.question, { skill: sheet });
+}
+
+function askLocalQuestion(title, detail, { skill, exit }) {
+  const ko = isKorean(activeLang);
+  localQuestion = {
+    skill, exit,
+    question: {
+      title,
+      detail,
+      answers: [
+        { key: 'Y', label: ko ? '예' : 'Yes', pick: { cmd: 'answer', yes: true } },
+        { key: 'N', label: ko ? '아니요' : 'No', pick: { cmd: 'answer', yes: false } },
+      ],
+      hint: ko ? 'Esc 취소' : 'Esc Cancel',
+    },
+  };
+  updateUI();
+}
+
+function answerLocalQuestion(command) {
+  if (!localQuestion || command.cmd !== 'answer') return;
+  const { skill, exit } = localQuestion;
+  localQuestion = null;
+  if (command.yes === true) {
+    if (exit) sendCommand({ cmd: exit });
+    else if (skill && skill === snapshot?.character_sheet) sendCommand({ cmd: 'key', key: 'y' });
+  }
+  updateUI();
+}
+
+function dispatchLocalAction(action) {
+  if (action.startsWith('vehicle_')) {
+    moveVehicleView(els.listModal, action);
+    return;
+  }
+  if (action.startsWith('aim_')) {
+    if (!canSendCommand(role) || !renderer.aimView) return;
+    renderer.moveAimView(action, snapshot.scene);
+    clearHover();
+    updateUI();
+    return;
+  }
+  if (action === 'text_up' || action === 'text_down') {
+    turnTextPage(els.screenModal, action === 'text_down');
+    return;
+  }
+  if (action === 'pickup_up' || action === 'pickup_down') {
+    const detail = els.screenModal.querySelector('.pickup-detail');
+    if (detail) detail.scrollTop += detail.clientHeight * (action === 'pickup_up' ? -1 : 1);
+    return;
+  }
+  if (action === 'info_up' || action === 'info_down') {
+    const info = els.screenModal.querySelector('.is-details .inventory-detail');
+    if (info) info.scrollTop += action === 'info_up' ? -48 : 48;
+    return;
+  }
+  if (action === 'compared_up' || action === 'compared_down') {
+    for (const box of els.screenModal.querySelectorAll('.compared-item')) {
+      box.scrollTop += action === 'compared_up' ? -16 : 16;
+    }
+    return;
+  }
+  if (action.startsWith('note_')) {
+    if (canSendCommand(role)) openMapNote(els.screenModal, action.slice(5));
+    return;
+  }
+  if (action.startsWith('power_')) {
+    if (!canSendCommand(role) || !snapshot?.powers) return;
+    const steps = powerKey(els.screenModal, snapshot.powers, action.slice(6), powerLetters());
+    if (steps) steps.forEach(step => sendCommand(step));
+    else updateUI();
+    return;
+  }
+  if (action.startsWith('rules_')) {
+    if (!canSendCommand(role) || !snapshot?.list) return;
+    const pick = ruleColumnKey(els.listModal, snapshot.list, action.slice(6));
+    if (pick) sendCommand(pick);
+    else updateUI();
+    return;
+  }
+  if (action.startsWith('sheet_')) {
+    moveCharacterFocus(els.screenModal, action);
+    return;
+  }
+  switch (action) {
+    case 'toggle_keybindings':
+      toggleHelp(true);
+      break;
+    case 'open_help':
+      openHelpTopics();
+      break;
+    case 'toggle_help':
+      toggleHelp();
+      break;
+    case 'toggle_log':
+      toggleLog();
+      break;
+    case 'toggle_action_menu':
+      toggleActionMenu();
+      break;
+    case 'open_menu':
+      toggleMenu();
+      break;
+    case 'toggle_language':
+      toggleLanguage();
+      break;
+    case 'toggle_slots':
+      toggleSlots();
+      break;
+    case 'confirm_save_quit':
+      askQuit('save_quit');
+      break;
+    case 'toggle_camera':
+      toggleCamera();
+      break;
+    case 'cycle_tileset':
+      cycleTileset();
+      break;
+    case 'cycle_sidebar_style':
+      cycleSidebarStyleLocal();
+      break;
+    case 'sidebar_options':
+      menuOpen = true;
+      menuView = 'sidebar';
+      sidebarCursor = { column: 0, row: 0 };
+      updateUI();
+      break;
+    case 'toggle_minimap':
+      showMinimap = !showMinimap;
+      renderSidebar(els, sidebarState(), sidebarHandlers);
+      panelsDirty = true;
+      scheduleRender(false);
+      break;
+    case 'zoom_in':
+      zoomBy(1);
+      break;
+    case 'zoom_out':
+      zoomBy(-1);
+      break;
+    case 'pan_left':
+    case 'pan_right':
+    case 'pan_up':
+    case 'pan_down':
+      renderer.panCamera(action, currentZoomWidth());
+      scheduleRender();
+      break;
+    case 'center_camera':
+      centerCamera();
+      break;
+    case 'noop':
+      break;
+  }
+}
+
+// UILIST uses the same navigation with NumLock on and off. A top-row
+// digit is still a menu shortcut, so only translate the physical keypad.
+function overlayKey(ev) {
+  switch (ev.code) {
+    case 'Numpad8': return 'ArrowUp';
+    case 'Numpad2': return 'ArrowDown';
+    case 'Numpad4': return 'ArrowLeft';
+    case 'Numpad6': return 'ArrowRight';
+  }
+  return prefs.keymap === 'bn' ? resolveGameplayKey(ev) : ev.key;
+}
+
+function handleReadingKey(ev, key) {
+  if (['Escape', 'q', 'Q', ' '].includes(key)) {
+    ev.preventDefault();
+    closeTopLocalOverlay();
+  } else if (key === '/' && helpOpen && helpKeybindings) {
+    ev.preventDefault();
+    els.helpModal.querySelector('#help-filter')?.focus();
+  } else if (logOpen && ['/', 'r', 'R'].includes(key)) {
+    ev.preventDefault();
+    const filter = els.logModal.querySelector('#log-filter');
+    if (key === '/') {
+      filter?.focus();
+    } else if (filter?.value) {
+      filter.value = '';
+      filter.dispatchEvent(new Event('input'));
+    }
+  } else if (key === 'F1' || (prefs.keymap === 'bn' && (key === '?' || key === '0'))) {
+    ev.preventDefault();
+    toggleHelp(key === '?' && snapshot?.overmap_mini?.kind === 'scenario');
+  } else if (prefs.keymap === 'bn' && key === 'P') {
+    ev.preventDefault();
+    toggleLog();
+  } else {
+    const list = helpOpen
+      ? els.helpModal.querySelector('.help-grid')
+      : els.logModal.querySelector('.log-modal-list');
+    if (!list) return;
+    const page = list.clientHeight;
+    switch (key) {
+      case 'ArrowUp': case 'k': list.scrollTop -= 32; break;
+      case 'ArrowDown': case 'j': list.scrollTop += 32; break;
+      case 'PageUp': list.scrollTop -= page; break;
+      case 'PageDown': list.scrollTop += page; break;
+      case 'Home': list.scrollTop = 0; break;
+      case 'End': list.scrollTop = list.scrollHeight; break;
+      default: return;
+    }
+    ev.preventDefault();
+  }
+}
+
+// A local overlay owns the keyboard for both players and watchers. In
+// particular, a help or message window cannot pass commands to the map.
+function handleOverlayKey(ev) {
+  if (ev.altKey || ev.metaKey) return;
+  let key = overlayKey(ev);
+  if (!key) return;
+  // Only a visible shortcut in the active category may claim a browser
+  // chord. In particular Ctrl+P outside the Perks menu still prints.
+  if (ev.ctrlKey) {
+    if (!actionMenuOpen || ev.shiftKey || !/^[pm]$/i.test(key)) return;
+    key = 'Ctrl+' + key.toUpperCase();
+    if (!actionMenuItems().some(item => item.key === key)) return;
+  }
+  if (ev.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'j', 'k'].includes(key)) {
+    ev.preventDefault();
+    return;
+  }
+  if (ev.target instanceof HTMLButtonElement && (key === 'Enter' || key === ' ')) {
+    const dialog = helpOpen ? els.helpModal : logOpen ? els.logModal : menuOpen ? els.menuModal : els.actionMenuModal;
+    if (dialog.contains(ev.target)) return;
+    ev.preventDefault();
+  }
+  if (helpOpen || logOpen) handleReadingKey(ev, key);
+  else if (menuOpen) handleMenuKey(ev, key);
+  else if (actionMenuOpen) handleActionMenuKey(ev, key);
+}
+
+// A desktop key at the end of the current recipe filter updates the list
+// immediately. Leave composition, clipboard shortcuts and drafts to the input.
+function liveRecipeKey(event) {
+  const field = event.target;
+  if (!snapshot?.editing || !snapshot.recipes || field !== els.screenModal.querySelector('.recipe-search') ||
+      window.matchMedia?.('(pointer: coarse)').matches) return false;
+  if (field.dataset.composing || event.isComposing || event.keyCode === 229 ||
+      event.ctrlKey || event.altKey || event.metaKey) return false;
+  return field.value === snapshot.recipes.filter && field.selectionStart === field.value.length &&
+    (event.key === 'Backspace' || /^[ -~]$/.test(event.key));
+}
 
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
-  if (framed) {
+  stopEdgeScroll();
+  if (framed || accessEnded || ev.defaultPrevented) return;
+  // While Apply awaits a reply, all controls are disabled and the browser
+  // can deliver the next key to the page instead of the quantity dialog.
+  if (snapshot?.inventory?.pickup && els.screenModal.querySelector('.pickup-amount')?.open) return;
+
+  const player = canSendCommand(role);
+  const prompt = localQuestion ?? snapshot;
+  if (player && prompt?.question) {
+    ev.preventDefault();
+    if (keyRepeatGuard.shouldIgnore(ev, prompt)) return;
+    const mapped = translateDomKey(ev, prompt, { keymap: prefs.keymap });
+    if (mapped?.kind === 'command') {
+      if (localQuestion) answerLocalQuestion(mapped.command);
+      else sendCommand(mapped.command);
+    }
+    return;
+  }
+
+  if (player && helpOpen && helpKeybindings && captureBindingKey(els.helpModal, ev)) {
+    ev.preventDefault();
+    return;
+  }
+  // The windows of this page change the language like the map does.
+  if (ev.key === 'F2' && hasLocalOverlay() && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    if (!ev.repeat) toggleLanguage();
     return;
   }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement;
-
-  // Read-only watchers only intercept explicit local shortcuts so modals and
-  // browser shortcuts (Ctrl+R, F12, Arrow/Space scroll) are never hijacked.
-  if (!canSendCommand(role)) {
-    if (inInput) {
-      return;
-    }
-    const action = resolveWatcherKeyAction(ev, snapshot);
-    if (!action) {
-      return;
-    }
-    ev.preventDefault();
-    switch (action) {
-      case 'toggle_help':
-        toggleHelp();
-        break;
-      case 'toggle_language':
-        toggleLanguage();
-        break;
-      case 'toggle_camera':
-        toggleCamera();
-        break;
-      case 'cycle_tileset':
-        cycleTileset();
-        break;
-      case 'center_camera':
-        centerCamera();
-        break;
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable);
+  if (inInput && ((menuOpen && els.menuModal.contains(target)) ||
+      (helpOpen && els.helpModal.contains(target)))) {
+    if (ev.key === 'Escape' && !ev.isComposing && !ev.repeat) {
+      ev.preventDefault();
+      closeTopLocalOverlay();
+    } else if (menuOpen && menuView === 'options' && !ev.altKey && !ev.ctrlKey && !ev.metaKey &&
+        (ev.key === 'Tab' || ev.key.startsWith('Arrow'))) {
+      // The value of the chosen row has the focus, but the window owns these keys.
+      handleMenuKey(ev);
     }
     return;
   }
-
-  // Close client-owned help/menu overlays on Escape or F1 before game commands.
-  if ((helpOpen || menuOpen) && !snapshot?.question) {
-    if (ev.key === 'Escape') {
+  if (inInput && logOpen && els.logModal.contains(target)) {
+    // The filter works while typing. These keys give the list the keyboard.
+    if (['Enter', 'Escape'].includes(ev.key) && !ev.isComposing) {
       ev.preventDefault();
-      helpOpen = false;
-      menuOpen = false;
+      target.blur();
+    }
+    return;
+  }
+  if (hasLocalOverlay()) {
+    handleOverlayKey(ev);
+    return;
+  }
+  if (inInput && !liveRecipeKey(ev)) return;
+
+  // Watchers use local shortcuts only. Preserve normal browser shortcuts.
+  if (!player) {
+    const action = resolveWatcherKeyAction(ev, snapshot, prefs.keymap);
+    if (!action) return;
+    ev.preventDefault();
+    if (action === 'escape') {
+      menuOpen = true;
+      menuView = 'pause';
+      menuIndex = 0;
       updateUI();
-      return;
-    }
-    if (ev.key === 'F1') {
-      ev.preventDefault();
-      toggleHelp();
-      return;
-    }
-  }
-
-  // Top-priority confirmation modal always intercepts keys, ignoring repeats.
-  if (snapshot?.question) {
-    ev.preventDefault();
-    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
-      return;
-    }
-    const mapped = translateDomKey(ev, snapshot);
-    if (mapped?.kind === 'command') {
-      sendCommand(mapped.command);
+    } else {
+      dispatchLocalAction(action);
     }
     return;
   }
 
-  // Tutorial lesson card intercepts Enter/Space/Esc and ignores repeats.
-  if (snapshot?.lesson) {
-    ev.preventDefault();
-    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
-      return;
-    }
-    const mapped = translateDomKey(ev, snapshot);
-    if (mapped?.kind === 'command') {
-      sendCommand(mapped.command);
-    }
-    return;
-  }
-
-  if (inInput) {
-    return;
-  }
   if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
-    return;
+    if (!snapshot?.list?.npc_confirmation || !els.listModal.contains(target)) return;
+    // Tab focus must not let the browser click Yes while No is selected.
+    ev.preventDefault();
+    if (ev.key === ' ') return;
   }
-  if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
-    return;
+  if (keyRepeatGuard.shouldIgnore(ev, snapshot, { allowImePhysical: prefs.keymap === 'bn', bindings: prefs.bindings })) return;
+
+  // Cancel a slot selection or an active walk before opening a menu.
+  if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    if (snapshot?.status?.slots?.selected != null) {
+      ev.preventDefault();
+      sendCommand({ cmd: 'slot', index: null });
+      return;
+    }
+    if (snapshot?.status?.route?.moving === true) {
+      ev.preventDefault();
+      sendCommand({ cmd: 'stop' });
+      return;
+    }
   }
 
-  const mapped = translateDomKey(ev, snapshot);
+  const mapped = translateDomKey(ev, snapshot, {
+    keymap: prefs.keymap,
+    bindings: prefs.bindings,
+    shiftAimView: renderer.aimView?.mode === 'shift',
+    projection: renderer.atlas?.projection ?? 'square',
+    onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
+    onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
+    powers: snapshot?.powers && powerInput(els.screenModal, snapshot.powers, powerLetters()),
+  });
   if (!mapped) return;
 
-  if (mapped.kind === 'local') {
-    ev.preventDefault();
-    switch (mapped.action) {
-      case 'toggle_help':
-        toggleHelp();
-        break;
-      case 'toggle_language':
-        toggleLanguage();
-        break;
-      case 'toggle_slots':
-        toggleSlots();
-        break;
-      case 'toggle_camera':
-        toggleCamera();
-        break;
-      case 'cycle_tileset':
-        cycleTileset();
-        break;
-      case 'center_camera':
-        centerCamera();
-        break;
-    }
-    return;
-  }
-
-  if (ev.key.startsWith('Arrow') || ev.key === ' ' || ev.key === 'PageUp' || ev.key === 'PageDown' || ev.key === 'Home' || ev.key === 'End' || ev.key === 'Escape' || ev.key === 'Backspace') {
-    ev.preventDefault();
-  }
-  sendCommand(mapped.command);
+  // In particular, / and apostrophe must not open Firefox Quick Find.
+  ev.preventDefault();
+  if (mapped.kind === 'local') dispatchLocalAction(mapped.action);
+  // A held key must not pile up steps on a slow connection.
+  else if (!ev.repeat || unanswered.count < MAX_UNANSWERED_REPEATS) sendCommand(mapped.command);
 });
 
 window.addEventListener('resize', () => {
+  stopEdgeScroll();
   scheduleRender();
+  // Switching to taller touch rows can push the current choice below the list.
+  const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
+  const selected = menu?.querySelector('button[aria-current="true"]') ??
+    els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected');
+  selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 
-if (typeof ResizeObserver === 'function' && els.messageLog) {
-  const logResizeObserver = new ResizeObserver(() => {
-    els.messageLog.scrollTop = els.messageLog.scrollHeight;
-  });
-  logResizeObserver.observe(els.messageLog);
+if (typeof ResizeObserver === 'function') {
+  if (els.viewportPane) {
+    const vpResizeObserver = new ResizeObserver(() => {
+      scheduleRender();
+    });
+    vpResizeObserver.observe(els.viewportPane);
+  }
+  if (els.messageLog) {
+    const logResizeObserver = new ResizeObserver(() => {
+      showNewestMessage(els);
+    });
+    logResizeObserver.observe(els.messageLog);
+  }
 }
 
 // Refuse interactive gameplay & WebSocket connections when embedded in a frame.

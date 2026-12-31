@@ -35,7 +35,14 @@ fn rope(def: &ItemDefinition) -> bool {
 
 impl Monster<'_> {
     /// A rescue dog's permanent friendship alone does not unlock the pet menu.
+    /// BN `critter_at` finds no hallucination, so none of its commands does.
     pub(in crate::world) fn leash_pet(&self) -> bool {
+        !self.is_passing() && self.leash_pet_in_save()
+    }
+
+    /// Before 0.219.0 the survivor could tame a hallucination and tie it up.
+    /// Such a game must still open.
+    pub(in crate::world) fn leash_pet_in_save(&self) -> bool {
         self.summon.is_none()
             && self
                 .definition
@@ -153,8 +160,7 @@ impl World<'_> {
             actions.extend(
                 self.instances()
                     .filter(|it| {
-                        it.position.is_none()
-                            && !it.equipped
+                        (self.in_bag_or_hand(it) || self.worn_at_hand(it))
                             && it.count == 1
                             && self.conjured_seconds(it.id).is_none()
                             && self.item_definition(it.kind).is_some_and(rope)
@@ -189,6 +195,7 @@ impl World<'_> {
         }
         match action {
             Attach(id) => {
+                self.take_off_worn(id);
                 self.store_cargo(id)?;
                 state.leashed = true;
                 state.rope = Some(id);
@@ -302,7 +309,7 @@ impl World<'_> {
             ensure!(
                 self.pet_leashes
                     && m.summon.is_none()
-                    && (m.leash_pet()
+                    && (m.leash_pet_in_save()
                         || transformed
                         || released
                         || mounted

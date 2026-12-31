@@ -217,7 +217,7 @@ impl BnSave {
     /// How many whole growth steps the age of a seed allows.
     fn crop_epochs(&self, crop: &Planted, data: &Catalog) -> Result<u8> {
         let (_, seed) = data.planted_seed(&crop.seed).context("unknown BN seed")?;
-        Ok(epochs(epoch(seed, self.calendar()), self.seed_age(crop)))
+        Ok(epochs(epoch(seed, self.calendar(), 0), self.seed_age(crop)))
     }
 
     /// Bring every plant to the stage that BN shows after enough visits.

@@ -92,6 +92,9 @@ struct Object {
     native: Option<crate::character::NativeItemState>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
+    /// Only a native food bonus can move the rot clock past the present.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    freshness_bonus_moves: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
     rot_delta: i128,
 }
@@ -106,6 +109,12 @@ pub(in crate::world) struct Record {
     gun_mods: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fire_mode: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    preferred_ammo: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gun_condition: Option<crate::GunCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +183,14 @@ impl World<'_> {
     /// after character creation. A catalog index may change between runs.
     pub(in crate::world) fn item_rules(&self) -> Result<u64> {
         let data = self.map.catalog();
+        ensure!(
+            self.items
+                .ammo
+                .preferred
+                .iter()
+                .all(|(&weapon, &source)| self.preference_fits(weapon, source)),
+            "missing or incompatible ammunition preference"
+        );
         let parked = self.zones.parked.values();
         let mut kinds = BTreeMap::new();
         let mut add = |kind| {
@@ -371,6 +388,9 @@ impl World<'_> {
                         hash.record(&(bare, old))?;
                     }
                 }
+                if self.gun_slings_enabled() {
+                    hash.record(&data.gun_mod_stats(kind).map(|m| m.armor))?;
+                }
             }
             if self.gun_reliability_enabled() {
                 hash.record(&(
@@ -461,6 +481,7 @@ impl World<'_> {
     }
 
     fn save_object(&self, id: u64, batch: Batch) -> Object {
+        let clock = batch.rot_clock(self);
         Object {
             id,
             kind: self.item_id(batch.kind).to_owned(),
@@ -473,8 +494,9 @@ impl World<'_> {
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
             robot: self.items.robot_items.get(&id).cloned(),
-            native: self.items.native.get(id).cloned(),
-            born_at: batch.born_at,
+            native: self.items.native.record(id).cloned(),
+            born_at: batch.born_at.min(clock),
+            freshness_bonus_moves: (batch.born_at - clock).max(0),
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
             water_poison: batch.contents.map(|s| s.poison).filter(|&n| n > 0),
@@ -496,6 +518,7 @@ impl World<'_> {
             object: self.save_object(id, batch),
             magazine,
             fire_mode: ammo.modes.get(&id).cloned(),
+            preferred_ammo: self.preferred_ammo(id),
             gun_condition: ammo.condition.get(&id).copied(),
             gun_mods: ammo
                 .mods
@@ -584,6 +607,9 @@ impl World<'_> {
         );
         ensure!(
             obj.born_at == 0
+                || (obj.liquid.is_none()
+                    && (1..=i128::from(self.elapsed_moves)).contains(&obj.born_at)
+                    && self.tracks_transform_age(kind))
                 || (self.needs.is_some()
                     && obj.born_at <= i128::from(self.elapsed_moves)
                     && (obj.born_at >= 0
@@ -629,7 +655,7 @@ impl World<'_> {
         }
         if obj.damage > 0 {
             ensure!(
-                obj.damage <= self.damage_limit(kind) && batch.units() == 1,
+                obj.damage <= self.marked_limit(kind) && batch.units() == 1,
                 "invalid item damage"
             );
         }
@@ -657,16 +683,13 @@ impl World<'_> {
             let liquid = resolve(data, name)?;
             let content = self.item_definition(liquid).context("missing liquid")?;
             ensure!(
-                !host.count_by_charges
-                    && batch.units() == 1
+                batch.units() == 1
+                    && super::fits_liquid(host, content, *charges)
                     && (slot.seals
                         || host.unseals_into.is_some()
-                        || self.tracks_seals() && host.opened_package)
-                    && slot.watertight
-                    && content.liquid
-                    && content.count_by_charges
-                    && *charges > 0
-                    && content.volume_for(*charges) <= slot.capacity_ml,
+                        || self.tracks_seals() && host.opened_package
+                        || (obj.position.is_some() || self.items.upright)
+                            && self.open_ground_vessel(host)),
                 "invalid container contents"
             );
             ids.reserve(*id, 1, self.items.last_id)?;
@@ -696,6 +719,20 @@ impl World<'_> {
             && batch.contents.is_some()
         {
             ensure!(batch.born_at <= 0, "invalid sealed food age");
+        }
+        if obj.freshness_bonus_moves != 0 {
+            let edible = batch.contents.map_or(kind, |liquid| liquid.kind);
+            ensure!(
+                self.needs.is_some()
+                    && batch.born_at == batch.rot_clock(self)
+                    && data
+                        .food_stats(edible)
+                        .is_some_and(|s| s.spoils_seconds > 0)
+                    && (1..=-self.minimum_food_rot() * i128::from(crate::MOVES_PER_TURN))
+                        .contains(&obj.freshness_bonus_moves),
+                "invalid initial food bonus"
+            );
+            batch.born_at += obj.freshness_bonus_moves;
         }
         batch.validate_rot(self)?;
         if obj.gas_mask.is_some_and(|mask| mask.active) && obj.charges == Some(0) {
@@ -744,6 +781,7 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && (!state.carries_import_state()
                         || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
+                    && (state.dropped.is_none() || self.in_wave(gates::BAG_GROUPS))
                     && (state.owner.is_none() && state.old_owner.is_none()
                         || self.ownership_enabled())
                     && (!state.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
@@ -766,7 +804,7 @@ impl World<'_> {
                     && state.magazine.is_none()
                     && state.carried_damage == 0
                     && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR))
-                    && wear_fits(batch.damage, state.wear, self.damage_limit(kind)),
+                    && wear_fits(batch.damage, state.wear, self.marked_limit(kind)),
                 "invalid item state"
             );
             if state.craft.is_some() {
@@ -835,6 +873,8 @@ impl World<'_> {
 
     fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
         let batch = self.restore_outer(rec, ids)?;
+        // What lies inside the item is in no hand.
+        self.items.upright = false;
         self.restore_contents(rec, batch, 0, ids)?;
         Ok(batch)
     }
@@ -930,6 +970,11 @@ impl World<'_> {
         let draws = tool
             .is_some_and(|d| d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0);
         ensure!(
+            !rec.object.native.as_ref().is_some_and(|s| s.loaded_cell)
+                || (tool.is_some() && rec.magazine.is_some()),
+            "loaded cell without a running tool and its cell"
+        );
+        ensure!(
             !draws || rec.magazine.is_some(),
             "a running tool without its cell"
         );
@@ -995,6 +1040,7 @@ impl World<'_> {
                             && data.definition_for_item(batch.kind).is_some_and(|d| {
                                 d.count_by_charges
                                     && (rounds <= d.default_charges
+                                        || self.in_wave(gates::ITEMS_WIELD_STACK)
                                         || (self.in_wave(gates::W_MAPGEN_RULES)
                                             && super::found::is_charge_stackable(data, batch.kind)))
                             })))
@@ -1023,7 +1069,7 @@ impl World<'_> {
         // A turret holds guns that no hand can fire, as stowed items.
         let turret = self.items.mounted.is_some_and(|m| m.0 == id);
         let configured = if turret {
-            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+            self.assembled_on_mount(batch.kind, &self.mod_kinds(id))
         } else {
             self.assembled(batch.kind, &self.mod_kinds(id))
         };
@@ -1085,6 +1131,17 @@ impl World<'_> {
                 );
             }
         }
+        if let Some(source) = rec.preferred_ammo {
+            ensure!(
+                self.ranged_enabled()
+                    && gun.is_some()
+                    && batch.units() == 1
+                    && source != id
+                    && (1..=self.items.last_id).contains(&source),
+                "invalid ammunition preference"
+            );
+            self.items.ammo.preferred.insert(id, source);
+        }
         if let Some(mode) = &rec.fire_mode {
             let aux_ok = self.auxiliary_guns_enabled()
                 && super::firing::parse_aux_mode(mode)
@@ -1120,7 +1177,6 @@ impl World<'_> {
         }
         if let Some((name, rounds)) = load {
             let ammo = resolve(data, name)?;
-            let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
             let capacity = if let Some(gun) = gun {
                 ensure!(
                     self.accepts_round(gun, magazine, ammo),
@@ -1139,6 +1195,7 @@ impl World<'_> {
                 let mag = data
                     .magazine_stats(batch.kind)
                     .context("load without a magazine")?;
+                let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
                 ensure!(mag.accepts_ammo(ammo_stats), "incompatible magazine load");
                 mag.capacity
             };
@@ -1224,6 +1281,7 @@ impl World<'_> {
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
+            profession_tool: self.items.profession_tool,
             exact_wrecks: self.items.exact_wrecks,
             native_tags: std::mem::take(&mut self.items.native_tags),
             analysis_files: self.items.analysis_files.take(),
@@ -1245,6 +1303,7 @@ impl World<'_> {
                 rec.object.position.is_none(),
                 "carried item has a ground position"
             );
+            self.items.upright = saved.weapon == Some(rec.object.id);
             let batch = self.restore_record(rec, ids)?;
             self.items.insert_batch(rec.object.id, batch);
         }
@@ -1252,6 +1311,8 @@ impl World<'_> {
             if self.in_wave(crate::world::gates::VEH_TURRET_MANUAL) {
                 self.items.mounted = Some((rec.object.id, Item::Bandage));
             }
+            // `check_held_drinks` asks for the hand once the residents are here.
+            self.items.upright = true;
             let b = self.restore_record(rec, ids)?;
             self.items.mounted = None;
             ensure!(
@@ -1279,14 +1340,18 @@ impl World<'_> {
             if Some(id) == saved.weapon {
                 ensure!(
                     self.implant_weapon().is_none()
-                        && (self.weapon_stats(kind).is_some()
-                            || self.item_id(kind) == "e_handcuffs"),
+                        && (self.can_hold_pickup(id, kind) || self.item_id(kind) == "e_handcuffs"),
                     "invalid wielded weapon"
                 );
                 self.items.equip_weapon(Some(id));
             } else {
-                let stats = self.armor_stats(kind).context("invalid worn armor")?;
-                ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
+                let stats = self
+                    .armor_instance_stats(id)
+                    .context("invalid worn armor")?;
+                ensure!(
+                    self.free_armor_slot_for(id, kind, stats),
+                    "overlapping armor"
+                );
                 self.items.worn = self.wearing(id, stats);
             }
         }

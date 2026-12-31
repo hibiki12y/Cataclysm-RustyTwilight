@@ -1,0 +1,72 @@
+// The BN evacuation start in check-web-creation.mjs has a carried stack and
+// an empty floor. Browsing the two panes must leave its clock and save intact.
+import assert from 'node:assert/strict';
+import { waitFor } from './web-browser.mjs';
+
+export async function checkBnTransfer(page, messages) {
+  const current = () => messages.at(-1).snapshot;
+  const list = () => current().list;
+  const start = current();
+  const modal = page.locator('#list-modal[data-panel=transfer]');
+  const input = modal.locator('input.edit-input');
+  const selected = modal.locator('.transfer-pane.active .list-row.selected');
+  const step = async (key, ready) => {
+    const before = messages.length;
+    await page.keyboard.press(key);
+    await waitFor(() => messages.length > before && ready(), 'advanced inventory ' + key);
+    assert.notEqual(messages.at(-1).reply, 'refused', key);
+    assert.equal(current().action, start.action);
+    assert.deepEqual(current().hud.clock, start.hud.clock);
+  };
+  const panel = () => list()?.transfer;
+  const active = side => () => panel()?.active === side && !list().edit;
+  const prompt = field => () => panel()?.prompt === field && list().edit;
+  await step('/', active(0));
+  await modal.locator('.transfer-pane.active').waitFor();
+  assert.deepEqual(panel().locations, ['5', 'i']);
+  assert.equal(await modal.locator('.transfer-pane').count(), 2);
+  assert.equal(await modal.locator('.transfer-moves button').count(), 0);
+  assert(panel().other.length > 0);
+  await step('Tab', active(1));
+  await selected.waitFor();
+  const inventory = list().rows.map(row => row.id);
+  assert(inventory.length && inventory.every(id => BigInt(id) % 2n === 0n));
+  const beforeClick = messages.length;
+  await selected.click();
+  await waitFor(() => messages.length > beforeClick, 'selecting an already selected stack');
+  assert.equal(current().action, start.action);
+  assert.deepEqual(list().rows.map(row => row.id), inventory);
+  await step('f', prompt('filter'));
+  await input.fill('no-such-transfer-item');
+  await input.press('Enter');
+  await waitFor(() => !list().edit && !list().rows.length, 'empty inventory search');
+  assert.equal(await modal.locator('.transfer-moves button').count(), 0);
+  await step('h', active(0));
+  assert.equal(panel().other_filter, 'no-such-transfer-item');
+  await step('a', () => panel()?.locations[0] === 'a');
+  await step('l', active(1));
+  await step('R', () => !list().filter);
+  assert.deepEqual(list().rows.map(row => row.id), inventory);
+  await step('m', prompt('destination_amount'));
+  await input.waitFor();
+  await step('Escape', active(1));
+  await step('Shift+Tab', active(0));
+  await step('Numpad5', () => panel()?.locations[0] === '5');
+  await step('ArrowRight', active(1));
+  await step('e', () => list()?.passage);
+  await modal.locator('.list-detail-pane p').first().waitFor();
+  await step('Enter', active(1));
+  await step('m', prompt('amount'));
+  await input.fill('0');
+  await input.press('Enter');
+  await modal.getByRole('alert').waitFor();
+  assert.equal(current().action, start.action);
+  await step('Escape', active(1));
+  await step(',', prompt('all'));
+  await input.waitFor();
+  await step('Escape', active(1));
+  assert.deepEqual(list().rows.map(row => row.id), inventory);
+  await step('Escape', () => current().mode === 'move');
+  await modal.waitFor({ state: 'hidden' });
+  assert.deepEqual(current().hud.place, start.hud.place);
+}

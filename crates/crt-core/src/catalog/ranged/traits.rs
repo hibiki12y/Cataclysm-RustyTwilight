@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use serde::Serialize;
+use serde_json::Value;
 
 use super::effects::Fields;
 use crate::ExplosionStats;
@@ -55,6 +56,18 @@ pub(crate) struct BlastTraits {
     /// False for a type without a damage range, which a blast never breaks.
     pub(crate) breakable: bool,
     pub(crate) cookoff: Cookoff,
+    /// The filling in percent from which a thrown vessel bursts. No part of
+    /// the hash of a blast.
+    #[serde(skip)]
+    pub(crate) bursts_at: Option<u8>,
+}
+
+/// The BN item property `burst_when_filled`. Its values are strings.
+pub(crate) fn bursts_at(slot: &Value) -> Option<u8> {
+    slot["properties"].as_array()?.iter().find_map(|row| {
+        let value = (row[0] == "burst_when_filled").then_some(&row[1])?;
+        value.as_str()?.parse().ok()
+    })
 }
 
 impl Catalog {
@@ -109,10 +122,11 @@ impl Catalog {
     }
 
     /// Extend the site rules by what a blast reads of items and bodies.
-    pub(crate) fn blast_hash(&self, rules: u64) -> Result<u64> {
+    pub(crate) fn blast_hash(&self, rules: u64, wave: Option<crate::Wave>) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&("blast", rules))?;
-        for (name, &item) in &self.items.kinds {
+        let known = |name: &str| !crate::catalog::additions::is_newer(name, wave);
+        for (name, &item) in self.items.kinds.iter().filter(|(name, _)| known(name)) {
             let Some(traits) = self.items.blast.get(&item) else {
                 continue;
             };

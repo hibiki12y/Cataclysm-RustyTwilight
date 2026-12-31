@@ -92,7 +92,7 @@ impl<'a> World<'a> {
 
     /// An item inside another one as an instance, which [`World::instance`]
     /// does not give.
-    fn nested_instance(&self, id: u64) -> Option<ItemInstance> {
+    pub(in crate::world) fn nested_instance(&self, id: u64) -> Option<ItemInstance> {
         let batch = self.items.nested.get(id)?;
         Some(batch.instance(id, false))
     }
@@ -191,6 +191,9 @@ impl<'a> World<'a> {
         if def.liquid && def.count_by_charges {
             return Err(NestDenial::Liquid);
         }
+        if self.holds_standing_drink(item) {
+            return Err(NestDenial::Bucket);
+        }
         if def.flags.contains("NO_DROP") {
             return Err(NestDenial::CannotDrop);
         }
@@ -271,6 +274,14 @@ impl<'a> World<'a> {
         self.items.nested.insert(into, item, batch);
     }
 
+    /// A player cannot fill a bucket with solids, but a map or an imported
+    /// game can.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn nest_test_item(&mut self, item: u64, into: u64) {
+        self.nest(item, into);
+    }
+
     fn attempt_put(&self, item: u64, into: u64) -> Done<'a> {
         self.check_put(item, into)?;
         let child = self.instance(item).expect("checked item");
@@ -282,10 +293,7 @@ impl<'a> World<'a> {
         let root = self.items.nested.root(into);
         let carried = self.instance(root).is_some_and(|it| it.position.is_none());
         let limited = self.limited_inventory() && carried;
-        if limited
-            && child.position.is_some()
-            && !self.load().can_lift(weight, self.dangerous_pickups)
-        {
+        if limited && child.position.is_some() && !self.takes_up(weight) {
             return Err(NestDenial::TooHeavy);
         }
         let mut next = self.clone();

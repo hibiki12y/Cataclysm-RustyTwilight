@@ -605,8 +605,9 @@ fn zero_raw_ids_leak_across_panels_and_vitals_uses_saengmyeongnyeok() {
         enabled: true,
         ..Default::default()
     };
+    session.mission.world = sm_world;
     let alert = safe_mode
-        .check_step(&sm_world)
+        .check_step(&session.mission)
         .expect("safe mode alert for visible hostile zombie");
     let alert_en = alert.text(Language::En);
     let alert_ko = alert.text(Language::Ko);

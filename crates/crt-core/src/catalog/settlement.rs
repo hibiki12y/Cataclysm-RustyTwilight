@@ -169,6 +169,12 @@ pub struct Bash {
     /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
     #[serde(skip)]
     pub(crate) fail_volume: Option<u8>,
+    /// BN `sound` and `sound_fail`, the noise of a break and of a blow that
+    /// breaks nothing, in the source language. Words only, no rule reads them.
+    #[serde(skip)]
+    pub(crate) sound: String,
+    #[serde(skip)]
+    pub(crate) fail_sound: String,
     /// BN `bash.explosive`, the strength of the blast that follows a break.
     #[serde(skip)]
     pub(crate) explosive: u16,
@@ -210,6 +216,10 @@ impl Bash {
         let min = u16::try_from(v["str_min"].as_u64()?).ok()?;
         let max = u16::try_from(v["str_max"].as_u64()?).ok()?;
         let force = |key: &str| v[key].as_u64().and_then(|n| u16::try_from(n).ok());
+        let words = |key: &str| {
+            let text = v[key].as_str().or_else(|| v[key]["str"].as_str());
+            text.unwrap_or_default().to_owned()
+        };
         (max >= min).then(|| Self {
             min,
             max,
@@ -231,6 +241,8 @@ impl Bash {
             fail_volume: v["sound_fail_vol"]
                 .as_str()
                 .and_then(|text| text.split_whitespace().next()?.parse().ok()),
+            sound: words("sound"),
+            fail_sound: words("sound_fail"),
             explosive: force("explosive").unwrap_or(0),
         })
     }
@@ -239,6 +251,7 @@ impl Bash {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Source {
     examine_action: Option<Value>,
+    curtain_transform: Option<String>,
     deployed_item: Option<String>,
     provides_liquids: Option<String>,
     fluid_grid: Option<Value>,
@@ -247,6 +260,8 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    prompt: Option<Value>,
+    message: Option<Value>,
     hacksaw: Option<Value>,
     boltcut: Option<Value>,
     oxytorch: Option<Value>,
@@ -278,6 +293,11 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// Display text belongs to the original tile, outside the site rules hash.
+    #[serde(skip)]
+    pub(crate) prompt: Option<String>,
+    #[serde(skip)]
+    pub(crate) message: Option<String>,
     /// The `bash` block as BN inherits it, member by member.
     #[serde(skip)]
     bash_members: serde_json::Map<String, Value>,
@@ -290,6 +310,9 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// Window left after removing curtains. Only scenario worlds bind this rule.
+    #[serde(skip)]
+    pub(crate) curtain_transform: Option<String>,
     /// BN `deployed_item`, folded back when examining deployed furniture/tents.
     #[serde(skip)]
     pub(crate) deployed_item: Option<String>,
@@ -476,6 +499,10 @@ impl SiteRules {
         if let Some(item) = &s.deployed_item {
             self.deployed_item = Some(item.clone());
         }
+        if let Some(window) = &s.curtain_transform {
+            self.curtain_transform =
+                (!matches!(window.as_str(), "" | "t_null")).then(|| window.clone());
+        }
         if let Some(action) = &s.examine_action {
             let name = action.as_str().or_else(|| action["type"].as_str());
             self.examine = name.filter(|&name| name != "none").map(str::to_owned);
@@ -525,6 +552,19 @@ impl SiteRules {
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
+        }
+        for (source, text) in [
+            (&s.prompt, &mut self.prompt),
+            (&s.message, &mut self.message),
+        ] {
+            if let Some(value) = source {
+                *text = value
+                    .as_str()
+                    .or_else(|| value["str"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+            }
         }
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));
@@ -630,25 +670,26 @@ impl Construction {
 
 impl Catalog {
     pub(super) fn index_constructions(&mut self) {
-        self.builds_by_group.clear();
-        self.builds_by_post_terrain.clear();
-        self.builds_by_post_furniture.clear();
-        for (id, plan) in &self.builds {
+        let this = &mut **self;
+        this.builds_by_group.clear();
+        this.builds_by_post_terrain.clear();
+        this.builds_by_post_furniture.clear();
+        for (id, plan) in &this.builds {
             if plan.rules.group.is_empty() {
                 continue;
             }
-            self.builds_by_group
+            this.builds_by_group
                 .entry(plan.rules.group.clone())
                 .or_default()
                 .push(id.clone());
             if let Some(ter) = &plan.post_terrain {
-                self.builds_by_post_terrain
+                this.builds_by_post_terrain
                     .entry(ter.clone())
                     .or_default()
                     .push(id.clone());
             }
             if let Some(furn) = &plan.post_furniture {
-                self.builds_by_post_furniture
+                this.builds_by_post_furniture
                     .entry(furn.clone())
                     .or_default()
                     .push(id.clone());

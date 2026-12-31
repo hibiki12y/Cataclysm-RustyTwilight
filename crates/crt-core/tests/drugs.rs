@@ -6,8 +6,8 @@ use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 use crt_core::{
     character::CharacterProfile,
     Action::{Consume, Wait},
-    Calendar, Catalog, Dose, DoseDenial, DoseNote, FieldKind, Item, MapSpec, NeedDeath, Outcome,
-    Point, Survivor, UseDenial, UseRule, Wave, World,
+    BodyPart, Calendar, Catalog, Dose, DoseDenial, DoseNote, FieldKind, Item, MapSpec, MealWarning,
+    NeedDeath, Outcome, Point, Survivor, UseDenial, UseNote, UseRule, Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -812,4 +812,222 @@ fn dose_preview_matches_effects_and_warnings() {
     assert_eq!(ep.stimulant, [0, 1]);
     assert!(ep.effects.iter().any(|(id, s)| id == "cig" && *s == 300));
     let _ = Item::Bandage;
+}
+
+fn dose(w: &mut World<'_>, id: &'static str, seconds: u32) {
+    let dose = Dose {
+        id,
+        seconds,
+        ..Default::default()
+    };
+    w.take_dose(dose).unwrap();
+}
+
+fn told(w: &World<'_>, note: UseNote) -> bool {
+    w.dose_notes().contains(&DoseNote::Use(note))
+}
+
+/// The medicine that `iuse.cpp` handles by name: diazepam, thorazine, the
+/// vaccine, eye drops and the adrenaline injector. Each is taken with `!` as
+/// in BN, and its effect, note, time and left item are compared with the C++.
+#[test]
+fn named_medicine_matches_bn() {
+    // 8 h less strength times 0-10 min, and the shaking stops.
+    let mut w = plain(7);
+    dose(&mut w, "shakes", 3000);
+    let pill = give(&mut w, "diazepam");
+    assert!(matches!(w.apply(Consume(pill)), Outcome::Consumed(_)));
+    let left = effect_left(&w, "valium").unwrap().0;
+    let least = 28800 - 600 * u32::from(w.survivor().unwrap().strength);
+    assert!((least - 10..=28800).contains(&left), "{left}");
+    assert!(effect_left(&w, "shakes").is_none());
+    assert!(told(&w, UseNote::ShakesStopped));
+
+    // A second dose starts anew and tires more.
+    let mut w = plain(7);
+    dose(&mut w, "visuals", 3000);
+    dose(&mut w, "hallu", 3000);
+    let pills = [give(&mut w, "thorazine"), give(&mut w, "thorazine")];
+    let own = data()
+        .food_details(data().item_kind("thorazine").unwrap())
+        .unwrap()
+        .serving
+        .fatigue_mod;
+    let mut fatigue = w.needs().unwrap().fatigue;
+    for (pill, tired) in pills.into_iter().zip([5, 20]) {
+        assert!(matches!(w.apply(Consume(pill)), Outcome::Consumed(_)));
+        let extra = if told(&w, UseNote::Exhausted) { 50 } else { 0 };
+        let next = w.needs().unwrap().fatigue;
+        assert_eq!(next, (fatigue + tired + extra - own).max(0));
+        fatigue = next;
+    }
+    assert!((43190..=43200).contains(&effect_left(&w, "took_thorazine").unwrap().0));
+    assert!(effect_left(&w, "visuals").is_none() && effect_left(&w, "hallu").is_none());
+
+    // The vaccine raises the health that the body heads for to its limit.
+    let mut w = plain(7);
+    let shot = give(&mut w, "vaccine_shot");
+    assert!(matches!(w.apply(Consume(shot)), Outcome::Consumed(_)));
+    let symptoms = w.needs().unwrap().effect_symptoms.unwrap();
+    assert_eq!(symptoms.health_target, 200);
+    assert_eq!(w.injuries().unwrap().pain(), 3);
+    let syringe = data().item_kind("syringe").unwrap();
+    assert!(w.instances().any(|it| it.kind == syringe));
+
+    // 10 s on top of the 2.5 s of any medicine.
+    let mut w = plain(7);
+    let drops = give(&mut w, "eyedrops");
+    let start = w.elapsed_moves();
+    assert!(matches!(w.apply(Consume(drops)), Outcome::Consumed(_)));
+    assert_eq!(w.elapsed_moves() - start, 1250);
+    let kind = data().item_kind("eyedrops").unwrap();
+    assert!(told(&w, UseNote::Eyedrops(kind)));
+
+    // A second shot within the first hurts the heart.
+    let mut w = plain(7);
+    let shots = [
+        give(&mut w, "adrenaline_injector"),
+        give(&mut w, "adrenaline_injector"),
+    ];
+    let health = w.needs().unwrap().health;
+    assert!(matches!(w.apply(Consume(shots[0])), Outcome::Consumed(_)));
+    assert!(!told(&w, UseNote::HeartSpasm));
+    assert_eq!(w.needs().unwrap().health, health);
+    assert!((115..=120).contains(&effect_left(&w, "adrenaline").unwrap().0));
+    assert!(matches!(w.apply(Consume(shots[1])), Outcome::Consumed(_)));
+    assert!(told(&w, UseNote::HeartSpasm));
+    assert_eq!(w.needs().unwrap().health, health - 20);
+    let loaded = load(&plain(7), &state(&w)).unwrap();
+    assert_eq!(
+        effect_left(&loaded, "adrenaline"),
+        effect_left(&w, "adrenaline")
+    );
+}
+
+/// The RX12 jet injector spends one charge, heals 20 on every part, ends
+/// bites, bleeding and poison, and warns when the effects pile up. An empty
+/// one is refused.
+#[test]
+fn the_jet_injector_heals_and_warns() {
+    let mut w = plain(9);
+    w.injure(crt_core::BodyPart::Torso, 30).unwrap();
+    dose(&mut w, "badpoison", 3000);
+    let tool = w.place_single_by_id(BESIDE, "rx12_injector").unwrap();
+    w.set_initial_charge(tool, 2).unwrap();
+    assert!(matches!(
+        w.apply(crt_core::Action::Pickup(tool)),
+        Outcome::PickedUp(_)
+    ));
+    let slot = use_slot(&w, tool, "JET_INJECTOR");
+    let hp = |w: &World<'_>| w.injuries().unwrap().part(crt_core::BodyPart::Torso).hp;
+    let hurt = hp(&w);
+    w.use_item(tool, slot).unwrap();
+    assert_eq!(hp(&w), hurt + 20);
+    let (left, level) = effect_left(&w, "jetinjector").unwrap();
+    assert!(
+        (1199..=1200).contains(&left) && level == 2,
+        "{left} {level}"
+    );
+    let needs = w.needs().unwrap();
+    assert_eq!(needs.stimulant, 10);
+    assert_eq!(needs.effect_symptoms.unwrap().painkiller, 20);
+    assert!(!told(&w, UseNote::HeartRacing));
+    w.use_item(tool, slot).unwrap();
+    assert!(told(&w, UseNote::HeartRacing));
+    // An effect that is driven out shows for one more second.
+    w.apply(Wait);
+    assert!(effect_left(&w, "badpoison").is_none());
+    let denial = |w: &World<'_>| {
+        let row = w.item_uses().into_iter().find(|u| u.item == tool);
+        row.unwrap().denial
+    };
+    assert_eq!(denial(&w), Some(UseDenial::Empty));
+}
+
+/// Tainted meat, acid, raw water and seeds ask first, as their use actions do
+/// in BN. Agreeing to eat has the consequences of `iuse::poison` and
+/// `iuse::blech`, and spurge tea keeps asthma away for a day.
+#[test]
+fn harmful_food_asks_and_acts() {
+    for (id, warning) in [
+        ("meat_tainted", MealWarning::Poisonous),
+        ("dogbane", MealWarning::Unhealthy),
+        ("seed_pumpkin", MealWarning::Plantable),
+    ] {
+        let mut w = plain(3);
+        let food = give(&mut w, id);
+        let preview = w.meal_preview(food).unwrap();
+        assert!(preview.warnings.contains(&warning), "{id}: {preview:?}");
+        assert_eq!(w.apply(Consume(food)), Outcome::MealNeedsConsent, "{id}");
+    }
+
+    let mut w = plain(3);
+    let meat = give(&mut w, "meat_tainted");
+    let eat = crt_core::Action::ConsumeAnyway;
+    assert!(matches!(w.apply(eat(meat)), Outcome::Consumed(_)));
+    assert!((890..=900).contains(&effect_left(&w, "poison").unwrap().0));
+    assert!((10790..=10800).contains(&w.needs().unwrap().sickness_seconds));
+
+    // A saprophage neither asks nor suffers.
+    let mut w = setup(Wave::CURRENT, &["EATDEAD"], &[], 3);
+    let meat = give(&mut w, "meat_tainted");
+    let warnings = w.meal_preview(meat).unwrap().warnings;
+    assert!(!warnings.contains(&MealWarning::Poisonous));
+    w.apply(eat(meat));
+    assert!(effect_left(&w, "poison").is_none());
+
+    let mut w = plain(3);
+    let hp = |w: &World<'_>| w.injuries().unwrap().part(crt_core::BodyPart::Torso).hp;
+    let before = hp(&w);
+    let plant = give(&mut w, "dogbane");
+    assert!(matches!(w.apply(eat(plant)), Outcome::Consumed(_)));
+    assert!(told(&w, UseNote::AcidBurns));
+    assert!((4..=12).contains(&(before - hp(&w))));
+    assert!((30..=64).contains(&w.injuries().unwrap().pain()));
+    assert!(effect_left(&w, "poison").is_some());
+
+    // A campaign from before keeps the taste that it knows.
+    let released = Wave::of_release("0.209.0").unwrap();
+    let mut w = setup(released, &[], &[], 3);
+    let plant = give(&mut w, "dogbane");
+    assert!(matches!(w.apply(Consume(plant)), Outcome::Consumed(_)));
+    assert!(effect_left(&w, "poison").is_none());
+}
+
+/// What: a worm cure and antibiotics say what they do to the illness. Why: the
+/// player heard only that a pill was taken. How: save, add all four parasites
+/// and an infected arm to the save, take the medicine and read the lines. A
+/// second antibiotic while the first one works adds none.
+#[test]
+fn a_cure_tells_what_dies() {
+    let start = plain(7);
+    let mut w = start.clone();
+    let cure = give(&mut w, "antiparasitic");
+    let pills = [give(&mut w, "antibiotics"), give(&mut w, "antibiotics")];
+    let mut sick = state(&w);
+    sick["needs"]["parasites"] = json!(true);
+    for worm in ["tapeworm", "bloodworms", "brainworms", "paincysts"] {
+        sick["needs"]["infestation"][worm] = json!(true);
+    }
+    let arm = &mut sick["injuries"]["parts"][BodyPart::ArmL as usize];
+    arm["infected"] = json!(true);
+    arm["wound_seconds"] = json!(1);
+    let mut w = load(&start, &sick).unwrap();
+    assert!(matches!(w.apply(Consume(cure)), Outcome::Consumed(_)));
+    let pain = true;
+    for note in [
+        UseNote::Tapeworm { pain },
+        UseNote::Bloodworms,
+        UseNote::Brainworms { pain },
+        UseNote::Paincysts { pain },
+    ] {
+        assert!(told(&w, note), "{note:?}");
+    }
+    for (pill, first) in pills.into_iter().zip([true, false]) {
+        assert!(matches!(w.apply(Consume(pill)), Outcome::Consumed(_)));
+        assert_eq!(
+            told(&w, UseNote::Antibiotic(crt_core::Medicine::Antibiotic)),
+            first
+        );
+    }
 }

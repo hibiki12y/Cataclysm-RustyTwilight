@@ -321,12 +321,15 @@ impl World<'_> {
     }
 
     /// Volume and item count already on a square, leaving out `moving`.
-    pub(super) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
-        self.ground_instances_at(at)
-            .filter(|it| !moving.contains(&it.id))
-            .fold((0, 0), |(volume, count), it| {
-                (volume + self.dimensions(it).1, count + 1)
-            })
+    pub(in crate::world) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
+        let there = moving
+            .iter()
+            .filter_map(|&id| self.instance(id))
+            .filter(|it| it.position == Some(at));
+        let all = self.square_sum(at);
+        there.fold((all.volume_ml, all.units), |(volume, count), it| {
+            (volume - self.dimensions(it).1, count - 1)
+        })
     }
 
     /// BN's valid_tile with the NOITEM test of try_place and valid_limits.
@@ -482,8 +485,7 @@ impl World<'_> {
 
     fn move_ground(&mut self, _origin: Point, at: Point, ids: &[u64]) {
         for &id in ids {
-            self.items.isolate(id);
-            self.items.move_batch_to(id, Some(at));
+            self.put_unit(id, Some(at));
         }
         self.invalidate_visibility();
     }
@@ -562,7 +564,9 @@ impl World<'_> {
         if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW) || ids.is_empty() {
             return false;
         }
-        if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR")) {
+        if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR"))
+            || self.deck_floor_at(self.active_zone(), origin)
+        {
             return false;
         }
         let Some(below_id) =

@@ -26,10 +26,15 @@ impl Map<'_> {
 }
 
 /// lab.lua's draw_lights rolls once per OMT, then only on odd coordinates.
-fn lamps(map: &mut Map<'_>, seed: u64) -> Result<()> {
+/// Half of the lamps still burn in the Central Lab.
+pub(super) fn lamps(map: &mut Map<'_>, seed: u64, central: bool) -> Result<()> {
     let mut rng = Random(seed ^ 0x6c61_625f_6c61_6d70);
     for origin in (0..map.width()).step_by(24) {
-        let chance = ((rng.below(12) + 1) as f64).powf(1.6).floor() as u64;
+        let chance = if central {
+            1
+        } else {
+            ((rng.below(12) + 1) as f64).powf(1.6).floor() as u64
+        };
         for x in (origin + 1..origin + 24).step_by(2) {
             for y in (1..24).step_by(2) {
                 if rng.below(chance + 1) != 1 {
@@ -142,7 +147,7 @@ impl SiteStairs {
                 g.map.at(up).is_some_and(|c| Vertical::Up.available(c)),
                 "changed lab landing"
             );
-            lamps(&mut g.map, seed)?;
+            lamps(&mut g.map, seed, false)?;
             g.map.lab = Some(LabFloor {
                 up: Some(up),
                 down: None,

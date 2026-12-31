@@ -23,7 +23,7 @@ impl Language {
         {
             commands.push(('.', self.text("선택 물품 넣기", "Store selected items")));
         }
-        commands.push(('a', self.text("돌아가기", "Back")));
+        commands.push(('a', self.text("뒤로", "Back")));
         commands
     }
 }
@@ -155,11 +155,13 @@ impl View {
             tr("작업 중단", "Stopped")
         } else if report.finished {
             tr("보관 완료", "Finished")
+        } else if report.interrupted {
+            tr("방해를 받아 멈췄습니다.", "Interrupted.")
         } else {
             tr("보관 중", "In progress")
         };
         told(
-            if report.dropped > 0 || report.cancelled {
+            if report.dropped > 0 || report.cancelled || report.interrupted {
                 Tone::Warn
             } else {
                 Tone::Good

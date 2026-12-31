@@ -297,7 +297,7 @@ fn a_felled_tree_lies_on_its_line() {
     // BN says it twice.
     assert_eq!(report.said.len(), 2);
     assert_eq!(report.said[0].en, "You finish chopping down a tree.");
-    assert_eq!(report.said[0].ko, "나무를 베어 넘어뜨렸습니다.");
+    assert_eq!(report.said[0].ko, "벌목을 마쳤다.");
     assert_eq!(at(&world, EAST), "t_stump");
     for y in 0..12 {
         for x in 0..12 {
@@ -565,6 +565,7 @@ fn a_pause_does_not_sound_at_once() {
 
 fn native(z: i32) -> NativeFloor {
     NativeFloor {
+        bare: Default::default(),
         origin: [0, 0, z],
         saved: 1,
         connections: [0; 6],

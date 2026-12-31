@@ -240,7 +240,49 @@ impl MapLibrary {
         if turns % 4 == 0 && !self.redraws(catalog, id) {
             return self.build_populated(catalog, id, seed);
         }
-        let variants: Vec<_> = index.variants(catalog, id).collect();
+        self.draw_terrain(
+            index.variants(catalog, id).collect(),
+            catalog,
+            id,
+            seed,
+            around,
+            turns,
+        )
+    }
+
+    /// In a new world the neighboring terrain is known even when the JSON
+    /// record faces north. Include boundary-crossing room templates, and
+    /// evaluate nested conditions at every orientation.
+    pub(super) fn scenario_record<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+        around: &super::Neighbors,
+        turns: u16,
+    ) -> Result<GeneratedMap<'a>> {
+        #[cfg(feature = "lua")]
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
+            return drawn;
+        }
+        let index = self.rules.as_ref().context("start map index not loaded")?;
+        let mut variants: Vec<_> = index.variants(catalog, id).collect();
+        if variants.is_empty() {
+            variants.extend(index.special(catalog, id));
+        }
+        self.draw_terrain(variants, catalog, id, seed, around, turns)
+    }
+
+    fn draw_terrain<'a>(
+        &self,
+        variants: Vec<(Section, u32)>,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+        around: &super::Neighbors,
+        turns: u16,
+    ) -> Result<GeneratedMap<'a>> {
+        let index = self.rules.as_ref().context("start map index not loaded")?;
         ensure!(!variants.is_empty(), "no record of {id:?} can turn");
         let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let section = choices.pick(&mut Random(!seed));
@@ -592,7 +634,7 @@ impl MapLibrary {
                     }
                     index.nested.add_wing(id, projected.share(), weight);
                     if let Some(rules) = &mut self.rules {
-                        rules.nested.add(id, projected.share(), weight);
+                        rules.add_ruled_chunk(id, projected.share(), weight);
                     }
                     index.nested.add(id, projected, weight);
                 }

@@ -29,8 +29,9 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     // A burning charge counts seconds in the list, not uses left.
     let mut pack = reload(&s);
     pack.replay(";").unwrap();
-    screens(&pack, |_, screen| {
-        let row = screen.lines().find(|line| line.contains("dynamite (lit)"));
+    screens(&pack, |lang, screen| {
+        let name = lang.text("다이너마이트 (점화됨)", "dynamite (lit)");
+        let row = screen.lines().find(|line| line.contains(name));
         let row = row.unwrap_or_else(|| panic!("{screen}"));
         assert!(row.contains("4s") && !row.contains("0/"), "{screen}");
     });
@@ -54,15 +55,19 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     shows(&s, &[(&ko, &en), (&there, &there)]);
     s.replay("...").unwrap();
     assert!(s.mission.world.active_explosives().is_empty());
-    // The log is newest first: the blast is older than the blows it dealt.
     let log: Vec<_> = s
         .history
         .rows()
         .map(|(_, entry)| entry.message.text(Language::En).to_owned())
         .collect();
     let blast = log.iter().position(|line| line.starts_with("Detonation"));
-    let blow = log.iter().rposition(|line| line.starts_with("Hit taken"));
-    assert!(blast.is_some() && blast > blow && blow.is_some(), "{log:?}");
+    let blow = log
+        .iter()
+        .rposition(|line| line.starts_with("You are hit by the explosion"));
+    assert!(blast.is_some() && blow.is_some(), "{log:?}");
+    // One line stands for all parts of the body, as in BN.
+    let hits = log.iter().filter(|line| line.contains("Hit taken"));
+    assert_eq!(hits.count(), 0, "{log:?}");
     screens(&s, |lang, screen| {
         // The blast line names the charge, not its id.
         assert!(!screen.contains("dynamite_act"), "{screen}");
@@ -181,7 +186,8 @@ fn active_explosive_behind_wall_is_hidden_from_scene() {
     s.mission.world = world;
     let status = crate::client::status::Status::default();
     assert!(!s.mission.world.senses_enabled());
-    // Open the door, arm and throw the grenade through it, then close the door.
+    // Arm the grenade, open the door, throw it through, then close the door.
+    arm(&mut s, "grenade");
     s.replay(&format!("od;{grenade}@dd.cd")).unwrap();
     let bomb = s.mission.world.active_explosives()[0].clone();
     assert!(!s.mission.world.senses_enabled());
@@ -198,4 +204,40 @@ fn active_explosive_behind_wall_is_hidden_from_scene() {
     assert!(s.mission.world.can_see(bomb.position));
     let opened = crate::view::snapshot::Snapshot::new(&s, status, Language::En);
     assert!(opened.scene.marks.iter().any(|m| m.at == bomb.position));
+}
+
+/// What: the log of a lit stick has its ticks, then the blast and who was
+/// hit, in both languages. Why: BN describes the sounds of a bomb and prints
+/// "You're caught in the explosion!". How: hold a stick for its last turns
+/// next to a zombie and read the history.
+#[test]
+fn a_bomb_is_heard_and_names_its_victims() {
+    let stick = json!({"typeid":"dynamite_act","active":true,"charges":2,"turns_active":0});
+    let mut s = pen("heard", json!([stick]));
+    let world = &mut s.mission.world;
+    let beside = world.player().neighbor(crt_core::Direction::East).unwrap();
+    world.spawn_monster(beside, "mon_zombie_hulk").unwrap();
+    s.replay("...").unwrap();
+    let log = |language| -> Vec<String> {
+        let rows = s.history.rows();
+        rows.map(|(_, entry)| entry.message.text(language).to_owned())
+            .collect()
+    };
+    let has = |language, text: &str| {
+        let log = log(language);
+        assert!(
+            log.iter().any(|line| line.contains(text)),
+            "{text}: {log:#?}"
+        );
+    };
+    has(Language::En, "From your position you hear ssss...");
+    has(Language::Ko, "치이익이 주변에서 들렸습니다.");
+    has(Language::En, "You're caught in the explosion!");
+    has(Language::Ko, "폭발에 휘말렸습니다!");
+    has(Language::En, "is hit by the explosion, taking");
+    has(Language::Ko, "이(가) 폭발에 맞아, ");
+    // A blast is no gunshot, although both leave a report.
+    let cues = crate::client::sounds::heard_for(&s).sounds;
+    assert!(cues.iter().any(|cue| cue.id == "explosion"), "{cues:?}");
+    assert!(cues.iter().all(|cue| cue.id != "fire_gun"), "{cues:?}");
 }

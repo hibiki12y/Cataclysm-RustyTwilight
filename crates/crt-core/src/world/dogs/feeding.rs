@@ -60,6 +60,8 @@ pub enum PetFeedingOutcome {
     Stolen,
     Declined,
     Refused,
+    /// It was a hallucination. The food is still there.
+    Vanished,
 }
 
 /// All carried portions stay selectable, including ones the animal refuses.
@@ -191,7 +193,7 @@ impl World<'_> {
         ensure!(
             self.native_pet_feeding_enabled()
                 && m.summon.is_none()
-                && (m.leash_pet()
+                && (m.leash_pet_in_save()
                     || self.lapsed_pay_bot(m)
                     || self.fungal_monsters_enabled()
                         && m.definition.is_some_and(|d| d.species.contains("FUNGUS")))
@@ -329,7 +331,12 @@ impl World<'_> {
         let elapsed = self.elapsed_cost(MOVES_PER_TURN);
         self.clear_action_feedback();
         self.reset_aim();
-        let outcome = if let Some(i) = target {
+        let phantom = self
+            .adjacent_companion(dir)
+            .is_some_and(|i| self.vanish_hallucination(i));
+        let outcome = if phantom {
+            Vanished
+        } else if let Some(i) = target {
             let tame = self.zombies[i].leash_pet();
             if self.zombies[i].kind.id() == "mon_dog_thing" && self.dog_thing_bite() {
                 self.consume_pet_food(id);
@@ -378,6 +385,7 @@ impl World<'_> {
             .context("no carried pet food")?;
         let at = self.player.neighbor(dir).context("no adjacent square")?;
         let npc = self.npc_at(at).context("no resident there")?;
+        ensure!(!self.is_hallu_npc(npc.id), "no resident there");
         ensure!(!npc.hostile, "resident is hostile");
         let resident_id = npc.id;
         let ally = self.is_ally(npc);
@@ -515,6 +523,38 @@ mod tests {
             }
         }
         assert!(tolerated > 0 && angered > 0, "{tolerated}/{angered}");
+    }
+
+    /// What: a hallucination that is offered food vanishes, and the food stays.
+    /// Why: BN `iuse::petfood` does this, and a tamed one kept a bond that was
+    /// gone with it. How: offer dog food to an imagined dog.
+    #[test]
+    fn a_fed_hallucination_vanishes() {
+        let data = crate::catalog::checkout::data();
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(map.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let at = Point { x: 1, y: 0 };
+        let food = w.place_single_by_id(at, "dogfood").unwrap();
+        w.apply(crate::Action::Step(crate::Direction::East));
+        w.apply(crate::Action::Pickup(food));
+        w.pet_leashes = true;
+        w.pet_feeding = Some(FeedingRules {
+            rules: 0,
+            rolls: Random(1),
+        });
+        w.spawn_hallucination("mon_dog", Point { x: 2, y: 0 })
+            .unwrap();
+        let before = (w.pack_charges(food), w.elapsed_moves);
+        let outcome = w.offer_pet_food(crate::Direction::East, food, false);
+        assert_eq!(outcome.unwrap(), super::PetFeedingOutcome::Vanished);
+        assert!(w.zombies.is_empty());
+        let after = before.1 + u64::from(crate::MOVES_PER_TURN);
+        assert_eq!((w.pack_charges(food), w.elapsed_moves), (before.0, after));
     }
 
     /// Checks: a bite that a relic makes worse counts nothing as blocked. Why:

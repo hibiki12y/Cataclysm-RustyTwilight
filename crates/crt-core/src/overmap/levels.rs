@@ -43,7 +43,8 @@ impl LevelCoord {
         }
         Self::travel_zone(id)
     }
-    pub(crate) fn travel_zone(id: &str) -> Option<Self> {
+    /// Resolve a travel destination, including separate scenario cellars and lab floors.
+    pub fn travel_zone(id: &str) -> Option<Self> {
         if let Some(depth) = SiteStairs::lab_depth(id) {
             Some(Self {
                 region: RegionCoord::VALLEY,
@@ -267,6 +268,14 @@ impl World<'_> {
             } else {
                 Vertical::Up
             };
+            // An aircraft needs no stairs to come here, only the floor between.
+            if coord.z > 0
+                && self.is_bare_floor(&coord.zone_id())
+                && self.in_wave(crate::world::gates::V_FLIGHT)
+                && self.zone_map(&next.zone_id()).is_some()
+            {
+                continue;
+            }
             let half_ramp = coord.z > 0
                 && self.is_bare_floor(&coord.zone_id())
                 && self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
@@ -284,7 +293,10 @@ impl World<'_> {
                             })
                         })
                     });
-            if half_ramp {
+            let deck = self.floor_for_decks(i32::from(coord.z))
+                && self.is_bare_floor(&coord.zone_id())
+                && self.zone_map(&next.zone_id()).is_some();
+            if half_ramp || deck {
                 continue;
             }
             for (floor, dir) in [(*coord, toward_ground), (next, toward_ground.opposite())] {
@@ -360,6 +372,10 @@ impl Frontier {
         ensure!(
             coord.z != 0 && (-10..=10).contains(&coord.z),
             "expected a non-surface floor"
+        );
+        ensure!(
+            self.allows_region(coord.region),
+            "outside the starting overmap"
         );
         if let Some(tunnel) = self.tunnel(coord) {
             let (world, seed) = self.tunnel_map(data, coord, tunnel)?;

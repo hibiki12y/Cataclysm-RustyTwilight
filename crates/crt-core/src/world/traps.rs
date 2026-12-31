@@ -17,7 +17,7 @@ pub use wheels::WheelHit;
 mod tests;
 
 use super::settlement::{index, point};
-use crate::{random::Random, Map, Point, Trap, World, MOVES_PER_TURN};
+use crate::{random::Random, Direction, Map, Point, Trap, World, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -36,6 +36,12 @@ pub enum TrapOutcome {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrapEvent {
+    /// Omitted by older saves and by events on the survivor's own floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// The survivor can be pulled away while spending the disarm turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attempted_from: Option<Point>,
     pub position: Point,
     pub id: String,
     pub outcome: TrapOutcome,
@@ -104,6 +110,20 @@ impl Area {
         self.known
             .binary_search_by_key(&key, |t| t.0)
             .is_ok_and(|i| self.known[i].1 == trap.id)
+    }
+
+    /// Obvious traps need current sight. Others need a prior discovery of
+    /// this exact trap, even if the square is in another visible area.
+    fn known_at<'a>(
+        &self,
+        map: &Map<'a>,
+        p: Point,
+        visible: impl FnOnce() -> bool,
+    ) -> Option<&'a Trap> {
+        let trap = self.active(map, p)?;
+        (!trap.always_invisible
+            && (self.knows(index(map, p), trap) || trap.visibility < 0 && visible()))
+        .then_some(trap)
     }
 
     fn remember(&mut self, key: u32, trap: &Trap) {
@@ -362,6 +382,25 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Whether nobody has found, sprung or set a trap in this zone.
+    pub(in crate::world) fn traps_untouched(&self, id: &str) -> bool {
+        let area = self.traps.as_ref().and_then(|t| t.areas.get(id));
+        area.map_or(true, |a| {
+            a.known.is_empty()
+                && a.removed.is_empty()
+                && a.replaced.is_empty()
+                && a.installed.is_empty()
+                && a.defenders.is_empty()
+                && a.markers.is_empty()
+        })
+    }
+
+    pub(in crate::world) fn forget_traps(&mut self, id: &str) {
+        if let Some(state) = &mut self.traps {
+            state.areas.remove(id);
+        }
+    }
+
     pub(super) fn enter_traps(&mut self) {
         let Some(state) = &mut self.traps else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");
@@ -373,11 +412,7 @@ impl<'a> World<'a> {
 
     /// Only present what the player has discovered on this floor.
     pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
-        let area = self.trap_area()?;
-        let trap = area.active(&self.map, p)?;
-        (!trap.always_invisible
-            && (area.knows(index(&self.map, p), trap) || trap.visibility < 0 && self.can_see(p)))
-        .then_some(trap)
+        self.trap_area()?.known_at(&self.map, p, || self.can_see(p))
     }
 
     /// Same check as [`Self::known_trap`], reusing a precomputed [`super::senses::SightPass`].
@@ -386,12 +421,19 @@ impl<'a> World<'a> {
         pass: &super::senses::SightPass,
         p: Point,
     ) -> Option<&'a Trap> {
-        let area = self.trap_area()?;
-        let trap = area.active(&self.map, p)?;
-        (!trap.always_invisible
-            && (area.knows(index(&self.map, p), trap)
-                || trap.visibility < 0 && self.can_see_with(pass, p)))
-        .then_some(trap)
+        self.trap_area()?
+            .known_at(&self.map, p, || self.can_see_with(pass, p))
+    }
+
+    /// For visible squares only. Resolve the area once, without searching
+    /// for hidden traps or spending a detection roll.
+    pub(in crate::world) fn parked_trap_pass<'w>(
+        &'w self,
+        id: &str,
+        map: &'w Map<'a>,
+    ) -> Option<impl Fn(Point) -> Option<&'a Trap> + 'w> {
+        let area = self.traps.as_ref()?.areas.get(id)?;
+        Some(move |p| area.known_at(map, p, || true))
     }
 
     pub fn known_traps(&self) -> impl Iterator<Item = (Point, &'a Trap)> + '_ {
@@ -534,6 +576,8 @@ impl<'a> World<'a> {
             return;
         }
         state.last = Some(TrapEvent {
+            zone: None,
+            attempted_from: None,
             position,
             id: trap.id.clone(),
             outcome,
@@ -590,7 +634,9 @@ impl<'a> World<'a> {
             if trap.visibility > 0 {
                 self.practice("traps", trap.visibility as u32, 10);
             }
-            if !trap.benign && trap.action != "none" {
+            // BN tells nothing about the air around a deck or a roof.
+            let air = trap.action == "ledge" && self.in_wave(super::gates::VEH_DECKS);
+            if !trap.benign && trap.action != "none" && !air {
                 self.trap_note(p, trap, TrapOutcome::Spotted, None, 0, None);
             }
         }
@@ -709,12 +755,94 @@ impl<'a> World<'a> {
     pub fn disarm_trap(&mut self, p: Point) -> Result<TrapOutcome> {
         ensure!(self.can_disarm_trap(p), "no removable visible trap");
         let trap = self.known_trap(p).context("unknown trap")?;
+        self.disarm_at(None, p, trap)
+    }
+
+    /// A disarm can remove only this square. A misfire must also be able to
+    /// resolve against the survivor's real position on the other map.
+    fn edge_disarm_supported(&self, trap: &Trap) -> bool {
+        trap.trap_radius == 0
+            && self.trap_removable(trap)
+            && (trap.difficulty == 0
+                || matches!(
+                    trap.action.as_str(),
+                    "none"
+                        | "bubble"
+                        | "glass"
+                        | "cot"
+                        | "beartrap"
+                        | "board"
+                        | "caltrops"
+                        | "caltrops_glass"
+                        | "tripwire"
+                        | "crossbow"
+                        | "shotgun"
+                        | "blade"
+                        | "dissector"
+                )
+                || trap.action == "spell" && effects::single_square_spell(self, trap))
+    }
+
+    fn edge_disarm(&self, dir: Direction) -> Option<(String, Point, &'a Trap)> {
+        if !self.in_wave(super::gates::B_SCENARIO_NEIGHBORS)
+            || self.hp == 0
+            || self.is_riding()
+            || self.boarded_vehicle().is_some()
+            || self.mutation_powered("SHELL2")
+            || self.bionic_active("bio_blindfold")
+            || self.blinded()
+            || self.peeked().is_some()
+            || self.peeked_edge().is_some()
+        {
+            return None;
+        }
+        let (id, at) = self.scenario_neighbor(dir)?;
+        let zone = self.zones.parked.get(&id)?;
+        let map = &zone.map;
+        if map.at(at)?.terrain.trap.is_some()
+            || self.npc_in_zone(&id, at).is_some()
+            || self.vehicle_in_zone(&id, at).is_some()
+            || zone.monsters.iter().any(|m| m.position == at)
+            || self.has_live_site(&id, at)
+            || !self.combat_edge_sight(&id)?.get(at.x, at.y)
+        {
+            return None;
+        }
+        let area = self.traps.as_ref()?.areas.get(&id)?;
+        let trap = area.known_at(map, at, || true)?;
+        (area.placed.get(&index(map, at)) == Some(&trap.id) && self.edge_disarm_supported(trap))
+            .then_some((id, at, trap))
+    }
+
+    /// Never generate a map or discover a trap while opening an examine menu.
+    pub fn neighbor_disarm_target(&self, dir: Direction) -> Option<&'a Trap> {
+        self.edge_disarm(dir).map(|(_, _, trap)| trap)
+    }
+
+    pub fn disarm_neighbor_trap(&mut self, dir: Direction) -> Result<TrapOutcome> {
+        let (zone, p, trap) = self.edge_disarm(dir).context("no removable visible trap")?;
+        self.disarm_at(Some(&zone), p, trap)
+    }
+
+    fn disarm_at(&mut self, zone: Option<&str>, p: Point, trap: &'a Trap) -> Result<TrapOutcome> {
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
         next.running = false;
         let easy = trap.difficulty == 0 && trap.avoidance == 0;
-        let result = next.attempt_disarm(p, trap)?;
+        let result = if let Some(zone) = zone {
+            let outcome = next
+                .with_edge_combat(zone, |w| w.attempt_disarm(p, trap))
+                .context("missing neighboring trap map")??;
+            if let Some(event) = next.traps.as_mut().and_then(|state| state.last.as_mut()) {
+                event.zone = Some(zone.to_owned());
+                event.attempted_from = Some(self.player);
+            }
+            next.touch_parked_area(zone);
+            outcome
+        } else {
+            next.attempt_disarm(p, trap)?
+        };
         if !easy {
             let cost = self.elapsed_cost(MOVES_PER_TURN);
             next.advance_clock(super::Outcome::Waited, 0, cost, self.load());

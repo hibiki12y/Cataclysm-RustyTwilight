@@ -402,7 +402,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `Character::item_handling_cost` with a base of its own.
-    fn gear_handling(&self, it: ItemInstance, base: u32, penalties: bool) -> u32 {
+    pub(super) fn gear_handling(&self, it: ItemInstance, base: u32, penalties: bool) -> u32 {
         let (weight, volume) = self.dimensions(it);
         let left = self.hand_encumbrance(Side::Left);
         let right = self.hand_encumbrance(Side::Right);
@@ -444,6 +444,12 @@ impl<'a> World<'a> {
         moves * 10 / (level + 10)
     }
 
+    /// BN `Character::item_store_cost`.
+    pub(super) fn holster_moves(&self, holster: u64, item: u64) -> Option<u32> {
+        let (it, spec) = (self.instance(item)?, self.holster_spec(holster)?);
+        Some(self.gear_practised(it, self.gear_handling(it, spec.draw_cost, false)))
+    }
+
     /// Put carried or wielded `item` into the carried or worn `holster`.
     /// Returns BN's move cost.
     pub fn holster_item(&mut self, holster: u64, item: u64) -> Result<u32> {
@@ -456,8 +462,9 @@ impl<'a> World<'a> {
             return Err(GearDenial::Worn.into());
         }
         self.holster_fit(holster, item)?;
-        let spec = self.holster_spec(holster).ok_or(GearDenial::NotHolster)?;
-        let moves = self.gear_practised(inst, self.gear_handling(inst, spec.draw_cost, false));
+        let moves = self
+            .holster_moves(holster, item)
+            .ok_or(GearDenial::NotHolster)?;
         let mut next = self.clone();
         let cost = next.elapsed_cost(moves);
         #[cfg(feature = "lua")]
@@ -474,11 +481,37 @@ impl<'a> World<'a> {
         Ok(moves)
     }
 
+    /// What BN `avatar_action::wield` offers to draw when the hands take this
+    /// holster: the first thing in it. The holster of another owner is none of
+    /// it, since the hands need an answer about the theft first.
+    pub fn offered_draw(&self, holster: u64) -> Option<super::NestedItem> {
+        self.draw_host(holster).ok()?;
+        let near = self.reach_square(holster).is_some();
+        let claimed = self.foreign_item(holster).is_some() || self.cargo_claim(holster).is_some();
+        if near && claimed || self.holster_spec(holster).is_none() {
+            return None;
+        }
+        let first = self.nested(holster).find(|inside| inside.depth == 1);
+        first
+    }
+
+    /// BN draws from a holster in reach as from one that is carried.
+    fn draw_host(&self, holster: u64) -> Result<(), GearDenial> {
+        let near = self.in_wave(gates::ITEMS_HAND_REACH)
+            && self.in_wave(gates::ITEMS_HOLSTERS)
+            && self.hp > 0
+            && self.reach_square(holster).is_some();
+        match near {
+            true => Ok(()),
+            false => self.gear_host(holster).map(|_| ()),
+        }
+    }
+
     /// BN `character_funcs::try_wield_contents`: draw `item` out of `holster`
     /// into the hands. The weapon that was there goes to the bag first.
     /// Returns BN's move cost.
     pub fn draw_holstered(&mut self, holster: u64, item: u64) -> Result<u32> {
-        self.gear_host(holster)?;
+        self.draw_host(holster)?;
         if self.items.nested.parent(item) != Some(holster) {
             return Err(GearDenial::Gone.into());
         }
@@ -495,7 +528,7 @@ impl<'a> World<'a> {
             next.items.equip_weapon(None);
             #[cfg(feature = "lua")]
             next.lua_on_unwield(old.id);
-            let _ = old;
+            next.put_away_drink(old.id);
         }
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);
@@ -509,10 +542,10 @@ impl<'a> World<'a> {
             (UNWORN_DRAW_COST, true)
         };
         moves += self.gear_practised(inst, self.gear_handling(inst, base, penalties));
-        if next.weapon_stats(kind).is_some() {
-            match next.gear_change(item) {
+        if next.grip_stats(kind).is_some() {
+            match next.wield_change(item) {
                 Outcome::Wielded(_) => {
-                    next.toggle_instance(item);
+                    next.wield_any(item);
                 }
                 Outcome::NoStorage => return Err(GearDenial::NoRoom.into()),
                 _ => return Err(GearDenial::HandsBusy.into()),
@@ -540,26 +573,34 @@ impl<'a> World<'a> {
         &self,
         accepts: impl Fn(Item, u64) -> bool,
     ) -> Option<(u64, u64, Item, u16)> {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) {
-            return None;
-        }
-        let specs = self.holster_specs()?;
-        for (id, batch) in self.items.batches() {
-            if batch.position.is_some() || !specs.bandoliers.contains_key(self.item_id(batch.kind))
-            {
-                continue;
-            }
-            for &pack in self.items.nested.children(id) {
-                let Some(held) = self.items.nested.get(pack) else {
-                    continue;
-                };
-                let rounds = u16::try_from(self.item_units_loose(pack)).unwrap_or(u16::MAX);
-                if rounds > 0 && accepts(held.kind, pack) {
-                    return Some((id, pack, held.kind, rounds));
-                }
-            }
-        }
-        None
+        self.bandolier_packs()
+            .find(|&(_, id, kind, _)| accepts(kind, id))
+    }
+
+    /// Share the draw order and physical pack ids between reload and its menu.
+    pub(super) fn bandolier_packs(&self) -> impl Iterator<Item = (u64, u64, Item, u16)> + '_ {
+        let specs = self
+            .in_wave(gates::ITEMS_HOLSTERS)
+            .then(|| self.holster_specs())
+            .flatten();
+        self.items
+            .carried_batch_entries()
+            .filter(move |(_, batch)| {
+                specs
+                    .as_ref()
+                    .is_some_and(|s| s.bandoliers.contains_key(self.item_id(batch.kind)))
+            })
+            .flat_map(move |(id, _)| {
+                self.items
+                    .nested
+                    .children(id)
+                    .iter()
+                    .filter_map(move |&pack| {
+                        let held = self.items.nested.get(pack)?;
+                        let rounds = u16::try_from(self.item_units_loose(pack)).unwrap_or(u16::MAX);
+                        (rounds > 0).then_some((id, pack, held.kind, rounds))
+                    })
+            })
     }
 
     /// Take `count` rounds from a pack that a bandolier holds.
@@ -571,6 +612,14 @@ impl<'a> World<'a> {
                 self.items.portions.insert(pack, left);
             }
         }
+    }
+
+    /// BN contents_item_location::obtain_cost uses a holster's draw cost
+    /// without inventory volume penalties or the wielding skill discount.
+    pub(super) fn pouch_draw_cost(&self, magazine: u64) -> Option<u32> {
+        let pouch = self.items.nested.parent(magazine)?;
+        let spec = self.holster_spec(pouch)?;
+        Some(self.gear_handling(self.nested_instance(magazine)?, spec.draw_cost, false))
     }
 
     /// BN `Character::item_handling_cost` of a draw from a bandolier.
@@ -599,7 +648,7 @@ impl<'a> World<'a> {
         if inst.position.is_some_and(|at| !self.can_pick_up_at(at)) {
             return Err(GearDenial::NotCarried);
         }
-        if self.items.equipped(ammo) {
+        if inst.position.is_none() && !self.in_bag_or_hand(&inst) {
             return Err(GearDenial::Worn);
         }
         let stats = self

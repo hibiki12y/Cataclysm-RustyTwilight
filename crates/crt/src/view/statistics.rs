@@ -1,11 +1,110 @@
 //! The rows of the statistics list: the numbers of BN's event statistics, then
 //! the kills by kind and the people. The rules are in `world::statistics`.
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use crt_core::StatisticValue;
 
 use super::{panels::ListPanel, panels::PanelRow, Language};
 use crate::controls::{PanelMenu, Session};
+
+pub(crate) const SCORE_TABS: [(&str, &str); 3] = [
+    ("도전과제", "ACHIEVEMENTS"),
+    ("통계", "SCORES"),
+    ("죽인 목록", "KILLS"),
+];
+
+/// BN's score tabs share one cursor. The old standalone lists remain
+/// available to saved games that opened them directly.
+pub(crate) fn scoreboard(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    let active = menu.tab.unwrap_or(0);
+    let mut list = match active {
+        0 => super::achievements::list(game, menu, language),
+        1 => (super::memorial::PANEL.content)(game, menu, language),
+        _ => kills(game, language),
+    };
+    list.id = "scoreboard";
+    list.show_tabs(&SCORE_TABS, active, language);
+    if active == 0 && list.rows.is_empty() {
+        list.empty = Some(
+            language
+                .text(
+                    "이 게임에는 유효한 도전과제가 없습니다.",
+                    "This game has no valid achievements.",
+                )
+                .into(),
+        );
+    }
+    list
+}
+
+/// Group alternate monster ids with the same name and glyph. Keep the
+/// ordering independent of the display language so filters retain row ids.
+fn kills(game: &Session, language: Language) -> ListPanel {
+    let mut list = ListPanel::new("scoreboard", "");
+    let world = &game.mission.world;
+    let Some(stats) = world.statistics() else {
+        return list;
+    };
+    let data = world.map().catalog();
+    let mut kinds = BTreeMap::new();
+    let mut total = 0_u64;
+    for (id, n) in stats.kills() {
+        let key = data
+            .monster_definition(id)
+            .map_or((id, "?"), |m| (m.name.as_str(), m.symbol.as_str()));
+        let (count, ids) = kinds.entry(key).or_insert((0_u64, Vec::new()));
+        *count = count.saturating_add(n);
+        ids.push(id);
+        total = total.saturating_add(n);
+    }
+    for (_, n) in stats.people() {
+        total = total.saturating_add(n);
+    }
+    if total == 0 {
+        list.empty = Some(
+            language
+                .text(
+                    "아직 아무것도 죽이지 않았습니다!",
+                    "You haven't killed any monsters yet!",
+                )
+                .to_owned(),
+        );
+        return list;
+    }
+    list.rows.push(row(
+        1,
+        language.text("처치 수", "KILL COUNT"),
+        total.to_string(),
+    ));
+    if let Some(growth) = world.stat_growth().filter(|g| g.enabled) {
+        let points = world.free_stat_points();
+        let xp = growth.kill_xp;
+        let label = language.text("경험치", "Experience");
+        let value = if language.korean() {
+            format!("{xp} (사용 가능 {points}점)")
+        } else {
+            format!("{xp} ({points} points available)")
+        };
+        list.rows.push(row(2, label, value));
+    }
+    let mut next = MONSTERS;
+    for ((_, symbol), (count, ids)) in kinds {
+        let name = language.monster_name_by_id(data, ids[0]);
+        let mut entry = row(next, &format!("{symbol} {name}"), count.to_string());
+        entry.terms.extend(ids.into_iter().map(str::to_owned));
+        list.rows.push(entry);
+        next += 1;
+    }
+    for (name, n) in stats.people() {
+        list.rows.push(row(
+            next,
+            &format!("@ {}", language.resident_name(world, name)),
+            n.to_string(),
+        ));
+        next += 1;
+    }
+    list
+}
 
 /// The statistics that BN's data names, in the order of the list. The rows
 /// after the first one have these ids plus two.
@@ -92,7 +191,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         list.rows.push(note(
             at,
             tr(
-                "아직 처치한 괴물이 없습니다.",
+                "아직 아무것도 죽이지 않았습니다!",
                 "You haven't killed any monsters yet!",
             ),
         ));
@@ -106,6 +205,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         at += 1;
     }
     for (name, n) in stats.people() {
+        let name = language.resident_name(world, name);
         let label = format!("{name} ({})", tr("사람", "person"));
         list.rows.push(row(at, &label, n.to_string()));
         at += 1;

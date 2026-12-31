@@ -156,10 +156,10 @@ impl<'a> World<'a> {
                 }
             }
             Station::SrcfSeal => {
-                say(&mut lines, "폭약이 터졌습니다.", "Charges Detonated");
+                say(&mut lines, "폭탄 점화됨", "Charges Detonated");
                 say(
                     &mut lines,
-                    "예비 발전기 전력이 끊깁니다.",
+                    "예비 발전기 기동 실패",
                     "Backup Generator Power Failing",
                 );
                 say(&mut lines, "즉시 대피하십시오!", "Evacuate Immediately!");
@@ -218,7 +218,7 @@ impl<'a> World<'a> {
             Station::MissDisarm => {
                 say(
                     &mut lines,
-                    "핵미사일을 해체했습니다!",
+                    "핵 미사일이 비활성화되었습니다!",
                     "Nuclear missile disarmed!",
                 );
                 self.spend_commands(at, record, None)?;
@@ -270,19 +270,42 @@ impl<'a> World<'a> {
     }
 
     fn find_refugee_center(&mut self, lines: &mut Lines) -> Result<()> {
-        let (east, north) = self.call_refugee_center()?;
-        let way = match (east.signum(), north.signum()) {
-            (1, 1) => ("북동", "NE"),
-            (1, -1) => ("남동", "SE"),
-            (1, _) => ("동", "E"),
-            (-1, 1) => ("북서", "NW"),
-            (-1, -1) => ("남서", "SW"),
-            (-1, _) => ("서", "W"),
-            (_, 1) => ("북", "N"),
-            (_, -1) => ("남", "S"),
-            _ => ("여기", "here"),
+        use crate::{community::REFUGEE_MISSION, world::survey::offset_bearing, Direction::*};
+        let Some((east, north)) = self.call_refugee_center()? else {
+            say(
+                lines,
+                "주소가 어디인지 잘 모르겠습니다...",
+                "You don't know where the address could be…",
+            );
+            return Ok(());
         };
-        let far = east.unsigned_abs().max(north.unsigned_abs());
+        // Keep legacy region distances and bearings. On the overmap use
+        // BN's actual octant and the world's circular-distance option.
+        let (far, way) = if self.scenario_origin().is_some() {
+            let offset = Point {
+                x: u16::try_from(east.unsigned_abs())?,
+                y: u16::try_from(north.unsigned_abs())?,
+            };
+            let far = self.distance_to(Point { x: 0, y: 0 }, offset);
+            (u32::from(far), self.scenario_bearing(REFUGEE_MISSION))
+        } else {
+            let far = east.unsigned_abs().max(north.unsigned_abs());
+            (
+                far,
+                offset_bearing(i64::from(east.signum()), -i64::from(north.signum())),
+            )
+        };
+        let way = match way {
+            Some(NorthEast) => ("북동", "NE"),
+            Some(SouthEast) => ("남동", "SE"),
+            Some(East) => ("동", "E"),
+            Some(NorthWest) => ("북서", "NW"),
+            Some(SouthWest) => ("남서", "SW"),
+            Some(West) => ("서", "W"),
+            Some(North) => ("북", "N"),
+            Some(South) => ("남", "S"),
+            None => ("여기", "here"),
+        };
         lines.push((
             format!("피난민 센터를 찾았습니다!  위치: {far} {}", way.0),
             format!("REFUGEE CENTER FOUND!  LOCATION: {far} {}", way.1),
@@ -341,10 +364,16 @@ impl<'a> World<'a> {
                 if !is_counter {
                     continue;
                 }
+                // BN takes no open vessel here.
+                let seals = |id| {
+                    self.instance(id)
+                        .and_then(|it| self.item_definition(it.kind)?.container)
+                        .is_some_and(|slot| slot.seals)
+                };
                 let vessel = self
                     .ground_ids(counter)
                     .into_iter()
-                    .find(|&id| self.remaining_charges(id, sewage) > 0);
+                    .find(|&id| seals(id) && self.remaining_charges(id, sewage) > 0);
                 match vessel {
                     Some(id) if self.contents(id).is_some() => self.top_up_vessel(id, 1),
                     Some(id) => {
@@ -629,7 +658,14 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn turn_around(&mut self, center: Point, from: &str, to: &str, radius: u32) -> Result<()> {
+    /// BN `map::translate_radius` within the overmap square of `center`.
+    pub(in crate::world) fn turn_around(
+        &mut self,
+        center: Point,
+        from: &str,
+        to: &str,
+        radius: u32,
+    ) -> Result<()> {
         let squares: Vec<_> = self
             .ground_squares(from, center, radius as u16)
             .into_iter()
@@ -843,5 +879,30 @@ mod tests {
             assert_eq!(lines[0].0, format!("피난민 센터를 찾았습니다!  위치: {ko}"));
             assert_eq!(lines[0].1, format!("REFUGEE CENTER FOUND!  LOCATION: {en}"));
         }
+    }
+
+    /// What: the sewage console fills a jar on the counter and no bucket.
+    /// Why: BN `computer_session::action_get_sewage` asks for a vessel with a
+    /// lid, unlike almost every other place that hands out a liquid.
+    /// How: put a bucket and then a jar on a counter beside the pump.
+    #[test]
+    fn a_sewage_sample_goes_into_a_jar_and_not_into_a_bucket() {
+        let data = data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", ".PC", "..."],
+            "fill_ter": "t_floor",
+            "terrain": {"P": "t_sewage_pump"},
+            "furniture": {"C": "f_counter"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        let counter = Point { x: 2, y: 1 };
+        let bucket = w.place_single_by_id(counter, "bucket").unwrap();
+        let jar = w.place_single_by_id(counter, "jar_glass").unwrap();
+        w.take_sewage_samples().unwrap();
+        assert!(w.contents(bucket).is_none());
+        assert_eq!(w.contents(jar).unwrap().charges, 1);
     }
 }

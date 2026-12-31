@@ -84,10 +84,31 @@ pub struct MotorReport {
 
 /// Whether the vehicle prototype forbids automatically locking doors.
 pub(super) fn prototype_forbids_locks(v: &Vehicle, data: &VehicleCatalog) -> bool {
+    prototype_has(v, data, "VEHICLE_NO_LOCKS")
+}
+
+fn prototype_has(v: &Vehicle, data: &VehicleCatalog, flag: &str) -> bool {
     data.prototypes()
         .get(&v.prototype)
         .and_then(|proto| proto.extra.get::<Vec<String>>("flags").ok().flatten())
-        .is_some_and(|flags| flags.iter().any(|f| f == "VEHICLE_NO_LOCKS"))
+        .is_some_and(|flags| flags.iter().any(|f| f == flag))
+}
+
+impl World<'_> {
+    /// Whether a new vehicle locks its doors after its condition `rolled` it.
+    /// Without VEHICLE_LOCKS only some prototypes do.
+    pub(in crate::world::vehicles) fn door_locks(
+        &self,
+        id: u32,
+        rolled: bool,
+        data: &VehicleCatalog,
+    ) -> bool {
+        if self.asked_bool("VEHICLE_LOCKS") != Some(false) {
+            return rolled;
+        }
+        self.vehicle(id)
+            .is_some_and(|v| prototype_has(v, data, "VEHICLE_LOCKED"))
+    }
 }
 
 /// BN `vehicle.cpp:816-818`: `OPENABLE && BOARDABLE && !CURTAIN && !VEHICLEPART_NO_LOCKS`.
@@ -102,12 +123,6 @@ impl Vehicle {
     /// BN `is_owned_by(*you)`: true when owned by the player's faction.
     pub(super) fn is_player_owned(&self) -> bool {
         self.identity.as_ref().and_then(|id| id.owner.as_deref()) == Some(YOUR_FOLLOWERS)
-    }
-
-    /// BN `map.cpp:4840`: a locked door yields only to its owner while the
-    /// vehicle itself is unlocked (has key / hotwired).
-    pub(super) fn may_open_locked(&self) -> bool {
-        self.is_player_owned() && !self.locked()
     }
 
     /// Whether a working `DOOR_MOTOR` sits on the same mount as `index`.
@@ -223,6 +238,13 @@ pub(in crate::world) fn fitting_remove_reason(
 }
 
 impl World<'_> {
+    /// BN `map.cpp:4840`: a locked door yields only to its owner while the
+    /// vehicle itself is unlocked (has key / hotwired).
+    pub(super) fn may_open_locked(&self, v: &Vehicle) -> bool {
+        let v = self.lowest_deck(v.id).unwrap_or(v);
+        v.is_player_owned() && !v.locked()
+    }
+
     pub fn door_fittings_enabled(&self) -> bool {
         self.in_wave(gates::VEH_DOOR_FITTINGS)
     }
@@ -257,7 +279,7 @@ impl World<'_> {
                 fitting_support_reason(v, data, def, *offset).map(str::to_owned)
             }
             VehicleWork::Remove(index) => fitting_remove_reason(v, data, *index).map(str::to_owned),
-            VehicleWork::Repair(_) => None,
+            VehicleWork::Raise { .. } | VehicleWork::Repair(_) => None,
         }
     }
 

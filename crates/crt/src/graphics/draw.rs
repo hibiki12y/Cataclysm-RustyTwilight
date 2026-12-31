@@ -22,12 +22,13 @@ use crate::client::{
 };
 use crate::translate::LOCALES;
 use crate::view::{
+    actions::key_name,
     graphical::heading,
     marks::Tone,
     question::Prompt,
     screen::{plain, Line},
     snapshot::{Gauge, Pace, Snapshot},
-    tutorial::Card,
+    tutorial::GoalPanel,
 };
 
 pub(super) const WIDTH: u32 = 1280;
@@ -37,6 +38,7 @@ pub(super) const AQUA: Color = Color::RGB(111, 218, 201);
 pub(super) const WHITE: Color = Color::RGB(231, 237, 232);
 pub(super) const RED: Color = Color::RGB(252, 118, 101);
 pub(super) const MUTED: Color = Color::RGB(153, 174, 183);
+const BLUE: Color = Color::RGB(120, 170, 255);
 pub(super) const LINE: Color = Color::RGB(54, 73, 81);
 pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
 pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
@@ -56,6 +58,7 @@ impl From<Tone> for Color {
             Tone::Warn => AMBER,
             Tone::Danger => RED,
             Tone::Muted => MUTED,
+            Tone::Info => BLUE,
         }
     }
 }
@@ -373,7 +376,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 .map(|key| if own { key } else { client.prefs.shortcut(key) });
             let label = match shortcut {
                 Some('\u{8}') => format!("←  {}", item.label),
-                Some(key) => format!("{}  {}", key.to_ascii_uppercase(), item.label),
+                Some(key) => format!("{}  {}", key_name(key, items), item.label),
                 None => item.label.clone(),
             };
             self.button(
@@ -466,22 +469,20 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         )
     }
 
-    /// A tutorial lesson over the dimmed game, with one button that closes it.
-    fn lesson(&mut self, card: &Card) -> Result<()> {
-        self.buttons.clear();
-        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
-        self.fill(Rect::new(300, 190, 680, 420), PANEL)?;
-        self.border(Rect::new(300, 190, 680, 420), LINE)?;
-        self.fill(Rect::new(300, 190, 680, 4), RUST)?;
-        self.text(336, 216, 608, 2, card.title, AMBER)?;
-        for (i, line) in card.wrapped(60).iter().enumerate() {
-            self.text(336, 272 + i as i32 * 26, 608, 1, line, WHITE)?;
+    /// How to do the goal of now, on a strip at the top of the map.
+    fn goals(&mut self, goals: &GoalPanel) -> Result<()> {
+        let advice = goals.advice();
+        let lines = advice
+            .lines()
+            .flat_map(|line| crate::view::panels::wrap(line, 96));
+        let lines: Vec<_> = lines.take(5).collect();
+        let height = 16 + lines.len() as u32 * 22;
+        self.fill(Rect::new(20, 84, 800, height), Color::RGBA(5, 11, 15, 205))?;
+        self.fill(Rect::new(20, 84, 4, height), RUST)?;
+        for (i, line) in lines.iter().enumerate() {
+            self.text(36, 92 + i as i32 * 22, 772, 0, line, WHITE)?;
         }
-        self.button(
-            Rect::new(514, 540, 252, 44),
-            Command::Send(crate::client::Command::Back {}),
-            &card.hint,
-        )
+        Ok(())
     }
 
     /// The question over the dimmed game. Its answers are the only buttons.
@@ -491,15 +492,19 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.fill(Rect::new(340, 270, 600, 250), PANEL)?;
         self.border(Rect::new(340, 270, 600, 250), LINE)?;
         self.fill(Rect::new(340, 270, 600, 4), RUST)?;
-        self.text(376, 296, 528, 2, prompt.title, AMBER)?;
-        self.text(376, 344, 528, 1, prompt.detail, WHITE)?;
-        for (x, answer) in [376, 652].into_iter().zip(&prompt.answers) {
+        self.text(376, 296, 528, 2, &prompt.title, AMBER)?;
+        self.text(376, 344, 528, 1, &prompt.detail, WHITE)?;
+        for (index, answer) in prompt.answers.iter().enumerate() {
+            let area = Rect::new([376, 652][index], 398, 252, 50);
             let key = answer.key.map_or(' ', |key| key.to_ascii_uppercase());
             self.button(
-                Rect::new(x, 398, 252, 50),
+                area,
                 Command::Send(answer.pick.clone()),
                 &format!("{key}  {}", answer.label),
             )?;
+            if prompt.chosen == Some(index) {
+                self.border(area, AQUA)?;
+            }
         }
         self.text(376, 468, 528, 0, prompt.hint, MUTED)
     }
@@ -593,7 +598,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.fill(panel, PANEL)?;
         self.border(panel, LINE)?;
         self.fill(Rect::new(340, 110, 600, 4), RUST)?;
-        self.text(376, 136, 528, 2, tr("언어", "Language"), AMBER)?;
+        self.text(376, 136, 528, 2, tr("표시언어", "Language"), AMBER)?;
         let current = client.language.locale().index();
         for (i, locale) in LOCALES.iter().enumerate() {
             let x = 376 + (i / 7) as i32 * 276;
@@ -695,7 +700,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.button(
             Rect::new(654, 249, 325, 42),
             Command::Music,
-            &format!("{}  {}", tr("배경 음악", "Music"), on(prefs.music)),
+            &format!("{}  {}", tr("음악", "Music"), on(prefs.music)),
         )?;
         self.button(Rect::new(654, 304, 80, 42), Command::Volume(-10), "-")?;
         self.center(
@@ -734,10 +739,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             AQUA,
         )?;
         for (i, name) in [
-            tr("북", "North"),
-            tr("서", "West"),
-            tr("남", "South"),
-            tr("동", "East"),
+            tr("북쪽", "North"),
+            tr("서쪽", "West"),
+            tr("남쪽", "South"),
+            tr("동쪽", "East"),
             tr("장비", "Gear"),
             tr("주변", "Nearby"),
             tr("제작", "Craft"),
@@ -818,6 +823,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     tr("F5 추적", "F5 Follow")
                 },
             )?;
+            if let Some(goals) = &shown.goals {
+                self.goals(goals)?;
+            }
         } else {
             self.modal(client, shown)?;
         }
@@ -914,6 +922,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             target,
             steps,
             moving,
+            ..
         }) = route
         {
             self.fill(Rect::new(645, 705, 603, 69), PANEL)?;
@@ -956,9 +965,6 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         if let Some(cursor) = client.tongue {
             self.languages(client, cursor)?;
-        }
-        if let Some(card) = &shown.lesson {
-            self.lesson(card)?;
         }
         if let Some(prompt) = &shown.question {
             self.question(prompt)?;

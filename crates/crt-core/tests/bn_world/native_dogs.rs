@@ -216,7 +216,9 @@ fn noon(s: &BnSave) -> World<'static> {
 }
 
 /// An inaccessible upper submap can admit sunlight without becoming
-/// a destination or contributing its own monsters to the lower floor.
+/// a destination or contributing its own monsters to the lower floor. As in BN
+/// `build_sunlight_cache`, the four neighbors of a hole get the full light, and
+/// a corner gets the light that spreads there in two steps.
 #[test]
 fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     let files = Files::new();
@@ -225,24 +227,30 @@ fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     files.map(&ground);
     let legacy = noon(&files.load().unwrap());
     assert!(legacy.light_at(legacy.player()) < legacy.ambient_light());
-    // The only opening is one square southeast of the player.
-    for open in ["t_open_air", "t_ramp_down_low"] {
+    // The only opening is one square southeast and then east of the player.
+    for (before, open, percent) in [
+        (78, "t_open_air", 86),
+        (78, "t_ramp_down_low", 86),
+        (66, "t_open_air", 100),
+        (66, "t_ramp_down_low", 100),
+    ] {
         ceiling(
             &files,
             1,
-            json!([["t_flat_roof", 78], open, ["t_flat_roof", 65]]),
+            json!([["t_flat_roof", before], open, ["t_flat_roof", 143 - before]]),
         );
         let s = files.load().unwrap();
         assert_eq!(s.floor_heights(), [0]);
         let w = noon(&s);
         assert_eq!(w.monsters().len(), 1);
         assert!(w.ambient_light() > 40);
-        assert_eq!(w.light_at(w.player()), w.ambient_light());
+        let light = u16::from(w.ambient_light()) * percent / 100;
+        assert_eq!(u16::from(w.light_at(w.player())), light);
         let west = Point {
             x: w.player().x - 1,
             y: w.player().y,
         };
-        assert!(w.light_at(west) < w.ambient_light());
+        assert!(w.light_at(west) < w.light_at(w.player()));
     }
     let s = files.load().unwrap();
     let live = noon(&s).snapshot().unwrap();
@@ -255,6 +263,42 @@ fn native_dog_daylight_uses_a_saved_ceiling_and_survives_source_deletion() {
     let mut resumed = noon(&serde_json::from_slice(&bytes).unwrap());
     resumed.restore_snapshot(&live, |_| unreachable!()).unwrap();
     assert_eq!(resumed.light_at(resumed.player()), resumed.ambient_light());
+}
+
+/// What: the middle of a roof three squares wide keeps the sun out. Why: BN
+/// calls a square beside an open one outside, so its record of a roof cannot
+/// tell a narrow one from none, and imports lit the floor like a field. How:
+/// compare the squares below such a strip and beside it, before and after the
+/// import went through a save.
+#[test]
+fn a_narrow_roof_stops_the_sun() {
+    let files = Files::new();
+    let mut ground = map();
+    ground[0]["terrain"] = json!([["t_floor", 144]]);
+    files.map(&ground);
+    let mut strip = vec![json!(["t_open_air", 5])];
+    for _ in 0..11 {
+        strip.extend([json!(["t_flat_roof", 3]), json!(["t_open_air", 9])]);
+    }
+    strip.extend([json!(["t_flat_roof", 3]), json!(["t_open_air", 4])]);
+    ceiling(&files, 1, Value::Array(strip));
+    let save = files.load().unwrap();
+    let saved = serde_json::to_value(&save).unwrap();
+    assert_eq!(saved["nearby"]["chunks"][0]["bare"][5], 0b1111_0001_1111);
+    for save in [save, serde_json::from_value(saved).unwrap()] {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_senses(crt_core::Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        let Point { x, y } = w.player();
+        let [west, middle, east] = [4, 6, 8].map(|column| {
+            let x = x - x % 12 + column;
+            w.light_at(Point { x, y })
+        });
+        assert_eq!([west, east], [w.ambient_light(); 2]);
+        assert!(middle < east, "{middle} {east}");
+    }
 }
 
 /// Test a light path across the negative-to-zero submap boundary, a real

@@ -20,6 +20,16 @@ pub(crate) fn data() -> &'static Catalog {
     &checkout().0
 }
 
+/// Starting implants and the full item groups used by creatures they affect.
+pub(crate) fn implants() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut data = Catalog::load(&data_root().join("json")).unwrap();
+        data.enable_implant_rules();
+        data
+    })
+}
+
 /// The game with the spells of Magical Nights.
 pub(crate) fn arcana() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();

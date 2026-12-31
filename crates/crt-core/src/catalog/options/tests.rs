@@ -174,6 +174,35 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
         .restore_snapshot(&saved, |_| unreachable!())
         .unwrap_err();
     assert!(error.to_string().contains("changed BN mod"), "{error:#}");
+
+    // Wave 14+: same mods in the same order survive a changed content hash
+    // without scripts, while a reversed mod order is still rejected.
+    fn wave_world(data: &Catalog, wave: crate::Wave) -> World<'_> {
+        let mut w = world(data);
+        w.enable_wave(wave).unwrap();
+        w
+    }
+    let mut wave14 = wave_world(&ab, crate::Wave::CURRENT);
+    wave14.apply(Action::Wait);
+    let snap14 = wave14.snapshot().unwrap();
+    let mut edited = serde_json::to_value(&snap14).unwrap();
+    edited["mods"] = json!(ab.mod_hash().unwrap() ^ 1);
+    let edited: crate::WorldSnapshot = serde_json::from_value(edited).unwrap();
+    wave_world(&ab, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap();
+    let order_err = wave_world(&ba, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        order_err.to_string().contains("changed BN mod"),
+        "{order_err:#}"
+    );
+    let mut wave13 = wave_world(&ab, crate::Wave::of_release("0.220.0").unwrap());
+    wave13.apply(Action::Wait);
+    let snap13 = wave13.snapshot().unwrap();
+    let json13 = serde_json::to_value(&snap13).unwrap();
+    assert!(json13.get("mod_order").is_none(), "{json13}");
 }
 
 /// The type that the reader of an option in `ONCE` expects.
@@ -364,9 +393,79 @@ fn a_mod_that_repeats_a_built_in_default_is_not_reported() {
         ("other", rows(false, 100.0)),
     ]);
     assert!(names(&pack.load(&["same"]).unwrap(), &[]).is_empty());
-    let changed = ["VEHICLE_GUN_RECOIL_FACTOR", "VEHICLE_LOCKS"];
+    // CRT follows the locks, so only the recoil is without effect.
+    let changed = ["VEHICLE_GUN_RECOIL_FACTOR"];
     let other = pack.load(&["same", "other"]).unwrap();
     assert_eq!(names(&other, &[]), changed);
+}
+
+/// Start-only settings take effect at character creation. Verify both
+/// the installed options and the remaining unsupported city-size changes.
+#[test]
+fn creation_rules_are_only_reported_if_they_do_not_apply() {
+    let pack = Pack::new(&[
+        ("core", json!([])),
+        (
+            "starting",
+            json!([
+                row("BLACK_ROAD", "bool", json!(true)),
+                row("STATIC_NPC", "bool", json!(false)),
+                row("STARTING_NPC", "string", json!("never")),
+                row("CITY_SIZE", "int", json!(0)),
+                row("CITY_SPACING", "int", json!(6)),
+                row("SPECIALS_SPACING", "int", json!(-1)),
+                row("SPECIALS_DENSITY", "float", json!(0.75)),
+                row("DISTANCE_INITIAL_VISIBILITY", "int", json!(20)),
+                row("CIRCLEDIST", "bool", json!(false)),
+                row("CHARACTER_POINT_POOLS", "string", json!("multi_pool")),
+                row("ENFORCE_PROFESSION_AGE_RANGE", "bool", json!(false)),
+                row("INITIAL_STAT_POINTS", "int", json!(4)),
+                row("INITIAL_TRAIT_POINTS", "int", json!(2)),
+                row("INITIAL_SKILL_POINTS", "int", json!(3)),
+                row("MAX_TRAIT_POINTS", "int", json!(5)),
+            ]),
+        ),
+        (
+            "changed",
+            json!([
+                row("CITY_SIZE", "int", json!(3)),
+                row("DISTANCE_INITIAL_VISIBILITY", "int", json!(2)),
+                row("MAX_TRAIT_POINTS", "int", json!(-1)),
+                row("STARTING_NPC", "string", json!("sometimes")),
+                row("CHARACTER_POINT_POOLS", "string", json!("unknown")),
+            ]),
+        ),
+    ]);
+    let data = pack.load(&["starting"]).unwrap();
+    assert!(names(&data, &[]).is_empty());
+    assert_eq!(data.options().initial_visibility(), 20);
+    let rules = crate::character::CreationRules::from_catalog(&data);
+    assert!(!rules.enforce_profession_age && !rules.single_pool && !rules.freeform);
+    assert_eq!(
+        [
+            rules.initial.stats,
+            rules.initial.traits,
+            rules.initial.skills,
+            rules.trait_limit
+        ],
+        [4, 2, 3, 5]
+    );
+    let changed = pack.load(&["starting", "changed"]).unwrap();
+    assert_eq!(changed.options().initial_visibility(), 3);
+    assert_eq!(
+        names(&changed, &[]),
+        ["DISTANCE_INITIAL_VISIBILITY", "MAX_TRAIT_POINTS"]
+    );
+    assert_eq!(
+        crate::character::CreationRules::from_catalog(&changed).trait_limit,
+        12
+    );
+    assert_eq!(changed.options().text("STARTING_NPC"), Some("never"));
+    assert_eq!(
+        changed.options().text("CHARACTER_POINT_POOLS"),
+        Some("multi_pool")
+    );
+    assert!(changed.options().ignored().next().is_none());
 }
 
 /// The notice lists a changed option once, although two mods set it. It
@@ -387,7 +486,7 @@ fn only_changed_options_without_a_rule_are_reported() {
             "a",
             json!([
                 row("NO_FAULTS", "bool", json!(true)),
-                row("VEHICLE_LOCKS", "bool", json!(false)),
+                row("VEHICLE_GUN_RECOIL_FACTOR", "float", json!(2)),
                 row("CRAZY", "bool", json!(true)),
                 row("PLAYER_HUNGER_RATE", "float", json!(2)),
             ]),
@@ -403,14 +502,17 @@ fn only_changed_options_without_a_rule_are_reported() {
     ]);
     assert!(names(&pack.load(&["core"]).unwrap(), &[]).is_empty());
     let data = pack.load(&["a", "b"]).unwrap();
-    assert_eq!(names(&data, &[]), ["NO_FAULTS", "VEHICLE_LOCKS"]);
+    assert_eq!(
+        names(&data, &[]),
+        ["NO_FAULTS", "VEHICLE_GUN_RECOIL_FACTOR"]
+    );
     let option = data.options().get("NO_FAULTS").unwrap();
     assert_eq!(option.mod_id.as_deref(), Some("b"));
     assert_eq!(option.default, Some(OptionValue::Bool(false)));
     // The last mod restores the core value, so nothing is left to report.
     assert_eq!(
         names(&pack.load(&["a", "c"]).unwrap(), &[]),
-        ["VEHICLE_LOCKS"]
+        ["VEHICLE_GUN_RECOIL_FACTOR"]
     );
 }
 
@@ -510,7 +612,6 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
             "PATHFINDING_MAX_F_COEFF_DEFAULT",
             "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
             "VEHICLE_GUN_RECOIL_FACTOR",
-            "VEHICLE_LOCKS",
         ]
     );
 }

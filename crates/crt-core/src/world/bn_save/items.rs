@@ -34,6 +34,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use vars::Vars;
 
+/// The flag of an item that somebody holds in the hands.
+pub(in crate::world) const IN_HAND: &str = "auto_wield";
+
 /// Where an imported item sits so a carrier inside it keeps its exact path.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CarrierScope {
@@ -53,12 +56,16 @@ pub(super) struct Inventory<'a> {
     pub(super) keep_resident_gear: bool,
     /// Whether `gates::B_VEHICLE_CONTENTS` imports non-fuel vehicle part contents.
     pub(super) vehicle_contents_enabled: bool,
+    /// Whether `gates::V_FLIGHT` imports solid-fuel bunker contents as fuel.
+    pub(super) flight_enabled: bool,
     /// Whether `gates::B_ACTIVE_TOOLS` imports running tools and non-food timers.
     pub(super) active_tools_enabled: bool,
     /// Whether `gates::ITEMS_RUNNING_EFFECTS` lets an armed canister go on.
     pub(super) emitters_enabled: bool,
     /// Worn suits that ran in BN keep running.
     pub(super) suits_enabled: bool,
+    /// Worn rebreathers that ran in BN keep running.
+    pub(super) rebreathers_run: bool,
     /// Whether `gates::ITEMS_CLOTHING_MODS` keeps the mods sewn into a garment.
     pub(super) tailoring_enabled: bool,
     /// Whether `gates::ANIMAL_FISHING` goes on with the set fish traps.
@@ -66,6 +73,8 @@ pub(super) struct Inventory<'a> {
     /// Whether `gates::ITEMS_FERMENTERS_MILL` goes on with running
     /// millstones and smoking racks.
     pub(super) runs_enabled: bool,
+    /// Whether `gates::BAG_GROUPS` keeps what was put down with a bag.
+    pub(super) bags_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
@@ -467,6 +476,7 @@ impl Inventory<'_> {
                         || m.adds_firing_modes()
                         || m.waterproof
                         || m.wear.is_some()
+                        || self.sling_part(kind)
                 })
             {
                 let part = self.item(child, None, row.depth + 1)?;
@@ -488,6 +498,12 @@ impl Inventory<'_> {
                 .data
                 .gun_mod_stats(kind)
                 .is_some_and(|m| m.auxiliary.is_some())
+    }
+
+    /// An `IS_ARMOR` gunmod such as a shoulder strap or pistol lanyard.
+    fn sling_part(&self, kind: Item) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_SLINGS)
+            && self.data.gun_mod_stats(kind).is_some_and(|m| m.armor)
     }
 
     /// The part with the rounds in its barrel. BN keeps them as an ammo item
@@ -532,10 +548,12 @@ impl Inventory<'_> {
         let data = self.data;
         let mods = self.read_gun_mods(row, gear)?;
         let rules = crate::catalog::GunModRules::Wear;
+        let aux = mods.iter().any(|&kind| self.aux_part(kind));
+        let slings = mods.iter().any(|&kind| self.sling_part(kind));
         let configured = if self.ups_row(row.kind) {
-            data.assembled_mounted(row.kind, &mods, rules)
-        } else if mods.iter().any(|&kind| self.aux_part(kind)) {
-            data.gun_with_parts_aux(row.kind, &mods, rules, &[], true)
+            data.assembled_mounted(row.kind, &mods, rules, slings)
+        } else if aux || slings {
+            data.gun_with_parts_aux(row.kind, &mods, rules, &[], aux, slings)
         } else {
             data.assembled_gun(row.kind, &mods, rules)
         };
@@ -614,7 +632,7 @@ impl Inventory<'_> {
         if let Some((ammo, amount)) = loaded {
             let round = data
                 .item_kind(&ammo)
-                .and_then(|kind| data.ammo_stats(kind))
+                .and_then(|kind| data.ammo_for_holder(kind, gun))
                 .context("unknown BN ammunition")?;
             let capacity = if let Some(holder) = data.magazine_stats(row.kind) {
                 ensure!(holder.accepts_ammo(round), "incompatible BN ammunition");

@@ -36,7 +36,8 @@ class UpgradeHistory(unittest.TestCase):
         self.repo = self.root / "repo"
         for name in ("crates/crt/lib.rs", "crates/crt-core/lib.rs", "Cargo.lock"):
             self.write(self.repo / name, "")
-        self.write(self.repo / "data/names/en.json", "[]")
+        for name in ("names/en.json", "json/core.json", "mods/default.json"):
+            self.write(self.repo / "data" / name, "[]")
         self.write(self.root / "bin/cargo", CARGO)
         self.write(self.root / "bin/python3", PYTHON)
         self.write(self.root / "crt", CLIENT)
@@ -92,7 +93,11 @@ class UpgradeHistory(unittest.TestCase):
         arguments = (self.root / "arguments").read_text().splitlines()
         self.assertEqual(arguments[2], str(self.root / "crt"))
         self.assertEqual(arguments[3:5], ["--data-dir", "data/json"])
-        return arguments[5:]
+        self.assertEqual(arguments[5], "--previous-data-dir")
+        # The old client reads the data of its own release, from the exported tree.
+        self.assertTrue(arguments[6].endswith("/data/json"))
+        self.assertNotEqual(arguments[6], arguments[4])
+        return arguments[7:]
 
     def test_builds_the_last_commit_before_the_bump(self):
         """A fix after the bump to 0.100.0 belongs to that release, so its manifest is built."""
@@ -159,6 +164,24 @@ class UpgradeHistory(unittest.TestCase):
         self.assertEqual(self.built(), "# last fix of the release")
         self.release("0.101.0", "fix after the merge")
         self.assertEqual(self.built(), "# last fix of the release")
+
+    def test_builds_the_commit_that_the_gates_name(self):
+        """A rule merged before the bump has the old version, but no release has it.
+
+        Its saves would name the wave of the old release and follow the new rule, so the
+        comparison would fail. The gates name the last commit of the release instead.
+        """
+        self.git("reset", "--quiet", "--hard", "HEAD~1")
+        head = ["git", "rev-parse", "HEAD"]
+        ended = subprocess.check_output(head, cwd=self.repo, env=self.env, text=True).strip()
+        self.release("0.100.0", "new rule")
+        gates = self.repo / "crates/crt-core/src/world/gates.rs"
+        self.write(gates, f"// Release 0.100.0 ended at {ended}.\n")
+        self.release("0.101.0", "bump")
+        self.assertEqual(self.built(), "# late fix")
+        self.write(gates, f"// Release 0.100.0 ended at {'0' * 40}.\n")
+        self.release("0.101.0", "wrong commit")
+        self.assertEqual(self.run_script(str(self.root / "crt")).returncode, 1)
 
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""

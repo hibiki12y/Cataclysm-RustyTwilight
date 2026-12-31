@@ -272,8 +272,8 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 
 #[derive(Clone)]
 pub struct Campaign<'a> {
-    /// The lessons of the tutorial game. A real campaign has none.
-    pub(crate) tutorial: Option<super::tutorial::Tutorial>,
+    /// The chapter of the tutorial. A real campaign has none.
+    pub(crate) tutorial: Option<&'static super::tutorial::Chapter>,
     pub(crate) rules: CampaignRules,
     pub(crate) powers: super::PowerOptions,
     pub(crate) powers_report: Option<crate::controls::PowersReport>,
@@ -292,33 +292,51 @@ pub struct Campaign<'a> {
     pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
     pub(crate) craft_report: Option<crt_core::crafting::CraftReport>,
     pub(crate) start_site: Option<SiteStart<'a>>,
+    /// Regenerate a safe landing on the selected floor before adding companions.
+    pub(crate) protect_start: bool,
+    /// Excess profession equipment travels only as far as the starting floor.
+    pub(super) starting_gear: Vec<u64>,
+    /// What a packed start left on the ground for want of room. The first
+    /// message names it.
+    pub(super) tumbled: Vec<u64>,
+    /// The original pairs stay fixed when a gun is drawn or dropped.
+    pub(crate) starting_holsters: Vec<(u64, u64)>,
+    /// Loading a spare into a gun does not change the original pouch pairs.
+    pub(crate) starting_pouches: Vec<(u64, u64)>,
+    /// Switching on a device or replacing its cell keeps this original pair.
+    pub(crate) starting_cells: Vec<(u64, u64)>,
+    /// The issued load stays the same after firing or reloading.
+    pub(crate) capped_loads: Vec<(u64, u16)>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
+    /// The profession started with everything inside that BN puts there.
+    pub(crate) packed_start: bool,
     pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     pub(crate) frontier_spawns: bool,
+    /// The start was dressed before garments could share a layer.
+    pub(crate) single_layers: bool,
     gates: [Point; 4],
+    /// Uses absolute native areas for travel and restore, including new scenarios.
     pub(super) imported: bool,
+    pub(crate) scenario_world: bool,
     names: BTreeMap<RegionCoord, String>,
 }
 
 impl<'a> Campaign<'a> {
     pub(super) fn new(
-        seed: u64,
+        plan: Frontier,
         maps: &'a MapLibrary,
         valley: &Map,
-        clock_start: super::ClockStart,
+        (clock_start, calendar): (super::ClockStart, crt_core::Calendar),
         rules: CampaignRules,
         imported: bool,
-        frontier_spawns: bool,
     ) -> Result<Self> {
-        let plan = Frontier::new(seed)
-            .with_wave(rules.wave())
-            .with_frontier_spawns(frontier_spawns);
+        let plan = plan.with_wave(rules.wave());
         let mut gates = [Point { x: 0, y: 0 }; 4];
         if !imported {
             for (gate, dir) in gates.iter_mut().zip(SIDES) {
@@ -330,9 +348,11 @@ impl<'a> Campaign<'a> {
         Ok(Self {
             tutorial: None,
             imported,
+            scenario_world: false,
             rules,
             hazard: None,
             character: None,
+            packed_start: false,
             quest_giver: None,
             quest_id: None,
             field_route: BTreeMap::new(),
@@ -349,26 +369,28 @@ impl<'a> Campaign<'a> {
             work_report: None,
             craft_report: None,
             start_site: None,
+            protect_start: false,
+            starting_gear: Vec::new(),
+            tumbled: Vec::new(),
+            starting_holsters: Vec::new(),
+            starting_pouches: Vec::new(),
+            starting_cells: Vec::new(),
+            capped_loads: Vec::new(),
             building: None,
             options: None,
             ranged_kit: None,
-            calendar: clock_start.resolve()?,
+            calendar,
             clock_start,
             maps,
             plan,
-            frontier_spawns,
+            frontier_spawns: plan.frontier_spawns(),
+            single_layers: false,
             gates,
             names: BTreeMap::from([(
                 RegionCoord::VALLEY,
                 if imported { "bn_world" } else { "valley" }.to_owned(),
             )]),
         })
-    }
-
-    /// Turn a new campaign into the tutorial game.
-    pub(super) fn tutorial(&mut self) {
-        self.imported = false;
-        self.tutorial = Some(Default::default());
     }
 
     pub(crate) fn starts_away(&self) -> bool {
@@ -411,7 +433,7 @@ impl<'a> Campaign<'a> {
             return None;
         }
         let i = SIDES.iter().position(|&d| d == dir)?;
-        let next = coord.neighbor(dir)?;
+        let next = self.plan.neighbor(coord, dir)?;
         if let Some(building) = self.building_at(coord) {
             building.gate(dir)?;
         }
@@ -502,7 +524,7 @@ impl<'a> Campaign<'a> {
         Ok((world, region.map_id))
     }
 
-    /// Whether this campaign wraps an imported BN world rather than generated maps.
+    /// Whether this campaign uses the native BN area graph.
     pub(crate) fn is_imported(&self) -> bool {
         self.imported
     }
@@ -532,6 +554,10 @@ impl<'a> Campaign<'a> {
                     .map(|w| (w, None));
             }
             let level = LevelCoord::from_zone_id(id).context("invalid campaign zone")?;
+            ensure!(
+                self.plan.allows_region(level.region),
+                "outside the starting overmap"
+            );
             if level.z != 0 {
                 if let Some(building) = self.building_at(level.region) {
                     return building.fresh(level.z).map(|w| (w, None));
@@ -543,6 +569,10 @@ impl<'a> Campaign<'a> {
             }
         }
         let coord = RegionCoord::from_zone_id(id).context("noncanonical region id")?;
+        ensure!(
+            self.plan.allows_region(coord),
+            "outside the starting overmap"
+        );
         let (world, name) = self.generate_for_restore(data, coord)?;
         Ok((world, Some((coord, name))))
     }
@@ -720,7 +750,17 @@ impl Mission<'_> {
             return Ok(());
         }
         let hazard = c.hazard;
+        let named_start = c.options.as_ref().is_some_and(|o| o.map_start);
+        if c.protect_start {
+            self.world.clear_starting_monsters(self.world.player())?;
+        }
+        self.world.unpack_starting_gear(&c.starting_gear)?;
+        c.starting_gear.clear();
         self.populate_residents()?;
+        if named_start {
+            self.world
+                .bring_starting_companions(self.seed().context("missing world seed")?)?;
+        }
         if let Some((kind, level)) = hazard {
             self.world.add_field(self.world.player(), kind, level)?;
         }
@@ -762,6 +802,22 @@ impl Mission<'_> {
         Ok(())
     }
 
+    /// Whether a step to `dir` would leave held furniture on a passage that
+    /// the earlier campaigns need. BN lets it stand anywhere.
+    pub(crate) fn furniture_would_block(&self, dir: Direction) -> bool {
+        if self.campaign.is_none() || self.scenario_world() {
+            return false;
+        }
+        let Some((to, furniture)) = self.world.furniture_destination(dir) else {
+            return false;
+        };
+        self.world.map().at(to).is_some_and(|mut cell| {
+            cell.furniture = Some(furniture);
+            self.check_access(cell.move_cost().is_some(), cell, to)
+                .is_err()
+        })
+    }
+
     pub fn one_way_ascent(&self) -> bool {
         self.campaign
             .as_ref()
@@ -770,7 +826,8 @@ impl Mission<'_> {
     }
 
     pub(crate) fn stair_guide_enabled(&self) -> bool {
-        self.world.elevation() != 0
+        !self.scenario_world()
+            && self.world.elevation() != 0
             && self
                 .campaign
                 .as_ref()
@@ -795,8 +852,10 @@ impl Mission<'_> {
         let Some(c) = &self.campaign else {
             return false;
         };
-        if c.tutorial.is_some() {
-            return self.tutorial_can_climb(dir);
+        if let Some(stairs) = self.world.vehicle_stairs(dir) {
+            return stairs.is_ok()
+                && !self.phase.finished()
+                && self.world.active_explosives().is_empty();
         }
         if c.imported {
             return c.rules >= CampaignRules::NativeFloors
@@ -902,7 +961,8 @@ impl Mission<'_> {
     pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
         let world = &self.world;
         let here = world.map().at(world.player());
-        !world.active_explosives().is_empty() && here.is_some_and(|cell| dir.available(cell))
+        !world.active_explosives().is_empty()
+            && (here.is_some_and(|cell| dir.available(cell)) || world.vehicle_stairs(dir).is_some())
     }
 
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
@@ -936,8 +996,8 @@ impl Mission<'_> {
                 || self.world.is_bare_floor(self.world.active_zone())
                 || !self.authored_stairs(dir)
         });
-        if c.tutorial.is_some() {
-            self.tutorial_stairs()?;
+        if let Some(_stairs) = self.world.vehicle_stairs(dir) {
+            self.climb_vehicle(dir)?;
         } else if c.imported {
             self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
@@ -956,6 +1016,49 @@ impl Mission<'_> {
         self.finish_floor_change(before)
     }
 
+    /// Go to the next deck of the vehicle. A map can describe the floor on
+    /// which that deck lies.
+    fn climb_vehicle(&mut self, dir: Vertical) -> Result<()> {
+        let c = self.campaign.as_ref().context("no campaign")?;
+        let described = self
+            .world
+            .described_deck_floor()
+            .filter(|_| dir == Vertical::Up);
+        let fresh = match described {
+            None => None,
+            Some(at) if at.region == RegionCoord::VALLEY => {
+                anyhow::bail!("the floor of the upper deck cannot be visited")
+            }
+            Some(at) => Some(match c.building_at(at.region) {
+                Some(building) => building.unvisited(&mut self.world, at.z)?,
+                None => {
+                    let data = self.world.map().catalog();
+                    c.plan.generate_level(data, c.maps, at)?.world
+                }
+            }),
+        };
+        self.world.climb_vehicle(dir, Some(c.maps), fresh)
+    }
+
+    /// The floors on the panel of the lift whose controls are at `at`.
+    pub(crate) fn lift_floors(&self, at: Point) -> Vec<crt_core::LiftFloor> {
+        match self.campaign.as_ref().filter(|c| c.imported) {
+            Some(c) if !self.phase.finished() => self.world.lift_floors(c.maps, at),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn ride_lift(&mut self, z: i8) -> Result<()> {
+        ensure!(!self.phase.finished(), "the game is over");
+        let mut next = self.clone();
+        let before = self.world.elapsed_moves();
+        let c = next.campaign.as_ref().context("no campaign")?;
+        next.world.ride_lift(c.maps, z)?;
+        next.finish_floor_change(before)?;
+        *self = next;
+        Ok(())
+    }
+
     fn finish_floor_change(&mut self, before: u64) -> Result<()> {
         self.populate_residents()?;
         self.clear_work_reports();
@@ -971,14 +1074,65 @@ impl Mission<'_> {
         self.campaign.as_ref()?.character.as_deref()
     }
 
+    pub(crate) fn tumbled(&self) -> &[u64] {
+        self.campaign.as_ref().map_or(&[], |c| &c.tumbled)
+    }
+
+    pub(crate) fn starting_holsters(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_holsters)
+    }
+
+    pub(crate) fn starting_pouches(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_pouches)
+    }
+
+    pub(crate) fn starting_cells(&self) -> &[(u64, u64)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.starting_cells)
+    }
+
+    pub(crate) fn packed_start(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.packed_start)
+    }
+
+    pub(crate) fn capped_loads(&self) -> &[(u64, u16)] {
+        self.campaign.as_ref().map_or(&[], |c| &c.capped_loads)
+    }
+
+    pub(crate) fn character_options(&self) -> Option<&crt_core::character::CharacterOptions> {
+        self.campaign.as_ref()?.options.as_ref()
+    }
+
+    pub(crate) fn survivor_name(&self) -> Option<&str> {
+        self.character_options()?.name.as_deref()
+    }
+
     pub fn training(&self) -> Option<&crt_core::character::Training> {
         self.world.training()
     }
 
     pub fn region_coord(&self) -> RegionCoord {
+        if self.scenario_world() {
+            let [x, y] = self.world.atlas_position();
+            return RegionCoord::new(x, y);
+        }
         self.world
             .level_coord()
             .map_or(RegionCoord::VALLEY, |c| c.region)
+    }
+
+    /// A multi-storey starting building occupies the region east of the
+    /// central map. Its name stays with that region when the player leaves.
+    pub(crate) fn scenario_region(&self) -> Option<RegionCoord> {
+        if let Some([x, y, _]) = self.world.scenario_origin() {
+            return Some(RegionCoord::new(x, y));
+        }
+        let campaign = self.campaign.as_ref()?;
+        campaign.options.as_ref().filter(|o| o.map_start)?;
+        Some(if campaign.building.is_some() {
+            Building::REGION
+        } else {
+            RegionCoord::VALLEY
+        })
     }
 
     pub(crate) fn bn_world(&self) -> Option<&crt_core::BnSave> {
@@ -990,12 +1144,16 @@ impl Mission<'_> {
     }
 
     pub fn region_kind(&self) -> RegionKind {
-        self.campaign
-            .as_ref()
-            .map_or(RegionKind::Valley, |c| c.plan.kind(self.region_coord()))
+        self.kind_of(self.region_coord())
     }
 
     pub fn region_name(&self) -> &str {
+        if self.scenario_world() {
+            return self
+                .world
+                .drawn_terrain(self.world.player())
+                .unwrap_or("unknown");
+        }
         if SiteStairs::lab_depth(self.world.active_zone()).is_some() {
             return self
                 .campaign
@@ -1034,13 +1192,53 @@ impl Mission<'_> {
     }
 
     pub(crate) fn kind_of(&self, coord: RegionCoord) -> RegionKind {
+        if self.scenario_world() {
+            let id = self
+                .world
+                .scenario_terrain([coord.x, coord.y, 0])
+                .unwrap_or_default();
+            return if id.starts_with("road_") || id.starts_with("bridge_") {
+                RegionKind::Road
+            } else if id.starts_with("house_") || id.starts_with("s_") {
+                RegionKind::City
+            } else if id.is_empty()
+                || id == "field"
+                || ["forest", "lake_", "river_"]
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix))
+            {
+                RegionKind::Wilderness
+            } else {
+                RegionKind::Special
+            };
+        }
         self.campaign
             .as_ref()
             .map_or(RegionKind::Valley, |c| c.plan.kind(coord))
     }
 
+    pub(crate) fn is_rock_border(&self, coord: RegionCoord) -> bool {
+        if self.scenario_world() {
+            return self.world.scenario_terrain([coord.x, coord.y, 0]) == Some("rock_border");
+        }
+        self.campaign
+            .as_ref()
+            .is_some_and(|c| c.plan.is_rock_border(coord))
+    }
+
     /// Whether a map that was read shows the region at `coord`.
     pub(crate) fn map_shows(&self, coord: RegionCoord) -> bool {
+        if self.scenario_world() {
+            return self
+                .world
+                .scenario_terrain([coord.x, coord.y, 0])
+                .is_some_and(|id| {
+                    self.world.charts().any(|chart| {
+                        chart.covers([coord.x, coord.y])
+                            && crt_core::overmap::any_target(&chart.terrain, id)
+                    })
+                });
+        }
         let campaign = self.campaign.as_ref().filter(|c| !c.imported);
         campaign.is_some_and(|c| {
             let catalog = self.world.map().catalog();
@@ -1052,16 +1250,17 @@ impl Mission<'_> {
     }
 
     pub fn neighbor_kind(&self, dir: Direction) -> Option<RegionKind> {
-        Some(
-            self.campaign
-                .as_ref()
-                .filter(|c| !c.imported)?
-                .plan
-                .kind(self.region_coord().neighbor(dir)?),
-        )
+        if self.scenario_world() {
+            return Some(self.kind_of(self.region_coord().neighbor(dir)?));
+        }
+        let plan = self.campaign.as_ref().filter(|c| !c.imported)?.plan;
+        Some(plan.kind(plan.neighbor(self.region_coord(), dir)?))
     }
 
     pub fn road(&self, dir: Direction) -> bool {
+        if self.scenario_world() {
+            return self.neighbor_kind(dir) == Some(RegionKind::Road);
+        }
         self.campaign
             .as_ref()
             .is_some_and(|c| !c.imported && c.plan.road(self.region_coord(), dir))
@@ -1084,12 +1283,12 @@ impl Mission<'_> {
         if campaign.imported {
             return self.world.step_autodrive(id);
         }
-        let zone = self.world.active_zone().to_owned();
+        let zone = self.world.wheels_zone().to_owned();
         let stop = self
             .world
             .step_autodrive_with_frontier(id, &campaign.plan, campaign.maps)?;
-        if self.world.active_zone() != zone {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+        if self.world.wheels_zone() != zone {
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             if !campaign.names.contains_key(&coord) {
                 let data = self.world.map().catalog();
@@ -1105,7 +1304,8 @@ impl Mission<'_> {
     pub(crate) fn road_beyond(&self, at: Point) -> Option<(String, Point)> {
         let campaign = self.campaign.as_ref().filter(|c| !c.imported)?;
         let coord = self.region_coord();
-        let map = self.world.map();
+        let world = &self.world;
+        let map = world.zone_map(world.wheels_zone()).unwrap_or(world.map());
         SIDES.into_iter().find_map(|dir| {
             let next = coord.neighbor(dir)?;
             let gate = campaign.plan.exit(coord, map, dir)?;
@@ -1123,6 +1323,9 @@ impl Mission<'_> {
     ) -> Result<crt_core::vehicles::VehicleReport> {
         let campaign = self.campaign.as_mut().context("not a campaign")?;
         if campaign.imported {
+            if campaign.scenario_world {
+                return self.world.drive_scenario_vehicle(campaign.maps, action);
+            }
             if campaign.rules >= CampaignRules::NativeTransport {
                 return self.world.drive_native_vehicle(action);
             }
@@ -1136,7 +1339,7 @@ impl Mission<'_> {
                     campaign.building_at(at).map(|b| SIDES.map(|d| b.gate(d)))
                 })?;
         if let Some(name) = &report.new_region {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             campaign.names.insert(coord, name.clone());
         }
@@ -1156,17 +1359,36 @@ impl Mission<'_> {
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();
         if let Some(campaign) = next.campaign.as_ref().filter(|c| c.imported) {
-            // Ground that BN never saved is drawn once the survivor sets out for it.
-            next.world.draw_native_neighbor(campaign.maps, dir)?;
             let before = next.world.elapsed_moves();
-            if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
-                next.world.ride_native_horizontal(dir)?;
+            let outcome = if campaign.scenario_world && next.world.struggle_before_crossing(dir) {
+                Outcome::Waited
             } else {
-                next.world.travel_native_horizontal(dir)?;
-            }
-            next.populate_residents()?;
+                // A failed escape must not generate the neighboring area.
+                next.world.draw_native_neighbor(campaign.maps, dir)?;
+                let closed =
+                    campaign.scenario_world && next.region_exit(dir) != Some(next.world.player());
+                if closed || next.world.scenario_melee_target(dir) {
+                    // Generation can reveal an occupant, a door or a wall on
+                    // the exact landing. A swing and a door are paid steps, and
+                    // the survivor stays on this map.
+                    let result = next.world.apply(crt_core::Action::Step(dir));
+                    if result == Outcome::Blocked {
+                        self.last = Some((result, 0));
+                        return Ok(());
+                    }
+                    result
+                } else {
+                    if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
+                        next.world.ride_native_horizontal(dir)?;
+                    } else {
+                        next.world.travel_native_horizontal(dir)?;
+                    }
+                    next.populate_residents()?;
+                    Outcome::Moved
+                }
+            };
             next.clear_work_reports();
-            next.last = Some((Outcome::Moved, next.world.elapsed_moves() - before));
+            next.last = Some((outcome, next.world.elapsed_moves() - before));
             if next.world.hp() == 0 {
                 next.phase = Phase::Dead;
             }

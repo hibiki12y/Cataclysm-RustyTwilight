@@ -17,9 +17,8 @@ use crate::{
         death::KillCredit,
         gates,
     },
-    AttackReport, Combatant, Direction, HitResult, Point, MOVES_PER_TURN,
+    AttackReport, Combatant, Direction, HitResult, MonsterAttitude, Point, MOVES_PER_TURN,
 };
-use std::sync::Arc;
 
 /// Parked places that get turns, the nearest first.
 pub const OFFSCREEN_ZONES: usize = 4;
@@ -52,17 +51,49 @@ impl<'a> World<'a> {
 
     /// The survivor leaves the active place for `to`.
     pub(in crate::world) fn park_offscreen(&mut self, to: &str) {
+        if let Some(state) = &mut self.lifecycle {
+            state.offscreen.remove(to);
+        }
+        self.begin_offscreen(self.active_zone().to_owned());
+    }
+
+    /// A newly visible neighboring area starts its own clock. It does not
+    /// inherit the time or the movement credit of any other parked area.
+    pub(in crate::world) fn begin_offscreen(&mut self, id: String) {
         if !self.offscreen_runs() {
             return;
         }
-        let from = self.active_zone().to_owned();
         let start = Offscreen {
             ticked: floor_second(self.elapsed_moves),
             left: OFFSCREEN_TURNS,
         };
         if let Some(state) = &mut self.lifecycle {
-            state.offscreen.remove(to);
-            state.offscreen.insert(from, start);
+            state.offscreen.insert(id, start);
+        }
+    }
+
+    /// The floor below a running vehicle does not stop while the survivor is
+    /// on one of its upper decks.
+    fn follow_ride(&mut self) {
+        let Some(ground) = self.ride_below().map(|v| v.zone.clone()) else {
+            return;
+        };
+        if self.zones.parked.contains_key(&ground) {
+            self.begin_missing_clock(ground);
+        }
+    }
+
+    fn begin_missing_clock(&mut self, ground: String) {
+        if !self.offscreen_runs() {
+            return;
+        }
+        let ticked = floor_second(self.elapsed_moves);
+        if let Some(state) = &mut self.lifecycle {
+            let clock = state.offscreen.entry(ground).or_insert(Offscreen {
+                ticked,
+                left: OFFSCREEN_TURNS,
+            });
+            clock.left = OFFSCREEN_TURNS;
         }
     }
 
@@ -113,6 +144,7 @@ impl<'a> World<'a> {
     /// Run every second that has passed up to `until`.
     pub(in crate::world) fn advance_offscreen(&mut self, until: u64) {
         let until = floor_second(until);
+        self.follow_ride();
         let due = self
             .lifecycle
             .as_ref()
@@ -155,11 +187,13 @@ impl<'a> World<'a> {
     /// square where the survivor will come back stays reserved.
     fn offscreen_turn(&mut self, id: &str, at: u64) {
         // Pursuers belong to their passage until they give up.
-        let pursuing: Vec<usize> = self
+        let mut pursuing: Vec<usize> = self
             .lifecycle
             .as_ref()
             .and_then(|s| s.pursuits.get(id))
             .map_or_else(Vec::new, |p| p.slots.clone());
+        // Adjacent attackers earned their moves in the live turn loop.
+        pursuing.extend(self.edge_attackers_in(id));
         if self.zones.parked.get(id).map_or(true, |z| {
             z.monsters
                 .iter()
@@ -167,43 +201,20 @@ impl<'a> World<'a> {
         }) {
             return;
         }
-        let Some(mut floor) = self.zones.parked.remove(id) else {
-            return;
-        };
-        let zone = Arc::make_mut(&mut floor);
-        let ground = std::mem::replace(&mut zone.ground, crate::world::items::Ground::empty());
-        let ground = self.items.change_ground(ground);
-        std::mem::swap(&mut self.map, &mut zone.map);
-        std::mem::swap(&mut self.zombies, &mut zone.monsters);
-        std::mem::swap(&mut self.player, &mut zone.player);
-        let active = self.zones.active.replace(id.to_owned());
-        // The ridden slot belongs to the active floor, never to the parked one.
-        let mounts = self.mounts.take();
-        // A death cloud and a smoke screen belong to the floor they are on.
-        self.swap_parked_fields(id);
-        let now = std::mem::replace(&mut self.elapsed_moves, at);
-
-        let actors: Vec<usize> = self
-            .zombies
-            .iter()
-            .filter(|m| self.takes_part(m, &pursuing, at))
-            .map(|m| m.spawn_index)
-            .take(OFFSCREEN_MONSTERS)
-            .collect();
-        for slot in actors {
-            self.offscreen_act(slot, &pursuing, at);
-        }
-
-        self.elapsed_moves = now;
-        self.swap_parked_fields(id);
-        self.mounts = mounts;
-        self.zones.active = active;
-        let zone = Arc::make_mut(&mut floor);
-        std::mem::swap(&mut self.player, &mut zone.player);
-        std::mem::swap(&mut self.zombies, &mut zone.monsters);
-        std::mem::swap(&mut self.map, &mut zone.map);
-        zone.ground = self.items.change_ground(ground);
-        self.zones.parked.insert(id.to_owned(), floor);
+        self.with_parked_area(id, |world| {
+            let now = std::mem::replace(&mut world.elapsed_moves, at);
+            let actors: Vec<usize> = world
+                .zombies
+                .iter()
+                .filter(|m| world.takes_part(m, &pursuing, at))
+                .map(|m| m.spawn_index)
+                .take(OFFSCREEN_MONSTERS)
+                .collect();
+            for slot in actors {
+                world.offscreen_act(slot, &pursuing, at);
+            }
+            world.elapsed_moves = now;
+        });
     }
 
     /// Whether a parked monster walks and fights on its own. Followers,
@@ -217,8 +228,7 @@ impl<'a> World<'a> {
         {
             return false;
         }
-        m.summon.is_none()
-            && !m.is_hallucination()
+        !m.is_passing()
             && !m.on_survivors_side()
             && m.mission_pet.is_none()
             && !m.rescue_dog
@@ -270,6 +280,26 @@ impl<'a> World<'a> {
             })
     }
 
+    /// The nearest square of the running vehicle that carries the survivor
+    /// upstairs, if this monster hunts them and sees that square.
+    fn offscreen_ride(&self, index: usize) -> Option<Point> {
+        let ride = self.ride_below().filter(|v| v.zone == self.active_zone())?;
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        let sight = def.vision_day.max(def.vision_night);
+        let away = |p: &Point| (gap(actor.position, *p), p.y, p.x);
+        ride.parts
+            .iter()
+            .filter_map(|p| ride.position(p.offset))
+            .min_by_key(away)
+            .filter(|&p| {
+                let far = gap(actor.position, p);
+                (2..=sight).contains(&far)
+                    && actor.attitude_at_distance(far, false) == MonsterAttitude::Attack
+                    && self.map.sees(actor.position, p)
+            })
+    }
+
     fn offscreen_act(&mut self, slot: usize, pursuing: &[usize], at: u64) {
         let Some(index) = self.monster_index(slot) else {
             return;
@@ -302,6 +332,13 @@ impl<'a> World<'a> {
         let fixed = self.zombies[index].has_monster_flag("IMMOBILE")
             || self.zombies[index].has_monster_flag("STATIONARY");
         let Some(enemy) = self.offscreen_enemy(index, pursuing, at) else {
+            // The survivor upstairs is out of reach, but not the vehicle.
+            if let Some(ride) = self.offscreen_ride(index).filter(|_| !fixed) {
+                let step = self
+                    .pursuit_step(&self.zombies[index], ride)
+                    .filter(|&(p, _)| self.offscreen_step(index, p).is_some());
+                return self.offscreen_move(index, step);
+            }
             // BN stumbles one turn in ten.
             if fixed || !self.zombies[index].spend(MOVES_PER_TURN) {
                 return false;

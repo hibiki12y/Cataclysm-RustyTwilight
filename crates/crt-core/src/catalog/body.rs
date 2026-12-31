@@ -229,6 +229,9 @@ pub struct ArmorStats {
     portions: Option<Portions>,
 }
 
+/// The flag of an armor plate, which is also the id of the slot it needs.
+pub(crate) const ARMOR_PLATE: &str = "ARMOR_PLATE";
+
 /// BN equipment that needs rules which CRT's plain clothing does not have.
 fn modular(def: &ItemDefinition) -> bool {
     def.flags.iter().any(|flag| {
@@ -238,7 +241,7 @@ fn modular(def: &ItemDefinition) -> bool {
                 | "POWERARMOR_EXTERNAL"
                 | "POWERARMOR_PLATING"
                 | "POWERARMOR_MOD"
-                | "ARMOR_PLATE"
+                | ARMOR_PLATE
                 | "BLOCK_WHILE_WORN"
         )
     })
@@ -254,6 +257,26 @@ impl ArmorStats {
             encumbrance: 0,
             max_encumbrance: None,
             parts: [false; BodyPart::ALL.len()],
+            hand_armor: None,
+            feet: None,
+            suit_contact: [false; 3],
+            portions: None,
+        }
+    }
+
+    /// BN wearable firearm without `islot_armor` (e.g. a gun fitted with
+    /// `shoulder_strap`, `pistol_lanyard`, or `belt_clip`): covers the torso,
+    /// offers no protection, and computes encumbrance (`volume / 750 ml`) and
+    /// average coverage (`min(volume / 500 ml, 100)`) from its current volume.
+    pub(crate) fn slung_gun(volume_ml: u64) -> Self {
+        let mut parts = [false; BodyPart::ALL.len()];
+        parts[BodyPart::Torso as usize] = true;
+        Self {
+            protection: 0,
+            coverage: (volume_ml / 500).min(100) as u8,
+            encumbrance: (volume_ml / 750).min(u64::from(u16::MAX)) as u16,
+            max_encumbrance: None,
+            parts,
             hand_armor: None,
             feet: None,
             suit_contact: [false; 3],
@@ -539,17 +562,15 @@ impl ArmorStats {
 
     /// Every other garment that BN lets a person wear: a holster on "either"
     /// leg, a belt with no coverage, a ring that covers nothing. A sided name
-    /// is the left limb, as for power armor. Armor plates, mounted pieces,
-    /// splints and pet armor keep their own rules.
+    /// is the left limb, as for power armor. An armor plate also needs a
+    /// carrier, which the world asks for. Mounted pieces, splints and pet
+    /// armor keep their own rules.
     pub(super) fn plain(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
         let special = def.flags.iter().any(|flag| {
-            matches!(flag.as_str(), "ARMOR_PLATE" | "SPLINT" | "IS_PET_ARMOR")
+            matches!(flag.as_str(), "SPLINT" | "IS_PET_ARMOR")
                 || flag.starts_with("POWERARMOR_") && flag != "POWERARMOR_COMPATIBLE"
         });
-        if special
-            || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
-            || record.get("consumed_slots").is_some()
-        {
+        if special || record.get("consumed_slots").is_some() {
             return Ok(None);
         }
         let mut portions = match record.get("armor_portion_data") {
@@ -610,7 +631,7 @@ impl ArmorStats {
             .flags
             .iter()
             .any(|f| f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE");
-        if !power || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+        if !power {
             return Ok(None);
         }
         if let Some(portions) = record.get("armor_portion_data") {

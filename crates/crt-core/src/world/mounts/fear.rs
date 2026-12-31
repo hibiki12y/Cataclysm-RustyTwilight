@@ -60,7 +60,7 @@ impl World<'_> {
     pub fn enable_native_mount_fear(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
-                && self.map.native.is_some()
+                && self.companion_rules_open()
                 && self.mounted_travel_enabled()
                 && self.combat_effects_enabled()
                 && !self.native_mount_fear_enabled(),
@@ -149,7 +149,11 @@ impl World<'_> {
     }
 
     pub fn knocked_down(&self) -> bool {
-        self.native_mount_fear_enabled() && !self.is_riding() && self.downed_at(self.elapsed_moves)
+        self.native_mount_fear_enabled()
+            && self.downed_at(self.elapsed_moves)
+            && (!self.is_riding()
+                // An overloaded mount gives way under its rider.
+                || self.in_wave(crate::world::gates::CARRY_OVERLOAD) && self.crushed_by_load())
     }
 
     /// BN tries to stand immediately on forced dismount. If that fails,
@@ -361,6 +365,7 @@ impl World<'_> {
         if landings.is_empty() {
             return;
         }
+        self.drop_furniture_grip();
         let dodge = self.fall_dodge(now);
         let rolls = &mut self.mount_fear_mut().expect("fear rules").rolls;
         let to = landings[rolls.below(landings.len() as u64) as usize];

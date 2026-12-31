@@ -1,6 +1,6 @@
 use super::super::*;
 use super::{chance, HOUR};
-use crate::{Calendar, Catalog, MapSpec, Wave};
+use crate::{gates, Calendar, Catalog, MapSpec, Wave};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -34,6 +34,113 @@ fn data(density: f64) -> &'static (Catalog, CommunityCatalog) {
 
 fn at(x: u16, y: u16) -> Point {
     Point { x, y }
+}
+
+fn opener_room() -> Result<World<'static>> {
+    let things = crate::catalog::checkout::data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(48); 48], "fill_ter": "t_floor"
+    }))?;
+    let mut world = World::new(spec.build(things)?, at(34, 34))?;
+    world.enable_wave(Wave::CURRENT)?;
+    world.enable_community(&things.community_catalog()?.standard())?;
+    world.enable_mission_events(None)?;
+    Ok(world)
+}
+
+/// Compare the doctor and common-class draws with installed NPC data.
+/// Recreate each new class before restoring its name, gear and quest.
+#[test]
+fn scenario_resident_is_seeded_and_offers_an_opener() -> Result<()> {
+    let initial = opener_room()?;
+    let mut classes = BTreeSet::new();
+    let mut missions = BTreeSet::new();
+    for seed in 0..16 {
+        let mut world = initial.clone();
+        world.start_scenario_resident(seed, None)?;
+        let resident = world.npc(1).unwrap();
+        let template = &world.community.as_ref().unwrap().data.templates()[&resident.template];
+        assert_eq!(resident.template, super::OPENER);
+        assert_eq!(resident.position, at(33, 33));
+        assert_eq!(resident.faction, "no_faction");
+        assert_eq!(resident.duty, Duty::Guard);
+        assert_eq!(template.chat, "TALK_SHELTER");
+        assert!(!resident.hostile && !resident.name.is_empty());
+        let class = &template.class;
+        assert!(
+            matches!(class.as_str(), "NC_NONE" | "NC_DOCTOR")
+                || initial.community.as_ref().unwrap().data.classes()[class].common
+        );
+        let quest = world.npc_quest(1).unwrap();
+        assert!(quest.events.rewards.opener);
+        assert!(!quest.uses_mission_route());
+        missions.insert(quest.id.clone());
+        if classes.insert(class.clone()) {
+            let mut loaded = initial.clone();
+            loaded.start_scenario_resident(seed, None)?;
+            loaded.restore_snapshot(&world.snapshot()?, |_| unreachable!())?;
+            assert_eq!(bytes(&world), bytes(&loaded));
+        }
+    }
+    assert!(classes.contains("NC_DOCTOR"));
+    assert!(classes.len() > 2, "{classes:?}");
+    assert!(missions.len() > 1);
+    Ok(())
+}
+
+/// Older web saves used a fixed scavenger north of this survivor.
+/// Rebuild that start through the scenario dispatcher and restore its snapshot.
+#[test]
+fn older_shelter_saves_keep_the_original_scavenger() -> Result<()> {
+    let mut original = opener_room()?;
+    let mut loaded = original.clone();
+    original.spawn_npc("NPC_evac_shelter_survivor", at(34, 33))?;
+    let characters = loaded.map().catalog().character_catalog()?;
+    loaded.apply_scenario_start(
+        &characters.scenarios["evacuee"],
+        &characters.professions["unemployed"],
+        1,
+        None,
+    )?;
+    assert_eq!(bytes(&loaded), bytes(&original));
+    loaded.restore_snapshot(&original.snapshot()?, |_| unreachable!())?;
+    assert_eq!(bytes(&loaded), bytes(&original));
+    Ok(())
+}
+
+/// BN checks submaps relative to the overmap tile's northwest corner.
+/// Straddle its radius with an unrelated resident and leave the stairs free.
+#[test]
+fn nearby_resident_suppresses_only_the_extra_opening_npc() -> Result<()> {
+    let mut room = opener_room()?;
+    let mut near = room.clone();
+    near.spawn_npc("NPC_evac_shelter_survivor", at(12, 12))?;
+    near.start_scenario_resident(42, None)?;
+    assert_eq!(near.npcs().count(), 1);
+    room.spawn_npc("NPC_evac_shelter_survivor", at(11, 12))?;
+    room.start_scenario_resident(42, Some(at(33, 33)))?;
+    room.start_scenario_resident(42, None)?;
+    assert_eq!(room.npcs().count(), 2);
+    assert_eq!(room.npc(2).unwrap().template, super::OPENER);
+    assert_ne!(room.npc(2).unwrap().position, at(33, 33));
+    Ok(())
+}
+
+/// A profession's teammate occupies a free square but does not replace the
+/// scenario survivor. Both keep their own faction and duty.
+#[test]
+fn profession_team_and_opening_resident_coexist() -> Result<()> {
+    let mut world = opener_room()?;
+    world.start_profession_followers(&["NC_DOCTOR".into()], 42, None, false)?;
+    world.start_scenario_resident(42, None)?;
+    let teammate = world.npc(1).unwrap();
+    let resident = world.npc(2).unwrap();
+    assert_ne!(teammate.position, resident.position);
+    assert_eq!(teammate.faction, "your_followers");
+    assert_eq!(teammate.duty, Duty::Follow);
+    assert_eq!(resident.faction, "no_faction");
+    assert_eq!(resident.duty, Duty::Guard);
+    Ok(())
 }
 
 /// A room with a wall that hides its eastern half.
@@ -123,6 +230,71 @@ fn people_arrive_out_of_sight_with_a_mission() {
     }
     let names: BTreeSet<_> = people.iter().map(|n| &n.name).collect();
     assert_eq!(names.len(), people.len());
+}
+
+/// The same start and days under two waves. A Korean player has a name from
+/// BN's Korean list for each arrival in a new world only. A world that began
+/// before the rule shows the names its player knows. The rule must not change
+/// anything else, so the two saves differ in the number of the wave alone, and
+/// a restored game gives the same names again.
+#[test]
+fn arrivals_of_new_worlds_have_a_korean_name_to_show() {
+    let play = |wave: u16| {
+        let mut w = fresh(2.0, false);
+        w.enable_wave(Wave::try_from(wave).unwrap()).unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_standing(7).unwrap();
+        w.start_random_npcs(true, 7).unwrap();
+        let start = w.clone();
+        hours(&mut w, 120);
+        (start, w)
+    };
+    let (mut loaded, new) = play(gates::NPC_KOREAN_NAMES);
+    let (_, old) = play(gates::NPC_KOREAN_NAMES - 1);
+    let state = |w: &World<'_>| {
+        let mut save: Value = serde_json::from_str(&bytes(w)).unwrap();
+        save.as_object_mut().unwrap().remove("wave").expect("wave");
+        save
+    };
+    assert_eq!(state(&new), state(&old));
+    loaded
+        .restore_snapshot(&new.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let list = super::Names::korean();
+    let mut shown = BTreeSet::new();
+    for npc in new.npcs() {
+        assert_eq!(old.korean_resident_name(&npc.name), npc.name);
+        let name = new.korean_resident_name(&npc.name);
+        let (given, family) = name.split_once(' ').unwrap();
+        let male = new.resident_is_man(npc);
+        assert!(
+            list.given[usize::from(male)].iter().any(|n| n == given),
+            "{name}"
+        );
+        assert!(list.family.iter().any(|n| n == family), "{name}");
+        assert_eq!(loaded.korean_resident_name(&npc.name), name);
+        assert!(shown.insert(name), "two people are {name}");
+    }
+    assert!(shown.len() >= 3);
+    assert_eq!(new.korean_resident_name("Somebody Else"), "Somebody Else");
+}
+
+/// Teammates of a profession and the resident of the first shelter roll their
+/// names in other places than later arrivals. They need a Korean name too,
+/// each a different one.
+#[test]
+fn people_of_the_start_have_a_korean_name_too() -> Result<()> {
+    let mut world = opener_room()?;
+    world.start_profession_followers(&["NC_DOCTOR"; 3].map(String::from), 42, None, false)?;
+    world.start_scenario_resident(42, None)?;
+    let names: BTreeSet<_> = world
+        .npcs()
+        .map(|n| world.korean_resident_name(&n.name))
+        .collect();
+    assert_eq!(names.len(), 4);
+    assert!(names.iter().all(|name| !name.is_ascii()), "{names:?}");
+    Ok(())
 }
 
 /// Put somebody next to the survivor, as if they had walked up.

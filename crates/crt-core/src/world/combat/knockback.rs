@@ -12,8 +12,8 @@ use crate::world::{
     death::KillCredit, gates, items::has_flag, mutations::attacks::Combo, ranged::BlastQueue,
 };
 use crate::{
-    BodyPart, BodySite, CombatCondition, DamageType, DamageUnit, Direction, HitResult, Outcome,
-    Point, Side, Technique, World, MOVES_PER_TURN,
+    BodyPart, BodySite, Cell, CombatCondition, DamageType, DamageUnit, Direction, HitResult,
+    Outcome, Point, Side, Technique, World, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 
@@ -318,10 +318,7 @@ impl World<'_> {
                 let end = origin.neighbor(dir)?;
                 Some((i32::from(end.x) - 1, i32::from(end.y) - 1))
             });
-        let away = (
-            i32::from(at.x) - i32::from(self.player.x),
-            i32::from(at.y) - i32::from(self.player.y),
-        );
+        let away = self.melee_delta(at);
         let throw = Throw::technique(t, away, aim, now, credit, rolls);
         self.combat_state().rolls = *rolls;
         let flung = self.hurl(Target::Monster(slot), throw, blasts);
@@ -352,7 +349,12 @@ impl World<'_> {
                 self.martial_effects(i, effects, now, rolls);
             }
         }
-        if primary && t.push.follow && moved && self.may_follow(flung.origin) {
+        if primary
+            && t.push.follow
+            && moved
+            && self.zones.edge.is_none()
+            && self.may_follow(flung.origin)
+        {
             self.arrive(flung.origin);
             self.refresh_senses();
         }
@@ -382,27 +384,38 @@ impl World<'_> {
     /// Whether the survivor steps after a thrown target, BN
     /// game::get_dangerous_tile and the tests of perform_technique.
     fn may_follow(&self, p: Point) -> bool {
+        self.hp > 0
+            && !self.is_riding()
+            && self.boarded_vehicle().is_none()
+            && self.free_square(p)
+            && !self.deep(p)
+            && !self.dangerous_walk(p)
+    }
+
+    /// Both a follow-up after a knockback and the NPC menu ask whether a
+    /// normal step would expose the survivor to a new, known hazard.
+    pub(in crate::world) fn dangerous_walk(&self, p: Point) -> bool {
         // A field of the kind that the survivor already stands in is no news.
         let field = self.harmful_field(p)
             && (!self.harmful_field(self.player)
                 || self
                     .fields_at(p)
                     .any(|(kind, _)| self.field_at(self.player, kind) == 0));
-        self.hp > 0
-            && !self.is_riding()
-            && self.boarded_vehicle().is_none()
-            && self.free_square(p)
-            && !self.deep(p)
-            && !field
-            && !self.dangerous_trap(p)
-            && !self.hurts_to_step(p)
+        field
+            || self.trap_on_the_way(p)
+            || (!self.vehicle_mount_flag(p, "BOARDABLE") && self.hurts_to_step(p))
     }
 
     /// ROUGH ground against thin footwear, or SHARP ground against a body
     /// that is not proof against a cut of 10.
-    fn hurts_to_step(&self, p: Point) -> bool {
-        let flag = |at, name| self.map.at(at).is_some_and(|c| has_flag(c, name));
-        let new = |name| flag(p, name) && !flag(self.player, name);
+    pub(in crate::world) fn hurts_to_step(&self, p: Point) -> bool {
+        self.map.at(p).is_some_and(|cell| self.ground_hurts(cell))
+    }
+
+    /// The same for a square of any area.
+    pub(in crate::world) fn ground_hurts(&self, cell: Cell<'_>) -> bool {
+        let here = self.map.at(self.player);
+        let new = |name| has_flag(cell, name) && !here.is_some_and(|c| has_flag(c, name));
         let foot = |side| match side {
             Side::Left => BodySite::FootL,
             Side::Right => BodySite::FootR,
@@ -854,8 +867,8 @@ impl World<'_> {
         flung
     }
 
-    /// The saved record of a monster that the survivor threw. The steps of
-    /// its path are checked with those of every other trajectory.
+    /// The saved record of a body that the survivor or a monster threw. The
+    /// steps of its path are checked with those of every other trajectory.
     pub(in crate::world) fn validate_thrown_body(
         &self,
         attack: &AttackReport,
@@ -1213,6 +1226,52 @@ mod tests {
         assert_eq!((flung.landing, w.player()), (p(2), p(1)));
     }
 
+    /// A game saved on the turn of a throw has to open again, whoever threw
+    /// and whoever flew: a hulk, a mech, a tendril, a technique or blast of
+    /// the survivor. Throw the survivor, a resident and a monster over open
+    /// floor, into a wall and into a crowd, and restore the save each time.
+    /// Hulks live through it, so no death has to be counted here.
+    #[test]
+    fn a_save_opens_after_any_throw() {
+        let (_, community) = checkout();
+        let throwers = [
+            Combatant::Player,
+            Combatant::Monster("mon_zombie_hulk".into()),
+            Combatant::Monster("mon_zombie_crushed_giant".into()),
+            Combatant::Monster("mon_mech_lifter".into()),
+        ];
+        for (row, crowd) in [("............", false), ("...#", false), ("........", true)] {
+            for (n, by) in throwers.iter().enumerate() {
+                for body in 0..3 {
+                    let person = "NPC_evac_shelter_survivor";
+                    let mut w = lane(row, if body == 0 { 2 } else { 0 }, 7 + n as u64);
+                    w.enable_community(community).unwrap();
+                    let flying = match body {
+                        0 => Target::Player,
+                        1 => Target::Resident(w.spawn_npc(person, p(2)).unwrap()),
+                        _ => {
+                            w.spawn_monster(p(2), "mon_zombie_hulk").unwrap();
+                            Target::Monster(w.zombies[0].spawn_index)
+                        }
+                    };
+                    if crowd {
+                        w.spawn_monster(p(4), "mon_zombie_hulk").unwrap();
+                        w.spawn_npc(person, p(6)).unwrap();
+                    }
+                    let mut copy = w.clone();
+                    let mut throw = east(200);
+                    throw.by = by.clone();
+                    hurl(&mut w, flying, throw);
+                    let log = w.combat_report().unwrap();
+                    assert!(log.attacks.iter().any(|a| a.trajectory.is_some()));
+                    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                        .unwrap_or_else(|e| panic!("{row} {crowd} {by:?} {body}: {e:#}"));
+                    assert_eq!(copy.combat_report(), w.combat_report());
+                }
+            }
+        }
+    }
+
     /// Loot that finds no room blocks the whole attack: the technique throw
     /// restores the world as it was, so no kill happens twice.
     #[test]
@@ -1275,5 +1334,26 @@ mod tests {
         let mut crowded = lane("......", 1, 1);
         crowded.spawn_monster(p(2), "mon_zombie").unwrap();
         assert!(!crowded.may_follow(p(2)), "occupied");
+    }
+
+    /// game::prompt_dangerous_tile and "Dive into the water?" ask before a
+    /// normal step. Put each kind of square beside the survivor. Plain floor
+    /// and a creature that attacks anyway need no question.
+    #[test]
+    fn a_step_names_what_bn_asks_about() {
+        use crate::{Direction::East, StepDanger, StepWarning};
+        assert!(lane("......", 1, 1).step_warning(East).is_none());
+        let sharp = lane(".._...", 1, 1);
+        let Some(StepWarning::Danger(found)) = sharp.step_warning(East) else {
+            panic!("SHARP");
+        };
+        assert!(matches!(found[..], [StepDanger::Ground(cell)] if has_flag(cell, "SHARP")));
+        let shore = lane("..~...", 1, 1);
+        assert!(matches!(shore.step_warning(East), Some(StepWarning::Water)));
+        let swimmer = lane(".~~...", 1, 1);
+        assert!(swimmer.step_warning(East).is_none(), "already in the water");
+        let mut enemy = lane(".._...", 1, 1);
+        enemy.spawn_monster(p(2), "mon_zombie").unwrap();
+        assert!(enemy.step_warning(East).is_none(), "an attack");
     }
 }

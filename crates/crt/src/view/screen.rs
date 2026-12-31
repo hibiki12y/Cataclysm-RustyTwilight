@@ -35,6 +35,12 @@ pub(super) fn painted_width(raw: &str) -> usize {
     lines.iter().map(|line| plain(line).width()).sum()
 }
 
+/// Remove ANSI colour codes from a painted line.
+pub(super) fn strip_color(raw: &str) -> String {
+    let (lines, _) = spans(raw);
+    lines.iter().map(|line| plain(line)).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Row {
     pub line: Line,
@@ -73,7 +79,7 @@ pub(crate) fn map_mode(game: &Session) -> bool {
 /// letters are text or actions.
 /// Variant of [`scrollable`] that reuses a precomputed panel row presence flag.
 pub(crate) fn scrollable_with(game: &Session, panel_has_rows: bool) -> bool {
-    if game.editing() {
+    if game.editing() || game.confirming_npc_action() {
         return false;
     }
     if game.mode.item_list() {
@@ -83,7 +89,8 @@ pub(crate) fn scrollable_with(game: &Session, panel_has_rows: bool) -> bool {
             && !game.menu.confirm_meal;
     }
     match game.mode {
-        Mode::Character | Mode::Homestead => true,
+        Mode::Character => true,
+        Mode::Homestead => !game.homestead.placing(),
         Mode::Crafting => game.mission.world.current_craft().is_none(),
         Mode::Powers | Mode::Tactics => true,
         Mode::Community => !game.community.field,
@@ -135,7 +142,9 @@ fn row_key(game: &Session, line: &str) -> Option<char> {
     let key = chars.next().filter(|_| chars.next().is_none())?;
     match game.mode {
         _ if game.start_menu_visible() => key.is_ascii_digit(),
-        Mode::Rest if game.alarm_menu => key.is_ascii_digit(),
+        Mode::Rest if game.alarm_menu => {
+            key.is_ascii_digit() || key == crate::controls::alarm::CANCEL
+        }
         Mode::Rest => game.wait_moves(key).is_some(),
         Mode::Treat => matches!(key, '1'..='6'),
         _ => false,
@@ -236,6 +245,14 @@ fn spans(raw: &str) -> (Vec<Line>, Vec<String>) {
 }
 
 impl Screen {
+    /// A public campaign chart keeps the original title, objective and notice.
+    pub(super) fn with_chart(&self, game: &Session, chart: Vec<String>) -> Self {
+        Self {
+            body: body(spans(&chart.join("\n")).0, game),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn parse(raw: &str, game: &Session, (cols, rows): (u16, u16)) -> Self {
         let (lines, dropped) = spans(raw);
         // A released client drops the code. Any test that draws such a
@@ -294,7 +311,6 @@ impl Span {
 impl View {
     pub(crate) fn screen(&self, game: &Session, cols: u16, rows: u16) -> Screen {
         self.question(game, cols, rows)
-            .or_else(|| self.lesson(game, cols, rows))
             .unwrap_or_else(|| self.assemble(game, (cols, rows), true, None))
     }
 
@@ -344,6 +360,15 @@ impl View {
         let raw = self.frame_content(game, size.0, size.1, draw_map);
         let mut screen = Screen::parse(&raw, game, size);
         self.apply_refusal(&mut screen, game, size);
+        // The terminal has no panel for the goals. Its notice row says how to
+        // reach the one of now while nothing else needs the row.
+        if draw_map && screen.notice.is_none() {
+            if let Some(goals) = super::tutorial::GoalPanel::new(game, self.language, false) {
+                let advice = goals.advice().replace('\n', " ");
+                let text = fit_name(&advice, usize::from(size.0));
+                screen.notice = spans(&self.paint(super::AMBER, text)).0.pop();
+            }
+        }
         screen
     }
 

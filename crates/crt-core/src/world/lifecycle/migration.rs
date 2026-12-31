@@ -90,6 +90,54 @@ impl Population {
 }
 
 impl World<'_> {
+    /// Transfer an existing animal from a parked map to a checked free
+    /// square. Preserve its home slot and keep the local turn order sorted.
+    pub(in crate::world) fn bring_monster_here(
+        &mut self,
+        old: &str,
+        slot: usize,
+        at: Point,
+    ) -> usize {
+        let target = self.active_zone().to_owned();
+        let src = std::sync::Arc::make_mut(self.zones.parked.get_mut(old).expect("previous area"));
+        let idx = src
+            .monsters
+            .binary_search_by_key(&slot, |m| m.spawn_index)
+            .expect("departing actor");
+        let mut actor = src.monsters.remove(idx);
+        self.lifecycle
+            .as_mut()
+            .expect("creature migration enabled")
+            .migrate(old, &target, &mut actor);
+        self.move_drop_state(old, slot, &target, actor.spawn_index);
+        actor.position = at;
+        let index = self
+            .zombies
+            .partition_point(|m| m.spawn_index < actor.spawn_index);
+        self.zombies.insert(index, actor);
+        index
+    }
+
+    /// Send a creature of the active area to a parked one.
+    pub(in crate::world) fn send_monster(&mut self, slot: usize, to: &str, at: Point) {
+        let from = self.active_zone().to_owned();
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
+        let mut actor = self.zombies.remove(index);
+        self.lifecycle
+            .as_mut()
+            .expect("creature migration enabled")
+            .migrate(&from, to, &mut actor);
+        self.move_drop_state(&from, slot, to, actor.spawn_index);
+        actor.position = at;
+        let area = std::sync::Arc::make_mut(self.zones.parked.get_mut(to).expect("next area"));
+        let index = area
+            .monsters
+            .partition_point(|m| m.spawn_index < actor.spawn_index);
+        area.monsters.insert(index, actor);
+    }
+
     /// Whether a save can find the origin of every body on this square again
     /// after it has fallen to another map. The targets, gifts and guards of
     /// a job stay on record where they died, and so does a parent whose
@@ -180,6 +228,24 @@ impl World<'_> {
 }
 
 impl<'a> World<'a> {
+    /// Whether a save may say that this creature of `from` is on another map,
+    /// see [`Self::route_original_monsters`].
+    pub(in crate::world) fn may_change_map(&self, from: &str, m: &Monster<'_>) -> bool {
+        if !self.advanced_tactics_enabled() || m.is_passing() {
+            return false;
+        }
+        let Some(life) = &self.lifecycle else {
+            return false;
+        };
+        let (home, slot) = self.monster_origin_in(from, m);
+        slot < VISITOR
+            || life
+                .zones
+                .get(home)
+                .is_some_and(|z| z.birthday(slot).is_some())
+            || m.mission_pet.is_some() && self.in_wave(gates::ANIMAL_CARRIER)
+    }
+
     /// Expose the regeneration identity, independent of current turn order.
     pub fn monster_origin(&self, actor: &Monster<'_>) -> (&str, usize) {
         self.monster_origin_in(self.active_zone(), actor)

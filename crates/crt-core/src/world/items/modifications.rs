@@ -44,9 +44,35 @@ impl<'a> World<'a> {
         weapon: crate::Item,
         parts: &[crate::Item],
     ) -> Result<Cow<'a, GunStats>, GunModError> {
+        self.assembled_by(weapon, parts, self.gun_mod_rules())
+    }
+
+    /// As [`Self::assembled`] for a gun on a turret or in cargo, which also
+    /// holds the guns of the residents.
+    pub(in crate::world) fn assembled_on_mount(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
+        self.map.catalog().assembled_mounted(
+            weapon,
+            parts,
+            self.gun_mod_rules(),
+            self.gun_slings_enabled(),
+        )
+    }
+
+    /// As [`Self::assembled`] by other rules than those in force. A packed
+    /// profession is dressed before its campaign prepares the gun parts.
+    pub(in crate::world) fn assembled_by(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+        rules: crate::catalog::GunModRules,
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
         let data = self.map.catalog();
         if self.ups_gun(weapon).is_some() {
-            return data.assembled_mounted(weapon, parts, self.gun_mod_rules());
+            return data.assembled_mounted(weapon, parts, rules, self.gun_slings_enabled());
         }
         let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
             &[]
@@ -56,9 +82,10 @@ impl<'a> World<'a> {
         data.gun_with_parts_aux(
             weapon,
             parts,
-            self.gun_mod_rules(),
+            rules,
             by_hand,
             self.auxiliary_guns_enabled(),
+            self.gun_slings_enabled(),
         )
     }
 
@@ -70,9 +97,14 @@ impl<'a> World<'a> {
         );
         let mut next = self.clone();
         next.gun_mods_enabled = true;
+        // An imported gun brings its own parts, also inside a holster.
+        let nested = next.items.nested.batches();
+        let nested = nested.filter(|_| !next.items.native_inventory);
+        let nested = nested.map(|(id, batch)| (id, *batch));
         let initial: Vec<_> = next
             .items
             .batches()
+            .chain(nested)
             .filter(|(_, b)| next.map.catalog().default_mods(b.kind).next().is_some())
             .collect();
         for (id, b) in initial {
@@ -185,9 +217,7 @@ impl<'a> World<'a> {
         if !self.gun_mods_enabled() {
             return data.mounted_gun(kind).map(|(_, gun)| Cow::Borrowed(gun));
         }
-        let mut gun = data
-            .assembled_mounted(kind, &self.mod_kinds(id), self.gun_mod_rules())
-            .ok()?;
+        let mut gun = self.assembled_on_mount(kind, &self.mod_kinds(id)).ok()?;
         if self.advanced_gun_mods_enabled() {
             let damage = self
                 .items
@@ -257,12 +287,20 @@ impl<'a> World<'a> {
             // its removal first instead of silently detaching several IDs.
             self.assembled(it.kind, &parts)
                 .map_err(|_| err(MountInUse))?;
-            destination =
-                self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
+            let def = self.item_definition(kind).expect("gunmod");
+            let weight = it.position.map_or(0, |_| def.weight_for(1));
+            destination = self.return_location(weight, def.volume_for(1))?;
         } else {
             parts.push(kind);
             catalog
-                .gun_with_parts(it.kind, &parts, self.gun_mod_rules(), &[kind])
+                .gun_with_parts_aux(
+                    it.kind,
+                    &parts,
+                    self.gun_mod_rules(),
+                    &[kind],
+                    self.auxiliary_guns_enabled(),
+                    self.gun_slings_enabled(),
+                )
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level
@@ -360,6 +398,12 @@ impl<'a> World<'a> {
                 Outcome::GunModInstalled(kind)
             }
         };
+        if self
+            .preferred_ammo(weapon)
+            .is_some_and(|source| !self.preference_fits(weapon, source))
+        {
+            self.items.ammo.preferred.remove(&weapon);
+        }
         Ok((outcome, moves))
     }
 }

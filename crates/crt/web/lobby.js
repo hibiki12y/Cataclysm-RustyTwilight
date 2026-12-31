@@ -1,58 +1,100 @@
 /**
- * DCSS WebTiles-inspired multi-user lobby controller (`lobby.html`).
+ * Cataclysm: Bright Nights main-menu style front page & WebTiles lobby controller (`lobby.html`).
  *
+ * Mirrors `src/main_menu.cpp`: large ASCII title, single floating curses submenu
+ * popup above the centered horizontal menu bar, and white-ruled footer with
+ * notice + tip of the day (or yellow creation hint).
  * Uses safe DOM construction exclusively (`createElement` + `textContent`).
- * Supports guest live spectating, account register/login/logout, per-mode save
- * resume/fresh launch, live 32-user capacity bar, lobby chat, and morgue feed.
+ * Uses CSS classes and ASCII bars instead of inline CSS properties or raw HTML sinks.
  */
 
 import {
+  BN_TITLE_ART_SUB,
+  BN_TITLE_ART_TOP,
   DEFAULT_MAX_USERS,
   filterRooms,
   formatCapacity,
+  formatCapacityBar,
   formatClockTime,
   formatIdle,
-  formatModeLabel,
+  formatSurvivor,
   formatPhase,
-  GAME_MODES,
+  NEW_GAME_ITEMS,
+  LOBBY_MENU_ITEMS,
   parseLobbyMessage,
+  pickTipOfTheDay,
+  resolveLobbyKeyAction,
+  serverError,
   sortRooms,
   validateUsernameClient,
 } from './lobby-protocol.js';
+import { CharacterCreator, renderCreationMenu } from './creation.js';
+import { creationError } from './creation-model.js';
+import { WorldMaker } from './world.js';
+import { WorldRefused, loadMods, worldError } from './world-model.js';
+import { horizon } from './horizon.js';
+import {
+  getSafeStorage, loadPreferences, loadTutorial, resolveInitialLanguage, savePreferences, saveTutorial,
+  tutorialRoom, validSaveId,
+} from './protocol.js';
 
 const LANG_KEY = 'crt_lobby_lang';
 
-function readStoredLang() {
+function readStoredLang(server) {
+  const storage = getSafeStorage(window);
+  const prefs = loadPreferences(storage);
   try {
-    const val = window.localStorage.getItem(LANG_KEY);
-    return val === 'en' ? 'en' : 'ko';
+    const previous = storage?.getItem(LANG_KEY);
+    if (!prefs.language && ['en', 'ko'].includes(previous)) prefs.language = previous;
   } catch {
-    return 'ko';
+    // Storage can be unavailable in private browsing.
   }
+  return resolveInitialLanguage(prefs, server) === 'ko' ? 'ko' : 'en';
 }
 
 function storeLang(lang) {
+  languageReady = true;
   try {
     window.localStorage.setItem(LANG_KEY, lang);
+    const prefs = loadPreferences(window.localStorage);
+    savePreferences(window.localStorage, { ...prefs, language: lang });
   } catch {
     // Ignore storage restriction errors.
   }
 }
 
 const els = {
-  brandSub: document.getElementById('brand-sub'),
-  versionBadge: document.getElementById('version-badge'),
+  connBadge: document.getElementById('conn-badge'),
+  capacityBar: document.getElementById('capacity-bar'),
   capacityLabel: document.getElementById('capacity-label'),
   roomsMeta: document.getElementById('rooms-meta'),
-  capacityFill: document.getElementById('capacity-fill'),
-  connBadge: document.getElementById('conn-badge'),
+  fullWarning: document.getElementById('full-warning'),
   langToggle: document.getElementById('lang-toggle'),
   userPill: document.getElementById('user-pill'),
   btnLogout: document.getElementById('btn-logout'),
-  motdText: document.getElementById('motd-text'),
-  fullWarning: document.getElementById('full-warning'),
+  bnTitleTop: document.getElementById('bn-title-top'),
+  bnTitleSub: document.getElementById('bn-title-sub'),
+  versionPrefix: document.getElementById('version-prefix'),
+  versionBadge: document.getElementById('version-badge'),
+  brandSub: document.getElementById('brand-sub'),
+  bnMenuBar: document.getElementById('bn-menu-bar'),
+  menuLoadFlag: document.getElementById('menu-load-flag'),
+  menuWatchCount: document.getElementById('menu-watch-count'),
+  motdPanel: document.getElementById('motd-panel'),
+  motdModalTitle: document.getElementById('motd-modal-title'),
+  motdModalServerLabel: document.getElementById('motd-modal-server-label'),
+  motdModalText: document.getElementById('motd-modal-text'),
+  motdModalCapLabel: document.getElementById('motd-modal-cap-label'),
+  motdModalCap: document.getElementById('motd-modal-cap'),
+  motdModalKeysLabel: document.getElementById('motd-modal-keys-label'),
+  motdModalKeys: document.getElementById('motd-modal-keys'),
+  btnMotdClose: document.getElementById('btn-motd-close'),
   authCard: document.getElementById('auth-card'),
   authTitle: document.getElementById('auth-title'),
+  authGuestView: document.getElementById('auth-guest-view'),
+  authUserView: document.getElementById('auth-user-view'),
+  authUserSummary: document.getElementById('auth-user-summary'),
+  btnAccountLogout: document.getElementById('btn-account-logout'),
   tabLogin: document.getElementById('tab-login'),
   tabRegister: document.getElementById('tab-register'),
   labelUsername: document.getElementById('label-username'),
@@ -61,28 +103,39 @@ const els = {
   inputPassword: /** @type {HTMLInputElement} */ (document.getElementById('input-password')),
   authError: document.getElementById('auth-error'),
   btnAuthSubmit: document.getElementById('btn-auth-submit'),
+  btnReturnDraft: document.getElementById('btn-return-draft'),
   authHint: document.getElementById('auth-hint'),
   resumeCard: document.getElementById('resume-card'),
   resumeTitle: document.getElementById('resume-title'),
+  resumeActiveBox: document.getElementById('resume-active-box'),
   resumeInfo: document.getElementById('resume-info'),
   btnResumeRoom: document.getElementById('btn-resume-room'),
+  savedCharacters: document.getElementById('saved-characters'),
+  loadError: document.getElementById('load-error'),
+  tutorialCard: document.getElementById('tutorial-card'),
+  tutorialTitle: document.getElementById('tutorial-title'),
+  tutorialText: document.getElementById('tutorial-text'),
+  tutorialError: document.getElementById('tutorial-error'),
+  btnTutorialStart: document.getElementById('btn-tutorial-start'),
+  btnTutorialCreate: document.getElementById('btn-tutorial-create'),
+  tutorialOffer: document.getElementById('tutorial-offer'),
+  tutorialOfferText: document.getElementById('tutorial-offer-text'),
+  btnOfferStart: document.getElementById('btn-offer-start'),
+  btnOfferDecline: document.getElementById('btn-offer-decline'),
+  resumeEmpty: document.getElementById('resume-empty'),
+  playCard: document.getElementById('play-card'),
   playTitle: document.getElementById('play-title'),
+  playSubhint: document.getElementById('play-subhint'),
   playUserHint: document.getElementById('play-user-hint'),
-  modeList: document.getElementById('mode-list'),
-  labelSeed: document.getElementById('label-seed'),
-  inputSeed: /** @type {HTMLInputElement} */ (document.getElementById('input-seed')),
-  chkFresh: /** @type {HTMLInputElement} */ (document.getElementById('chk-fresh')),
-  labelFresh: document.getElementById('label-fresh'),
+  creationList: document.getElementById('creation-list'),
   playError: document.getElementById('play-error'),
-  freshConfirm: document.getElementById('fresh-confirm'),
-  freshConfirmText: document.getElementById('fresh-confirm-text'),
-  btnFreshYes: document.getElementById('btn-fresh-yes'),
-  btnFreshNo: document.getElementById('btn-fresh-no'),
+  gamesPanel: document.getElementById('games-panel'),
   gamesTitle: document.getElementById('games-title'),
   gamesCount: document.getElementById('games-count'),
+  gamesSubhint: document.getElementById('games-subhint'),
   filterInput: /** @type {HTMLInputElement} */ (document.getElementById('filter-input')),
   thPlayer: document.getElementById('th-player'),
-  thMode: document.getElementById('th-mode'),
+  thSurvivor: document.getElementById('th-survivor'),
   thStatus: document.getElementById('th-status'),
   thProgress: document.getElementById('th-progress'),
   thPlace: document.getElementById('th-place'),
@@ -91,23 +144,32 @@ const els = {
   thAction: document.getElementById('th-action'),
   gamesTbody: document.getElementById('games-tbody'),
   gamesEmpty: document.getElementById('games-empty'),
+  chatPanel: document.getElementById('chat-panel'),
   chatTitle: document.getElementById('chat-title'),
   chatHint: document.getElementById('chat-hint'),
   chatLog: document.getElementById('chat-log'),
   chatInput: /** @type {HTMLInputElement} */ (document.getElementById('chat-input')),
   btnChatSend: /** @type {HTMLButtonElement} */ (document.getElementById('btn-chat-send')),
   chatError: document.getElementById('chat-error'),
+  morguePanel: document.getElementById('morgue-panel'),
   morgueTitle: document.getElementById('morgue-title'),
   morgueLog: document.getElementById('morgue-log'),
   morgueEmpty: document.getElementById('morgue-empty'),
+  motdText: document.getElementById('motd-text'),
+  bnTipLine: document.getElementById('bn-tip-line'),
 };
 
+const menuButtons = /** @type {HTMLButtonElement[]} */ (
+  Array.from(els.bnMenuBar?.querySelectorAll('.bn-menu-btn') ?? [])
+);
+
 let lang = readStoredLang();
+let languageReady = false;
 /** @type {'login' | 'register'} */
 let authMode = 'login';
 /** @type {{ id: string, name: string } | null} */
 let currentUser = null;
-/** @type {{ room_id: string, mode: string } | null} */
+/** @type {{ room_id: string, survivor: object, save_id?: string } | null} */
 let activeRoom = null;
 let connectedUsers = 0;
 let maxUsers = DEFAULT_MAX_USERS;
@@ -126,14 +188,94 @@ let wsConnected = false;
 /** @type {number | null} */
 let reconnectTimer = null;
 let reconnectAttempts = 0;
-/** @type {string | null} */
-let pendingFreshMode = null;
+// Keep interrupted drafts in this tab. A different account can start its
+// own character, but only the original account may resume a private draft.
+// Each entry holds a character, or null before that, and its world.
+const pendingDrafts = new Map();
+const accountKey = () => currentUser ? 'account.' + currentUser.id : 'guest';
+const hasDraft = () => pendingDrafts.has(accountKey());
+let loadingSave = false;
+let loadAfterLogin = false;
+let tutorialAfterLogin = false;
+let startingTutorial = false;
+let guestMinutes = 0;
+let statusVersion = 0;
+
+// BN main-menu state: only one submenu popup visible above the menu bar; Esc reveals stark title.
+let activeMenu = {
+  '#load': 'load', '#runs': 'runs', '#watch': 'watch', '#tutorial': 'tutorial',
+}[window.location.hash] ?? 'play';
+let popupOpen = true;
+let selectedChoice = 0;
+/** @type {number | null} */
+let hoveredChoice = null;
+let tipIndex = new Date().getDate();
+const creator = new CharacterCreator({
+  onLanguage(value) {
+    lang = value;
+    storeLang(value);
+    renderAll();
+  },
+  onClose() {
+    els.creationList.querySelector('.is-selected')?.focus();
+  },
+  onWorld: () => openWorld(creator.draft, creator.world.choice),
+  explain: worldError,
+  async onPlay(draft) {
+    if (!currentUser) return requireAccount(draft);
+    if (creator.account !== accountKey()) return requireAccount(draft, true);
+    // A guest can sign in to an account that already has a live survivor.
+    if (activeRoom) throw new Error('room_active');
+    try {
+      await requestGame({ action: 'new', draft, world: creator.world?.setup ?? undefined });
+    } catch (error) {
+      if (error.message === 'auth' || error.message === 'account_changed') return requireAccount(draft, error.message === 'account_changed');
+      throw error;
+    }
+  },
+});
+/** The character that waits while the player goes back to the world. */
+let waitingDraft = null;
+let creationMethod = 'custom';
+const maker = new WorldMaker({
+  onLanguage: creator.onLanguage,
+  onClose: creator.onClose,
+  onAccount(choice) {
+    creator.account = accountKey();
+    creator.world = { choice };
+    requireAccount(waitingDraft);
+  },
+  onDone(world) {
+    const user = currentUser?.id;
+    openCharacter(waitingDraft, {
+      ...world,
+      reload: world.key && ((signal) => loadMods(world.mods, { user, signal })),
+    });
+  },
+});
+document.getElementById('bn-title-hero').append(horizon());
+
+function openWorld(draft = null, choice = null, resume = false) {
+  waitingDraft = draft;
+  if (creator.isOpen) creator.dialog.close();
+  maker.open({ lang, user: currentUser?.id ?? null, choice, resume, draft: Boolean(draft) });
+}
+
+function openCharacter(draft, world) {
+  creator.open({ lang, account: accountKey(), method: draft ? 'resume' : creationMethod, draft, world });
+}
 
 function tr(ko, en) {
   return lang === 'ko' ? ko : en;
 }
 
-function setBanner(el, text) {
+/** What each open banner says, to say it again after a change of language. */
+const banners = new Map();
+
+/** @param {string | (() => string)} say */
+function setBanner(el, say) {
+  const text = typeof say === 'function' ? say() : say;
+  banners.set(el, say);
   if (!text) {
     el.hidden = true;
     el.textContent = '';
@@ -149,32 +291,47 @@ function clearElement(node) {
   }
 }
 
+function defaultMotdText() {
+  return tr(
+    '새 게임에서 시나리오와 캐릭터를 선택하세요. 로그인하면 캐릭터마다 진행 상황이 따로 저장됩니다.',
+    'Choose your scenario and character in New Game. Sign in to keep a separate save for each survivor.',
+  );
+}
+
+function renderTitleArt() {
+  if (els.bnTitleTop) {
+    els.bnTitleTop.textContent = BN_TITLE_ART_TOP.join('\n');
+  }
+  if (els.bnTitleSub) {
+    els.bnTitleSub.textContent = BN_TITLE_ART_SUB.join('\n');
+  }
+}
+
 function renderStaticText() {
   document.documentElement.lang = lang;
-  els.langToggle.textContent = lang === 'ko' ? 'EN' : 'KO';
+  for (const [el, say] of banners) setBanner(el, say);
+  els.langToggle.textContent = lang === 'ko' ? 'F2: EN' : 'F2: KO';
   els.btnLogout.textContent = tr('로그아웃', 'Logout');
-  els.authTitle.textContent = tr('계정 입장', 'ACCOUNT');
+  els.btnAccountLogout.textContent = tr('로그아웃', 'Logout');
+  els.versionPrefix.textContent = tr('Version:', 'Version:');
+  els.brandSub.textContent = tr('BRIGHT NIGHTS WEBTILES', 'BRIGHT NIGHTS WEBTILES');
+  els.authTitle.textContent = tr('계정', 'ACCOUNT');
   els.tabLogin.textContent = tr('로그인', 'Sign in');
   els.tabRegister.textContent = tr('가입', 'Register');
   els.labelUsername.textContent = tr('아이디 (영문·숫자 2~24자)', 'Username (2-24 ASCII chars)');
   els.labelPassword.textContent = tr('비밀번호 (4자 이상)', 'Password (4+ chars)');
   els.btnAuthSubmit.textContent =
     authMode === 'login' ? tr('로그인', 'Sign in') : tr('계정 생성', 'Create account');
-  els.authHint.textContent = tr(
-    '게스트 상태에서도 진행 중인 게임을 실시간 관전하고 채팅을 볼 수 있습니다.',
-    'Guests can watch live games and read lobby chat without signing in.',
-  );
-  els.resumeTitle.textContent = tr('진행 중인 내 게임', 'YOUR ACTIVE GAME');
-  els.btnResumeRoom.textContent = tr('게임으로 복귀', 'Resume game');
-  els.playTitle.textContent = tr('게임 시작 · PLAY NOW', 'PLAY NOW');
-  els.labelSeed.textContent = tr('시드 (선택, 새 게임용 숫자)', 'Seed (optional integer)');
-  els.labelFresh.textContent = tr('기존 저장 삭제 후 새 게임', 'Erase save & start fresh');
-  els.btnFreshYes.textContent = tr('확인', 'Confirm');
-  els.btnFreshNo.textContent = tr('취소', 'Cancel');
-  els.gamesTitle.textContent = tr('현재 플레이 중 · NOW PLAYING', 'NOW PLAYING');
-  els.filterInput.placeholder = tr('플레이어 / 모드 / 위치 검색', 'Filter player / mode / place');
+  els.resumeTitle.textContent = tr('이어하기', 'LOAD / RESUME');
+  els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
+  els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
+  els.playTitle.textContent = tr('새 게임', 'NEW GAME');
+  els.playSubhint.textContent = tr('↑/↓ 선택 · Enter 확인', '↑/↓ Choose · Enter Confirm');
+  els.gamesTitle.textContent = tr('실시간 관전 · NOW PLAYING', 'NOW PLAYING');
+  els.gamesSubhint.textContent = tr('실시간 관전', 'Live watch');
+  els.filterInput.placeholder = tr('플레이어 / 캐릭터 / 위치 검색', 'Filter by player, character or place');
   els.thPlayer.textContent = tr('플레이어', 'Player');
-  els.thMode.textContent = tr('모드', 'Mode');
+  els.thSurvivor.textContent = tr('캐릭터 · 직업 · 시나리오', 'Character · Profession · Scenario');
   els.thStatus.textContent = tr('HP / 상태', 'HP / Status');
   els.thProgress.textContent = tr('일차 · 턴', 'Day · Turns');
   els.thPlace.textContent = tr('위치', 'Place');
@@ -182,51 +339,75 @@ function renderStaticText() {
   els.thIdle.textContent = tr('활동', 'Idle');
   els.thAction.textContent = tr('입장', 'Join');
   els.gamesEmpty.textContent = tr(
-    '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-    'No games currently running. Sign in on the left to start a run.',
+    '현재 진행 중인 게임이 없습니다. 로그인 후 새 게임을 시작하세요.',
+    'No games currently running. Sign in to start a run.',
   );
-  els.chatTitle.textContent = tr('로비 채팅 · LOBBY CHAT', 'LOBBY CHAT');
-  els.morgueTitle.textContent = tr('최근 기록 · RECENT RUNS', 'RECENT RUNS');
+  els.chatTitle.textContent = tr('로비 채팅', 'LOBBY CHAT');
+  els.btnChatSend.textContent = tr('전송', 'Send');
+  els.morgueTitle.textContent = tr('최근 기록', 'RECENT RUNS');
   els.morgueEmpty.textContent = tr('아직 기록이 없습니다.', 'No recent runs yet.');
+  els.motdModalTitle.textContent = tr('오늘의 메시지', 'MOTD');
+  els.motdModalServerLabel.textContent = tr('서버 공지', 'Server notice');
+  els.motdModalCapLabel.textContent = tr('접속 현황', 'Server capacity');
+  els.motdModalKeysLabel.textContent = tr('단축키 안내', 'Keyboard shortcuts');
+  els.btnMotdClose.textContent = tr('[Esc] 닫기', '[Esc] Close');
+  els.bnTipLine.title = tr('클릭하여 다음 팁 보기', 'Click for next tip');
 }
 
 function renderHeader() {
-  els.capacityLabel.textContent = formatCapacity(connectedUsers, maxUsers, lang);
+  els.capacityLabel.textContent = `${connectedUsers}/${maxUsers}`;
   const totalSpecs = rooms.reduce((acc, r) => acc + (Number(r.spectators) || 0), 0);
   els.roomsMeta.textContent = tr(
     `방 ${rooms.length} · 관전 ${totalSpecs}`,
     `${rooms.length} rooms · ${totalSpecs} watching`,
   );
-  const pct = Math.min(100, Math.round((connectedUsers / Math.max(1, maxUsers)) * 100));
-  els.capacityFill.style.width = `${pct}%`;
-  els.capacityFill.classList.toggle('warn', pct >= 75 && pct < 100);
-  els.capacityFill.classList.toggle('full', connectedUsers >= maxUsers);
 
-  els.connBadge.textContent = wsConnected ? tr('실시간', 'LIVE') : tr('연결 중', 'CONNECTING');
-  els.connBadge.className = wsConnected ? 'badge badge-live' : 'badge badge-idle';
+  const cap = formatCapacityBar(connectedUsers, maxUsers, 18);
+  els.capacityBar.textContent = cap.bar;
+  els.capacityBar.className = `capacity-bar mono cap-${cap.level}`;
 
-  els.motdText.textContent =
-    motd ||
-    tr(
-      'Cataclysm: Rusty Twilight 다중 접속 로비 — 최대 32명 동시 접속 지원',
-      'Cataclysm: Rusty Twilight WebTiles Lobby — up to 32 concurrent users',
-    );
+  els.connBadge.textContent = wsConnected ? tr('[● 실시간]', '[● LIVE]') : tr('[○ 연결 중]', '[○ CONNECTING]');
+  els.connBadge.className = wsConnected ? 'status-conn status-live' : 'status-conn status-idle';
+
   if (connectedUsers >= maxUsers) {
     setBanner(
       els.fullWarning,
-      tr(
-        `정원 가득 참 (${connectedUsers}/${maxUsers}) — 빈 자리가 나면 접속됩니다`,
-        `Server full (${connectedUsers}/${maxUsers}) — waiting for open slot`,
-      ),
+      tr(`정원 가득 참 (${connectedUsers}/${maxUsers})`, `Server full (${connectedUsers}/${maxUsers})`),
     );
   } else {
     setBanner(els.fullWarning, '');
   }
 
+  // A status poll can discover a different cookie while the player is
+  // signing back in. Update the live identity and keep the login form usable.
+  const resumable = hasDraft();
+  const needsOwner = pendingDrafts.size > 0 && !resumable;
+  els.authGuestView.hidden = Boolean(currentUser) && !needsOwner;
+  els.authUserView.hidden = !els.authGuestView.hidden;
+  els.btnReturnDraft.hidden = !resumable;
+  const onlyWorld = resumable && !pendingDrafts.get(accountKey()).draft;
+  els.btnReturnDraft.textContent = onlyWorld ? tr('[Esc] 월드로 돌아가기', '[Esc] Back to the world') :
+    tr('[Esc] 캐릭터로 돌아가기', '[Esc] Back to character');
+  els.authHint.textContent = needsOwner ? tr(
+    '만들던 캐릭터를 이어서 편집하려면 원래 계정으로 로그인하세요.',
+    'Sign in to the original account to continue editing your character.',
+  ) : onlyWorld ? tr(
+    '고른 모드를 불러오려면 계정이 필요합니다. 로그인하거나 가입하면 이어집니다.',
+    'Loading your mods needs an account. Sign in or register to go on.',
+  ) : resumable ? tr(
+    '로그인하거나 가입하면 만들던 캐릭터로 돌아갑니다.',
+    'Sign in or register to return to your character.',
+  ) : tr(
+    '로그인 없이도 캐릭터를 만들고 다른 사람의 게임을 관전할 수 있습니다.',
+    'Guests can create characters and watch live games without signing in.',
+  );
   if (currentUser) {
-    els.authCard.hidden = true;
+    els.authUserSummary.textContent = tr(
+      `로그인 계정: @${currentUser.name}`,
+      `Signed in as @${currentUser.name}`,
+    );
     els.userPill.hidden = false;
-    els.userPill.textContent = currentUser.name;
+    els.userPill.textContent = `@${currentUser.name}`;
     els.btnLogout.hidden = false;
     els.playUserHint.textContent = currentUser.name;
     els.chatInput.disabled = !wsConnected;
@@ -234,10 +415,9 @@ function renderHeader() {
     els.chatInput.placeholder = tr('메시지를 입력하고 Enter…', 'Type a message and press Enter…');
     els.chatHint.textContent = currentUser.name;
   } else {
-    els.authCard.hidden = false;
     els.userPill.hidden = true;
     els.btnLogout.hidden = true;
-    els.playUserHint.textContent = tr('로그인 필요', 'Sign in first');
+    els.playUserHint.textContent = tr('게임 시작 시 로그인', 'Sign in to play');
     els.chatInput.disabled = true;
     els.btnChatSend.disabled = true;
     els.chatInput.placeholder = tr('로그인 후 채팅할 수 있습니다.', 'Sign in to chat.');
@@ -245,60 +425,251 @@ function renderHeader() {
   }
 }
 
-function renderResumeCard() {
-  if (!currentUser || !activeRoom) {
-    els.resumeCard.hidden = true;
-    return;
-  }
-  els.resumeCard.hidden = false;
-  els.resumeInfo.textContent = `${formatModeLabel(activeRoom.mode, lang)} · /play?room=${activeRoom.room_id}`;
+function renderPopupVisibility() {
+  const show = (id) => popupOpen && activeMenu === id;
+  els.motdPanel.hidden = !show('motd');
+  els.playCard.hidden = !show('play');
+  els.resumeCard.hidden = !show('load');
+  els.tutorialCard.hidden = !show('tutorial');
+  els.gamesPanel.hidden = !show('watch');
+  els.chatPanel.hidden = !show('chat');
+  els.morguePanel.hidden = !show('runs');
+  els.authCard.hidden = !show('account');
 }
 
-function renderModes() {
-  clearElement(els.modeList);
-  const saveMap = new Map(saves.map((s) => [s.mode, s]));
-  for (const mode of GAME_MODES) {
-    const info = saveMap.get(mode.id);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mode-item';
-    btn.disabled = !currentUser;
-
-    const head = document.createElement('div');
-    head.className = 'mode-head';
-
-    const title = document.createElement('span');
-    title.className = 'mode-title';
-    const key = document.createElement('span');
-    key.className = 'mode-key';
-    key.textContent = `${mode.keyHint})`;
-    title.appendChild(key);
-    title.appendChild(document.createTextNode(tr(mode.labelKo, mode.labelEn)));
-
-    const badge = document.createElement('span');
-    if (info?.active) {
-      badge.className = 'badge badge-live';
-      badge.textContent = tr('실행 중', 'ACTIVE');
-    } else if (info?.has_save) {
-      badge.className = 'badge badge-idle';
-      badge.textContent = tr('이어하기', 'RESUME');
-    } else {
-      badge.className = 'badge badge-dim';
-      badge.textContent = tr('새 게임', 'NEW');
-    }
-
-    head.appendChild(title);
-    head.appendChild(badge);
-
-    const desc = document.createElement('div');
-    desc.className = 'mode-desc';
-    desc.textContent = tr(mode.descKo, mode.descEn);
-
-    btn.appendChild(head);
-    btn.appendChild(desc);
-    btn.addEventListener('click', () => onSelectMode(mode.id));
-    els.modeList.appendChild(btn);
+function renderMenuBar() {
+  for (const btn of menuButtons) {
+    const id = btn.dataset.menu || '';
+    const item = LOBBY_MENU_ITEMS.find((m) => m.id === id);
+    if (!item) continue;
+    const isActive = activeMenu === id;
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', isActive && popupOpen ? 'true' : 'false');
+    const hotkey = btn.querySelector('.bn-hotkey');
+    const label = btn.querySelector('.bn-menu-label');
+    if (hotkey) hotkey.textContent = `[${item.key.toUpperCase()}]`;
+    if (label) label.textContent = tr(item.labelKo, item.labelEn);
   }
+  if (els.menuWatchCount) {
+    els.menuWatchCount.textContent = `(${rooms.length})`;
+  }
+  if (els.menuLoadFlag) {
+    els.menuLoadFlag.hidden = !activeRoom && saves.length === 0;
+  }
+  renderPopupVisibility();
+}
+
+function renderFooter() {
+  els.motdText.hidden = !motd;
+  els.motdText.textContent = motd;
+  const choiceHintIdx =
+    hoveredChoice !== null
+      ? hoveredChoice
+      : popupOpen && activeMenu === 'play'
+        ? selectedChoice
+        : null;
+  if (choiceHintIdx !== null && NEW_GAME_ITEMS[choiceHintIdx]) {
+    const choice = NEW_GAME_ITEMS[choiceHintIdx];
+    els.bnTipLine.textContent = tr(choice.hintKo, choice.hintEn);
+    els.bnTipLine.classList.add('is-choice-hint');
+  } else {
+    els.bnTipLine.textContent = `${tr('오늘의 팁', 'Tip of the day')}: ${pickTipOfTheDay(tipIndex, lang)}`;
+    els.bnTipLine.classList.remove('is-choice-hint');
+  }
+}
+
+function renderMotdContent() {
+  els.motdModalText.textContent = motd || defaultMotdText();
+  const cap = formatCapacityBar(connectedUsers, maxUsers, 20);
+  const totalSpecs = rooms.reduce((acc, r) => acc + (Number(r.spectators) || 0), 0);
+  els.motdModalCap.textContent = `${cap.bar}  ${formatCapacity(connectedUsers, maxUsers, lang)}  (${tr(
+    `방 ${rooms.length} · 관전 ${totalSpecs}`,
+    `${rooms.length} rooms · ${totalSpecs} watching`,
+  )})`;
+
+  clearElement(els.motdModalKeys);
+  const shortcuts = [
+    ['← / →', tr('메뉴 이동', 'Move menu')],
+    ['M', tr('공지 열기', 'Open MOTD')],
+    ['N', tr('새 게임 · 캐릭터 생성', 'New Game / Character creation')],
+    ['T', tr('튜토리얼', 'Tutorial')],
+    ['L', tr('이어하기 / 방 복귀', 'Load / resume room')],
+    ['W', tr('실시간 관전 목록', 'Live games list')],
+    ['C', tr('로비 채팅 입력', 'Lobby chat')],
+    ['H', tr('최근 기록', 'Recent runs')],
+    ['A', tr('계정 로그인 / 로그아웃', 'Account / sign out')],
+    ['↑/↓ 1–' + NEW_GAME_ITEMS.length, tr('캐릭터 생성 방법 선택', 'Select creation method')],
+    ['F2', tr('한국어 / English', 'Toggle KO / EN')],
+    ['Esc', tr('팝업 닫기 (타이틀 화면)', 'Hide popup (title)')],
+  ];
+  for (const [k, desc] of shortcuts) {
+    const row = document.createElement('div');
+    row.className = 'motd-key-row';
+    const badge = document.createElement('span');
+    badge.className = 'motd-key-badge';
+    badge.textContent = k;
+    const text = document.createElement('span');
+    text.textContent = desc;
+    row.appendChild(badge);
+    row.appendChild(text);
+    els.motdModalKeys.appendChild(row);
+  }
+}
+
+function renderResumeCard() {
+  els.resumeActiveBox.hidden = !currentUser || !activeRoom;
+  els.btnResumeRoom.dataset.saveId = activeRoom?.save_id ?? '';
+  els.btnResumeRoom.disabled = !activeRoom?.save_id || loadingSave;
+  if (activeRoom) els.resumeInfo.textContent = formatSurvivor(activeRoom.survivor, lang);
+  // F2 rebuilds the list. Losing focus would make Enter load the newest
+  // character, even if a different save with the same name was selected.
+  const focused = els.savedCharacters.contains(document.activeElement) ? document.activeElement.dataset.saveId : null;
+  clearElement(els.savedCharacters);
+  for (const info of saves) {
+    if (info.save_id === activeRoom?.save_id) continue;
+    const btn = document.createElement('button');
+    btn.className = 'choice-item';
+    btn.type = 'button';
+    btn.dataset.saveId = info.save_id;
+    btn.disabled = Boolean(activeRoom) || loadingSave;
+    const title = document.createElement('span');
+    title.className = 'choice-title';
+    title.textContent = formatSurvivor(info.survivor, lang);
+    const details = document.createElement('span');
+    details.className = 'save-detail';
+    const mods = info.world?.mods;
+    const world = [info.world?.name, mods && tr(`모드 ${mods}개`, mods === 1 ? '1 mod' : `${mods} mods`)];
+    const time = new Date(info.updated_epoch * 1000).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-US');
+    details.textContent = [...world, info.survivor?.location?.[lang], time].filter(Boolean).join(' · ');
+    btn.append(title, details);
+    btn.addEventListener('click', () => resume(info.save_id));
+    els.savedCharacters.append(btn);
+    if (info.save_id === focused) btn.focus();
+  }
+  els.resumeEmpty.hidden = Boolean(activeRoom) || saves.length > 0;
+  if (currentUser) els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
+  if (!currentUser) {
+    els.resumeEmpty.hidden = false;
+    const login = document.createElement('button');
+    login.type = 'button';
+    login.className = 'btn btn-accent';
+    login.textContent = tr('로그인하여 저장 불러오기', 'Sign in to load a character');
+    login.addEventListener('click', signInToLoad);
+    els.resumeEmpty.replaceChildren(login);
+  }
+}
+
+/** The way into the tutorial. */
+function renderTutorial() {
+  const { offered, done } = loadTutorial(getSafeStorage(window));
+  els.tutorialTitle.textContent = tr('튜토리얼', 'TUTORIAL');
+  els.tutorialText.textContent = guestMinutes
+    ? tr(
+      '걷기부터 살아남기까지, 짧은 장으로 나누어 직접 해 보며 배웁니다. 가입하지 않아도 되고, 여기서는 죽어도 잃는 것이 없습니다.',
+      'From the first steps to staying alive, in short chapters that you play yourself. No account needed, and nothing is lost when you die here.',
+    )
+    : tr(
+      '걷기부터 살아남기까지, 짧은 장으로 나누어 직접 해 보며 배웁니다. 여기서는 죽어도 잃는 것이 없습니다.',
+      'From the first steps to staying alive, in short chapters that you play yourself. Nothing is lost when you die here.',
+    );
+  els.btnTutorialStart.textContent = startingTutorial ? tr('여는 중…', 'Opening…')
+    : done.length ? tr('이어서 배우기', 'Go on learning') : tr('튜토리얼 시작', 'Start the tutorial');
+  els.btnTutorialCreate.textContent = tr('내 캐릭터 만들기', 'Make my own survivor');
+  // Only a browser without any trace of a campaign gets the first-visit offer.
+  els.tutorialOffer.hidden = offered || Boolean(activeRoom) || saves.length > 0 || pendingDrafts.size > 0;
+  els.tutorialOfferText.textContent = guestMinutes
+    ? tr('이 게임이 처음인가요? 가입 없이 바로 배울 수 있습니다.',
+      'New to this game? You can learn it right away, without an account.')
+    : tr('이 게임이 처음인가요? 짧은 튜토리얼로 조작을 익힐 수 있습니다.',
+      'New to this game? Learn the controls in short tutorial chapters.');
+  els.btnOfferStart.textContent = startingTutorial ? tr('여는 중…', 'Opening…') : tr('튜토리얼 시작', 'Start the tutorial');
+  els.btnOfferDecline.textContent = tr('괜찮습니다', 'No, thanks');
+  els.btnTutorialStart.disabled = els.btnOfferStart.disabled = startingTutorial;
+}
+
+function declineTutorial() {
+  const storage = getSafeStorage(window);
+  saveTutorial(storage, { ...loadTutorial(storage), offered: true });
+  renderTutorial();
+  els.creationList.querySelector('.is-selected')?.focus();
+}
+
+function signInForTutorial() {
+  tutorialAfterLogin = true;
+  loadAfterLogin = false;
+  setAuthMode('login');
+  selectMenu('account', true);
+}
+
+async function startTutorial() {
+  if (startingTutorial || creator.isOpen) return;
+  if (!currentUser && !guestMinutes) return signInForTutorial();
+  startingTutorial = true;
+  setBanner(els.tutorialError, '');
+  selectMenu('tutorial');
+  const storage = getSafeStorage(window);
+  const known = loadTutorial(storage);
+  saveTutorial(storage, { ...known, offered: true });
+  renderTutorial();
+  try {
+    const res = await fetch('/api/lobby/play', {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'tutorial', done: known.done, expected_user: currentUser?.id ?? null }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && !guestMinutes) {
+      startingTutorial = false;
+      currentUser = null;
+      await fetchStatus();
+      return signInForTutorial();
+    }
+    if (!res.ok || !data.ok || !tutorialRoom(data.room_id) || !validSaveId(data.save_id)) {
+      throw new Error(data.error || 'offline');
+    }
+    navigateTo(`/play?room=${encodeURIComponent(data.room_id)}&role=player&save_id=${data.save_id}`);
+  } catch (error) {
+    if (error.message === 'account_changed') fetchStatus();
+    setBanner(els.tutorialError, () => (['account_changed', 'lobby_full'].includes(error.message)
+      ? creationError(error.message, lang)
+      : tr('튜토리얼을 열지 못했습니다. 잠시 후 다시 시도하세요.', 'Could not open the tutorial. Please try again later.')));
+  } finally {
+    startingTutorial = false;
+    renderTutorial();
+  }
+}
+
+/** After the tutorial: a survivor that is good for a beginner. */
+function openSuggestion() {
+  if (activeRoom || hasDraft()) return openCreation(0);
+  creator.open({ lang, account: accountKey(), method: 'beginner' });
+}
+
+function renderChoices() {
+  renderCreationMenu(els.creationList, lang, selectedChoice, openCreation, (index) => {
+    hoveredChoice = index;
+    renderFooter();
+  });
+}
+
+function openCreation(index) {
+  const choice = NEW_GAME_ITEMS[index];
+  if (!choice || creator.isOpen || maker.isOpen || els.btnAuthSubmit.disabled) return;
+  if (hasDraft()) return returnToDraft();
+  selectedChoice = index;
+  hoveredChoice = null;
+  setBanner(els.playError, '');
+  if (activeRoom) {
+    selectMenu('load');
+    setBanner(els.loadError, () => creationError('room_active', lang));
+    return;
+  }
+  renderChoices();
+  renderFooter();
+  creationMethod = choice.id;
+  // Play Now takes the world of the server and asks nothing.
+  if (choice.id === 'default' || choice.id === 'instant') openCharacter(null, null);
+  else openWorld();
 }
 
 function renderRooms() {
@@ -311,8 +682,8 @@ function renderRooms() {
     els.gamesEmpty.textContent = tr('검색 조건에 맞는 방이 없습니다.', 'No matching rooms.');
   } else if (filtered.length === 0) {
     els.gamesEmpty.textContent = tr(
-      '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-      'No games currently running. Sign in on the left to start a run.',
+      '현재 진행 중인 게임이 없습니다. 로그인 후 새 게임을 시작하세요.',
+      'No games currently running. Sign in to start a run.',
     );
   }
 
@@ -326,9 +697,9 @@ function renderRooms() {
     tdPlayer.textContent = isSelf ? `${room.player} ★` : String(room.player ?? room.room_id);
     row.appendChild(tdPlayer);
 
-    const tdMode = document.createElement('td');
-    tdMode.textContent = formatModeLabel(room.mode, lang);
-    row.appendChild(tdMode);
+    const tdSurvivor = document.createElement('td');
+    tdSurvivor.textContent = formatSurvivor(room.survivor, lang);
+    row.appendChild(tdSurvivor);
 
     const tdStatus = document.createElement('td');
     const hpVal = Number(room.hp) || 0;
@@ -344,17 +715,18 @@ function renderRooms() {
     const tdProg = document.createElement('td');
     tdProg.className = 'mono';
     tdProg.textContent = tr(
-      `D${room.day ?? 1} ${room.clock ?? '—'} · ${room.turns ?? 0}턴`,
-      `D${room.day ?? 1} ${room.clock ?? '—'} · T${room.turns ?? 0}`,
+      `D${room.day ?? 1} ${room.clock?.[lang] ?? '—'} · ${room.turns ?? 0}턴`,
+      `D${room.day ?? 1} ${room.clock?.[lang] ?? '—'} · T${room.turns ?? 0}`,
     );
     row.appendChild(tdProg);
 
     const tdPlace = document.createElement('td');
     tdPlace.className = 'mono';
-    tdPlace.textContent = String(room.place ?? '—');
+    tdPlace.textContent = room.place?.[lang] ?? '—';
     row.appendChild(tdPlace);
 
     const tdWatch = document.createElement('td');
+    tdWatch.dataset.label = tr('관전', 'Watch');
     tdWatch.className = 'mono';
     tdWatch.textContent = String(Number(room.spectators) || 0);
     row.appendChild(tdWatch);
@@ -372,9 +744,9 @@ function renderRooms() {
       btnPlay.type = 'button';
       btnPlay.className = 'btn btn-accent btn-sm';
       btnPlay.textContent = tr('복귀', 'Play');
-      btnPlay.addEventListener('click', () => {
-        navigateTo(`/play?room=${encodeURIComponent(room.room_id)}&role=player`);
-      });
+      btnPlay.dataset.saveId = activeRoom?.save_id ?? '';
+      btnPlay.disabled = !activeRoom?.save_id;
+      btnPlay.addEventListener('click', resumeRoom);
       tdAction.appendChild(btnPlay);
     }
     const btnWatch = document.createElement('button');
@@ -422,13 +794,13 @@ function renderMorgue() {
 
     const left = document.createElement('span');
     left.className = 'mono';
-    left.textContent = `${entry.player} · ${formatModeLabel(entry.mode, lang)}`;
+    left.textContent = `${entry.player} · ${formatSurvivor(entry.survivor, lang)}`;
 
     const right = document.createElement('span');
     const outClass =
       entry.outcome === 'dead'
         ? 'morgue-outcome-dead'
-        : entry.outcome === 'victory'
+        : ['victory', 'sacrificed'].includes(entry.outcome)
           ? 'morgue-outcome-victory'
           : 'morgue-outcome-saved';
     right.className = `mono ${outClass}`;
@@ -441,16 +813,78 @@ function renderMorgue() {
 }
 
 function renderAll() {
+  renderTitleArt();
   renderStaticText();
   renderHeader();
   renderResumeCard();
-  renderModes();
+  renderTutorial();
+  renderMenuBar();
+  renderChoices();
   renderRooms();
   renderChat();
   renderMorgue();
+  renderMotdContent();
+  renderFooter();
+}
+
+function selectMenu(id, activate = false, toggleIfSame = false) {
+  if (toggleIfSame && activeMenu === id && popupOpen) {
+    popupOpen = false;
+    renderMenuBar();
+    renderFooter();
+    return;
+  }
+  activeMenu = id;
+  popupOpen = true;
+  if (id === 'load' && activate) {
+    if (activeRoom) return resumeRoom();
+    if (currentUser && saves.length) return resume(saves[0].save_id);
+    if (!currentUser) return signInToLoad();
+  }
+  if (id === 'play' && activate) return openCreation(selectedChoice);
+  if (id === 'tutorial' && activate) return startTutorial();
+  renderMenuBar();
+  renderFooter();
+  if (id === 'watch' && activate) {
+    queueMicrotask(() => els.filterInput.focus());
+  } else if (id === 'chat' && activate && !els.chatInput.disabled) {
+    queueMicrotask(() => els.chatInput.focus());
+  } else if (id === 'account' && activate) {
+    // WebKit can still treat the page as inert in the microtask after a
+    // modal closes. Wait for layout without taking focus back from the user.
+    const previous = document.activeElement;
+    requestAnimationFrame(() => {
+      if (els.authCard.hidden || creator.isOpen ||
+          (document.activeElement !== previous && document.activeElement !== document.body)) return;
+      if (!els.authGuestView.hidden) els.inputUsername.focus();
+      else if (hasDraft()) els.btnReturnDraft.focus();
+      else els.btnAccountLogout.focus();
+    });
+  }
+}
+
+function stepMenu(delta) {
+  const idx = LOBBY_MENU_ITEMS.findIndex((m) => m.id === activeMenu);
+  const base = idx >= 0 ? idx : 0;
+  const next = (base + delta + LOBBY_MENU_ITEMS.length) % LOBBY_MENU_ITEMS.length;
+  activeMenu = LOBBY_MENU_ITEMS[next].id;
+  popupOpen = true;
+  hoveredChoice = null;
+  renderMenuBar();
+  menuButtons.find((btn) => btn.dataset.menu === activeMenu)?.focus();
+  renderFooter();
+}
+
+function selectChoice(index) {
+  selectedChoice = index;
+  hoveredChoice = null;
+  renderChoices();
+  els.creationList.children[index]?.focus();
+  renderFooter();
 }
 
 async function fetchStatus() {
+  const version = ++statusVersion;
   try {
     const res = await fetch('/api/lobby/status', {
       cache: 'no-store',
@@ -459,17 +893,53 @@ async function fetchStatus() {
     });
     if (!res.ok) return;
     const data = await res.json();
+    if (version !== statusVersion) return;
+    if (!languageReady && !creator.isOpen) {
+      languageReady = true;
+      lang = readStoredLang(data.lang);
+      renderAll();
+    }
     if (typeof data.version === 'string') {
       els.versionBadge.textContent = `v${data.version}`;
     }
     connectedUsers = Number(data.connected_users) || 0;
     maxUsers = Number(data.max_users) || DEFAULT_MAX_USERS;
     motd = typeof data.motd === 'string' ? data.motd : '';
+    guestMinutes = Number.isFinite(data.guest_idle_seconds) && data.guest_idle_seconds > 0
+      ? Math.ceil(data.guest_idle_seconds / 60) : 0;
+    const previousUser = currentUser?.id;
     currentUser = data.user && typeof data.user.id === 'string' ? data.user : null;
+    // A login in another tab changes the shared cookie, not the identity
+    // bound to the existing lobby socket. Disable chat until it reconnects.
+    if (previousUser !== currentUser?.id && lobbyWs) {
+      els.chatInput.value = '';
+      setBanner(els.chatError, '');
+      connectLobbyWs();
+    }
+    if (currentUser && !previousUser && activeMenu === 'account' && !pendingDrafts.size) {
+      activeMenu = loadAfterLogin ? 'load' : 'play';
+      loadAfterLogin = false;
+    } else if (!currentUser && previousUser) {
+      activeMenu = 'account';
+      setAuthMode('login');
+    }
+    const previousSave = activeRoom?.save_id;
     activeRoom = data.active_room && typeof data.active_room.room_id === 'string' ? data.active_room : null;
     rooms = Array.isArray(data.rooms) ? data.rooms : [];
     saves = Array.isArray(data.saves) ? data.saves : [];
-    renderAll();
+    if (creator.isOpen && !creator.busy && creator.account !== 'guest' && creator.account !== accountKey()) {
+      if (creator.tabs?.isConnected) requireAccount(creator.draft, true);
+      else creator.close();
+    }
+    if (maker.isOpen && maker.user && maker.user !== currentUser?.id) maker.close();
+    renderHeader();
+    renderTutorial();
+    renderMenuBar();
+    renderRooms();
+    if (!els.resumeCard.contains(document.activeElement) || previousUser !== currentUser?.id ||
+        previousSave !== activeRoom?.save_id) renderResumeCard();
+    renderMotdContent();
+    renderFooter();
   } catch {
     // Ignore transient offline errors; WS retry will update.
   }
@@ -523,22 +993,29 @@ function connectLobbyWs() {
       }
       if (currentUser) {
         const own = rooms.find((r) => r.room_id === currentUser.id);
-        activeRoom = own ? { room_id: own.room_id, mode: own.mode } : null;
+        // Public updates have no private save key. On a room transition,
+        // fetch the owner's current save before enabling the Play button.
+        if (Boolean(own) !== Boolean(activeRoom)) {
+          activeRoom = own ? { room_id: own.room_id, survivor: own.survivor } : null;
+          fetchStatus();
+        }
       } else {
         activeRoom = null;
       }
       renderHeader();
-      renderResumeCard();
-      renderModes();
+      if (!els.resumeCard.contains(document.activeElement)) renderResumeCard();
+      renderMenuBar();
       renderRooms();
       renderMorgue();
+      renderMotdContent();
+      renderFooter();
       if (msg.type === 'welcome') renderChat();
     } else if (msg.type === 'chat' && msg.message) {
       chatMessages.push(msg.message);
       if (chatMessages.length > 100) chatMessages.shift();
       renderChat();
     } else if (msg.type === 'error' && typeof msg.error === 'string') {
-      setBanner(els.chatError, msg.error);
+      setBanner(els.chatError, () => serverError(msg.error, lang));
     }
   });
 
@@ -556,19 +1033,55 @@ function connectLobbyWs() {
   });
 }
 
+function setAuthMode(mode) {
+  authMode = mode;
+  els.tabLogin.classList.toggle('active', mode === 'login');
+  els.tabRegister.classList.toggle('active', mode === 'register');
+  els.inputPassword.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  els.inputPassword.value = '';
+  setBanner(els.authError, '');
+  renderStaticText();
+}
+
+function signInToLoad() {
+  loadAfterLogin = true;
+  tutorialAfterLogin = false;
+  setAuthMode('login');
+  selectMenu('account', true);
+}
+
+function returnToDraft() {
+  const owner = accountKey();
+  const pending = pendingDrafts.get(owner);
+  if (!pending) return;
+  pendingDrafts.delete(owner);
+  loadAfterLogin = false;
+  tutorialAfterLogin = false;
+  activeMenu = 'play';
+  popupOpen = true;
+  setAuthMode('login');
+  renderAll();
+  // The mods load again, because their place may be gone by now. A guest
+  // chose them before the account could load them.
+  if (pending.world) openWorld(pending.draft, pending.world.choice, true);
+  else openCharacter(pending.draft, null);
+}
+
 async function submitAuth() {
+  if (els.btnAuthSubmit.disabled) return;
   setBanner(els.authError, '');
   const uCheck = validateUsernameClient(els.inputUsername.value);
   if (!uCheck.ok) {
-    setBanner(els.authError, tr(uCheck.errorKo, uCheck.errorEn));
+    setBanner(els.authError, () => tr(uCheck.errorKo, uCheck.errorEn));
     return;
   }
   const password = els.inputPassword.value;
   if (password.length < 4) {
-    setBanner(els.authError, tr('비밀번호는 4자 이상 입력하세요.', 'Password must be at least 4 characters.'));
+    setBanner(els.authError, () => tr('비밀번호는 4자 이상 입력하세요.', 'Password must be at least 4 characters.'));
     return;
   }
-  els.btnAuthSubmit.disabled = true;
+  els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = true;
+  els.btnReturnDraft.disabled = true;
   try {
     const endpoint = authMode === 'login' ? '/api/lobby/login' : '/api/lobby/register';
     const res = await fetch(endpoint, {
@@ -579,69 +1092,105 @@ async function submitAuth() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
-      setBanner(els.authError, data.error || tr('인증에 실패했습니다.', 'Authentication failed.'));
+      setBanner(els.authError, () => serverError(data.error, lang) || tr('인증에 실패했습니다.', 'Authentication failed.'));
       return;
     }
-    els.inputPassword.value = '';
+    ++statusVersion;
+    closeLobbySocket();
     currentUser = data.user;
+    // Only an explicit sign-in claims a guest's work. Pin it before the
+    // status request, which may already reflect a login in another tab.
+    if (currentUser && pendingDrafts.has('guest') && !hasDraft()) {
+      pendingDrafts.set(accountKey(), pendingDrafts.get('guest'));
+      pendingDrafts.delete('guest');
+    }
+    setAuthMode('login');
+    const launchTutorial = tutorialAfterLogin && !hasDraft();
+    activeMenu = launchTutorial ? 'tutorial' : loadAfterLogin ? 'load' : 'play';
+    loadAfterLogin = false;
+    tutorialAfterLogin = false;
+    popupOpen = true;
     saves = Array.isArray(data.saves) ? data.saves : [];
     activeRoom = data.active_room ?? null;
+    renderAll();
     await fetchStatus();
     connectLobbyWs();
+    if (launchTutorial && currentUser) {
+      startTutorial();
+    } else if (hasDraft() && currentUser) {
+      returnToDraft();
+    } else if (activeRoom) selectMenu('load');
   } catch {
-    setBanner(els.authError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
+    setBanner(els.authError, () => tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
   } finally {
-    els.btnAuthSubmit.disabled = false;
+    els.btnAuthSubmit.disabled = els.tabLogin.disabled = els.tabRegister.disabled = false;
+    els.btnReturnDraft.disabled = false;
   }
 }
 
-async function launchMode(modeId, fresh) {
-  setBanner(els.playError, '');
-  let seed = null;
-  const seedText = els.inputSeed.value.trim();
-  if (seedText.length > 0) {
-    if (!/^[0-9]+$/.test(seedText)) {
-      setBanner(els.playError, tr('시드는 음이 아닌 정수로 입력하세요.', 'Seed must be a non-negative integer.'));
-      return;
-    }
-    seed = Number(seedText);
+function requireAccount(draft, changed = false) {
+  ++statusVersion;
+  pendingDrafts.set(creator.account, { draft, world: creator.world });
+  loadAfterLogin = false;
+  if (creator.busy) creator.dialog.close();
+  else if (creator.isOpen) creator.close();
+  creator.dialog.replaceChildren();
+  // A rejected launch invalidates the old identity. A status poll that
+  // already found the replacement user has fresh permissions and saves.
+  if (currentUser && creator.account === accountKey()) {
+    currentUser = null;
+    activeRoom = null;
+    saves = [];
+    fetchStatus();
   }
+  setAuthMode('login');
+  renderHeader();
+  renderResumeCard();
+  selectMenu('account', true);
+  if (changed) setBanner(els.authError, () => creationError('account_changed', lang));
+}
+
+async function requestGame(payload) {
+  const expected = currentUser?.id;
+  if (!expected) throw new Error('auth');
+  const res = await fetch('/api/lobby/play', {
+    method: 'POST', credentials: 'same-origin', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, expected_user: expected }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new Error('auth');
+  if (!res.ok || !data.ok || data.room_id !== expected || !validSaveId(data.save_id) ||
+      (payload.action === 'resume' && data.save_id !== payload.save_id)) throw new WorldRefused(data);
+  navigateTo(`/play?room=${encodeURIComponent(data.room_id)}&role=player&save_id=${data.save_id}`);
+}
+
+function resumeRoom(event) {
+  const id = event ? event.currentTarget.dataset.saveId : activeRoom?.save_id;
+  if (validSaveId(id)) return resume(id);
+}
+
+async function resume(saveId) {
+  if (loadingSave) return;
+  loadingSave = true;
+  setBanner(els.loadError, '');
+  renderResumeCard();
   try {
-    const res = await fetch('/api/lobby/play', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ mode: modeId, seed, fresh }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      setBanner(els.playError, data.error || tr('방을 시작하지 못했습니다.', 'Failed to start room.'));
-      return;
+    await requestGame({ action: 'resume', save_id: saveId });
+  } catch (error) {
+    if (error.message === 'auth' || error.message === 'account_changed') {
+      await fetchStatus();
+      if (!currentUser) signInToLoad();
+      else setBanner(els.loadError, () => creationError('account_changed', lang));
     }
-    navigateTo(data.play_url);
-  } catch {
-    setBanner(els.playError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
+    else {
+      if (error.message === 'room_active') await fetchStatus();
+      setBanner(els.loadError, () => worldError(error.answer, lang) ?? creationError(error.message, lang));
+    }
+  } finally {
+    loadingSave = false;
+    renderResumeCard();
   }
-}
-
-function onSelectMode(modeId) {
-  if (!currentUser) {
-    setBanner(els.playError, tr('먼저 로그인하세요.', 'Sign in first.'));
-    return;
-  }
-  const info = saves.find((s) => s.mode === modeId);
-  if (els.chkFresh.checked && info?.has_save) {
-    pendingFreshMode = modeId;
-    els.freshConfirmText.textContent = tr(
-      `${formatModeLabel(modeId, lang)}의 기존 저장 파일을 삭제하고 새 게임을 시작할까요?`,
-      `Erase existing save for ${formatModeLabel(modeId, lang)} and start fresh?`,
-    );
-    els.freshConfirm.hidden = false;
-    return;
-  }
-  els.freshConfirm.hidden = true;
-  pendingFreshMode = null;
-  launchMode(modeId, Boolean(els.chkFresh.checked));
 }
 
 function sendChat() {
@@ -651,9 +1200,56 @@ function sendChat() {
   }
   const text = els.chatInput.value.trim();
   if (!text) return;
-  lobbyWs.send(JSON.stringify({ type: 'chat', text }));
+  lobbyWs.send(JSON.stringify({ type: 'chat', text, expected_user: currentUser.id }));
   els.chatInput.value = '';
 }
+
+async function doLogout() {
+  ++statusVersion;
+  try {
+    const res = await fetch('/api/lobby/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    if (!res.ok && res.status !== 401) throw new Error('offline');
+  } catch {
+    selectMenu('account');
+    els.authUserSummary.textContent = tr('로그아웃하지 못했습니다. 다시 시도하세요.', 'Could not sign out. Try again.');
+    return;
+  }
+  ++statusVersion;
+  currentUser = null;
+  activeRoom = null;
+  activeMenu = 'account';
+  popupOpen = true;
+  saves = [];
+  loadAfterLogin = false;
+  setAuthMode('login');
+  renderAll();
+  connectLobbyWs();
+}
+
+for (const btn of menuButtons) {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.menu || '';
+    if (!id) return;
+    // One click is all it takes to start learning.
+    if (id === 'tutorial') return startTutorial();
+    selectMenu(id, false, true);
+  });
+}
+
+els.bnTipLine.addEventListener('click', () => {
+  if (hoveredChoice !== null || (popupOpen && activeMenu === 'play')) return;
+  tipIndex = (tipIndex + 1) % 1000;
+  renderFooter();
+});
+
+els.btnMotdClose.addEventListener('click', () => {
+  popupOpen = false;
+  renderMenuBar();
+  renderFooter();
+});
 
 els.langToggle.addEventListener('click', () => {
   lang = lang === 'ko' ? 'en' : 'ko';
@@ -661,71 +1257,96 @@ els.langToggle.addEventListener('click', () => {
   renderAll();
 });
 
-els.tabLogin.addEventListener('click', () => {
-  authMode = 'login';
-  els.tabLogin.classList.add('active');
-  els.tabRegister.classList.remove('active');
-  els.inputPassword.autocomplete = 'current-password';
-  setBanner(els.authError, '');
-  renderStaticText();
-});
-
-els.tabRegister.addEventListener('click', () => {
-  authMode = 'register';
-  els.tabRegister.classList.add('active');
-  els.tabLogin.classList.remove('active');
-  els.inputPassword.autocomplete = 'new-password';
-  setBanner(els.authError, '');
-  renderStaticText();
-});
+els.tabLogin.addEventListener('click', () => setAuthMode('login'));
+els.tabRegister.addEventListener('click', () => setAuthMode('register'));
+els.btnReturnDraft.addEventListener('click', returnToDraft);
 
 els.btnAuthSubmit.addEventListener('click', submitAuth);
 els.inputUsername.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') submitAuth();
+  if (!e.isComposing && !e.repeat && e.key === 'Enter') submitAuth();
 });
 els.inputPassword.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') submitAuth();
+  if (!e.isComposing && !e.repeat && e.key === 'Enter') submitAuth();
 });
 
-els.btnLogout.addEventListener('click', async () => {
-  try {
-    await fetch('/api/lobby/logout', {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
-  } catch {
-    // Proceed to clear local state cleanly.
-  }
-  currentUser = null;
-  activeRoom = null;
-  saves = [];
-  els.freshConfirm.hidden = true;
-  pendingFreshMode = null;
-  renderAll();
-  connectLobbyWs();
-});
+els.btnLogout.addEventListener('click', doLogout);
+els.btnAccountLogout.addEventListener('click', doLogout);
 
-els.btnResumeRoom.addEventListener('click', () => {
-  if (!activeRoom) return;
-  navigateTo(`/play?room=${encodeURIComponent(activeRoom.room_id)}&role=player`);
-});
-
-els.btnFreshYes.addEventListener('click', () => {
-  const modeId = pendingFreshMode;
-  pendingFreshMode = null;
-  els.freshConfirm.hidden = true;
-  if (modeId) launchMode(modeId, true);
-});
-
-els.btnFreshNo.addEventListener('click', () => {
-  pendingFreshMode = null;
-  els.freshConfirm.hidden = true;
-});
+els.btnResumeRoom.addEventListener('click', resumeRoom);
+els.btnTutorialStart.addEventListener('click', startTutorial);
+els.btnTutorialCreate.addEventListener('click', openSuggestion);
+els.btnOfferStart.addEventListener('click', startTutorial);
+els.btnOfferDecline.addEventListener('click', declineTutorial);
 
 els.filterInput.addEventListener('input', renderRooms);
 els.btnChatSend.addEventListener('click', sendChat);
 els.chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') sendChat();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (creator.isOpen || maker.isOpen || e.defaultPrevented || e.isComposing) return;
+  const target = /** @type {HTMLElement | null} */ (e.target);
+  const tag = target?.tagName?.toUpperCase() ?? '';
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  const action = resolveLobbyKeyAction(e, {
+    inInput,
+    popupOpen,
+    motdOpen: popupOpen && activeMenu === 'motd',
+    activeMenu,
+  });
+  if (!action || (e.key === 'Enter' && target?.tagName === 'BUTTON' && !target.classList.contains('bn-menu-btn'))) return;
+
+  e.preventDefault();
+  switch (action.type) {
+    case 'blur_input':
+      target?.blur();
+      break;
+    case 'toggle_lang':
+      lang = lang === 'ko' ? 'en' : 'ko';
+      storeLang(lang);
+      renderAll();
+      break;
+    case 'close_motd':
+    case 'close_popup':
+      if (activeMenu === 'account' && hasDraft()) {
+        if (!els.btnAuthSubmit.disabled) returnToDraft();
+        break;
+      }
+      loadAfterLogin = false;
+      popupOpen = false;
+      hoveredChoice = null;
+      renderMenuBar();
+      renderFooter();
+      break;
+    case 'open_popup':
+      popupOpen = true;
+      renderMenuBar();
+      renderFooter();
+      break;
+    case 'open_creation':
+      if (!e.repeat) openCreation(action.index);
+      break;
+    case 'menu_step':
+      stepMenu(action.delta);
+      break;
+    case 'creation_step':
+      selectChoice((selectedChoice + action.delta + NEW_GAME_ITEMS.length) % NEW_GAME_ITEMS.length);
+      break;
+    case 'pick_creation':
+      if (action.index >= 0 && action.index < NEW_GAME_ITEMS.length) {
+        selectChoice(action.index);
+      }
+      break;
+    case 'select_menu':
+      selectMenu(action.id, action.id === 'chat');
+      break;
+    case 'activate_menu':
+      selectMenu(activeMenu, true);
+      break;
+    default:
+      break;
+  }
 });
 
 window.addEventListener('pagehide', closeLobbySocket);
@@ -736,5 +1357,11 @@ window.addEventListener('pageshow', (e) => {
 });
 
 renderAll();
-fetchStatus().then(() => connectLobbyWs());
+fetchStatus().then(() => {
+  connectLobbyWs();
+  if (window.location.hash !== '#create') return;
+  // A reload must not throw away what the player has changed since.
+  window.history.replaceState(null, '', '/');
+  openSuggestion();
+});
 window.setInterval(fetchStatus, 15_000);

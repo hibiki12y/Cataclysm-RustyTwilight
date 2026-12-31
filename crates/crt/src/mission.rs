@@ -8,7 +8,7 @@ pub use clock::ClockStart;
 mod diary;
 #[cfg(test)]
 pub(crate) use diary::DiaryChange;
-pub(crate) use diary::{format_change, format_time, Diary};
+pub(crate) use diary::{format_change, format_date, format_time, Diary};
 mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;
@@ -16,8 +16,6 @@ mod ranged;
 mod refuge;
 mod sector;
 pub(crate) mod tutorial;
-#[cfg(feature = "graphics")]
-pub(crate) use tutorial::{save_path as tutorial_path, session as tutorial_session};
 mod unfinished;
 
 use campaign::Campaign;
@@ -148,11 +146,33 @@ pub struct InjuryStart {
     pub wound: Option<Wound>,
 }
 
+/// Changes to web starts within the same campaign wave. A restored game
+/// must issue its original item ids before the first resident is registered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartVersion {
+    Current,
+    LegacyValley,
+    LooseNpcOutfits,
+}
+
 /// A saved run and a new run must initialize and price the same world.
 /// Resolve the catalog-dependent fields before entering this shared path.
 #[derive(Clone, Copy, Default)]
 pub struct Start<'s> {
     pub campaign: bool,
+    /// The character's starting terrain belongs to a generated BN overmap.
+    pub scenario_world: bool,
+    /// Restore a scenario whose profession issued guns outside their holsters.
+    pub(crate) loose_guns: bool,
+    /// Restore a scenario whose profession issued the spare magazines loose.
+    pub(crate) loose_magazines: bool,
+    /// Restore a scenario whose profession issued the device batteries loose.
+    pub(crate) loose_cells: bool,
+    /// Restore a scenario that laid the contents of the profession's items
+    /// beside them and gave a drink the default charges of its type.
+    pub(crate) unpacked: bool,
+    /// Reproduce starts that refused a load larger than the integral magazine.
+    pub(crate) reject_overfilled_guns: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -169,8 +189,8 @@ pub struct Start<'s> {
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
-    /// The tutorial game, which is a campaign in its own house.
-    pub tutorial: bool,
+    /// A chapter of the tutorial, a scenario world of its own.
+    pub(crate) tutorial: Option<&'static tutorial::Chapter>,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
     pub sector: Option<&'s str>,
@@ -183,9 +203,20 @@ pub struct Start<'s> {
     pub combat: bool,
     pub ranged: bool,
     pub ranged_kit: Option<&'s str>,
+    /// Only for a save from before garments could share a layer: dress the
+    /// start by the older rule.
+    pub single_layers: bool,
 }
 
 impl Start<'_> {
+    /// A new scenario start packs the profession's items as BN does.
+    fn packs_outfit(&self, version: StartVersion) -> bool {
+        self.scenario_world
+            && version == StartVersion::Current
+            && !self.unpacked
+            && self.character.is_some_and(|options| options.map_start)
+    }
+
     // Respirators need the weather rules during starting equipment selection.
     // Older imports must keep their original outfit and item placement.
     fn imports_respirators(self) -> bool {
@@ -197,7 +228,7 @@ impl Start<'_> {
     fn resolved_frontier_spawns(self) -> bool {
         self.frontier_spawns.unwrap_or_else(|| {
             self.campaign
-                && !self.tutorial
+                && !self.scenario_world
                 && crt_core::overmap::Frontier::supports_frontier_spawns(self.campaign_rules.wave())
         })
     }
@@ -215,7 +246,7 @@ impl Start<'_> {
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
     ) -> Result<Mission<'a>> {
-        self.prepare_scenario(data, maps, false)
+        self.prepare_scenario(data, maps, StartVersion::Current)
     }
 
     /// Old checkpoints must regenerate the original valley even if their
@@ -224,12 +255,35 @@ impl Start<'_> {
         mut self,
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
-        legacy_start: bool,
+        version: StartVersion,
     ) -> Result<Mission<'a>> {
+        let legacy_start = version == StartVersion::LegacyValley;
+        ensure!(
+            !self.scenario_world
+                || self.campaign
+                    && self.character.is_some_and(|o| o.map_start)
+                    && crt_core::overmap::Frontier::supports_frontier_spawns(
+                        self.campaign_rules.wave()
+                    )
+                    && !legacy_start
+                    && self.bn_import.is_none()
+                    && self.site.is_none()
+                    && self.quest_giver.is_none()
+                    && !self.wandering_hordes
+                    && !self.random_npcs
+                    && !self.resolved_frontier_spawns()
+                    && self.shelter_item.is_none()
+                    && self.kit == ShelterKit::Standard,
+            "invalid scenario world settings"
+        );
+        ensure!(
+            data.world_setup().is_default()
+                || self.campaign && self.tutorial.is_none() && self.bn_import.is_none(),
+            "world options need a new campaign"
+        );
         ensure!(
             self.frontier_spawns != Some(true)
                 || (self.campaign
-                    && !self.tutorial
                     && crt_core::overmap::Frontier::supports_frontier_spawns(
                         self.campaign_rules.wave(),
                     )),
@@ -278,7 +332,9 @@ impl Start<'_> {
         ensure!(
             !self.powers.implants
                 || self.campaign_rules >= CampaignRules::Implants
-                    && (self.powers.surgery_kit || self.bn_import.is_some())
+                    && (self.powers.surgery_kit
+                        || self.bn_import.is_some()
+                        || self.character.is_some_and(|o| o.map_start))
                     && data.implant_rules(),
             "advanced implants require a new surgical campaign or import"
         );
@@ -468,14 +524,39 @@ impl Start<'_> {
             );
             let seed = self.seed.context("missing campaign seed")?;
             let mut start_maps = Vec::new();
+            let mut location = None;
             let mut implants = Vec::new();
-            let mut season_scenario = false;
+            let mut starting_styles = Vec::new();
+            // The start by the options of the world, for a scenario that may
+            // name a season.
+            let begin = |clock: ClockStart, scenario_day| {
+                data.beginning(crt_core::setup::Asked {
+                    day: clock.day,
+                    hour: clock.hour,
+                    season_days: clock.season_days,
+                    scenario_day,
+                    seed,
+                    wave: self.campaign_rules.wave(),
+                })
+            };
+            let mut beginning = begin(self.clock, None)?;
+            let mut origin = None;
+            let mut boarded = false;
             let profile = if let Some(save) = self.bn_import {
                 Some(save.profile().clone())
             } else if let Some(options) = self.character {
-                let characters = data.character_catalog()?;
-                let profile = characters.create(data, options, seed)?;
-                if self.campaign_rules >= CampaignRules::Powers {
+                let mut characters = data.character_catalog()?;
+                let preview = if self.packs_outfit(version) {
+                    characters.preview(data, options, seed)?
+                } else {
+                    characters.preview_unpacked(data, options, seed)?
+                };
+                preview.check_budget(options.freeform)?;
+                let profile = preview.profile;
+                if options.map_start {
+                    implants = preview.implants;
+                    starting_styles.extend(preview.styles.into_values());
+                } else if self.campaign_rules >= CampaignRules::Powers {
                     implants.extend(
                         characters.professions[&profile.profession]
                             .bionics
@@ -513,11 +594,20 @@ impl Start<'_> {
                     }
                 }
                 let library = maps.context("missing campaign maps")?;
-                start_maps = if self.campaign_rules >= CampaignRules::Levels {
-                    characters.projected_start_maps(&profile.location, data, library)
+                if self.scenario_world {
+                    location = Some(
+                        characters
+                            .start_location(&profile.location)
+                            .with_context(|| {
+                                format!("missing starting location {}", profile.location)
+                            })?
+                            .clone(),
+                    );
+                } else if self.campaign_rules >= CampaignRules::Levels {
+                    start_maps = characters.projected_start_maps(&profile.location, data, library);
                 } else {
-                    characters.start_maps(&profile.location, data, library)
-                };
+                    start_maps = characters.start_maps(&profile.location, data, library);
+                }
                 let player = self
                     .survivor
                     .as_mut()
@@ -526,62 +616,144 @@ impl Start<'_> {
                     stamina: player.stamina,
                     ..profile.survivor(data)
                 };
-                self.clock.day.get_or_insert(profile.start_day);
-                // A scenario with a season flag starts the cataclysm in spring
-                // and the survivor later. All others start both on day 15.
-                season_scenario = profile.start_day != 15;
-                Some(profile)
-            } else if self.campaign_rules >= CampaignRules::Character {
-                let mut profile = crt_core::character::CharacterProfile::valley(
-                    self.survivor.context("missing campaign survivor")?,
-                    self.clock.day.unwrap_or(15),
-                );
-                if self.tutorial {
-                    profile.skills.insert("gun".into(), 5);
-                    profile.traits.insert("QUICK".into());
+                beginning = begin(self.clock, Some(profile.start_day))?;
+                self.clock.day = Some(beginning.day);
+                if options.map_start {
+                    boarded = characters.boarded_start(&profile.location);
+                    origin = Some((
+                        characters
+                            .scenarios
+                            .remove(&profile.scenario)
+                            .context("missing scenario")?,
+                        characters
+                            .professions
+                            .remove(&profile.profession)
+                            .context("missing profession")?,
+                    ));
                 }
                 Some(profile)
+            } else if self.campaign_rules >= CampaignRules::Character {
+                Some(crt_core::character::CharacterProfile::valley(
+                    self.survivor.context("missing campaign survivor")?,
+                    beginning.day,
+                ))
             } else {
                 None
             };
-            let mut game = Mission::prepare_valley(
-                data,
-                seed,
-                Start {
-                    ranged: true,
-                    ranged_kit: None,
-                    ..self
-                },
-            )?;
-            let alternate = profile
+            let bordered = origin
                 .as_ref()
-                .filter(|p| self.character.is_some() && p.location != "sloc_shelter");
-            let shaft = self.campaign_rules >= CampaignRules::Levels
+                .is_some_and(|(scene, _)| scene.flags.contains("BORDERED"));
+            let setup = Start {
+                ranged: true,
+                ranged_kit: None,
+                ..self
+            };
+            let (mut game, generated) = if let Some(location) = location {
+                let scene = &origin.as_ref().context("missing scenario")?.0;
+                let maps = maps.context("missing scenario maps")?;
+                let survivor = self.survivor.context("missing survivor")?;
+                let wave = self.campaign_rules.wave();
+                let wave = wave.context("missing scenario rules")?;
+                let (mut world, site) = match self.tutorial {
+                    Some(chapter) => {
+                        let ground = chapter.ground()?;
+                        World::new_practice(data, maps, ground, (seed, survivor, wave))?
+                    }
+                    None => World::new_scenario_with_outfits(
+                        data,
+                        maps,
+                        crt_core::overmap::ScenarioStart {
+                            seed,
+                            location: &location,
+                            bordered,
+                            map_extra: scene.map_extra.as_deref(),
+                            survivor,
+                            wave,
+                        },
+                        version != StartVersion::LooseNpcOutfits,
+                        self.single_layers,
+                    )?,
+                };
+                world.set_weapon_wear(self.weapon_wear);
+                self.pickup.configure(&mut world);
+                let game = Mission {
+                    injury_start: None,
+                    compatibility: None,
+                    campaign: None,
+                    sector: None,
+                    sector_battery: None,
+                    battery: world.player(),
+                    relay: world.player(),
+                    limit: u64::MAX,
+                    encounter: None,
+                    valley: None,
+                    survival: true,
+                    phase: Phase::Exploring,
+                    last: None,
+                    diary: Diary::default(),
+                    world,
+                }
+                .with_rules(setup)?;
+                (
+                    game,
+                    Some(crt_core::overmap::SiteStart {
+                        site,
+                        stairs: None,
+                        building: None,
+                    }),
+                )
+            } else {
+                (Mission::prepare_valley(data, seed, setup)?, None)
+            };
+            let alternate = profile.as_ref().filter(|p| {
+                self.character
+                    .is_some_and(|o| o.map_start || p.location != "sloc_shelter")
+            });
+            let shaft = !self.scenario_world
+                && self.campaign_rules >= CampaignRules::Levels
                 && alternate.is_some_and(|p| p.location == "water_tower");
             ensure!(
                 !shaft || self.site.is_none(),
                 "choose either the shaft or a building entrance"
             );
-            let start_site = if let Some(profile) = alternate.filter(|_| !shaft) {
-                // Provisions belong to the shelter, even for a distant start.
-                campaign::stock_provisions(&mut game.world)?;
+            let start_site = if generated.is_some() {
+                generated
+            } else if let Some(profile) = alternate.filter(|_| !shaft) {
+                // Legacy campaigns keep their supply cache at the homestead.
+                if origin.is_none() {
+                    campaign::stock_provisions(&mut game.world)?;
+                }
                 let region = &game.valley.as_ref().context("no valley")?.region;
                 let library = maps.context("missing campaign maps")?;
                 Some(if self.campaign_rules >= CampaignRules::Levels {
                     let sites = data.site_catalog()?;
-                    let prepare = if legacy_start || game.world.wave().is_none() {
-                        crt_core::overmap::SiteCatalog::prepare_legacy_expedition
+                    if let Some(extra) = origin
+                        .as_ref()
+                        .and_then(|(scene, _)| scene.map_extra.as_deref())
+                    {
+                        sites.prepare_scenario(
+                            &mut game.world,
+                            region,
+                            library,
+                            &profile.location,
+                            &start_maps,
+                            extra,
+                        )?
                     } else {
-                        crt_core::overmap::SiteCatalog::prepare_expedition
-                    };
-                    prepare(
-                        &sites,
-                        &mut game.world,
-                        region,
-                        library,
-                        &profile.location,
-                        &start_maps,
-                    )?
+                        let prepare = if legacy_start || game.world.wave().is_none() {
+                            crt_core::overmap::SiteCatalog::prepare_legacy_expedition
+                        } else {
+                            crt_core::overmap::SiteCatalog::prepare_expedition
+                        };
+                        prepare(
+                            &sites,
+                            &mut game.world,
+                            region,
+                            library,
+                            &profile.location,
+                            &start_maps,
+                        )?
+                    }
                 } else {
                     crt_core::overmap::SiteStart {
                         site: game.world.start_in_valley(
@@ -597,25 +769,36 @@ impl Start<'_> {
             } else {
                 None
             };
+            if !self.scenario_world
+                && origin.is_some()
+                && start_site
+                    .as_ref()
+                    .is_some_and(|s| !s.site.fallback && s.stairs.is_none() && s.building.is_none())
+            {
+                game.world.prepare_start_house(boarded, seed);
+            }
+            let plan = crt_core::overmap::Frontier::new(seed)
+                .with_frontier_spawns(self.resolved_frontier_spawns())
+                .with_bordered(bordered);
             game.campaign = Some(Campaign::new(
-                seed,
+                plan,
                 maps.context("missing campaign maps")?,
                 game.world.map(),
-                self.clock,
+                (self.clock, beginning.calendar),
                 self.campaign_rules,
-                // A hand-drawn house has no road out of its first map.
-                nearby.is_some() || self.tutorial,
-                self.resolved_frontier_spawns(),
+                // Absolute maps cross their actual edges. Only the older
+                // region generator needs a gate pointing to each road.
+                nearby.is_some() || self.scenario_world,
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
+            campaign.scenario_world = self.scenario_world;
+            campaign.single_layers = self.single_layers;
             campaign.building = start_site
                 .as_ref()
                 .and_then(|start| start.building.as_ref())
                 .map(|start| start.building.clone());
             campaign.start_site = start_site;
-            if self.tutorial {
-                campaign.tutorial();
-            }
+            campaign.tutorial = self.tutorial;
             if let Some(id) = self.site.or(shaft.then_some("water_tower")) {
                 ensure!(
                     campaign.start_site.is_none(),
@@ -630,7 +813,9 @@ impl Start<'_> {
                     seed,
                 )?;
                 if shaft {
-                    campaign::stock_provisions(&mut game.world)?;
+                    if origin.is_none() {
+                        campaign::stock_provisions(&mut game.world)?;
+                    }
                     campaign.start_site = Some(crt_core::overmap::SiteStart {
                         site: crt_core::StartSite {
                             map: "water_tower_-1zl".into(),
@@ -645,6 +830,12 @@ impl Start<'_> {
             }
             if let Some(save) = self.bn_import {
                 campaign.calendar = save.calendar();
+            }
+            campaign.protect_start = origin
+                .as_ref()
+                .is_some_and(|(scene, _)| !scene.surrounded(data));
+            if campaign.protect_start && !campaign.starts_away() {
+                game.world.clear_starting_monsters(game.world.player())?;
             }
             // Equipment selection needs the new weapon rules even when
             // a profession wields a tool before the first turn.
@@ -666,9 +857,48 @@ impl Start<'_> {
                 }
                 game.world.enable_thermoregulation()?;
             }
+            // Head and ear equipment must use the same layers when dressing
+            // the new survivor and when a saved outfit is reconstructed.
+            if origin.is_some() && self.campaign_rules >= CampaignRules::Senses {
+                game.world.enable_senses(campaign.calendar)?;
+            }
             if let Some(profile) = profile {
-                if self.character.is_some() {
-                    game.world.equip_profile(&profile)?;
+                if origin.is_some() {
+                    let legacy = !self.scenario_world || version != StartVersion::Current;
+                    let outfit = crt_core::character::ScenarioOutfit {
+                        loose_guns: legacy || self.loose_guns,
+                        loose_magazines: legacy || self.loose_magazines,
+                        loose_cells: legacy || self.loose_cells,
+                        packed: self.packs_outfit(version),
+                        reject_overfilled_guns: legacy || self.reject_overfilled_guns,
+                        transfer_overflow: campaign.starts_away(),
+                    };
+                    let issued = game.world.equip_scenario_outfit(&profile, outfit)?;
+                    campaign.starting_holsters = issued.holstered;
+                    campaign.starting_pouches = issued.pouched;
+                    campaign.starting_cells = issued.device_cells;
+                    campaign.packed_start = outfit.packed;
+                    campaign.capped_loads = issued.capped_loads;
+                    if outfit.packed {
+                        campaign.tumbled.clone_from(&issued.ground);
+                    }
+                    if outfit.transfer_overflow {
+                        campaign.starting_gear = issued.ground;
+                    }
+                } else if self.character.is_some() {
+                    let issued = if self.reject_overfilled_guns {
+                        game.world.equip_saved_profile(&profile)?
+                    } else {
+                        game.world.equip_profile(&profile)?
+                    };
+                    campaign.capped_loads = issued.capped_loads;
+                    // The stairs that lead away must stay clear. Loading
+                    // builds the start again, so older games keep theirs.
+                    let clears = game.world.in_wave(crt_core::gates::W_CLEAR_STAIRS);
+                    if clears && campaign.stairs().is_some() {
+                        game.world.hold_starting_gear(&issued.ground)?;
+                        campaign.starting_gear = issued.ground;
+                    }
                 }
                 if !self
                     .bn_import
@@ -693,12 +923,12 @@ impl Start<'_> {
                         game.world.enable_parasites()?;
                     }
                 }
-                if nearby.is_none() && campaign.start_site.is_none() && !self.tutorial {
+                if nearby.is_none() && campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
                 }
             }
             if self.campaign_rules >= CampaignRules::Crafting {
-                campaign.recipes = Some(data.recipe_catalog()?);
+                campaign.recipes = Some(data.recipe_catalog()?.of_wave(game.world.wave()));
                 if self.campaign_rules < CampaignRules::GarmentSizing {
                     if self.campaign_rules >= CampaignRules::RepairOutcomes {
                         game.world.enable_repair_outcomes(seed)?;
@@ -715,7 +945,7 @@ impl Start<'_> {
                         .learned
                         .extend(save.learned_recipes().map(str::to_owned));
                 }
-                if nearby.is_none() && !self.tutorial {
+                if origin.is_none() && nearby.is_none() {
                     let home = game
                         .valley
                         .as_ref()
@@ -794,6 +1024,7 @@ impl Start<'_> {
                     .bn_import
                     .into_iter()
                     .flat_map(crt_core::BnSave::martial_styles)
+                    .chain(starting_styles.iter().map(String::as_str))
                     .collect();
                 game.world
                     .enable_martial_arts(game.world.skill("unarmed"), &styles)?;
@@ -801,6 +1032,11 @@ impl Start<'_> {
                     game.world.enable_martial_techniques()?;
                     if self.campaign_rules >= CampaignRules::MartialSelection {
                         game.world.enable_martial_selection()?;
+                        // The player of such a save starts with plain attacks and
+                        // picks the moves, as `manual_combat_mode` of BN wants.
+                        if self.bn_import.is_some_and(crt_core::BnSave::manual_combat) {
+                            game.world.set_technique(None)?;
+                        }
                         if self.campaign_rules >= CampaignRules::ShieldBlocks {
                             game.world.enable_equipment_blocks()?;
                             if self.campaign_rules >= CampaignRules::MartialConditions {
@@ -812,14 +1048,17 @@ impl Start<'_> {
                         }
                     }
                 }
-                if let Some(style) = self.bn_import.and_then(crt_core::BnSave::selected_style) {
+                if let Some(style) = self
+                    .bn_import
+                    .and_then(crt_core::BnSave::selected_style)
+                    .or_else(|| starting_styles.last().map(String::as_str))
+                {
                     game.world.set_martial_style(Some(style))?;
                 }
             }
             let calendar = campaign.calendar;
-            if season_scenario {
-                let hour = i64::from(calendar.at(0).hour);
-                game.world.set_cataclysm_start(hour * 3600)?;
+            if let Some(second) = beginning.cataclysm {
+                game.world.set_cataclysm_start(second)?;
             }
             if !campaign.starts_away() {
                 if let Some((kind, level)) = self.hazard {
@@ -842,7 +1081,14 @@ impl Start<'_> {
                 game.world.enable_fungal_infections()?;
             }
             if self.campaign_rules >= CampaignRules::Senses {
-                game.world.enable_senses(calendar)?;
+                if !game.world.senses_enabled() {
+                    game.world.enable_senses(calendar)?;
+                }
+                if (game.scenario_world() || game.imported_world())
+                    && game.world.in_wave(crt_core::gates::B_OWN_LIGHT)
+                {
+                    game.world.withhold_lamp()?;
+                }
                 if self.campaign_rules >= CampaignRules::NativeSpellStudy {
                     game.world.enable_passive_lights()?;
                 }
@@ -869,11 +1115,10 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::TankLiquids {
                     game.world.enable_tank_liquids()?;
                 }
-                if self.tutorial {
-                    game.world.populate_vehicle_sections(Some(&[]), seed)?;
-                }
             }
-            if self.campaign_rules >= CampaignRules::Community && !self.tutorial {
+            let companions =
+                nearby.is_some() || game.world.in_wave(crt_core::gates::ROBOT_NEW_GAMES);
+            if self.campaign_rules >= CampaignRules::Community {
                 if let Some(save) = nearby {
                     match maps.filter(|maps| maps.has_rules()) {
                         Some(maps) => save.populate_nearby_drawing(&mut game.world, maps, seed)?,
@@ -882,7 +1127,30 @@ impl Start<'_> {
                     game.populate_residents()?;
                     game.world.finish_start_observation()?;
                 } else {
-                    game.start_community(data, self.quest_giver, self.quest_id)?;
+                    let opening = origin
+                        .as_ref()
+                        .filter(|_| self.quest_giver.is_none() && self.tutorial.is_none())
+                        .map(|(scene, job)| scene.opening_missions(job, data))
+                        .unwrap_or_default();
+                    let primary = opening.first().map(|q| q.id.as_str());
+                    if primary.is_some() && self.quest_id.is_some() {
+                        ensure!(self.quest_id == primary, "changed starting mission");
+                    }
+                    game.start_community(
+                        data,
+                        self.quest_giver,
+                        self.quest_id.or(primary),
+                        opening.get(1).map(|q| q.id.as_str()),
+                    )?;
+                    if let Some((_, job)) = &origin {
+                        let c = game.campaign.as_ref().context("missing campaign")?;
+                        game.world.start_profession_followers(
+                            &job.npcs,
+                            seed,
+                            c.stairs().map(|s| s.down),
+                            c.starts_away(),
+                        )?;
+                    }
                 }
                 if self.campaign_rules >= CampaignRules::MissionDialogue {
                     game.world.enable_mission_dialogue(self.bn_import)?;
@@ -979,6 +1247,8 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativeCatCapture {
                         game.world.enable_native_cat_capture(seed)?;
                     }
+                }
+                if companions {
                     if self.campaign_rules >= CampaignRules::NativeAnimalFollowers {
                         game.world.enable_native_animal_followers()?;
                     }
@@ -1024,7 +1294,7 @@ impl Start<'_> {
                 game.world.start_random_npcs(self.random_npcs, seed)?;
             }
             if self.campaign_rules >= CampaignRules::Traps {
-                if game.campaign.as_ref().is_some_and(Campaign::starts_away) || self.tutorial {
+                if game.campaign.as_ref().is_some_and(Campaign::starts_away) {
                     game.world.prepare_traps(seed)?;
                 } else {
                     game.world.enable_traps(seed)?;
@@ -1043,33 +1313,35 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::WebFields {
                 game.world.enable_web_fields()?;
-                if self.campaign_rules >= CampaignRules::ResidentWebs && !self.tutorial {
+                if self.campaign_rules >= CampaignRules::ResidentWebs {
                     game.world.enable_resident_webs()?;
                 }
                 if self.campaign_rules >= CampaignRules::AnimalMounts {
-                    game.world.enable_animal_mounts(
-                        self.bn_import.and_then(|s| s.base_height()).unwrap_or(175),
-                    )?;
+                    let height = self
+                        .bn_import
+                        .and_then(crt_core::BnSave::base_height)
+                        .or_else(|| self.character?.height_cm.map(u16::from))
+                        .unwrap_or(175);
+                    game.world.enable_animal_mounts(height)?;
                     if self.campaign_rules >= CampaignRules::AnimalCare {
                         game.world.enable_animal_care()?;
                     }
                     if self.campaign_rules >= CampaignRules::MountedTravel {
                         game.world.enable_mounted_travel()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountFear {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountFear {
                         game.world.enable_native_mount_fear()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountStairs {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountStairs {
                         game.world.enable_native_mount_stairs()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountedCombat
-                    {
+                    if companions && self.campaign_rules >= CampaignRules::NativeMountedCombat {
                         game.world.enable_native_mounted_combat()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativePetPush {
+                    if companions && self.campaign_rules >= CampaignRules::NativePetPush {
                         game.world.enable_native_pet_push()?;
                     }
-                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeCompanions {
+                    if companions && self.campaign_rules >= CampaignRules::NativeCompanions {
                         game.world.enable_native_companions()?;
                         if self.campaign_rules >= CampaignRules::NativeCompanionActions {
                             game.world.enable_native_companion_actions()?;
@@ -1088,6 +1360,19 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::RobotPulses {
                 game.world.enable_robot_pulses(seed)?;
+            }
+            if let Some((scene, job)) = origin {
+                let landing = game
+                    .campaign
+                    .as_ref()
+                    .and_then(Campaign::stairs)
+                    .map(|s| s.down);
+                game.world
+                    .apply_scenario_start(&scene, &job, seed, landing)?;
+                game.world.apply_profession_start(&job)?;
+            }
+            if let Some(chapter) = self.tutorial {
+                chapter.prepare(&mut game.world)?;
             }
             game.tell_known_recipes();
             if let Some(save) = nearby {
@@ -1290,21 +1575,14 @@ impl<'a> Mission<'a> {
             "a shelter kit requires survival without a separate shelter item"
         );
         let region = Overmap::new(seed);
-        let (start, battery, relay) = if options.tutorial {
-            (tutorial::PLAYER, tutorial::PLAYER, tutorial::STAIRS)
-        } else {
-            (
-                region.landmark(Site::Shelter).context("no shelter")?,
-                region.landmark(Site::Depot).context("no depot")?,
-                region.landmark(Site::Tower).context("no tower")?,
-            )
-        };
+        let start = region.landmark(Site::Shelter).context("no shelter")?;
+        let battery = region.landmark(Site::Depot).context("no depot")?;
+        let relay = region.landmark(Site::Tower).context("no tower")?;
         let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
         let nearby = options.bn_import.filter(|s| s.has_world());
+        let scenario = options.character.is_some_and(|o| o.map_start);
         let mut world = if let Some(save) = nearby {
             save.build_nearby_with_seed(catalog, seed)?
-        } else if options.tutorial {
-            tutorial::ground(catalog)?
         } else {
             let mut map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
                 region.generate_layered(catalog)?
@@ -1322,11 +1600,14 @@ impl<'a> Mission<'a> {
                 region.close_shelter_curtains(&mut map, catalog)?;
             }
             let mut world = World::new(map, start)?;
-            world.place_item(battery, Item::Battery, 1)?;
+            if !scenario {
+                world.place_item(battery, Item::Battery, 1)?;
+            }
             world
         };
         if let Some(wave) = options.campaign_rules.wave().filter(|_| options.campaign) {
             world.enable_wave(wave)?;
+            world.set_single_layers(options.single_layers);
         }
         let survival = survivor.is_some();
         ensure!(
@@ -1338,14 +1619,19 @@ impl<'a> Mission<'a> {
                 Some(save) => world.import_survivor(save)?,
                 None => world.set_survivor(player)?,
             }
-            if !homestead && !options.tutorial {
+            if !homestead {
                 world.set_charger(start)?;
             }
             world.set_weapon_wear(weapon_wear);
-            if options.tutorial {
-                tutorial::stock(&mut world)?;
+            if nearby.is_some() {
+                if world.in_wave(crt_core::gates::B_IMPORT_SEED) {
+                    world.seed_combat(seed);
+                }
                 (None, None)
-            } else if nearby.is_some() {
+            } else if scenario {
+                // The selected BN map and profession supply their own gear
+                // and occupants. Keep the combat stream independent of loot.
+                world.seed_combat(seed);
                 (None, None)
             } else {
                 let cache = populate(&region, &mut world, catalog)?;
@@ -1696,10 +1982,38 @@ impl<'a> Mission<'a> {
         })
     }
 
+    pub(crate) fn scenario_maps(&self) -> Option<&'a MapLibrary> {
+        self.campaign
+            .as_ref()
+            .filter(|c| c.scenario_world)
+            .map(|c| c.maps)
+    }
+
+    pub(crate) fn scenario_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.scenario_world)
+    }
+
+    /// A world that came from a save of Bright Nights.
+    pub(crate) fn imported_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.is_imported())
+    }
+
+    /// Whether the player picks things up in the window of BN.
+    pub(crate) fn pickup_window(&self) -> bool {
+        self.scenario_world() || self.imported_world() && self.world.manual_pickup()
+    }
+
+    /// Whether a pickup asks the question of BN `handle_problematic_pickup`.
+    /// The scenarios of CRT itself wear or refuse the item at once.
+    pub(crate) fn asks_at_pickup(&self) -> bool {
+        self.scenario_world() || self.imported_world()
+    }
+
     pub fn seed(&self) -> Option<u64> {
         self.encounter
             .as_ref()
             .map(|e| e.seed)
+            .or_else(|| self.world.scenario_seed())
             .or_else(|| self.valley.as_ref().map(|v| v.region.seed()))
     }
 
@@ -1738,7 +2052,10 @@ impl<'a> Mission<'a> {
             return;
         }
         let before = self.world.elapsed_moves();
-        let outcome = self.world.apply(action);
+        let outcome = match action {
+            Action::Step(dir) if self.furniture_would_block(dir) => self.world.bump_furniture(dir),
+            _ => self.world.apply(action),
+        };
         let now = self.world.elapsed_moves();
         self.last = Some((outcome, now - before));
         if self.encounter.is_some() || self.campaign.is_some() {
@@ -1771,10 +2088,15 @@ impl<'a> Mission<'a> {
     pub(crate) fn update_valley(&mut self) {
         let now = self.world.elapsed_moves();
         let player = self.world.player();
-        // A transmission that finishes on the last move still counts.
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
-        } else if !self.in_sector()
+            return;
+        }
+        if self.campaign.is_some() || self.encounter.is_some() {
+            return;
+        }
+        // A transmission that finishes on the last move still counts.
+        if !self.in_sector()
             && now <= self.limit
             && player == self.relay
             && self.world.consume(Item::Battery)

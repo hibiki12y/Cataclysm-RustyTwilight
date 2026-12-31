@@ -2,7 +2,8 @@
 //! what witnesses say.
 use crt_core::{Action, ThiefMode};
 
-use super::{Message, Notice, Session, Tone};
+use super::{direction_for_key, Message, Mode, Notice, Session, Tone};
+use crate::view::names::{resident_names, said_languages};
 
 /// What waits for the answer to the question.
 #[derive(Clone, Copy, Debug)]
@@ -16,32 +17,59 @@ pub(crate) enum Held {
 }
 
 impl Session<'_> {
+    /// Older saves kept Always in the world but left the refused door and
+    /// its answer in the replaceable command tail. Never execute that tail.
+    pub(super) fn pending_door_setting(&self, tail: &str) -> bool {
+        let world = &self.mission.world;
+        let action = match tail.as_bytes() {
+            [b'o', b'.', b'a'] if self.mission.scenario_world() => Some(Action::OpenHere),
+            [b'o', key, b'a'] => direction_for_key(char::from(*key)).map(Action::Open),
+            [b'c', key, b'a'] => direction_for_key(char::from(*key)).map(Action::Close),
+            _ => None,
+        };
+        action.is_some_and(|a| {
+            world.thief_mode() == ThiefMode::Always && world.theft_question(a).is_some()
+        })
+    }
+
     /// Show the question and hold the action.
     pub(crate) fn ask_theft(&mut self, held: Held, owner: &str) {
-        let name = self.mission.world.faction_name(owner);
-        self.theft = Some((held, name));
+        self.theft = Some((held, self.owner_names(owner)));
         self.repeat_theft_question();
     }
 
+    /// The group that owns something, in Korean and English.
+    fn owner_names(&self, owner: &str) -> [String; 2] {
+        said_languages().map(|language| language.faction_name(&self.mission.world, owner))
+    }
+
     fn repeat_theft_question(&mut self) {
-        let Some((_, name)) = &self.theft else {
+        let Some((_, [name_ko, name])) = &self.theft else {
             return;
         };
         self.notice = Some(Notice::Kept(Message::new(
             Tone::Warn,
-            &format!("절도입니다. y예 n아니오 a항상 v안함 ({name})"),
+            &format!("절도입니다. y예 n아니오 a항상 v안함 ({name_ko})"),
             &format!("Theft? y yes n no a always v never ({name})"),
         )));
     }
 
     /// Nobody asks again after "never": say why nothing happens.
     pub(crate) fn refuse_theft(&mut self, owner: &str) {
-        let name = self.mission.world.faction_name(owner);
+        let [name_ko, name] = self.owner_names(owner);
         self.notice = Some(Notice::Kept(Message::new(
             Tone::Warn,
-            &format!("남의 것은 건드리지 않습니다. ({name})"),
+            &format!("남의 것은 건드리지 않습니다. ({name_ko})"),
             &format!("You leave their things alone. ({name})"),
         )));
+    }
+
+    /// A scenario door direction has already been chosen. Declining ends
+    /// that action, while item and vehicle menus keep their selected rows.
+    fn finish_refused_door(&mut self) {
+        if matches!(self.mode, Mode::Open | Mode::Close) && self.mission.scenario_world() {
+            self.cancel();
+        }
     }
 
     /// The answer of the question. The action runs with "y" or "a", and the
@@ -54,7 +82,10 @@ impl Session<'_> {
             'y' => self.mission.world.allow_theft(),
             'a' => self.mission.world.set_thief_mode(ThiefMode::Always)?,
             'v' => self.mission.world.set_thief_mode(ThiefMode::Never)?,
-            'n' | '\u{1b}' => return Ok(()),
+            'n' | '\u{1b}' => {
+                self.finish_refused_door();
+                return Ok(());
+            }
             _ => {
                 self.theft = Some((held, name));
                 self.repeat_theft_question();
@@ -80,15 +111,15 @@ impl Session<'_> {
         let Some(first) = reports.first() else {
             return;
         };
-        let name = &first.witness;
+        let [name_ko, name] = resident_names(&self.mission.world, &first.witness);
         let (ko, en) = if first.angry {
             (
-                format!("{name}: 도둑이다! 공격해 옵니다!"),
+                format!("{name_ko}: 도둑이다! 공격해 옵니다!"),
                 format!("{name}: Thief! You are attacked!"),
             )
         } else {
             (
-                format!("{name}: 이봐, 훔치는 걸 다 봤어!"),
+                format!("{name_ko}: 이봐, 훔치는 걸 다 봤어!"),
                 format!("{name}: Hey! I saw you take that!"),
             )
         };
@@ -137,6 +168,7 @@ impl Session<'_> {
         match world.thief_mode() {
             ThiefMode::Always => true,
             ThiefMode::Never => {
+                self.finish_refused_door();
                 self.refuse_theft(&owner);
                 false
             }

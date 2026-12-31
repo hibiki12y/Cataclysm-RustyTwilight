@@ -829,3 +829,85 @@ fn forged_reports_and_jobs_on_other_items_are_refused() {
         .restore_snapshot(&forged, |_| unreachable!())
         .is_err());
 }
+
+/// BN takes the wielded item as a material too, after everything else, and
+/// leaves the hands empty. CRT refused the craft. Make a nailboard from the
+/// stick in hand, then with another stick on the floor, and reload.
+#[test]
+fn a_wielded_stick_becomes_a_nailboard() {
+    let (_, recipes) = data();
+    let start = |wave: Wave, spare: bool| {
+        let mut w = smith(wave, 1, 3);
+        w.place_single_by_id(pos(1), "hammer").unwrap();
+        w.place_item_by_id(pos(1), "nail", 6).unwrap();
+        let held = w.place_single_by_id(pos(1), "stick").unwrap();
+        let other = spare.then(|| w.place_single_by_id(pos(1), "stick").unwrap());
+        (w, held, other)
+    };
+    for spare in [false, true] {
+        let (mut w, held, other) = start(Wave::CURRENT, spare);
+        arm(&mut w, held);
+        let made = w.craft(recipes, "nailboard", 1).unwrap();
+        assert!(made.completed, "spare {spare}");
+        assert_eq!(w.instance(held).is_some(), spare);
+        assert_eq!(w.weapon_instance(), spare.then_some(held));
+        assert!(other.map_or(true, |id| w.instance(id).is_none()));
+        let (mut again, ..) = start(Wave::CURRENT, spare);
+        again
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&again), bytes(&w));
+    }
+    let (mut old, held, _) = start(Wave::of_release("0.210.0").unwrap(), false);
+    arm(&mut old, held);
+    assert!(old.craft(recipes, "nailboard", 1).is_err());
+    assert_eq!(old.weapon_instance(), Some(held));
+}
+
+/// What: a worn leather jacket becomes a vest, and what was in its pockets falls
+/// down. Why: BN `crafting_inventory` counts worn clothes and takes them after
+/// those in the pack; CRT refused the craft. How: craft with only the worn jacket,
+/// then with a second one on the floor, which goes first, and reload; a game of
+/// release 0.211.0 still refuses.
+#[test]
+fn a_worn_jacket_becomes_a_vest() {
+    let (_, recipes) = data();
+    let start = |wave: Wave, spare: bool| {
+        let mut w = smith(wave, 1, 3);
+        w.set_manual_pickup(true);
+        w.place_single_by_id(pos(1), "scissors").unwrap();
+        let worn = w.place_single_by_id(pos(1), "jacket_leather").unwrap();
+        let other = spare.then(|| w.place_single_by_id(pos(1), "jacket_leather").unwrap());
+        (w, worn, other)
+    };
+    let dress = |w: &mut World<'static>, id: u64| {
+        let action = Action::EquipPickup(id, crt_core::PickupGear::Wear);
+        let worn = w.apply(action);
+        assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+        let bandage = w.place_single_by_id(pos(1), "bandages").unwrap();
+        let taken = w.apply(Action::Pickup(bandage));
+        assert!(matches!(taken, Outcome::PickedUp(_)), "{taken:?}");
+        w.take_news();
+        bandage
+    };
+    for spare in [false, true] {
+        let (mut w, worn, other) = start(Wave::CURRENT, spare);
+        let bandage = dress(&mut w, worn);
+        let made = w.craft(recipes, "vest_leather", 1).unwrap();
+        assert!(made.completed, "spare {spare}");
+        assert_eq!(w.instance(worn).is_some(), spare);
+        assert!(other.map_or(true, |id| w.instance(id).is_none()));
+        let fell = w.instance(bandage).unwrap().position.is_some();
+        assert_eq!(fell, !spare, "the pockets went with the jacket");
+        assert_eq!(w.take_news().contains(&crt_core::WorldNews::Tumbled), fell);
+        let (mut again, ..) = start(Wave::CURRENT, spare);
+        again
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&again), bytes(&w));
+    }
+    let (mut old, worn, _) = start(Wave::of_release("0.211.0").unwrap(), false);
+    dress(&mut old, worn);
+    assert!(old.craft(recipes, "vest_leather", 1).is_err());
+    assert!(old.instance(worn).is_some());
+}

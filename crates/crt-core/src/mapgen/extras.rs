@@ -19,7 +19,7 @@ use super::weights::Weighted;
 use super::GeneratedMap;
 use crate::annotations::Snippets;
 use crate::catalog::optional::Row;
-use crate::{random::Random, world::gates, Catalog, Point, Wave};
+use crate::{random::Random, vehicles::VehicleCatalog, world::gates, Catalog, Point, Wave};
 
 const CHOICE_STREAM: u64 = 0x6d61_7065_7874_7261;
 
@@ -49,6 +49,14 @@ pub(in crate::mapgen) struct Site<'m, 'a> {
     pub generated: &'m mut GeneratedMap<'a>,
     pub rng: Random,
     pub around: Surroundings,
+    pub wave: Wave,
+}
+
+impl<'a> Site<'_, 'a> {
+    /// The vehicles that this game knows.
+    fn vehicles(&self) -> Result<&'a VehicleCatalog> {
+        Ok(self.catalog.vehicle_catalog()?.of_wave(Some(self.wave)))
+    }
 }
 
 type Builder = for<'m, 'a> fn(&mut Site<'m, 'a>) -> Result<bool>;
@@ -120,6 +128,7 @@ fn run_function<'a>(
     base: &GeneratedMap<'a>,
     seed: u64,
     around: Surroundings,
+    wave: Wave,
 ) -> Result<Option<GeneratedMap<'a>>> {
     let mut generated = GeneratedMap {
         map: base.map.clone(),
@@ -130,6 +139,7 @@ fn run_function<'a>(
         generated: &mut generated,
         rng: Random(seed),
         around,
+        wave,
     };
     Ok(build(&mut site)?.then_some(generated))
 }
@@ -306,11 +316,12 @@ impl Extras {
     }
 
     /// The one roll of BN's `map::generate` for a section: `one_in(chance)`, then a weight.
-    fn choose(&self, map_id: &str, region_seed: u64) -> Option<MapExtra> {
+    fn choose(&self, map_id: &str, region_seed: u64, density: f32) -> Option<MapExtra> {
         let group = self.groups.get(self.group_name(map_id)?)?;
         let mut rng = Random(region_seed ^ CHOICE_STREAM);
         // A chance of 0 or 1 always passes.
-        if group.chance > 1 && rng.below(u64::from(group.chance)) != 0 {
+        let chance = (group.chance as f32 / density).max(1.0) as u64;
+        if chance > 1 && rng.below(chance) != 0 {
             return None;
         }
         let weights = group.weights.iter().filter(|(_, &n)| n > 0);
@@ -372,7 +383,17 @@ impl MapLibrary {
 
     /// The extra of the finished section `map_id`, by the group of its overmap terrain.
     pub fn choose_extra(&self, map_id: &str, region_seed: u64) -> Option<MapExtra> {
-        self.extras.choose(map_id, region_seed)
+        self.choose_dense_extra(map_id, region_seed, 1.0)
+    }
+
+    /// The same under the EXTRAS_DENSITY of a world.
+    pub(crate) fn choose_dense_extra(
+        &self,
+        map_id: &str,
+        region_seed: u64,
+        density: f32,
+    ) -> Option<MapExtra> {
+        self.extras.choose(map_id, region_seed, density)
     }
 
     /// The map with the extra on top. `None` if this extra does nothing under the rules of
@@ -399,7 +420,7 @@ impl MapLibrary {
             Some(Kind::Update(id)) => self.extras.update(library, catalog, base, id, extra.seed),
             Some(Kind::Function(name)) => match builder(FUNCTIONS, name, wave) {
                 Some(build) => {
-                    let mut made = run_function(build, catalog, base, extra.seed, around)?;
+                    let mut made = run_function(build, catalog, base, extra.seed, around, wave)?;
                     if let Some(made) = &mut made {
                         nature::label_graves(
                             made,
@@ -451,14 +472,36 @@ mod tests {
         let zero =
             json!({"regions":["all"],"map_extras":{"g":{"chance":1,"extras":{"mx_a":0,"mx_b":0}}}});
         extras.add_overlay(&zero).unwrap();
-        assert!(extras.choose("m", 3).is_none());
+        assert!(extras.choose("m", 3, 1.0).is_none());
         region(&mut extras, 0);
         assert_eq!(extras.groups.len(), 1);
         for seed in 0..50 {
-            assert_eq!(extras.choose("m", seed).unwrap().id, "mx_a");
+            assert_eq!(extras.choose("m", seed, 1.0).unwrap().id, "mx_a");
         }
         let bad = json!({"regions":["all"],"map_extras":{"g":{"extras":{"mx_a":-1}}}});
         assert!(extras.add_overlay(&bad).is_err());
+    }
+
+    /// EXTRAS_DENSITY divides the chance of an extra, as BN's `map::generate` does. Count the
+    /// sections with one under three densities: more, none lost at 1, and always.
+    #[test]
+    fn density_changes_how_many_sections_have_an_extra() {
+        let mut extras = Extras::default();
+        region(&mut extras, 40);
+        let count = |density| {
+            let seeds = 0..2000;
+            seeds
+                .filter(|&seed| extras.choose("m", seed, density).is_some())
+                .count()
+        };
+        assert!((20..90).contains(&count(1.0)), "{}", count(1.0));
+        assert!(count(10.0) > 4 * count(1.0));
+        assert!(count(0.01) < 10);
+        region(&mut extras, 5);
+        assert_eq!(
+            extras.choose("m", 1, 10.0).map(|e| e.id),
+            Some("mx_a".into())
+        );
     }
 
     /// What: `extras` is inherited and a mod row that copies itself keeps it. Why: BN's
@@ -518,7 +561,7 @@ mod tests {
         let spec: crate::MapSpec = serde_json::from_value(rows).unwrap();
         let base = spec.build_populated(&data, 1).unwrap();
         let build = builder(&table, "mx_a", Wave::CURRENT).unwrap();
-        let ran = |around| run_function(build, &data, &base, 1, around).unwrap();
+        let ran = |around| run_function(build, &data, &base, 1, around, Wave::CURRENT).unwrap();
         assert!(ran(Surroundings::default()).is_none());
         let around = Surroundings {
             roads: [true; 4],

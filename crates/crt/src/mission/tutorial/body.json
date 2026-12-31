@@ -1,0 +1,97 @@
+{
+  "start": {
+    "x": 11,
+    "y": 10
+  },
+  "tiles": [
+    {
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "terrain": "cabin_aban1",
+      "map": {
+        "fill_ter": "t_floor",
+        "rows": [
+          "fpffupffffpffffupffffpff",
+          "fff..uf....p....f..u.fff",
+          "pf........u..........ufp",
+          "f...f.............f....f",
+          "f......................f",
+          "u......#####w######....f",
+          "f......#H___#_BB_W#....p",
+          "f......#____#_BB__#....f",
+          "f......w____+_____w....f",
+          "f......#____#_____#....f",
+          "p......#____#######....f",
+          "f......#_______qq_w....f",
+          "f......#K______c__#....u",
+          "f......#C_________#....f",
+          "f......####w#+#####....f",
+          "f............:.........f",
+          "pf...........:........pf",
+          "f....u.......:....u....f",
+          "f............:.........f",
+          "ff...........:........ff",
+          "fpf..........:.......upf",
+          "fff....u.....:....f.fpff",
+          "fpfffp..f....:..ff.fffpf",
+          "ffpfffuffffpf:fffupffffp"
+        ],
+        "terrain": {
+          "#": "t_wall_log",
+          "+": "t_door_c",
+          ".": "t_grass",
+          ":": "t_dirt",
+          "_": "t_floor",
+          "f": "t_tree",
+          "p": "t_tree_pine",
+          "u": "t_underbrush",
+          "w": "t_window_domestic"
+        },
+        "furniture": {
+          "B": "f_bed",
+          "C": "f_counter",
+          "H": "f_fireplace",
+          "K": "f_cupboard",
+          "W": "f_wardrobe",
+          "c": "f_chair",
+          "q": "f_table"
+        },
+        "place_item": [
+          {
+            "item": "bandages",
+            "x": 8,
+            "y": 12
+          },
+          {
+            "item": "aspirin",
+            "x": 8,
+            "y": 12
+          },
+          {
+            "item": "water_clean",
+            "x": 15,
+            "y": 11
+          },
+          {
+            "item": "can_beans",
+            "x": 15,
+            "y": 11
+          },
+          {
+            "item": "coat_winter",
+            "x": 17,
+            "y": 6
+          },
+          {
+            "item": "hat_knit",
+            "x": 17,
+            "y": 6
+          }
+        ]
+      }
+    }
+  ]
+}

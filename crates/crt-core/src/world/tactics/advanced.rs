@@ -164,6 +164,44 @@ impl World<'_> {
         }
     }
 
+    /// Move the survivor along `way` until something is in the way. Returns
+    /// how many squares were left and whether a wall ended it.
+    pub(in crate::world) fn drag_survivor(&mut self, way: &[Point]) -> (usize, bool) {
+        if self.boarded_vehicle().is_some() {
+            return (0, false);
+        }
+        self.reset_aim();
+        self.running = false;
+        self.stop_haul();
+        let old = self.player;
+        let mut left = (0, false);
+        for (i, &to) in way.iter().enumerate() {
+            let wall = self.map.step_cost(self.player, to, self.distance).is_none();
+            if wall
+                || !self.free_square(to)
+                || self
+                    .map
+                    .at(to)
+                    .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+            {
+                left = (way.len() - i, wall);
+                break;
+            }
+            self.release_mount();
+            self.player = to;
+            self.enter_player_web();
+        }
+        if old != self.player {
+            for actor in &mut self.zombies {
+                actor.timers.release_grip();
+            }
+            self.rider_scent(old);
+            self.enter_water();
+            self.refresh_senses();
+        }
+        left
+    }
+
     pub(in crate::world) fn knock_player_back(&mut self, from: Point, strength: u16) {
         if self.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS) {
             if self.current_bonuses().throw_immune {
@@ -268,6 +306,43 @@ mod tests {
         assert_eq!(w.player(), here);
         assert!(!w.hauling());
         assert!(w.haul_report().unwrap().stopped);
+    }
+
+    /// A game saved right after a brute has thrown the survivor did not open
+    /// again, because the check of the flight knew only mechs and tendrils.
+    /// Throw the survivor over open floor and open the save. A path that is
+    /// longer than any throw still has to be refused.
+    #[test]
+    fn a_save_opens_right_after_a_throw() {
+        let data = checkout::data();
+        let make = || {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows": [".".repeat(60)], "fill_ter": "t_floor"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 0 }).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.spawn_monster(Point { x: 1, y: 0 }, "mon_zombie_brute")
+                .unwrap();
+            w
+        };
+        let mut w = make();
+        w.knock_player_back(Point { x: 1, y: 0 }, 20);
+        assert!(w.player().x > 2);
+        let snap = w.snapshot().unwrap();
+        let mut copy = make();
+        copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(copy.player(), w.player());
+        assert_eq!(copy.combat_report(), w.combat_report());
+
+        let log = w.combat_state().report.as_mut().unwrap();
+        let trail = log.attacks[0].trajectory.as_mut().unwrap();
+        trail.path = (3..=54).map(|x| Point { x, y: 0 }).collect();
+        trail.landing = Point { x: 54, y: 0 };
+        let snap = w.snapshot().unwrap();
+        assert!(make().restore_snapshot(&snap, |_| unreachable!()).is_err());
     }
 
     /// What: `knock_player_back` does not move a survivor who is boarded in a

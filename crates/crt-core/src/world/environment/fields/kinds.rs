@@ -11,7 +11,10 @@ use super::{
 };
 use crate::{catalog::FieldRules, world::items::has_flag, Calendar, Catalog, Direction};
 use anyhow::Context;
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 /// Rain ages an open field by this many seconds each second. The index is
 /// `Weather::precipitation`, the factors come from handle_weather_effects.
@@ -589,7 +592,41 @@ impl Fields {
     }
 }
 
+/// A new kind covers a classic one only when BN gives it higher priority.
+/// The same selection applies on either side of an area boundary.
+fn visible_field(map: &Map<'_>, cell: &BTreeMap<FieldKind, Cloud>) -> Option<(FieldKind, u8)> {
+    let priority = |kind| rules(map, kind).nature.priority;
+    let fields = || cell.iter().map(|(&kind, cloud)| (kind, cloud.intensity));
+    let classic = fields()
+        .filter(|(kind, _)| kind.classic())
+        .max_by_key(|&(kind, n)| (kind == FieldKind::Fire, n, kind));
+    let recent = fields()
+        .filter(|&(kind, _)| !kind.classic() && rules(map, kind).nature.drawn)
+        .max_by_key(|&(kind, n)| (priority(kind), n, kind));
+    match (classic, recent) {
+        (Some(old), Some(new)) if priority(new.0) <= priority(old.0) => Some(old),
+        (old, new) => new.or(old),
+    }
+}
+
 impl Environment {
+    /// Only cells containing fields need a sprite. The sight pass still has
+    /// to check whether the survivor can see the square.
+    pub(in crate::world) fn parked_shown_fields<'w>(
+        &'w self,
+        id: &str,
+        map: &'w Map<'w>,
+    ) -> impl Iterator<Item = (Point, (FieldKind, u8), i64)> + 'w {
+        self.parked
+            .get(id)
+            .into_iter()
+            .flat_map(|f| &f.cells)
+            .filter_map(move |(&i, cell)| {
+                let field = visible_field(map, cell)?;
+                Some((point(map, i), field, cell.get(&field.0)?.age))
+            })
+    }
+
     /// The weather of a whole minute of play is the one at its start, however
     /// the wait was divided.
     fn field_clock(&self, data: &Catalog, seconds: Range<u64>) -> Clock {
@@ -741,22 +778,16 @@ impl World<'_> {
             || self.burns_fuel() && self.any_fire_alive(true)
     }
 
-    /// The field that a client draws on this tile. A new kind covers a classic
-    /// one only when BN gives it a higher priority.
+    /// The field that a client draws on this tile.
     pub fn shown_field(&self, p: Point) -> Option<(FieldKind, u8)> {
-        let priority = |kind| rules(&self.map, kind).nature.priority;
-        let classic = self
-            .fields_at(p)
-            .filter(|(kind, _)| kind.classic())
-            .max_by_key(|&(kind, n)| (kind == FieldKind::Fire, n, kind));
-        let recent = self
-            .fields_at(p)
-            .filter(|&(kind, _)| !kind.classic() && rules(&self.map, kind).nature.drawn)
-            .max_by_key(|&(kind, n)| (priority(kind), n, kind));
-        match (classic, recent) {
-            (Some(old), Some(new)) if priority(new.0) <= priority(old.0) => Some(old),
-            (old, new) => new.or(old),
-        }
+        self.map.at(p)?;
+        let cell = self
+            .environment
+            .as_ref()?
+            .here
+            .cells
+            .get(&index(&self.map, p))?;
+        visible_field(&self.map, cell)
     }
 
     /// A checksum of the field rules that only wave 1 lets this game use, for a

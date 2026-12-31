@@ -103,6 +103,7 @@ fn a_broken_wall_shows_the_roof_of_the_floor_below() {
 
 fn native(origin: [i32; 3]) -> NativeFloor {
     NativeFloor {
+        bare: Default::default(),
         origin,
         saved: 1,
         connections: [0; 6],

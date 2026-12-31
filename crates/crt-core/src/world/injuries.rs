@@ -1,6 +1,7 @@
 //! Optional human health pools, using a separate stream for wounds and treatment.
 //! The main parts own all effects, even when the hit roll selected an eye.
 
+pub(in crate::world) mod autodoc;
 pub(in crate::world) mod remedies;
 pub(in crate::world) mod splints;
 
@@ -12,7 +13,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
-use super::{Happening, Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use super::{gates, Happening, Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
 use crate::{random::Random, BandageTreatment, BodyPart, DamageType, DressingRules, InjuryRules};
 
 const HOUR: u32 = 3600;
@@ -345,6 +346,21 @@ impl Injuries {
         }
     }
 
+    /// End every deep bite, or every bleeding.
+    pub(super) fn close_wounds(&mut self, bites: bool) {
+        for part in &mut self.parts {
+            if !bites {
+                part.bleeding = 0;
+                part.bleed_seconds = 0;
+            } else if part.bitten {
+                part.bitten = false;
+                if !part.infected {
+                    part.wound_seconds = 0;
+                }
+            }
+        }
+    }
+
     pub(super) fn has_effects(&self) -> bool {
         self.pain > 0
             || self.parts.iter().any(|p| {
@@ -524,19 +540,24 @@ enum Until<'f, W> {
     News,
     /// As [`Until::Idle`], for an activity during which BN refuels fires.
     Tending(&'f dyn Fn(&W) -> bool),
+    /// An operation on the survivor, who notices nothing. It stops only when
+    /// this turns false.
+    Operated(&'f dyn Fn(&W) -> bool),
 }
 
 impl World<'_> {
     /// Only opt in at creation. Re-enabling must never restore a damaged part.
     pub fn enable_injuries(&mut self) -> Result<()> {
-        let survivor = self.survivor.context("injuries require a survivor")?;
+        let strength = self.body_strength();
+        let strength = strength.context("injuries require a survivor")?;
         ensure!(
             self.elapsed_moves == 0 && self.injuries.is_none(),
             "injuries must be enabled once before play begins"
         );
         let rules = self.map.catalog().injury_rules();
+        let traits = self.mutation_modifiers();
         let parts = BodyPart::MAIN.map(|part| {
-            let hp = rules.max_hp(part, survivor.strength);
+            let hp = traits.part_limit(rules, part, strength);
             PartHealth {
                 hp,
                 max_hp: hp,
@@ -644,11 +665,11 @@ impl World<'_> {
         Ok(self.damage_taken)
     }
 
-    pub(super) fn surgery_infection(&mut self, part: BodyPart) {
+    pub(super) fn infect_wound(&mut self, part: BodyPart) {
         let wound = &mut self
             .injuries
             .as_mut()
-            .expect("surgery requires injuries")
+            .expect("a wound requires injuries")
             .parts[part.main_index()];
         wound.bitten = false;
         wound.infected = true;
@@ -913,6 +934,24 @@ impl World<'_> {
         Ok(())
     }
 
+    /// `Character::recalc_hp` after a change of traits.
+    pub(super) fn recalc_health(&mut self) {
+        if self.injuries.is_some() && self.in_wave(gates::SM_TRAIT_MODIFIERS) {
+            self.resize_mutation_health();
+        }
+    }
+
+    /// The pools of an import once its traits are known. Another scaling of
+    /// the pools without traits would round twice.
+    pub(super) fn recalc_imported_health(&mut self, health: [(u16, u16); 6]) {
+        if self.in_wave(gates::SM_TRAIT_MODIFIERS) {
+            if let Some(injuries) = &mut self.injuries {
+                injuries.import_health(health, injuries.pain);
+                self.sync_injuries();
+            }
+        }
+    }
+
     pub(super) fn resize_mutation_health(&mut self) {
         let e = self.mutation_modifiers();
         let rules = self.map.catalog().injury_rules();
@@ -967,6 +1006,17 @@ impl World<'_> {
         self.reset_aim();
     }
 
+    /// Every body part at once, as the portal takes them.
+    pub(super) fn give_up_life(&mut self) {
+        if let Some(health) = &mut self.injuries {
+            for (id, part) in BodyPart::MAIN.into_iter().zip(&mut health.parts) {
+                part.hp = 0;
+                part.fractured = !id.is_vital();
+            }
+        }
+        self.die_from_needs();
+    }
+
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
@@ -997,7 +1047,7 @@ impl World<'_> {
         } else {
             Until::Done
         };
-        self.advance_interval(moves, until).map(drop)
+        self.restful(|w| w.advance_interval(moves, until)).map(drop)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
@@ -1026,6 +1076,16 @@ impl World<'_> {
         available: impl Fn(&Self) -> bool,
     ) -> Result<bool> {
         self.advance_interval(moves, Until::Idle(&available))
+    }
+
+    /// Let the time of an operation on the survivor pass. Nothing wakes the
+    /// patient, so only a loss of the equipment stops it.
+    pub(super) fn advance_operation(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Until::Operated(&available))
     }
 
     /// After entering a new zone, pay the crossing and resolve the actual
@@ -1086,8 +1146,7 @@ impl World<'_> {
             let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
             return moves.min(MOVES_PER_TURN - partial as u32);
         }
-        let needs_regen = self.injuries.as_ref().is_some_and(Injuries::has_effects)
-            || self.mutation_healing() < 0.;
+        let needs_regen = self.injuries.as_ref().is_some_and(Injuries::has_effects) || self.rots();
         if !needs_regen {
             return moves;
         }
@@ -1099,6 +1158,29 @@ impl World<'_> {
         };
         let step = (period - offset % period) as u32;
         moves.min(step)
+    }
+
+    fn nearby_work_threat(&self) -> bool {
+        let nearby = |p: crate::Point| {
+            p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
+        };
+        self.npcs()
+            .any(|n| n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position))
+            || self.zombies.iter().any(|m| {
+                m.attitude(self.player) == crate::MonsterAttitude::Attack && nearby(m.position)
+            })
+    }
+
+    /// A manual pickup pays one item at a time. Check the last action's
+    /// feedback before picking up another item or equipping the first one.
+    pub fn pickup_interrupted(&self, start: u64) -> bool {
+        self.damage_taken > 0
+            || self.blocked_damage > 0
+            || self.trap_alert()
+            || self.last_mount_fall().is_some()
+            || self.motion_alarm_since(start)
+            || self.symptom_cost_since(start) > 0
+            || self.nearby_work_threat()
     }
 
     /// Let `moves` pass in slices. Only wounds, traps and falls that happen
@@ -1114,24 +1196,39 @@ impl World<'_> {
             Until::Idle(available) | Until::Tending(available) => Some(available),
             _ => None,
         };
+        let operated = match until {
+            Until::Operated(available) => Some(available),
+            _ => None,
+        };
         // BN waits with `ACT_WAIT`, which refuels too.
         let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
         // BN `player_activity::do_turn` ticks `rooted()` on rooted activities.
         let rooted_act = matches!(
             until,
-            Until::Done | Until::News | Until::Fed | Until::Idle(_) | Until::Tending(_)
+            Until::Done
+                | Until::News
+                | Until::Fed
+                | Until::Idle(_)
+                | Until::Tending(_)
+                | Until::Operated(_)
         );
         let damage = self.damage_taken;
         let blocked = self.blocked_damage;
         let trapped = self.trap_alert();
         let fallen = self.last_mount_fall().is_some();
         let noticed = self.timed_event_report();
+        // BN `game::mon_info` cancels an activity when more enemies are seen.
+        let mut sighted = (working.is_some() && self.in_wave(gates::WORK_SPOTS))
+            .then(|| self.enemies_seen(|m| self.can_see_monster(m)));
         while moves > 0 && self.hp > 0 {
+            let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
+            let one_turn = moves.min(MOVES_PER_TURN - partial as u32);
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.oxygen().is_none()
                 && self.zombies.is_empty()
                 && !self.has_pursuits()
                 && !self.has_active_npcs()
+                && !self.has_edge_attackers()
                 && self.active_explosives().is_empty()
                 && !self
                     .injuries
@@ -1142,21 +1239,40 @@ impl World<'_> {
             {
                 moves
             } else {
-                let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
-                moves.min(MOVES_PER_TURN - partial as u32)
+                one_turn
             };
-            let slice = self.until_condition_tick(slice);
-            let slice = self.until_needs_tick(slice);
-            let slice = self.until_injury_tick(slice);
-            let slice = self.until_feature(slice);
-            let slice = self.until_light_tick(slice);
-            let slice = self.until_tool_tick(slice);
-            let slice = self.until_environment_tick(slice);
-            let slice = self.until_revival(slice);
-            let slice = self.until_horde_tick(slice);
-            let slice = self.until_timed_event(slice);
-            let slice = self.until_detonation(self.elapsed_moves, slice);
-            let slice = self.until_implant_event(slice);
+            let slice = if slice > one_turn {
+                let slice = self.until_condition_tick(slice);
+                let slice = self.until_needs_tick(slice);
+                let slice = self.until_injury_tick(slice);
+                let slice = self.until_feature(slice);
+                let slice = self.until_light_tick(slice);
+                let slice = self.until_tool_tick(slice);
+                let slice = self.until_environment_tick(slice);
+                let slice = self.until_revival(slice);
+                let slice = self.until_horde_tick(slice);
+                let slice = self.until_timed_event(slice);
+                let slice = self.until_detonation(self.elapsed_moves, slice);
+                self.until_implant_event(slice)
+            } else {
+                let slice = self.until_condition_tick(slice);
+                let slice = if self.needs().is_some_and(|n| n.sleeping || n.live.trying) {
+                    self.until_sleep_event(slice)
+                } else {
+                    slice
+                };
+                let slice = self
+                    .until_alarm()
+                    .map_or(slice, |left| u64::from(slice).min(left) as u32);
+                let slice = self.until_feature(slice);
+                let slice = self.until_light_tick(slice);
+                let slice = if self.corpses().next().is_some() {
+                    self.until_revival(slice)
+                } else {
+                    slice
+                };
+                self.until_detonation(self.elapsed_moves, slice)
+            };
             // Last, because it feeds the fire at the end of the slice.
             let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
@@ -1165,31 +1281,34 @@ impl World<'_> {
                 self.rooted(start);
             }
             moves -= slice;
-            let nearby = |p: crate::Point| {
-                p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
-            };
             let symptoms = self.symptom_cost_since(start);
+            let alarm = self.motion_alarm_since(start);
+            let spotted = sighted.as_mut().is_some_and(|before| {
+                let now = self.enemies_seen(|m| self.can_see_monster(m));
+                std::mem::replace(before, now) < now
+            });
             let interrupted = working.is_some_and(|available| {
-                !available(self)
+                alarm
+                    || !available(self)
                     || !fallen && self.last_mount_fall().is_some()
                     || symptoms > 0
                     || self.damage_taken > damage
                     || !trapped && self.trap_alert()
                     || self.blocked_damage > blocked
-                    || self.npcs().any(|n| {
-                        n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position)
-                    })
-                    || self.zombies.iter().any(|m| {
-                        m.attitude(self.player) == crate::MonsterAttitude::Attack
-                            && nearby(m.position)
-                    })
+                    || self.nearby_work_threat()
+                    || spotted
             });
-            if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
-            {
+            let roused = self.woke_up() || self.vomit_woke_sleeper(start) || self.passed_out();
+            let stopped = match operated {
+                Some(available) => !available(self),
+                None => roused || interrupted,
+            };
+            if stopped {
                 return Ok(false);
             }
             if matches!(until, Until::News)
-                && (self.damage_taken > 0
+                && (alarm
+                    || self.damage_taken > 0
                     || self.rising.is_some()
                     || self.survivor_fought()
                     || self.collapse.is_some()
@@ -1241,9 +1360,14 @@ impl World<'_> {
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
-        let treat = self.care();
+        let turn = u64::from(MOVES_PER_TURN);
+        let before = (now - u64::from(moves)) / turn;
+        // The bed is asked only when BN's five minutes are over.
+        let regen = |s: u64| (self.effect_epoch() + s) / u64::from(REGEN_INTERVAL);
+        let due = !self.in_wave(gates::SM_NATURAL_HEALING) || regen(before) != regen(now / turn);
+        let treat = self.care(due);
         let epoch_of_care = treat.is_some().then(|| self.effect_epoch());
-        let healing = self.mutation_healing();
+        let healing = treat.map_or_else(|| self.natural_healing(), |t| t.natural);
         let mending = self.mending_rate();
         let resistant = self.disease_progression_enabled() && self.has_mutation("INFRESIST");
         let phase = self.imported_effects.map_or(0, |e| e.phase());
@@ -1253,8 +1377,6 @@ impl World<'_> {
         let Some(injuries) = &mut self.injuries else {
             return;
         };
-        let turn = u64::from(MOVES_PER_TURN);
-        let before = (now - u64::from(moves)) / turn;
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
         // One entry for each second and part, so that a wait records the same
@@ -1452,7 +1574,11 @@ impl crate::MutationModifiers {
         part: BodyPart,
         strength: u8,
     ) -> u16 {
-        let hp = rules.max_hp(part, strength);
+        self.vitality(rules.max_hp(part, strength))
+    }
+
+    /// The health of a part that has `hp` without these mutations.
+    pub(in crate::world) fn vitality(self, hp: u16) -> u16 {
         ((f32::from(hp) + f32::from(self.hp_adjustment))
             * (1. + self.hp_modifier + self.hp_modifier_secondary))
             .clamp(1., f32::from(u16::MAX)) as u16

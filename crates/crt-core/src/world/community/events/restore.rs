@@ -17,10 +17,9 @@ fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc
         n.quest.clone_from(&source.quest);
         n.other_quests.clone_from(&source.other_quests);
     } else {
-        n.quest = catalog.templates()[&n.template]
-            .mission
-            .clone()
-            .map(Quest::offered);
+        // Somebody whom the survivor only imagined has no template.
+        let template = catalog.templates().get(&n.template);
+        n.quest = template.and_then(|t| Some(Quest::offered(t.mission.clone()?)));
         n.other_quests.clear();
     }
     n
@@ -395,6 +394,12 @@ impl State {
         );
         if let Some(ranch) = &self.ranch {
             replay.place_foreman(&c.data, ranch.foreman)?;
+        }
+        if let Some(q) = self.scenario.as_ref().filter(|q| q.completed_at.is_some()) {
+            let def = &c.data.missions()[&q.id];
+            if def.scenario_hunt() {
+                replay.finish_scenario_hunt(def);
+            }
         }
         if let Some(drop) = &self.supply_drop {
             drop.write_variable(&mut replay.variables);

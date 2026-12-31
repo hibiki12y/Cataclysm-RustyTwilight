@@ -7,7 +7,7 @@ use crt_core::community::ControlRefusal;
 use super::super::{panels::Step, Session};
 use crate::{
     messages::Message,
-    view::{marks::Tone, panels::ListPanel, Language},
+    view::{marks::Tone, names::resident_names, panels::ListPanel, Language},
 };
 
 /// The key of the deed. BN's own 'C' is not a letter a list can offer.
@@ -22,8 +22,13 @@ pub(crate) fn shown_name(
 ) -> String {
     if world.left_body() == Some(id) {
         lang.text("원래 몸", "Your old body").to_owned()
+    } else if let Some(npc) = world
+        .npc(id)
+        .filter(|npc| world.scenario_origin().is_some() && npc.name == name)
+    {
+        lang.scenario_resident_name(world, npc).to_owned()
     } else {
-        name.to_owned()
+        lang.resident_name(world, name).to_owned()
     }
 }
 
@@ -80,6 +85,7 @@ pub(crate) fn choose(game: &mut Session, id: u32) -> Result<Step> {
         game.tell(refusal_message(refusal));
         bail!("control refused");
     }
+    let [ko, en] = resident_names(&game.mission.world, &name);
     let (ko, en) = if back {
         (
             "원래 몸으로 돌아왔다.".to_owned(),
@@ -87,8 +93,8 @@ pub(crate) fn choose(game: &mut Session, id: u32) -> Result<Step> {
         )
     } else {
         (
-            format!("이제 {name}의 몸을 조종한다."),
-            format!("You now control {name}."),
+            format!("이제 {ko}의 몸을 조종한다."),
+            format!("You now control {en}."),
         )
     };
     game.tell(Message::new(Tone::Good, &ko, &en));

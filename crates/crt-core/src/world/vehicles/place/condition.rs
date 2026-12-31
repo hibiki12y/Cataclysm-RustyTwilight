@@ -2,7 +2,7 @@
 //! damage of its parts. A part's health lives in the damage of its base item, so losses go
 //! through that damage. Locks are not kept.
 
-use super::super::{data::VehicleCatalog, PartDefinition, Vehicle};
+use super::super::{data::VehicleCatalog, decks::Finish, PartDefinition, Vehicle};
 use crate::{random::Random, Catalog, Point};
 
 /// A vehicle while it is being made. Every part keeps its own damage and charge until it
@@ -21,6 +21,8 @@ pub(in crate::world) struct Draft {
     pub(super) locked: Option<bool>,
     /// Status from `place_vehicles` when `Condition` was not rolled.
     pub(super) status: Option<i64>,
+    /// How the decks above this one are made.
+    pub(super) finish: Finish,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,7 @@ impl Draft {
             spilled: vec![],
             locked: None,
             status: None,
+            finish: Finish::Worn { fuel: 0, wear: 100 },
         }
     }
 
@@ -243,6 +246,19 @@ impl Condition {
         c
     }
 
+    /// The same condition for a deck above, with rolls of its own.
+    pub(in super::super) fn finish_deck(
+        &self,
+        deck: Vehicle,
+        data: &VehicleCatalog,
+        items: &Catalog,
+        seed: u64,
+    ) -> Vehicle {
+        let mut draft = Draft::of(deck, data, items);
+        self.apply(&mut draft, data, items, &mut Random(seed));
+        draft.finish()
+    }
+
     /// Whether the vehicle is used and BN marked its engine as destroyed.
     pub(super) fn engine_wear(&self) -> Option<bool> {
         (self.status != 0).then_some(self.engine)
@@ -276,6 +292,11 @@ impl Condition {
                     let stack = items.item_definition(&fuel).map_or(1, |d| d.stack_size);
                     let units = tank_charge(size, stack, self.fuel, rate, rolls);
                     v.vehicle.parts[i].charges = units.min(cap);
+                }
+            } else if let Some(fuel) = v.vehicle.parts[i].fuel.clone() {
+                let cap = super::super::bunker_capacity(items, data, def, &fuel);
+                if cap > 0 {
+                    v.vehicle.parts[i].charges = bunker_charge(cap, self.fuel, rate, rolls);
                 }
             }
             let durability = def.durability;
@@ -415,6 +436,22 @@ fn tank_charge(capacity_ml: u64, stack_size: u32, pct: i32, rate: f64, rolls: &m
     // `ammo_set` cuts at the capacity of the tank in units.
     let most = capacity_ml.checked_div(250 / stack).unwrap_or(u64::MAX);
     u32::try_from(units.min(most)).unwrap_or(u32::MAX)
+}
+
+/// Units in a solid-fuel bunker before damage (BN `init_state` for `is_fuel_store`).
+fn bunker_charge(capacity: u32, pct: i32, rate: f64, rolls: &mut Random) -> u32 {
+    let pct = u32::try_from(pct).unwrap_or(0);
+    let units = u64::from(capacity) * u64::from(pct) / 100;
+    let units = if rate < 1.0 {
+        if rolls.uniform() < rate {
+            units
+        } else {
+            0
+        }
+    } else {
+        (units as f64 * rate) as u64
+    };
+    u32::try_from(units).unwrap_or(u32::MAX).min(capacity)
 }
 
 #[cfg(test)]

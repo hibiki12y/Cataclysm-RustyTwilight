@@ -1,19 +1,22 @@
 # Cataclysm: Rusty Twilight
 
-[한국어](README.ko.md) · [日本語](README.ja.md) · [Development](docs/README.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
+[한국어](README.ko.md) · [日本語](README.ja.md) · [Development](docs/README.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Contributing](CONTRIBUTING.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
-Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.210.0**, play in your [web browser](#play-in-a-web-browser), create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+Cataclysm: Rusty Twilight (CRT) is an incremental Rust port of Cataclysm: Bright Nights. Rusty Twilight is the release name.
+In **v0.211.0**, create a survivor in your [web browser](#play-in-a-web-browser) or the [tile window](#play-in-a-tile-window), or start a campaign in your terminal.
 All three clients [open the same save](#save-and-resume-a-mission) and share the exact same deterministic rules.
 
+Install Rust 1.75 or newer and Cargo. Run this command from the repository root and open the printed address in your browser.
+
 ```sh
-cargo run --release --locked -- --campaign --lang en --save twilight.json
-cargo run --release --locked -- --web --campaign --lang en --save twilight.json
+cargo run --release --locked -- --web --lang en --save twilight.json
 ```
+
+Press **U** to choose a scenario and profession. For example, choose **Infected** and set the starting location to **School** to begin at a school with an infected wound. Run the same command again and press **L** to continue.
 
 - [Play in a web browser](#play-in-a-web-browser), [play in a tile window](#play-in-a-tile-window) or start the [tutorial and optional build features](#tutorial-campaign-options-and-optional-features).
 
-- [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
+- [Run the legacy campaign](#run-the-legacy-campaign), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back), [bluff on a hunt](#make-a-false-report-on-a-hunt) or [drive](#drive-and-service-a-vehicle).
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
@@ -43,13 +46,7 @@ cargo run --release --locked -- --web --campaign --lang en --save twilight.json
 - [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
-In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
-then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
-guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
-guards the tower. Time advances only when you act.
-
-Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
-and 21 rows. The terminal client uses the BN data in this checkout and needs no SDL libraries.
+For terminal play, use a UTF-8 terminal of at least 56 columns and 21 rows. The terminal client uses the BN data in this checkout and needs no SDL libraries.
 
 ## Play in a tile window
 
@@ -88,21 +85,104 @@ On the map, **Esc** opens the main menu, where you can save, or save and quit. N
 
 ## Play in a web browser
 
+![Selecting a scenario and starting location in the web character creator](crates/docs/web-creation.en.png)
+
 Start the built-in pure-Rust HTTP/1.1 + WebSocket client with `--web [HOST:PORT]` (default `127.0.0.1:8080`, or `127.0.0.1:0` for an ephemeral port). It needs no SDL libraries, no Node runtime, and no third-party web framework.
 
 ```sh
-cargo run --release --locked -- --web --campaign --lang en --save twilight.json
-cargo run --release --locked -- --web --tutorial --lang en
+cargo run --release --locked -- --web --lang en --save twilight.json
+cargo run --release --locked -- --web --load twilight.json --save twilight.json --lang en
 ```
 
-Open the printed URL (for example `http://127.0.0.1:8080/`) in a browser to play, or open `/?role=watch` for a read-only spectator view (which blocks all commands and redacts the campaign seed from the HUD and screen text).
+Open the printed address, normally `http://127.0.0.1:8080/`. **U** opens the Bright Nights character creator. Choose the point system, scenario, profession, stats, traits, bionics and skills. Scenarios and professions that prohibit implants skip the bionics step. Changing scenarios resets your occupation, age and point allocation. If a scenario has several starting locations, pick one or use **Roll**.
+
+A new game searches the overmap for the starting location you selected. Choose **Evacuee** and an evac shelter to start in one of the three shelter layouts, depending on the seed. Walk outside to explore the surrounding roads, fields and forests. The basement and roof share the building’s overmap coordinates.
+
+You can see across an area boundary before stepping over it. Terrain you have seen stays on the map when you move away or reload. Press **N** on the play map to toggle the minimap.
+
+Press **m** to browse the overmap. Move the cursor with the direction keys. Use **z** and **Z** to switch between three zoom levels, **<** and **>** to change floors, **.** to switch between ground level and your floor, and **0** to return to your position. Press **N** to write or edit a note, **L** to find one, **D** to delete it or **G** to hide or show notes. Notes are private and stay on the floor where you placed them.
+
+New web scenarios use Bright Nights shortcuts by default. The game distinguishes upper and lower case.
+
+| Task                                                      | Keys                           |
+| --------------------------------------------------------- | ------------------------------ |
+| Browse actions, search shortcuts, open the main menu      | **Enter**, **?**, **Esc**      |
+| Examine, peek, list nearby items and creatures            | **e**, **X**, **V**            |
+| Pick up, grab, go upstairs or downstairs                  | **g**, **G**, **<**, **>**     |
+| Open inventory, inspect the selected item, reload, unload | **i**, **Enter**, **r**, **U** |
+| Craft, construct, disassemble                             | **&**, `*`, `(`                |
+| Character, achievements and scores                        | **@**, `)`                     |
+| Manage zones, work in zones                               | **Y**, **O**                   |
+| View missions, talk, read messages                        | **M**, **C**, **P**            |
+| Save and quit                                             | **S**, then **Y** to confirm   |
+
+Press **x** or **;** to look around. Move the cursor across the boundary with direction keys or a click. Press **Enter** to inspect that square without moving or spending a turn.
+
+Click a visible destination on the play map to preview the route, even across an area boundary. Click it again or press **Enter** to walk. **Esc** cancels the route.
+
+Press **?** on the play map to change a primary shortcut in this browser. Search with **/**, choose an action and press the new key. If another action uses that key, **Y** swaps the two. Choose **Restore defaults** to undo your changes. Direction keys and menu controls stay available.
+
+The **q** option in the **Esc** menu also asks you to confirm before leaving the game.
+
+In the inventory, **Tab** switches between individual items and categories. Press **w** to wield the selected item, **W** to wear it or `*` to mark it as a favorite. In a new game the hands hold anything but loose liquid: food, medicine, books and clothes too. You can eat or use a thing from there, throw it or hit with it, and **W** puts on a garment that you hold. Press **/** and type `c:electronics` to see items in that category.
+
+On the character screen, **Tab** and **Shift+Tab** cycle through six sections. Select a skill and press **Enter** to pause or resume training. A skill purchase offered by a mod requires confirmation.
+
+Earlier campaign saves keep their maps and controls. The browser also offers the CRT keymap in settings.
+
+Start the server again with the same `--save` or `--autosave` path and press **L** to continue your latest save. The manual save wins a timestamp tie. The overview asks for confirmation before replacing an existing game.
+
+To use **L** with data mods, pass the same `--mods` list. `--load` skips the menu and reads that list from the save. Both methods require the same `--lua-mods` approvals.
+
+Your profession and traits can grant a martial art. Select a school to read its description and techniques. Your gear, companions, addictions and perks carry into play. If both your scenario and profession give you a mission, you can pursue both at once.
+
+In **Overview**, check your gear and starting conditions, name your survivor, set age, sex, height (145–200 cm), location and world seed, then select **Start game**. Passing `--seed` to the single-player server locks that field. Use **1–8** (**1–7** without bionics) to change steps, **/** to search, **S** to sort scenarios and professions by name or cost, and **F2** to switch between English and Korean.
+
+Select **Overview → Save preset** to keep your character settings in this browser. In **New Game**, press **P**, choose a preset with **↑↓** or **j/k**, then press **Enter**. Loading a preset rolls a new world seed unless the server has fixed it.
+
+- **R** rolls a random character and scenario. You can review and edit both before starting.
+- **D** starts a random survivor in the default Evacuee scenario. If Evacuee is unavailable, **D** uses the first available scenario.
+- **O** starts a random survivor in a random scenario.
+
+In single-player, **D** and **O** skip setup and start immediately unless you have an existing save. Confirm before replacing it. In the lobby, both shortcuts start the game immediately if you're signed in. Otherwise, sign in or register, then select **Start game** in **Overview**.
+
+Mods can restrict point pools and trait points. Setting `CITY_SIZE=0` removes scenarios that require a city, including Evacuee.
+
+Open `/?role=watch` to wait for the player and spectate without controls or the world seed.
+
+For separate characters and accounts, start the lobby in place of the single-player server.
+
+```sh
+cargo run --release --locked -- --lobby 127.0.0.1:8080 --lobby-dir crt-lobby --lang en
+```
+
+You can create a character before signing in. Sign in or register when prompted to return to the draft. If you switch accounts in another tab, sign back in to the original account in the tab where you started the draft. Keep that tab open without reloading it. Drafts live only in that tab's memory.
+
+Each new character gets a separate save, even if two characters have the same name. **Esc → Save and quit** returns to **Load game**. The lobby keeps old mode saves on disk and lists only the new character saves. Keep the lobby private. It has accounts and public spectator views, and needs a separate TLS endpoint for remote use.
+
+Set data mods with `--mods` when starting the lobby. Build with `--features lua` to run trusted scripts and approve them with `--lua-mods`. On restart, use the same mods and repeat the script approvals. The lobby leaves incompatible saves untouched.
 
 - **Graphics & tilesets**: Renders in Canvas2D using the same visibility-checked `Scene` data as SDL, with incremental WebSocket scene deltas, open-air lower-floor depth (`scene.below`), dimmed out-of-FOV memory sprites, and **`MSX++UnDeadPeopleEdition`** as the default web tileset. All 9 shipped tilesets (including `HitButton_iso` and `ASCIITileset`) are selectable in the toolbar or via **F6**.
 - **Languages**: Includes a 13-locale selector matching the repo/mod `lang/` catalogs, live **F2** KO/EN toggle, and Korean word-preserving wrapping (`word-break: keep-all`).
-- **Web saves** use the active slot on disconnect and exit with `--save`. Give `--autosave` a separate path outside the four slots and their backups. After resuming the automatic file, exit updates only that file until you save or load a manual slot. This keeps slot 1 intact when the automatic file came from another slot. On restart, the Docker entrypoint selects the newer nonempty file and uses the manual save if timestamps match.
-- **Local play** uses loopback by default. Binding to any other IP, including a wildcard, requires `--web-allow-remote` and still prints a warning. CRT provides no authentication or TLS. Anyone who can reach the listener may be able to play, change saves or quit. A spectator link only selects a view. Keep the listener private. Remote access needs an authenticated HTTPS/WSS gateway that enforces access per world and role.
+- **Web saves** begin when you finish creating your character. The first checkpoint goes to `--autosave` if set, or to the manual slot if only `--save` is set. With neither option, starting a game creates no file. If the first write fails, fix the path and retry from the same overview. With `--save`, disconnect and exit write to the active slot. Give `--autosave` a separate path outside the four slots and their backups. After resuming the automatic file, exit updates only that file until you save or load a manual slot. This keeps slot 1 intact when the automatic file came from another slot. In Docker, press **L** to continue from the latest save. The manual save wins a timestamp tie.
+- **Local play** uses loopback by default. Binding to any other IP, including a wildcard, requires `--web-allow-remote` and still prints a warning. The single-player server provides no authentication or TLS. Anyone who can reach the listener may be able to play, change saves or quit. A spectator link only selects a view. Keep the listener private. Remote access needs an authenticated HTTPS/WSS gateway that enforces access per world and role.
 - **Optional authenticated play** uses the [per-world TLS gateway](docker/gateway/README.md) and a separate Compose project. It requires a registered client certificate and a login. Only its HTTPS port is published on loopback. The game stays on a private loopback interface and the browser uses built-in text rendering. Keep this setup private until you have reviewed the deployment and content rights.
 - **Browser protection** includes HTTP `Host` validation and matching `Origin` on WebSocket upgrades. CSP limits connections to `'self'` and blocks framing and form submissions. Responses set `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and same-origin resource and opener policies. Camera, microphone and geolocation access are disabled. The server blocks test and hidden files and limits connections, queues and wait times.
+
+### Windows and actions that follow Bright Nights
+
+These work in new games of 0.210.0 and later. Sight in the dark, drinks left in open vessels, the days of a mission and work that stops at every new enemy in sight need a new game of 0.211.0. Games that started with older rules keep them.
+
+- **Disturbed work**: waiting, crafting, reading, repairs, construction and similar work ask whether to stop when something disturbs you. **Esc** means No, and the work goes on. The main menu opens the distractions manager with **6**.
+- **Dangerous steps**: the game asks before a step into a visible danger, deep water or a neutral creature. No costs no time.
+- **Items**: equal items share one line. **D** marks several items to drop, **I** compares two items, and **a**, **r** and **U** open an item window that tells why an item cannot be used. The item window gives the figures of weapons, food, ammunition and clothing.
+- **Tools**: radios, directional antennas, control laptops, voltmeters, plumbing kits, teleporters and hand-crank chargers work from **a**. A folded vehicle unfolds under you.
+- **Bombs**: a use pulls the pin, lights the fuse or asks for the timer. A throw arms nothing. The map draws blasts, shots and damage numbers in the squares that you see. The browser's reduced-motion setting turns them off.
+- **Crafting and construction**: the windows describe skills, time, speed, tools and components. A recipe shows `NEW!` until you select it.
+- **Buildings**: examine the controls of a lift to choose a floor, lie on a couch beside an autodoc to be treated, and examine a shower or bathtub to wash.
+- **Monsters**: some call creatures that leave after a while, daze you with beams or blind you before they vanish.
+
+[Known differences from Bright Nights](todo.md#2026년-12월-29일-대조에서-남은-차이) are listed in the roadmap (Korean).
 
 ### Run with Docker
 
@@ -112,22 +192,24 @@ The entrypoint cannot verify Docker port mappings or restrict other containers. 
 
 The default Docker builder uses Rust 1.100.1. Refresh the pinned builder and runtime image digests when you review security updates. The default-feature Cargo minimum stays at Rust 1.75.
 
-Build and start the hardened headless web server with Docker Compose:
+Use Docker Compose to start a single-player server. The default `CRT_MODE=new` opens the main menu on every start. Choose **New Game** to create a character or press **L** to continue an existing save.
 
 ```sh
 docker compose up -d --build
 ```
 
-The container runs as non-root user `crt` on a read-only root filesystem, persists saves under `/var/lib/crt/campaign.json` in the `crt-saves` volume, flushes saves cleanly on `SIGTERM` (`docker compose down`), and automatically resumes with `--load` on restart.
+For the account lobby, use `docker compose -f docker-compose.lobby.yml up -d --build` instead. The lobby stores accounts and characters in the `crt-lobby-data` volume.
 
-- **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`campaign`/`survival`/`tutorial`, default `campaign`), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
+The single-player container runs as non-root user `crt` on a read-only root filesystem. The `crt-saves` volume holds the manual save at `/var/lib/crt/campaign.json` and the automatic checkpoint at `/var/lib/crt/autosave.json`. The server flushes saves on `SIGTERM` (`docker compose down`). The explicit `campaign`, `survival` and `tutorial` modes automatically resume the latest save on restart.
+
+- **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`new` by default, with `campaign`, `survival` and `tutorial` for explicit command-line starts), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1` and `CRT_RANDOM_NPCS=1` (both apply only to fresh `CRT_MODE=campaign` games), `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
 - **Reverse proxy & remapped ports**: Set `CRT_WEB_ALLOWED_HOSTS` to a comma-separated list of exact `host[:port]` entries (for example `CRT_WEB_ALLOWED_HOSTS=crt.example.com` or `localhost:18080`). Leave it unset to keep strict loopback/bound-address `Host` checks. The list adds accepted authorities without granting access by user or role. For remote access, require an authenticated HTTPS/WSS gateway with world and role checks. Preserve the browser’s `Host` and `Origin` and forward the WebSocket upgrade for `/ws`.
 
 ## Tutorial, campaign options and optional features
 
 - **Tutorial**: Run `crt --tutorial` (terminal, `--graphics`, or `--web`) to learn basic actions in BN's tutorial house (`crt-tutorial.json` by default).
 - **World & campaign toggles**: `--wandering-hordes` enables wandering zombie hordes, `--random-npcs` enables periodic random survivor arrivals (matching BN's `RANDOM_NPC` / `NPC_DENSITY`), and `--rules RELEASE` starts a campaign under an earlier release's rules (such as `0.209.0`).
-- **Localization files**: Built-in Korean and English UI chrome and fallback names work out of the box. Standard BN `.po` (`lang/po/<locale>.po`) and `.mo` (`lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo`) catalogs plus mod `lang/` catalogs are loaded offline automatically when present.
+- **Localization files**: Built-in Korean and English UI chrome and names work out of the box, and so do the official Korean texts of conversations, missions, signs and notes. Standard BN `.po` (`lang/po/<locale>.po`) and `.mo` (`lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo`) catalogs plus mod `lang/` catalogs are loaded offline automatically when present.
 - **Cargo feature flags**:
   - Default build: enforces `#![forbid(unsafe_code)]` across all three workspace crates (`crt-core`, `crt-kernel`, `crt`) using pure safe Rust.
   - `--features graphics`: SDL2 tile window and audio (`libsdl2-dev`, `image`, `ttf`, `mixer`).
@@ -136,7 +218,11 @@ The container runs as non-root user `crt` on a read-only root filesystem, persis
   - `--features asm-kernels`: opt-in runtime-dispatched AVX2/BMI2 SoA compute kernels in `crates/crt-kernel` (LOS, FOV, scent/sound diffusion, Dijkstra grid, JSON scanning), bit-identical to the safe scalar backend. Set `CRT_KERNEL_BACKEND=scalar` to force the scalar backend at runtime.
 - **Deterministic parallelism**: Set `CRT_THREADS=N` (`1..=64`) to override thread count for parallel loading, mapgen, parked-zone updates, and per-turn simulation (production defaults cap batch work at `16` and per-turn loops at `8`; tests default to `1`). Simulation results, saves, and replays remain bit-identical across all thread counts.
 
-## Explore beyond the valley
+## Run the legacy campaign
+
+```sh
+cargo run --release --locked -- --campaign --lang en --save crt-save.json
+```
 
 Start with `--campaign` to explore Dusk Valley and its neighbors without a relay deadline.
 The default seed is 42. Injuries, detailed combat and ranged weapons are enabled.
@@ -1976,7 +2062,7 @@ cargo run --quiet --locked -- --import-bn-world demo/mount_guard/test.sav --seed
 cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 42 --replay '.?'
 ```
 
-The zombie drops from 80 HP to 73 and then to 61. Willow stays in place with 90 HP. The last two commands let the same enemy attack you on horseback and on foot. Its attack roll is 35. You roll 20 on horseback and take 11 damage. On foot you roll 40 and dodge. Press **_** to see how riding affects your dodge and when the change takes effect.
+The zombie drops from 80 HP to 67 and then to 45. Willow stays in place with 90 HP. The last two commands let the same enemy attack you on horseback and on foot. Its attack roll is 35. You roll 20 on horseback and take 11 damage. On foot you roll 40 and dodge. Press **_** to see how riding affects your dodge and when the change takes effect.
 
 ## Push a companion one tile away
 
@@ -2163,7 +2249,7 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 ```
 
 - One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
-- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
+- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 6 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
 - The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
 - The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
 
@@ -2173,7 +2259,7 @@ In a new campaign or a BN world first imported with v0.206.0 or later, some mons
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
-cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'dd' --save breach-v206.json
+cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'd' --save breach-v206.json
 cargo run --quiet --locked -- --load breach-v206.json --replay 'dw'
 cargo run --quiet --locked -- --import-bn-world demo/fuel_fire/test.sav --seed 317 --replay 'd#'
 cargo run --quiet --locked -- --import-bn-world demo/fuel_spark/test.sav --seed 317 --replay 'd'
@@ -2182,7 +2268,7 @@ cargo run --quiet --locked -- --load burning-v206.json --replay '...'
 ```
 
 - Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
-- The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
+- One strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
 - The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
 - The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
 - The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
@@ -2681,6 +2767,11 @@ Adding `--dangerous-pickups` raises the weight limit but leaves the storage limi
 
 ## Play survival mode
 
+In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
+then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
+guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
+guards the tower. Time advances only when you act.
+
 ```sh
 cargo run --locked -- --survival --lang en
 ```
@@ -2805,8 +2896,8 @@ At the default stats without armor, an undamaged bolted bat deals **73 damage** 
 
 `--list-items` prints the sorted list of concrete BN item IDs, one per line. `--item-info ID` shows an item after
 `copy-from` inheritance and adjustments. The bolted bat inherits its 1,750 ml volume from `bat` through `bat_metal`.
-It weighs 850 g and has 33 bashing damage and a +2 hit bonus. The `weapon` field gives the base stats for weapons
-you can wield in CRT and is `null` for other items. The bolted bat has a base attack cost of 107 moves. An unarmored survivor
+It weighs 850 g and has 33 bashing damage and a +2 hit bonus. The `weapon` field gives the base stats of
+weapons and is `null` for other items, which the hands can hold all the same. The bolted bat has a base attack cost of 107 moves. An unarmored survivor
 with the default stats can swing it one-handed in 87 moves.
 
 ```sh
@@ -3058,7 +3149,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.210.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB (compatible with saves from v0.13.0 through v0.209.0).
+CRT v0.211.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB (compatible with saves from v0.13.0 through v0.210.0).
 A game keeps the rules of the release it started in, also after an upgrade.
 CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.

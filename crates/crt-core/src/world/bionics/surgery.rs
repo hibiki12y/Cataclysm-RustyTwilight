@@ -1,8 +1,15 @@
 //! Autodoc operations take twenty minutes per difficulty. An unsuccessful
 //! installation still attaches the module, while a failed removal leaves it
 //! in place. The history lets a fresh campaign verify changes to initial CBMs.
-use super::{Bionic, Bionics, Catalog, World, MOVES_PER_TURN};
-use crate::{random::Random, BodyPart, Direction, InjuryKind};
+use super::{Bionic, Bionics, Catalog, ModuleRules, World, MOVES_PER_TURN};
+use crate::{
+    random::Random,
+    world::{
+        gates,
+        lifecycle::dissection::{FAULT_NONSTERILE, FAULT_SALVAGED},
+    },
+    BodyPart, Direction, InjuryKind, UseDenial,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -17,6 +24,16 @@ pub(super) struct Operations {
     rolls: Random,
     pub(super) discharge: Random,
     history: Vec<SurgeryReport>,
+    /// Extra switches granted by character creation. Older surgeries did
+    /// not link independently installed hearing or vision devices.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    starter_links: BTreeMap<String, Vec<String>>,
+    /// Only a new scenario character uses the expanded starter catalog.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) scenario_start: bool,
+    /// Replay every operation with the slot policy of the original start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unlimited_slots: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sterilized: BTreeMap<u64, Cycle>,
     /// The survivor is under anesthesia. Only set while an operation runs.
@@ -103,6 +120,7 @@ impl Operations {
     /// Clear per-body operation state when constructing a blank body for direct control.
     pub(super) fn reset_for_body(&mut self) {
         self.history.clear();
+        self.starter_links.clear();
         self.sterilized.clear();
         self.narcosis = false;
     }
@@ -113,12 +131,19 @@ impl Operations {
     }
 
     pub(super) fn new(world: &World, intelligence: u8) -> Result<Self> {
+        ensure!(
+            world.injuries.is_some() && world.stat_range().contains(&intelligence),
+            "surgery requires injuries and intelligence"
+        );
         Ok(Self {
             rules: world.map.catalog().surgery_hash()?,
             intelligence,
             rolls: Random(world.combat.0 ^ 0x7375_7267_6572_7921),
             discharge: Random(world.combat.0 ^ 0x6469_7363_6861_7267),
             history: Vec::new(),
+            starter_links: BTreeMap::new(),
+            scenario_start: false,
+            unlimited_slots: false,
             sterilized: BTreeMap::new(),
             narcosis: false,
         })
@@ -133,7 +158,11 @@ impl Operations {
         last_id: u64,
     ) -> Result<()> {
         ensure!(
-            self.rules == ops.rules && self.intelligence == ops.intelligence,
+            self.rules == ops.rules
+                && self.intelligence == ops.intelligence
+                && self.scenario_start == ops.scenario_start
+                && self.unlimited_slots == ops.unlimited_slots
+                && self.starter_links == ops.starter_links,
             "changed surgery data"
         );
         let data = w.map.catalog();
@@ -192,22 +221,40 @@ impl Operations {
 }
 
 impl Bionics {
+    fn linked_switches<'a>(&'a self, data: &Catalog, b: &'a Bionic, remove: bool) -> &'a [String] {
+        if data.added_bionic(b, self.wave).is_some()
+            || self.module_rules().scenario_start
+                && matches!(b.id.as_str(), "bio_reactor" | "bio_advreactor")
+        {
+            &b.extras.included_bionics
+        } else if remove {
+            self.surgery
+                .as_ref()
+                .and_then(|ops| ops.starter_links.get(&b.id))
+                .map_or(&[], Vec::as_slice)
+        } else {
+            &[]
+        }
+    }
+
     /// Check the complete resulting configuration, including dependencies
     /// of other installed devices. Clamp storage only after a real removal.
     fn change_module(&mut self, data: &Catalog, id: &str, remove: bool) -> Result<()> {
         let b = data.bionic(id).context("unknown CBM")?;
-        let included: Vec<_> = if data.added_bionic(b, self.wave).is_some() {
-            b.extras.included_bionics.clone()
-        } else {
-            Vec::new()
-        };
+        let included = self.linked_switches(data, b, remove).to_vec();
         if remove {
             ensure!(b.can_uninstall != Some(false), "permanent CBM");
+            if id == super::shotgun::ID {
+                ensure!(
+                    self.shotgun.load.is_none(),
+                    "unload the shotgun arm before removal"
+                );
+                self.shotgun.mode = None;
+            }
             ensure!(
                 !self.installed.keys().any(|other| {
                     data.bionic(other).is_some_and(|o| {
-                        data.added_bionic(o, self.wave).is_some()
-                            && o.extras.included_bionics.iter().any(|i| i == id)
+                        self.linked_switches(data, o, true).iter().any(|i| i == id)
                     })
                 }),
                 "part of another implant"
@@ -227,6 +274,12 @@ impl Bionics {
                         devices.remove(o);
                     }
                 }
+                ensure!(
+                    !self.installed.keys().any(|other| data
+                        .bionic(other)
+                        .is_some_and(|o| o.required_bionics.contains(id))),
+                    "required by another implant"
+                );
             }
             self.power = self
                 .power
@@ -237,6 +290,11 @@ impl Bionics {
             for other in included {
                 self.installed.entry(other).or_insert(1);
             }
+            // An operation always asks, also in a body from BN that lacks one.
+            ensure!(
+                data.bionic_grounded(id, &self.installed),
+                "missing prerequisite for {id}"
+            );
         }
         self.validate(data)
     }
@@ -345,6 +403,50 @@ impl Bionics {
 }
 
 impl<'a> World<'a> {
+    /// Install a newly created character's resolved CBMs. Keep the exact
+    /// parent/switch pairs so replay can verify removals against this start.
+    pub fn enable_starting_surgery(&mut self, installed: &[&str], intelligence: u8) -> Result<()> {
+        let data = self.map.catalog();
+        let mut surgery = Operations::new(self, intelligence)?;
+        let rules = ModuleRules::starting(data);
+        surgery.scenario_start = rules.scenario_start;
+        surgery.unlimited_slots = rules.unlimited_slots;
+        self.init_bionics(installed, 0, Some(surgery), false)?;
+        for &id in installed {
+            let b = data.bionic(id).expect("validated implant");
+            if data.added_bionic(b, self.wave()).is_none() {
+                let switches: Vec<_> = b
+                    .extras
+                    .included_bionics
+                    .iter()
+                    .filter(|other| self.has_bionic(other))
+                    .cloned()
+                    .collect();
+                if !switches.is_empty() {
+                    self.bionics
+                        .as_mut()
+                        .and_then(|s| s.surgery.as_mut())
+                        .expect("enabled")
+                        .starter_links
+                        .insert(b.id.clone(), switches);
+                }
+            }
+            if b.flags.contains("INITIALLY_ACTIVATE")
+                && self.bionic_switchable(b)
+                && (!b.generator() || self.generator_ready(b))
+                && !self.bionic_active(id)
+                && self.bionic_power_j() >= rules.activation_required(b)
+            {
+                self.set_bionic(id, true)?;
+            }
+        }
+        // BN fills the reserve after the profession installs the last CBM.
+        // A later operation or a checkpoint restore must never refill it.
+        let state = self.bionics.as_mut().expect("initialized bionics");
+        state.power = state.capacity;
+        Ok(())
+    }
+
     pub(in crate::world) fn narcotized(&self) -> bool {
         self.operations().is_some_and(|o| o.narcosis)
     }
@@ -363,6 +465,9 @@ impl<'a> World<'a> {
         self.operations()?.history.last()
     }
     pub fn nonsterile_cbm(&self, id: u64) -> bool {
+        if self.in_wave(gates::ITEMS_CBM_FAULTS) {
+            return self.faults_of(id).contains(FAULT_NONSTERILE);
+        }
         self.operations().is_some_and(|s| {
             !s.sterilized.contains_key(&id)
                 && s.history.iter().any(|r| {
@@ -373,14 +478,35 @@ impl<'a> World<'a> {
                 })
         })
     }
+    /// Whether the lack of sterility keeps the CBM out of this survivor.
+    fn too_dirty(&self, id: u64) -> bool {
+        self.nonsterile_cbm(id)
+            && !(self.in_wave(gates::ITEMS_CBM_INFRESIST) && self.has_mutation("INFRESIST"))
+    }
+
+    /// Why a CBM cannot go to the operation, before its chance is shown.
+    pub(in crate::world) fn implant_denial(&self, id: u64) -> Option<UseDenial> {
+        if self.is_riding() {
+            Some(UseDenial::Mounted)
+        } else if self.too_dirty(id) {
+            Some(UseDenial::NotSterile)
+        } else if !self.mutations_enabled() || self.implant_item(id).is_none() {
+            Some(UseDenial::NoImplant)
+        } else {
+            None
+        }
+    }
+
     pub fn implant_item(&self, id: u64) -> Option<&'a Bionic> {
         let it = self.instance(id)?;
         let def = self.item_definition(it.kind)?;
         if it.position.is_some()
             || it.equipped
             || def.kind != "BIONIC_ITEM"
-            || self.nonsterile_cbm(id)
-            || self.in_wave(crate::world::gates::ITEMS_DISSECTION) && self.has_bionic_fault(id)
+            || self.too_dirty(id)
+            || !self.in_wave(gates::ITEMS_CBM_FAULTS)
+                && self.in_wave(gates::ITEMS_DISSECTION)
+                && self.has_bionic_fault(id)
         {
             return None;
         }
@@ -575,30 +701,32 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.running = false;
         next.reset_aim();
-        next.set_narcosis(p.anesthesia > 0);
-        next.advance_activity(p.moves)?;
+        // BN puts every patient to sleep before the first cut.
+        let asleep = self.in_wave(gates::SM_OPERATIONS);
+        next.set_narcosis(asleep || p.anesthesia > 0);
+        if asleep {
+            next.spend_anesthetic(p.anesthesia)?;
+            next.advance_operation(p.moves, |w| !p.station || w.at_autodoc())?;
+        } else {
+            next.advance_activity(p.moves)?;
+        }
         next.set_narcosis(false);
+        let disturbed = !asleep
+            && (next.damage_taken > 0
+                || next.blocked_damage > 0
+                || p.assistant.is_some() && p.assistant != next.surgery_assistant());
         if next.hp == 0
             || next.elapsed_moves - start != u64::from(p.moves)
-            || next.damage_taken > 0
-            || next.blocked_damage > 0
+            || disturbed
             || p.station && !next.at_autodoc()
-            || p.assistant.is_some() && p.assistant != next.surgery_assistant()
             || item.is_some_and(|id| next.implant_item(id).is_none())
         {
             *self = next;
             return Ok(None);
         }
-        let mut remaining = p.anesthesia;
-        for (kit, n) in next.anesthetic_kits().collect::<Vec<_>>() {
-            if remaining == 0 {
-                break;
-            }
-            let used = n.min(remaining);
-            next.spend_tool_charges(kit, used);
-            remaining -= used;
+        if !asleep {
+            next.spend_anesthetic(p.anesthesia)?;
         }
-        ensure!(remaining == 0, "missing anesthesia");
         let mut r = SurgeryReport {
             id: b.id.clone(),
             source: (source != b.id).then(|| source.to_owned()),
@@ -629,14 +757,21 @@ impl<'a> World<'a> {
         }
         let state = next.bionics.as_mut().expect("enabled");
         if let Some((lo, hi)) = state.resolve_operation(next.map.catalog(), &mut r, p.difficulty)? {
+            let before = next.damage_taken;
             next.surgical_damage(b, lo, hi);
-            r.damage = next.damage_taken;
+            r.damage = next.damage_taken - before;
         }
         if self.implant_weapon() != next.implant_weapon() {
             next.clear_weapon_attack();
+            if self.shotgun_arm().is_some() {
+                next.retract_shotgun();
+            }
         }
         if r.removal && r.success && !next.bionic_active("bio_cqb") {
             next.drop_cqb_style();
+        }
+        if r.removal && r.success && b.id == "bio_remote" {
+            next.settle_implant_remote();
         }
         if let Some(id) = item {
             next.spend_portion(id);
@@ -652,11 +787,14 @@ impl<'a> World<'a> {
                 .item_kind(kind)
                 .context("missing recovery item")?;
             let recovered = next.insert_items(item, 1, Some(next.player))?;
-            if next.in_wave(crate::world::gates::ITEMS_DISSECTION)
-                && !b.flags.contains("BIONIC_FAULTY")
-            {
+            if next.in_wave(gates::ITEMS_DISSECTION) && !b.flags.contains("BIONIC_FAULTY") {
+                let fault = if next.in_wave(gates::ITEMS_CBM_FAULTS) {
+                    FAULT_NONSTERILE
+                } else {
+                    FAULT_SALVAGED
+                };
                 next.update_item_state(recovered, |s| {
-                    s.faults.insert("fault_bionic_salvaged".into());
+                    s.faults.insert(fault.into());
                 })?;
             }
             r.recovered = Some(recovered);
@@ -686,6 +824,20 @@ impl<'a> World<'a> {
         Ok(Some(r))
     }
 
+    fn spend_anesthetic(&mut self, charges: u32) -> Result<()> {
+        let mut remaining = charges;
+        for (kit, n) in self.anesthetic_kits().collect::<Vec<_>>() {
+            if remaining == 0 {
+                break;
+            }
+            let used = n.min(remaining);
+            self.spend_tool_charges(kit, used);
+            remaining -= used;
+        }
+        ensure!(remaining == 0, "missing anesthesia");
+        Ok(())
+    }
+
     fn surgical_damage(&mut self, b: &Bionic, lo: u16, hi: u16) {
         let mut parts = [false; 6];
         for (id, _) in &b.occupied_bodyparts {
@@ -706,10 +858,164 @@ impl<'a> World<'a> {
             let hp = self.injuries().expect("enabled").part(part).hp;
             let mut n = lo + self.injury_rolls.below(1 + u64::from(hi - lo)) as u16;
             if part.is_vital() && n >= hp {
-                self.surgery_infection(part);
+                self.infect_wound(part);
                 n = hp * 4 / 5;
             }
             self.receive_unshielded(part, n, InjuryKind::Cut);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::implants as data, character::CharacterOptions, MapSpec, Point, Survivor,
+        Wave,
+    };
+    use serde_json::json;
+
+    /// A new character, or one of the valley in a game of release 0.211.0.
+    fn clinic(ids: &[&str], starter: bool) -> Result<World<'static>> {
+        let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
+        let mut w = World::new(map.build(data())?, Point { x: 0, y: 0 })?;
+        let old = Wave::of_release("0.211.0").unwrap();
+        w.enable_wave(if starter { Wave::CURRENT } else { old })?;
+        w.set_survivor(Survivor::new(data()))?;
+        w.enable_injuries()?;
+        w.enable_combat()?;
+        w.seed_combat(4);
+        if starter {
+            w.enable_starting_surgery(ids, 20)?;
+        } else {
+            w.enable_surgery(ids, 100_000, 20)?;
+        }
+        for item in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+            w.place_single_by_id(Point { x: 1, y: 0 }, item)?;
+        }
+        Ok(w)
+    }
+
+    /// Remove each starter with its switch on, then reload the serialized
+    /// surgery. An older game with separate hearing devices keeps its switch.
+    #[test]
+    fn starter_switches_follow_the_parent_on_removal_and_reload() -> Result<()> {
+        for (parent, switch, starter) in [
+            ("bio_ears", "bio_earplugs", true),
+            ("bio_sunglasses", "bio_blindfold", true),
+            ("bio_purifier", "bio_purifier_active", true),
+            ("bio_reactor", "bio_reactoroverride", true),
+            ("bio_ears", "bio_earplugs", false),
+        ] {
+            let start = || clinic(&["bio_power_storage", parent, switch], starter);
+            let mut w = start()?;
+            assert_eq!(w.bionic_active(parent), starter && parent == "bio_ears");
+            w.set_bionic(switch, true)?;
+            assert!(w.uninstall_bionic(switch).is_err());
+            assert!(w.uninstall_bionic(parent)?.unwrap().success, "{parent}");
+            assert!(!w.has_bionic(parent));
+            assert_eq!(w.has_bionic(switch), !starter, "{switch}");
+            assert_eq!(w.bionic_active(switch), !starter, "{switch}");
+
+            let saved = serde_json::to_value(w.snapshot()?)?;
+            let mut fresh = start()?;
+            fresh.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
+            assert_eq!(saved, serde_json::to_value(fresh.snapshot()?)?);
+            if parent == "bio_ears" {
+                let mut changed = saved;
+                let record = changed["bionics"]["surgery"].as_object_mut().unwrap();
+                assert_eq!(record.contains_key("scenario_start"), starter);
+                assert_eq!(record.contains_key("unlimited_slots"), starter);
+                assert_eq!(record.remove("starter_links").is_some(), starter);
+                if starter {
+                    let error = start()?
+                        .restore_snapshot(&serde_json::from_value(changed)?, |_| unreachable!())
+                        .unwrap_err();
+                    assert!(error.to_string().contains("changed surgery data"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// BN's sniper already uses five eye slots. Check the full profession
+    /// list, buy an extra device on the thief, and replay a sixth eye slot
+    /// through real surgery. Older games still enforce the four-slot limit.
+    #[test]
+    fn scenario_slots_follow_bn_through_purchase_surgery_and_reload() -> Result<()> {
+        let characters = data().character_catalog()?;
+        let mut options = CharacterOptions {
+            map_start: true,
+            profession: "bio_sniper".into(),
+            freeform: true,
+            ..Default::default()
+        };
+        let sniper = characters.preview(data(), &options, 42)?;
+        assert_eq!(
+            sniper.implants,
+            characters.professions["bio_sniper"].bionics
+        );
+        assert_eq!(sniper.implants.len(), 9);
+        let ids: Vec<_> = sniper.implants.iter().map(String::as_str).collect();
+        let Err(error) = clinic(&ids, false) else {
+            panic!("legacy surgery accepted five eye slots");
+        };
+        assert!(error
+            .to_string()
+            .contains("not enough bionic slots in eyes"));
+        let start = || -> Result<World<'static>> {
+            let mut w = clinic(&ids, true)?;
+            w.give_starting_item(data().item_kind("bio_flashlight").unwrap())?;
+            Ok(w)
+        };
+        let mut w = start()?;
+        assert!(!w.bionic_slots_limited());
+        assert!(w.has_bionic("bio_night_vision"));
+        assert_eq!(w.bionic_slots_used("eyes"), 5);
+        assert!(w.surgery_preview("bio_flashlight", false)?.compatible);
+        let item = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "bio_flashlight")
+            .unwrap()
+            .id;
+        assert!(w.install_bionic(item)?);
+        assert_eq!(w.bionic_slots_used("eyes"), 6);
+        let saved = serde_json::to_value(w.snapshot()?)?;
+        let mut restored = start()?;
+        restored.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
+        assert_eq!(restored.bionic_slots_used("eyes"), 6);
+        assert!(
+            restored
+                .uninstall_bionic("bio_flashlight")?
+                .unwrap()
+                .success
+        );
+        assert_eq!(restored.bionic_slots_used("eyes"), 5);
+        let mut fresh = start()?;
+        fresh.restore_snapshot(&restored.snapshot()?, |_| unreachable!())?;
+        assert_eq!(fresh.bionic_slots_used("eyes"), 5);
+        for field in ["scenario_start", "unlimited_slots"] {
+            let mut changed = saved.clone();
+            changed["bionics"]["surgery"][field] = json!(false);
+            let error = start()?
+                .restore_snapshot(&serde_json::from_value(changed)?, |_| unreachable!())
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("changed surgery data"),
+                "{field}"
+            );
+        }
+
+        options.profession = "bionic_thief".into();
+        assert!(characters
+            .available_bionics(data(), &options)
+            .contains(&"bio_tools"));
+        options.bionics.push("bio_tools".into());
+        let thief = characters.preview(data(), &options, 42)?;
+        let ids: Vec<_> = thief.implants.iter().map(String::as_str).collect();
+        let w = clinic(&ids, true)?;
+        assert_eq!(w.bionic_slots_used("hand_r"), 7);
+        assert!(w.bionic_active("bio_tools"));
+        Ok(())
     }
 }

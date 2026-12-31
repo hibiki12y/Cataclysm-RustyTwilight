@@ -121,3 +121,35 @@ fn shot_explosive_and_recoverable_payloads_fire() {
         "expected mon_mutant_elfa to aim, hit, or drop a recoverable arrow"
     );
 }
+
+/// What: every dart of an acid soldier has the plain damage of its gun, on
+/// any part and for any aim. Why: BN's NO_DAMAGE_SCALING sets the factor for
+/// the accuracy to 1. How: let one shoot at a survivor without clothes until
+/// many darts hit, and compare the acid of each.
+#[test]
+fn acid_darts_ignore_the_accuracy_of_the_shot() {
+    let mut darts = 0;
+    for seed in 0..40 {
+        let mut w = world(Wave::CURRENT);
+        w.seed_combat(seed);
+        w.spawn_monster(p(4, 1), "mon_zombie_soldier_acid_2")
+            .unwrap();
+        for _ in 0..12 {
+            if w.hp() == 0 {
+                break;
+            }
+            w.apply(crt_core::Action::Wait);
+            let report = w.combat_report().into_iter();
+            for row in report
+                .flat_map(|log| &log.attacks)
+                .filter(|it| it.source == crt_core::AttackSource::Projectile)
+                .flat_map(|it| &it.damage)
+                .filter(|row| row.kind == crt_core::DamageType::Acid)
+            {
+                assert_eq!(row.dealt, 3, "seed {seed}");
+                darts += 1;
+            }
+        }
+    }
+    assert!(darts > 10, "{darts}");
+}

@@ -33,6 +33,9 @@ pub enum ResidentAil {
     TearGas,
     Pollen,
     Migo,
+    Zapped,
+    /// Shaken up: slower, clumsy and unobservant.
+    Dazed,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,6 +69,7 @@ pub(super) const AILS: Feature = Feature {
                 && rows.iter().all(|(&kind, row)| {
                     row.until > now
                         && row.until - now <= LIMIT * SECOND
+                        && (kind != ResidentAil::Zapped || row.until - now <= 2 * SECOND)
                         && (row.level > 0) == (kind == ResidentAil::Paralyzed)
                         && row.level <= PARALYSIS_LIMIT
                 }),
@@ -81,10 +85,19 @@ pub(super) const AILS: Feature = Feature {
 impl Npc {
     fn ail(&self, kind: ResidentAil, now: u64) -> Option<(u64, u8)> {
         let row = self.features.ails.as_ref()?.0.get(&kind)?;
-        (row.until > now).then_some((row.until - now, row.level))
+        (row.until > now).then(|| (row.until - now, row.level))
     }
 
-    /// The moves a second that paralysis, sap and fumes take.
+    pub(super) fn zapped(&self, now: u64) -> bool {
+        self.ail(ResidentAil::Zapped, now).is_some()
+    }
+
+    /// BN `dazed`: two points of dexterity and five of perception.
+    pub(super) fn dazed(&self, now: u64) -> bool {
+        self.ail(ResidentAil::Dazed, now).is_some()
+    }
+
+    /// The moves a second that paralysis, sap, shocks and fumes take.
     pub(super) fn ail_speed_penalty(&self, now: u64) -> u32 {
         let paralysis = self
             .ail(ResidentAil::Paralyzed, now)
@@ -94,7 +107,8 @@ impl Npc {
             .into_iter()
             .filter(|&kind| self.ail(kind, now).is_some())
             .count() as u32;
-        paralysis + sap + 10 * fumes
+        let daze = self.ail(ResidentAil::Dazed, now).map_or(0, |_| 3);
+        paralysis + sap + daze + 10 * fumes + if self.zapped(now) { 1000 } else { 0 }
     }
 }
 
@@ -129,6 +143,20 @@ impl World<'_> {
             .get_or_insert_with(Ails::default)
             .0;
         let row = rows.entry(kind).or_default();
+        if kind == ResidentAil::Zapped {
+            // BN zapped lasts at most two turns. Each later dose adds 20%.
+            let more = if row.until > now {
+                seconds / 5
+            } else {
+                seconds
+            };
+            row.until = row
+                .until
+                .max(now)
+                .saturating_add(u64::from(more) * SECOND)
+                .min(now.saturating_add(2 * SECOND));
+            return;
+        }
         if kind == ResidentAil::Paralyzed {
             let held = if row.until > now { row.level } else { 0 };
             row.level = (held + 1).min(PARALYSIS_LIMIT);

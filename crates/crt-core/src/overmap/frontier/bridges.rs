@@ -78,6 +78,9 @@ impl Frontier {
         };
         middle.rem_euclid(STRIP) == 3
             && line.saturating_add(3).div_euclid(STRIP) != 0
+            // Each bridgehead needs an open road on its only usable side.
+            && self.allows_region(at(middle.saturating_sub(2)))
+            && self.allows_region(at(middle.saturating_add(2)))
             && (middle.saturating_sub(1)..=middle.saturating_add(1)).all(straight)
             && Random(self.seed ^ 0x6272_6964_6765 ^ Random(at(middle).bits()).next()).below(2) == 0
     }
@@ -116,6 +119,9 @@ impl Frontier {
 
     /// The overmap terrain that stands for a region in BN's neighbor conditions.
     pub(super) fn terrain(&self, coord: RegionCoord) -> &'static str {
+        if self.is_rock_border(coord) {
+            return super::ROCK_BORDER;
+        }
         if let Some(part) = self.bridge(coord) {
             return part.id();
         }

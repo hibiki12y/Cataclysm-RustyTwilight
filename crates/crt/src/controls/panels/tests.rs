@@ -608,7 +608,13 @@ fn a_list_is_data_and_text_comes_from_it() {
     table.done(act(row, 'n'), &mut game);
     table.type_keys("qr", &mut game);
     let edit = &snapshot(&game)["list"]["edit"];
-    assert_eq!(edit, &json!({"label": "메모", "text": "qr", "limit": 60}));
+    assert_eq!(
+        edit,
+        &json!({
+            "editor": format!("{ID}:{row}:note"),
+            "label": "메모", "text": "qr", "limit": 60
+        })
+    );
     for editing in [true, false] {
         for language in [Language::Ko, Language::En] {
             let view = View {
@@ -718,9 +724,11 @@ fn wide_signs_fit_in_every_row_of_a_list() {
         list.action('b', "동작");
         for edit in [false, true] {
             list.edit = edit.then(|| EditView {
+                editor: "wide".into(),
                 label: long.clone(),
                 text: long.clone(),
                 limit: 2048,
+                char_limit: None,
             });
             for (cols, height) in [(56, 17), (80, 20)] {
                 for row in rows(&list, cols, height) {

@@ -53,6 +53,7 @@ impl<'a> Monster<'a> {
             summon: None,
             hallucination: None,
             mission_pet: None,
+            starting_pet: false,
             hub_turret: false,
             rescue_dog: false,
             position,
@@ -176,14 +177,24 @@ impl Monster<'_> {
         player: Point,
         attention: bool,
     ) -> MonsterAttitude {
+        let distance = player
+            .x
+            .abs_diff(self.position.x)
+            .max(player.y.abs_diff(self.position.y));
+        self.attitude_at_distance(distance, attention)
+    }
+
+    /// Across a map boundary the survivor may be west or north of coordinate
+    /// zero. Use the real distance instead of folding it into a local Point.
+    pub(in crate::world) fn attitude_at_distance(
+        &self,
+        distance: u16,
+        attention: bool,
+    ) -> MonsterAttitude {
         if let Some(fixed) = self.fixed_attitude() {
             return fixed;
         }
         self.definition.map_or(MonsterAttitude::Attack, |def| {
-            let distance = player
-                .x
-                .abs_diff(self.position.x)
-                .max(player.y.abs_diff(self.position.y));
             if super::mood::nether_attack(def, attention) {
                 return MonsterAttitude::Attack;
             }
@@ -309,6 +320,19 @@ enum Start {
 impl<'a> World<'a> {
     pub fn monster_definition(&self, kind: ZombieKind<'_>) -> Option<&'a MonsterDefinition> {
         self.map.catalog().monster_definition(kind.id())
+    }
+
+    /// Return the cached definition on `actor`, falling back to catalog lookup.
+    pub(in crate::world) fn monster_def<'b>(
+        &self,
+        actor: &Monster<'b>,
+    ) -> Option<&'b MonsterDefinition>
+    where
+        'a: 'b,
+    {
+        actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
     }
 
     /// Number of requested actors with no open tile in the three-square radius.

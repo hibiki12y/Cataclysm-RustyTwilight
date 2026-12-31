@@ -23,12 +23,16 @@ use std::{
 };
 
 mod conditions;
+mod distant;
 mod effects;
 mod given;
 mod papers;
 mod progress;
 pub use progress::dialogue_mission_gaps;
 mod risk;
+pub(super) mod speech;
+use speech::{Phrase, Word};
+pub use speech::{Piece, Speech};
 mod topics;
 mod variables;
 use conditions::{Condition, Who};
@@ -57,6 +61,9 @@ pub(super) struct Talk {
     /// The topics of the open conversation. The last one is on screen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     open: Vec<Open>,
+    /// An exchange started out of reach stays speech-only until it ends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    distant: bool,
     /// The next conversation starts here instead of at the template's topic.
     #[serde(skip_serializing_if = "Option::is_none")]
     first: Option<String>,
@@ -152,6 +159,9 @@ pub(super) struct Memory {
 pub struct TalkView {
     pub topic: String,
     pub line: String,
+    /// The line for a screen in another language.
+    #[serde(skip)]
+    pub speech: Speech,
     pub replies: Vec<TalkReply>,
     /// Names this visit of the topic. A step to a topic draws a new one.
     #[serde(skip)]
@@ -161,6 +171,9 @@ pub struct TalkView {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct TalkReply {
     pub text: String,
+    /// The text for a screen in another language.
+    #[serde(skip)]
+    pub speech: Speech,
     /// The kind of a trial and its chance in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trial: Option<(TalkTrial, u8)>,
@@ -199,6 +212,7 @@ pub enum TalkLock {
     Distrust,
     NothingToGive,
     MissionUnavailable,
+    OutOfReach,
 }
 
 impl fmt::Display for TalkLock {
@@ -213,6 +227,7 @@ impl fmt::Display for TalkLock {
             Self::Distrust => write!(f, "their faction distrusts you"),
             Self::NothingToGive => write!(f, "they have nothing to give"),
             Self::MissionUnavailable => write!(f, "this mission is not available"),
+            Self::OutOfReach => write!(f, "move closer to do that"),
         }
     }
 }
@@ -258,7 +273,12 @@ pub struct TalkStep {
     /// What a resident still says who was told to attack. The talk has ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parting: Option<String>,
+    #[serde(skip)]
+    pub parting_speech: Speech,
     pub ended: bool,
+    /// The resident chatted for a while, which lifts the mood.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chatted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -309,6 +329,7 @@ impl Case<'_, '_> {
             && talk.first.as_deref().map_or(true, known)
             && talk.quest.map_or(true, |i| i < npc.quests().count())
             && (talk.open.is_empty() || talk.met && npc.alive() && !npc.hostile)
+            && (!talk.distant || !talk.open.is_empty() && talk.before == Before::default())
             && sound_effects(&talk.effects, Who::Resident, topics, w.elapsed_moves)
             && talk.traits.iter().all(|id| topics.teaches(id))
             && self.sound_past(talk)
@@ -352,6 +373,40 @@ impl Case<'_, '_> {
 
     fn data(&self) -> &CommunityCatalog {
         &self.world.community.as_ref().expect("enabled").data
+    }
+}
+
+impl World<'_> {
+    fn resident_rolls(&self, id: u32, stream: u64) -> Random {
+        let seed = self.community.as_ref().and_then(|c| c.teacher_seed);
+        Random(seed.unwrap_or(0) ^ stream ^ u64::from(id))
+    }
+
+    /// The traits that the class of a resident gives, the same at every visit
+    /// and without a place in the save. Nothing is made up for somebody who
+    /// has a past in BN.
+    pub fn resident_traits(&self, npc: &Npc) -> BTreeSet<String> {
+        match npc.native_contact {
+            None => self.class_traits(npc),
+            Some(_) => BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn class_traits(&self, npc: &Npc) -> BTreeSet<String> {
+        let traits = self.community.as_ref().and_then(|c| {
+            let class = &c.data.templates().get(&npc.template)?.class;
+            let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_7472_6169);
+            Some(c.data.0.topics.people.traits(class, &mut rolls))
+        });
+        traits.unwrap_or_default()
+    }
+
+    /// Whether others say "he" of this resident.
+    pub fn resident_is_man(&self, npc: &Npc) -> bool {
+        let mut rolls = self.resident_rolls(npc.id, 0x7461_6c6b_5f6d_616e);
+        self.community
+            .as_ref()
+            .is_some_and(|c| c.data.0.topics.people.man(&npc.template, &mut rolls))
     }
 }
 
@@ -442,7 +497,7 @@ struct Scene<'w, 'd> {
 /// One reply on offer and what it needs beyond its record.
 struct Choice<'w> {
     reply: Cow<'w, Reply>,
-    text: String,
+    text: Speech,
     trial: Option<(Option<TalkTrial>, u8)>,
     locked: Option<TalkLock>,
     quest: Option<usize>,
@@ -507,30 +562,19 @@ impl<'w, 'd> Scene<'w, 'd> {
         })
     }
 
-    /// The same person at every visit, without a place in the save.
-    fn rolls(&self, stream: u64) -> Random {
-        let seed = self.world.community.as_ref().and_then(|c| c.teacher_seed);
-        Random(seed.unwrap_or(0) ^ stream ^ u64::from(self.npc.id))
-    }
-
-    /// The import does not read the traits of a resident, so nothing is made
-    /// up for somebody who has a past in BN.
     fn traits(&self) -> &BTreeSet<String> {
         self.traits.get_or_init(|| {
-            let mut rolls = self.rolls(0x7461_6c6b_7472_6169);
-            let class = self.world.community.as_ref().and_then(|c| {
-                let template = c.data.templates().get(&self.npc.template)?;
-                self.npc.native_contact.is_none().then_some(&template.class)
-            });
-            class
-                .map(|class| self.topics.people.traits(class, &mut rolls))
-                .unwrap_or_default()
+            let mut traits = self.world.resident_traits(self.npc);
+            if self.npc.template == super::random::OPENER && self.world.scenario_origin().is_some()
+            {
+                traits.insert("NPC_STARTING_NPC".into());
+            }
+            traits
         })
     }
 
     fn man(&self) -> bool {
-        let mut rolls = self.rolls(0x7461_6c6b_5f6d_616e);
-        self.topics.people.man(&self.npc.template, &mut rolls)
+        self.world.resident_is_man(self.npc)
     }
 
     fn jobs(&self, status: QuestStatus) -> impl Iterator<Item = usize> + 'w {
@@ -731,82 +775,120 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     /// The line a resident says. The roll decides between its variants.
-    fn say(&self, topic: &str) -> String {
+    fn say(&self, topic: &str) -> Speech {
         let mut rolls = self.roll.map(Random);
-        let mut line = self
-            .topics
-            .get(topic)
-            .map_or_else(String::new, |topic| self.compose(&topic.line, &mut rolls));
-        if line.is_empty() {
-            line = self.native_line(topic).unwrap_or_default();
+        let mut phrases = Vec::new();
+        if let Some(topic) = self.topics.get(topic) {
+            self.compose(&topic.line, &mut rolls, &mut phrases);
         }
-        let line = self.expand(line, &mut rolls);
-        match line.chars().next() {
-            Some('&') => line[1..].to_owned(),
-            Some('*') => format!("{} {}", self.npc.name, &line[1..]),
-            _ => line,
+        if phrases.is_empty() {
+            phrases.extend(self.native_line(topic));
+        }
+        Speech {
+            speaker: Some(self.npc.name.clone()),
+            ..self.expand(phrases, &mut rolls)
         }
     }
 
-    fn native_line(&self, topic: &str) -> Option<String> {
+    fn native_line(&self, topic: &str) -> Option<Phrase> {
         let data = &self.world.community.as_ref()?.data;
         let class = data
             .classes()
             .get(&data.templates().get(&self.npc.template)?.class)?;
         if topic == "TALK_DESCRIBE_MISSION" {
             return Some(match self.npc.duty {
-                Duty::Guard if class.shop.is_some() => "I run the shop here.".to_owned(),
-                Duty::Guard => format!(
-                    "Currently, I'm guarding this location.  Overall, {}",
-                    class.description
-                ),
-                _ => class.description.clone(),
+                Duty::Guard if class.shop.is_some() => "I run the shop here.".into(),
+                Duty::Guard => Phrase {
+                    text: "Currently, I'm guarding this location.  Overall, %s".to_owned(),
+                    words: vec![(
+                        "%s".to_owned(),
+                        Word::Phrase(class.description.as_str().into()),
+                    )],
+                },
+                _ => class.description.as_str().into(),
             });
         }
         if let Some(part) = mission_topic(topic) {
             let def = self.world.mission_definition(&self.quest()?.1.id)?;
             let line = def.mission_line(part)?;
-            return Some(self.world.mission_text(line).into_owned());
+            return Some(self.world.mission_phrase(line));
         }
-        built_in(topic).map(str::to_owned)
+        built_in(topic).map(Phrase::from)
     }
 
-    fn compose(&self, line: &Line, rolls: &mut Option<Random>) -> String {
+    fn compose(&self, line: &Line, rolls: &mut Option<Random>, out: &mut Vec<Phrase>) {
         match line {
-            Line::Nothing => String::new(),
-            Line::Text(text) => text.clone(),
-            Line::Any(lines) if lines.is_empty() => String::new(),
+            Line::Nothing => (),
+            Line::Text(text) if text.is_empty() => (),
+            Line::Text(text) => out.push(text.as_str().into()),
+            Line::Any(lines) if lines.is_empty() => (),
             Line::Any(lines) => {
                 let pick = pick(rolls, lines.len());
-                self.compose(&lines[pick], rolls)
+                self.compose(&lines[pick], rolls, out);
             }
-            Line::All(lines) => lines.iter().map(|line| self.compose(line, rolls)).collect(),
+            Line::All(lines) => {
+                for line in lines {
+                    self.compose(line, rolls, out);
+                }
+            }
             Line::If { when, yes, no } => {
-                self.compose(if self.surely(when) { yes } else { no }, rolls)
+                self.compose(if self.surely(when) { yes } else { no }, rolls, out);
             }
         }
     }
 
     /// Replace the tags of BN. A snippet can hold more of them.
-    fn expand(&self, mut text: String, rolls: &mut Option<Random>) -> String {
-        for _ in 0..256 {
-            let Some(end) = text.find('>') else { break };
-            let Some(start) = text[..end].rfind('<') else {
-                break;
-            };
-            let word = self.tag(&text[start..=end], rolls);
-            text.replace_range(start..=end, &word);
+    fn expand(&self, mut phrases: Vec<Phrase>, rolls: &mut Option<Random>) -> Speech {
+        let mut left = 256;
+        for phrase in &mut phrases {
+            self.fill(phrase, rolls, &mut left);
         }
-        text
+        Speech {
+            phrases,
+            woman: !self.man(),
+            speaker: Some(String::new()),
+        }
     }
 
-    fn tag(&self, tag: &str, rolls: &mut Option<Random>) -> String {
+    /// A phrase that has its words already keeps them, and only their other
+    /// tags are open.
+    fn fill(&self, phrase: &mut Phrase, rolls: &mut Option<Random>, left: &mut u16) {
+        let mut known = std::mem::take(&mut phrase.words);
+        let mut from = 0;
+        while *left > 0 {
+            let Some(at) = speech::tag(&phrase.text, from) else {
+                break;
+            };
+            from = at.end;
+            let tag = &phrase.text[at];
+            let mut word = if let Some(index) = known.iter().position(|(name, _)| name == tag) {
+                known.remove(index).1
+            } else {
+                *left -= 1;
+                self.tag(tag, rolls)
+            };
+            if let Word::Phrase(phrase) = &mut word {
+                self.fill(phrase, rolls, left);
+            }
+            phrase.words.push((tag.to_owned(), word));
+        }
+        for (_, word) in &mut known {
+            if let Word::Phrase(phrase) = word {
+                self.fill(phrase, rolls, left);
+            }
+        }
+        phrase.words.extend(known);
+    }
+
+    fn tag(&self, tag: &str, rolls: &mut Option<Random>) -> Word {
         if let Some(lines) = self.topics.snippets(tag).filter(|lines| !lines.is_empty()) {
-            return lines[pick(rolls, lines.len())].clone();
+            return Word::Phrase(lines[pick(rolls, lines.len())].as_str().into());
         }
         let w = self.world;
         let name = &tag[1..tag.len() - 1];
-        let variable = |who, key: &str| self.variable(who, key).unwrap_or("????").to_owned();
+        let own = |text: &str| Word::Name(text.to_owned());
+        let said = |text: &str| Word::Phrase(text.into());
+        let variable = |who, key: &str| own(self.variable(who, key).unwrap_or("????"));
         if let Some(rest) = name.strip_prefix("utalk_var_") {
             return variable(Who::Player, &format!("npctalk_var_{rest}"));
         }
@@ -815,10 +897,13 @@ impl<'w, 'd> Scene<'w, 'd> {
         }
         let item = |id: Option<&str>| {
             let def = id.and_then(|id| w.map.catalog().item_definition(id));
-            def.map_or_else(|| "????".to_owned(), |def| def.name.clone())
+            def.map_or_else(
+                || own("????"),
+                |def| Word::Item(def.id.clone(), def.name.clone()),
+            )
         };
         let weapon = |held: Option<crate::Item>| {
-            held.map_or_else(|| "fists".to_owned(), |kind| item(Some(w.item_id(kind))))
+            held.map_or_else(|| said("fists"), |kind| item(Some(w.item_id(kind))))
         };
         let price = |all: bool| {
             let count = |id| {
@@ -829,23 +914,23 @@ impl<'w, 'd> Scene<'w, 'd> {
                 }
             };
             let cents = self.item.map_or(0, |id| w.bulk_price(id, count(id)));
-            format!("${}.{:02}", cents / 100, cents % 100)
+            Word::Name(format!("${}.{:02}", cents / 100, cents % 100))
         };
         match name {
-            "u_name" => "survivor".to_owned(),
-            "npc_name" => self.npc.name.clone(),
+            "u_name" => said("survivor"),
+            "npc_name" => own(&self.npc.name),
             "yrwp" => weapon(w.weapon()),
             "mywp" => weapon(w.resident_weapon(self.npc).map(|it| it.kind)),
-            "ammo" => "ammo".to_owned(),
-            "current_activity" => "doing this and that".to_owned(),
-            "punc" => [".", "…", "!"][pick(rolls, 3)].to_owned(),
-            "mypronoun" => if self.man() { "He" } else { "She" }.to_owned(),
+            "ammo" => said("ammo"),
+            "current_activity" => said("doing this and that"),
+            "punc" => own([".", "…", "!"][pick(rolls, 3)]),
+            "mypronoun" => said(if self.man() { "He" } else { "She" }),
             "topic_item" => item(self.item),
             "topic_item_price" => price(false),
             "topic_item_your_total_price" => price(true),
             // No trader of CRT fills up the stock.
-            "interval" => "a long while".to_owned(),
-            _ => "????".to_owned(),
+            "interval" => said("a long while"),
+            _ => own("????"),
         }
     }
 
@@ -869,7 +954,7 @@ impl<'w, 'd> Scene<'w, 'd> {
         // Several replies that wait for the same missing part look alike.
         let mut seen = BTreeSet::new();
         out.retain(|c| {
-            c.locked.is_none() || seen.insert((c.text.clone(), format!("{:?}", c.locked)))
+            c.locked.is_none() || seen.insert((c.text.text(), format!("{:?}", c.locked)))
         });
         if !out.iter().any(|c| c.locked.is_none()) {
             out.push(self.choice(
@@ -968,9 +1053,9 @@ impl<'w, 'd> Scene<'w, 'd> {
         } else {
             &reply.text.no
         };
-        let text = scene.expand(text.clone(), &mut self.roll.map(Random));
+        let text = scene.expand(vec![text.as_str().into()], &mut self.roll.map(Random));
         Choice {
-            text: text.trim_start_matches(['&', '*']).to_owned(),
+            text,
             trial: scene.chance(&reply),
             locked: locked.or_else(|| scene.lock(&reply)),
             quest: None,
@@ -980,6 +1065,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn lock(&self, reply: &Reply) -> Option<TalkLock> {
+        if self.npc.distant_chat() {
+            return self.distant_lock(reply);
+        }
         let id = self.npc.id;
         if reply.boasts() {
             let chance = self
@@ -1195,16 +1283,19 @@ impl<'w, 'd> Scene<'w, 'd> {
                 Default::default()
             };
             TalkReply {
-                text: c.text,
+                text: c.text.text(),
+                speech: c.text,
                 trial: c.trial.and_then(|(kind, chance)| Some((kind?, chance))),
                 locked: c.locked,
                 hostile: risk.hostile,
                 helpless: risk.helpless,
             }
         });
+        let speech = self.say(&open.topic);
         TalkView {
             topic: open.topic.clone(),
-            line: self.say(&open.topic),
+            line: speech.text(),
+            speech,
             replies: replies.collect(),
             visit: open.roll,
         }
@@ -1212,6 +1303,23 @@ impl<'w, 'd> Scene<'w, 'd> {
 }
 
 impl CommunityCatalog {
+    /// Every text of a [`Speech`] that a conversation or a mission can have.
+    pub fn speech_texts(&self) -> BTreeSet<&str> {
+        let mut all: BTreeSet<&str> = speech::WORDS.into();
+        self.0.topics.texts(&mut |text| {
+            all.insert(text);
+        });
+        all.extend(self.0.greetings.values().map(String::as_str));
+        all.extend(self.0.mission_snippets.values().map(String::as_str));
+        all.extend(self.classes().values().map(|c| c.description.as_str()));
+        for job in self.missions().values() {
+            all.extend([job.name.as_str(), job.description.as_str()]);
+            all.extend(job.dialogue().into_values());
+        }
+        all.remove("");
+        all
+    }
+
     /// How many talk topics the data has.
     pub fn topic_count(&self) -> usize {
         self.0.topics.len()
@@ -1268,15 +1376,26 @@ impl<'d> World<'d> {
 
     /// The open conversation with a resident, if there is one.
     pub fn conversation(&self, id: u32) -> Option<TalkView> {
-        let open = self.npc(id)?.features.talk.as_ref()?.open.last()?;
+        let talk = self.npc(id)?.features.talk.as_ref()?;
+        let open = talk.open.last()?;
+        if talk.distant && !self.can_chat_at_distance(id) {
+            return None;
+        }
         Some(self.spoken_scene(id)?.view(open))
     }
 
     /// The resident with whom the player is talking and can go on talking.
     pub fn talking_to(&self) -> Option<u32> {
         self.npcs()
+            .find(|n| {
+                self.conversing(n.id)
+                    && if n.distant_chat() {
+                        self.can_chat_at_distance(n.id)
+                    } else {
+                        self.can_talk(n.id).is_ok()
+                    }
+            })
             .map(|n| n.id)
-            .find(|&id| self.conversing(id) && self.can_talk(id).is_ok())
     }
 
     /// The mission that the open conversation is about.
@@ -1291,8 +1410,23 @@ impl<'d> World<'d> {
             .is_some_and(|talk| talk.met)
     }
 
+    /// Whether a talk that starts at `first` can lead to a trade. Without a
+    /// topic of their own, strangers use those of their mood, which all do.
+    pub(super) fn topic_trades(&self, first: &str) -> bool {
+        let topics = self.community.as_ref().map(|c| &c.data.0.topics);
+        first != DONE && topics.is_some_and(|t| !known(t, first) || t.trades(first))
+    }
+
+    /// Whether the talk of this resident can lead to a trade.
+    pub(super) fn talk_trades(&self, npc: &Npc) -> bool {
+        let talk = npc.features.talk.as_ref();
+        let first = talk.and_then(|talk| talk.first.as_deref());
+        let first = first.or_else(|| self.speaker_topic(npc.id).ok());
+        first.is_some_and(|first| self.topic_trades(first))
+    }
+
     /// What the resident says now, or would say first.
-    pub(super) fn talk_greeting(&self, id: u32, base: &str) -> Option<String> {
+    pub(super) fn talk_greeting(&self, id: u32, base: &str) -> Option<Speech> {
         if !self.in_wave(WAVE) {
             return None;
         }
@@ -1319,13 +1453,19 @@ impl<'d> World<'d> {
             self.in_wave(WAVE),
             "conversations need the rules of wave {WAVE}"
         );
+        ensure!(
+            !self.npc(id).is_some_and(Npc::distant_chat),
+            "finish the distant conversation first"
+        );
         let open = |w: &Self| w.conversing(id);
         let busy = match action {
             NpcAction::Open => {
                 if open(self) {
                     return Ok(false);
                 }
-                self.open_talk(id, report)?;
+                let base = self.npc_topic(id)?.to_owned();
+                self.open_topics(id, &base)?;
+                self.run_openers(id, report)?;
                 true
             }
             NpcAction::Leave => {
@@ -1366,7 +1506,7 @@ impl<'d> World<'d> {
             .is_some_and(|talk| !talk.open.is_empty())
     }
 
-    fn open_talk(&mut self, id: u32, report: &mut NpcReport) -> Result<()> {
+    fn open_topics(&mut self, id: u32, base: &str) -> Result<()> {
         // Nobody holds two conversations at once.
         let others: Vec<u32> = self
             .npcs()
@@ -1377,7 +1517,6 @@ impl<'d> World<'d> {
             self.talk_mut(other).open.clear();
             self.trim_talk(other);
         }
-        let base = self.npc_topic(id)?.to_owned();
         let data = self
             .community
             .as_ref()
@@ -1385,7 +1524,7 @@ impl<'d> World<'d> {
             .data
             .clone();
         let scene = self.scene(id).context("no resident to talk to")?;
-        let (mut stack, quest) = scene.openings(&base);
+        let (mut stack, quest) = scene.openings(base);
         // BN `NPCATT_RECOVER_GOODS` talks about the goods first.
         if self.goods_wanted_by() == Some(id) {
             stack.push("TALK_STOLE_ITEM".to_owned());
@@ -1400,7 +1539,6 @@ impl<'d> World<'d> {
         for topic in stack.into_iter().filter(|topic| topic != DONE) {
             self.push_topic(id, topic, None);
         }
-        self.run_openers(id, report)?;
         Ok(())
     }
 
@@ -1456,7 +1594,9 @@ impl<'d> World<'d> {
         if self.turn_hostile(id) {
             // Nobody trades with an enemy, and the next topic never comes up.
             let step = report.talk.get_or_insert_with(TalkStep::default);
-            (step.menu, step.parting) = (None, parting);
+            step.menu = None;
+            step.parting = parting.as_ref().map(Speech::text);
+            step.parting_speech = parting.unwrap_or_default();
             return Ok(busy);
         }
         if next == "TALK_TRAIN" {
@@ -1507,7 +1647,7 @@ impl<'d> World<'d> {
     /// BN shows the next topic when a reply makes an enemy by its effect alone,
     /// and nothing more when it is the anger. CRT ends the talk in both cases
     /// and keeps the line of that topic.
-    fn parting_words(&mut self, id: u32, next: &str, item: Option<&str>) -> Option<String> {
+    fn parting_words(&mut self, id: u32, next: &str, item: Option<&str>) -> Option<Speech> {
         let roll = {
             let scene = self.scene(id)?;
             let speaks = scene.npc.alive() && scene.npc.hostile && !scene.angered();
@@ -1634,8 +1774,11 @@ impl<'d> World<'d> {
         let Some(npc) = self.npc(id).filter(|n| n.features.talk.is_some()) else {
             return;
         };
-        let near =
-            npc.alive() && !npc.hostile && npc.zone == self.active_zone() && self.npc_in_reach(npc);
+        let near = if npc.distant_chat() {
+            self.can_chat_at_distance(id)
+        } else {
+            npc.alive() && !npc.hostile && npc.zone == self.active_zone() && self.npc_in_reach(npc)
+        };
         let talk = self.talk_mut(id);
         talk.effects
             .retain(|_, until| until.map_or(true, |until| until > now));
@@ -1649,6 +1792,7 @@ impl<'d> World<'d> {
     fn trim_talk(&mut self, id: u32) {
         let talk = &mut self.npc_mut(id).features.talk;
         if let Some(talk) = talk.as_mut().filter(|talk| talk.open.is_empty()) {
+            talk.distant = false;
             talk.quest = None;
             talk.before = Before::default();
         }

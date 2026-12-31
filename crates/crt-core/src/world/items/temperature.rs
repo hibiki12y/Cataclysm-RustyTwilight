@@ -35,6 +35,12 @@ pub struct FoodTemperature {
 }
 
 impl FoodStorage {
+    /// The rot of an hour in the warmest weather, from which BN tells how long
+    /// food keeps at least (`item::minimum_freshness_duration`).
+    pub fn most_rot_per_hour(self) -> u32 {
+        self.at(40., false).rot_per_hour
+    }
+
     pub(in crate::world) fn at(self, ambient: f32, paused: bool) -> FoodTemperature {
         let temp = match self {
             Self::Ambient => ambient,
@@ -141,6 +147,15 @@ impl FoodClock {
         total
     }
 
+    /// An item that does not age moved, and nothing else changed.
+    fn keep(&mut self, before: (u64, u64), now: (u64, u64)) {
+        if let Some(cache) = &mut self.active_cache {
+            if cache.batches_rev == before {
+                cache.batches_rev = now;
+            }
+        }
+    }
+
     pub(super) fn flush_zone(&mut self, zone: &str) {
         if let Some(cache) = self.parked_cache.get_mut(zone) {
             cache.flush_into(&mut self.parked);
@@ -163,6 +178,14 @@ impl FoodClock {
     }
 }
 
+impl super::Items {
+    pub(super) fn keep_food_clock(&mut self, before: (u64, u64), now: (u64, u64)) {
+        if let Some(clock) = &mut self.food_clock {
+            clock.keep(before, now);
+        }
+    }
+}
+
 impl Batch {
     fn ages(&self, world: &World<'_>) -> bool {
         let item = self.contents.map_or(self.kind, |l| l.kind);
@@ -182,9 +205,23 @@ impl Batch {
                 .is_some_and(|d| d.preserves && d.unseals_into.is_some())
     }
 
-    pub(super) fn food_age(&self, clock: u64) -> u64 {
+    pub(super) fn rot_clock(&self, world: &World<'_>) -> i128 {
+        if self.preserved(world) {
+            0
+        } else {
+            i128::from(world.elapsed_moves)
+        }
+    }
+
+    /// Floor fractional seconds so the first second of a freshness bonus
+    /// lasts as long as the first second of ordinary ageing.
+    pub(super) fn food_rot(&self, clock: u64) -> i128 {
         let scaled = (i128::from(clock) - self.born_at) * HOUR + self.rot_delta;
-        (scaled / (HOUR * i128::from(MOVES_PER_TURN))) as u64
+        scaled.div_euclid(HOUR * i128::from(MOVES_PER_TURN))
+    }
+
+    pub(super) fn food_age(&self, clock: u64) -> u64 {
+        self.food_rot(clock).max(0) as u64
     }
 
     pub(super) fn validate_rot(&self, world: &World<'_>) -> Result<()> {
@@ -200,7 +237,7 @@ impl Batch {
                 && self.ages(world)
                 && (-elapsed * HOUR - HOUR + 1..=elapsed * (i128::from(HOT) - HOUR))
                     .contains(&self.rot_delta)
-                && (elapsed - self.born_at) * HOUR + self.rot_delta >= 0,
+                && self.food_rot(world.elapsed_moves) >= world.minimum_food_rot(),
             "invalid temperature-adjusted food age"
         );
         Ok(())
@@ -221,6 +258,15 @@ impl Batch {
 }
 
 impl World<'_> {
+    /// Only a native import can start with extra shelf life.
+    pub(super) fn minimum_food_rot(&self) -> i128 {
+        if self.items.native_inventory {
+            i128::from(i32::MIN)
+        } else {
+            0
+        }
+    }
+
     pub fn enable_food_temperature(&mut self) -> Result<()> {
         ensure!(
             self.hp > 0
@@ -398,6 +444,13 @@ impl World<'_> {
             }
         }
         entries
+    }
+
+    /// Whether the clock of the food has an entry for this item.
+    pub(super) fn food_in(&self, id: u64, batch: &Batch) -> bool {
+        let mut inside = Vec::new();
+        self.push_aging_inside(id, batch, &mut inside, &mut Vec::new());
+        batch.ages(self) || !inside.is_empty()
     }
 
     /// Use the climate and operating appliances from the beginning of this

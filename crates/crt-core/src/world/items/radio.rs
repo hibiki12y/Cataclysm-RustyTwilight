@@ -6,6 +6,7 @@
 //! nesting inside RC cars, and save/restore without a duplicate state table.
 
 mod car;
+mod stations;
 
 use std::collections::BTreeSet;
 
@@ -15,6 +16,7 @@ use super::{Item, World};
 use crate::{character::RadioChannel, gates, Point, UseRule};
 
 pub use car::{radio_runs, RcCarReport};
+pub use stations::{DeviceNote, RadioForecast, RadioSignal, RadioWords, Reception};
 
 /// Sound volume emitted by an activated radio device (`"beep"`) and RC car
 /// movement (`"buzzz..."`), matching BN `src/iuse.cpp`.
@@ -303,11 +305,10 @@ impl World<'_> {
 
     fn retype_radio_item(&mut self, id: u64, target: Item) -> bool {
         if self.instance(id).is_some() {
-            let batch = self.items.isolate(id);
-            let old = batch.kind;
+            let old = self.items.isolate(id).kind;
+            let batch = self.items.retype(id, target);
             let count = u32::from(batch.count);
             let pos = batch.position;
-            batch.kind = target;
             if let Some(q) = self.items.quantities.get_mut(&old) {
                 q.total = q.total.saturating_sub(count);
                 if pos.is_none() {

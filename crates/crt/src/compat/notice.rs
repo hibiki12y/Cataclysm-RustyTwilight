@@ -4,6 +4,7 @@ use std::{fmt, path::Path};
 use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
+    setup::Bilingual,
     Ability, AbilityOutOfRange, ImportLimit, LimitExceeded, OptionFault, OptionMisfit, SaveFault,
     TakedownBlock, Wanted,
 };
@@ -91,6 +92,8 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
         "저장한 뒤에 모드의 스크립트가 바뀌었습니다. 저장할 때와 같은 모드 파일이 필요합니다".into()
     } else if let Some(notice) = error.downcast_ref::<Notice>() {
         notice.ko.clone()
+    } else if let Some(refusal) = error.downcast_ref::<Bilingual>() {
+        refusal.ko.clone()
     } else {
         return error;
     };
@@ -130,6 +133,7 @@ fn save_fault(fault: &SaveFault) -> String {
         SaveFault::TileVarPosition(_) => "BN 타일 변수의 위치가 올바르지 않습니다",
         SaveFault::TileVarValue(_) => "BN 타일 변수가 올바르지 않습니다",
         SaveFault::OutsideSubmap => "BN 위치가 서브맵을 벗어났습니다",
+        SaveFault::VehicleGrab => "BN 차량을 잡은 상태가 올바르지 않습니다",
         SaveFault::Conversation(name) => {
             return format!("{name}과(와)의 대화 상태가 올바르지 않습니다")
         }

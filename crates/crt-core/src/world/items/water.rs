@@ -175,7 +175,9 @@ impl World<'_> {
             || !clean.liquid
             || !clean.count_by_charges
             || !self.item_definition(host.kind)?.container.is_some_and(|s| {
-                s.seals && s.watertight && clean.volume_for(stack.charges) <= s.capacity_ml
+                (s.seals || self.in_wave(crate::gates::ITEMS_FILL_BUCKETS))
+                    && s.watertight
+                    && clean.volume_for(stack.charges) <= s.capacity_ml
             })
         {
             return None;

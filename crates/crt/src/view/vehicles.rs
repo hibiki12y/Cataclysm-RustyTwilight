@@ -40,17 +40,7 @@ impl Language {
             Build => self.text("새 차체", "New chassis"),
             Extend => self.text("차체 연장", "Extend chassis"),
             Fold => self.text("접기", "Fold"),
-            Unfold => self.text("펼치기", "Unfold"),
-        }
-    }
-
-    pub(super) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
-        if v.is_wreck() {
-            self.text("잔해", "Wreckage")
-        } else if v.prototype == "none" {
-            self.text("조립 차량", "Custom vehicle")
-        } else {
-            self.vehicle_prototype_name(world, &v.prototype)
+            Unfold => self.text("펼쳐놓기", "Unfold"),
         }
     }
 
@@ -59,7 +49,7 @@ impl Language {
         let kind = if part.hp == 0 {
             self.text("고장", "broken")
         } else if part.charges == 0 {
-            self.text("비어 있음", "empty")
+            self.text("비어있음", "empty")
         } else {
             part.fuel
                 .as_deref()
@@ -78,7 +68,7 @@ impl Language {
         if let Some(liquid) = part.liquid {
             status.push_str(&format!(
                 "   {} {}",
-                self.text("독성", "Poison"),
+                self.text("독", "Poison"),
                 liquid.poison
             ));
         }
@@ -104,7 +94,7 @@ impl Language {
             (self.text("태양", "Solar"), now.solar),
             (self.text("풍력", "Wind"), now.wind),
             (self.text("수차", "Water"), now.water_wheel),
-            (self.text("원자로", "Reactor"), now.reactor),
+            (self.text("반응로", "Reactor"), now.reactor),
         ]
         .into_iter()
         .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
@@ -115,39 +105,48 @@ impl Language {
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
-        let engine = if v.locked() {
+        let lead = world.lead_deck(v);
+        let engine = if lead.locked() {
             tr("잠김", "Locked")
-        } else if v.alarm() {
+        } else if lead.alarm() {
             tr("경보", "ALARM")
-        } else if v.engine_on {
+        } else if lead.engine_on {
             tr("시동 켬", "Engine on")
         } else {
             tr("시동 끔", "Engine off")
         };
-        let lights = if v.shines() {
+        let lights = if world.vehicle_shines(v.id) {
             tr("조명 켬", "Lit")
         } else {
             tr("조명 끔", "Dark")
         };
-        let wheels = if world.vehicle_hazards_enabled() {
+        let craft = world.flight_report(v.id);
+        // Skids, floats and a machine in the air need no wheels. A narrow
+        // screen cuts the end of the line, so the instruments come first.
+        let first = if let Some(craft) = craft {
+            let share = u64::from(craft.lift) * 100 / u64::from(craft.weight.max(1));
+            let (altitude, lift) = (tr("고도", "Altitude"), tr("양력", "Lift"));
+            format!("{altitude} {} {lift} {share}%   ", craft.altitude)
+        } else if world.vehicle_hazards_enabled() {
             match world.vehicle_speed_limit(v.id) {
                 Some(0) => tr("바퀴 지지 불가   ", "No wheel support   "),
                 Some(1) => tr("속도 제한 1   ", "Speed limit 1   "),
                 _ => "",
             }
+            .to_owned()
         } else {
-            ""
+            String::new()
         };
-        let gap = if !wheels.is_empty() && world.vehicle_refrigeration_enabled() {
+        let gap = if !first.is_empty() && world.vehicle_refrigeration_enabled() {
             " "
         } else {
             "   "
         };
         let mut line = format!(
-            "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
+            "{first}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
-            v.charge(),
+            world.vehicle_charge(v.id),
             world.vehicle_capacity(v.id).unwrap_or_default()
         );
         if world.cruise_enabled() {
@@ -185,7 +184,7 @@ impl View {
             let start = world.elapsed_moves().saturating_sub(cost);
             world
                 .vehicles()
-                .filter(|v| v.zone == world.active_zone())
+                .filter(|v| world.deck_here(v).zone == world.active_zone())
                 .filter_map(|v| world.vehicle_backfire(v.id))
                 .any(|second| second * u64::from(MOVES_PER_TURN) > start)
         });
@@ -217,7 +216,7 @@ impl View {
                     .as_deref()
                     .and_then(|id| world.map().catalog().trap(id))
                     .map(|t| lang.trap_name(t))
-                    .unwrap_or_else(|| tr("미확인", "unknown"));
+                    .unwrap_or_else(|| tr("알 수 없음", "unknown"));
                 return Some(fit_name(
                     &format!(
                         "{kind}   {}→{} HP   {name}   {time}s",
@@ -270,7 +269,7 @@ impl View {
                     Start::Interrupted => tr("시동이 중단됨", "Start interrupted"),
                 };
                 return Some(fit_name(
-                    &format!("{key}{text}   {time}s   {} kJ", v.charge()),
+                    &format!("{key}{text}   {time}s   {} kJ", world.vehicle_charge(v.id)),
                     width,
                 ));
             }
@@ -316,6 +315,8 @@ impl View {
                     format!(" #{} {state}", part + 1)
                 } else if report.input.transfer() {
                     format!(" +{}", report.transferred)
+                } else if report.interrupted {
+                    format!(" {}", tr("중단됨", "interrupted"))
                 } else {
                     String::new()
                 };
@@ -323,7 +324,7 @@ impl View {
                     &format!(
                         "{key}{}{detail}   {time}s   {} kJ",
                         lang.vehicle_tab(report.input),
-                        v.charge()
+                        world.vehicle_charge(v.id)
                     ),
                     width,
                 ));
@@ -348,7 +349,7 @@ impl View {
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
         let menu = &session.vehicle;
-        let vehicles = VehicleMenu::nearby(world);
+        let vehicles = VehicleMenu::listed(world);
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
@@ -483,33 +484,33 @@ impl View {
             self.paint(
                 MINT,
                 line(&format!(
-                    "[ ] {}/{}   #{}   {}",
+                    "[ ] {}/{}   #{}   {}{}",
                     menu.vehicle + 1,
                     vehicles.len(),
                     v.id,
-                    lang.vehicle_name(world, v)
+                    lang.vehicle_name(world, v),
+                    if v.has_decks() {
+                        format!(" · {}", lang.deck_name(v.level()))
+                    } else {
+                        String::new()
+                    }
                 )),
             ),
             line(&lang.vehicle_state(world, v)),
             line(&format!(
                 "{} {used}/{storage} ml{fuel}",
-                tr("적재", "Cargo")
+                tr("화물", "Cargo")
             )),
             rule.clone(),
         ];
         let mut empty_transfer = false;
-        if let Some(identity) = &v.identity {
+        if let Some(identity) = &world.lead_deck(v).identity {
             let owner = identity
                 .owner
                 .as_deref()
                 .map(|id| lang.faction_name(world, id));
             let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
-            let name = identity
-                .name
-                .as_deref()
-                .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
-                .unwrap_or_else(|| lang.vehicle_name(world, v));
-            lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
+            lines.push(line(&format!("{} {owner}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
             let sources = lang.power_sources(world, v.id);
@@ -556,7 +557,7 @@ impl View {
                             )
                         }),
                     ),
-                    line(if v.locked() {
+                    line(if world.lead_deck(v).locked() {
                         tr(
                             "잠김: ' 작업 메뉴에서 점화선을 직결하세요",
                             "Locked: hotwire it from the work menu (')",
@@ -567,11 +568,14 @@ impl View {
                             "W/S accelerate/reverse   A/D turn   . coast",
                         )
                     }),
-                    line(tr(
-                        "5 제동   정차 후에만 차량 작업 가능",
-                        "5 brake   Stop before working on the vehicle.",
-                    )),
                 ]);
+                if world.flight_report(v.id).is_some() {
+                    lines.push(line(tr("< 상승   > 하강", "< ascend   > descend")));
+                }
+                lines.extend([line(tr(
+                    "5 제동   정차 후에만 차량 작업 가능",
+                    "5 brake   Stop before working on the vehicle.",
+                ))]);
             }
             lines.extend([
                 rule.clone(),
@@ -658,7 +662,7 @@ impl View {
         } else {
             if menu.input == Store && !holds.is_empty() {
                 let target = match menu.hold.and_then(|i| holds.get(i)) {
-                    None => tr("자동 선택", "Automatic").to_owned(),
+                    None => tr("자동", "Automatic").to_owned(),
                     Some(h) => format!(
                         "#{} {}  {}/{} ml  {}°C",
                         h.part + 1,
@@ -732,7 +736,7 @@ impl View {
                         let count = contents.map_or(0, |stack| stack.charges);
                         let poison = contents
                             .filter(|stack| stack.poison > 0)
-                            .map(|stack| format!("  {} {}", tr("독성", "Poison"), stack.poison))
+                            .map(|stack| format!("  {} {}", tr("독", "Poison"), stack.poison))
                             .unwrap_or_default();
                         lines.push(line(&format!(
                             "{} #{}   {place}{poison}  {} ×{count}",
@@ -794,17 +798,12 @@ impl View {
                             None => tr("전력망 없음", "No grid").into(),
                         }));
                     } else if let Some(other) = world.vehicle(choice.other) {
-                        let name = other
-                            .identity
-                            .as_ref()
-                            .and_then(|v| v.name.as_deref())
-                            .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
-                            .unwrap_or_else(|| lang.vehicle_name(world, other));
+                        let name = lang.vehicle_name(world, other);
                         lines.push(line(&format!(
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),
                             choice.item,
-                            other.charge()
+                            world.vehicle_charge(other.id)
                         )));
                     }
                 } else {
@@ -886,10 +885,19 @@ impl View {
                 }
             }
             if menu.input == Extend {
+                let (keys, up) = if world.vehicle_decks_enabled() {
+                    ("W/A/S/D ^", menu.upward())
+                } else {
+                    ("W/A/S/D", false)
+                };
                 lines.push(line(&format!(
-                    "W/A/S/D   {} {}   {}",
+                    "{keys}   {} {}   {}",
                     tr("차체 기준", "local"),
-                    arrow(menu.heading()),
+                    if up {
+                        tr("위층", "deck above").to_owned()
+                    } else {
+                        arrow(menu.heading()).to_string()
+                    },
                     tr("기본값은 선택 부품", "default selected part")
                 )));
             }

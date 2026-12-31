@@ -259,7 +259,7 @@ pub(super) fn hex_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Fills `buf` from `/dev/urandom` on Unix.
-fn fill_random(buf: &mut [u8]) -> Result<()> {
+pub(super) fn fill_random(buf: &mut [u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::{fs::File, io::Read};

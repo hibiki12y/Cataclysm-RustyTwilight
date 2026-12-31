@@ -219,22 +219,30 @@ impl World<'_> {
     pub fn theft_target(&self, action: Action) -> Option<u64> {
         let id = match action {
             Action::Pickup(id)
+            | Action::EquipPickup(id, _)
             | Action::Consume(id)
             | Action::ConsumeAnyway(id)
-            | Action::ToggleInstance(id) => id,
+            | Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id) => id,
             Action::Pour { from, .. } => from,
             _ => return None,
         };
+        if matches!(action, Action::EquipPickup(..)) && self.cargo_claim(id).is_some() {
+            return Some(id);
+        }
         let at = self.instance(id)?.position?;
         (self.can_access_items(at) && self.foreign_item(id).is_some()).then_some(id)
     }
 
     /// The claimed vehicle whose door `action` works.
     fn theft_door(&self, action: Action) -> Option<u32> {
-        let (Action::Open(dir) | Action::Close(dir)) = action else {
-            return None;
+        let at = match action {
+            Action::Open(dir) | Action::Close(dir) => self.player.neighbor(dir)?,
+            Action::OpenHere => self.player,
+            _ => return None,
         };
-        let id = self.vehicle_at(self.player.neighbor(dir)?)?.id;
+        let id = self.vehicle_at(at)?.id;
         self.vehicle_theft_question(id)?;
         Some(id)
     }
@@ -242,7 +250,9 @@ impl World<'_> {
     /// The owner to ask about before `action`.
     pub fn theft_question(&self, action: Action) -> Option<&str> {
         match self.theft_target(action) {
-            Some(id) => self.foreign_item(id),
+            Some(id) => self
+                .foreign_item(id)
+                .or_else(|| self.cargo_claim(id).map(|claim| claim.1)),
             None => self.vehicle_claimant(self.theft_door(action)?),
         }
     }
@@ -263,7 +273,10 @@ impl World<'_> {
     /// What is at stake before `action` runs.
     pub(in crate::world) fn theft_stake(&self, action: Action) -> Option<Stake> {
         match self.theft_target(action) {
-            Some(id) => Some(Stake::Item(id, self.foreign_item(id)?.to_owned())),
+            Some(id) => match self.foreign_item(id) {
+                Some(owner) => Some(Stake::Item(id, owner.to_owned())),
+                None => Some(Stake::Vehicle(self.cargo_claim(id)?.0)),
+            },
             None => self.theft_door(action).map(Stake::Vehicle),
         }
     }
@@ -559,6 +572,7 @@ impl World<'_> {
         );
         ensure!(self.vehicle(id).is_some(), "unknown vehicle");
         let owner = faction.filter(|f| foreign_faction(f)).map(str::to_owned);
+        let id = self.lowest_deck(id).map_or(id, |v| v.id);
         identity(self.vehicle_mut(id)).owner = owner;
         Ok(())
     }
@@ -569,7 +583,7 @@ impl World<'_> {
         if !self.ownership_enabled() {
             return None;
         }
-        let owner = self.vehicle(id)?.identity.as_ref()?.owner.as_deref()?;
+        let owner = self.lowest_deck(id)?.identity.as_ref()?.owner.as_deref()?;
         (!FREE.contains(&owner)).then_some(owner)
     }
 
@@ -578,7 +592,7 @@ impl World<'_> {
     /// way and nobody is looking.
     pub fn vehicle_theft_question(&self, id: u32) -> Option<&str> {
         let owner = self.vehicle_claimant(id)?;
-        let started = self.vehicle(id)?.identity.as_ref()?.old_owner.is_some();
+        let started = self.lowest_deck(id)?.identity.as_ref()?.old_owner.is_some();
         (!started || !self.theft_witnesses(owner).is_empty()).then_some(owner)
     }
 
@@ -590,9 +604,10 @@ impl World<'_> {
         };
         let now = (self.elapsed_moves / u64::from(crate::MOVES_PER_TURN)) as i64;
         let seen = !self.theft_witnesses(&owner).is_empty();
-        let Some(vehicle) = self.vehicle(id) else {
+        let Some(vehicle) = self.lowest_deck(id) else {
             return;
         };
+        let id = vehicle.id;
         let state = vehicle.identity.clone();
         let Some(state) = state else {
             return;

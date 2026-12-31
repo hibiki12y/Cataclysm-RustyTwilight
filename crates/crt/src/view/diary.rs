@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     controls::{PanelMenu, Session},
-    mission::{format_change, format_time},
+    mission::{format_change, format_date},
 };
 
 pub(crate) const ID: &str = "diary";
@@ -26,7 +26,7 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let mut list = ListPanel::new(ID, tr("일지", "Diary"));
     let diary = &game.mission.diary;
     for page in diary.pages() {
-        let when = format_time(page.moves, language);
+        let when = format_date(page.moves, game.mission.calendar(), language);
         let preview = snippet(&page.text);
         let label = if preview.is_empty() {
             tr("(빈 쪽)", "(empty)").to_owned()
@@ -74,11 +74,11 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     }
 
     list.empty = Some(tr("아직 쓴 쪽이 없습니다.", "No diary pages yet.").to_owned());
-    list.action('n', tr("새 쪽", "New page"));
+    list.action('n', tr("새 페이지", "New page"));
     if !diary.is_empty() {
         list.action('e', tr("고치기", "Edit"));
         list.action('a', tr("덧붙이기", "Append"));
-        list.action('d', tr("지우기", "Delete"));
+        list.action('d', tr("삭제", "Delete"));
     }
     list.action(EXPORT, tr("내보내기", "Export"));
     list.whole = vec!['n', EXPORT];

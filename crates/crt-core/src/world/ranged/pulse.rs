@@ -14,7 +14,7 @@ const MIN_SECONDS: u64 = 5;
 const MAX_SECONDS: u64 = MIN_SECONDS + 25 + 20;
 
 impl Monster<'_> {
-    fn change_target_side(&mut self) {
+    pub(in crate::world) fn change_target_side(&mut self) {
         self.last_seen = None;
         self.timers.release_grip();
         self.lose_gun_target();
@@ -136,8 +136,7 @@ impl World<'_> {
     /// contract or convert a pet into a temporary ally.
     fn scramble(&mut self, index: usize, now: u64) {
         let m = &self.zombies[index];
-        if m.bn_friendly() || m.tamed_by_feeding() || m.mission_pet.is_some() || m.summon.is_some()
-        {
+        if m.bn_friendly() || m.tamed_by_feeding() || m.mission_pet.is_some() || m.is_passing() {
             return;
         }
         let rolls = self.pulse_rolls();
@@ -199,12 +198,18 @@ impl World<'_> {
         false
     }
 
+    /// The last action drained bionic power with an EMP, which BN tells.
+    pub fn pulse_drained(&self) -> bool {
+        self.pulse_drained
+    }
+
     fn emp_power(&mut self) {
         let available = (self.bionic_power_j() / 1000).min(1000);
         if available > 0 {
             let minimum = available / 3 + 1;
             let lost = minimum + self.pulse_rolls().below(available - minimum + 1);
             self.change_implant_power(-(lost as i64) * 1000);
+            self.pulse_drained = true;
         }
     }
 
@@ -216,6 +221,7 @@ impl World<'_> {
         now: u64,
         on_ground: bool,
     ) {
+        self.see_pulses(center, radii);
         // A robot that explodes can burst a boomer, which pushes others aside.
         // The pulse still finds everybody where they stood when it went off.
         let robots = self.zombies.iter().filter(|m| m.electronic());

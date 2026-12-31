@@ -7,8 +7,8 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::world::World;
-use crate::{gates, MOVES_PER_TURN};
+use crate::world::{Corpse, World};
+use crate::{gates, CombatCondition, MOVES_PER_TURN};
 
 const TOWEL_BASE_MOVES: u32 = 50;
 /// BN dries a wet towel in 30 minutes.
@@ -76,6 +76,12 @@ impl World<'_> {
                 if next.end_effect(effect, None).unwrap_or(false) {
                     mult += 1;
                 }
+            }
+        }
+        // Bile and goo that a monster threw have clocks of their own.
+        if next.in_wave(gates::SM_FOOD_ACTIONS) {
+            for coat in [CombatCondition::Blinded, CombatCondition::Glowing] {
+                mult += u32::from(next.wash_off(coat));
             }
         }
         if mult > 0 {
@@ -175,9 +181,15 @@ impl World<'_> {
         Ok(report)
     }
 
+    /// The body here that the kit can draw from.
+    pub fn blood_corpse(&self) -> Option<&Corpse> {
+        let slot = self.bleedable_body()?;
+        self.corpses().find(|body| body.slot == slot)
+    }
+
     /// Whether the kit can draw from a body here.
     pub fn can_draw_corpse_blood(&self) -> bool {
-        self.bleedable_body().is_some()
+        self.blood_corpse().is_some()
     }
 }
 

@@ -11,16 +11,30 @@ use crate::{
     gates,
     random::Random,
     world::{
+        items::{has_flag, ItemDrop},
+        vehicles,
         work::{
             Activity, Finish, Flow, Interruption, Job, Order, Plan, Resumed, Target, Tool, Words,
             Work, Worker,
         },
         World,
     },
-    Bash, Cell, Point, SiteRules,
+    Bash, Cell, Direction, Item, Point, SiteRules, MOVES_PER_TURN,
 };
 
 const FINGERPICK_BIONIC: &str = "bio_lockpick";
+/// Largest volume that BN's doors::close_door can move aside, in ml.
+const MAX_NUDGE: u64 = 25_000;
+
+/// Loose items encountered while closing a map door. A single item can be
+/// named even after it moved to another square or merged into a stack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DoorNudge {
+    TooBig(Item),
+    TooMuch,
+    NoSpace,
+    Pushed(Option<Item>),
+}
 
 /// Moves of picking with a lock pick of this quality.
 pub(in crate::world) fn pick_moves(quality: i16, dexterity: u8, mechanics: u8) -> u32 {
@@ -116,6 +130,166 @@ impl World<'_> {
     /// latch is concerned. Earlier rules have no latch.
     pub(in crate::world) fn may_open(&self, door: Point, from: Point) -> bool {
         !self.in_wave(gates::W_LOCKS) || self.map.latch_yields(door, from)
+    }
+
+    /// Probe a door without actuating it. BN includes the door underfoot
+    /// in the prompt and checks for the player only after choosing Close.
+    pub fn can_operate_door(&self, at: Point, open: bool) -> bool {
+        if self.player.x.abs_diff(at.x) > 1
+            || self.player.y.abs_diff(at.y) > 1
+            || self.vehicle_wall(self.player, at)
+        {
+            return false;
+        }
+        if let Some(target) = self.vehicle_door_target(at, open) {
+            return target;
+        }
+        self.map.at(at).is_some_and(|cell| {
+            self.may_open(at, self.player) && self.map.door_transition(cell, open).is_some()
+        })
+    }
+
+    /// A saved area boundary is not a wall. Test the latch on the door's
+    /// own map, using the survivor's actual side of the wall.
+    fn neighbor_door(&self, dir: Direction, open: bool) -> Option<(String, Point)> {
+        if !self.in_wave(gates::B_SCENARIO_NEIGHBORS) || self.boarded_vehicle().is_some() {
+            return None;
+        }
+        let (id, at) = self.scenario_neighbor(dir)?;
+        let floor = self.zones.parked.get(&id)?;
+        let cell = floor.map.at(at)?;
+        if self.vehicle_in_zone(&id, at).is_some()
+            || self.npc_in_zone(&id, at).is_some()
+            || floor.monsters.iter().any(|monster| monster.position == at)
+            || self.in_wave(gates::W_LOCKS)
+                && has_flag(cell, "OPENCLOSE_INSIDE")
+                && !self.map.inside(self.player)
+        {
+            return None;
+        }
+        floor.map.door_transition(cell, open)?;
+        Some((id, at))
+    }
+
+    pub fn can_operate_neighbor_door(&self, dir: Direction, open: bool) -> bool {
+        self.neighbor_door(dir, open).is_some()
+    }
+
+    /// The last action's door feedback, including a refusal across a map edge.
+    pub fn last_door_nudge(&self) -> Option<DoorNudge> {
+        self.last_door_nudge
+    }
+
+    /// BN's doors::close_door allows at most 25 L in the way. A safe keeps
+    /// its contents, and only a closed NOITEM square displaces loose items.
+    pub(in crate::world) fn close_map_door(&mut self, at: Point) -> Option<u32> {
+        let cell = self.map.at(at)?;
+        // An exposed inside latch used to block this window from both sides.
+        // Give it the scenario cost without repricing earlier successful closes.
+        let exterior_window = has_flag(cell, "WINDOW")
+            && has_flag(cell, "OPENCLOSE_INSIDE")
+            && self.map.saved_outside(at) == Some(true);
+        if !self.in_wave(gates::W_LOCKS) || (self.scenario_origin().is_none() && !exterior_window) {
+            return self.map.change_door(at, false).then_some(MOVES_PER_TURN);
+        }
+        let closed = self.map.door_transition(cell, false)?;
+        let (volume, count) = match cell.furniture.map(|f| f.id.as_str()) {
+            Some("f_crate_o") => return None,
+            Some("f_safe_o") => (0, 0),
+            _ => self.square_load(at, &[]),
+        };
+        if volume > MAX_NUDGE {
+            let large = self
+                .ground_instances_at(at)
+                .find(|&it| self.dimensions(it).1 > MAX_NUDGE);
+            self.last_door_nudge =
+                Some(large.map_or(DoorNudge::TooMuch, |it| DoorNudge::TooBig(it.kind)));
+            return None;
+        }
+        let single = (count == 1).then(|| self.ground_instances_at(at).next().unwrap().kind);
+        if count > 0 && has_flag(closed, "NOITEM") {
+            // Normal overflow may discard an item when every destination is
+            // full. Commit the door and all its displaced items together.
+            let mut next = self.clone();
+            next.map.change_door(at, false).then_some(())?;
+            let moved = self.ground_instances_at(at).all(|item| {
+                matches!(
+                    next.settle_overflowing(at, &[item.id], false),
+                    ItemDrop::Placed { .. } | ItemDrop::Merged { .. }
+                )
+            });
+            if !moved {
+                self.last_door_nudge = Some(DoorNudge::NoSpace);
+                return None;
+            }
+            *self = next;
+        } else {
+            self.map.change_door(at, false).then_some(())?;
+        }
+        self.last_door_nudge = (count > 0).then_some(DoorNudge::Pushed(single));
+        Some(vehicles::CLOSE_MOVES + (volume / 500) as u32)
+    }
+
+    /// A door or an open window may have been the last square occupied
+    /// before crossing. A parked floor must retain a legal return square.
+    pub(super) fn neighbor_return_square(
+        &self,
+        id: &str,
+        at: Point,
+        changed: crate::Cell<'_>,
+    ) -> Option<Point> {
+        let floor = self.zones.parked.get(id)?;
+        let map = &floor.map;
+        if at != floor.player || (map.supported(changed) && changed.move_cost().is_some()) {
+            return Some(floor.player);
+        }
+        self.vacant_square(id, at)
+    }
+
+    /// Any other free square of a parked floor.
+    pub(in crate::world) fn vacant_square(&self, id: &str, at: Point) -> Option<Point> {
+        let floor = self.zones.parked.get(id)?;
+        let map = &floor.map;
+        (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .find(|&p| {
+                p != at
+                    && map.standing_cost(p).is_some()
+                    && self.npc_in_zone(id, p).is_none()
+                    && self.vehicle_in_zone(id, p).is_none()
+                    && !floor.monsters.iter().any(|m| m.position == p)
+            })
+    }
+
+    /// Opening on a bump has the same exceptions as a local step. Reassign
+    /// the floor's saved return square when closing the door we walked out of.
+    pub(in crate::world) fn operate_neighbor_door(
+        &mut self,
+        dir: Direction,
+        open: bool,
+        bump: bool,
+    ) -> Option<u32> {
+        let (id, at) = self.neighbor_door(dir, open)?;
+        let floor = &self.zones.parked[&id];
+        let cell = floor.map.at(at)?;
+        if bump && (floor.map.standing_cost(at).is_some() || !cell.can_bump_open()) {
+            return None;
+        }
+        let changed = floor.map.door_transition(cell, open)?;
+        let reserved = self.neighbor_return_square(&id, at, changed)?;
+        // Move the items on the door's own floor. Return to the survivor's
+        // map before charging time or updating their line of sight.
+        let cost = self.with_parked_area(&id, |w| {
+            if open {
+                w.map.change_door(at, true).then_some(MOVES_PER_TURN)
+            } else {
+                w.close_map_door(at)
+            }
+        })??;
+        let zone = std::sync::Arc::make_mut(self.zones.parked.get_mut(&id).expect("adjacent map"));
+        zone.player = reserved;
+        self.invalidate_visibility();
+        Some(cost)
     }
 
     /// Why the survivor cannot open or close the square next to them by hand,
@@ -308,18 +482,18 @@ fn finish_pick(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         destroyed = world.damage_pick(&tool);
         said.push(if destroyed {
             Words::new(
-                "자물쇠를 따지 못했고 도구가 망가졌습니다.",
+                "잠금 장치를 여는데 실패했고, 도구가 파괴되었습니다.",
                 "The lock stumps your efforts to pick it, and you destroy your tool.",
             )
         } else {
             Words::new(
-                "자물쇠를 따지 못했고 도구가 상했습니다.",
+                "잠금 장치를 여는데 실패했고, 도구가 손상되었습니다.",
                 "The lock stumps your efforts to pick it, and you damage your tool.",
             )
         });
     } else {
         said.push(Words::new(
-            "자물쇠를 따지 못했습니다.",
+            "잠금 장치를 여는데 실패했습니다.",
             "The lock stumps your efforts to pick it.",
         ));
     }
@@ -492,7 +666,7 @@ impl World<'_> {
     fn deaf_to_tumblers(&self) -> Result<(), Words> {
         if !self.can_decode() && self.cannot_hear() {
             Err(Words::new(
-                "귀가 들리지 않아 금고를 열 수 없습니다.",
+                "귀가 들리지 않으면 금고를 딸 수 없습니다!",
                 "You can't crack a safe while deaf!",
             ))
         } else {
@@ -507,7 +681,7 @@ fn crack_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     at.ok_or_else(blocked_refusal)?;
     if !world.can_decode() && world.cannot_hear() {
         return Err(Words::new(
-            "자물쇠 소리가 들리지 않아 멈췄습니다.",
+            "더이상 딸깍거리는 소리가 들리지 않아 멈춥니다.",
             "You can't hear the tumblers anymore, so you stop.",
         ));
     }
@@ -560,7 +734,7 @@ pub(super) const CRACK: Job = Job {
         Ok(Finish {
             said: vec![
                 Words::new(
-                    "딸깍 소리와 함께 금고의 자물쇠가 열렸습니다!",
+                    "기분좋은 딸깍소리와 함께 금고의 자물쇠가 열립니다!",
                     "With a satisfying click, the lock on the safe opens!",
                 ),
                 Words::new("이제 문을 열 수 있습니다.", "Now you can open its door."),
@@ -605,12 +779,12 @@ pub(super) const DIAL: Job = Job {
         let said = if work.rolls.below(27_000) == 0 {
             world.reshape(at, true, "f_safe_o")?;
             Words::new(
-                "다이얼을 이리저리 돌려 보니… 금고가 열렸습니다!",
+                "도구 없이 열 기술이 없어 다이얼을 무턱대고 만지작거려보니... 열렸습니다!",
                 "Lacking the skill to crack this without tools, you mess with the dial for a little bit… and it opens!",
             )
         } else {
             Words::new(
-                "다이얼을 돌려 보았지만 금고는 열리지 않습니다.",
+                "도구 없이 열 기술이 없어 다이얼을 무턱대고 만지작거립니다.",
                 "Lacking the skill to crack this without tools, you mess with the dial for a little bit.",
             )
         };

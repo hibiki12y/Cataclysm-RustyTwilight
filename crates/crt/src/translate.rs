@@ -7,6 +7,7 @@ use std::{
     borrow::Cow,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use anyhow::{ensure, Context, Result};
@@ -14,7 +15,7 @@ use crt_core::mods::ModPlan;
 
 pub(crate) use catalog::{Library, Text};
 
-use crate::{compat::Notice, view::Language};
+use crate::{compat::Notice, mission::Mission, view::Language};
 
 /// Larger files are no translation.
 const MAX_FILE: u64 = 128 << 20;
@@ -85,9 +86,22 @@ impl Locale {
 pub(crate) struct Tongue {
     pub locale: &'static Locale,
     library: Library,
+    /// Only new web survivors use the bundled character-creation vocabulary.
+    pub survivor_names: bool,
 }
 
 impl Tongue {
+    /// Scenario filters must recognize the bundled names even after a reload
+    /// on a host with different language files or a different player locale.
+    pub(crate) fn bundled_korean() -> Language {
+        static KOREAN: OnceLock<Tongue> = OnceLock::new();
+        Language::Loaded(KOREAN.get_or_init(|| Self {
+            locale: Language::Ko.locale(),
+            library: Library::new(Vec::new()),
+            survivor_names: true,
+        }))
+    }
+
     #[cfg(any(test, feature = "graphics"))]
     pub fn is_empty(&self) -> bool {
         self.library.is_empty()
@@ -101,18 +115,30 @@ impl Tongue {
     #[cfg(test)]
     pub fn from_po(id: &str, po: &str) -> Language {
         let catalog = catalog::Catalog::from_po(po).expect("PO text");
-        Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
+        Self::leak(
+            Locale::named(id).expect("id"),
+            Library::new(vec![catalog]),
+            false,
+        )
     }
 
     /// A loaded language from the bytes of one MO file.
     #[cfg(test)]
     pub fn from_mo(id: &str, bytes: &[u8]) -> Language {
         let catalog = catalog::Catalog::from_mo(bytes).expect("MO bytes");
-        Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
+        Self::leak(
+            Locale::named(id).expect("id"),
+            Library::new(vec![catalog]),
+            false,
+        )
     }
 
-    fn leak(locale: &'static Locale, library: Library) -> Language {
-        Language::Loaded(Box::leak(Box::new(Self { locale, library })))
+    fn leak(locale: &'static Locale, library: Library, survivor_names: bool) -> Language {
+        Language::Loaded(Box::leak(Box::new(Self {
+            locale,
+            library,
+            survivor_names,
+        })))
     }
 }
 
@@ -136,6 +162,7 @@ pub(crate) struct Languages {
     root: Option<PathBuf>,
     mods: Vec<PathBuf>,
     open: [Option<Language>; 13],
+    survivor_names: bool,
     #[cfg(test)]
     pub reads: usize,
 }
@@ -162,11 +189,20 @@ impl Languages {
         Self::at(root, folders(plan))
     }
 
+    /// The mods of the plan that bring translations. Two plans with the same
+    /// ones read the same files.
+    pub fn translated(plan: Option<&ModPlan>) -> Vec<PathBuf> {
+        let mut folders = folders(plan);
+        folders.retain(|folder| folder.join("lang").is_dir());
+        folders
+    }
+
     fn at(root: Option<PathBuf>, mods: Vec<PathBuf>) -> Self {
         Self {
             root,
             mods,
             open: [None; 13],
+            survivor_names: false,
             #[cfg(test)]
             reads: 0,
         }
@@ -191,6 +227,28 @@ impl Languages {
         &self.mods
     }
 
+    /// Call before opening the first locale for a character creator, a resumed
+    /// survivor or an imported world of Bright Nights. Old games retain their original display and search text.
+    pub fn enable_survivor_names(&mut self) {
+        if !self.survivor_names {
+            self.survivor_names = true;
+            for cached in &mut self.open {
+                if cached.is_some_and(Language::korean) {
+                    *cached = None;
+                }
+            }
+        }
+    }
+
+    /// Worlds that began on the map of Bright Nights, or came from it, have
+    /// survivors with names of their own.
+    pub fn enable_names_of(&mut self, mission: &Mission) {
+        let created = mission.character_options();
+        if created.is_some_and(|options| options.map_start) || mission.imported_world() {
+            self.enable_survivor_names();
+        }
+    }
+
     /// The language, and one notice for each file that cannot be read.
     pub fn open(&mut self, locale: &'static Locale) -> (Language, Vec<Notice>) {
         let index = LOCALES.iter().position(|l| l.id == locale.id);
@@ -205,11 +263,13 @@ impl Languages {
         let mut notices = Vec::new();
         let catalogs = self.read(locale, &mut notices);
         let library = Library::new(catalogs);
-        let language = if matches!(locale.id, "ko_KR" | "en_US") && library.is_empty() {
-            locale.screen()
-        } else {
-            Tongue::leak(locale, library)
-        };
+        let survivor_names = self.survivor_names && locale.korean();
+        let language =
+            if !survivor_names && matches!(locale.id, "ko_KR" | "en_US") && library.is_empty() {
+                locale.screen()
+            } else {
+                Tongue::leak(locale, library, survivor_names)
+            };
         self.open[index] = Some(language);
         (language, notices)
     }

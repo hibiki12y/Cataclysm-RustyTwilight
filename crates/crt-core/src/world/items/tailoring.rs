@@ -19,7 +19,10 @@ impl World<'_> {
     }
 
     pub fn garment_adjustments(&self, id: u64) -> Option<Alterations> {
-        let kind = self.instance(id)?.kind;
+        self.copy_adjustments(id, self.instance(id)?.kind)
+    }
+
+    fn copy_adjustments(&self, id: u64, kind: Item) -> Option<Alterations> {
         let mut current = self.adjustments_of(kind, self.items.alterations.get(&id).copied())?;
         // BN reads a resizing mod like the flag of a garment made that size.
         if self.garment_sizing_enabled() && self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS) {
@@ -84,15 +87,15 @@ impl World<'_> {
         } else {
             base
         };
-        fitted.saturating_mul(self.size_multiplier(a))
+        fitted.saturating_mul(Self::size_multiplier(a, self.tiny_wearer()))
     }
 
-    fn size_multiplier(&self, a: Alterations) -> u16 {
+    fn size_multiplier(a: Alterations, tiny: bool) -> u16 {
         let small = matches!(
             a.size,
             Some(GarmentSize::Undersize | GarmentSize::ResizedSmall)
         );
-        match (self.tiny_wearer(), small) {
+        match (tiny, small) {
             (true, false) => 2,
             (false, true) => 3,
             _ => 1,
@@ -106,17 +109,29 @@ impl World<'_> {
         {
             return None;
         }
-        Some(self.size_multiplier(self.garment_adjustments(id)?))
+        Some(Self::size_multiplier(
+            self.garment_adjustments(id)?,
+            self.tiny_wearer(),
+        ))
     }
 
     /// Unlike armor_stats, resolves the actual fitted copy before applying
-    /// per-limb attack, stamina, encumbrance and handling penalties.
+    /// per-limb attack, stamina, encumbrance and handling penalties. Also
+    /// resolves firearms made wearable by an `IS_ARMOR` gunmod.
     pub fn armor_instance_stats(&self, id: u64) -> Option<ArmorStats> {
-        let mut stats = self.armor_stats(self.instance(id)?.kind)?;
-        stats = self.with_burden(id, stats);
+        if let Some((stats, _)) = self.sling_armor(id) {
+            return Some(stats);
+        }
+        self.fitted_armor_stats(id, self.instance(id)?.kind, self.tiny_wearer())
+    }
+
+    /// Fit and modifications belong to the copy. The size penalty belongs
+    /// to the actual wearer, who may be a resident instead of the survivor.
+    pub(super) fn fitted_armor_stats(&self, id: u64, kind: Item, tiny: bool) -> Option<ArmorStats> {
+        let mut stats = self.with_burden(id, self.armor_stats(kind)?);
         if self.tailoring_enabled() {
-            let adjustments = self.garment_adjustments(id)?;
-            let scale = self.size_multiplier(adjustments);
+            let adjustments = self.copy_adjustments(id, kind)?;
+            let scale = Self::size_multiplier(adjustments, tiny);
             let fitted = adjustments.fitted;
             stats = stats.map_encumbrance(|n| {
                 let base = if fitted { fitted_encumbrance(n) } else { n };
@@ -134,6 +149,9 @@ impl World<'_> {
 
     /// The same for a garment in cargo.
     pub(in crate::world) fn cargo_armor_stats(&self, id: u64) -> Option<ArmorStats> {
+        if let Some((stats, _)) = self.sling_armor(id) {
+            return Some(stats);
+        }
         let kind = self.items.cargo.get(&id)?.kind;
         let mut stats = self.armor_stats(kind)?;
         if self.tailoring_enabled() {

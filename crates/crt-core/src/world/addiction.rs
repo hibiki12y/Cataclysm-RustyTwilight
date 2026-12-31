@@ -1,6 +1,6 @@
 //! BN addiction and withdrawal (`src/addiction.cpp`, `src/suffer.cpp`).
 //!
-//! Stores per-type addiction intensity (`1..=20`), remaining sated seconds,
+//! Stores per-type addiction intensity, remaining sated seconds,
 //! and withdrawal interval timer in the `features.addictions` subsystem so
 //! games without addictions omit the field completely.
 
@@ -59,7 +59,7 @@ impl Subsystem for Addictions {
         world.tick_addictions(start);
     }
 
-    fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
+    fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         ensure!(!self.entries.is_empty(), "empty addictions subsystem");
         let data = world.map.catalog();
         for (key, entry) in &self.entries {
@@ -69,8 +69,16 @@ impl Subsystem for Addictions {
                 "unknown addiction type {}",
                 entry.kind
             );
+            // Doses cap at 20, but BN's tweaker starts at 30. Only the
+            // original addiction may retain its higher starting intensity.
+            let limit = initial
+                .addictions()
+                .and_then(|entries| entries.get(key))
+                .map_or(MAX_ADDICTION_LEVEL, |base| {
+                    base.intensity.max(MAX_ADDICTION_LEVEL)
+                });
             ensure!(
-                (1..=MAX_ADDICTION_LEVEL).contains(&entry.intensity),
+                (1..=limit).contains(&entry.intensity),
                 "invalid addiction intensity {}",
                 entry.intensity
             );
@@ -445,14 +453,20 @@ impl World<'_> {
                 needs.stimulant = needs.stimulant.saturating_add(stim_delta).clamp(-200, 200);
             }
         }
+        // BN add_morale() without a time: an hour, and half of it before it fades.
+        let [lasts, fades] = if self.in_wave(gates::SM_CRAVING_CLOCK) {
+            [3600, 1800]
+        } else {
+            [60, 30]
+        };
         for (morale_id, amount, limit) in cravings {
             let _ = self.add_morale(&MoraleGain {
                 kind: &morale_id,
                 subject: MoraleSubject::None,
                 bonus: amount,
                 max: limit,
-                lasts: 60,
-                fades: 30,
+                lasts,
+                fades,
                 capped: false,
             });
         }

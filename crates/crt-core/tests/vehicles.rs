@@ -97,14 +97,14 @@ fn checkout_models_round_trip() {
             data.prototypes().len(),
             data.groups().len()
         ),
-        (823, 266, 78)
+        (827, 267, 79)
     );
     assert_eq!(
         data.prototypes()
             .values()
             .map(|p| p.parts.len())
             .sum::<usize>(),
-        27600
+        27764
     );
     assert_eq!(data.parts()["frame_vertical_2"].symbol, 'H');
     assert_eq!(data.parts()["solar_panel_v3"].epower, 480);
@@ -114,7 +114,8 @@ fn checkout_models_round_trip() {
     for (name, model) in data.prototypes() {
         let mut w = fresh.clone();
         let spawned = w.spawn_vehicle(name, p(32, 32), South, 77);
-        if name == "none" {
+        // A game of the first rules knows no vehicle with several decks.
+        if name == "none" || name == "bus_double_decker" {
             assert!(spawned.is_err());
             continue;
         }
@@ -396,6 +397,31 @@ fn battery_lighting_solar_and_parked_zones() {
     resume(game(), &w);
 }
 
+/// VEHICLE_WORK_SCALING is a percentage of the work time. Take the horn off a
+/// bicycle in worlds with twice the time, with half of it and with none,
+/// where the work still costs one move.
+#[test]
+fn the_world_scales_the_time_of_vehicle_work() {
+    let (data, vehicles, recipes, _) = checkout();
+    for (percent, moves) in [("200", 30000), ("50", 7500), ("0", 1)] {
+        let mut setup = crt_core::setup::WorldSetup::default();
+        setup.set_option("VEHICLE_WORK_SCALING", percent).unwrap();
+        let data = data.for_world(&setup).unwrap();
+        let rows = vec![".".repeat(24); 24];
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":rows,"fill_ter":"t_pavement"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), p(9, 9)).unwrap();
+        w.set_manual_pickup(true);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_vehicles(vehicles, Calendar::default()).unwrap();
+        let id = spawn(&mut w, "bicycle", 0);
+        w.place_single_by_id(w.player().neighbor(East).unwrap(), "screwdriver")
+            .unwrap();
+        let done = w.vehicle_work(id, Remove(2), recipes, &BTreeMap::new());
+        assert_eq!(done.unwrap().elapsed, moves, "{percent}");
+    }
+}
+
 /// Removal checks the actual screwdriver quality and drops one horn.
 /// Installation then consumes that part, leaving the same tool in place.
 #[test]
@@ -542,6 +568,33 @@ fn car_to_vehicle_impact() {
     assert_ne!(w.vehicle(other).unwrap(), &before);
     assert!(w.vehicle(id).unwrap().fuel("gasoline") < fuel);
     w.vehicle_action(id, Exit).unwrap();
+    resume(fresh, &w);
+}
+
+/// The web version may save on the turn on which a car hits a creature. Drive
+/// into a hulk, which lives through the blow, and open the save of that turn.
+#[test]
+fn a_save_opens_after_a_car_hits_a_creature() {
+    let mut fresh = plain(p(10, 8), None);
+    fresh.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    fresh.enable_injuries().unwrap();
+    fresh.enable_combat().unwrap();
+    fresh
+        .enable_vehicles(checkout().1, Calendar::default())
+        .unwrap();
+    let mut probe = fresh.clone();
+    let id = spawn(&mut probe, "car", 80);
+    let car = probe.vehicle(id).unwrap();
+    let front = car.parts.iter().map(|p| p.offset[0]).max().unwrap() as u16 + 10;
+    fresh
+        .spawn_monster(p(front + 2, 10), "mon_zombie_hulk")
+        .unwrap();
+    let mut w = fresh.clone();
+    let id = spawn(&mut w, "car", 80);
+    let hp = w.monsters()[0].hp;
+    start(&mut w, id);
+    let hit = (0..3).any(|_| w.vehicle_action(id, drive(0, 1)).unwrap().collision);
+    assert!(hit && w.monsters()[0].hp < hp);
     resume(fresh, &w);
 }
 
@@ -1016,6 +1069,29 @@ fn headlights_change_real_sight_and_memory() {
     assert!(w.can_see(ahead) && w.remembered(ahead).is_some());
     w.vehicle_action(id, ToggleLights).unwrap();
     assert!(!w.can_see(ahead) && w.remembered(ahead).is_some());
+}
+
+/// A headlight of BN has a bonus of 8000 and a cone of 45 degrees. It fades
+/// with the distance: 8000 / (30 e^1.15) = 84 and 8000 / (45 e^1.73) = 31.
+/// Older games light a quarter of the circle evenly for twelve squares.
+#[test]
+fn a_headlight_reaches_far_in_a_narrow_cone() {
+    // A night without a moon.
+    let clock = Calendar::new(0, 0, 91).unwrap();
+    let light = |wave| {
+        let mut w = plain(p(9, 9), None);
+        w.enable_wave(crt_core::Wave::of_release(wave).unwrap())
+            .unwrap();
+        w.enable_vehicles(checkout().1, clock).unwrap();
+        let id = spawn(&mut w, "bicycle_electric", 70);
+        w.enable_senses(clock).unwrap();
+        w.vehicle_action(id, ToggleLights).unwrap();
+        // The lamp is at (11, 10).
+        [p(41, 10), p(56, 10), p(17, 12), p(17, 13), p(17, 15)].map(|at| w.light_at(at))
+    };
+    assert_eq!(light("0.211.0"), [84, 31, 255, 1, 1]);
+    assert_eq!(light("0.210.0"), [1, 1, 100, 100, 100]);
+    assert_eq!(light("0.209.0"), [1, 1, 100, 100, 100]);
 }
 
 /// Even an open neighboring street cannot enter a hospital through an

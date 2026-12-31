@@ -6,6 +6,7 @@ mod allergies;
 mod armor;
 pub(in crate::world) mod attacks;
 mod effects;
+mod newcomer;
 mod perks;
 mod phobias;
 pub(in crate::world) mod powers;
@@ -14,6 +15,7 @@ mod purification;
 use super::{gates, World};
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
+pub use newcomer::Newcomer;
 use powers::BodyState;
 pub use powers::{BodyPower, Meal, NectarReport, ShellForm, SLIMESPRING_HEMMED_IN};
 use progression::DoseEvent;
@@ -35,6 +37,9 @@ pub(super) struct Mutations {
     // their prerequisites were replaced. Keep them apart from CRT rolls.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     imported: BTreeSet<String>,
+    /// The starting traits among `imported`, in worlds where these can change.
+    #[serde(skip)]
+    born: BTreeSet<String>,
     // A standalone spell class has no branch to roll, replace or purify.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     spell_classes: BTreeSet<String>,
@@ -120,6 +125,7 @@ impl Mutations {
         let mut next = self.clone();
         next.base = base;
         next.imported.clear();
+        next.born.clear();
         next.spell_classes.clear();
         next.acquired.clear();
         next.marloss.clear();
@@ -136,9 +142,12 @@ impl Mutations {
 
     /// The traits that the body shows now, and whether it was born with each.
     pub(in crate::world) fn held(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.active
-            .iter()
-            .map(|id| (id.as_str(), self.base.contains(id)))
+        self.active.iter().map(|id| {
+            (
+                id.as_str(),
+                self.base.contains(id) || self.born.contains(id),
+            )
+        })
     }
 
     /// Restore what a save leaves out.
@@ -207,9 +216,7 @@ impl Mutations {
             on.retain(|id, _| self.active.contains(id));
         }
         self.resumed.retain(|id, _| self.active.contains(id));
-        if self.progression.is_some() {
-            self.update_modifiers(data);
-        }
+        self.update_modifiers(data);
         self.is_tiny = self
             .active
             .iter()
@@ -392,11 +399,25 @@ impl<'a> World<'a> {
         } else {
             None
         };
+        // canmutprofmut: a starting trait changes like one of an old save.
+        let born: BTreeSet<_> = if self.asked_bool("canmutprofmut") == Some(true) {
+            base.iter()
+                .filter(|id| {
+                    data.mutation(id)
+                        .is_some_and(|m| m.purifiable && !m.debug && !m.profession && !m.threshold)
+                })
+                .cloned()
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        base.retain(|id| !born.contains(id));
         let mut state = Mutations {
             rules: data.mutation_hash()?,
             body,
             base,
-            imported: BTreeSet::new(),
+            imported: born.clone(),
+            born,
             spell_classes: BTreeSet::new(),
             acquired: Vec::new(),
             marloss: Vec::new(),
@@ -416,6 +437,7 @@ impl<'a> World<'a> {
         };
         state.rebuild(data)?;
         self.mutations = Some(state);
+        self.recalc_health();
         self.resize_reserve();
         self.invalidate_visibility();
         self.observe();
@@ -434,9 +456,10 @@ impl<'a> World<'a> {
             "invalid imported spell class"
         );
         let state = self.mutations.as_mut().context("mutations disabled")?;
-        state.imported.clone_from(imported);
+        state.imported = state.born.union(imported).cloned().collect();
         state.spell_classes.clone_from(spell_classes);
         state.rebuild(data)?;
+        self.recalc_health();
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -482,6 +505,19 @@ impl<'a> World<'a> {
             .map(|(id, _)| id);
         active.chain(added).filter_map(|id| data.mutation(id))
     }
+    /// Conservative check whether the survivor has any source that could grant
+    /// a mutation or trait.
+    pub(in crate::world) fn has_any_mutation_source(&self) -> bool {
+        self.mission_rewards()
+            .is_some_and(|r| r.player_traits.values().any(|&v| v))
+            || self
+                .mutations
+                .as_ref()
+                .is_some_and(|s| !s.active.is_empty() || !s.spell_classes.is_empty())
+            || self.has_any_taught_class()
+            || self.has_any_carried_relic_mutation()
+    }
+
     pub fn has_mutation(&self, id: &str) -> bool {
         if self.trait_cancelled(id) {
             return false;
@@ -568,6 +604,7 @@ impl<'a> World<'a> {
                 self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);
+                self.recalc_health();
                 self.resize_reserve();
             }
             self.invalidate_visibility();
@@ -588,6 +625,10 @@ impl<'a> World<'a> {
             .mutations
             .as_ref()
             .context("unexpected mutation state")?;
+        let saved = &Mutations {
+            born: initial.born.clone(),
+            ..saved.clone()
+        };
         ensure!(
             saved.base == initial.base
                 && saved.spell_classes == initial.spell_classes
@@ -704,6 +745,7 @@ mod leaf_tests {
             body: None,
             base: base.iter().map(|s| (*s).to_owned()).collect(),
             imported: imported.iter().map(|s| (*s).to_owned()).collect(),
+            born: BTreeSet::new(),
             spell_classes: BTreeSet::new(),
             acquired: acquired.iter().map(|s| (*s).to_owned()).collect(),
             marloss: Vec::new(),

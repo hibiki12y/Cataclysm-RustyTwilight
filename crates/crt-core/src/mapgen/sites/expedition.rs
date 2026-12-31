@@ -9,6 +9,30 @@ use crate::{
 use anyhow::Result;
 
 impl SiteCatalog {
+    /// Generate the terrain and its fixed scenario extra as a single site.
+    /// Keep the selected site if the extra is unavailable or blocks the exit.
+    pub fn prepare_scenario<'a>(
+        &self,
+        world: &mut World<'a>,
+        region: &Overmap,
+        maps: &MapLibrary,
+        location: &str,
+        candidates: &[String],
+        extra: &str,
+    ) -> Result<SiteStart<'a>> {
+        let mut ordinary = world.clone();
+        let mut start =
+            self.prepare_expedition(&mut ordinary, region, maps, location, candidates)?;
+        if start.site.fallback
+            || start.stairs.is_some()
+            || start.building.is_some()
+            || !world.start_with_extra(maps, &mut start.site, extra, region.seed())?
+        {
+            *world = ordinary;
+        }
+        Ok(start)
+    }
+
     /// Resolve constrained starts as well as ordinary two-way basements. A caller
     /// should warn before an ascent_only transition, as BN's find_or_make_stairs does.
     pub fn prepare_expedition<'a>(

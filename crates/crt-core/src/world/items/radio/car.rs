@@ -21,11 +21,15 @@ const DRIVE_MOVES: u32 = 50;
 const COLLISION_VOLUME: u8 = 65;
 const CAR_VAR: &str = "remote_car";
 
-/// Whether the use of a radio tool leaves it running.
+/// Whether the own use of a tool leaves it running: the radio tools and the
+/// noise emitter.
 pub fn radio_runs(def: &crate::ItemDefinition) -> bool {
-    def.uses
-        .values()
-        .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"))
+    def.uses.values().any(|a| {
+        matches!(
+            a.action.as_str(),
+            "RADIOCONTROL" | "RADIOCARON" | "RADIO_ON" | "NOISE_EMITTER_ON"
+        )
+    })
 }
 
 /// Result of commanding an active RC car to move one tile.
@@ -389,14 +393,19 @@ impl World<'_> {
 
     /// The buzz of the cars that are on (BN `iuse::radiocaron`).
     pub(in crate::world) fn tick_radio_cars(&mut self) {
-        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) {
+        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) || !self.items.native.has_running() {
             return;
         }
         let cars: Vec<Point> = self
-            .active_rc_cars()
-            .into_iter()
-            .filter(|&id| self.tool_running(id))
-            .filter_map(|id| self.instance(id)?.position)
+            .items
+            .native
+            .ids_running()
+            .filter_map(|id| {
+                let it = self.instance(id)?;
+                (it.position.is_some() && self.has_use_action(it.kind, "RADIOCARON"))
+                    .then_some(it.position)
+                    .flatten()
+            })
             .collect();
         for at in cars {
             self.noise(at, RADIO_SOUND_VOLUME, self.elapsed_moves);

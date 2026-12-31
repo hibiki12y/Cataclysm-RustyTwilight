@@ -351,6 +351,12 @@ impl Catalog {
         Ok(hash.finish())
     }
 
+    /// The place of a weather in BN's list, in which later ones are worse.
+    pub(crate) fn weather_rank(&self, id: &str) -> Option<usize> {
+        let mut order = self.climate.base.order.iter();
+        order.position(|known| known == id)
+    }
+
     /// Pure forecast. Repeated reads and previews do not move any random stream.
     pub fn weather_at(&self, calendar: Calendar, seed: u64, moves: u64) -> Weather {
         let clock = calendar.at(moves);

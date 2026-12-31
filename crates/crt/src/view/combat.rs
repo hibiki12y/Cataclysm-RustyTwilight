@@ -5,6 +5,7 @@ use crt_core::{
     ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome, World,
     ZombieKind,
 };
+use std::borrow::Cow;
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -32,7 +33,7 @@ impl Language {
             Cut => self.text("절단", "Cut"),
             Stab => self.text("관통", "Stab"),
             Bullet => self.text("탄환", "Bullet"),
-            Acid => self.text("산성", "Acid"),
+            Acid => self.text("강산", "Acid"),
             Heat => self.text("열", "Heat"),
             Cold => self.text("냉기", "Cold"),
             Electric => self.text("전기", "Electric"),
@@ -225,7 +226,7 @@ impl View {
                 impact = format!(
                     "   #{} {} {}",
                     block.id,
-                    tr("막음", "blocked"),
+                    tr("막기", "blocked"),
                     block.prevented
                 );
             }
@@ -255,8 +256,8 @@ impl View {
                 let right = self.actor(game, &attack.defender);
                 let taken = text.width() + dealt.width() + "    → ".width();
                 let room = usize::from(cols).saturating_sub(taken);
-                let left = fit_name(left, room - right.width().min(room / 2));
-                let right = fit_name(right, room.saturating_sub(left.width()));
+                let left = fit_name(&left, room - right.width().min(room / 2));
+                let right = fit_name(&right, room.saturating_sub(left.width()));
                 text.push_str(&format!("   {left} → {right}"));
             }
             // A resident can dodge the survivor.
@@ -336,40 +337,43 @@ impl View {
     }
 
     /// Who dealt a blow, as far as the survivor knows, or the blast or trap.
-    pub(super) fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> &'a str {
+    pub(super) fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> Cow<'a, str> {
         let tr = |ko, en| self.language.text(ko, en);
         match attack.source {
-            AttackSource::Blast if attack.attacker == Combatant::Player => tr("폭발", "Blast"),
-            AttackSource::Trap => tr("함정", "Trap"),
-            _ if attack.unseen_attacker => tr("보이지 않는 공격자", "Unseen attacker"),
+            AttackSource::Blast if attack.attacker == Combatant::Player => {
+                tr("폭발", "Blast").into()
+            }
+            AttackSource::Trap => tr("함정", "Trap").into(),
+            _ if attack.unseen_attacker => tr("보이지 않는 공격자", "Unseen attacker").into(),
             _ => self.actor(game, &attack.attacker),
         }
     }
 
-    pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
+    pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> Cow<'a, str> {
         let tr = |ko, en| self.language.text(ko, en);
         let id = match who {
-            Combatant::Player => return tr("생존자", "You"),
+            Combatant::Player => return tr("생존자", "You").into(),
             Combatant::Resident(id) => {
                 let npc = game.world.npc(*id);
-                return npc.map_or(tr("주민", "Resident"), |npc| &npc.name);
+                let name = npc.map(|npc| self.language.resident_name(&game.world, &npc.name));
+                return name.unwrap_or(tr("주민", "Resident")).into();
             }
             Combatant::Vehicle(id) => {
                 let vehicle = game.world.vehicle(*id);
-                return vehicle.map_or(tr("조립 차량", "Custom vehicle"), |v| {
+                return vehicle.map_or(tr("조립 차량", "Custom vehicle").into(), |v| {
                     self.language.vehicle_name(&game.world, v)
                 });
             }
             Combatant::Monster(id) => id,
         };
         if let Some(kind) = ZombieKind::ALL.into_iter().find(|kind| kind.id() == id) {
-            return self.enemy(game, kind).2;
+            return self.enemy(game, kind).2.into();
         }
         let kind = ZombieKind::Dynamic(id);
         if game.world.monster_definition(kind).is_some() {
-            return self.enemy(game, kind).2;
+            return self.enemy(game, kind).2.into();
         }
-        id
+        id.into()
     }
 
     pub(super) fn combat_totals(&self, game: &Mission, cols: u16) -> String {
@@ -385,7 +389,7 @@ impl View {
             world.damage_dealt(),
             tr("받은 피해", "Taken"),
             world.damage_taken(),
-            tr("막음", "Blocked"),
+            tr("막기", "Blocked"),
             world.blocked_damage(),
             seconds(elapsed),
         );
@@ -415,13 +419,12 @@ impl View {
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
                 let attacker = self.attacker(game, attack);
-                let defender_name = self.actor(game, &attack.defender);
-                let defender = defender_name;
+                let defender = self.actor(game, &attack.defender);
                 // Keep the arrow and both roles even when the attacker has
                 // a long translated name and the result includes a body part.
                 let room = width.saturating_sub(suffix.width() + " → ".width());
-                let left = fit_name(attacker, room - defender.width().min(room / 2));
-                let right = fit_name(defender, room.saturating_sub(left.width()));
+                let left = fit_name(&attacker, room - defender.width().min(room / 2));
+                let right = fit_name(&defender, room.saturating_sub(left.width()));
                 let tint = match attack.result {
                     HitResult::Critical => AMBER,
                     HitResult::Miss | HitResult::Dodge => WATER,
@@ -511,7 +514,7 @@ impl View {
                     ),
                 };
                 lines.push(line(&rolls));
-                let natural = super::natural::label(self.language, world, attack, defender_name);
+                let natural = super::natural::label(self.language, world, attack, &defender);
                 if let Some(name) = natural {
                     lines.push(line(&format!(
                         "{}  {name}",
@@ -522,7 +525,7 @@ impl View {
                     let label = if block.intercepted {
                         tr("가로막음", "Intercept")
                     } else {
-                        tr("받아넘김", "Parry")
+                        tr("받아내기", "Parry")
                     };
                     lines.push(self.paint(
                         MINT,
@@ -549,7 +552,7 @@ impl View {
                         damage_row(
                             tr("피해 유형", "Damage type"),
                             tr("방어 전", "Raw"),
-                            tr("막음", "Blocked"),
+                            tr("막기", "Blocked"),
                             tr("적용", "Dealt"),
                         ),
                     ));
@@ -678,7 +681,7 @@ impl View {
             tail.push_str(&format!("  +{}", burnt.len()));
         }
         let room = usize::from(cols).saturating_sub(2 + tail.width());
-        let name = fit_name(self.actor(game, &who), room);
+        let name = fit_name(&self.actor(game, &who), room);
         Some(self.paint(MINT, format!("  {name}{tail}")))
     }
 
@@ -699,7 +702,7 @@ impl View {
         }
         let who = Combatant::Monster(most.monster.clone());
         let room = usize::from(cols).saturating_sub(2 + tail.width());
-        let name = fit_name(self.actor(game, &who), room);
+        let name = fit_name(&self.actor(game, &who), room);
         Some(self.paint(MINT, format!("  {name}{tail}")))
     }
 }

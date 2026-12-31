@@ -271,7 +271,7 @@ fn prying_opens_breaks_or_holds_a_door_and_a_window() {
     let mut bars = Yard::new("t_door_bar_locked").world();
     give(&mut bars, "hammer");
     let refused = offer(&bars, "pry").unwrap().plan.unwrap_err();
-    assert!(refused.en.contains("PRY 4"), "{refused}");
+    assert!(refused.en.contains("prying 4"), "{refused}");
     let order = offer(&bars, "pry").unwrap().order;
     let before = saved(&bars);
     assert!(bars.start_work("pry", order, LONG).is_err());
@@ -792,6 +792,30 @@ fn a_resident_stays_outside_a_latched_door() {
         assert_eq!(at == Point { x: 1, y: 2 }, stays, "{release:?} {at:?}");
         assert_eq!(door == "t_door_locked", stays, "{release:?} {door}");
     }
+}
+
+/// A passable hatch can be opened from above. Check that opening it once
+/// costs 100 moves, leaves the survivor in place and makes a retry free.
+#[test]
+fn open_a_hatch_underfoot_only_once() {
+    let records = json!([
+        {"type":"terrain", "id":"shut", "name":"hatch", "symbol":"+", "move_cost":2, "open":"open"},
+        {"type":"terrain", "id":"open", "name":"open hatch", "symbol":".", "move_cost":2, "close":"shut"}
+    ]);
+    let catalog = Catalog::from_json(&records.to_string()).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["...","...","..."], "fill_ter":"shut"
+    }))
+    .unwrap();
+    let here = Point { x: 1, y: 1 };
+    let mut world = World::new(spec.build(&catalog).unwrap(), here).unwrap();
+    assert!(world.can_operate_door(here, true));
+    assert_eq!(world.apply(Action::OpenHere), Outcome::Opened);
+    assert_eq!(world.player(), here);
+    assert_eq!(world.map().at(here).unwrap().terrain.id, "open");
+    assert!(world.can_operate_door(here, false));
+    assert_eq!(world.apply(Action::OpenHere), Outcome::Blocked);
+    assert_eq!(world.elapsed_moves(), 100);
 }
 
 /// A window that is open cannot be closed from outside either.

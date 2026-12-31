@@ -27,7 +27,7 @@ impl Language {
                 actions.push((']', self.text("다음 먹이", "Next food")));
             }
         }
-        actions.push(('w', self.text("돌아가기", "Back")));
+        actions.push(('w', self.text("뒤로", "Back")));
         actions
     }
 }
@@ -42,6 +42,13 @@ impl View {
             Refused => (
                 Tone::Warn,
                 tr(" 동물이 먹이를 거부했습니다.", " Animal refused the food."),
+            ),
+            Vanished => (
+                Tone::Warn,
+                tr(
+                    " 먹이를 주려 했지만 사라졌습니다!",
+                    " You try to feed it, but it vanishes!",
+                ),
             ),
             Declined => (
                 Tone::Warn,

@@ -16,10 +16,13 @@ pub(super) mod examine;
 pub(in crate::world) mod fluid;
 pub(super) use fluid::NativeFluids;
 pub use fluid::{FluidOmt, FluidStats};
+pub(in crate::world) mod drag;
 mod fungal_terrain;
 mod grid;
+mod joins;
 mod network;
 mod overhead;
+pub use joins::{GridJoin, GridKind, GRID_WAYS};
 pub use network::WirePlan;
 pub(super) use network::{Circuits, Wiring};
 pub(super) mod processing;
@@ -39,7 +42,7 @@ use crate::{
     catalog::ActiveSpecial,
     crafting::{Consumption, RecipeCatalog},
     random::Random,
-    Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
+    Calendar, Catalog, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
 pub use construction::{
@@ -49,8 +52,9 @@ pub use construction::{
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
+pub use processing::{furnaces::FurnaceState, vats::VesselView, ProcessingKind};
 pub use sites::{BuildSite, Reclaimed, SiteReport};
-pub use smash::Collapse;
+pub use smash::{Collapse, Struck};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
@@ -95,7 +99,7 @@ struct Site {
     overhead: BTreeMap<u32, overhead::Overhead>,
     /// Whether those squares of an imported map lay under the open sky before.
     #[serde(skip)]
-    ceilings: BTreeMap<u32, bool>,
+    ceilings: BTreeMap<u32, overhead::Ceiling>,
     /// Squares whose crop came with the BN import.
     #[serde(skip)]
     imported: BTreeSet<u32>,
@@ -115,6 +119,10 @@ struct Site {
     /// the timer of the definition.
     #[serde(skip)]
     start_timers: BTreeMap<u32, u64>,
+    /// Loading only. What the start itself changed, such as a wall that gave
+    /// way to a vehicle: the fresh map has it already, and so has the save.
+    #[serde(skip)]
+    start_changes: BTreeMap<u32, Edit>,
     /// The size of a floor that the work made where no map describes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bare: Option<(u16, u16)>,
@@ -148,6 +156,19 @@ impl Tile {
             furniture: cell.furniture.map(|d| d.id.clone()),
         }
     }
+
+    fn cell<'a>(&self, data: &'a Catalog) -> Result<Cell<'a>> {
+        Ok(Cell {
+            terrain: data
+                .terrain(&self.terrain)
+                .context("unknown built terrain")?,
+            furniture: self
+                .furniture
+                .as_deref()
+                .map(|name| data.furniture(name).context("unknown installed furniture"))
+                .transpose()?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -174,6 +195,11 @@ fn range(a: Point, b: Point) -> u16 {
 }
 
 impl Settlement {
+    /// Whether the record of this zone says that no map describes it.
+    pub(super) fn made(&self, id: &str) -> bool {
+        self.zones.get(id).is_some_and(|s| s.bare.is_some())
+    }
+
     /// A nested mapgen tile that supplies both layers supersedes the
     /// entire construction edit. Keep crops, tanks and live grid devices
     /// in place until the survivor can safely move them.
@@ -378,7 +404,7 @@ impl<'a> World<'a> {
             rules = data.plant_hash(rules)?;
         }
         if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
-            rules = data.blast_hash(rules)?;
+            rules = data.blast_hash(rules, self.wave)?;
         }
         if self.in_wave(gates::COMBAT_BURNING_AMMO) {
             rules = data.ammo_effect_hash(rules)?;
@@ -469,6 +495,37 @@ impl<'a> World<'a> {
 
     pub fn settlement_enabled(&self) -> bool {
         self.settlement.is_some()
+    }
+
+    /// BN uncovers a blocking coffin under the digger. Only the recorded
+    /// excavation can serve as the survivor's origin, never a destination.
+    pub(super) fn on_exhumed_grave(&self, zone: &str, map: &Map<'_>, at: Point) -> bool {
+        let Some(cell) = map.resident(at) else {
+            return false;
+        };
+        let Some(coffin) = cell
+            .furniture
+            .filter(|f| f.cost < 0 && matches!(f.id.as_str(), "f_coffin_c" | "f_coffin_o"))
+        else {
+            return false;
+        };
+        self.in_wave(gates::W_DIG)
+            && map.supported(cell)
+            && cell.terrain.cost > 0
+            && map
+                .catalog()
+                .terrain("t_grave")
+                .and_then(|t| t.site.earth.dig.as_ref())
+                .is_some_and(|dig| dig.result == cell.terrain.id)
+            && self
+                .settlement
+                .as_ref()
+                .and_then(|s| s.zones.get(zone))
+                .and_then(|site| site.changes.get(&index(map, at)))
+                .is_some_and(|edit| {
+                    edit.current.terrain == cell.terrain.id
+                        && edit.current.furniture.as_ref() == Some(&coffin.id)
+                })
     }
 
     fn site(&self) -> Option<&Site> {
@@ -602,6 +659,46 @@ impl<'a> World<'a> {
         {
             self.prune_fluid_tanks();
         }
+    }
+
+    /// Place a test fixture through the same persistent edits as construction.
+    /// Client tests can then exercise both sides of an actual area boundary
+    /// without forging the regenerated map or its saved fingerprint.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn place_test_terrain(&mut self, zone: &str, at: Point, terrain: &str) -> Result<()> {
+        let map = self.zone_map(zone).context("missing fixture map")?;
+        ensure!(map.at(at).is_some(), "fixture outside map");
+        let cell = Cell {
+            terrain: map
+                .catalog()
+                .terrain(terrain)
+                .context("missing fixture terrain")?,
+            furniture: None,
+        };
+        self.edit_floor(zone, at, cell)?;
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(())
+    }
+
+    /// Put a piece of furniture on the active floor, as a construction does.
+    /// Client tests examine a machine without building it first.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn place_test_furniture(&mut self, at: Point, furniture: &str) -> Result<()> {
+        let data = self.map.catalog();
+        let cell = Cell {
+            terrain: self.map.at(at).context("fixture outside map")?.terrain,
+            furniture: Some(
+                data.furniture(furniture)
+                    .context("missing fixture furniture")?,
+            ),
+        };
+        self.edit_site(at, cell);
+        self.invalidate_visibility();
+        self.refresh_senses();
+        Ok(())
     }
 
     /// Change a tile of any visited floor. Crops of a tile that turns into
@@ -783,7 +880,12 @@ impl<'a> World<'a> {
 
     /// Resolve liquid sources in the same order as BN map::water_from.
     pub fn source_liquid(&self, p: Point) -> Option<crate::Item> {
-        let cell = self.work_square(p).ok()?;
+        // A survivor can examine shallow water while standing in it.
+        let cell = if p == self.player && self.hp > 0 && self.settlement_enabled() {
+            self.map.at(p)?
+        } else {
+            self.work_square(p).ok()?
+        };
         let terrain = cell.terrain;
         let furn = cell.furniture.and_then(|f| f.site.liquid_source.as_deref());
         let id = if has_flag(cell, "SALT_WATER") {
@@ -830,7 +932,7 @@ impl<'a> World<'a> {
         let f = a.furniture.context("no furniture")?;
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
-        self.carry_fire(from, to);
+        self.carry_fire(from, to, false);
         self.carry_cooker(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);

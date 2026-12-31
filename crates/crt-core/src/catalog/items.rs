@@ -10,10 +10,11 @@ mod firestarter;
 mod members;
 mod processed;
 mod toolmods;
+pub(crate) use actions::renamed;
 pub use actions::{
-    AmmoBelt, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn,
-    Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform, Unpack,
-    UseAction, UseActions, UseRule,
+    AmmoBelt, ChangeScent, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff,
+    FireweaponOn, Instrument, RevealMap, SetTransform, SetTransformed, SkillPractice, Transform,
+    Unpack, UseAction, UseActions, UseRule,
 };
 pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +42,9 @@ pub(crate) struct RobotUse {
     /// Resolved from the placement item's flags, never from the action JSON.
     #[serde(skip_deserializing)]
     pub remote: bool,
+    #[serde(default = "place_monster_moves")]
     pub moves: u32,
+    #[serde(default)]
     pub difficulty: u16,
     #[serde(default)]
     pub skills: Vec<String>,
@@ -49,6 +52,11 @@ pub(crate) struct RobotUse {
     pub is_pet: bool,
     #[serde(default)]
     pub place_randomly: bool,
+}
+
+/// The moves of a BN `place_monster_iuse` that names none.
+fn place_monster_moves() -> u32 {
+    100
 }
 
 /// A discrete BN magazine that accepts battery charges. Some vehicle and
@@ -172,7 +180,8 @@ pub struct ItemDefinition {
     /// knows it.
     #[serde(skip)]
     pub name_context: Option<String>,
-    /// The plural English form of `name`, when BN gives `str_pl`.
+    /// The plural English form of `name`, when BN gives `str_pl` or, for the
+    /// same form, `str_sp`. Without one BN adds an `s`.
     #[serde(skip)]
     pub name_plural: Option<String>,
     pub symbol: char,
@@ -202,7 +211,7 @@ pub struct ItemDefinition {
     #[serde(skip)]
     pub(crate) unseals_into: Option<String>,
     #[serde(skip)]
-    pub(crate) preserves: bool,
+    pub preserves: bool,
     /// This is the opened form of a factory package, even if the lid
     /// cannot be put back on after opening.
     #[serde(skip)]
@@ -237,6 +246,9 @@ pub struct ItemDefinition {
     /// The type that a tool becomes when its power is gone.
     #[serde(skip)]
     pub(crate) revert_to: Option<String>,
+    /// What BN says when the tool goes out on its own.
+    #[serde(skip)]
+    pub revert_message: Option<String>,
     /// BN hearing_protection and adv_hearing_protection, in dB.
     #[serde(skip)]
     pub(crate) hearing: Option<(u8, u8)>,
@@ -288,6 +300,9 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// BN `magazine_default` of a battery tool: the first cell it lists.
+    #[serde(skip)]
+    pub(crate) default_cell: Option<String>,
     /// The welding tanks that a tool takes. Only from the wave of metal
     /// cutting on do they power it.
     #[serde(skip)]
@@ -308,7 +323,12 @@ pub struct ItemDefinition {
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
+    #[serde(skip)]
     pub storage_ml: u64,
+    /// The same without the pockets of `armor_data`, which the fingerprints of
+    /// older saves do not know.
+    #[serde(rename = "storage_ml")]
+    pub(crate) clothes_storage_ml: u64,
     /// `rigid: false` in BN: the item grows by the volume of its contents,
     /// with or without a container slot.
     #[serde(skip)]
@@ -360,6 +380,13 @@ pub struct ItemDefinition {
     /// only makes a plant of an imported world, and nobody can sow it.
     #[serde(skip)]
     pub(crate) ammo_seed: Option<super::Seed>,
+    /// How many armor plates this carrier holds (`provided_slots`).
+    #[serde(skip)]
+    pub(crate) plate_slots: u8,
+    /// Not clothing by its type, but BN gives it `armor_data`: a canteen, a
+    /// rope, a bow.
+    #[serde(skip)]
+    pub(crate) worn_supply: bool,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -485,6 +512,14 @@ impl ItemDefinition {
             mg = (u128::from(mg) * 3 / 4) as u64;
         }
         mg.saturating_mul(u64::from(count))
+    }
+
+    /// Whole charges that fit in one vessel. Divide once for the whole
+    /// stack, since rounding a single serving up can lose the last one.
+    pub fn charges_per_volume(&self, capacity_ml: u64) -> u16 {
+        let limit =
+            u128::from(capacity_ml) * u128::from(self.stack_size) / (self.volume_ml as u128).max(1);
+        u16::try_from(limit).unwrap_or(u16::MAX)
     }
 
     /// item::volume rounds up once for the entire pack, after multiplying by
@@ -1245,6 +1280,29 @@ impl Sources {
                     }
                 }
             }
+            if let Some(slot) = loaded.slot.get("armor_data").filter(|_| def.worn_supply) {
+                let cloth: Vec<_> = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect();
+                let max = loaded.max_damage.unwrap_or(4);
+                let powered = ArmorStats::powered(def, slot)?;
+                let table = if powered.is_some() {
+                    &mut catalog.powered
+                } else {
+                    &mut catalog.plain
+                };
+                let stats = match powered {
+                    Some(stats) => Some(stats),
+                    None => ArmorStats::plain(def, slot)?,
+                };
+                if let Some(stats) = stats {
+                    let profile = ArmorProfile::read(stats, def, slot, &cloth, max)
+                        .with_context(|| format!("{}: {id}", loaded.location))?;
+                    table.insert(item, (stats, profile));
+                }
+            }
             if def.kind == "GUN" {
                 let components: Vec<_> = loaded
                     .materials
@@ -1398,10 +1456,12 @@ impl Sources {
         let mut left_running = BTreeSet::new();
         for def in catalog.definitions.values() {
             let regulator = def.id.ends_with("_on") && def.use_actions.contains("DIVE_TANK");
-            let radio = def
-                .uses
-                .values()
-                .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"));
+            let radio = def.uses.values().any(|a| {
+                matches!(
+                    a.action.as_str(),
+                    "RADIOCONTROL" | "RADIOCARON" | "RADIO_ON" | "NOISE_EMITTER_ON"
+                )
+            });
             if regulator || radio {
                 left_running.insert(def.id.clone());
             }
@@ -1608,7 +1668,7 @@ impl Loaded {
             .map(str::to_owned);
         def.name_plural = record
             .get("name")
-            .and_then(|name| name["str_pl"].as_str())
+            .and_then(|name| name["str_pl"].as_str().or_else(|| name["str_sp"].as_str()))
             .map(str::to_owned);
         if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");
@@ -1658,6 +1718,14 @@ impl Loaded {
         }
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
+            def.clothes_storage_ml = def.storage_ml;
+        }
+        // BN knows no other slot than the one of the plates.
+        for slot in record["provided_slots"].as_array().into_iter().flatten() {
+            if slot["id"] == super::body::ARMOR_PLATE {
+                let amount = slot["amount"].as_u64().unwrap_or(1);
+                def.plate_slots = u8::try_from(amount).context("invalid plate slots")?;
+            }
         }
         if let Some(spill) = record.get("spill_field") {
             def.spills_milk = spill == "fd_milk";
@@ -1804,6 +1872,11 @@ impl Loaded {
                         .is_some_and(|a| a.iter().any(|id| id == "battery"));
             }
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.default_cell = mags
+                    .iter()
+                    .find(|m| m[0] == "battery")
+                    .and_then(|m| m[1][0].as_str())
+                    .map(str::to_owned);
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")
@@ -1867,6 +1940,9 @@ impl Loaded {
                     .collect::<Option<Vec<_>>>()
                     .filter(|list| list.len() > 1)
                     .unwrap_or_default();
+            }
+            if let Some(text) = record.get("revert_msg").and_then(Value::as_str) {
+                def.revert_message = Some(text.to_owned()).filter(|text| !text.is_empty());
             }
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());
@@ -1956,6 +2032,20 @@ impl Loaded {
             }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
+        // The slot of BN `load_basic_info`. A child overrides single members.
+        let nested = record.get("armor_data").and_then(Value::as_object);
+        if let Some(nested) = nested.filter(|_| !matches!(kind, "ARMOR" | "TOOL_ARMOR")) {
+            let slot = &mut Arc::make_mut(&mut self.slot)["armor_data"];
+            for (key, value) in nested {
+                slot[key] = value.clone();
+            }
+            def.worn_supply = true;
+            let nested = &record["armor_data"];
+            if let Some(ml) = assigned(nested, "storage", def.storage_ml as i64, weapon::volume_ml)?
+            {
+                def.storage_ml = u64::try_from(ml).context("negative storage")?;
+            }
+        }
         if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {
             let slot = record.get("pet_armor_data").unwrap_or(record.row);
             for key in ["min_pet_vol", "max_pet_vol"] {
@@ -2027,6 +2117,7 @@ impl Loaded {
             "shape",
             "explode_in_fire",
             "stackable",
+            "properties",
         ] {
             if let Some(value) = record.get(key) {
                 Arc::make_mut(&mut self.slot)[key] = value.clone();
@@ -2063,6 +2154,7 @@ fn blast_traits(
         breakable: (!def.count_by_charges || slot["stackable"] == true)
             && damage_range != Some((0, 0)),
         cookoff,
+        bursts_at: ranged::bursts_at(slot),
     }
 }
 
@@ -2119,4 +2211,60 @@ pub(super) fn tags(record: &impl Row, key: &str, output: &mut BTreeSet<String>) 
 pub(crate) struct SmartShot {
     pub health: i32,
     pub stimulant: i32,
+}
+
+#[cfg(test)]
+mod robot_tests {
+    use super::RobotUse;
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+
+    fn files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// What: every `place_monster` action of the core and of each bundled mod
+    /// can be read, and one that names no moves and no difficulty has those of
+    /// BN. Why: a new game reads all of them, so a single one that fails keeps
+    /// every game with its mod from starting (Arcana, release 0.215.0). How:
+    /// read the actions straight from the JSON files, without the mod loader.
+    #[test]
+    fn every_bundled_robot_can_be_read() {
+        let bare = json!({"type": "place_monster", "monster_id": "mon_manhack"});
+        let bare = RobotUse::deserialize(&bare).unwrap();
+        assert_eq!((bare.moves, bare.difficulty), (100, 0));
+
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut paths = vec![];
+        files(&data.join("json"), &mut paths);
+        files(&data.join("mods"), &mut paths);
+        let mut read = 0;
+        for path in paths {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if !text.contains("place_monster") {
+                continue;
+            }
+            let rows: Value = serde_json::from_str(&text).unwrap();
+            for row in rows.as_array().into_iter().flatten() {
+                let action = &row["use_action"];
+                let actions = action
+                    .as_array()
+                    .map_or(std::slice::from_ref(action), Vec::as_slice);
+                for action in actions.iter().filter(|a| a["type"] == "place_monster") {
+                    let robot = RobotUse::deserialize(action);
+                    assert!(robot.is_ok(), "{}: {robot:?}", row["id"]);
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 90, "{read}");
+    }
 }

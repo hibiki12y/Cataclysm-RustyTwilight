@@ -92,6 +92,22 @@ fn the_report_of_a_pickup_shows_the_label() {
     }
 }
 
+/// What: the report of a labelled pack has its label and all its nails. Why:
+/// a pack is one object here, so the label would take only one nail from the
+/// total and leave the others as plain ones. How: drop a pack of seven with a
+/// label, take it back and read the line below the map.
+#[test]
+fn the_report_of_a_labelled_pack_counts_its_nails() {
+    let mut s = hammers_and("nails", |save| {
+        let nails = json!({"typeid":"nail","charges":7,"item_vars":{"item_label":"Cy"}});
+        save["player"]["inv"].as_array_mut().unwrap().push(nails);
+    });
+    let id = id_of(&s, "nail", 0);
+    s.replay(&format!(";{id}.")).unwrap();
+    s.replay(&format!(",{id}.")).unwrap();
+    shows(&s, &[(" Cy × 7", " Cy × 7")]);
+}
+
 /// The map names the gun in the hands beside its rounds. Wield a labelled
 /// shotgun: the label has to stand there and not the type.
 #[test]
@@ -475,4 +491,116 @@ fn the_sale_row_of_a_filled_sack_says_what_goes_with_it() {
         let row = row.unwrap_or_else(|| panic!("{screen}"));
         assert!(row.contains(lang.text("내용물 1개", "1 items")), "{screen}");
     });
+}
+
+/// What: the lines about an item name it in Korean. Why: the log keeps its
+/// Korean text, and these lines had the English name for a player without
+/// language files. How: let each function that writes such a line speak about
+/// a hammer or a canvas sack and read the Korean text.
+#[test]
+fn every_line_about_an_item_has_its_korean_name() {
+    use crate::view::{artifacts, bombs, containers, devices, needs, toolmods, unfinished, uses};
+    use crt_core::{character::UnfinishedCraft, DoseDenial, DoseNote, Item};
+
+    // The flashlight only lends its use to the line about a lit bomb.
+    let mut s = hammers_and("korean-lines", |save| {
+        let carried = save["player"]["inv"].as_array_mut().unwrap();
+        carried.push(json!({"typeid": "flashlight"}));
+    });
+    let world = &mut s.mission.world;
+    let south = world.player().neighbor(crt_core::Direction::South).unwrap();
+    let sack = world.place_single_by_id(south, "bag_canvas").unwrap();
+    let hammer = id_of(&s, "hammer", 1);
+    let world = &s.mission.world;
+    let kind: Item = world.instance(hammer).unwrap().kind;
+    let ko = Language::Ko;
+    let nest = |floor| crt_core::NestReport {
+        container: sack,
+        items: vec![(hammer, kind, floor)],
+        moves: 100,
+    };
+    let unfinished = UnfinishedCraft {
+        recipe: "hammer".into(),
+        batch: 1,
+        counter: 0,
+        failure: None,
+        needed: Default::default(),
+        parts: Vec::new(),
+        tools: Vec::new(),
+        prepaid: false,
+    };
+    let toolmod = crt_core::ToolModReport {
+        tool: kind,
+        part: kind,
+        job: crt_core::ToolModJob::Remove,
+        lost_charge: 0,
+        dropped: true,
+    };
+    let artifact = crt_core::ArtifactNote {
+        ko: "{}",
+        en: "{}",
+        item: Some(kind),
+    };
+    let lit = crt_core::ItemUse {
+        kind,
+        ..world.item_uses().remove(0)
+    };
+    let message = |it: crate::messages::Message| it.text(ko).to_owned();
+    let lines = [
+        message(containers::stowed(world, &nest(false))),
+        message(containers::taken(world, &nest(false), false)),
+        message(containers::taken(world, &nest(true), false)),
+        message(toolmods::done(world, &toolmod)),
+        message(unfinished::taken_apart(world, &unfinished)),
+        devices::refused(world, hammer, crt_core::DeviceDenial::NoRoom).0,
+        needs::dose_denial_words(ko, world, kind, DoseDenial::Tool(kind)),
+        uses::note_words(ko, world, DoseNote::FinishedSmoke(kind)),
+        artifacts::note_words(ko, world, artifact),
+        bombs::ticking(world, &lit),
+    ];
+    let named = |line: &String| line.contains("망치") && !line.contains("hammer");
+    let wrong: Vec<_> = lines.iter().filter(|line| !named(line)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let emptied = message(containers::taken(world, &nest(false), true));
+    assert!(emptied.contains("마대자루"), "{emptied}");
+}
+
+/// What: the lines about a creature name it in Korean. Why: only twelve
+/// species had a Korean name for a player without language files. How: let the
+/// functions that write such a line speak about a species that is not one of
+/// them and read the Korean text.
+#[test]
+fn every_line_about_a_creature_has_its_korean_name() {
+    use crt_core::{CarrierOutcome, CarrierReport, DeviceLine, FriendMove, FriendNews, WorldNews};
+
+    let s = hammers("korean-creatures");
+    let world = &s.mission.world;
+    let data = world.map().catalog();
+    let id = "mon_zombie_child".to_owned();
+    let en = Language::En.monster_name_by_id(data, &id);
+    let ko = crate::translate::Tongue::bundled_korean().monster_name_by_id(data, &id);
+    assert_ne!(en, ko);
+    let friend = FriendNews {
+        id: id.clone(),
+        name: None,
+        how: FriendMove::Displaced,
+    };
+    let caught = CarrierReport {
+        outcome: CarrierOutcome::Caught,
+        item: id_of(&s, "hammer", 1),
+        creature: en.to_owned(),
+        moves: 100,
+    };
+    let lines = [
+        crate::view::news::line(data, &WorldNews::PhantomHit(id.clone()), &str::to_owned),
+        crate::view::news::line(data, &WorldNews::Friend(friend), &str::to_owned),
+        crate::view::devices::acted(world, &[DeviceLine::GooTakes(id.clone())]),
+        Some(crate::view::uses::carried(world, &caught)),
+    ];
+    for line in lines {
+        let line = line.unwrap();
+        let text = line.text(Language::Ko);
+        assert!(text.contains(ko) && !text.contains(en), "{text}");
+        assert!(line.text(Language::En).contains(en));
+    }
 }

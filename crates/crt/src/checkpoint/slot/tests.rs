@@ -170,11 +170,11 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     assert_eq!(second, encode(data, &game).unwrap());
     assert_eq!(
         auto.verified.lock().unwrap().get(&path).copied(),
-        Some(Stamp::of(&second, Some(false)))
+        Some(Stamp::of(&second, Kind::Game))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&backup).copied(),
-        Some(Stamp::of(&first, Some(false)))
+        Some(Stamp::of(&first, Kind::Game))
     );
 
     // Same-length corruption of backup must miss the stamp cache and fail.
@@ -192,6 +192,73 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     fs::write(&path, &bad_primary).unwrap();
     assert!(auto.save(&game).is_err());
     assert_eq!(fs::read(&path).unwrap(), bad_primary);
+}
+
+/// A completed interval save must win on the next launch even if the clock
+/// moved back or the player repeated an identical minute from slot one.
+/// Exercise both writers and verify that a repeated save keeps its backup.
+#[test]
+fn periodic_autosave_resumes_after_clock_rollback_and_identical_turns() {
+    let data = crate::tests::catalog();
+    let start = || {
+        Session::new(
+            Start {
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        )
+    };
+    for background in [false, true] {
+        let tmp = Sandbox::new();
+        let path = tmp.0.join("auto");
+        let backup = tmp.0.join("auto.bak");
+        let manual = Slot {
+            path: &tmp.0.join("manual"),
+            data_dir: &tmp.0,
+            data,
+        };
+        let mut game = start();
+        let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+        auto.save(&game).unwrap();
+        let original = fs::read(&path).unwrap();
+        let next = || {
+            latest_save(Some(path.as_path()), Some(manual.path))
+                .unwrap()
+                .0
+        };
+        for repeat in [false, true] {
+            if repeat {
+                game = start();
+                auto.reset_interval(&game);
+            }
+            auto.save_primary(&manual, &game).unwrap();
+            if !repeat {
+                OpenOptions::new()
+                    .write(true)
+                    .open(manual.path)
+                    .unwrap()
+                    .set_modified(SystemTime::now() + Duration::from_secs(300))
+                    .unwrap();
+            }
+            assert_eq!(next(), manual.path);
+            press(&mut game, &mut auto, &"5".repeat(59)).unwrap();
+            assert_eq!(next(), manual.path);
+            game.key('5').unwrap();
+            if background {
+                auto.save_background(&game).unwrap();
+                auto.flush().unwrap();
+            } else {
+                auto.after_input(&game).unwrap();
+            }
+            assert_eq!(next(), path, "background={background}, repeat={repeat}");
+            assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
+            assert_eq!(fs::read(&backup).unwrap(), original);
+            assert_eq!(fs::read(manual.path).unwrap(), original);
+        }
+    }
 }
 
 /// What: background autosave writes off the calling thread, rotates `.bak`,
@@ -299,6 +366,58 @@ fn async_autosave_failure_surfaces_and_retries_via_after_input() {
     assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
 }
 
+/// What: an input does not wait for the background save before it, and the save
+/// that was due then follows. Why: a busy disk took seconds to finish a save,
+/// and a survivor who crossed a map border twice stood still for that time.
+/// How: another thread holds the lock that a save needs, as a slow disk would,
+/// while a second save falls due. Then it lets go and the next input saves.
+#[test]
+fn an_input_does_not_wait_for_a_slow_background_save() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(17),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    let cache = std::sync::Arc::clone(&auto.verified);
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let disk = std::thread::spawn(move || {
+        let _guard = cache.lock().unwrap();
+        locked.send(()).unwrap();
+        // The limit lets a save that waits fail the test instead of hanging it.
+        let _ = released.recv_timeout(Duration::from_secs(10));
+    });
+    is_locked.recv().unwrap();
+
+    auto.save_background(&game).unwrap();
+    game.replay(&"5".repeat(65)).unwrap();
+    auto.after_input(&game).unwrap();
+    assert!(!path.exists(), "the input waited for the disk");
+
+    release.send(()).unwrap();
+    disk.join().unwrap();
+    let due = encode(data, &game).unwrap();
+    let saved = (0..1000).any(|_| {
+        std::thread::sleep(Duration::from_millis(1));
+        auto.after_input(&game).unwrap();
+        fs::read(&path).is_ok_and(|bytes| bytes == due)
+    });
+    assert!(saved, "the save that was due never came");
+}
+
 /// What: `Autosave::after_input` never overwrites a living `--autosave`
 /// checkpoint after `mission.phase` becomes `Phase::Dead`, even when the
 /// 60-turn interval is overdue.
@@ -376,11 +495,11 @@ fn autosave_save_slot_shares_verified_stamp_cache_and_detects_tampering() {
     assert_eq!(fs::read(&manual_bak).unwrap(), first);
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_path).copied(),
-        Some(Stamp::of(&second, Some(false)))
+        Some(Stamp::of(&second, Kind::Game))
     );
     assert_eq!(
         auto.verified.lock().unwrap().get(&manual_bak).copied(),
-        Some(Stamp::of(&first, Some(false)))
+        Some(Stamp::of(&first, Kind::Game))
     );
 
     let mut bad = second.clone();

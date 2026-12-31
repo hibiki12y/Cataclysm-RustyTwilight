@@ -116,17 +116,27 @@ impl World<'_> {
     /// Schedule an alarm to ring `in_hours` (1..=24) from now.
     pub fn set_alarm(&mut self, in_hours: u8) -> Result<u64> {
         ensure!(
+            (1..=MAX_ALARM_HOURS).contains(&in_hours),
+            "alarm hours must be between 1 and {MAX_ALARM_HOURS}"
+        );
+        self.set_alarm_in(u64::from(in_hours) * HOUR_MOVES)
+    }
+
+    /// The BN wait menu also offers half an hour and the next daylight,
+    /// noon, night and midnight. All of them are at most one day away.
+    pub fn set_alarm_in(&mut self, moves: u64) -> Result<u64> {
+        ensure!(
             self.in_wave(gates::UI_CLOCK_ALARM),
             "alarm clock rules are not active in this world"
         );
         ensure!(self.has_alarm_clock(), "no alarm clock carried");
         ensure!(
-            (1..=MAX_ALARM_HOURS).contains(&in_hours),
-            "alarm hours must be between 1 and {MAX_ALARM_HOURS}"
+            (1..=u64::from(MAX_ALARM_HOURS) * HOUR_MOVES).contains(&moves),
+            "alarm must be within the next day"
         );
         let at = self
             .elapsed_moves
-            .checked_add(u64::from(in_hours) * HOUR_MOVES)
+            .checked_add(moves)
             .context("alarm time overflow")?;
         let needs = self.needs.as_mut().context("alarm requires needs")?;
         needs.alarm_at = Some(at);
@@ -227,6 +237,13 @@ impl World<'_> {
             .flatten()
     }
 
+    /// A BN import starts at zero moves. The initial deadline stays fixed
+    /// even when the survivor later cancels or replaces the live alarm.
+    pub(in crate::world) fn imported_alarm_at(&self) -> Option<u64> {
+        let seconds = self.imported_effects?.alarm_seconds?;
+        Some(u64::from(seconds) * u64::from(MOVES_PER_TURN))
+    }
+
     pub(in crate::world) fn restore_alarm(&mut self, saved: Option<u64>) -> Result<()> {
         let Some(at) = saved else {
             ensure!(
@@ -241,8 +258,11 @@ impl World<'_> {
             "alarm clock state requires wave rules"
         );
         let max_future = u64::from(MAX_ALARM_HOURS) * HOUR_MOVES;
+        // BN can add a sleep alarm to an existing one. Only the original
+        // deadline can exceed the one-day limit on a new CRT alarm.
         ensure!(
-            at <= self.elapsed_moves.saturating_add(max_future),
+            at <= self.elapsed_moves.saturating_add(max_future)
+                || self.imported_alarm_at() == Some(at),
             "invalid alarm timestamp"
         );
         let needs = self.needs.as_mut().context("alarm requires needs")?;

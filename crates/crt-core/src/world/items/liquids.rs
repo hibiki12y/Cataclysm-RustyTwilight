@@ -1,9 +1,31 @@
-//! One homogeneous stack inside a watertight, resealable vessel. The parent
+//! One homogeneous stack inside a watertight vessel. The parent
 //! determines location, so a child never appears as loose loot or equipment.
 
 use anyhow::{ensure, Context, Result};
 
 use super::{Item, ItemInstance, Marks, Outcome, World};
+use crate::ItemDefinition;
+
+/// A glass or bucket stands upright without a lid. An opened package has
+/// separate seal rules even when its remaining container looks the same.
+pub(in crate::world) fn standing_vessel(host: &ItemDefinition) -> bool {
+    !host.opened_package && super::nesting::is_bucket(host)
+}
+
+/// Validate one saved stack without splitting it into extra containers.
+pub(in crate::world) fn fits_liquid(
+    host: &ItemDefinition,
+    liquid: &ItemDefinition,
+    charges: u16,
+) -> bool {
+    !host.count_by_charges
+        && liquid.liquid
+        && liquid.count_by_charges
+        && charges > 0
+        && host
+            .container
+            .is_some_and(|s| s.watertight && liquid.volume_for(charges) <= s.capacity_ml)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LiquidStack {
@@ -114,6 +136,128 @@ impl World<'_> {
         }
     }
 
+    pub(super) fn open_ground_vessel(&self, host: &ItemDefinition) -> bool {
+        (self.items.native_inventory && self.in_wave(crate::gates::B_OPEN_VESSELS)
+            || self.in_wave(crate::gates::ITEMS_FILL_BUCKETS))
+            && standing_vessel(host)
+    }
+
+    /// BN `item::spill_contents` for the liquid of an open vessel: it runs
+    /// out on `at`. The vessel may be on the map, carried or in cargo.
+    pub(in crate::world) fn spill_drink(&mut self, id: u64, at: crate::Point) {
+        let batch = if self.items.cargo.contains_key(&id) {
+            self.items.cargo.get_mut(&id).expect("held vessel")
+        } else if self.items.batch(id).is_some() {
+            self.items.isolate(id)
+        } else {
+            return;
+        };
+        let (born_at, rot_delta) = (batch.born_at, batch.rot_delta);
+        let Some(liquid) = batch.contents.take() else {
+            return;
+        };
+        (batch.born_at, batch.rot_delta) = (0, 0);
+        self.invalidate_visibility();
+        let lost = |c| super::has_flag(c, "DESTROY_ITEM") || super::has_flag(c, "SWIMMABLE");
+        let Some(cell) = self.map.at(at).filter(|&c| !lost(c)) else {
+            return;
+        };
+        let field = !super::has_flag(cell, "LIQUIDCONT")
+            && self
+                .item_definition(liquid.kind)
+                .is_some_and(|d| d.spills_milk);
+        if field {
+            // A square that takes no field takes no milk either.
+            let _ = self.spill_liquid(at, liquid.kind, liquid.charges);
+            return;
+        }
+        // Only food keeps an age when it lies loose.
+        let food = self.map.catalog().food_stats(liquid.kind).is_some();
+        let born_at = food.then_some(born_at);
+        let Ok(packs) = self.place_loose_liquid(at, liquid.kind, liquid.charges, born_at) else {
+            return;
+        };
+        for pack in packs.clone().filter(|_| food) {
+            self.items.isolate(pack).rot_delta = rot_delta;
+        }
+        self.spill_taint(packs, liquid.poison, liquid.marks);
+    }
+
+    /// BN `Character::dispose_item`: an open vessel that leaves the hands for
+    /// the bag or for the body spills at the feet. Dropping one does not.
+    pub(in crate::world) fn put_away_drink(&mut self, id: u64) {
+        let carried = (self.instance(id)).is_some_and(|it| it.position.is_none());
+        if carried && self.items.weapon != Some(id) && self.holds_standing_drink(id) {
+            self.spill_drink(id, self.player);
+        }
+    }
+
+    /// BN `npc::stow_weapon`: what this resident no longer holds spills.
+    pub(in crate::world) fn put_away_resident_drinks(&mut self, id: u32) {
+        let Some(npc) = self.npc(id) else {
+            return;
+        };
+        let at = (npc.zone == self.active_zone()).then_some(npc.position);
+        let who = npc.name.clone();
+        let Some(gear) = &npc.gear else {
+            return;
+        };
+        let full: Vec<u64> = (gear.worn.iter().chain(&gear.carried).copied())
+            .filter(|&id| self.cargo_holds_drink(id))
+            .collect();
+        for item in full {
+            match at {
+                Some(at) => {
+                    if self.can_see(at) {
+                        let item = self.items.cargo[&item].kind;
+                        let who = who.clone();
+                        self.tell_news(crate::world::WorldNews::PutAway { who, item });
+                    }
+                    self.spill_drink(item, at);
+                }
+                None => {
+                    let batch = self.items.cargo.get_mut(&item).expect("held vessel");
+                    (batch.contents, batch.born_at, batch.rot_delta) = (None, 0, 0);
+                }
+            }
+        }
+    }
+
+    fn cargo_holds_drink(&self, id: u64) -> bool {
+        self.items.cargo.get(&id).is_some_and(|batch| {
+            batch.contents.is_some()
+                && self
+                    .item_definition(batch.kind)
+                    .is_some_and(|host| self.open_ground_vessel(host))
+        })
+    }
+
+    /// An open drink in the bag or in cargo, which only a hand can keep.
+    pub(in crate::world) fn check_held_drinks(&self) -> Result<()> {
+        let held: std::collections::BTreeSet<u64> = self
+            .npcs()
+            .filter_map(|npc| npc.gear.as_ref()?.weapon)
+            .collect();
+        ensure!(
+            self.items
+                .cargo
+                .keys()
+                .all(|id| held.contains(id) || !self.cargo_holds_drink(*id)),
+            "an open drink outside a hand"
+        );
+        Ok(())
+    }
+
+    /// An open drink must be emptied before it can go into storage.
+    pub(in crate::world) fn holds_standing_drink(&self, id: u64) -> bool {
+        self.items.batch(id).is_some_and(|(_, batch)| {
+            batch.contents.is_some()
+                && self
+                    .item_definition(batch.kind)
+                    .is_some_and(|host| self.open_ground_vessel(host))
+        })
+    }
+
     pub(super) fn tracks_seals(&self) -> bool {
         self.items.native_inventory || self.mission_chains_enabled()
     }
@@ -168,11 +312,12 @@ impl World<'_> {
             q.carried += 1;
         }
         let vessel = if nested {
-            self.items.nested.get_mut(id).expect("nested vessel")
+            let vessel = self.items.nested.get_mut(id).expect("nested vessel");
+            vessel.kind = opened;
+            vessel
         } else {
-            self.items.isolate(id)
+            self.items.retype(id, opened)
         };
-        vessel.kind = opened;
         // Only the age of a liquid is kept behind the seal.
         if preserved && batch.contents.is_some() {
             vessel.born_at += i128::from(self.elapsed_moves);
@@ -317,36 +462,56 @@ impl World<'_> {
     }
 
     /// Size the entire stack before rounding. Seven charges of a 250 ml
-    /// stack fit in 250 ml even if one charge displays as 36 ml.
+    /// stack fit in 250 ml even if one charge displays as 36 ml. BN fills an
+    /// open vessel in the hand or off the body, see
+    /// `item::get_remaining_capacity_for_liquid`.
     fn capacity_for(&self, container: u64, liquid: Item) -> Result<u16, Outcome> {
         let host = self.instance(container).ok_or(Outcome::Blocked)?;
-        let slot = self
+        let upright = host.position.is_some() || self.items.weapon == Some(container);
+        self.capacity_of(host, liquid, upright)
+    }
+
+    /// The same for a vessel that is `upright`, or stays in the bag.
+    fn capacity_of(&self, host: ItemInstance, liquid: Item, upright: bool) -> Result<u16, Outcome> {
+        let container = host.id;
+        let (vessel, slot) = self
             .item_definition(host.kind)
             .filter(|def| !def.count_by_charges)
-            .and_then(|def| def.container)
+            .and_then(|def| Some((def, def.container?)))
             .ok_or(Outcome::NotContainer)?;
         let def = self
             .item_definition(liquid)
             .filter(|def| def.liquid && def.count_by_charges)
             .ok_or(Outcome::IncompatibleLiquid)?;
-        if !slot.seals
+        let open = !slot.seals
+            && self.in_wave(crate::gates::ITEMS_FILL_BUCKETS)
+            && standing_vessel(vessel);
+        if open && !upright {
+            return Err(Outcome::OpenVessel);
+        }
+        if !(slot.seals || open)
             || !slot.watertight
             || self.holds_solids(container)
             || self.contents(container).is_some_and(|s| s.kind != liquid)
         {
             return Err(Outcome::IncompatibleLiquid);
         }
-        let limit =
-            u128::from(slot.capacity_ml) * u128::from(def.stack_size) / def.volume_ml as u128;
         let used = self.contents(container).map_or(0, |s| s.charges);
-        Ok(u16::try_from(limit)
-            .unwrap_or(u16::MAX)
+        Ok(def
+            .charges_per_volume(slot.capacity_ml)
             .saturating_sub(used))
     }
 
     /// The vessel's remaining capacity alone, before reach and carry checks.
     pub fn remaining_charges(&self, container: u64, liquid: Item) -> u16 {
         self.capacity_for(container, liquid).unwrap_or(0)
+    }
+
+    /// The room of a vessel that the job itself sets down before it fills it,
+    /// so an open one may come out of the bag.
+    pub(in crate::world) fn room_when_set_down(&self, container: u64, liquid: Item) -> u16 {
+        self.instance(container)
+            .map_or(0, |host| self.capacity_of(host, liquid, true).unwrap_or(0))
     }
 
     /// A tank is an external source. Check the whole increase in mass and
@@ -379,7 +544,9 @@ impl World<'_> {
                 self.physical_dimensions(host.id, host.kind, host.count, Some(prospective));
             (!restricted || !self.needs_two_hands(host, w))
                 && (!self.limited_inventory()
-                    || ((w <= weight || load.can_lift(w - weight, self.dangerous_pickups))
+                    || ((w <= weight
+                        || self.in_wave(crate::gates::ITEMS_UNWEIGHED)
+                        || load.can_lift(w - weight, self.dangerous_pickups))
                         && (host.equipped
                             || v.saturating_sub(volume)
                                 <= load.storage_ml.saturating_sub(load.volume_ml))))
@@ -451,18 +618,13 @@ impl World<'_> {
         ensure!(
             host.position.is_some()
                 && !self.holds_items(container)
-                && !def.count_by_charges
+                && fits_liquid(def, content, charges)
                 && (if opened {
                     def.opened_package && def.unseals_into.is_none()
                 } else {
                     def.unseals_into.is_some()
                 })
-                && content.liquid
-                && content.count_by_charges
-                && charges > 0
-                && def.container.is_some_and(|s| !s.seals
-                    && s.watertight
-                    && content.volume_for(charges) <= s.capacity_ml),
+                && def.container.is_some_and(|s| !s.seals),
             "invalid BN factory seal"
         );
         let preserved = !opened && def.preserves;
@@ -473,7 +635,13 @@ impl World<'_> {
         Ok(child)
     }
 
-    fn insert_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {
+    /// The caller validated the stack and its empty vessel.
+    pub(super) fn insert_liquid(
+        &mut self,
+        container: u64,
+        liquid: Item,
+        charges: u16,
+    ) -> Result<u64> {
         let id = self
             .items
             .last_id
@@ -561,9 +729,7 @@ impl World<'_> {
         if self.limited_inventory() && target.position.is_none() {
             let load = self.load();
             let def = self.item_definition(stack.kind).expect("placed liquid");
-            if source.position.is_some()
-                && !load.can_lift(def.weight_for(1), self.dangerous_pickups)
-            {
+            if source.position.is_some() && !self.takes_up(def.weight_for(1)) {
                 return Err(Outcome::TooHeavy);
             }
             // As in BN, the flexible target must have space to expand

@@ -294,14 +294,19 @@ impl Fate {
 }
 
 impl World<'_> {
-    /// The world options of an imported BN world, or the defaults of BN.
-    pub(in crate::world) fn world_options(&self) -> crate::world::bn_save::NativeOptions {
-        self.lifecycle
-            .as_ref()
-            .and_then(|l| l.native_evolution)
-            .filter(|_| self.in_wave(crate::world::gates::B_WORLD_OPTIONS))
-            .map(|clock| clock.options)
-            .unwrap_or_default()
+    /// The world options of an imported BN world, or those that a new world
+    /// was set up with, before any change of the player, see
+    /// `World::world_options`.
+    pub(in crate::world) fn first_world_options(&self) -> crate::world::bn_save::NativeOptions {
+        let imported = self.lifecycle.as_ref().and_then(|l| l.native_evolution);
+        match imported {
+            Some(clock) if self.in_wave(crate::world::gates::B_WORLD_OPTIONS) => clock.options,
+            Some(_) => Default::default(),
+            None => crate::world::bn_save::NativeOptions::of_new_world(
+                self.map.catalog().options(),
+                self.in_wave(crate::world::gates::UI_WORLD_SETUP),
+            ),
+        }
     }
 
     pub(in crate::world) fn start_native_evolution(&mut self, clock: NativeEvolution) {

@@ -180,8 +180,9 @@ fn lit_lamps_draw_only_their_own_power() {
 
 /// Each lamp has the shape of its BN flag, and weak ones end where BN light
 /// fades below 3.5: dashboard (bonus 10) 2 squares, aisle lights (30) 6,
-/// atomic light (5) 1. A headlight is a cone of CRT's 12 squares, a half
-/// circle floodlight also lights to the side. Turn each to all headings.
+/// atomic light (5) 1. A headlight (8000) is a cone of 45 degrees that goes on
+/// past the 12 squares of older games, a half circle floodlight also lights to
+/// the side. Turn each to all headings.
 #[test]
 fn each_lamp_lights_its_own_shape() {
     const AT: Point = Point { x: 54, y: 66 };
@@ -224,8 +225,8 @@ fn each_lamp_lights_its_own_shape() {
         }
     }
     let headlight = lamp("headlight", "car_headlight", 0);
-    assert!(at(&headlight, 12, 0));
-    assert!(!at(&headlight, 13, 0) && !at(&headlight, -1, 0) && !at(&headlight, 0, 3));
+    assert!(at(&headlight, 13, 0) && at(&headlight, 17, 0) && at(&headlight, 5, 2));
+    assert!(!at(&headlight, 4, 2) && !at(&headlight, -1, 0) && !at(&headlight, 0, 3));
     for (step, [x, y]) in [
         [1, 0],
         [1, 1],
@@ -657,5 +658,36 @@ fn people_on_a_floor_or_in_a_doorway_stay_there() {
         assert_eq!(w.passenger_only(), seated, "{id}");
         let claims = "Unmatched or duplicate BN vehicle seat claims were ignored.";
         assert!(!save.warnings().contains(claims), "{id}");
+    }
+}
+
+/// What: a headlight that BN mounted to the side shines to that side. Why: the
+/// record of the part has its direction, which was not read. How: two imports
+/// of a car that faces east, one with the lamp turned to the south.
+#[test]
+fn an_imported_headlight_keeps_its_direction() {
+    let side = Point { x: 66, y: 71 };
+    let ahead = Point { x: 71, y: 65 };
+    for (direction, lit) in [(0, ahead), (90, side)] {
+        let mut lamp = switched("headlight", "car_headlight", 1, 0, true);
+        lamp["direction"] = json!(direction);
+        let save = load(row(1, 4, vec![lamp]));
+        let mut w = save.build_nearby(data()).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_senses(save.calendar()).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        w.enable_vehicle_assembly().unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        for at in [ahead, side] {
+            assert_eq!(w.vehicle_illuminates(at), at == lit, "{direction} {at:?}");
+        }
+        let aim = snapshot(&w)["vehicles"]["vehicles"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|p| p["systems"]["aim"].as_u64());
+        assert_eq!(aim, (direction > 0).then_some(direction));
     }
 }

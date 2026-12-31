@@ -18,6 +18,55 @@ pub(in crate::world) const BURNING_GLOW: u16 = 8;
 const LOW_LIGHT_LIMIT: u8 = 10;
 
 impl World<'_> {
+    /// BN shows an anonymous contact for an electric creature behind cover.
+    /// Keep the square, the creature's identity and targeting rules separate.
+    pub fn electrosense(&self) -> Vec<Point> {
+        if !self.bionic_active("bio_electrosense") {
+            return Vec::new();
+        }
+        let gaze = self.gaze();
+        let mut contacts: Vec<_> = self
+            .monsters()
+            .iter()
+            .filter(|m| {
+                m.hp > 0
+                    && m.position != gaze.from()
+                    && distance(gaze.from(), m.position) <= super::VIEW
+                    && self.monster_def(m).is_some_and(|def| {
+                        def.species.contains("ROBOT")
+                            || def.species.contains("ROBOT_FLYING")
+                            || def.flags.contains("ELECTRIC")
+                            || def.flags.contains("ELECTRONIC")
+                    })
+                    && !gaze.sees_creature(m)
+            })
+            .map(|m| m.position)
+            .collect();
+        contacts.sort_unstable_by_key(|p| (p.y, p.x));
+        contacts.dedup();
+        contacts
+    }
+
+    /// Whether the survivor sees a body that dies in its own fire. The flames
+    /// still light the square, as the light of the turn does in BN, although
+    /// the dead monster is no longer among [`Self::creature_lights`].
+    pub(in crate::world) fn sees_burning_death(&self, at: Point) -> bool {
+        let mut pass = self.sight_pass();
+        if self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
+            pass.sight.passive.ground.push((at, BURNING_GLOW));
+            self.relight(&mut pass);
+        }
+        self.can_see_with(&pass, at)
+    }
+
+    /// The sight of the survivor while a fire of `glow` burns at `at`.
+    pub(in crate::world) fn sight_beside_fire(&self, at: Point, glow: u16) -> SightPass {
+        let mut pass = self.sight_pass();
+        pass.sight.passive.ground.push((at, glow));
+        self.relight(&mut pass);
+        pass
+    }
+
     /// Dynamic point lights from living monsters on the active floor: species
     /// `luminance` and burning light (`BURNING_GLOW`), whichever is stronger.
     /// Empty before `gates::COMBAT_STEALTH_AND_GLOW`.
@@ -25,7 +74,6 @@ impl World<'_> {
         if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             return Vec::new();
         }
-        let data = self.map.catalog();
         let now = self.elapsed_moves;
         self.zombies
             .iter()
@@ -33,10 +81,7 @@ impl World<'_> {
                 if m.hp == 0 {
                     return None;
                 }
-                let species_glow = m
-                    .definition
-                    .or_else(|| data.monster_definition(m.kind.id()))
-                    .map_or(0, |d| d.traits.glow);
+                let species_glow = self.monster_def(m).map_or(0, |d| d.traits.glow);
                 let fire_glow = if m.burning_until() > now {
                     BURNING_GLOW
                 } else {
@@ -55,13 +100,13 @@ impl World<'_> {
     }
 
     /// Whether a monster on a visible square stays hidden because of
-    /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters (Chebyshev
-    /// distance <= 1) are always visible, matching BN `Creature::sees`.
+    /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters
+    /// (distance <= 1) are always visible, matching BN `Creature::sees`.
     fn monster_hidden_with(&self, pass: &SightPass, monster: &Monster<'_>) -> bool {
         if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             return false;
         }
-        let dist = distance(pass.player, monster.position);
+        let dist = pass.shape.between(pass.player, monster.position);
         if dist <= 1 {
             return false;
         }
@@ -83,8 +128,8 @@ impl World<'_> {
     }
 
     /// The same hiding places for a monster of a floor below, under its light.
-    pub(super) fn hidden_below_at(&self, from: Point, monster: &Monster<'_>, light: u8) -> bool {
-        let dist = distance(from, monster.position);
+    /// The eyes and the creature may use different area-local coordinates.
+    pub(super) fn hidden_at_distance(&self, dist: u16, monster: &Monster<'_>, light: u8) -> bool {
         let def = monster
             .definition
             .or_else(|| self.map.catalog().monster_definition(monster.kind.id()));
@@ -99,6 +144,25 @@ impl World<'_> {
     /// Whether the survivor can currently see `monster`, combining square
     /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
     pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {
+        if self.drone_shows(monster) {
+            return true;
+        }
+        if let Some(s) = &self.senses {
+            let d = s.optics.shape.between(self.player, monster.position);
+            if d > super::VIEW
+                || self.map.at(monster.position).is_none()
+                || !s.unobstructed(&self.map, self.player, monster.position)
+                || !self
+                    .fleet
+                    .as_ref()
+                    .map_or(true, |f| f.sight.clear(self.player, monster.position))
+                || !self.environment.as_ref().map_or(true, |e| {
+                    e.unobscured(&self.map, self.player, monster.position)
+                })
+            {
+                return false;
+            }
+        }
         let pass = self.sight_pass();
         self.can_see_monster_with(&pass, monster)
     }
@@ -139,11 +203,103 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+    use crate::{
+        catalog::checkout::implants, character::CharacterOptions, Calendar, Catalog, MapSpec,
+        Survivor, Wave, MOVES_PER_TURN,
+    };
     use serde_json::json;
     use std::{path::Path, sync::OnceLock};
 
     const HOME: Point = Point { x: 10, y: 10 };
+    const SCANNER: &str = "bio_electrosense";
+    const METER: &str = "bio_electrosense_voltmeter";
+
+    /// A lab technician gets the scanner with its meter. Other lab staff
+    /// can buy the pair for three points, but neither part is sold on its own
+    /// to ordinary evacuees.
+    #[test]
+    fn electrosense_is_a_single_purchase_or_profession_grant() -> anyhow::Result<()> {
+        let data = implants();
+        let characters = data.character_catalog()?;
+        let mut options = CharacterOptions {
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let choices = characters.available_bionics(data, &options);
+        assert!(!choices.contains(&SCANNER) && !choices.contains(&METER));
+        options.profession = "bionic_labtech".into();
+        let granted = characters.preview(data, &options, 42)?;
+        for id in [SCANNER, METER] {
+            assert_eq!(granted.implants.iter().filter(|b| *b == id).count(), 1);
+        }
+        options.scenario = "lab_staff".into();
+        options.profession = "labtech".into();
+        let choices = characters.available_bionics(data, &options);
+        assert!(choices.contains(&SCANNER) && !choices.contains(&METER));
+        let base = characters.preview(data, &options, 42)?;
+        options.bionics.push(SCANNER.into());
+        let bought = characters.preview(data, &options, 42)?;
+        assert_eq!(bought.advantages, base.advantages + 3);
+        assert_eq!(bought.implants, [SCANNER, METER]);
+        options.bionics.push(METER.into());
+        assert!(characters.preview(data, &options, 42).is_err());
+        Ok(())
+    }
+
+    /// Place robots, an electric zombie and an ordinary zombie behind a wall.
+    /// Only hidden electrical contacts appear, even after reloading, and they
+    /// grant neither a line of fire nor terrain memory.
+    #[test]
+    fn electrosense_reports_hidden_contacts_until_power_runs_out() -> anyhow::Result<()> {
+        let data = implants();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["..#....", "..#....", "..#....", "..#...."],
+            "fill_ter": "t_floor",
+            "terrain": { ".": "t_floor", "#": "t_wall" },
+        }))?;
+        let robot = Point { x: 4, y: 1 };
+        let drone = Point { x: 3, y: 0 };
+        let shocker = Point { x: 4, y: 2 };
+        let start = || -> anyhow::Result<World<'static>> {
+            let mut w = World::new(spec.build(data)?, Point { x: 1, y: 1 })?;
+            w.enable_wave(Wave::CURRENT)?;
+            w.set_survivor(Survivor::new(data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_senses(Calendar::new(0, 12, 14)?)?;
+            w.enable_starting_surgery(&["bio_power_storage", SCANNER, METER], 8)?;
+            w.spawn_monster(robot, "mon_copbot")?;
+            w.spawn_monster(drone, "mon_eyebot")?;
+            w.spawn_monster(shocker, "mon_zombie_electric")?;
+            w.spawn_monster(Point { x: 4, y: 3 }, "mon_zombie")?;
+            w.spawn_monster(Point { x: 0, y: 1 }, "mon_eyebot")?;
+            Ok(w)
+        };
+        let mut w = start()?;
+        assert!(w.electrosense().is_empty());
+        let line = w.shot_line(robot);
+        w.set_bionic(SCANNER, true)?;
+        assert_eq!(w.bionic_power_j(), 99_980);
+        assert_eq!(w.electrosense(), [drone, robot, shocker]);
+        assert!(!w.can_see(robot) && !w.can_see_monster(&w.monsters()[0]));
+        assert!(w.remembered(robot).is_none());
+        assert_eq!(w.shot_line(robot), line);
+        let saved = serde_json::to_vec(&w.snapshot()?)?;
+        let mut resumed = start()?;
+        resumed.restore_snapshot(&serde_json::from_slice(&saved)?, |_| unreachable!())?;
+        assert_eq!(resumed.electrosense(), [drone, robot, shocker]);
+        resumed.advance_time(MOVES_PER_TURN)?;
+        assert_eq!(resumed.bionic_power_j(), 99_980);
+        resumed.advance_time(MOVES_PER_TURN)?;
+        assert_eq!(resumed.bionic_power_j(), 99_960);
+        resumed.drain_bionic_power_j(99_941);
+        resumed.advance_time(MOVES_PER_TURN)?;
+        assert!(!resumed.bionic_active(SCANNER));
+        assert!(resumed.electrosense().is_empty());
+        assert!(resumed.set_bionic(SCANNER, true).is_err());
+        Ok(())
+    }
 
     fn data() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -186,13 +342,15 @@ mod tests {
 
         w.zombies[0].timers.burning_until = w.elapsed_moves + 300;
         assert_eq!(w.light_at(at), 8);
-        assert_eq!(w.light_at(beside), 6);
+        // BN `light_calc`: 8 / e^0.038 one square away.
+        assert_eq!(w.light_at(beside), 7);
 
         // Moves with the monster.
         let moved = Point { x: 13, y: 10 };
         w.zombies[0].position = moved;
         assert_eq!(w.light_at(moved), 8);
-        assert_eq!(w.light_at(beside), 4);
+        // 8 / (2 e^0.077) = 3.7 is little more than a dark room has.
+        assert_eq!(w.light_at(beside), 1);
 
         // Disappears when extinguished.
         w.zombies[0].timers.burning_until = w.elapsed_moves;

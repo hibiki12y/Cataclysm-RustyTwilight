@@ -6,12 +6,12 @@
 //! campaign must keep the bare items. The draw therefore only records which
 //! modifiers apply. The world resolves them later from a seed of their own,
 //! so they never disturb the placement stream.
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{ensure, Result};
 use serde_json::Value;
 
-use super::{firearms::Loot, spawn_rates::Rate, GunModifier};
+use super::{firearms::Loot, item_groups::ItemGroups, spawn_rates::Rate, GunModifier};
 use crate::{character::StartingItem, random::Random, Catalog, ItemDefinition, Point, SpawnKind};
 
 /// Separates the draws of this module from those of [`super::FoundFirearm`].
@@ -61,6 +61,8 @@ pub(crate) struct ItemModifier {
     pub(super) rule: GunModifier,
     container: Option<Source>,
     contents: Vec<Source>,
+    /// BN `custom-flags`. Only the outfit of a new survivor reads them.
+    flags: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,6 +82,10 @@ pub(crate) struct FoundPiece {
     pub(crate) inside: Vec<FoundPiece>,
     /// The same entries as rules for a gun or a magazine.
     pub(crate) guns: Vec<GunModifier>,
+    /// The same entries for a tool that takes its power from a cell and for a
+    /// gun that is a part of another gun. Only a profession uses them.
+    pub(crate) cells: Vec<GunModifier>,
+    pub(crate) flags: BTreeSet<String>,
     /// The item that the placement names, and not a package or contents.
     pub(crate) base: bool,
 }
@@ -108,6 +114,14 @@ fn capacity(data: &Catalog, vessel: &str) -> u64 {
 }
 
 impl ItemModifier {
+    /// A fixed outer item, distinct from any cargo inserted into it.
+    pub(super) fn fixed_container(&self) -> Option<&str> {
+        match self.container.as_ref()? {
+            Source::Item(id) => Some(id),
+            Source::Group(_) => None,
+        }
+    }
+
     /// `rule` is what the same entry means for a gun.
     pub(super) fn read(value: &Value, rule: &GunModifier) -> Self {
         let names = |item: &str, group: &str| {
@@ -124,10 +138,16 @@ impl ItemModifier {
             all.extend(list(group, Source::Group));
             all
         };
+        let flags = value["custom-flags"].as_array();
         Self {
             rule: rule.clone(),
             container: names("container-item", "container-group").pop(),
             contents: names("contents-item", "contents-group"),
+            flags: flags
+                .into_iter()
+                .flatten()
+                .filter_map(|flag| flag.as_str().map(str::to_owned))
+                .collect(),
         }
     }
 
@@ -152,19 +172,38 @@ impl ItemModifier {
         }
     }
 
-    fn apply(&self, data: &Catalog, mut item: FoundPiece, rng: &mut Random) -> Result<FoundPiece> {
+    fn apply(
+        &self,
+        data: &Catalog,
+        from: Origin<'_>,
+        mut item: FoundPiece,
+        rng: &mut Random,
+    ) -> Result<FoundPiece> {
         let Some(def) = data.item_definition(&item.id) else {
             return Ok(item);
         };
         if item.firearm(data) {
             item.guns.push(self.rule.clone());
         }
+        // A device in which an inner group put a cell gets no second one.
+        let cell = |inner: &FoundPiece| {
+            let def = data.item_definition(&inner.id);
+            def.is_some_and(|def| def.battery.is_some())
+        };
+        let kind = data.item_kind(&item.id);
+        let part = kind.and_then(|kind| data.gun_mod_stats(kind));
+        if part.is_some_and(|part| part.auxiliary.is_some())
+            || def.default_cell.is_some() && !item.inside.iter().any(cell)
+        {
+            item.cells.push(self.rule.clone());
+        }
+        item.flags.extend(self.flags.iter().cloned());
         let damage = between(self.rule.damage, rng).max(0) as u32;
         if !def.count_by_charges {
             item.damage = damage.min(def.max_damage);
         }
         let vessel = match &self.container {
-            Some(source) => source.first(data, rng)?,
+            Some(source) => source.first(data, from, rng)?,
             None => None,
         }
         .or_else(|| FoundPiece::default_vessel(data, def));
@@ -206,7 +245,7 @@ impl ItemModifier {
             item = vessel;
         }
         for source in &self.contents {
-            item.inside.extend(source.all(data, rng)?);
+            item.inside.extend(source.all(data, from, rng)?);
         }
         Ok(item)
     }
@@ -228,28 +267,68 @@ impl ItemModifier {
     }
 }
 
-impl Source {
-    /// Item_spawn_data::create_single, as BN makes a container.
-    fn first(&self, data: &Catalog, rng: &mut Random) -> Result<Option<FoundPiece>> {
-        Ok(self.draw(data, rng, true)?.into_iter().next())
+/// Who draws an item. The same entry can differ between them.
+#[derive(Clone, Copy)]
+pub(super) struct Origin<'a> {
+    /// The contents and containers that the layers name. Those of the
+    /// professions are not all known to the maps.
+    pub(super) groups: &'a ItemGroups,
+    pub(super) profession: bool,
+}
+
+impl<'a> Origin<'a> {
+    fn map(data: &'a Catalog) -> Self {
+        Self {
+            groups: &data.item_groups,
+            profession: false,
+        }
     }
 
-    fn all(&self, data: &Catalog, rng: &mut Random) -> Result<Vec<FoundPiece>> {
-        self.draw(data, rng, false)
+    /// The maps of existing saves have one unit of a chemical in its tank.
+    fn packed(self, data: &Catalog, mut item: FoundPiece) -> FoundPiece {
+        let def = data.item_definition(&item.id);
+        let def = def.filter(|def| def.liquid && def.count_by_charges);
+        let vessel = def.and_then(|def| data.item_definition(def.default_container.as_deref()?));
+        if !self.profession && vessel.is_some_and(|vessel| vessel.container.is_none()) {
+            item.charges = Some(1);
+        }
+        item.packed(data)
+    }
+}
+
+impl Source {
+    /// Item_spawn_data::create_single, as BN makes a container.
+    fn first(
+        &self,
+        data: &Catalog,
+        from: Origin<'_>,
+        rng: &mut Random,
+    ) -> Result<Option<FoundPiece>> {
+        Ok(self.draw(data, from, rng, true)?.into_iter().next())
+    }
+
+    fn all(&self, data: &Catalog, from: Origin<'_>, rng: &mut Random) -> Result<Vec<FoundPiece>> {
+        self.draw(data, from, rng, false)
     }
 
     /// The entry that holds this source has no modifier of its own, so each
     /// result still goes into its default container.
-    fn draw(&self, data: &Catalog, rng: &mut Random, single: bool) -> Result<Vec<FoundPiece>> {
+    fn draw(
+        &self,
+        data: &Catalog,
+        from: Origin<'_>,
+        rng: &mut Random,
+        single: bool,
+    ) -> Result<Vec<FoundPiece>> {
         let mut made = Vec::new();
         match self {
             Self::Item(id) if id == "null" => {}
             Self::Item(id) => made.push(FoundPiece::new(id)),
             Self::Group(id) => {
-                let rows = data.item_groups.loot(id, rng, &mut usize::from(u16::MAX))?;
+                let rows = from.groups.loot(id, rng, &mut usize::from(u16::MAX))?;
                 for row in rows {
                     for _ in 0..row.count {
-                        made.push(row.resolve(data, rng)?);
+                        made.push(row.resolve_from(data, from, rng)?);
                         if single {
                             break;
                         }
@@ -260,13 +339,25 @@ impl Source {
                 }
             }
         }
-        Ok(made.into_iter().map(|item| item.packed(data)).collect())
+        Ok(made
+            .into_iter()
+            .map(|item| from.packed(data, item))
+            .collect())
     }
 }
 
 impl Loot {
     pub(super) fn resolve(&self, data: &Catalog, rng: &mut Random) -> Result<FoundPiece> {
-        resolve(data, FoundPiece::new(&self.id), &self.layers, rng)
+        self.resolve_from(data, Origin::map(data), rng)
+    }
+
+    pub(super) fn resolve_from(
+        &self,
+        data: &Catalog,
+        from: Origin<'_>,
+        rng: &mut Random,
+    ) -> Result<FoundPiece> {
+        resolve_from(data, from, FoundPiece::new(&self.id), &self.layers, rng)
     }
 }
 
@@ -276,9 +367,19 @@ pub(super) fn resolve(
     layers: &[Layer],
     rng: &mut Random,
 ) -> Result<FoundPiece> {
+    resolve_from(data, Origin::map(data), item, layers, rng)
+}
+
+fn resolve_from(
+    data: &Catalog,
+    from: Origin<'_>,
+    item: FoundPiece,
+    layers: &[Layer],
+    rng: &mut Random,
+) -> Result<FoundPiece> {
     layers.iter().try_fold(item, |item, layer| match layer {
-        Layer::Package => Ok(item.packed(data)),
-        Layer::Modify(rule) => rule.apply(data, item, rng),
+        Layer::Package => Ok(from.packed(data, item)),
+        Layer::Modify(rule) => rule.apply(data, from, item, rng),
     })
 }
 
@@ -290,6 +391,8 @@ impl FoundPiece {
             damage: 0,
             inside: Vec::new(),
             guns: Vec::new(),
+            cells: Vec::new(),
+            flags: BTreeSet::new(),
             base: false,
         }
     }
@@ -306,15 +409,17 @@ impl FoundPiece {
         data.has_item(id).then(|| Self::new(id))
     }
 
-    /// item::in_its_container. A liquid fills the vessel to the brim.
-    fn packed(mut self, data: &Catalog) -> Self {
+    /// item::in_its_container. A liquid fills the vessel to the brim. A tank of
+    /// chemicals is a magazine and gets them as they are.
+    pub(crate) fn packed(mut self, data: &Catalog) -> Self {
         let Some(def) = data.item_definition(&self.id) else {
             return self;
         };
         let Some(mut vessel) = Self::default_vessel(data, def) else {
             return self;
         };
-        if def.liquid && def.count_by_charges {
+        let slot = data.item_definition(&vessel.id).and_then(|v| v.container);
+        if def.liquid && def.count_by_charges && slot.is_some() {
             self.charges = Some(charges_in(def, capacity(data, &vessel.id)).max(1) as u32);
         }
         vessel.inside.push(self);
@@ -370,5 +475,39 @@ impl FoundState {
             ..FoundPiece::new(id)
         };
         resolve(data, base, &self.layers, rng)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// What: a chemical in its tank is one unit on a map and the 800 of its
+    /// type in an outfit. Why: BN gives 800, but a deployed save rebuilds its
+    /// maps and must find what it had. How: pack one item for each origin.
+    #[test]
+    fn chemical_tanks_of_old_maps_keep_their_unit() {
+        let rows = json!([
+            {"type":"ammunition_type","id":"chem","name":"chem","default":"gas"},
+            {"type":"MAGAZINE","id":"tank","name":"tank","weight":"1 kg","volume":"1 L",
+             "ammo_type":"chem","capacity":800},
+            {"type":"AMMO","id":"gas","name":"gas","weight":"1 g","volume":"1 L","phase":"liquid",
+             "ammo_type":"chem","container":"tank","count":800,"stack_size":800}
+        ]);
+        let data = Catalog::from_json(&rows.to_string()).unwrap();
+        let map = Origin::map(&data);
+        let outfit = Origin {
+            profession: true,
+            ..map
+        };
+        for (from, amount) in [(map, Some(1)), (outfit, None)] {
+            let piece = from.packed(&data, FoundPiece::new("gas"));
+            assert_eq!(piece.id, "tank");
+            assert_eq!(piece.inside[0].charges, amount);
+        }
+        let gas = data.item_definition("gas").unwrap();
+        assert_eq!(gas.default_charges, 800);
     }
 }

@@ -46,6 +46,31 @@ fn reload(s: &Session) -> Session<'static> {
     resumed
 }
 
+/// A directional smash must pulp the revivable body on that tile before it
+/// hits the ground. Compare the result with the recorded corpse command.
+#[test]
+fn scenario_smash_pulps_the_selected_zombie_before_the_ground() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Input,
+    };
+
+    let mut game = shelter();
+    game.mission.world = morgue("smash").mission.world;
+    let mut recorded = Session::new(game.mission.clone());
+    let mut table = Table::new(&game);
+    table.press(Input::Char('X'), &mut game);
+    table.press(Input::Right, &mut game);
+    assert_eq!(game.commands(), "@c1x");
+    assert!(game.mission.homestead_report().is_none());
+    let world = &game.mission.world;
+    let zombie = world.corpses().find(|c| c.monster == "mon_zombie").unwrap();
+    assert!(zombie.pulped && zombie.revive_at.is_none());
+    assert!(world.elapsed_moves() > 0);
+    recorded.replay(game.commands()).unwrap();
+    assert_eq!(state(world), state(&recorded.mission.world));
+}
+
 /// The list names each species with its rot and tells which body will rise.
 /// Pulp the zombie and butcher a dog with the usual keys. The next screen
 /// after a load shows what is left, and nobody has risen.

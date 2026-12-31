@@ -14,11 +14,14 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
+        lifecycle::{dissection::FAULT_NONSTERILE, BirthCause, Side},
         work::{Ask, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
         World,
     },
     Item, Point, MOVES_PER_TURN,
 };
+
+pub(in crate::world) mod sampler;
 
 /// BN `turns_to_clone`: 12 hours for each size step.
 const CLONE_SECONDS: u64 = 43_200;
@@ -31,7 +34,6 @@ const BEEP_VOLUME: u8 = 50;
 const VAT_IDLE: &str = "f_cloning_vat";
 const VAT_ACTIVE: &str = "f_cloning_vat_active";
 const WOMB: &str = "embryo_empty";
-const NONSTERILE: &str = "fault_bionic_nonsterile";
 const SAMPLE: &str = "digital_genome_sample";
 const SPECIES: &str = "specimen_sample";
 const PROGRESS: &str = "specimen_sample_progress";
@@ -142,15 +144,14 @@ fn around(at: Point) -> impl Iterator<Item = Point> {
     )
 }
 
-/// The square of the survivor's order, if its terrain has this examine action
-/// and is in reach on foot.
+/// The square of the survivor's order, if its furniture or its terrain has
+/// this examine action and is in reach on foot.
 fn panel(world: &World<'_>, worker: Worker, target: &Target, action: &str) -> Option<Point> {
     let at = square(target)?;
-    let cell = world.map.at(at)?;
     (worker == Worker::Survivor
         && !world.is_riding()
         && adjacent(world.player, at)
-        && cell.terrain.site.examine.as_deref() == Some(action))
+        && world.examine_action(at) == Some(action))
     .then_some(at)
 }
 
@@ -318,6 +319,15 @@ impl<'a> World<'a> {
         (volume / 250).clamp(1, u64::from(u16::MAX)) as u16
     }
 
+    /// BN shows the cost of the volume of the item type, which is a whole
+    /// stack of anything that has charges.
+    fn nanofab_volume(&self, id: &str) -> u64 {
+        let data = self.map.catalog();
+        data.item_kind(id)
+            .and_then(|kind| data.definition_for_item(kind))
+            .map_or(0, |def| def.volume_ml.max(0) as u64 / 250)
+    }
+
     fn dispenses_liquid(&self, id: &str) -> bool {
         let data = self.map.catalog();
         data.item_kind(id)
@@ -356,8 +366,11 @@ impl<'a> World<'a> {
         let lack = || {
             let n = 5 * u32::from(steps);
             words(
-                format!("나노 소재 통 {n}개가 필요합니다."),
-                format!("{n} nanomaterial canisters are needed."),
+                format!("현재 없는 재료: {} ({n})", self.name_of("nanomaterial")),
+                format!(
+                    "These components are missing: {} ({n})",
+                    self.name_of("nanomaterial")
+                ),
             )
         };
         let needs = self.requirement("nanofabricator").ok_or_else(lack)?;
@@ -436,7 +449,7 @@ impl<'a> World<'a> {
             self.instance(*id)
                 .is_some_and(|it| self.item_id(it.kind) == WOMB && it.position.is_none())
                 && self.item_state(*id).map_or(true, |s| {
-                    !s.faults.contains(NONSTERILE) && s.radio_channel.is_none()
+                    !s.faults.contains(FAULT_NONSTERILE) && s.radio_channel.is_none()
                 })
         };
         let carried = self.instances().map(|it| it.id);
@@ -593,7 +606,7 @@ impl<'a> World<'a> {
     fn spoil_vat(&mut self, at: Point, rolls: &mut Random) -> Result<()> {
         let womb = self.create_at(at, WOMB, 1)?;
         self.update_item_state(womb, |state| {
-            state.faults.insert(NONSTERILE.into());
+            state.faults.insert(FAULT_NONSTERILE.into());
         })?;
         self.create_at(at, REMAINS[rolls.below(3) as usize], 1)?;
         Ok(())
@@ -613,7 +626,7 @@ impl<'a> World<'a> {
         let mut spiders = 0;
         if rolls.below(2) == 0 {
             for p in around(at) {
-                if rolls.below(3) == 0 && self.spawn_monster(p, species).is_ok() {
+                if rolls.below(3) == 0 && self.release_wild(&HATCHED, p, species).is_ok() {
                     spiders += 1;
                 }
             }
@@ -655,17 +668,23 @@ impl<'a> World<'a> {
             .collect()
     }
 
+    /// BN `digital_genome_storage`: a drive or an unencrypted card.
+    fn stores_samples(&self, kind: Item) -> bool {
+        self.item_definition(kind).is_some_and(|d| {
+            d.flags.contains("DIGITAL_STORAGE")
+                && !d.flags.contains("DIGITAL_READER")
+                && !d.flags.contains("MC_ENCRYPTED")
+        })
+    }
+
     /// Carried media that do not yet hold a copy of this sample.
     fn copy_targets(&self, sample: u64) -> Vec<u64> {
         let file = |id| (self.item_var(id, SPECIES), self.item_var(id, PROGRESS));
         self.carried_things()
             .into_iter()
             .filter(|&(id, kind)| {
-                self.item_definition(kind).is_some_and(|d| {
-                    d.flags.contains("DIGITAL_STORAGE")
-                        && !d.flags.contains("DIGITAL_READER")
-                        && !d.flags.contains("MC_ENCRYPTED")
-                }) && id != sample
+                self.stores_samples(kind)
+                    && id != sample
                     && self
                         .nested(id)
                         .all(|n| n.id != sample && file(n.id) != file(sample))
@@ -803,7 +822,7 @@ impl<'a> World<'a> {
                 self.pay_editor(&order.target)?;
                 if rolls.below(100) + 1 < 80 {
                     return Ok(words(
-                        "연구에서 결과가 나오지 않았습니다.",
+                        "연구 결과 아무 성과도 없었습니다.",
                         "The research produced no result.",
                     ));
                 }
@@ -896,7 +915,9 @@ pub(super) const NANOFAB: Job = Job {
         for template in world.templates() {
             for result in world.template_results(template) {
                 let name = world.name_of(&result);
-                let cost = 5 * u32::from(world.nanofab_steps(&result, world.full_charges(&result)));
+                let cost = 5 * world
+                    .nanofab_volume(&result)
+                    .clamp(1, u64::from(u32::MAX) / 5);
                 let text = format!("{name} [{cost}]");
                 let mut row = choice(format!("{template}/{result}"), text.clone(), text);
                 if world.dispenses_liquid(&result) {
@@ -1092,6 +1113,19 @@ pub(super) const VAT_TAKE: Job =
 
 const SACKS: &[&str] = &["egg_sackbw", "egg_sackcs", "egg_sackws"];
 
+/// A spiderling released when the survivor harvests an egg sack.
+pub(in crate::world) static HATCHED: BirthCause = BirthCause {
+    name: "spider_egg_sack",
+    wave: gates::W_MACHINES,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none()
+            && birth.side == Side::Wild
+            && SACKS.iter().any(|sack| spider(sack) == birth.kind)
+    },
+    shape: |_, _| {},
+};
+
 fn spider(examine: &str) -> &'static str {
     match examine {
         "egg_sackbw" => "mon_spider_widow_giant_s",
@@ -1128,7 +1162,7 @@ pub(super) const EGG_SACK: Job = Job {
 pub(super) const GENOME: Job = Job {
     id: "dna_editor",
     wave: gates::W_MACHINES,
-    name: ("유전체 표본 다루기", "Inspect genome samples"),
+    name: ("게놈 샘플 분석", "Inspect genome samples"),
     choices: |world, worker, target| {
         if worker != Worker::Survivor {
             return Vec::new();

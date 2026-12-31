@@ -45,7 +45,7 @@ fn map_driving_requires_power_and_a_stationary_exit() {
     assert!(game.commands().is_empty());
     screens(&game, |lang, screen| {
         for label in [
-            "Bicycle",
+            lang.text("자전거", "Bicycle"),
             "0/20000 ml",
             lang.text("B 승하차", "B board / exit"),
             lang.text("M 수리", "M repair"),
@@ -136,6 +136,11 @@ fn refuelling_takes_only_the_confirmed_amount() {
     assert_eq!(game.mission.vehicle_report().unwrap().transferred, 113);
     game.replay("$e").unwrap();
     assert!(game.mission.world.boarded_vehicle().unwrap().engine_on);
+    // The needle of the sidebar reads the tank of the engine. These few
+    // millilitres leave it at the empty end.
+    let (fuel, left, room) = game.mission.world.vehicle_gauge(1).unwrap();
+    assert_eq!((fuel.as_str(), left), ("gasoline", 113));
+    assert!(room > left);
 }
 
 /// Stow a filled bottle taken from the ground and retrieve it to a worn
@@ -179,8 +184,9 @@ fn workbench_part_selection_and_id_entry_survive_replay() {
         .unwrap();
     let mut game = Session::new(initial.clone());
     game.replay("$x3").unwrap();
-    screens(&game, |_, screen| {
-        assert!(screen.contains("bicycle horn"), "{screen}")
+    screens(&game, |lang, screen| {
+        let horn = lang.text("자전거 경적", "bicycle horn");
+        assert!(screen.contains(horn), "{screen}")
     });
     game.replay(".$i").unwrap();
     let index = game
@@ -229,7 +235,7 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
     game.replay("$n1s").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "foldable light frame",
+            lang.text("접이식 경량 프레임", "foldable light frame"),
             "foldable-light frame",
             lang.text("놓을 방향", "place"),
         ] {
@@ -241,7 +247,7 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
         for label in [
             lang.text("조립 차량", "Custom vehicle"),
             lang.text("차체 기준", "local"),
-            "foldable light frame",
+            lang.text("접이식 경량 프레임", "foldable light frame"),
         ] {
             assert!(screen.contains(label), "{screen}");
         }
@@ -600,11 +606,14 @@ fn a_monster_at_the_car_is_reported() {
         }
     }
     let news = crate::view::messages::news(&game, true, false);
-    for (language, label) in [(Language::Ko, "차량 파손"), (Language::En, "Vehicle hit")] {
+    for (language, label, car) in [
+        (Language::Ko, "차량 파손", "자동차  -"),
+        (Language::En, "Vehicle hit", "Car  -"),
+    ] {
         assert!(
             news.iter().any(|m| {
                 let line = m.text(language);
-                line.starts_with(label) && line.contains("Car  -")
+                line.starts_with(label) && line.contains(car)
             }),
             "{label}"
         );
@@ -764,4 +773,37 @@ fn stocked_cargo_shows_its_liquids() {
             "{screen}"
         );
     });
+}
+
+/// What: a tank at the pump stands under the name of its vehicle in the
+/// language of the player. Why: the core knows the English name only, so a
+/// Korean screen showed that. How: put a car beside the survivor and read
+/// the row of an offer to fill one of its tanks in both languages.
+#[test]
+fn a_tank_is_listed_with_the_translated_name_of_its_vehicle() {
+    use crt_core::work::{Answer, Ask, Job, Offer, Order, Plan, Target, Words, Worker};
+    let mut game = empty_garage();
+    let at = Point { x: 10, y: 18 };
+    let car = game.world.spawn_vehicle("car", at, Direction::East, 0);
+    let offer = Offer {
+        job: Job::named("gas_pump").unwrap(),
+        order: Order {
+            worker: Worker::Survivor,
+            target: Target::Here,
+            pick: format!("veh/{}/0", car.unwrap()),
+            tool: None,
+            answer: Answer::None,
+        },
+        label: Some(Words::new("steel frame", "steel frame")),
+        ask: Ask::Nothing,
+        plan: Ok(Plan::default()),
+    };
+    let game = Session::new(game);
+    for (language, title) in [
+        (Language::Ko, "주유기에서 담기: 자동차: 강철 프레임"),
+        (Language::En, "Take from the pump: Car: steel frame"),
+    ] {
+        let list = language.work_rows(&game, vec![offer.clone()], None);
+        assert_eq!(list.rows[0].cells[0], title);
+    }
 }

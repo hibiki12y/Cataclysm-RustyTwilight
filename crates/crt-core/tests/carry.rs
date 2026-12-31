@@ -5,7 +5,7 @@ use crt_core::{
     Catalog,
     Direction::{East, West},
     Item::{Bandage, Battery, Jacket},
-    Load, MapSpec, Outcome, Point, Survivor, World,
+    Load, MapSpec, Outcome, PickupGear, PickupProblem, Point, Survivor, Wave, World, WorldNews,
 };
 use serde_json::json;
 
@@ -326,4 +326,176 @@ fn gear_previews_share_the_storage_check_with_equipment_changes() {
     assert_eq!(w.apply(ToggleGear(bar)), Outcome::Stowed(bar));
     assert_eq!((w.weapon_instance(), w.elapsed_moves()), (None, 328));
     assert_eq!(w.gear_change(1), Outcome::Wielded(bar));
+}
+
+/// A floor with three squares, with anvils of 54 kg and a bag for them. The
+/// survivor can carry 45 kg well.
+fn anvils<'a>(data: &'a Catalog, release: Option<&str>, traits: &[&str], count: u32) -> World<'a> {
+    let mut w = world(data, json!({"rows":["..."],"fill_ter":"t_floor"}));
+    let wave = release.map_or(Some(Wave::CURRENT), Wave::of_release);
+    w.enable_wave(wave.unwrap()).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_mutations(traits).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_environment(crt_core::Calendar::default(), 42)
+        .unwrap();
+    let bag = w.place_single_by_id(p(1), "backpack").unwrap();
+    w.set_manual_pickup(true);
+    let worn = w.apply(crt_core::Action::EquipPickup(bag, PickupGear::Wear));
+    assert!(matches!(worn, Outcome::Worn(_)), "{worn:?}");
+    if count > 0 {
+        w.place_item_by_id(p(1), "anvil", count).unwrap();
+    }
+    w.take_news();
+    w
+}
+
+fn real_data() -> Catalog {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    Catalog::load(&root).unwrap()
+}
+
+fn floor_ids(w: &World) -> Vec<u64> {
+    w.ground_instances_at(p(1)).map(|it| it.id).collect()
+}
+
+/// BN refuses an item only above four times the capacity, and says once that
+/// the load is too much. What: the limit, the message and the automatic
+/// pickup. Why: CRT refused everything above the capacity itself. How: take
+/// four anvils one by one, walk onto four, and do the same in a game of
+/// release 0.210.0.
+#[test]
+fn a_pickup_goes_up_to_four_times_the_capacity() {
+    let data = real_data();
+    let mut w = anvils(&data, None, &[], 4);
+    let ids = floor_ids(&w);
+    let mut said = 0;
+    for &id in &ids[..3] {
+        assert_eq!(w.pickup_problem(id), None);
+        assert!(matches!(w.apply(Pickup(id)), Outcome::PickedUp(_)));
+        let news = w.take_news();
+        said += news
+            .iter()
+            .filter(|n| **n == WorldNews::Overburdened)
+            .count();
+    }
+    assert_eq!(said, 1, "only the first anvil crosses the capacity");
+    assert_eq!(w.pickup_problem(ids[3]), Some(PickupProblem::TooHeavy));
+    assert_eq!(w.apply(Pickup(ids[3])), Outcome::TooHeavy);
+
+    // A step takes no more than that, and with the option of the player no
+    // more than the capacity.
+    for (limited, left) in [(false, 1), (true, 4)] {
+        let mut w = anvils(&data, None, &[], 0);
+        w.set_manual_pickup(false);
+        w.set_pickup_limit_capacity(limited).unwrap();
+        for _ in 0..4 {
+            w.place_single_by_id(p(1), "anvil").unwrap();
+        }
+        assert_eq!(w.apply(Step(East)), Outcome::Moved);
+        assert_eq!(floor_ids(&w).len(), left, "limited: {limited}");
+        assert!(w.last_pickup_blocked());
+        assert_eq!(w.take_news().contains(&WorldNews::Overburdened), !limited);
+    }
+
+    let mut old = anvils(&data, Some("0.210.0"), &[], 1);
+    let id = floor_ids(&old)[0];
+    assert_eq!(old.apply(Pickup(id)), Outcome::TooHeavy);
+    old.set_dangerous_pickups(true);
+    assert!(matches!(old.apply(Pickup(id)), Outcome::PickedUp(_)));
+    assert!(old.take_news().is_empty());
+}
+
+/// BN `burn_move_stamina` hurts a survivor who walks with too much weight and
+/// has no breath left or a bad back. What: who feels it, and the bound of one
+/// pain for 800 grams. Why: the higher limit must not come without its costs.
+/// How: walk to and fro with anvils, and count the messages and the pain.
+#[test]
+fn too_much_weight_strains_the_body_up_to_a_bound() {
+    let data = real_data();
+    let walk = |release, traits: &[&str], count: u32, steps: u32| {
+        let mut w = anvils(&data, release, traits, count);
+        w.set_dangerous_pickups(true);
+        for id in floor_ids(&w) {
+            let taken = w.apply(Pickup(id));
+            assert!(
+                matches!(taken, Outcome::PickedUp(_)),
+                "{taken:?} {traits:?}"
+            );
+        }
+        w.take_news();
+        let load = w.load();
+        let bound = (load.weight_mg - load.capacity_mg) / 800_000;
+        let (mut strains, mut pain) = (0, 0);
+        for step in 0..steps {
+            let way = if step % 2 == 0 { East } else { West };
+            assert_eq!(w.apply(Step(way)), Outcome::Moved);
+            let news = w.take_news();
+            strains += u64::from(news.contains(&WorldNews::Strained));
+            pain = pain.max(u64::from(w.injuries().unwrap().pain()));
+        }
+        (strains, pain, bound)
+    };
+    // A bad back also lowers the capacity. The pain stops at the excess weight.
+    let (strains, pain, bound) = walk(None, &["BADBACK"], 1, 900);
+    assert_eq!(pain, bound);
+    assert!(strains > bound && (20..70).contains(&strains), "{strains}");
+    // A healthy back feels nothing until the breath is gone.
+    assert_eq!(walk(None, &[], 1, 100).0, 0);
+    let (strains, pain, _) = walk(None, &[], 3, 100);
+    assert!(strains > 5 && pain > 5, "{strains} {pain}");
+    let numb = walk(None, &["BADBACK", "NOPAIN"], 1, 300);
+    assert!(numb.0 > 0 && numb.1 == 0, "{numb:?}");
+    let old = walk(Some("0.210.0"), &["BADBACK"], 2, 100);
+    assert_eq!((old.0, old.1), (0, 0));
+}
+
+/// What: a survivor with an anvil, over the plain capacity, fills a carried bag,
+/// a magazine, a gun and a bottle from the floor. What comes out of a gun falls
+/// down. Why: BN puts things in and reloads without a look at the weight, and
+/// `i_add_or_drop` keeps no more than the capacity. How: do each once now and in
+/// a game of release 0.211.0, which refused the first and kept the second.
+#[test]
+fn only_what_comes_out_of_a_thing_is_weighed() {
+    let data = real_data();
+    for (release, unweighed) in [(None, true), (Some("0.211.0"), false)] {
+        let mut w = anvils(&data, release, &[], 1);
+        let anvil = floor_ids(&w)[0];
+        let gives = ["bag_canvas", "glock_19", "glockmag", "bottle_plastic"];
+        let [bag, gun, empty, bottle] = gives.map(|id| {
+            let id = w.place_single_by_id(p(1), id).unwrap();
+            let taken = w.apply(Pickup(id));
+            assert!(matches!(taken, Outcome::PickedUp(_)), "{taken:?}");
+            id
+        });
+        assert!(matches!(w.apply(Pickup(anvil)), Outcome::PickedUp(_)));
+        assert!(w.load().weight_mg > w.load().capacity_mg);
+
+        let [rock, magazine, rounds, full] = ["rock", "glockmag", "9mm", "bottle_plastic"]
+            .map(|id| w.place_single_by_id(p(1), id).unwrap());
+        let water = data.item_kind("water_clean").unwrap();
+        w.place_liquid(full, water, 2).unwrap();
+        let put = w.put_in(rock, bag);
+        assert_eq!(put.is_ok(), unweighed, "{put:?}");
+        let filled = w.reload_selected(empty, rounds, None);
+        assert_eq!(filled.is_ok(), unweighed, "{filled:?}");
+        let loaded = w.reload_selected(gun, magazine, None);
+        assert_eq!(loaded.is_ok(), unweighed, "{loaded:?}");
+        let pour = w.apply(crt_core::Action::Pour {
+            from: full,
+            to: bottle,
+        });
+        let poured = matches!(pour, Outcome::Poured(_));
+        assert_eq!(poured, unweighed, "{pour:?}");
+        if !unweighed {
+            w.reload_selected(gun, empty, None).unwrap();
+        }
+        w.unload_selected(gun).unwrap();
+        let out = if unweighed { magazine } else { empty };
+        let place = w.instance(out).unwrap().position;
+        assert_eq!(place, unweighed.then_some(p(0)), "{release:?}");
+    }
 }

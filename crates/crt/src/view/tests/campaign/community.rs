@@ -188,13 +188,13 @@ fn empty_and_hostile_dialogue_positions_are_checked() {
 }
 
 /// Read three real job types through the standard mission panel. The
-/// translated verb and the target id must fit both supported terminal sizes.
+/// translated verb and the target must fit both supported terminal sizes.
 #[test]
 fn group_visit_and_named_contacts_use_concrete_goals() {
     for (giver, ko, en, target) in [
         ("isherwood_carlos", "한 종류", "One type", "anvil"),
         ("isherwood_barry", "방문", "Visit", "dairy farm"),
-        ("isherwood_chris", "대화", "Talk to", "isherwood_barry"),
+        ("isherwood_chris", "대화", "Talk to", "Barry Isherwood"),
         ("old_guard_rep", "처치", "Eliminate", "cabin"),
     ] {
         let mut s = neighbors(&[giver]);
@@ -258,7 +258,7 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
             "{screen}"
         );
         assert!(
-            screen.contains(lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30")),
+            screen.contains(lang.text("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30")),
             "{screen}"
         );
     });
@@ -404,7 +404,7 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
         ] {
             assert!(screen.contains(text), "{text} missing in {screen}");
@@ -441,8 +441,8 @@ fn a_resident_shows_every_state_at_once() {
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
-            lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
-            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("거미줄에 덮임 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            lang.text("담즙에 눈멂 2", "Bile blindness 2"),
             lang.text("빛나는 점액 2", "Glowing goo 2"),
             lang.text("특성 Asthmatic", "Traits Asthmatic"),
             lang.text("A 수락", "A accept"),
@@ -479,7 +479,7 @@ fn a_hostile_resident_in_view_is_named_beside_the_map() {
                 assert_eq!(screen.contains(nobody(lang)), !npc.hostile, "{screen}");
                 let name = format!("X {}", npc.name);
                 assert_eq!(screen.contains(&name), npc.hostile, "{screen}");
-                let state = format!("{}   HP {}", lang.text("적대", "Hostile"), npc.hp);
+                let state = format!("{}   HP {}", lang.text("적대적", "Hostile"), npc.hp);
                 assert_eq!(screen.contains(&state), npc.hostile, "{screen}");
             });
         }
@@ -643,6 +643,61 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
     }
 }
 
+/// Open the journal first on the marked hunt map, then in the pet shop
+/// beyond it. Neither a field action nor a stale direction may hide a job.
+#[test]
+fn opening_hunt_and_visit_show_both_destinations_after_travel() {
+    use crt_core::overmap::{Building, RegionCoord};
+    let (data, maps) = populated_catalog();
+    let hunt = "MISSION_KILL_NEMESIS";
+    let visit = "MISSION_DOG_LOVER";
+    let rules = community().with_scenario_hunt(hunt).unwrap();
+    let mut game = neighbors_of(&rules, &[]);
+    let world = &mut game.mission.world;
+    world.start_scenario_mission(hunt).unwrap();
+    world.start_profession_mission(visit).unwrap();
+    world.enable_mission_events(None).unwrap();
+    world.enable_mission_rewards().unwrap();
+    let campaign = game.mission.campaign.as_mut().unwrap();
+    for (x, id) in [(1, hunt), (2, visit)] {
+        let mut route = Building::mission_route(data, maps, &rules, id, 42).unwrap();
+        campaign
+            .field_route
+            .insert(RegionCoord::new(x, 0), route.remove(0).into());
+    }
+    // Entering a destination on turn zero is part of setup. Real travel
+    // has already spent time when the player reaches the first exit.
+    game.key('.').unwrap();
+    assert!(game.mission.world.elapsed_moves() > 0);
+    for (x, directions) in [
+        (1, [("현재 구역", "Here"), ("동쪽", "East")]),
+        (2, [("서쪽", "West"), ("완료", "Complete")]),
+    ] {
+        let pos = RegionCoord::new(x, 0);
+        let building = &game.mission.campaign.as_ref().unwrap().field_route[&pos];
+        let world = &mut game.mission.world;
+        world
+            .enter_zone_at(
+                &pos.zone_id(),
+                Some(building.fresh(0).unwrap()),
+                building.gate(Direction::West).unwrap(),
+            )
+            .unwrap();
+        world.populate_residents(building.sections(0), 42).unwrap();
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            let title = lang.text("시작 임무", "Starting mission");
+            let goals: Vec<_> = screen.lines().filter(|line| line.contains(title)).collect();
+            assert_eq!(goals.len(), 2, "{screen}");
+            for (line, (ko, en)) in goals.into_iter().zip(directions) {
+                assert!(line.contains(lang.text(ko, en)), "{screen}");
+            }
+            assert!(!screen.contains(hunt), "{screen}");
+        });
+        game.key('"').unwrap();
+    }
+}
+
 /// The cabin uses a special name instead of its section ID. Inspect it in
 /// both languages and check that accepting the offer opens the eastern exit.
 #[test]
@@ -780,16 +835,16 @@ fn a_fleeing_resident_shows_fleeing_in_talk_and_threats() {
             screens(&game, |lang, screen| {
                 let note = format!(
                     "{} {left}{}",
-                    lang.text("도주 중", "Fleeing"),
+                    lang.text("도망침", "Fleeing"),
                     lang.text("초", "s")
                 );
                 assert!(screen.contains(&note), "{note} missing in {screen}");
             });
         } else {
             screens(&game, |lang, screen| {
-                let state = format!("{}   HP {hp}", lang.text("도주", "Fleeing"));
+                let state = format!("{}   HP {hp}", lang.text("도망침", "Fleeing"));
                 assert!(screen.contains(&state), "{state} missing in {screen}");
-                assert!(!screen.contains(lang.text("적대", "Hostile")), "{screen}");
+                assert!(!screen.contains(lang.text("적대적", "Hostile")), "{screen}");
             });
         }
     }

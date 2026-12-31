@@ -101,13 +101,19 @@ const DANCE_LINES: [AttackText; 10] = [
 ];
 
 const DARKMAN_LINES: [AttackText; 7] = [
-    AttackText::new("\"제발 그만해\"", "\"Stop it please\""),
-    AttackText::new("\"우리를 도와줘\"", "\"Let us help you\""),
-    AttackText::new("\"해칠 생각은 없어\"", "\"We wish you no harm\""),
-    AttackText::new("\"두려워하지 마\"", "\"Do not fear\""),
-    AttackText::new("\"도울 수 있어\"", "\"We can help you\""),
-    AttackText::new("\"우리는 우호적이야\"", "\"We are friendly\""),
-    AttackText::new("\"제발 그러지 마\"", "\"Please dont\""),
+    AttackText::new("\"제발 그만둬\"", "\"Stop it please\""),
+    AttackText::new(
+        "\"우리가 너를 도울 수 있게 해주겠니\"",
+        "\"Let us help you\"",
+    ),
+    AttackText::new(
+        "\"우리는 너를 해치려는게 아니야\"",
+        "\"We wish you no harm\"",
+    ),
+    AttackText::new("\"겁 먹지마\"", "\"Do not fear\""),
+    AttackText::new("\"우리가 널 도와줄 수 있어\"", "\"We can help you\""),
+    AttackText::new("\"우리는 네 친구가 되러 왔단다\"", "\"We are friendly\""),
+    AttackText::new("\"제발 그러지마\"", "\"Please dont\""),
 ];
 
 fn can_place_spawn(world: &World<'_>, def: Option<&crate::MonsterDefinition>, p: Point) -> bool {

@@ -1,7 +1,7 @@
 //! Vehicles are long lists of small objects. Read the usual form of a list
 //! straight from the text. Everything else, and every error, is left to the
 //! general decoder.
-use super::{Extra, Mount, VehiclePrototype, MODEL_FIELDS};
+use super::{decks::Stack, Extra, Mount, VehiclePrototype, MODEL_FIELDS};
 use crate::catalog::records::Record;
 use serde::{
     de::{Error, IgnoredAny, MapAccess, Visitor},
@@ -15,6 +15,7 @@ use std::{borrow::Cow, fmt};
 struct Entry {
     x: Option<i16>,
     y: Option<i16>,
+    z: Option<i8>,
     part: Option<String>,
     fuel: Option<String>,
     parts: Option<Vec<Part>>,
@@ -31,23 +32,28 @@ pub(super) fn read(row: Record<'_>) -> Option<(String, VehiclePrototype)> {
     let id: String = serde_json::from_str(row.get("id")?).ok()?;
     let name: Value = serde_json::from_str(row.get("name")?).ok()?;
     let tiles: Vec<Entry> = serde_json::from_str(row.get("parts")?).ok()?;
-    let mut parts = Vec::with_capacity(tiles.len());
+    let mut parts = Stack::with_capacity(tiles.len());
     for mut tile in tiles {
         let offset = [tile.x?, tile.y?];
+        let z = tile.z.unwrap_or(0);
         let list = tile.parts.take();
         for Part(entry) in list.unwrap_or_else(|| vec![Part(tile)]) {
-            parts.push(Mount {
-                part: entry.part?,
-                offset,
-                fuel: entry.fuel,
-                extra: entry.extra,
-            });
+            parts.add(
+                z,
+                Mount {
+                    part: entry.part?,
+                    offset,
+                    fuel: entry.fuel,
+                    extra: entry.extra,
+                },
+            );
         }
     }
     let name = super::text(&name).to_owned();
     let rest = row.pick(|key| !MODEL_FIELDS.contains(&key)).ok()?;
     let extra = Extra::of(&rest, MODEL_FIELDS);
-    (!id.is_empty()).then_some((id, VehiclePrototype { name, parts, extra }))
+    let vehicle = parts.prototype(name, extra).ok()?;
+    (!id.is_empty()).then_some((id, vehicle))
 }
 
 impl<'de> Deserialize<'de> for Entry {
@@ -100,6 +106,7 @@ fn members<'de, A: MapAccess<'de>>(mut map: A) -> Result<Entry, A::Error> {
         match &*key {
             "x" => entry.x = map.next_value()?,
             "y" => entry.y = map.next_value()?,
+            "z" => entry.z = map.next_value()?,
             "part" => entry.part = map.next_value()?,
             "fuel" => entry.fuel = map.next_value()?,
             "parts" => entry.parts = map.next_value()?,

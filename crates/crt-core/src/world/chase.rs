@@ -35,6 +35,7 @@ impl World<'_> {
             && !self.has_active_npcs()
             && !self.has_pursuits()
             && !self.has_parked_lead()
+            && !self.has_edge_attackers()
         {
             self.advance_injuries(remaining, self.elapsed_moves);
             self.advance_poison(remaining, self.elapsed_moves);
@@ -48,13 +49,14 @@ impl World<'_> {
         let gunners = self.monster_guns_enabled()
             && self.zombies.iter().any(|m| !self.firearms(m).is_empty());
         let timed_deaths = self.death_spawns_enabled();
+        let alarm = self.bionic_active("bio_alarm");
         let mut expiry = self.next_friendship_expiry();
         while remaining != 0 {
             let start = end - u64::from(remaining);
             // A wall-clock deadline must not overtake a bleed or field
             // tick. Otherwise keep the usual movement decision interval.
             let deadline = expiry.is_some() || !self.active_explosives().is_empty();
-            let period = if gunners || timed_deaths && deadline {
+            let period = if gunners || alarm || timed_deaths && deadline {
                 MOVES_PER_TURN - (start % SCALE) as u32
             } else {
                 MOVES_PER_TURN
@@ -120,7 +122,11 @@ impl World<'_> {
                 } else {
                     self.field_damage_to_monsters(now / SCALE, first_second);
                 }
-                if self.arcana_enabled() || self.trap_scripts_enabled() {
+                let brief = self.has_brief_actors();
+                if brief {
+                    self.expire_summons();
+                }
+                if self.arcana_enabled() || self.trap_scripts_enabled() || brief {
                     self.advance_summons(now);
                 }
                 self.advance_pursuit(now);
@@ -155,6 +161,9 @@ impl World<'_> {
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
                 if self.ridden_slot() == Some(slot) {
+                    if alarm && new_turn {
+                        self.check_motion_alarm(slot, now / SCALE);
+                    }
                     // The rider spends the action. The mount still bleeds and takes field damage above.
                     index += 1;
                     continue;
@@ -182,6 +191,9 @@ impl World<'_> {
                 }
                 if speed == 0 && !self.zombies[index].spell_effects.is_empty() {
                     self.zombies[index].credit = 0;
+                    if alarm && new_turn {
+                        self.check_motion_alarm(slot, now / SCALE);
+                    }
                     index += 1;
                     continue;
                 }
@@ -234,6 +246,9 @@ impl World<'_> {
                         }
                     }
                 }
+                if alarm && new_turn {
+                    self.check_motion_alarm(slot, now / SCALE);
+                }
                 if self
                     .zombies
                     .get(index)
@@ -250,6 +265,10 @@ impl World<'_> {
             }
             if self.spell_progression() && new_turn {
                 self.tick_monster_spells();
+            }
+            self.advance_edge_melee(start, now);
+            if self.hp == 0 {
+                return;
             }
             self.advance_pursuits(now);
             self.advance_offscreen(now);
@@ -412,7 +431,7 @@ impl World<'_> {
             let typed_attack = self.combat_enabled()
                 && self.zombies[index].stats.melee_dice_sides == 0
                 && self
-                    .monster_definition(self.zombies[index].kind)
+                    .monster_def(&self.zombies[index])
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
             let rally = self.zombies[index].rally_destination(now);
             let wander = self.wander_goal(index);
@@ -577,17 +596,7 @@ impl World<'_> {
                     zombie.credit = 0;
                     return;
                 }
-                if !zombie.spend(u32::from(zombie.stats.attack_cost)) {
-                    return;
-                }
-                let stats = zombie.stats;
-                if self.combat_enabled() {
-                    self.monster_strike(index, now, None);
-                } else {
-                    self.take_hit(stats);
-                }
-                self.start_retreat(slot, now);
-                if self.hp == 0 {
+                if !self.spend_melee_attack(index, now) || self.hp == 0 {
                     return;
                 }
             } else if gait {
@@ -661,6 +670,22 @@ impl World<'_> {
             ticket -= u64::from(weight);
         }
         unreachable!("a positive weight must contain the ticket")
+    }
+
+    pub(super) fn spend_melee_attack(&mut self, index: usize, now: u64) -> bool {
+        let actor = &mut self.zombies[index];
+        let stats = actor.stats;
+        if !actor.spend(u32::from(stats.attack_cost)) {
+            return false;
+        }
+        let slot = actor.spawn_index;
+        if self.combat_enabled() {
+            self.monster_strike(index, now, None);
+        } else {
+            self.take_hit(stats);
+        }
+        self.start_retreat(slot, now);
+        true
     }
 
     pub(super) fn take_hit(&mut self, stats: ZombieStats) {

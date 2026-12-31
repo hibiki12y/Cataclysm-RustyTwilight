@@ -65,38 +65,39 @@ impl Put {
         }
     }
 
-    /// Fill `vessel` with this liquid and return true, if CRT can keep it
-    /// there. A factory seal is not refillable but holds its first contents.
     fn pour(&mut self, data: &Catalog, vessel: &str) -> bool {
-        let sealed = || {
-            let def = data.item_definition(vessel)?;
-            let slot = def.container.filter(|slot| slot.watertight)?;
-            let liquid = data.item_definition(&self.gear.id)?;
-            let charges = self
-                .gear
-                .charges
-                .unwrap_or(u32::from(liquid.default_charges));
-            let fits = !def.count_by_charges
-                && charges > 0
-                && liquid.volume_for(charges.try_into().ok()?) <= slot.capacity_ml;
-            let sealed = !slot.seals;
-            let opens = || {
-                let opened = def.unseals_into.as_deref()?;
-                data.item_definition(opened)?
-                    .container
-                    .filter(|c| c.watertight && c.capacity_ml >= slot.capacity_ml)
-            };
-            (fits && (!sealed || opens().is_some())).then_some(sealed)
-        };
-        let Some(sealed) = sealed() else {
-            return false;
-        };
-        self.gear.container = Some(vessel.to_owned());
-        if sealed {
-            self.gear.flags.insert("bn_sealed".into());
-        }
-        true
+        pour(data, &mut self.gear, vessel)
     }
+}
+
+/// Fill `vessel` with this liquid and return true, if CRT can keep it there.
+/// A factory seal is not refillable but holds its first contents.
+pub(super) fn pour(data: &Catalog, gear: &mut StartingItem, vessel: &str) -> bool {
+    let sealed = || {
+        let def = data.item_definition(vessel)?;
+        let slot = def.container.filter(|slot| slot.watertight)?;
+        let liquid = data.item_definition(&gear.id)?;
+        let charges = gear.charges.unwrap_or(u32::from(liquid.default_charges));
+        let fits = !def.count_by_charges
+            && charges > 0
+            && liquid.volume_for(charges.try_into().ok()?) <= slot.capacity_ml;
+        let sealed = !slot.seals;
+        let opens = || {
+            let opened = def.unseals_into.as_deref()?;
+            data.item_definition(opened)?
+                .container
+                .filter(|c| c.watertight && c.capacity_ml >= slot.capacity_ml)
+        };
+        (fits && (!sealed || opens().is_some())).then_some(sealed)
+    };
+    let Some(sealed) = sealed() else {
+        return false;
+    };
+    gear.container = Some(vessel.to_owned());
+    if sealed {
+        gear.flags.insert("bn_sealed".into());
+    }
+    true
 }
 
 /// Stackable non-liquid materials (such as `paper`) that mapgen can draw with
@@ -293,6 +294,12 @@ impl Ammunition {
                 .modes
                 .into_iter()
                 .map(|(id, mode)| (id + offset, mode)),
+        );
+        self.preferred.extend(
+            incoming
+                .preferred
+                .into_iter()
+                .map(|(id, source)| (id + offset, source + offset)),
         );
         self.condition.extend(
             incoming
@@ -669,7 +676,14 @@ impl<'a> World<'a> {
             crate::catalog::GunModRules::Wear
         };
         let mut gun = data
-            .assembled_gun(kind, &self.mod_kinds(id), rules)
+            .gun_with_parts_aux(
+                kind,
+                &self.mod_kinds(id),
+                rules,
+                &[],
+                self.auxiliary_guns_enabled(),
+                self.gun_slings_enabled(),
+            )
             .map_err(|err| {
                 anyhow::anyhow!("invalid equipment for {}: {err:?}", data.item_id(kind))
             })?;

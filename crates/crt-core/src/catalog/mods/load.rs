@@ -4,10 +4,11 @@ use super::{collect_files, read_data_file, BrokenFile, ModInfo, ModPlan};
 use crate::{
     catalog::{
         optional::{self, DataFile, DataFiles, Selection},
+        options::Loader as OptionLoader,
         Header, Sources,
     },
     fingerprint::Fingerprint,
-    Catalog, MapLibrary, SpawnKind,
+    Catalog, GameOptions, MapLibrary, SpawnKind,
 };
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -15,6 +16,7 @@ use serde_json::{value::RawValue, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 #[derive(Default, Clone, Debug, Serialize)]
@@ -91,7 +93,8 @@ impl Filters {
             });
         }
         catalog.excluded_items = self.items;
-        for (id, def) in &mut catalog.monsters.definitions {
+        let mut excluded = BTreeSet::new();
+        for (id, def) in &mut Arc::make_mut(&mut catalog.monsters).definitions {
             if !self.allowed.contains(id)
                 && self.allowed_categories.is_disjoint(&def.categories)
                 && (self.blacklist.contains(id)
@@ -99,7 +102,7 @@ impl Filters {
                     || self.exclusive
                         && (!self.allowed.is_empty() || !self.allowed_categories.is_empty()))
             {
-                catalog.excluded_monsters.insert(id.clone());
+                excluded.insert(id.clone());
             }
             for rule in &self.adjustments {
                 let species = rule["species"]
@@ -139,6 +142,7 @@ impl Filters {
                 }
             }
         }
+        catalog.excluded_monsters = excluded;
         Ok(())
     }
 }
@@ -204,6 +208,15 @@ impl Catalog {
     pub fn mod_hash(&self) -> Option<u64> {
         self.mod_hash
     }
+    /// Fingerprint of the ordered mod ids, independent of their file contents.
+    pub fn mod_order_hash(&self) -> Option<u64> {
+        self.mod_hash?;
+        let mut hash = Fingerprint::new();
+        for info in &self.mod_sources {
+            hash.record(&info.id).ok()?;
+        }
+        Some(hash.finish())
+    }
     pub fn spawn_enabled(&self, kind: SpawnKind, id: &str) -> bool {
         match kind {
             SpawnKind::Item => !self.excluded_items.contains(id),
@@ -237,22 +250,15 @@ impl ModPlan {
         self.read(Some(MapLibrary::with_start_maps()))
     }
 
-    fn read(&self, maps: Option<MapLibrary>) -> Result<(Catalog, MapLibrary)> {
-        let mut sources = Sources {
-            mission_only: maps.is_none(),
-            maps,
-            ..Default::default()
-        };
-        let mut hash = Fingerprint::new();
-        let mut filters = Filters::default();
-        let mut extras = vec![];
+    /// The files of each mod in the order in which BN reads them, and whether
+    /// the core has files for interactions. DynamicDataLoader loads ordinary
+    /// content first, then interactions only for the selected targets, in the
+    /// active world's mod order.
+    #[allow(clippy::type_complexity)]
+    fn layers(&self) -> Result<(Vec<(&ModInfo, Vec<PathBuf>)>, bool)> {
         let mut layers = vec![];
         let mut interactions = vec![];
-        // The optional catalogs take the whole directory of the first mod and
-        // only add-on files of the others. Without such a base they read the disk.
-        let mut data = self.ordered[0].core.then(DataFiles::default);
-        // DynamicDataLoader loads ordinary content first, then interactions
-        // only for the selected targets, in the active world's mod order.
+        let mut core_interacts = false;
         for m in &self.ordered {
             let mut primary = vec![];
             let mut conditional: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
@@ -266,16 +272,64 @@ impl ModPlan {
                 }
             }
             layers.push((m, primary));
-            if m.core && !conditional.is_empty() {
-                data = None;
-            }
+            core_interacts |= m.core && !conditional.is_empty();
             for target in self.ids() {
                 if let Some(files) = conditional.remove(target) {
                     interactions.push((m, files));
                 }
             }
         }
-        for (layer, (m, files)) in layers.into_iter().chain(interactions).enumerate() {
+        layers.extend(interactions);
+        Ok((layers, core_interacts))
+    }
+
+    /// The game options that these mods set, without the rest of their data.
+    /// The rows of the core data are left out, because reading them takes as
+    /// long as loading the game.
+    pub fn options(&self) -> Result<GameOptions> {
+        let mut options = OptionLoader::default();
+        for (m, files) in self.layers()?.0 {
+            if m.core {
+                continue;
+            }
+            options.begin_mod(Some(&m.id));
+            for path in files {
+                let broken = || BrokenFile {
+                    mod_id: m.id.clone(),
+                    file: path.clone(),
+                };
+                let text = read_data_file(&path).with_context(broken)?;
+                if !text.contains("EXTERNAL_OPTION") {
+                    continue;
+                }
+                let rows: Value = serde_json::from_str(&text).with_context(broken)?;
+                let rows = rows
+                    .as_array()
+                    .map_or(std::slice::from_ref(&rows), Vec::as_slice);
+                for (entry, row) in rows.iter().enumerate() {
+                    if row["type"] == "EXTERNAL_OPTION" {
+                        options.add(row.clone(), &path, entry);
+                    }
+                }
+            }
+        }
+        Ok(options.finish())
+    }
+
+    fn read(&self, maps: Option<MapLibrary>) -> Result<(Catalog, MapLibrary)> {
+        let mut sources = Sources {
+            mission_only: maps.is_none(),
+            maps,
+            ..Default::default()
+        };
+        let mut hash = Fingerprint::new();
+        let mut filters = Filters::default();
+        let mut extras = vec![];
+        let (layers, core_interacts) = self.layers()?;
+        // The optional catalogs take the whole directory of the first mod and
+        // only add-on files of the others. Without such a base they read the disk.
+        let mut data = (self.ordered[0].core && !core_interacts).then(DataFiles::default);
+        for (layer, (m, files)) in layers.into_iter().enumerate() {
             sources.layer = layer;
             hash.record(m)?;
             sources.monsters.begin_layer();
@@ -313,7 +367,6 @@ impl ModPlan {
         catalog.source = Some(self.ordered[0].root.clone());
         catalog.mod_files = extras;
         catalog.files = data;
-        #[cfg(feature = "lua")]
         catalog.mod_sources.clone_from(&self.ordered);
         catalog.mod_hash = Some(hash.finish());
         maps.finish(&catalog);

@@ -12,7 +12,9 @@ mod deploy;
 mod diet;
 mod flames;
 mod healing;
+mod holster_question;
 mod homestead;
+mod item_information;
 mod item_names;
 mod levels;
 mod masks;
@@ -24,17 +26,21 @@ mod native_followups;
 mod native_grid_cables;
 mod native_horde;
 mod native_packs;
+mod native_pickup;
 mod native_residents;
 mod native_tracker;
 mod native_travel;
 mod needs;
+mod open_vessel;
 mod powers;
 mod relics;
 mod senses;
 mod special_builds;
 mod tactics;
 mod tangle;
+mod vehicle_names;
 mod vehicles;
+mod wait;
 mod weather;
 mod whistle;
 
@@ -547,6 +553,7 @@ fn a_partial_turn_is_included_in_the_midnight_preview() {
 #[test]
 fn wait_screen_does_not_hide_an_armed_grenade() {
     let mut game = campaign(Some("glock_19"));
+    arm(&mut game, "grenade");
     game.replay(";/grenade.@ddddd.~").unwrap();
     let detonation = game.mission.world.active_explosives()[0].detonate_at;
     screens(&game, |lang, screen| {

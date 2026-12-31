@@ -121,9 +121,16 @@ impl World<'_> {
             self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
         // An exo-suit fills its own charges from a UPS (`recharge_from_ups`).
         let exosuit = self.in_wave(gates::ITEMS_POWER_ARMOR) && is_exosuit(def);
-        cannot_run(def, self.cells_of(def))
-            .filter(|&why| !music && !(exosuit && why == ToolEffect::Ups))
+        let mask = self.in_wave(gates::SM_REBREATHER) && is_rebreather(def);
+        cannot_run(def, self.cells_of(def)).filter(|&why| {
+            !music && !(exosuit && why == ToolEffect::Ups) && !(mask && why == ToolEffect::Diving)
+        })
     }
+}
+
+/// Whether a running tool of this type recycles the breath of a diver.
+pub(in crate::world) fn is_rebreather(def: &ItemDefinition) -> bool {
+    def.flags.contains("REBREATHER")
 }
 
 fn is_exosuit(def: &ItemDefinition) -> bool {
@@ -167,12 +174,23 @@ fn dependency(def: &ItemDefinition) -> Option<&str> {
     })
 }
 
-fn light(def: &ItemDefinition) -> u16 {
+pub(in crate::world) fn light(def: &ItemDefinition) -> u16 {
     let flags = def.flags.iter();
     flags
         .filter_map(|f| f.strip_prefix("LIGHT_")?.parse().ok())
         .max()
         .unwrap_or(0)
+}
+
+/// Precompute all non-timed tool kinds that emit constant passive light.
+pub(in crate::world) fn fixed_tool_lights(catalog: &Catalog) -> BTreeMap<Item, u16> {
+    catalog
+        .item_entries()
+        .filter_map(|(kind, def)| {
+            let power = light(def);
+            (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
+        })
+        .collect()
 }
 
 /// Why a tool went out by itself.
@@ -190,7 +208,8 @@ fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    (cannot_run(def, cells).is_none() || crate::world::recreation::plays_music(def))
+    let special = crate::world::recreation::plays_music(def) || is_rebreather(def);
+    (cannot_run(def, cells).is_none() || special)
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
@@ -266,7 +285,7 @@ struct Step {
 
 /// Where a running tool is.
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     Carried,
     Ground(Point),
     Cargo(Point, bool),
@@ -289,6 +308,9 @@ impl World<'_> {
     pub(in crate::world) fn set_running(&mut self, id: u64, used: Option<u32>) {
         let mut state = self.item_state(id).cloned().unwrap_or_default();
         state.running = used;
+        if used.is_none() {
+            state.loaded_cell = false;
+        }
         match state.nonempty() {
             Some(state) => self.items.native.insert(id, state),
             None => self.items.native.remove(id),
@@ -462,6 +484,12 @@ impl World<'_> {
     pub(in crate::world) fn advance_running_tools(&mut self, start: u64) {
         let (from, to) = (start / SECOND, self.elapsed_moves / SECOND);
         if to == from {
+            return;
+        }
+        if !self.items.native.has_running() {
+            if self.items.native.has_cuffed() {
+                self.tick_combat_tools(from, to);
+            }
             return;
         }
         let mut steps: Vec<_> = self
@@ -655,8 +683,7 @@ impl World<'_> {
         }
         let carried = matches!(self.place(id), Some(Place::Carried));
         let name = self.item_id(kind).to_owned();
-        self.set_running(id, None);
-        self.eject_tool_cell(id);
+        self.stop_tool_power(id, next);
         match next {
             Some(to) => self.retype(id, to),
             None if cause == ToolStop::Empty && !radio => self.destroy_tool(id),
@@ -710,8 +737,7 @@ impl World<'_> {
                     off.and_then(|off| data.item_kind(off))
                 })
         });
-        self.set_running(id, None);
-        self.eject_tool_cell(id);
+        self.stop_tool_power(id, to);
         if let Some(to) = to {
             self.retype(id, to);
         }
@@ -731,12 +757,17 @@ impl World<'_> {
             return;
         }
         let cargo = self.items.cargo.contains_key(&id);
-        let batch = if cargo {
-            self.items.cargo.get_mut(&id).expect("stowed tool")
-        } else {
-            self.items.isolate(id)
+        let from = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.isolate(id).kind,
         };
-        let from = std::mem::replace(&mut batch.kind, to);
+        let batch = if cargo {
+            let batch = self.items.cargo.get_mut(&id).expect("stowed tool");
+            batch.kind = to;
+            batch
+        } else {
+            self.items.retype(id, to)
+        };
         batch.stored_charges = (capacity > 0).then_some(level.min(capacity));
         batch.damage = batch.damage.min(limit);
         let position = batch.position;
@@ -759,9 +790,10 @@ impl World<'_> {
             return;
         }
         if self.weapon_instance() == Some(id) {
-            if self.weapon_stats(to).is_none() {
+            if self.grip_stats(to).is_none() {
                 self.items.equip_weapon(None);
                 self.reset_aim();
+                self.put_away_drink(id);
             }
             let selected = self.items.attack.as_deref();
             if selected.is_some_and(|key| !self.weapon_attacks().any(|a| a.id == key)) {
@@ -822,9 +854,29 @@ impl World<'_> {
         self.change_hold(id, None);
     }
 
+    /// Remember an installed cell when starting a tool or importing a running one.
+    pub(super) fn mark_loaded_cell(&mut self, id: u64) {
+        let mut state = self.item_state(id).expect("running tool").clone();
+        state.loaded_cell = true;
+        self.items.native.insert(id, state);
+    }
+
+    /// A compatible off form keeps the same cell that was loaded before use.
+    /// A borrowed cell or one left by a disappearing tool goes outside.
+    pub(super) fn stop_tool_power(&mut self, id: u64, target: Option<Item>) {
+        let keep_in = target.filter(|_| self.item_state(id).is_some_and(|s| s.loaded_cell));
+        self.set_running(id, None);
+        self.release_tool_cell(id, keep_in);
+    }
+
     /// Move the cell that `install_magazine` put into a tool to where the tool
     /// is. A tool without a cell stays as it is.
     pub(in crate::world) fn eject_tool_cell(&mut self, id: u64) {
+        self.release_tool_cell(id, None);
+    }
+
+    /// Move the running cell exactly once, keeping its physical id and charge.
+    fn release_tool_cell(&mut self, id: u64, keep_in: Option<Item>) {
         let Some(kind) = self.tool_kind(id) else {
             return;
         };
@@ -834,6 +886,11 @@ impl World<'_> {
         let Some(Installed { id: cell, batch }) = self.items.ammo.installed.remove(&id) else {
             return;
         };
+        let socket = keep_in.and_then(|to| self.fitted_kind(to, self.toolmods(id)));
+        if socket.is_some_and(|t| t.capacity == 0 && t.cells.contains(self.item_id(batch.kind))) {
+            self.items.nested.insert(id, cell, batch);
+            return;
+        }
         let mut batch = batch;
         if self.items.cargo.contains_key(&id) {
             self.items.cargo.insert(cell, batch);
@@ -880,15 +937,20 @@ impl World<'_> {
         if active && tool {
             let used = was.map_or(0, |(used, _)| used);
             let draws = def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0;
+            let mut loaded = false;
             if self.holds_cell(id) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
                     let outer = self.items.batch(cell).map(|(_, b)| b);
                     let batch = outer.or_else(|| self.items.nested.get(cell).copied());
                     cell != id && batch.is_some_and(|b| self.tool_takes(id, b.kind))
                 })?;
+                loaded = self.items.nested.parent(cell) == Some(id);
                 self.install_cell(id, cell);
             }
             self.set_running(id, Some(used));
+            if loaded {
+                self.mark_loaded_cell(id);
+            }
             return Some(());
         }
         // A part of a charge that was drawn is paid with that probability,
@@ -901,10 +963,7 @@ impl World<'_> {
                 self.drain_running(id, 1);
             }
         }
-        self.set_running(id, None);
-        if tool {
-            self.eject_tool_cell(id);
-        }
+        self.stop_tool_power(id, Some(kind));
         Some(())
     }
 
@@ -943,29 +1002,45 @@ impl World<'_> {
             }
         }
         // A tool that never runs shines by its type, like a covered lamp.
-        let fixed: BTreeMap<Item, u16> = self
-            .items
-            .quantities
-            .iter()
-            .filter(|(_, q)| q.total > 0)
-            .filter_map(|(&kind, _)| {
-                let def = self.item_definition(kind)?;
-                let power = light(def);
-                (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
-            })
-            .collect();
-        if !fixed.is_empty() {
-            let held = fixed.iter().filter(|(&kind, _)| self.count(kind) > 0);
-            carried = held.map(|(_, &p)| p).fold(carried, u16::max);
-            ground.extend(self.items.ground_lights(&fixed));
-            ground.extend(self.items.cargo.iter().filter_map(|(&id, batch)| {
-                let &power = fixed.get(&batch.kind)?;
-                let (at, covered) = self.cargo_tile(id)?;
-                (!covered).then_some((at, power))
-            }));
-            let (nested_carried, nested_ground) = self.nested_lights(&fixed);
-            carried = carried.max(nested_carried);
-            ground.extend(nested_ground);
+        let cached = self.senses.as_ref().map(|s| &s.fixed_tool_lights);
+        let any_fixed = match cached {
+            Some(fixed) => fixed
+                .keys()
+                .any(|kind| self.items.quantities.get(kind).is_some_and(|q| q.total > 0)),
+            None => true,
+        };
+        if any_fixed {
+            let owned;
+            let fixed = match cached {
+                Some(fixed) => fixed,
+                None => {
+                    owned = self
+                        .items
+                        .quantities
+                        .iter()
+                        .filter(|(_, q)| q.total > 0)
+                        .filter_map(|(&kind, _)| {
+                            let def = self.item_definition(kind)?;
+                            let power = light(def);
+                            (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
+                        })
+                        .collect();
+                    &owned
+                }
+            };
+            if !fixed.is_empty() {
+                let held = fixed.iter().filter(|(&kind, _)| self.count(kind) > 0);
+                carried = held.map(|(_, &p)| p).fold(carried, u16::max);
+                ground.extend(self.items.ground_lights(fixed));
+                ground.extend(self.items.cargo.iter().filter_map(|(&id, batch)| {
+                    let &power = fixed.get(&batch.kind)?;
+                    let (at, covered) = self.cargo_tile(id)?;
+                    (!covered).then_some((at, power))
+                }));
+                let (nested_carried, nested_ground) = self.nested_lights(fixed);
+                carried = carried.max(nested_carried);
+                ground.extend(nested_ground);
+            }
         }
         ground.sort_unstable_by_key(|&(p, power)| (p.x, p.y, power));
         (carried, ground)
@@ -988,8 +1063,7 @@ mod tests {
         })
     }
 
-    /// A dark room with a wielded, burning torch.
-    fn torch() -> (World<'static>, u64) {
+    fn room() -> World<'static> {
         let spec: MapSpec =
             serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
                 .unwrap();
@@ -999,12 +1073,47 @@ mod tests {
         w.set_survivor(Survivor::new(data())).unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
+        w
+    }
+
+    /// A dark room with a wielded, burning torch.
+    fn torch() -> (World<'static>, u64) {
+        let mut w = room();
         let id = w
             .give_starting_item(data().item_kind("torch_lit").unwrap())
             .unwrap();
         w.items.equip_weapon(Some(id));
         w.set_running(id, Some(0));
         (w, id)
+    }
+
+    /// Breaking a lit flashlight must spill its loaded cell. Destroy the host
+    /// through the wielded weapon path and check that only the loose cell remains.
+    #[test]
+    fn a_broken_lamp_releases_its_loaded_cell() {
+        let mut w = room();
+        let lamp = w
+            .give_starting_item(data().item_kind("flashlight").unwrap())
+            .unwrap();
+        let cell = w
+            .give_starting_item(data().item_kind("light_disposable_cell").unwrap())
+            .unwrap();
+        w.load_tool_cell(lamp, cell).unwrap();
+        let slot = w
+            .item_uses()
+            .into_iter()
+            .find(|it| it.item == lamp && it.denial.is_none())
+            .unwrap()
+            .slot;
+        w.use_item(lamp, slot).unwrap();
+        assert!(w.tool_running(lamp));
+        w.items.equip_weapon(Some(lamp));
+        w.shatter_weapon_item(lamp);
+        assert!(w.instance(lamp).is_none());
+        assert_eq!(w.instance(cell).unwrap().position, None);
+        assert_eq!(w.battery(cell).unwrap().charges, 299);
+        assert!(!w.items.ammo.installed.contains_key(&lamp));
+        assert!(w.items.nested.get(cell).is_none());
     }
 
     /// A tool that goes out in the second of a fight leaves what the fight
@@ -1087,12 +1196,14 @@ mod tests {
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
                 UseRule::Heal(_) | UseRule::Cauterize(_) => return None,
                 UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => return None,
+                UseRule::ChangeScent(_) => return None,
                 UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => return None,
                 UseRule::Firestarter(_) => return None,
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,
                 UseRule::DeployFurn { .. }
                 | UseRule::DeployTent(_)
                 | UseRule::DelayedTransform(_)
+                | UseRule::Bomb(_)
                 | UseRule::Untyped
                 | UseRule::Invalid(_) => return None,
             };
@@ -1327,12 +1438,14 @@ mod tests {
                         | UseRule::Unpack(_)
                         | UseRule::AmmoBelt(_)
                         | UseRule::RevealMap(_)
+                        | UseRule::ChangeScent(_)
                         | UseRule::ManualNoise(_)
                         | UseRule::PassiveNoise(_)
                         | UseRule::Firestarter(_)
                         | UseRule::DeployFurn { .. }
                         | UseRule::DeployTent(_)
                         | UseRule::DelayedTransform(_)
+                        | UseRule::Bomb(_)
                         | UseRule::Untyped
                         | UseRule::Invalid(_) => return false,
                     };

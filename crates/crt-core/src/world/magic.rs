@@ -13,7 +13,10 @@ pub(super) use teaching::{experience_for_level, experience_modifier};
 mod summons;
 mod targeting;
 mod terrain;
-use super::{Outcome, World};
+use super::{
+    disturbed::{Disturbed, WorkSpan},
+    Outcome, World,
+};
 use crate::crafting::RecipeCatalog;
 use crate::{
     random::Random, BodyPart, DamageReport, DamageUnit, MonsterAttitude, Point, Side, Spell,
@@ -27,7 +30,7 @@ pub(in crate::world) use rites::Conjured;
 pub use rites::SpellReach;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-pub(super) use summons::Summon;
+pub(super) use summons::{phantom, Summon};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -285,7 +288,7 @@ impl<'a> World<'a> {
         let def = data
             .definition_for_item(item.kind)
             .context("unknown spellbook")?;
-        let spell = data.spell(id).context("unknown spell")?;
+        ensure!(data.spell(id).is_some(), "unknown spell");
         self.ensure_focus()?;
         ensure!(
             self.hp > 0
@@ -294,28 +297,47 @@ impl<'a> World<'a> {
                 && def.teaches_spells.iter().any(|s| s == id),
             "cannot learn this spell"
         );
-        let before = self.elapsed_moves;
         let moves = self.spell_study_time(id).context("unavailable spell")?;
+        self.read_spell_chapter(book_id, id, WorkSpan::new(self.elapsed_moves, moves))
+    }
+
+    pub(super) fn read_spell_chapter(
+        &mut self,
+        book_id: u64,
+        id: &str,
+        mut span: WorkSpan,
+    ) -> Result<bool> {
+        let data = self.map.catalog();
+        let spell = data.spell(id).context("unknown spell")?;
+        let book = self.instance(book_id).context("unknown spellbook")?;
+        let def = data
+            .definition_for_item(book.kind)
+            .context("unknown spellbook")?;
+        let before = self.elapsed_moves;
         let practice = self.learned_spell_level(id).is_some();
-        self.reset_aim();
-        self.running = false;
-        self.advance_tending_activity(moves)?;
-        let learned = self.hp > 0
-            && self.can_read_spellbook()
-            && self.damage_taken == 0
-            && self.blocked_damage == 0
-            && self.elapsed_moves - before == u64::from(moves);
+        let read = self.read_chapter(&mut span)?;
+        let learned = read && self.can_read_spellbook();
         if practice {
-            self.practice_spell(spell, (self.elapsed_moves - before) / 100);
+            // Whole turns since the start, less those of the earlier parts.
+            let turns = |to: u64| (to - span.began()) / 100;
+            self.practice_spell(spell, turns(self.elapsed_moves) - turns(before));
         } else if learned {
             let state = self.magic.as_mut().expect("magic enabled");
             state.known.insert(id.to_owned(), 0);
             if let Some(p) = &mut state.progression {
                 p.xp.insert(id.to_owned(), 0);
-                p.study_moves.insert(id.to_owned(), moves);
+                p.study_moves.insert(id.to_owned(), span.moves());
             }
             state.studied.insert(id.to_owned(), def.id.clone());
-            self.finish_spellbook(id, before, moves)?;
+            self.finish_spellbook(id, span.began(), span.moves())?;
+        }
+        // Without light the whole time has passed for nothing.
+        if !read {
+            self.pause_work(Disturbed::Spell {
+                book: book_id,
+                spell: id.to_owned(),
+                span,
+            });
         }
         Ok(learned)
     }

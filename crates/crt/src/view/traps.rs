@@ -3,7 +3,7 @@ use super::{fit_name, Language, Mission, Place, View, AMBER, DANGER, MINT};
 use crt_core::{Trap, TrapOutcome};
 
 impl Language {
-    pub(super) fn trap_name(self, trap: &Trap) -> &str {
+    pub(crate) fn trap_name(self, trap: &Trap) -> &str {
         let name = if trap.name.is_empty() {
             trap.id.as_str()
         } else {
@@ -63,7 +63,7 @@ impl Language {
             "tr_sprinkler" => "스프링클러",
             "tr_manhack_hatch" => "맨핵 출입구",
             "tr_tesla_wire" => "테슬라 전선",
-            _ => name,
+            _ => self.creation_fallback("trap", name, false),
         };
         self.text(ko, name)
     }
@@ -89,8 +89,18 @@ impl View {
             Misfire => (DANGER, tr("해체 중 발동", "Triggered while disarming")),
         };
         let p = event.position;
+        let [x, y] = if let Some(zone) = event.zone.as_deref() {
+            let [x, y, _] = game.world.zone_map(zone)?.absolute_position(p)?;
+            let [ox, oy, _] = game
+                .world
+                .map()
+                .absolute_position(crt_core::Point { x: 0, y: 0 })?;
+            [x - ox, y - oy]
+        } else {
+            [i32::from(p.x), i32::from(p.y)]
+        };
         let name = self.language.trap_name(trap);
-        let mut text = format!("{what}  {name}  {},{}", p.x, p.y);
+        let mut text = format!("{what}  {name}  {x},{y}");
         if let Some(effect) = event.effect {
             use crt_core::TrapEffect::*;
             let detail = match effect {
@@ -108,7 +118,7 @@ impl View {
                     "A loose tile! Water starts to flood the room.",
                 ),
                 RockShift => tr(
-                    "바위가 갈리며 움직이는 소리가 들립니다.",
+                    "돌이 움직이며 갈리는 소리가 들립니다",
                     "You hear the grinding of shifting rock.",
                 ),
             };
@@ -119,7 +129,7 @@ impl View {
                     color = AMBER;
                     detail.to_owned()
                 }
-                _ => format!("{detail}  {name}  {},{}", p.x, p.y),
+                _ => format!("{detail}  {name}  {x},{y}"),
             };
             match effect {
                 Shock => text.push_str("  -100 kJ"),
@@ -132,7 +142,7 @@ impl View {
                 tr("회수", "Recovered"),
                 event.recovered
             ));
-        } else if game.world.can_disarm_trap(p) {
+        } else if event.zone.is_none() && game.world.can_disarm_trap(p) {
             text.push_str(place.keys(tr("   | 방향 Y 해체", "   | dir Y disarm")));
         }
         Some(self.paint(color, fit_name(&text, width)))

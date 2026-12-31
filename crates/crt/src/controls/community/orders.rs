@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use crt_core::community::{AllyRule, Duty, Handover, Order, OrderRefusal, RuleEdit, Rules, Who};
 
 use super::super::{
+    care::names,
     panels::{Deed, PanelDef, Step},
     Session,
 };
@@ -13,6 +14,7 @@ use crate::{
     view::{
         community::orders::{gear_list, gear_refusal, orders_list},
         marks::Tone,
+        names::resident_names,
     },
 };
 
@@ -68,7 +70,7 @@ fn order_refusal_message(refusal: OrderRefusal) -> Message {
         ),
         OrderRefusal::Unreachable => Message::new(
             Tone::Warn,
-            "그곳에는 갈 수 없다.",
+            "해당 목적지에 도달할 수 있는 경로가 없습니다.",
             "This destination can't be reached.",
         ),
         OrderRefusal::Aboard => Message::new(
@@ -187,18 +189,21 @@ fn handle_command(game: &mut Session, who: Who, name: Option<String>, deed: &Dee
         }
     }
     let world = &mut game.mission.world;
+    let name = name.map(|name| resident_names(world, &name));
     match world.command(who, order) {
         Ok(report) => {
             let (mut ko, mut en) = match (&name, order) {
-                (Some(n), Order::Go(_)) => {
-                    (format!("{n}, 저기로 가!"), format!("Move there, {n}!"))
+                (Some([n_ko, n]), Order::Go(_)) => {
+                    (format!("{n_ko}, 저기로 가!"), format!("Move there, {n}!"))
                 }
                 (None, Order::Go(_)) => ("모두 저기로 가!".into(), "Everyone move there!".into()),
-                (Some(n), Order::Guard) => {
-                    (format!("{n}, 여기를 지켜!"), format!("Guard here, {n}!"))
+                (Some([n_ko, n]), Order::Guard) => {
+                    (format!("{n_ko}, 여기를 지켜!"), format!("Guard here, {n}!"))
                 }
                 (None, Order::Guard) => ("모두 여기를 지켜!".into(), "Everyone guard here!".into()),
-                (Some(n), Order::Follow) => (format!("{n}, 따라와!"), format!("Follow me, {n}!")),
+                (Some([n_ko, n]), Order::Follow) => {
+                    (format!("{n_ko}, 따라와!"), format!("Follow me, {n}!"))
+                }
                 (None, Order::Follow) => ("모두 따라와!".into(), "Everyone follow me!".into()),
                 (_, Order::Danger) => (
                     "위험해! 깨어 있고, 곁에 있고, 문을 열지 마!".into(),
@@ -234,28 +239,17 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if !world.obeys_player(npc_id) {
         bail!("no such companion");
     }
-    let name = world
-        .npc(npc_id)
-        .map(|n| n.name.clone())
-        .unwrap_or_default();
+    let name = world.npc(npc_id).map_or("", |n| &n.name);
+    let [name_ko, name] = resident_names(world, name);
     let carried_by_npc = world
         .npc(npc_id)
         .and_then(|n| n.gear.as_ref())
         .is_some_and(|g| g.ids().any(|id| id == item_id));
-    let item_name = |world: &crt_core::World<'_>, kind: crt_core::Item| {
-        world
-            .item_definition(kind)
-            .map(|d| d.name.clone())
-            .unwrap_or_else(|| world.item_id(kind).to_owned())
-    };
     if carried_by_npc {
         if !matches!(deed, Deed::Act('.')) {
             bail!("no such action");
         }
-        let item_name = world
-            .cargo_item(item_id)
-            .map(|c| item_name(world, c.kind))
-            .unwrap_or_default();
+        let [item_ko, item_en] = names(world, world.cargo_item(item_id).map(|c| c.kind));
         if let Err(refusal) = world.take_from_companion(npc_id, item_id) {
             let (ko, en) = gear_refusal(refusal);
             game.tell(Message::new(Tone::Warn, &ko, &en));
@@ -263,8 +257,8 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
         game.tell(Message::new(
             Tone::Good,
-            &format!("{item_name} 돌려받음"),
-            &format!("You take {item_name}"),
+            &format!("{item_ko} 돌려받음"),
+            &format!("You take {item_en}"),
         ));
         return Ok(Step::Changed);
     }
@@ -274,10 +268,7 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Act('a') => Handover::Wear,
         _ => bail!("no such action"),
     };
-    let item_name = world
-        .instance(item_id)
-        .map(|it| item_name(world, it.kind))
-        .unwrap_or_default();
+    let [item_ko, item_en] = names(world, world.instance(item_id).map(|it| it.kind));
     if let Err(refusal) = world.give_companion(npc_id, item_id, how) {
         let (ko, en) = gear_refusal(refusal);
         game.tell(Message::new(Tone::Warn, &ko, &en));
@@ -290,8 +281,8 @@ fn choose_gear(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     game.tell(Message::new(
         Tone::Good,
-        &format!("{name}: {item_name} {ko_verb}"),
-        &format!("{name} {en_verb} {item_name}"),
+        &format!("{name_ko}: {item_ko} {ko_verb}"),
+        &format!("{name} {en_verb} {item_en}"),
     ));
     Ok(Step::Changed)
 }
@@ -368,6 +359,30 @@ mod tests {
                 let rendered = panels::rows(&gear, cols, rows);
                 assert!(!rendered.is_empty());
             }
+        }
+    }
+
+    /// What: the lines about gear that changes hands name it in Korean. Why:
+    /// they had the English name of the data in both languages. How: give a
+    /// hammer to a companion, take it back and read the Korean of both lines.
+    #[test]
+    fn a_handover_has_the_korean_name_of_the_item() {
+        let (mut game, id) = companion_session(Wave::CURRENT);
+        assert!(game.mission.world.obeys_player(id));
+        let world = &mut game.mission.world;
+        let here = world.player();
+        let hammer = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|dir| here.neighbor(dir))
+            .find_map(|at| world.place_single_by_id(at, "hammer").ok())
+            .unwrap();
+        world.apply(crt_core::Action::Pickup(hammer));
+        assert_eq!(world.instance(hammer).unwrap().position, None);
+        let row = u64::from(id) * GEAR_SHIFT + hammer;
+        for (key, done) in [('e', "망치 듦"), ('.', "망치 돌려받음")] {
+            let step = choose_gear(&mut game, row, &Deed::Act(key));
+            let line = game.report.as_ref().unwrap().text(Language::Ko);
+            assert!(step.is_ok() && line.contains(done), "{line}");
         }
     }
 

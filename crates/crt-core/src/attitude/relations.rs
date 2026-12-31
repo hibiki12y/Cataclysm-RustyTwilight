@@ -48,15 +48,21 @@ impl Relations {
 
     /// The relation is directed: what `source` thinks of `target`.
     pub(crate) fn between(&self, source: &str, target: &str) -> FactionRelation {
+        if self.table.is_empty() {
+            return if source == target && !source.is_empty() {
+                FactionRelation::Friendly
+            } else {
+                FactionRelation::ByMood
+            };
+        }
         let known = |name: &str| self.index.get(name).copied();
-        if source == target && !source.is_empty() && known(source).is_none() {
+        let from = known(source);
+        if source == target && !source.is_empty() && from.is_none() {
             return FactionRelation::Friendly;
         }
-        let root = known("");
-        match known(source).or(root).zip(known(target).or(root)) {
-            Some((from, to)) => self.table[from * self.index.len() + to],
-            None => FactionRelation::ByMood,
-        }
+        // The name of the root faction is empty and comes first.
+        let (from, to) = (from.unwrap_or(0), known(target).unwrap_or(0));
+        self.table[from * self.index.len() + to]
     }
 
     /// Changes when a save would meet other relations.

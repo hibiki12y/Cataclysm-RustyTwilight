@@ -13,134 +13,118 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <div id="app" class="app-shell">
-      <header class="hud-bar">
-        <div class="hud-row hud-primary">
-          <div class="brand">
-            <span class="brand-mark" aria-hidden="true"></span>
-            <span class="brand-name">RUSTY TWILIGHT</span>
-            <span id="role-badge" class="badge badge-player">PLAYER</span>
-          </div>
+    <div id="app" class="app-shell" data-sidebar-style="labels">
+      <main id="main-grid" class="main-grid">
+        <section id="viewport-pane" class="viewport-pane">
+          <canvas id="map-canvas"></canvas>
 
-          <div class="hud-stats">
-            <span id="hud-clock" class="stat-chip mono">—</span>
-            <span id="hud-seed" class="stat-chip stat-muted mono"></span>
-            <div class="gauge" id="gauge-hp">
-              <div class="gauge-head">
-                <span id="hp-label">HP</span>
-                <span id="hp-value" class="mono">0/0</span>
-              </div>
-              <div class="gauge-track"><div id="hp-fill" class="gauge-fill fill-aqua"></div></div>
-            </div>
-            <div class="gauge" id="gauge-stamina" hidden>
-              <div class="gauge-head">
-                <span id="stamina-label">STA</span>
-                <span id="stamina-value" class="mono">0/0</span>
-              </div>
-              <div class="gauge-track"><div id="stamina-fill" class="gauge-fill fill-amber"></div></div>
-            </div>
-            <span id="hud-power" class="stat-chip mono" hidden></span>
-            <span id="hud-mana" class="stat-chip mono" hidden></span>
-            <span id="hud-pace" class="stat-chip"></span>
-            <div id="hud-needs" class="needs-strip" hidden>
-              <span id="need-hunger" class="need-item mono"></span>
-              <span id="need-thirst" class="need-item mono"></span>
-              <span id="need-fatigue" class="need-item mono"></span>
-            </div>
-          </div>
-
-          <div class="hud-controls">
-            <button id="btn-lobby" class="control-btn" type="button" hidden>로비</button>
-            <button id="btn-logout" class="control-btn" type="button" hidden>로그아웃</button>
-            <select id="tileset-select" class="control-select" title="Tileset (F6)"></select>
-            <select id="lang-select" class="control-select control-select-compact" title="Language (F2)"></select>
+          <div id="utility-strip" class="utility-strip" role="group" hidden>
+            <span id="hud-seed" class="strip-seed mono"></span>
+            <select id="tileset-select" class="control-select"></select>
+            <select id="lang-select" class="control-select control-select-compact"></select>
             <div class="control-group">
-              <button id="zoom-out" class="control-btn icon-btn" type="button" title="Zoom out">−</button>
-              <span id="zoom-value" class="zoom-readout mono">48px</span>
-              <button id="zoom-in" class="control-btn icon-btn" type="button" title="Zoom in">+</button>
+              <button id="zoom-out" class="control-btn icon-btn" type="button">−</button>
+              <span id="zoom-value" class="zoom-readout mono">32px</span>
+              <button id="zoom-in" class="control-btn icon-btn" type="button">+</button>
             </div>
-            <button id="camera-toggle" class="control-btn" type="button" title="Camera mode (F5)">Follow</button>
-            <button id="camera-center" class="control-btn" type="button" title="Center camera (Home)">Center</button>
-            <label id="volume-control" class="volume-control" title="Volume">
+            <button id="camera-toggle" class="control-btn" type="button">추적 (F5)</button>
+            <button id="camera-center" class="control-btn" type="button">중앙</button>
+            <label id="volume-control" class="volume-control">
               <span id="volume-icon" aria-hidden="true">♪</span>
               <input id="volume-slider" type="range" min="0" max="100" step="5" value="50" />
             </label>
+            <button id="btn-strip-help" class="control-btn" type="button">?</button>
+            <button id="btn-strip-menu" class="control-btn" type="button">Esc</button>
           </div>
-        </div>
 
-        <div class="hud-row hud-secondary">
-          <div id="hud-objective" class="objective-line"></div>
-          <div id="hud-warnings" class="warnings-strip"></div>
-        </div>
-      </header>
-
-      <main class="main-grid">
-        <section id="viewport-pane" class="viewport-pane" aria-label="Game viewport">
-          <canvas id="map-canvas"></canvas>
           <div id="cursor-banner" class="cursor-banner" hidden></div>
+
+          <div id="look-overlay" class="look-overlay" hidden>
+            <div class="look-overlay-head">
+              <span id="inspect-title" class="bn-fg-yellow">LOOK</span>
+              <span id="inspect-coords" class="bn-fg-gray"></span>
+            </div>
+            <div id="inspect-text" class="look-overlay-body"></div>
+          </div>
+
+          <div id="viewport-footer" class="viewport-footer" hidden>
+            <span id="notice-text" class="notice-text"></span>
+            <div id="route-bar" class="route-bar" hidden>
+              <span id="route-text" class="mono bn-fg-lcyan"></span>
+              <button id="btn-walk" class="control-btn btn-accent" type="button">Walk</button>
+              <button id="btn-stop" class="control-btn" type="button">Stop</button>
+            </div>
+          </div>
+
           <div id="screen-modal" class="viewport-modal" hidden></div>
           <div id="list-modal" class="viewport-modal" hidden></div>
           <div id="status-banner" class="status-banner" hidden></div>
         </section>
 
-        <aside class="sidebar">
-          <section class="side-section">
-            <div class="section-head">
-              <span id="inspect-title">INSPECT</span>
-              <span id="inspect-coords" class="mono muted"></span>
+        <aside id="bn-sidebar" class="sidebar">
+          <section id="goal-panel" class="goal-panel" hidden></section>
+          <section id="look-sheet" class="look-sheet" hidden></section>
+          <div id="bn-hint-row" class="bn-hint-row">
+            <div class="bn-hint-links">
+              <button id="hint-layout" class="hint-btn" type="button">} 키: 사이드바 설정 열기</button>
             </div>
-            <div id="inspect-text" class="inspect-body"></div>
+            <div class="bn-hint-meta">
+              <button id="hint-help" class="hint-btn" type="button">?</button>
+              <button id="hint-menu" class="hint-btn" type="button">Esc</button>
+              <button id="btn-lobby" class="hint-btn" type="button" hidden>로비</button>
+              <button id="btn-logout" class="hint-btn" type="button" hidden>로그아웃</button>
+              <span id="role-badge" class="badge badge-player" hidden>PLAYER</span>
+              <button
+                id="utility-toggle"
+                class="hint-btn"
+                type="button"
+                aria-expanded="false"
+                aria-controls="utility-strip"
+              >≡</button>
+            </div>
+          </div>
+
+          <div id="survivor-row" class="survivor-row" hidden>
+            <button id="btn-character" type="button" class="hint-btn"></button>
+            <button id="btn-actions" type="button" class="hint-btn"></button>
+          </div>
+          <section id="bn-limbs" class="bn-block bn-limbs"></section>
+          <section id="bn-char" class="bn-block bn-char"></section>
+          <section id="bn-mana" class="bn-block bn-mana" hidden></section>
+          <section id="bn-stats" class="bn-block bn-stats" hidden></section>
+
+          <section id="bn-loc-block" class="bn-block bn-loc-block">
+            <div id="bn-loc-lines" class="bn-loc-lines">
+              <div id="bn-place" class="bn-loc-row"></div>
+              <div id="bn-coords" class="bn-loc-row"></div>
+              <div id="bn-env" class="bn-env-lines"></div>
+            </div>
+            <div id="bn-overmap" class="bn-overmap" hidden></div>
           </section>
 
-          <section class="side-section side-actions">
-            <div class="section-head">
-              <span id="actions-title">ACTIONS</span>
-              <span id="player-coords" class="mono muted"></span>
-            </div>
-            <div id="actions-grid" class="actions-grid"></div>
-          </section>
+          <section id="bn-wield" class="bn-block bn-wield"></section>
+          <section id="bn-carry" class="bn-block bn-carry" hidden></section>
+          <section id="bn-needs" class="bn-block bn-needs"></section>
+          <section id="bn-sound" class="bn-block bn-sound" hidden></section>
+          <section id="bn-alerts" class="bn-block bn-alerts" hidden></section>
+          <section id="bn-vehicle" class="bn-block bn-vehicle" hidden></section>
 
-          <section class="side-section side-log">
-            <div class="section-head">
-              <span id="log-title">LOG</span>
-            </div>
+          <section id="bn-log-section" class="bn-block bn-log-section">
+            <button id="log-title" class="bn-log-head" type="button">기록 (P)</button>
             <ul id="message-log" class="message-log"></ul>
           </section>
 
-          <section class="side-section side-slots">
-            <div class="section-head">
-              <span id="slots-title">SAVES</span>
-              <span id="slots-active" class="mono muted"></span>
-            </div>
-            <div id="slots-row" class="slots-row"></div>
-            <div id="slots-pending" class="slots-pending" hidden></div>
-            <div class="sys-buttons">
-              <button id="btn-save" class="control-btn btn-accent" type="button">Save</button>
-              <button id="btn-load" class="control-btn" type="button">Load</button>
-              <button id="btn-restart" class="control-btn btn-warn" type="button">Restart</button>
-              <button id="btn-quit" class="control-btn btn-danger" type="button">Quit</button>
-            </div>
-          </section>
+          <section id="bn-compass" class="bn-block bn-compass" hidden></section>
+          <canvas id="bn-map" class="bn-map" width="336" height="336" aria-hidden="true"></canvas>
         </aside>
       </main>
-
-      <footer class="footer-bar">
-        <div class="footer-left">
-          <div id="notice-text" class="notice-text"></div>
-          <div id="hint-text" class="hint-text muted"></div>
-        </div>
-        <div id="route-bar" class="route-bar" hidden>
-          <span id="route-text" class="mono aqua"></span>
-          <button id="btn-walk" class="control-btn btn-accent" type="button">Walk</button>
-          <button id="btn-stop" class="control-btn" type="button">Stop</button>
-        </div>
-      </footer>
     </div>
 
     <div id="slot-modal" class="overlay-backdrop" hidden></div>
     <div id="help-modal" class="overlay-backdrop overlay-help" hidden></div>
     <div id="menu-modal" class="overlay-backdrop overlay-menu" hidden></div>
-    <div id="lesson-modal" class="overlay-backdrop overlay-lesson" hidden></div>
+    <div id="log-modal" class="overlay-backdrop overlay-log" hidden></div>
+    <div id="action-menu-modal" class="overlay-backdrop overlay-actions" hidden></div>
     <div id="question-modal" class="overlay-backdrop overlay-top" hidden></div>
 
     <script type="module" src="app.js"></script>

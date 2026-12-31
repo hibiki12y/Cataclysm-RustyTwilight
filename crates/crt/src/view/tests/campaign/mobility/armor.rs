@@ -52,7 +52,7 @@ fn armor_is_a_separate_slot_and_returns_to_the_pet_tile() {
     let mut s = kennel("suit", false);
     let initial = s.mission.clone();
     s.replay("_6").unwrap();
-    shows(&s, &[("A 가방", "A Bag"), ("I 방어구", "I Armor")]);
+    shows(&s, &[("A 가방", "A Bag"), ("I 보호구", "I Armor")]);
     let previous = s.mobility.clone();
     s.key('i').unwrap();
     armor_keys(&s, "i[].");
@@ -146,7 +146,7 @@ fn removing_and_refitting_native_armor_preserves_one_copy() {
         ],
     );
     s.replay("._6i").unwrap();
-    shows(&s, &[("바닥", "Ground"), ("방어구 입히기", "Equip armor")]);
+    shows(&s, &[("지면", "Ground"), ("방어구 입히기", "Equip armor")]);
     let Some(PetArmorAction::Equip(id)) = s.mobility.armor.unwrap().action else {
         panic!("missing dropped armor")
     };

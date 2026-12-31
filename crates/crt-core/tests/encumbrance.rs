@@ -154,3 +154,57 @@ fn mouth_encumbrance_is_tracked_for_mask_gas() {
     assert!(w.site_encumbrance(BodySite::Mouth) > 0);
     assert_eq!(w.apply(Action::Shout), Outcome::Shouted);
 }
+
+/// What: garments on one layer count again except for the heaviest, and a
+/// garment under its place counts on every layer up to the one below it.
+/// Why: BN `layer_item` prints this as the `+n` of the character sheet, and
+/// the total slows blows and steps.
+/// How: wear synthetic garments on the torso, read the penalty after each,
+/// move the undershirt out over the coat, and compare with wave 2.
+#[test]
+fn garments_on_one_layer_add_a_penalty() {
+    let garment = |id: &str, burden: u32, flags: &[&str]| {
+        json!({"type":"ARMOR","id":id,"name":id,"symbol":"[","weight":"200 g","volume":"1 L",
+            "material":["cloth"],"material_thickness":1,"warmth":5,
+            "covers":["torso"],"coverage":90,"encumbrance":burden,"flags":flags})
+    };
+    let data = synthetic(json!([
+        garment("shirt", 4, &[]),
+        garment("vest", 25, &[]),
+        garment("compact", 6, &["COMPACT"]),
+        garment("undershirt", 0, &["SKINTIGHT"]),
+        garment("coat", 8, &["OUTER"]),
+    ]));
+    let dress = |wave| {
+        let mut w = world_on(&data, wave);
+        let torso = |w: &World| {
+            (
+                w.site_encumbrance(BodySite::Torso),
+                w.layer_penalty(BodySite::Torso),
+            )
+        };
+        let mut seen = Vec::new();
+        for id in ["shirt", "vest", "compact", "undershirt", "coat"] {
+            let item = w.place_single_by_id(AT, id).unwrap();
+            w.apply(Action::Pickup(item));
+            assert!(
+                matches!(w.apply(Action::ToggleInstance(item)), Outcome::Worn(_)),
+                "{id}"
+            );
+            seen.push(torso(&w));
+        }
+        let under = w.armor_order()[0];
+        while w.move_armor(under, true) {}
+        seen.push(torso(&w));
+        seen
+    };
+    assert_eq!(
+        dress(Wave::CURRENT),
+        // The shirt counts 4 again beside the vest, whose 25 count as 10.
+        // The undershirt over all others counts 2 more on the regular and
+        // the outer layer.
+        [(4, 0), (33, 4), (39, 4), (39, 4), (47, 4), (51, 8)]
+    );
+    let old = dress(Wave::try_from(2).unwrap());
+    assert_eq!(old.iter().map(|row| row.1).max(), Some(0));
+}

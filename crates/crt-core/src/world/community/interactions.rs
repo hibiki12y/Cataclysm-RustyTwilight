@@ -69,6 +69,9 @@ pub enum NpcAction {
 pub struct Conversation {
     pub id: u32,
     pub greeting: String,
+    /// The greeting for a screen in another language.
+    #[serde(skip)]
+    pub speech: super::Speech,
     pub offer: Option<String>,
     pub advice: Option<String>,
     pub reputation: Reputation,
@@ -92,6 +95,9 @@ pub struct NpcReport {
     pub message: String,
     pub elapsed: u64,
 }
+
+/// How long BN `ACT_SOCIALIZE` takes.
+const CHAT: u32 = 600 * MOVES_PER_TURN;
 
 impl World<'_> {
     /// BN permits a visible conversation target within two submaps.
@@ -122,11 +128,25 @@ impl World<'_> {
                     })
                 })
             }
-            _ => false,
+            _ => self.speaks_through_intercom(npc),
         }
     }
 
-    pub(super) fn can_talk(&self, id: u32) -> Result<()> {
+    /// BN `iexamine::intercom` calls `talk_to`: the speaker behind the
+    /// intercom talks as if they stood there, seen or not.
+    fn speaks_through_intercom(&self, npc: &super::Npc) -> bool {
+        self.in_wave(crate::world::gates::W_NERVE_CLUSTER)
+            && npc.zone == self.active_zone()
+            && self.intercom_voice(npc)
+            && crate::Direction::ALL.into_iter().any(|d| {
+                self.player
+                    .neighbor(d)
+                    .filter(|&p| self.examine_action(p) == Some("intercom"))
+                    .is_some_and(|p| self.intercom_speaker(p) == Some(npc.id))
+            })
+    }
+
+    pub(in crate::world) fn can_talk(&self, id: u32) -> Result<()> {
         self.check_npc_range(id, false)
     }
 
@@ -150,8 +170,15 @@ impl World<'_> {
 
     pub(crate) fn npc_topic(&self, id: u32) -> Result<&str> {
         self.check_npc_range(id, true)?;
-        let n = self.npc(id).expect("nearby");
-        let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
+        self.speaker_topic(id)
+    }
+
+    /// The caller has checked the range for its own kind of conversation.
+    pub(super) fn speaker_topic(&self, id: u32) -> Result<&str> {
+        let n = self.npc(id).context("unknown NPC")?;
+        let templates = self.community.as_ref().expect("enabled").data.templates();
+        // Somebody whom the survivor only imagines has no template.
+        let topic = &templates.get(&n.template).context("nobody is there")?.chat;
         if n.template == "refugee_beggar2"
             && n.completed.contains(super::roof_permission::JOB)
             && self
@@ -210,12 +237,13 @@ impl World<'_> {
         let n = self.npc(id).expect("nearby");
         let data = &self.community.as_ref().expect("enabled").data;
         let template = &data.templates()[&n.template];
-        let greeting = self
+        let known = || data.0.greetings.get(topic);
+        let speech = self
             .dave_dialogue(id)
-            .map(|d| d.greeting.to_owned())
+            .map(|d| d.greeting.into())
             .or_else(|| self.talk_greeting(id, topic))
-            .or_else(|| data.0.greetings.get(topic).cloned())
-            .unwrap_or_else(|| data.classes()[&template.class].description.clone());
+            .or_else(|| known().map(|line| line.as_str().into()))
+            .unwrap_or_else(|| data.classes()[&template.class].description.as_str().into());
         let nearby = self.npc_in_reach(n);
         let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
@@ -226,7 +254,8 @@ impl World<'_> {
             .collect();
         Ok(Conversation {
             id,
-            greeting,
+            greeting: speech.text(),
+            speech,
             stock,
             offer: quest.map(|q| q.offer.clone()),
             advice: quest.map(|q| q.advice.clone()),
@@ -340,6 +369,40 @@ impl World<'_> {
             })
     }
 
+    /// Whether direct Follow orders require the resident to already be an ally.
+    /// In Bright Nights, recruitment happens through dialogue (`talk_function::follow`)
+    /// or mission scripts; legacy valley campaigns keep direct menu recruitment.
+    pub fn follow_requires_ally(&self) -> bool {
+        self.in_wave(gates::NPC_FOLLOW_ALLY) && self.map.native.is_some()
+    }
+
+    /// Whether the survivor menu can order this resident to follow.
+    pub fn can_order_follow(&self, id: u32) -> bool {
+        let Some(npc) = self.npc(id) else {
+            return false;
+        };
+        npc.alive() && !npc.hostile && (!self.follow_requires_ally() || self.is_ally(npc))
+    }
+
+    /// Apply BN `talk_function::follow` (recruit into the party and set `Duty::Follow`)
+    /// or resume following for an already-recruited ally.
+    pub(super) fn recruit_follow(&mut self, id: u32) -> Result<()> {
+        let faction = self.npc(id).expect("registered").faction.clone();
+        ensure!(
+            self.reputation(&faction).is_some_and(|r| r.likes >= 0),
+            "faction distrusts you"
+        );
+        self.end_labor(id);
+        let returns = self.is_ally(self.npc(id).expect("registered"));
+        self.change_company(id, Phase::Recruit);
+        self.clear_orders_on_leave(id);
+        self.npc_mut(id).duty = Duty::Follow;
+        if returns {
+            self.greet_next(id, "TALK_FRIEND");
+        }
+        Ok(())
+    }
+
     /// Execute on a staging copy so a missing second ingredient, a full
     /// output stack or a rejected trade cannot consume an item or a turn.
     pub fn interact_npc(&mut self, id: u32, action: NpcAction) -> Result<NpcReport> {
@@ -361,6 +424,15 @@ impl World<'_> {
                 ..NpcReport::default()
             });
         }
+        let trades = match &action {
+            NpcAction::Buy(_) | NpcAction::Sell(_) => true,
+            NpcAction::Barter { lesson, .. } => lesson.is_none(),
+            _ => false,
+        };
+        ensure!(
+            !trades || self.can_trade(id),
+            "this survivor does not trade"
+        );
         let settles = matches!(
             action,
             NpcAction::Accept
@@ -426,7 +498,9 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
-        if busy {
+        if report.talk.as_ref().is_some_and(|step| step.chatted) {
+            next.advance_activity(CHAT)?;
+        } else if busy {
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         }
         if resumes
@@ -526,25 +600,22 @@ impl World<'_> {
                 }
             }
             NpcAction::Follow => {
-                ensure!(
-                    self.reputation(&faction).is_some_and(|r| r.likes >= 0),
-                    "faction distrusts you"
-                );
-                let returns = self.is_ally(self.npc(id).expect("registered"));
-                self.change_company(id, Phase::Recruit);
-                self.clear_orders_on_leave(id);
-                self.npc_mut(id).duty = Duty::Follow;
-                if returns {
-                    self.greet_next(id, "TALK_FRIEND");
+                if self.follow_requires_ally() {
+                    ensure!(
+                        self.is_ally(self.npc(id).expect("registered")),
+                        "recruit this survivor first"
+                    );
                 }
+                self.recruit_follow(id)?;
             }
             NpcAction::Guard => {
-                if self.is_ally(self.npc(id).expect("registered")) {
+                let ally = self.is_ally(self.npc(id).expect("registered"));
+                if ally {
                     self.greet_next(id, "TALK_FRIEND_GUARD");
                 }
                 self.change_company(id, Phase::StopEscort);
                 let at = self.npc(id).expect("registered").position;
-                if self.orders_enabled() {
+                if self.orders_enabled() && (ally || !self.follow_requires_ally()) {
                     self.set_order_place(id, Some(at));
                     self.set_order_rest(id, None);
                 }
@@ -581,7 +652,7 @@ impl World<'_> {
             NpcAction::Donate(item) => {
                 ensure!(
                     self.instance(item)
-                        .is_some_and(|it| it.position.is_none() && !it.equipped),
+                        .is_some_and(|it| self.in_bag_or_hand(&it)),
                     "carry the donation first"
                 );
                 let food = self.food_for_npc(item).context("not a provision")?;

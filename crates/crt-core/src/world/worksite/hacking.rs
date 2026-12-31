@@ -64,6 +64,29 @@ fn has_action(cell: Cell<'_>, action: &str) -> bool {
 }
 
 impl World<'_> {
+    /// Who answers an intercom on this square.
+    pub fn intercom_speaker(&self, at: Point) -> Option<u32> {
+        let zone = self.active_zone();
+        let found = self.npcs().find(|npc| {
+            npc.zone == zone && self.distance_to(npc.position, at) < 10 && self.intercom_voice(npc)
+        });
+        found.map(|npc| npc.id)
+    }
+
+    /// Whether this resident answers intercoms.
+    pub(in crate::world) fn intercom_voice(&self, npc: &crate::world::community::Npc) -> bool {
+        npc.template == "robofac_intercom"
+            || self
+                .map
+                .catalog()
+                .community_catalog()
+                .ok()
+                .and_then(|d| d.templates().get(&npc.template))
+                .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM")
+    }
+}
+
+impl World<'_> {
     /// CRT has no armor values for the Foodperson mask. It is worn like a
     /// badge, so that the mask reader can see it.
     pub(in crate::world) fn mask_token(&self, item: crate::Item) -> bool {
@@ -147,7 +170,7 @@ impl World<'_> {
     /// The effects of a short circuit, BN's roll below zero.
     fn short_circuit(&mut self, work: &mut Work, roll: i32, said: &mut Vec<Words>) {
         said.push(Words::new(
-            "합선을 일으켰습니다!",
+            "합선을 일으킵니다!",
             "You cause a short circuit!",
         ));
         let bionic = work.order.pick == BIONIC;
@@ -158,7 +181,10 @@ impl World<'_> {
         }
         if roll <= -5 {
             if bionic {
-                said.push(Words::new("전력이 방전됩니다!", "Your power is drained!"));
+                said.push(Words::new(
+                    "바이오닉 전력을 흡수당합니다!",
+                    "Your power is drained!",
+                ));
                 // BN rng(25, kJ left), which also runs downwards.
                 let left = self.bionic_power_j() / 1000;
                 let (low, high) = (left.min(25), left.max(25));
@@ -166,7 +192,7 @@ impl World<'_> {
                 self.change_implant_power(-i64::try_from(lost * 1000).unwrap_or(i64::MAX));
             } else if let Some(&id) = self.carried_ids(&[ELECTROHACK]).first() {
                 said.push(Words::new(
-                    "전자 해킹 도구가 망가졌습니다!",
+                    "전자 해킹 장치가 고장났습니다!",
                     "Your electrohack is ruined!",
                 ));
                 self.dismiss_item(id);
@@ -203,7 +229,7 @@ fn plan_hack(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     };
     if !powered {
         return Err(Words::new(
-            "전력이 충분한 해킹 도구가 없습니다.",
+            "충전된 해킹 툴이 없습니다!",
             "You don't have a hacking tool with enough charges!",
         ));
     }
@@ -229,7 +255,7 @@ fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         world.short_circuit(work, roll, &mut said);
     } else if roll < 6 {
         said.push(Words::new(
-            "해킹에 실패했지만 경보는 울리지 않았습니다.",
+            "해킹에 실패했지만, 경보음은 울리지 않았습니다.",
             "You fail the hack, but no alarms are triggered.",
         ));
     } else {
@@ -245,11 +271,11 @@ fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                 world.reshape(at, false, "t_card_reader_broken")?;
                 world.unlock_door_rows(at)?;
                 said.push(Words::new(
-                    "패널을 작동시켰습니다!",
+                    "조작판을 활성화시켰습니다!",
                     "You activate the panel!",
                 ));
                 said.push(Words::new(
-                    "근처 문의 잠금이 풀립니다.",
+                    "인근 출입구의 잠금이 해제되었습니다.",
                     "The nearby doors unlock.",
                 ));
             }
@@ -263,12 +289,12 @@ fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                     .unwrap_or(false);
                 if routed {
                     said.push(Words::new(
-                        "단말기를 해킹해 남은 연료를 모두 주유기로 보냈습니다!",
+                        "단말기를 해킹해 남은 연료를 전부 펌프로 보냈습니다!",
                         "You hack the terminal and route all available fuel to your pump!",
                     ));
                 } else {
                     said.push(Words::new(
-                        "아무 일도 일어나지 않습니다.",
+                        "아무 일도 일어나지 않았습니다.",
                         "Nothing happens.",
                     ));
                 }
@@ -311,14 +337,14 @@ pub(super) const HACK: Job = Job {
         let mut choices = Vec::new();
         if !implant || !world.carried_ids(&[ELECTROHACK]).is_empty() {
             choices.push(Choice {
-                label: Some(Words::new("전자 해킹 도구", "electrohack")),
+                label: Some(Words::new("전자 해킹 장치", "electrohack")),
                 ..Choice::default()
             });
         }
         if implant {
             choices.push(Choice {
                 pick: BIONIC.into(),
-                label: Some(Words::new("손가락 해킹 도구", "Fingerhack")),
+                label: Some(Words::new("손가락 해킹 장치", "Fingerhack")),
                 ..Choice::default()
             });
         }
@@ -373,8 +399,7 @@ fn card_slot(
     let (at, cell) = square(world, worker, target)?;
     if has_action(cell, "cardreader") {
         match cell.terrain.id.as_str() {
-            // `World::use_science_id` is the command for this one.
-            "t_card_science" => None,
+            "t_card_science" => Some((at, Slot::Doors, "id_science")),
             "t_card_military" => Some((at, Slot::Doors, "id_military")),
             _ => Some((at, Slot::Doors, "id_industrial")),
         }
@@ -406,10 +431,15 @@ fn swipe_ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     if carries_card(world, card) {
         return Ok(());
     }
-    Err(if slot == Slot::Generator {
+    Err(if slot == Slot::Robofac {
         Words::new(
-            "보안 장치가 강력합니다. 맞는 신분증 없이는 손으로 떼어내야 합니다.",
-            "The generator has heavy security. Without the right ID you have to remove it by hand.",
+            "이 카드 인식기 모델은 처음 보는 종류입니다. 해킹이 불가능해보입니다.",
+            "You have never seen this card reader model before.  Hacking it seems impossible.",
+        )
+    } else if slot == Slot::Generator {
+        Words::new(
+            "플루토늄 발전기에는 핵심 보안 장치가 달려있습니다. 적절한 ID 카드가 없다면 직접 떼어내야 합니다.",
+            "The plutonium generator has significant security measures in place. Without the necessary ID, you'll have to remove it by hand.",
         )
     } else {
         Words::new("맞는 신분증이 없습니다.", "You have no matching ID card.")
@@ -420,17 +450,20 @@ fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let Some((at, slot, card)) = card_slot(world, work.order.worker, &work.order.target) else {
         return Ok(Finish::default());
     };
-    let inserted = Words::new("신분증을 넣습니다.", "You insert your ID card.");
+    let inserted = Words::new("ID 카드를 넣었습니다.", "You insert your ID card.");
     let said = match slot {
         Slot::Doors => {
             if world.swipe_card(at, card)? > 0 {
                 vec![
                     inserted,
-                    Words::new("근처 문의 잠금이 풀립니다.", "The nearby doors unlock."),
+                    Words::new(
+                        "인근 출입구의 잠금이 해제되었습니다.",
+                        "The nearby doors unlock.",
+                    ),
                 ]
             } else {
                 vec![Words::new(
-                    "근처 문은 이미 열려 있습니다.",
+                    "인근의 출입구는 이미 열려있습니다.",
                     "The nearby doors are already opened.",
                 )]
             }
@@ -444,28 +477,18 @@ fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             anyhow::ensure!(world.consume(kind), "no unequipped ID card");
             if slot == Slot::Robofac {
                 world.reshape(at, false, "t_card_reader_broken")?;
-                let zone = world.active_zone();
-                let data = world.map.catalog();
-                let classes = data.community_catalog().ok();
-                let answered = world.npcs().any(|npc| {
-                    npc.zone == zone
-                        && world.distance_to(npc.position, at) < 10
-                        && (npc.template == "robofac_intercom"
-                            || classes
-                                .and_then(|d| d.templates().get(&npc.template))
-                                .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM"))
-                });
+                let answered = world.intercom_speaker(at).is_some();
                 let reply = if answered {
                     Words::new(
                         "인터컴 너머에서 응답이 들립니다.",
                         "Someone responds through the intercom.",
                     )
                 } else {
-                    Words::new("아무도 응답하지 않습니다.", "No one responds.")
+                    Words::new("대답이 없습니다.", "No one responds.")
                 };
                 vec![
                     Words::new(
-                        "카드 판독기가 합선됩니다!",
+                        "카드 인식기에 합선이 일어납니다!",
                         "The card reader short circuits!",
                     ),
                     reply,
@@ -481,8 +504,8 @@ fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                 vec![
                     inserted,
                     Words::new(
-                        "플루토늄 발전기가 두 번 삑 소리를 내고 배관에서 분리됩니다.",
-                        "The plutonium generator beeps twice, then disengages from the conduits.",
+                        "플루토늄 발전기가 삑삑 소리를 내고는 기계적으로 철컥거리는 소리와 함께 둘러싼 회로로부터 떨어져나옵니다.",
+                        "The plutonium generator beeps twice, then disengages from the surrounding conduits with a series of mechanical clunks.",
                     ),
                 ]
             }
@@ -558,7 +581,7 @@ fn mask_plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         .ok_or_else(blocked_refusal)?;
     if !world.wears_mask() {
         return Err(Words::new(
-            "\"푸드퍼슨 감지. 단정한 모습을 갖춰 주십시오.\"",
+            "\"푸드퍼슨 감지됨. 자신의 진짜 모습을 보여주세요.\"",
             "\"FOODPERSON DETECTED.  Please make yourself presentable.\"",
         ));
     }
@@ -596,11 +619,11 @@ pub(super) const PRESS_MASK: Job =
             Ok(Finish {
                 said: vec![
                     Words::new(
-                        "근처 문의 잠금이 풀립니다.",
+                        "인근 출입구의 잠금이 해제되었습니다.",
                         "The nearby doors are unlocked.",
                     ),
                     Words::new(
-                        "\"안녕하세요, 푸드퍼슨. 어서 오세요.\"",
+                        "\"안녕하세요, 푸드퍼슨. 돌아오신걸 환영합니다.\"",
                         "\"Hello Foodperson.  Welcome home.\"",
                     ),
                 ],
@@ -633,7 +656,7 @@ pub(super) const LOCK_DOORS: Job = Job {
         for p in doors_near(world, at, UNLOCKED) {
             if p == world.player {
                 said.push(Words::new(
-                    "문간에 서 있습니다. 비켜선 뒤 다시 하십시오.",
+                    "문을 가로막고 있는 자리에서 비켜선 뒤에 다시 시도해야 합니다.",
                     "You are in the way of the door, move before trying again.",
                 ));
             } else {

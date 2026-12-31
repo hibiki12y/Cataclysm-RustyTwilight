@@ -1,5 +1,8 @@
 //! Walk the saved BN graph, without generating any new map data. Each area
 //! covers exactly five overmap tiles per axis, even at negative coordinates.
+#[cfg(test)]
+mod scenario;
+
 use super::{
     Abs, Atlas, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
 };
@@ -24,6 +27,20 @@ pub(super) fn adjacent([x, y, z]: Abs, side: usize) -> Abs {
     let [dx, dy, dz] = DELTAS[side];
     [x + dx, y + dy, z + dz]
 }
+
+/// A diagonal step off both edges touches the opposite corner of another
+/// area. Return the destination, the source's x edge and its row.
+pub(super) fn corners(origin: Abs) -> impl Iterator<Item = (Abs, usize, u16)> {
+    [(2, 4), (2, 5), (3, 4), (3, 5)]
+        .into_iter()
+        .map(move |(x, y)| {
+            (
+                adjacent(adjacent(origin, x), y),
+                x,
+                if y == 4 { 0 } else { LAST },
+            )
+        })
+}
 pub(super) fn edge(side: usize, n: u16) -> Point {
     match side {
         2 => Point { x: 0, y: n },
@@ -33,13 +50,14 @@ pub(super) fn edge(side: usize, n: u16) -> Point {
         _ => unreachable!(),
     }
 }
-pub(super) fn connections(map: &Map) -> [u128; 6] {
+pub(super) fn connections(map: &Map, scenario: bool) -> [u128; 6] {
     let mut result = [0; 6];
     for y in 0..SIDE {
         for x in 0..SIDE {
             let cell = map.at(Point { x, y }).expect("BN map dimensions");
             for (i, dir) in [Vertical::Down, Vertical::Up].into_iter().enumerate() {
-                if dir.available(cell) {
+                // A lift needs no stairs to join the floors that it serves.
+                if dir.available(cell) || scenario && cell.terrain.flags.contains("ELEVATOR") {
                     result[i] |= 1 << (y / 24 * 5 + x / 24);
                 }
             }
@@ -47,7 +65,19 @@ pub(super) fn connections(map: &Map) -> [u128; 6] {
     }
     for (side, mask) in result.iter_mut().enumerate().skip(2) {
         for n in 0..SIDE {
-            if map.standing_cost(edge(side, n)).is_some() {
+            let at = edge(side, n);
+            // A closed doorway or a view through a fixture can link two
+            // scenario maps. Movement still requires a passable square.
+            // Imports keep BN's saved, passable edges only.
+            if map.standing_cost(at).is_some()
+                || scenario
+                    && map.resident(at).is_some_and(|cell| {
+                        (map.supported(cell) && cell.has_peek_opening())
+                            || map.door_transition(cell, true).is_some_and(|opened| {
+                                map.supported(opened) && opened.move_cost().is_some()
+                            })
+                    })
+            {
                 *mask |= 1 << n;
             }
         }
@@ -89,9 +119,11 @@ impl Candidate {
             carriers_enabled: inv.carriers_enabled,
             keep_resident_gear: inv.keep_resident_gear,
             vehicle_contents_enabled: inv.vehicle_contents_enabled,
+            flight_enabled: inv.flight_enabled,
             active_tools_enabled: inv.active_tools_enabled,
             emitters_enabled: inv.emitters_enabled,
             suits_enabled: inv.suits_enabled,
+            rebreathers_run: inv.rebreathers_run,
             tailoring_enabled: inv.tailoring_enabled,
             import_state: inv.import_state,
             ownership: inv.ownership,
@@ -105,6 +137,7 @@ impl Candidate {
             owner: inv.owner,
             shooting: inv.shooting,
             runs_enabled: inv.runs_enabled,
+            bags_enabled: inv.bags_enabled,
             traps_enabled: inv.traps_enabled,
             carrier_scope: None,
             carrier_path: Vec::new(),
@@ -155,6 +188,33 @@ fn enqueue(pending: &mut VecDeque<(Abs, usize, u128)>, origin: Abs, links: [u128
     }
 }
 
+/// Read the floors under the survivor for a vehicle that holds them on an upper
+/// deck, and find them a place on the lowest one.
+pub(super) fn leave_upper_deck(
+    source: &mut Source,
+    player: Abs,
+    id: Option<i32>,
+    inv: &mut Inventory,
+    terminals_enabled: bool,
+    opts: crate::parallel::Options,
+) -> Result<Option<(Abs, super::vehicles::Downstairs)>> {
+    let mut origin = super::origin(player)?;
+    while origin[2] > -10 {
+        origin[2] -= 1;
+        let Some(mut below) = Candidate::read(source, origin, inv, terminals_enabled, opts)? else {
+            continue;
+        };
+        if below.area.holds_deck(player) {
+            let mut people = super::vehicles::Downstairs::default();
+            let data = inv.data.vehicle_catalog()?;
+            let area = std::iter::once(&mut below.area);
+            let at = people.place(area, player, id, data);
+            return Ok((at != player).then_some((at, people)));
+        }
+    }
+    Ok(None)
+}
+
 impl Nearby {
     pub(super) fn connected_floors(
         &self,
@@ -162,6 +222,7 @@ impl Nearby {
         inv: &mut Inventory,
         terminals_enabled: bool,
         atlas: Option<&mut Atlas>,
+        aloft: bool,
         opts: crate::parallel::Options,
     ) -> Result<Vec<Self>> {
         let links = self
@@ -171,15 +232,46 @@ impl Nearby {
             .connections;
         let mut pending = VecDeque::new();
         enqueue(&mut pending, self.origin, links);
+        // The floors of the upper decks are read without any stairs to them.
+        let over =
+            |area: &Self| (area.deck_floors() > 0).then_some((area.origin, area.deck_floors()));
+        let mut decks: Vec<_> = over(self).into_iter().collect();
         let mut included = BTreeSet::from([self.origin]);
         let mut candidates = BTreeMap::new();
         let mut floors = vec![];
         let mut capped = false;
         let draws = atlas.is_some();
-        while let Some((origin, side, mask)) = pending.pop_front() {
+        if aloft {
+            // BN leaves out floors with nothing but air, so gaps are normal.
+            let [x, y, top] = self.origin;
+            for z in (0..top).rev() {
+                let to = [x, y, z];
+                let Some(below) = Candidate::read(source, to, inv, terminals_enabled, opts)? else {
+                    continue;
+                };
+                inv.items.take(below.items)?;
+                inv.warnings.extend(below.warnings);
+                included.insert(to);
+                enqueue(&mut pending, to, below.connections);
+                decks.extend(over(&below.area));
+                floors.push(below.area);
+            }
+        }
+        loop {
+            let deck = decks.pop();
+            let Some((origin, side, mask)) = deck
+                .map(|(origin, _)| (origin, 1, u128::MAX))
+                .or_else(|| pending.pop_front())
+            else {
+                break;
+            };
             let to = adjacent(origin, side);
-            if included.contains(&to)
-                || !(-10..=10).contains(&to[2])
+            let higher = deck.and_then(|(_, n)| Some((to, n.checked_sub(1).filter(|&n| n > 0)?)));
+            if included.contains(&to) {
+                decks.extend(higher);
+                continue;
+            }
+            if !(-10..=10).contains(&to[2])
                 || (to[0] + 48).unsigned_abs() > 2_000_000_000
                 || (to[1] + 48).unsigned_abs() > 2_000_000_000
             {
@@ -196,13 +288,13 @@ impl Nearby {
                 slot.insert(Candidate::read(source, to, inv, terminals_enabled, opts)?);
             }
             let Some(candidate) = &candidates[&to] else {
-                if side < 2 && !draws {
+                if side < 2 && !draws && deck.is_none() {
                     inv.warnings
                         .insert("Stairs without a saved destination are blocked.".into());
                 }
                 continue;
             };
-            if mask & candidate.connections[side ^ 1] == 0 {
+            if deck.is_none() && mask & candidate.connections[side ^ 1] == 0 {
                 if side < 2 {
                     inv.warnings.insert(
                         "Stairs without a matching return in the same overmap tile are blocked."
@@ -216,6 +308,8 @@ impl Nearby {
             inv.warnings.extend(candidate.warnings);
             included.insert(to);
             enqueue(&mut pending, to, candidate.connections);
+            decks.extend(higher);
+            decks.extend(over(&candidate.area));
             floors.push(candidate.area);
         }
         if let Some(atlas) = atlas {
@@ -247,34 +341,158 @@ impl Nearby {
 }
 
 impl World<'_> {
-    pub(crate) fn validate_native_floors(&self) -> Result<()> {
+    /// The name of an area of the save, which need not have been read.
+    pub(in crate::world) fn native_floor_name(&self, origin: Abs) -> Option<String> {
+        let start = self.zone_map(self.initial_zone_id())?;
+        Some(self.native_zone_name(origin, start.native.as_ref()?.origin))
+    }
+
+    pub(super) fn native_zone_name(&self, origin: Abs, start: Abs) -> String {
+        if origin == start {
+            self.initial_zone_id().into()
+        } else {
+            name(origin, start)
+        }
+    }
+
+    /// Where the area with this id lies. The inverse of `native_zone_name`.
+    pub(in crate::world) fn native_zone_origin(&self, id: &str) -> Option<Abs> {
         let start = self
-            .zone_map("valley")
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let mut rest = id.strip_prefix("bn/")?.split('/').map(str::parse::<i32>);
+        let first = rest.next()?.ok()?;
+        let origin = match (rest.next(), rest.next()) {
+            (None, _) => [start[0], start[1], first],
+            (Some(y), Some(z)) => [first, y.ok()?, z.ok()?],
+            _ => return None,
+        };
+        let aligned = (0..2).all(|i| {
+            origin[i].unsigned_abs() <= 2_000_000_000
+                && origin[i].abs_diff(start[i]) % u32::from(SIDE) == 0
+        });
+        (aligned && (-10..=10).contains(&origin[2]) && self.native_zone_name(origin, start) == id)
+            .then_some(origin)
+    }
+
+    /// The places from just under an area above the ground down to the ground.
+    fn column_below([x, y, z]: Abs) -> impl Iterator<Item = Abs> {
+        (0..z).rev().map(move |z| [x, y, z])
+    }
+
+    /// Somebody aboard an aircraft has no floor for what does not fit into
+    /// their pockets. It falls to the first floor that BN saved below.
+    pub(super) fn drop_native_overflow(&mut self) {
+        let (map, at) = (&self.map, self.player);
+        let hangs = map.elevation() > 0 && map.at(at).is_some_and(|c| !map.supported(c));
+        let Some(native) = map.native.as_ref().filter(|_| hangs) else {
+            return;
+        };
+        if !self.in_wave(crate::world::gates::V_FLIGHT) {
+            return;
+        }
+        let start = native.origin;
+        let landing = Self::column_below(start)
+            .map(|below| self.native_zone_name(below, start))
+            .find(|id| {
+                let floor = self.zone_map(id);
+                floor.is_some_and(|m| m.at(at).is_some_and(|c| m.supported(c)))
+            });
+        if let Some(landing) = landing {
+            let zone = self.active_zone().to_owned();
+            self.drop_ground((&zone, at), (&landing, at));
+        }
+    }
+
+    /// The id of the area over or under a visited one, visited or not.
+    pub(in crate::world) fn native_floor_id(&self, zone: &str, dir: Vertical) -> Option<String> {
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let origin = self.zone_map(zone)?.native.as_ref()?.origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        (-10..=10)
+            .contains(&next[2])
+            .then(|| self.native_zone_name(next, start))
+    }
+
+    /// Whether somebody can have come to this area through the air. The
+    /// borders and the stairs of the others must join them to the start.
+    fn reached_by_air(&self, id: &str, origin: Abs) -> bool {
+        self.in_wave(crate::world::gates::V_FLIGHT)
+            && (self.is_bare_floor(id) || self.drew_area(origin))
+    }
+
+    pub(crate) fn validate_native_floors(&self) -> Result<()> {
+        self.join_native_floors(None)
+    }
+
+    /// `walked` is a new area that nobody can fly to yet, so only its own
+    /// stairs and borders can join it to the others.
+    pub(super) fn join_native_floors(&self, walked: Option<Abs>) -> Result<()> {
+        let start = self
+            .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
         let mut maps = BTreeMap::new();
+        let mut flown = BTreeSet::new();
         for id in self.visited_zones() {
             let map = self.zone_map(id).context("missing BN floor")?;
             let area = map.native.as_ref().context("missing BN origin")?;
             ensure!(
                 area.origin[2] == i32::from(map.elevation())
-                    && id == name(area.origin, start)
+                    && id == self.native_zone_name(area.origin, start)
                     && maps.insert(area.origin, area.connections).is_none(),
                 "invalid BN area"
             );
+            if self.reached_by_air(id, area.origin) {
+                flown.insert(area.origin);
+            }
         }
         let mut seen = BTreeSet::from([start]);
-        let mut pending = vec![start];
+        // An import in the air has the floors below it, but no way down.
+        if self.in_wave(crate::world::gates::V_FLIGHT) {
+            seen.extend(Self::column_below(start).filter(|at| maps.contains_key(at)));
+        }
+        let mut pending: Vec<_> = seen.iter().copied().collect();
+        let scenario = self.scenario_origin().is_some();
         while let Some(origin) = pending.pop() {
-            for (side, mask) in maps[&origin].iter().enumerate() {
+            for (side, &mask) in maps[&origin].iter().enumerate() {
                 let to = adjacent(origin, side);
+                // A scenario walk can cross one row or column off-axis.
+                // A stair still needs a return in the same overmap tile.
+                let mask = if scenario && side >= 2 {
+                    mask | (mask << 1) | (mask >> 1)
+                } else {
+                    mask
+                };
+                let by_air = (flown.contains(&origin) || flown.contains(&to))
+                    && walked != Some(origin)
+                    && walked != Some(to);
+                let deck = side < 2 && self.floor_for_decks(origin[2].max(to[2]));
                 if maps
                     .get(&to)
-                    .is_some_and(|links| mask & links[side ^ 1] != 0)
+                    .is_some_and(|links| deck || mask & links[side ^ 1] != 0 || by_air)
                     && seen.insert(to)
                 {
                     pending.push(to);
+                }
+            }
+            if scenario {
+                for (to, side, row) in corners(origin) {
+                    if maps[&origin][side] & (1 << row) != 0
+                        && maps
+                            .get(&to)
+                            .is_some_and(|links| links[side ^ 1] & (1 << (LAST - row)) != 0)
+                        && seen.insert(to)
+                    {
+                        pending.push(to);
+                    }
                 }
             }
         }
@@ -284,7 +502,11 @@ impl World<'_> {
 
     fn native_border(&self, dir: Direction) -> Option<(String, usize)> {
         let origin = self.map.native.as_ref()?.origin;
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
         let side = match dir {
             Direction::West => 2,
             Direction::East => 3,
@@ -293,8 +515,14 @@ impl World<'_> {
             _ => return None,
         };
         let target = adjacent(origin, side);
-        let id = name(target, start);
+        let id = self.native_zone_name(target, start);
         (self.zones.parked.get(&id)?.map.native.as_ref()?.origin == target).then_some((id, side))
+    }
+
+    /// The square of the next saved area that a step of the survivor reaches.
+    pub(in crate::world) fn native_neighbor(&self, dir: Direction) -> Option<(String, Point)> {
+        self.native_vehicle_crossing(dir, std::iter::once(self.player))
+            .map(|(id, _, to)| (id, to))
     }
 
     /// A vehicle's leading mount fixes its lane. The vehicle sweep checks
@@ -312,24 +540,83 @@ impl World<'_> {
         Some((id, edge(side, n), edge(side ^ 1, n)))
     }
 
+    /// One diagonal step may cross an x edge, a y edge or both at once.
+    /// Never substitute a nearby open lane for the requested square.
+    pub(super) fn scenario_diagonal(&self, dir: Direction) -> Option<(Abs, Point)> {
+        use Direction::*;
+        match dir {
+            NorthWest | NorthEast | SouthWest | SouthEast => self.scenario_step_across(dir),
+            _ => None,
+        }
+    }
+
+    /// The exact adjacent square, irrespective of whether the survivor
+    /// could stand there. The guide may suggest a different, open lane.
+    fn scenario_step_across(&self, dir: Direction) -> Option<(Abs, Point)> {
+        self.scenario_origin()?;
+        let [x, y, z] = self.map.native.as_ref()?.origin;
+        let step = Point { x: 1, y: 1 }.neighbor(dir)?;
+        let i = i32::from(self.player.x) + i32::from(step.x) - 1;
+        let j = i32::from(self.player.y) + i32::from(step.y) - 1;
+        let a = i.div_euclid(WIDTH);
+        let b = j.div_euclid(WIDTH);
+        (a != 0 || b != 0).then_some((
+            [x + a * WIDTH, y + b * WIDTH, z],
+            Point {
+                x: i.rem_euclid(WIDTH) as u16,
+                y: j.rem_euclid(WIDTH) as u16,
+            },
+        ))
+    }
+
+    /// Only an already drawn neighbor can hold a real actor or item.
+    pub(in crate::world) fn scenario_neighbor(&self, dir: Direction) -> Option<(String, Point)> {
+        let (origin, at) = self.scenario_step_across(dir)?;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let id = self.native_zone_name(origin, start);
+        let zone = self.zones.parked.get(&id)?;
+        (zone.map.native.as_ref()?.origin == origin).then_some((id, at))
+    }
+
+    fn native_landing_free(&self, id: &str, at: Point) -> bool {
+        self.zones.parked.get(id).is_some_and(|zone| {
+            zone.map.standing_cost(at).is_some()
+                && self.npc_in_zone(id, at).is_none()
+                && self.vehicle_in_zone(id, at).is_none()
+                && (!zone.monsters.iter().any(|m| m.position == at)
+                    || self.edge_friend_yields(id, at))
+        })
+    }
+
     /// Pick the closest aligned saved crossing for the guide. When the
     /// player stands at a crossing, their own square always wins.
     fn native_crossing(&self, dir: Direction) -> Option<(String, Point, Point)> {
+        if let Some((target, to)) = self.scenario_diagonal(dir) {
+            let start = self
+                .zone_map(self.initial_zone_id())?
+                .native
+                .as_ref()?
+                .origin;
+            let id = self.native_zone_name(target, start);
+            self.map.standing_cost(self.player)?;
+            return self
+                .native_landing_free(&id, to)
+                .then_some((id, self.player, to));
+        }
         let (id, side) = self.native_border(dir)?;
         let along = if side < 4 {
             self.player.y
         } else {
             self.player.x
         };
-        let zone = &self.zones.parked[&id];
         let n = (0..SIDE)
             .filter(|&n| {
-                let at = edge(side ^ 1, n);
                 self.map.standing_cost(edge(side, n)).is_some()
-                    && zone.map.standing_cost(at).is_some()
-                    && self.npc_in_zone(&id, at).is_none()
-                    && self.vehicle_in_zone(&id, at).is_none()
-                    && !zone.monsters.iter().any(|m| m.position == at)
+                    && self.native_landing_free(&id, edge(side ^ 1, n))
             })
             .min_by_key(|&n| n.abs_diff(along))?;
         Some((id, edge(side, n), edge(side ^ 1, n)))
@@ -353,28 +640,53 @@ impl World<'_> {
     /// Ride across one aligned pair of saved squares on the same floor.
     pub fn ride_native_horizontal(&mut self, dir: Direction) -> Result<()> {
         let (id, to) = self.native_horizontal_landing(dir)?;
+        let diagonal = self.scenario_diagonal(dir).is_some();
         let mut next = self.clone();
         let elapsed = next.transfer_mount(&id, None, to)?;
+        let elapsed = if diagonal {
+            let base = self.native_step_cost(&id, to, true)?;
+            self.elapsed_cost(self.movement_cost(base, true, false))
+        } else {
+            elapsed
+        };
         next.advance_travel(elapsed)?;
         *self = next;
         Ok(())
     }
 
-    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
-        let (id, to) = self.native_horizontal_landing(dir)?;
-        let cost = self.distance.cost(
+    fn native_step_cost(&self, id: &str, to: Point, diagonal: bool) -> Result<u32> {
+        Ok(self.distance.cost(
             self.map
                 .standing_cost(self.player)
                 .context("invalid BN departure")?,
-            self.zone_map(&id)
+            self.zone_map(id)
                 .and_then(|m| m.standing_cost(to))
                 .context("invalid BN arrival")?,
-            false,
-        );
-        let elapsed = self.elapsed_cost(cost);
+            diagonal,
+        ))
+    }
+
+    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
+        let (id, to) = self.native_horizontal_landing(dir)?;
+        let diagonal = self.scenario_diagonal(dir).is_some();
+        let base = self.native_step_cost(&id, to, diagonal)?;
         let mut next = self.clone();
+        next.trade_over_edge(&id, to);
         next.enter_zone_at(&id, None, to)?;
-        next.advance_travel(elapsed)?;
+        next.vacate_return_square(self.active_zone())?;
+        let scenario = self.scenario_origin().is_some();
+        let cost = if scenario {
+            // Price the destination on its own map, so an edge through a
+            // river uses the actual swimming cost, including diagonal moves.
+            let cost = next.step_moves(to, base, diagonal);
+            next.advance_stamina(crate::Outcome::Moved, cost, 0, self.load(), false);
+            cost
+        } else {
+            base
+        };
+        let stopped = scenario && self.running && next.stopped_running;
+        next.advance_travel(self.elapsed_cost(cost))?;
+        next.stopped_running |= stopped;
         *self = next;
         Ok(())
     }

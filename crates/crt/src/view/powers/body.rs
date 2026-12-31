@@ -34,6 +34,8 @@ impl View {
                     Some(p) => {
                         let name = if !w.can_see(p) {
                             tr("미확인", "Unseen")
+                        } else if let Some(npc) = w.npc_at(p) {
+                            self.language.resident_name(w, &npc.name)
                         } else {
                             w.monsters()
                                 .iter()

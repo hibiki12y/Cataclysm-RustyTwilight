@@ -261,8 +261,7 @@ pub(super) fn name(world: &World<'_>, kind: Item) -> String {
 /// BN's `is_non_rotten_crafting_component`, not rotten.
 pub(super) fn carried(world: &World<'_>) -> Vec<(u64, Item, u32)> {
     let items = world.instances().filter(|it| {
-        it.position.is_none()
-            && !it.equipped
+        world.in_bag_or_hand(it)
             && !world.item_favorite(it.id)
             && !world.food_for_npc(it.id).is_some_and(|f| {
                 f.stats.spoils_seconds > 0 && f.age_seconds > f.stats.spoils_seconds
@@ -404,14 +403,14 @@ fn powered(world: &World<'_>, at: Point, device: Device) -> Result<(), Words> {
             });
             if !flows {
                 return Err(Words::new(
-                    "물레방아는 얕게 흐르는 물 위에 있어야 합니다.",
+                    "물레방아는 흐르는 얕은 물 위에 있어야 작동할 수 있습니다.",
                     "The water mill needs to be over shallow flowing water to work.",
                 ));
             }
         }
         Device::WindMill if world.sheltered(at) => {
             return Err(Words::new(
-                "풍차는 바람이 부는 실외에 있어야 합니다.",
+                "풍차 방아는 바람이 부는 야외에 있어야 작동할 수 있습니다.",
                 "The wind mill needs to be outside in the wind to work.",
             ));
         }
@@ -537,13 +536,13 @@ pub(super) fn load_of(
     };
     if amount == 0 || amount > have {
         return Err(Words::new(
-            "그만큼 가지고 있지 않습니다.",
+            "그렇게 많이 갖고 있지 않습니다.",
             "You don't have that many.",
         ));
     }
     if amount > fits {
         return Err(Words::new(
-            "그만큼 넣을 수 없습니다.",
+            "그렇게 많이 넣을 수 없습니다.",
             "You can't place that many.",
         ));
     }
@@ -570,7 +569,7 @@ pub(super) fn check_load(work: &Work) -> Result<()> {
     Ok(())
 }
 
-fn mill_free(world: &World<'_>, at: Point) -> u64 {
+pub(super) fn mill_free(world: &World<'_>, at: Point) -> u64 {
     let used = stock(world, at)
         .into_iter()
         .map(|(_, kind, n)| volume(world, kind, n))
@@ -581,7 +580,7 @@ fn mill_free(world: &World<'_>, at: Point) -> u64 {
 pub(in crate::world::settlement) const INSPECT: Job = Job {
     id: "mill_inspect",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("맷돌 살펴보기", "Inspect mill"),
+    name: ("방아 살펴보기", "Inspect mill"),
     choices: |world, worker, target| {
         mill_of(world, worker, target).map_or_else(Vec::new, |_| only())
     },
@@ -598,7 +597,7 @@ pub(in crate::world::settlement) const INSPECT: Job = Job {
 pub(in crate::world::settlement) const LOAD: Job = Job {
     id: "mill_load",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("맷돌에 넣기", "Load mill"),
+    name: ("방아에 넣기", "Load mill"),
     choices: |world, worker, target| match mill_of(world, worker, target) {
         Some((at, _, false)) => loads(world, mill_free(world, at), |world, kind| {
             milling(world, kind).is_some()
@@ -638,13 +637,13 @@ pub(in crate::world::settlement) const START: Job = Job {
         let (at, _) = mill(world, order, false)?;
         let load = stock(world, at);
         if load.is_empty() {
-            return Err(Words::new("맷돌이 비어 있습니다.", "This mill is empty."));
+            return Err(Words::new("방아가 비어 있습니다.", "This mill is empty."));
         }
         let millable = load.iter().all(|&(_, k, _)| milling(world, k).is_some());
         let used: u64 = load.iter().map(|&(_, k, n)| volume(world, k, n)).sum();
         if millable && used > MILL_ML {
             return Err(Words::new(
-                "맷돌에 너무 많이 들어 있습니다.",
+                "방아에 너무 많이 들어 있습니다.",
                 "This mill is overloaded and can't turn.",
             ));
         }
@@ -668,7 +667,7 @@ pub(in crate::world::settlement) const START: Job = Job {
         set_furniture(world, at, device.furniture(true));
         world.begin_run(at, device);
         said(Words::new(
-            "맷돌이 천천히 돌기 시작합니다.",
+            "방아가 천천히 돌기 시작합니다.",
             "The millstone slowly starts to turn.",
         ))
     },
@@ -679,7 +678,7 @@ pub(in crate::world::settlement) const START: Job = Job {
 pub(in crate::world::settlement) const UNLOAD: Job = Job {
     id: "mill_unload",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("맷돌에서 꺼내기", "Remove products from mill"),
+    name: ("방아에서 내용물 제거", "Remove products from mill"),
     choices: |world, worker, target| match mill_of(world, worker, target) {
         Some((at, _, false)) if !stock(world, at).is_empty() => only(),
         _ => Vec::new(),
@@ -687,14 +686,14 @@ pub(in crate::world::settlement) const UNLOAD: Job = Job {
     plan: |world, order| {
         let (at, _) = mill(world, order, false)?;
         if stock(world, at).is_empty() {
-            return Err(Words::new("맷돌이 비어 있습니다.", "This mill is empty."));
+            return Err(Words::new("방아가 비어 있습니다.", "This mill is empty."));
         }
         moves(100)
     },
     finish: |world, work| {
         let (at, _) = mill(world, &work.order, false)?;
         take_out(world, at, |_, _| true);
-        said(Words::new("맷돌에서 꺼냈습니다.", "You empty the mill."))
+        said(Words::new("방아에서 꺼냈습니다.", "You empty the mill."))
     },
     check: |_, work| plain(work),
     ..Job::PLAIN
@@ -703,7 +702,7 @@ pub(in crate::world::settlement) const UNLOAD: Job = Job {
 pub(in crate::world::settlement) const BRAKE: Job = Job {
     id: "mill_brake",
     wave: gates::ITEMS_FERMENTERS_MILL,
-    name: ("맷돌 멈추기", "Apply brake to mill"),
+    name: ("방아에 고정대 끼우기", "Apply brake to mill"),
     choices: |world, worker, target| match mill_of(world, worker, target) {
         Some((_, _, true)) => only(),
         _ => Vec::new(),
@@ -717,7 +716,7 @@ pub(in crate::world::settlement) const BRAKE: Job = Job {
         set_furniture(world, at, device.furniture(false));
         world.end_run(at);
         said(Words::new(
-            "맷돌을 멈췄습니다.",
+            "방아질을 멈춥니다.",
             "You stop the milling process.",
         ))
     },

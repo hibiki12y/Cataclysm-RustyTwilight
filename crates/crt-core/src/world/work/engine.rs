@@ -17,7 +17,7 @@ use crate::{
     fingerprint::Fingerprint,
     gates,
     random::Random,
-    world::{features::subsystem::Subsystem, World},
+    world::{features::subsystem::Subsystem, Monster, World},
     Direction, Item, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 
@@ -94,6 +94,11 @@ impl Subsystem for Record {
 /// Work that is lost as soon as time passes without it.
 fn restarts(work: &Work) -> bool {
     Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart)
+}
+
+/// Only jobs that resolve the target on its own floor can cross an area edge.
+fn neighbor_job(job: &Job) -> bool {
+    matches!(job.id, "curtain_peek" | "curtain_tear" | "door_peephole")
 }
 
 /// The job that an open game may run.
@@ -398,6 +403,9 @@ impl World<'_> {
         };
         match *target {
             Target::Square(p) => distance(at, p) <= 1 && self.map.at(p).is_some(),
+            Target::Neighbor(dir) => {
+                worker == Worker::Survivor && self.neighbor_interior(dir).is_some()
+            }
             Target::Item(id) => self.held_item(worker, id).is_some(),
             Target::Corpse(slot) => match worker {
                 Worker::Survivor => self.reachable_body(slot).is_ok(),
@@ -430,6 +438,9 @@ impl World<'_> {
         }
         let mut offers = Vec::new();
         for job in all().filter(|job| self.in_wave(job.wave)) {
+            if matches!(target, Target::Neighbor(_)) && !neighbor_job(job) {
+                continue;
+            }
             for choice in (job.choices)(self, worker, target) {
                 let Choice { pick, label, ask } = choice;
                 let order = Order {
@@ -469,6 +480,16 @@ impl World<'_> {
                     offers.push(line(None, plan(None)));
                 } else {
                     offers.extend(tools.iter().map(|&id| line(Some(id), plan(Some(id)))));
+                    // Examining a lock can prefer the integrated toolset over
+                    // a bar on the ground. Replay must find that same row in
+                    // nearby work. Keep older campaigns' tool lists intact.
+                    if job.id == "pry"
+                        && self.scenario_origin().is_some()
+                        && self.bionic_active("bio_tools")
+                        && self.implant_fits(worker, job.tools)
+                    {
+                        offers.push(line(None, plan(None)));
+                    }
                 }
             }
         }
@@ -493,6 +514,11 @@ impl World<'_> {
             .chain(items)
             .chain(bodies.into_iter().map(Target::Corpse))
             .chain([Target::Here])
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|dir| self.neighbor_interior(dir).map(|_| Target::Neighbor(dir))),
+            )
             .flat_map(|target| self.offers(Worker::Survivor, &target))
             .collect()
     }
@@ -514,13 +540,8 @@ impl World<'_> {
     }
 
     /// World moves until the rest of this stretch is done at the present pace.
-    pub(super) fn time_of(&self, work: &Work) -> Option<u32> {
-        let job = Job::named(&work.job)?;
-        Some(pace::need(
-            work.remaining(),
-            work.part,
-            self.work_rate(job, work),
-        ))
+    pub(in crate::world) fn stretch_time(&self, job: &Job, work: &Work) -> u32 {
+        pace::need(work.remaining(), work.part, self.work_rate(job, work))
     }
 
     /// BN's `activity_speed` for one of its activities and a worker. Fixed,
@@ -641,6 +662,10 @@ impl World<'_> {
         self.may_command(budget)?;
         let job = open_job(self, job)?;
         ensure!(
+            !matches!(order.target, Target::Neighbor(_)) || neighbor_job(job),
+            "invalid work on a neighboring square"
+        );
+        ensure!(
             order.worker == Worker::Survivor,
             "a resident works through carry_on"
         );
@@ -750,6 +775,10 @@ impl World<'_> {
         );
         match order.target {
             Target::Square(p) => ensure!(map.at(p).is_some(), "work outside the map"),
+            Target::Neighbor(_) => ensure!(
+                self.scenario_origin().is_some() && neighbor_job(job),
+                "invalid work on a neighboring square"
+            ),
             Target::Item(id) => ensure!(known(id), "work on an unknown item"),
             Target::Corpse(_) | Target::Here => {}
         }
@@ -834,19 +863,24 @@ impl World<'_> {
         Ok(report)
     }
 
-    fn watch(&self) -> Watch {
+    /// The enemies that BN `game::mon_info` counts as seen.
+    pub(in crate::world) fn enemies_seen(&self, sees: impl Fn(&Monster<'_>) -> bool) -> usize {
         let zone = self.active_zone();
         let monsters = self.zombies.iter().filter(|m| {
             matches!(
                 m.attitude(self.player),
                 MonsterAttitude::Attack | MonsterAttitude::Follow
-            ) && self.can_see(m.position)
+            ) && sees(m)
         });
         let residents = self
             .npcs()
             .filter(|n| n.alive() && n.hostile && n.zone == zone && self.can_see(n.position));
+        monsters.count() + residents.count()
+    }
+
+    fn watch(&self) -> Watch {
         Watch {
-            enemies: monsters.count() + residents.count(),
+            enemies: self.enemies_seen(|m| self.can_see(m.position)),
             pain: self.perceived_pain(),
             hp: self.hp,
         }
@@ -892,7 +926,11 @@ impl World<'_> {
                 harm.0 = harm.0.saturating_add(u32::from(self.damage_taken));
                 harm.1 = harm.1.saturating_add(u32::from(self.blocked_damage));
                 let start = self.elapsed_moves;
-                calm = self.advance_guided_activity(step, |_| true)?;
+                calm = if matches!(job.id, "fish" | "wash_self") {
+                    self.restful(|w| w.advance_guided_activity(step, |_| true))?
+                } else {
+                    self.advance_guided_activity(step, |_| true)?
+                };
                 let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
                 report.moves = report.moves.saturating_add(elapsed);
                 // A fall from a mount takes more time than asked, and none of
@@ -941,7 +979,11 @@ impl World<'_> {
                 idle = 0;
             }
             let before = self.watch();
+            let start = self.elapsed_moves;
             let finish = (job.finish)(self, work)?;
+            // A climb or a leap spends its time here and not as work.
+            let elapsed = u32::try_from(self.elapsed_moves - start).unwrap_or(u32::MAX);
+            report.moves = report.moves.saturating_add(elapsed);
             report.said.extend(finish.said);
             if self.hp == 0 {
                 break Ending::dropped(WorkEnd::Disturbed);

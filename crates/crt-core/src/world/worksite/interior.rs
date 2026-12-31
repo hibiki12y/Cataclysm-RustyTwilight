@@ -3,6 +3,8 @@
 //! readable/writable signs. Every rule is
 //! strictly gated on [`gates::W_INTERIOR`].
 
+mod transform;
+
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -12,13 +14,15 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
+        items::has_flag,
+        survey::PEEK_MOVES,
         work::{
             Answer, Ask, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work,
             Worker,
         },
         World,
     },
-    Point,
+    Cell, Definition, Direction, FieldKind, Point,
 };
 
 const MAX_SIGN_BYTES: usize = 256;
@@ -109,40 +113,101 @@ fn square_of(target: &Target) -> Option<Point> {
     }
 }
 
-fn is_curtain_terrain(ter: &crate::Definition) -> bool {
+fn is_curtain_terrain(ter: &Definition) -> bool {
     ter.id == "t_curtains"
         || ter.id == "t_window_curtains"
         || ter.flags.contains("BARRICADABLE_WINDOW_CURTAINS")
         || ter.close.as_deref() == Some("t_curtains")
 }
 
-fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+/// BN lets the survivor reach through an open window from either side.
+/// A closed window or wall protects the curtains from outside.
+fn window_without_curtains<'a>(w: &World<'a>, cell: Cell<'a>) -> Option<&'a Definition> {
+    let site = &cell.terrain.site;
+    if site.examine.as_deref() != Some("curtains")
+        || (has_flag(cell, "WALL") || has_flag(cell, "BARRICADABLE_WINDOW_CURTAINS"))
+            && !w.map.inside(w.player)
+    {
+        return None;
+    }
+    let window = w
+        .map
+        .catalog()
+        .terrain(site.curtain_transform.as_deref()?)?;
+    (window.id != cell.terrain.id).then_some(window)
+}
+
+fn curtain_target<'a>(w: &World<'a>, worker: Worker, target: &Target) -> Option<Cell<'a>> {
     if worker != Worker::Survivor || !w.in_wave(gates::W_INTERIOR) {
         return None;
+    }
+    if let Target::Neighbor(dir) = *target {
+        return w.neighbor_curtain(dir);
     }
     let p = square_of(target)?;
     if !is_adjacent(w.player, p) {
         return None;
     }
     let cell = w.map.at(p)?;
-    is_curtain_terrain(cell.terrain).then_some(p)
+    if w.scenario_origin().is_some() {
+        return window_without_curtains(w, cell).map(|_| cell);
+    }
+    is_curtain_terrain(cell.terrain).then_some(cell)
 }
 
-fn peephole_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+fn closed_curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<()> {
+    let cell = curtain_target(w, worker, target)?;
+    (w.scenario_origin().is_none()
+        || cell.terrain.close.is_none() && has_flag(cell, "BARRICADABLE_WINDOW_CURTAINS"))
+    .then_some(())
+}
+
+fn peephole_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<()> {
     if worker != Worker::Survivor || !w.in_wave(gates::W_INTERIOR) {
         return None;
     }
+    if let Target::Neighbor(dir) = *target {
+        return w.neighbor_peephole(dir).map(|_| ());
+    }
     let p = square_of(target)?;
-    if !is_adjacent(w.player, p) || w.map.outdoors(w.player) {
+    if !is_adjacent(w.player, p) {
         return None;
     }
     let cell = w.map.at(p)?;
+    if w.scenario_origin().is_some() {
+        return (w.examine_action(p) == Some("door_peephole") && w.map.inside(w.player))
+            .then_some(());
+    }
     let is_door = cell.terrain.flags.contains("DOOR") || cell.terrain.open.is_some();
-    (is_door && cell.terrain.id != "t_door_o").then_some(p)
+    (is_door && cell.terrain.id != "t_door_o" && !w.map.outdoors(w.player)).then_some(())
 }
 
 fn only_if(ok: bool) -> Vec<crate::world::work::Choice> {
     super::pry::only(ok)
+}
+
+/// BN's `game::peek` spends 200 moves in all. The work engine pays that
+/// cost before showing the view. Non-scenario campaigns retain the original
+/// two-part cost so their recorded work still replays at the same time.
+fn peek_plan(world: &World<'_>) -> Plan {
+    Plan {
+        moves: if world.scenario_origin().is_some() {
+            PEEK_MOVES
+        } else {
+            100
+        },
+        note: None,
+    }
+}
+
+fn finish_peek(world: &mut World<'_>, target: &Target) -> Result<()> {
+    match *target {
+        Target::Neighbor(dir) => world.observe_neighbor_peek(dir),
+        Target::Square(at) if world.scenario_origin().is_some() => world.observe_peek(at),
+        Target::Square(at) => return world.peek_through(at),
+        _ => unreachable!("checked peek target"),
+    }
+    Ok(())
 }
 
 /// Peek through closed curtains without tearing them down (`src/iexamine.cpp:5410`).
@@ -151,22 +216,19 @@ pub(super) const CURTAIN_PEEK: Job = Job {
     wave: gates::W_INTERIOR,
     name: ("커튼 너머 엿보기", "Peek through curtains"),
     interruption: Interruption::Restart,
-    choices: |w, worker, target| only_if(curtain_target(w, worker, target).is_some()),
+    choices: |w, worker, target| only_if(closed_curtain_target(w, worker, target).is_some()),
     plan: |w, order: &Order| {
-        curtain_target(w, order.worker, &order.target)
+        closed_curtain_target(w, order.worker, &order.target)
             .ok_or_else(|| words("엿볼 커튼이 없습니다.", "No curtains to peek through."))?;
-        Ok(Plan {
-            moves: 100,
-            note: None,
-        })
+        Ok(peek_plan(w))
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
-        let p = curtain_target(w, work.order.worker, &work.order.target)
+        closed_curtain_target(w, work.order.worker, &work.order.target)
             .context("no curtains to peek through")?;
-        w.peek_through(p)?;
+        finish_peek(w, &work.order.target)?;
         Ok(Finish {
             said: vec![words(
-                "커튼 사이로 조심스럽게 밖을 내다봅니다.",
+                "커튼을 살짝 걷고 살펴 봅니다.",
                 "You carefully peek through the curtains.",
             )],
             next: None,
@@ -193,12 +255,33 @@ pub(super) const CURTAIN_TEAR: Job = Job {
         })
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
-        let p = curtain_target(w, work.order.worker, &work.order.target)
+        let cell = curtain_target(w, work.order.worker, &work.order.target)
             .context("no curtains to tear down")?;
-        w.tear_down_curtains(p)?;
+        match work.order.target {
+            Target::Square(p) => w.tear_down_curtains(p)?,
+            Target::Neighbor(dir) => {
+                let (zone, at) = w.scenario_neighbor(dir).context("window is out of reach")?;
+                let terrain =
+                    window_without_curtains(w, cell).context("missing curtain transform")?;
+                let changed = Cell { terrain, ..cell };
+                let reserved = w
+                    .neighbor_return_square(&zone, at, changed)
+                    .context("no return square beside the window")?;
+                w.edit_floor(&zone, at, changed)?;
+                let floor = w
+                    .zones
+                    .parked
+                    .get_mut(&zone)
+                    .context("missing window floor")?;
+                std::sync::Arc::make_mut(floor).player = reserved;
+                w.invalidate_visibility();
+                w.drop_curtain_parts()?;
+            }
+            _ => unreachable!("checked curtain target"),
+        }
         Ok(Finish {
             said: vec![words(
-                "창틀에서 커튼과 커튼봉을 떼어냈습니다.",
+                "커튼을 뜯어내고 창문틀에서 커튼 봉을 빼냅니다.",
                 "You tear the curtains and curtain rod off the windowframe.",
             )],
             next: None,
@@ -218,18 +301,15 @@ pub(super) const PEEPHOLE: Job = Job {
     plan: |w, order: &Order| {
         peephole_target(w, order.worker, &order.target)
             .ok_or_else(|| words("엿볼 수 있는 문이 아닙니다.", "Cannot peek through here."))?;
-        Ok(Plan {
-            moves: 100,
-            note: None,
-        })
+        Ok(peek_plan(w))
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
-        let p = peephole_target(w, work.order.worker, &work.order.target)
+        peephole_target(w, work.order.worker, &work.order.target)
             .context("cannot peek through door")?;
-        w.peek_through(p)?;
+        finish_peek(w, &work.order.target)?;
         Ok(Finish {
             said: vec![words(
-                "엿보기 구멍으로 건너편을 살핍니다.",
+                "외시경으로 엿봅니다.",
                 "You peek through the peephole.",
             )],
             next: None,
@@ -240,8 +320,57 @@ pub(super) const PEEPHOLE: Job = Job {
 };
 
 impl<'a> World<'a> {
-    /// Tear down curtains at `p`, replacing the tile with `t_window_domestic`
-    /// and dropping BN's `4` nails, `2` sheets, `1` stick, and `1` `string_36`.
+    /// A neighboring window or peephole is reachable only on an existing
+    /// floor. Test indoors at the survivor, even when the parked map's
+    /// reserved return square is on the other side of the door.
+    pub fn neighbor_interior(&self, dir: Direction) -> Option<Cell<'a>> {
+        if !self.in_wave(gates::B_SCENARIO_NEIGHBORS)
+            || self
+                .player
+                .neighbor(dir)
+                .is_some_and(|at| self.map.at(at).is_some())
+            || !self.settlement_enabled()
+            || self.is_riding()
+            || self.mutation_powered("SHELL2")
+            || self.bionic_active("bio_blindfold")
+        {
+            return None;
+        }
+        let (zone, at) = self.scenario_neighbor(dir)?;
+        let cell = self.zone_map(&zone)?.at(at)?;
+        if self.vehicle_in_zone(&zone, at).is_some() || self.npc_in_zone(&zone, at).is_some() {
+            return None;
+        }
+        match self.surface_action(cell) {
+            Some("door_peephole") if self.map.inside(self.player) => Some(cell),
+            Some("curtains") if cell.furniture.is_none() => {
+                window_without_curtains(self, cell).map(|_| cell)
+            }
+            _ => None,
+        }
+    }
+
+    /// A curtain that can be reached from the survivor's side of the window.
+    pub fn neighbor_curtain(&self, dir: Direction) -> Option<Cell<'a>> {
+        self.neighbor_interior(dir)
+            .filter(|&cell| self.surface_action(cell) == Some("curtains"))
+    }
+
+    /// A door that the survivor can look through without opening it.
+    pub fn neighbor_peephole(&self, dir: Direction) -> Option<Cell<'a>> {
+        self.neighbor_interior(dir)
+            .filter(|&cell| self.surface_action(cell) == Some("door_peephole"))
+    }
+
+    /// Restore only a view that could be obtained from the same square now.
+    pub(in crate::world) fn can_peek_neighbor(&self, dir: Direction) -> bool {
+        let target = Target::Neighbor(dir);
+        closed_curtain_target(self, Worker::Survivor, &target).is_some()
+            || peephole_target(self, Worker::Survivor, &target).is_some()
+    }
+
+    /// Remove the curtain rod and leave the window defined by the terrain.
+    /// Earlier games replay their original transition to a domestic window.
     pub fn tear_down_curtains(&mut self, p: Point) -> Result<()> {
         ensure!(
             self.in_wave(gates::W_INTERIOR),
@@ -249,16 +378,25 @@ impl<'a> World<'a> {
         );
         ensure!(is_adjacent(self.player, p), "not adjacent to curtains");
         let cell = self.map.at(p).context("invalid tile")?;
-        let is_curtain = cell.terrain.id == "t_curtains"
-            || cell.terrain.flags.contains("BARRICADABLE_WINDOW_CURTAINS");
-        ensure!(is_curtain, "no curtains at target square");
         let data = self.map.catalog();
-        let next_ter = data
-            .terrain("t_window_domestic")
-            .context("missing t_window_domestic")?;
+        let next_ter = if self.scenario_origin().is_some() {
+            window_without_curtains(self, cell)
+                .context("no accessible curtains at target square")?
+        } else {
+            let is_curtain = cell.terrain.id == "t_curtains"
+                || cell.terrain.flags.contains("BARRICADABLE_WINDOW_CURTAINS");
+            ensure!(is_curtain, "no curtains at target square");
+            data.terrain("t_window_domestic")
+                .context("missing t_window_domestic")?
+        };
         let mut updated = cell;
         updated.terrain = next_ter;
         self.set_site_tile(p, updated);
+        self.drop_curtain_parts()
+    }
+
+    fn drop_curtain_parts(&mut self) -> Result<()> {
+        let data = self.map.catalog();
         for (item_id, count) in [
             ("nail", 4_u16),
             ("sheet", 2_u16),
@@ -266,7 +404,17 @@ impl<'a> World<'a> {
             ("string_36", 1_u16),
         ] {
             if let Some(kind) = data.item_kind(item_id) {
-                self.insert_items(kind, count, Some(self.player))?;
+                // BN spawns one pack with four charges, not four full packs.
+                if item_id == "nail"
+                    && self
+                        .item_definition(kind)
+                        .is_some_and(|d| d.count_by_charges)
+                {
+                    let first = self.insert_items(kind, 1, Some(self.player))?;
+                    self.set_pack_charges(first, count);
+                } else {
+                    self.insert_items(kind, count, Some(self.player))?;
+                }
             }
         }
         self.refresh_senses();
@@ -369,16 +517,91 @@ impl<'a> World<'a> {
     }
 }
 
-/// The neighbouring furniture of the order, if it has this examine action.
-fn fixture(w: &World<'_>, worker: Worker, target: &Target, action: &str) -> Option<Point> {
+/// A square the survivor can reach for an interior job.
+fn surface<'a>(w: &World<'a>, worker: Worker, target: &Target) -> Option<(Point, Cell<'a>)> {
     if worker != Worker::Survivor || !w.in_wave(gates::W_INTERIOR) {
         return None;
     }
     let p = square_of(target)?;
     let near = p == w.player || is_adjacent(w.player, p);
-    let examine = w.map.at(p)?.furniture?.site.examine.as_deref();
-    (near && examine == Some(action)).then_some(p)
+    near.then_some((p, w.map.at(p)?))
 }
+
+/// The neighbouring furniture of the order, if it has this examine action.
+fn fixture(w: &World<'_>, worker: Worker, target: &Target, action: &str) -> Option<Point> {
+    let (p, cell) = surface(w, worker, target)?;
+    (cell.furniture?.site.examine.as_deref() == Some(action)).then_some(p)
+}
+
+fn lit_fireplace(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    let at = fixture(world, worker, target, "fireplace")?;
+    (!world.is_riding()
+        && !world.vehicle_wall(world.player, at)
+        && world.field_at(at, FieldKind::Fire) > 0)
+        .then_some(at)
+}
+
+/// BN's fireplace action removes the entire fire before paying 200 moves.
+/// Dousing an exposed fire with water remains a separate command.
+pub(super) const EXTINGUISH: Job = Job {
+    id: "extinguish_fireplace",
+    wave: gates::W_INTERIOR,
+    name: ("불 끄기", "Extinguish fire"),
+    interruption: Interruption::Ignore,
+    choices: |world, worker, target| only_if(lit_fireplace(world, worker, target).is_some()),
+    plan: |world, order| {
+        lit_fireplace(world, order.worker, &order.target)
+            .ok_or_else(|| words("끌 불이 없습니다.", "There is no fire to extinguish."))?;
+        Ok(Plan {
+            moves: 200,
+            note: None,
+        })
+    },
+    start: |world, work| {
+        let at = lit_fireplace(world, work.order.worker, &work.order.target)
+            .context("no fire in this fireplace")?;
+        world.remove_field(at, FieldKind::Fire);
+        Ok(())
+    },
+    check: |_, work| {
+        ensure!(
+            work.total == 200
+                && work.notes.is_null()
+                && work.order.answer == Answer::None
+                && matches!(work.order.target, Target::Square(_)),
+            "invalid fireplace work"
+        );
+        Ok(())
+    },
+    finish: |world, work| {
+        let at = square_of(&work.order.target).context("missing fireplace square")?;
+        let Some(furniture) = world.map.at(at).and_then(|cell| cell.furniture) else {
+            return Ok(Finish::default());
+        };
+        let en = furniture.name.as_str();
+        let ko = match en {
+            "fireplace" => "벽난로",
+            "wood stove" => "장작 난로",
+            "brazier" => "화로",
+            "hobo stove" => "간이 난로",
+            "fire barrel (200L)" => "기름통 (200L)",
+            "fire barrel (100L)" => "기름통 (100L)",
+            "fire ring" => "모닥불 터",
+            "furnace" => "난방기",
+            "oven" => "오븐",
+            "RV kitchen unit" => "RV 주방장비",
+            _ => en,
+        };
+        Ok(Finish {
+            said: vec![Words::new(
+                format!("몇 번 힘껏 움직여 {ko} 안의 불을 껐습니다."),
+                format!("With a few determined moves you put out the fire in the {en}."),
+            )],
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};
 
 /// BN `iexamine::toggle_lights`, without a cost in moves.
 pub(super) const LIGHT_SWITCH: Job = Job {
@@ -396,7 +619,108 @@ pub(super) const LIGHT_SWITCH: Job = Job {
             .context("no switch here")?;
         w.toggle_lights(p)?;
         Ok(Finish {
-            said: vec![words("딸깍.", "Click.")],
+            said: vec![words("찰칵.", "Click.")],
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};
+
+struct Transform<'a> {
+    at: Point,
+    source: &'a Definition,
+    furniture: bool,
+    into: &'a str,
+}
+
+/// Furniture takes precedence, even if only the terrain can transform.
+fn transform_target<'a>(
+    world: &World<'a>,
+    worker: Worker,
+    target: &Target,
+) -> Option<Transform<'a>> {
+    if world.scenario_origin().is_none() || world.is_riding() {
+        return None;
+    }
+    let (at, cell) = surface(world, worker, target)?;
+    let source = cell.furniture.unwrap_or(cell.terrain);
+    if source.site.examine.as_deref() != Some("transform") {
+        return None;
+    }
+    let furniture = cell.furniture.is_some();
+    let into = source.site.transforms_into.as_deref()?;
+    (into != source.id && world.has_tile(furniture, into)).then_some(Transform {
+        at,
+        source,
+        furniture,
+        into,
+    })
+}
+
+/// BN `iexamine::transform` costs two seconds, including when there is no
+/// other choice in the menu. Power is evaluated by the resulting appliance.
+pub(super) const TRANSFORM: Job = Job {
+    id: "transform_furniture",
+    wave: gates::W_INTERIOR,
+    name: ("가구 변경", "Transform furniture"),
+    interruption: Interruption::Restart,
+    choices: |world, worker, target| {
+        transform_target(world, worker, target)
+            .map(|change| Choice {
+                label: change.source.site.prompt.as_deref().map(transform::words),
+                ..Choice::default()
+            })
+            .into_iter()
+            .collect()
+    },
+    plan: |world, order| {
+        transform_target(world, order.worker, &order.target)
+            .ok_or_else(|| words("전환할 가구가 없습니다.", "No furniture to transform."))?;
+        Ok(Plan {
+            moves: 200,
+            note: None,
+        })
+    },
+    finish: |world, work| {
+        let change = transform_target(world, work.order.worker, &work.order.target)
+            .context("surface has changed")?;
+        world.reshape(change.at, change.furniture, change.into)?;
+        Ok(Finish {
+            said: change
+                .source
+                .site
+                .message
+                .as_deref()
+                .map(transform::words)
+                .into_iter()
+                .collect(),
+            next: None,
+        })
+    },
+    ..Job::PLAIN
+};
+
+/// BN opens an unlocked safe immediately before checking for loot.
+pub(super) const OPEN_SAFE: Job = Job {
+    id: "open_safe",
+    wave: gates::W_INTERIOR,
+    name: ("금고 열기", "Open the safe"),
+    choices: |world, worker, target| {
+        only_if(
+            world.scenario_origin().is_some()
+                && !world.is_riding()
+                && fixture(world, worker, target, "open_safe").is_some(),
+        )
+    },
+    finish: |world, work| {
+        let at = fixture(world, work.order.worker, &work.order.target, "open_safe")
+            .context("no unlocked safe")?;
+        world.reshape(at, true, "f_safe_o")?;
+        Ok(Finish {
+            said: vec![words(
+                "잠금 해제된 금고를 엽니다.",
+                "You open the unlocked safe.",
+            )],
             next: None,
         })
     },
@@ -430,7 +754,7 @@ pub(super) const SIGN: Job = Job {
                 || w.annotated_map().and_then(|m| m.sign_at(p)).is_some())
         {
             Some(words(
-                "문맹이라 표지판의 글을 읽을 수 없습니다.",
+                "문맹이라서 표지판에 뭐라고 적혀 있는지 읽을 수 없습니다.",
                 "You're illiterate, and can't read the message on the sign.",
             ))
         } else {
@@ -449,7 +773,7 @@ pub(super) const SIGN: Job = Job {
             Answer::None => 0,
             _ => {
                 return Err(words(
-                    "표지판을 그대로 둡니다.",
+                    "표지판을 그대로 뒀습니다.",
                     "You leave the sign alone.",
                 ))
             }
@@ -467,7 +791,7 @@ pub(super) const SIGN: Job = Job {
         w.spend_tool_charges(pen, 1);
         Ok(Finish {
             said: vec![words(
-                "표지판에 글을 적었습니다.",
+                "표지판에 그래피티를 남겼습니다.",
                 "You graffiti a message onto the sign.",
             )],
             next: None,
@@ -475,3 +799,193 @@ pub(super) const SIGN: Job = Job {
     },
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::checkout, overmap::ScenarioStart, Action, Calendar, Direction, Outcome,
+        Survivor, Wave,
+    };
+
+    fn shelter() -> Result<World<'static>> {
+        let (data, maps) = checkout();
+        let (mut world, _) = World::new_scenario(
+            data,
+            maps,
+            ScenarioStart {
+                seed: 42,
+                location: data
+                    .character_catalog()?
+                    .start_location("sloc_shelter")
+                    .unwrap(),
+                bordered: false,
+                map_extra: None,
+                survivor: Survivor::new(data),
+                wave: Wave::CURRENT,
+            },
+        )?;
+        world.enable_settlement(Calendar::default())?;
+        world.clear_starting_monsters(world.player())?;
+        Ok(world)
+    }
+
+    /// Inspect both sides of a real shelter window. Drawing the curtains back
+    /// removes the peek option, and taking them down must yield supplies only once.
+    #[test]
+    fn shelter_curtains_and_peepholes_follow_the_terrain() -> Result<()> {
+        let mut world = shelter()?;
+        let data = world.map().catalog();
+        let at = world.player().neighbor(Direction::East).unwrap();
+        let offer = |w: &World<'_>, job: &str| {
+            w.work_offers(Worker::Survivor, &Target::Square(at))
+                .into_iter()
+                .find(|o| o.job.id == job)
+                .map(|o| o.order)
+        };
+        assert_eq!(world.map.at(at).unwrap().terrain.id, "t_curtains");
+        assert!(offer(&world, "curtain_peek").is_some());
+        assert!(offer(&world, "door_peephole").is_none());
+
+        let mut outside = world.clone();
+        outside.player = at.neighbor(Direction::East).unwrap();
+        assert!(offer(&outside, "curtain_peek").is_none());
+        assert!(offer(&outside, "curtain_tear").is_none());
+        assert!(outside.tear_down_curtains(at).is_err());
+
+        assert_eq!(world.apply(Action::Open(Direction::East)), Outcome::Opened);
+        assert!(offer(&world, "curtain_peek").is_none());
+        let order = offer(&world, "curtain_tear").unwrap();
+        world.start_work("curtain_tear", order, u32::MAX)?;
+        assert_eq!(world.map.at(at).unwrap().terrain.id, "t_window_no_curtains");
+        assert!(offer(&world, "curtain_tear").is_none());
+        assert!(world.tear_down_curtains(at).is_err());
+
+        for (id, allowed) in [
+            ("t_door_c", false),
+            ("t_door_c_peep", true),
+            ("t_door_o_peep", false),
+        ] {
+            let door = Cell {
+                terrain: data.terrain(id).unwrap(),
+                furniture: None,
+            };
+            world.set_site_tile(at, door);
+            outside.set_site_tile(at, door);
+            assert_eq!(offer(&world, "door_peephole").is_some(), allowed, "{id}");
+            assert!(offer(&outside, "door_peephole").is_none());
+        }
+        Ok(())
+    }
+
+    /// The standard open key charges its own move cost. A BN examine opens
+    /// an unlocked safe for free, and operates a lamp once for 200 moves.
+    #[test]
+    fn examining_furniture_uses_only_the_cost_of_its_action() -> Result<()> {
+        let mut world = shelter()?;
+        let data = world.map().catalog();
+        let at = world.player().neighbor(Direction::East).unwrap();
+        for (from, to, job, cost) in [
+            ("f_safe_c", "f_safe_o", "open_safe", 0),
+            (
+                "f_floor_lamp_off",
+                "f_floor_lamp",
+                "transform_furniture",
+                200,
+            ),
+        ] {
+            world.set_site_tile(
+                at,
+                Cell {
+                    terrain: data.terrain("t_floor").unwrap(),
+                    furniture: Some(data.furniture(from).unwrap()),
+                },
+            );
+            assert!(world.can_examine_at(at));
+            let [offer] = &world.examine_offers(at)[..] else {
+                panic!("expected exactly one examine action for {from}");
+            };
+            assert_eq!(offer.job.id, job);
+            assert_eq!(offer.plan.as_ref().unwrap().moves, cost);
+            let start = world.elapsed_moves();
+            let elapsed = u64::from(world.elapsed_cost(cost));
+            world.start_work(job, offer.order.clone(), u32::MAX)?;
+            assert_eq!(world.map().at(at).unwrap().furniture.unwrap().id, to);
+            assert_eq!(world.elapsed_moves() - start, elapsed);
+        }
+        Ok(())
+    }
+
+    /// Flip the bench twice over a utility light. Only the furniture may
+    /// change, and each side must use its own text with the same saved order.
+    #[test]
+    fn bench_transform_uses_the_original_prompt_and_message() -> Result<()> {
+        let mut world = shelter()?;
+        let data = world.map().catalog();
+        let at = world.player().neighbor(Direction::East).unwrap();
+        let bench = data.furniture("f_bench").unwrap();
+        let terrain = data.terrain("t_utility_light").unwrap();
+        world.set_site_tile(
+            at,
+            Cell {
+                terrain,
+                furniture: Some(data.furniture("f_locker").unwrap()),
+            },
+        );
+        assert!(!world
+            .work_offers(Worker::Survivor, &Target::Square(at))
+            .iter()
+            .any(|offer| offer.job.id == TRANSFORM.id));
+        world.set_site_tile(
+            at,
+            Cell {
+                terrain,
+                furniture: Some(bench),
+            },
+        );
+        let mut saved_rules = bench.site.clone();
+        saved_rules.prompt = None;
+        saved_rules.message = None;
+        assert_eq!(
+            serde_json::to_value(&saved_rules)?,
+            serde_json::to_value(&bench.site)?
+        );
+        for (to, prompt, message) in [
+            (
+                "f_bench_flipped",
+                words("벤치 뒤집기", "Flip bench"),
+                words(
+                    "벤치를 옆으로 뒤집었다.",
+                    "You kick the bench over onto its side.",
+                ),
+            ),
+            (
+                "f_bench",
+                words("벤치 원래대로 되돌려놓기", "Set bench upright"),
+                words(
+                    "벤치를 원래대로 되돌려놓았습니다.",
+                    "You set the bench back upright.",
+                ),
+            ),
+        ] {
+            let [offer] = &world.examine_offers(at)[..] else {
+                panic!("expected one transform");
+            };
+            assert_eq!(offer.job.id, TRANSFORM.id);
+            assert_eq!(offer.label.as_ref(), Some(&prompt));
+            assert_eq!(
+                offer.order,
+                super::super::pry::bare_order(Worker::Survivor, at)
+            );
+            assert_eq!(offer.plan.as_ref().unwrap().moves, 200);
+            let start = world.elapsed_moves();
+            let elapsed = u64::from(world.elapsed_cost(200));
+            let report = world.start_work(TRANSFORM.id, offer.order.clone(), u32::MAX)?;
+            assert_eq!(report.said, [message]);
+            assert_eq!(world.elapsed_moves() - start, elapsed);
+            assert_eq!(world.map().at(at).unwrap().terrain.id, terrain.id);
+            assert_eq!(world.map().at(at).unwrap().furniture.unwrap().id, to);
+        }
+        Ok(())
+    }
+}

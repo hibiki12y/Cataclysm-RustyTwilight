@@ -8,17 +8,20 @@ use crt_core::MOVES_PER_TURN;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::{Mode, Session},
+    controls::{Mode, Notice, Session},
     view::{
         marks::Tone,
         messages::news,
-        screen::{Line, Span},
+        screen::{unprintable, Line, Span},
         Language,
     },
 };
 
-/// Bytes of one language. A notice is one line on the screen.
+/// Bytes of an ordinary message in one language.
 const LIMIT: usize = 512;
+/// BN counts Unicode characters before the game adds quotation marks.
+pub(crate) const SPEECH_LENGTH: usize = 128;
+const YELL_PREFIX: &str = "You yell \"";
 /// Messages that a game keeps, as many as BN does by default.
 pub(crate) const HISTORY: usize = 255;
 /// A message that comes again within three turns only raises the count.
@@ -32,6 +35,9 @@ pub(crate) struct Message {
     tone: Tone,
     ko: String,
     en: String,
+    /// Retain the source of a zone report so ownership can be checked after loading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone: Option<u64>,
 }
 
 /// Names from mods can hold anything and have any length.
@@ -46,6 +52,13 @@ fn fitted(text: &str) -> String {
     clean
 }
 
+/// Use the same bound for the editor, recorded actions and saved messages.
+pub(crate) fn valid_speech(text: &str) -> bool {
+    text.len() <= 4 * SPEECH_LENGTH
+        && text.chars().count() <= SPEECH_LENGTH
+        && !text.contains(unprintable)
+}
+
 impl Message {
     /// Never put a file path or a raw error into a message.
     pub fn new(tone: Tone, ko: &str, en: &str) -> Self {
@@ -53,10 +66,58 @@ impl Message {
             tone,
             ko: fitted(ko),
             en: fitted(en),
+            zone: None,
         }
     }
 
+    /// Several lines of one action in their order, with the gravest tone.
+    pub(crate) fn joined(lines: &[Self]) -> Option<Self> {
+        let tone = [Tone::Danger, Tone::Warn]
+            .into_iter()
+            .find(|&tone| lines.iter().any(|line| line.tone == tone))
+            .or(lines.first().map(|line| line.tone))?;
+        let text = |of: fn(&Self) -> &str| lines.iter().map(of).collect::<Vec<_>>().join(" ");
+        Some(Self::new(
+            tone,
+            &text(|line| &line.ko),
+            &text(|line| &line.en),
+        ))
+    }
+
+    /// A full sentence can use all 512 bytes before its localized framing.
+    pub(crate) fn yell(text: &str) -> Self {
+        debug_assert!(valid_speech(text));
+        Self {
+            tone: Tone::Plain,
+            ko: format!("“{text}” 하고 외칩니다."),
+            en: format!("{YELL_PREFIX}{text}\""),
+            zone: None,
+        }
+    }
+
+    pub(crate) fn for_zone(mut self, id: u64) -> Self {
+        self.zone = Some(id);
+        self
+    }
+
+    /// Reports about a deleted zone remain in the journal. A zone that
+    /// belongs to another faction must not reveal its name in the log.
+    pub(crate) fn visible(&self, world: &crt_core::World<'_>) -> bool {
+        self.zone
+            .and_then(|id| world.loot_zone(id))
+            .map_or(true, |zone| zone.yours())
+    }
+
     pub fn valid(&self) -> bool {
+        // Keep the existing save format. Only an exact rendering of the
+        // same valid sentence in both languages may exceed the normal limit.
+        if self.ko.len() > LIMIT || self.en.len() > LIMIT {
+            return self
+                .en
+                .strip_prefix(YELL_PREFIX)
+                .and_then(|line| line.strip_suffix('"'))
+                .is_some_and(|text| valid_speech(text) && Self::yell(text) == *self);
+        }
         [&self.ko, &self.en]
             .into_iter()
             .all(|text| !text.is_empty() && *text == fitted(text))
@@ -125,6 +186,10 @@ pub(crate) struct History {
     gone: u64,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     entries: VecDeque<Entry>,
+    /// Free observations can separate two pace keys in the same command run.
+    /// Never discard the observed square when replacing a repeated pace message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    observation: bool,
     /// An action was recorded and its messages are not written down yet.
     #[serde(skip)]
     due: Option<Told>,
@@ -179,10 +244,20 @@ impl History {
         }
     }
 
+    /// Remove one count of the last line, which a longer one replaces.
+    fn take_back(&mut self, line: &Message) {
+        match self.entries.back_mut() {
+            Some(last) if last.message == *line && last.count > 1 => last.count -= 1,
+            Some(last) if last.message == *line => drop(self.entries.pop_back()),
+            _ => {}
+        }
+    }
+
     /// Forget all messages. A later one gets a new row id.
     pub fn clear(&mut self) {
         self.gone += self.entries.len() as u64;
         self.entries.clear();
+        self.observation = false;
     }
 
     /// Continue a saved history at the time of the restored world.
@@ -190,6 +265,7 @@ impl History {
         let times = || self.entries.iter().map(|entry| entry.at);
         ensure!(
             self.entries.len() <= HISTORY
+                && (!self.observation || !self.entries.is_empty())
                 && self.gone < LAST_ROW
                 && times().zip(times().skip(1)).all(|(a, b)| a <= b)
                 && times().all(|at| at <= now)
@@ -207,6 +283,29 @@ impl History {
 }
 
 impl Session<'_> {
+    /// Keep row ids stable across both the full log and the browser sidebar.
+    /// No message was dropped or forgotten since the game began.
+    pub(crate) fn whole_history(&self) -> bool {
+        self.history.gone == 0
+    }
+
+    pub(crate) fn visible_messages(&self) -> impl Iterator<Item = (u64, &Entry)> {
+        self.history
+            .rows()
+            .filter(|(_, entry)| entry.message.visible(&self.mission.world))
+    }
+
+    /// A description belongs in the message log and at the foot of the
+    /// map, without changing the last action, consuming time or recording a key.
+    pub(crate) fn observe_message(&mut self, message: Message) {
+        if message.valid() {
+            self.history
+                .add(self.mission.world.elapsed_moves(), message.clone());
+            self.history.observation = true;
+            self.notice = Some(Notice::Kept(message));
+        }
+    }
+
     /// Report the action that was just done. This is the one way to a notice
     /// that is saved with the game. The next recorded action removes it.
     pub(crate) fn tell(&mut self, message: Message) {
@@ -230,8 +329,12 @@ impl Session<'_> {
         self.mode = mode;
         news.extend(self.world_news());
         self.history.seen = now;
-        if told == (Told::Pace { again: true }) {
+        if told == (Told::Pace { again: true }) && !self.history.observation {
             self.history.entries.pop_back();
+        }
+        self.history.observation = false;
+        if let Some(line) = self.continued.take() {
+            self.history.take_back(&line);
         }
         for message in news {
             if matches!(told, Told::Pace { .. }) {

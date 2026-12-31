@@ -15,11 +15,13 @@ pub(crate) use taste::FungicideMorale;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Attributes, CharacterProfile, Points};
 use crate::{random::Random, Survivor};
+
+pub(super) const MAX_LEVEL: u8 = 10;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +38,10 @@ pub struct Training {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) rust_mode: Option<SkillRust>,
+    /// The player changed SKILL_RUST during the game, so the skills may show
+    /// the losses of a mode that is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rust_changed: bool,
     /// The turn of the last practice of each skill, while skills rust.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     practiced: BTreeMap<String, u64>,
@@ -227,6 +233,7 @@ impl Training {
             practice: BTreeMap::new(),
             recovery: BTreeMap::new(),
             rust_mode: None,
+            rust_changed: false,
             practiced: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
             stats: profile.stats,
@@ -247,7 +254,7 @@ impl Training {
             gains: Vec::new(),
         };
         for level in state.skills.values_mut() {
-            *level = (*level).min(10);
+            *level = (*level).min(MAX_LEVEL);
         }
         state.morale = state.baseline();
         state
@@ -333,10 +340,17 @@ impl Training {
     }
 
     pub fn effective_focus(&self) -> u16 {
+        self.focus_with_bonus(0)
+    }
+
+    pub(crate) fn focus_with_bonus(&self, bonus: i16) -> u16 {
         let learner =
             i32::from(self.has_trait("FASTLEARNER")) - i32::from(self.has_trait("SLOWLEARNER"));
-        (i32::from(self.focus) + 15 * learner + (i32::from(self.stats.intelligence) - 8) * 5).max(0)
-            as u16
+        (i32::from(self.focus)
+            + i32::from(bonus)
+            + 15 * learner
+            + (i32::from(self.stats.intelligence) - 8) * 5)
+            .max(0) as u16
     }
 
     /// Permanent effects have their own lifetime and do not distort the
@@ -392,8 +406,19 @@ impl Training {
         cap: u8,
         predator: Option<Predator>,
     ) -> u32 {
+        self.gain_with_focus(skill, amount, cap, predator, self.effective_focus())
+    }
+
+    pub(crate) fn gain_with_focus(
+        &mut self,
+        skill: &str,
+        amount: u32,
+        cap: u8,
+        predator: Option<Predator>,
+        focus: u16,
+    ) -> u32 {
         let level = self.level(skill);
-        if level >= 10
+        if level >= MAX_LEVEL
             || level > cap
             || amount == 0
             || skill.is_empty()
@@ -402,7 +427,7 @@ impl Training {
         {
             return 0;
         }
-        let scaled = u64::from(amount) * u64::from(self.effective_focus());
+        let scaled = u64::from(amount) * u64::from(focus);
         let mut earned = (scaled / 100 + u64::from(self.rolls.below(100) < scaled % 100))
             .min(u64::from(u32::MAX)) as u32;
         if self.has_trait("PACIFIST") && combat_skill(skill) && self.rolls.below(3) != 0 {
@@ -463,18 +488,38 @@ impl Training {
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
+        self.validate_training(initial, None)
+    }
+
+    /// Imported saves retain their original flags. Only a new scenario can
+    /// change training, and each changed ID must be a real selectable skill.
+    pub(crate) fn validate_training(
+        &self,
+        initial: &Self,
+        scenario: Option<&crate::Catalog>,
+    ) -> Result<()> {
+        if self.disabled_training != initial.disabled_training {
+            let data = scenario.context("unexpected change to disabled skills")?;
+            let available = data.character_catalog()?;
+            ensure!(
+                self.disabled_training
+                    .iter()
+                    .all(|id| available.skills.contains_key(id)),
+                "invalid training selection"
+            );
+        }
         ensure!(
             !matches!(self.rust_mode, Some(SkillRust::Off)),
             "invalid skill rust mode"
         );
-        let rusts = self.rust_mode.is_some();
+        let rusts = self.rust_mode.is_some() || self.rust_changed;
         ensure!(
             (rusts || self.practiced.is_empty())
                 && self.practiced.len() <= 4096
                 && self.practiced.keys().all(|id| self.skills.contains_key(id)),
             "invalid practice times"
         );
-        let drops = self.rust_mode.is_some_and(SkillRust::drops_levels);
+        let drops = self.rust_changed || self.rust_mode.is_some_and(SkillRust::drops_levels);
         // Promotions are irreversible unless optional skill rust drops levels.
         // A rusted skill records its peak in `recovery` for 2x recovery XP.
         ensure!(
@@ -493,8 +538,7 @@ impl Training {
             growth.validate()?;
         }
         ensure!(
-            self.disabled_training == initial.disabled_training
-                && self.stats == initial.stats
+            self.stats == initial.stats
                 && self.traits == initial.traits
                 && (1..=400).contains(&self.focus)
                 && (-200..=400).contains(&self.morale)
@@ -513,7 +557,7 @@ impl Training {
                 && self
                     .skills
                     .iter()
-                    .all(|(id, &level)| !id.is_empty() && id.len() <= 128 && level <= 10)
+                    .all(|(id, &level)| !id.is_empty() && id.len() <= 128 && level <= MAX_LEVEL)
                 && self
                     .practice
                     .iter()

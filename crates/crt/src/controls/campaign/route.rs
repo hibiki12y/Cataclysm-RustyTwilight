@@ -93,13 +93,18 @@ pub(crate) enum RouteStep {
     Stopped(RouteStop),
 }
 
-/// Deterministic BFS over explored regions (`mission.visited_regions()`).
-pub(crate) fn plan_overmap_route(mission: &Mission, target: RegionCoord) -> Option<Vec<Direction>> {
+/// BN excludes dangerous destinations and intermediate tiles from player routes.
+pub(crate) fn plan_overmap_route(session: &Session, target: RegionCoord) -> Option<Vec<Direction>> {
+    let mission = &session.mission;
     let start = mission.region_coord();
     if start == target {
         return None;
     }
-    let visited: BTreeSet<(i32, i32)> = mission.visited_regions().map(|c| (c.x, c.y)).collect();
+    let visited: BTreeSet<(i32, i32)> = mission
+        .visited_regions()
+        .filter(|c| !session.map_notes.is_dangerous([c.x, c.y, 0]))
+        .map(|c| (c.x, c.y))
+        .collect();
     if !visited.contains(&(target.x, target.y)) {
         return None;
     }
@@ -148,8 +153,8 @@ impl Session<'_> {
             self.mission.world.elevation() == 0,
             "travel between regions on the surface"
         );
-        let legs = plan_overmap_route(&self.mission, destination)
-            .context("no explored route to destination")?;
+        let legs =
+            plan_overmap_route(self, destination).context("no explored route to destination")?;
         self.overmap_route = Some(OvermapRoute { destination, legs });
         Ok(())
     }
@@ -177,13 +182,29 @@ impl Session<'_> {
             self.overmap_route = None;
             return Ok(RouteStep::Stopped(RouteStop::Finished));
         }
+        // A mark can change while a route is paused or saved.
+        if self
+            .mission
+            .region_coord()
+            .neighbor(dir)
+            .is_some_and(|next| self.map_notes.is_dangerous([next.x, next.y, 0]))
+        {
+            self.overmap_route = None;
+            return Ok(RouteStep::Stopped(RouteStop::Hazard));
+        }
         let Some(exit) = self.mission.region_exit(dir) else {
             self.overmap_route = None;
             return Ok(RouteStep::Stopped(RouteStop::NoExit));
         };
         let here = self.mission.world.player();
         if here == exit {
-            if self.cross_boundary(dir).is_err() {
+            // A step to the side of held furniture does not leave the area.
+            let shifts = self.mission.world.shifts_furniture(dir);
+            let zone = self.mission.world.active_zone().to_owned();
+            if shifts
+                || self.cross_boundary(dir).is_err()
+                || self.mission.world.active_zone() == zone
+            {
                 self.overmap_route = None;
                 return Ok(RouteStep::Stopped(RouteStop::Blocked));
             }

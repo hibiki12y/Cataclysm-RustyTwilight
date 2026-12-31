@@ -210,8 +210,12 @@ impl PowerOptions {
                 }
             }
             let modules: Vec<_> = implants.iter().map(String::as_str).collect();
+            // A custom survivor can have functional CBMs without the
+            // extra supplies and implants from the command-line surgery kit.
             if self.surgery_kit {
                 world.enable_surgery(&modules, 0, character.stats.intelligence)?;
+            } else if self.implants {
+                world.enable_starting_surgery(&modules, character.stats.intelligence)?;
             } else {
                 world.enable_bionics(&modules, 0)?;
             }

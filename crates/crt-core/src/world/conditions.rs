@@ -34,10 +34,11 @@ pub enum MonsterCondition {
     Corroding,
     Poisoned,
     BadlyPoisoned,
+    Zapped,
 }
 
 impl MonsterCondition {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Blind,
         Self::Deaf,
         Self::Paralyzed,
@@ -45,6 +46,7 @@ impl MonsterCondition {
         Self::Corroding,
         Self::Poisoned,
         Self::BadlyPoisoned,
+        Self::Zapped,
     ];
 
     /// The BN effect id.
@@ -57,6 +59,7 @@ impl MonsterCondition {
             Self::Corroding => "corroding",
             Self::Poisoned => "poison",
             Self::BadlyPoisoned => "badpoison",
+            Self::Zapped => "zapped",
         }
     }
 
@@ -169,10 +172,14 @@ pub(super) struct Conditions {
     rules: u64,
 }
 
-/// What the rules of the five states say, for the fingerprint of a save.
-fn rules_hash(data: &Catalog) -> Result<u64> {
+/// Earlier saves never recorded the shock effect. Only a monster that
+/// currently carries it extends the existing condition fingerprint.
+fn rules_hash(data: &Catalog, zapped: bool) -> Result<u64> {
     let mut hash = Fingerprint::new();
     for kind in MonsterCondition::ALL {
+        if kind == MonsterCondition::Zapped && !zapped {
+            continue;
+        }
         let rule = data.effect_rule(kind.effect());
         // A catalog without poisons has no monster that they could be on.
         if kind.venom() && rule.is_none() {
@@ -202,10 +209,11 @@ impl ImportedConditions {
         id: &str,
         (bp, seconds, level): (&str, u32, u16),
     ) -> Result<bool> {
-        let Some(kind) = MonsterCondition::ALL
-            .into_iter()
-            .find(|k| k.effect() == id && *k != MonsterCondition::Blind && !k.venom())
-        else {
+        let Some(kind) = MonsterCondition::ALL.into_iter().find(|k| {
+            k.effect() == id
+                && !matches!(k, MonsterCondition::Blind | MonsterCondition::Zapped)
+                && !k.venom()
+        }) else {
             return Ok(false);
         };
         ensure!(
@@ -234,7 +242,10 @@ impl ImportedConditions {
     pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
         let mut rows = BTreeMap::new();
         for (&kind, &(seconds, level)) in &self.rows {
-            ensure!(kind != MonsterCondition::Blind, "invalid monster condition");
+            ensure!(
+                !matches!(kind, MonsterCondition::Blind | MonsterCondition::Zapped),
+                "invalid monster condition"
+            );
             check(data, kind, seconds, level)?;
             let until = u64::from(seconds) * SECOND;
             rows.insert(
@@ -252,7 +263,7 @@ impl ImportedConditions {
             tied: self.tied,
             tied_item: None,
             owes: false,
-            rules: rules_hash(data)?,
+            rules: rules_hash(data, false)?,
         }));
         Ok(())
     }
@@ -281,7 +292,8 @@ impl Slot for Conditions {
         let data = world.map.catalog();
         ensure!(
             (self.tied.is_some() || self.owes || !self.rows.is_empty())
-                && self.rules == rules_hash(data)?
+                && self.rules
+                    == rules_hash(data, self.rows.contains_key(&MonsterCondition::Zapped))?
                 && self.tied_item.as_ref().map_or(true, |id| {
                     world.in_wave(gates::COMBAT_DISABLING_AMMO)
                         && self.tied.is_some()
@@ -370,7 +382,7 @@ impl Monster<'_> {
         self.disabled_until() > now || self.bound().is_some()
     }
 
-    fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
+    pub(super) fn has_state(&self, kind: MonsterCondition, now: u64) -> bool {
         self.condition_state()
             .and_then(|c| c.rows.get(&kind))
             .is_some_and(|r| r.active(kind, now))
@@ -560,6 +572,9 @@ impl World<'_> {
                         .monster_defenses(m)
                         .is_some_and(|c| c.immune(DamageType::Acid))
             }
+            MonsterCondition::Zapped => self
+                .monster_defenses(m)
+                .is_some_and(|c| c.immune(DamageType::Electric)),
             MonsterCondition::Slimed => false,
         }
     }
@@ -582,6 +597,10 @@ impl World<'_> {
         level: u16,
     ) -> Result<DoseOutcome> {
         self.require_monster_states()?;
+        ensure!(
+            kind != MonsterCondition::Zapped || self.has_bionic("bio_shock"),
+            "missing electroshock unit"
+        );
         let data = self.map.catalog();
         let rule = data
             .effect_rule(kind.effect())
@@ -604,7 +623,8 @@ impl World<'_> {
                 (left as u32, r.level(rule, epoch, kind, now + 1))
             });
         let (seconds, level) = rule.dose(prior, seconds, level);
-        let rules = rules_hash(data)?;
+        let zapped = MonsterCondition::Zapped;
+        let rules = rules_hash(data, kind == zapped || m.has_state(zapped, now))?;
         let m = &mut self.zombies[index];
         let state = m
             .timers
@@ -635,8 +655,11 @@ impl World<'_> {
     /// tangling shot does. Pets and the ridden animal are left to their owner.
     pub fn bind_monster(&mut self, slot: usize, binding: Binding) -> Result<DoseOutcome> {
         self.require_monster_states()?;
-        let rules = rules_hash(self.map.catalog())?;
         let index = self.monster_index(slot).context("no such monster")?;
+        let zapped = self.zombies[index]
+            .condition_state()
+            .is_some_and(|state| state.rows.contains_key(&MonsterCondition::Zapped));
+        let rules = rules_hash(self.map.catalog(), zapped)?;
         // BN ties a friendly creature too, and it keeps still.
         if self.ridden_slot() == Some(slot) {
             return Ok(DoseOutcome::Immune);
@@ -717,6 +740,8 @@ impl World<'_> {
             state.owes &= owing;
             if state.rows.is_empty() && state.tied.is_none() && !state.owes {
                 *slot = None;
+            } else if removed.contains(&"zapped") {
+                state.rules = rules_hash(self.map.catalog(), false).expect("validated conditions");
             }
         }
         if !removed.is_empty() {

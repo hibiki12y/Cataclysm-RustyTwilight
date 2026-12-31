@@ -5,7 +5,8 @@
 //! across drop, pickup, zone travel, save, and restore without any new table.
 
 use super::super::World;
-use crate::world::gates;
+use crate::character::NativeItemState;
+use crate::{world::gates, Point};
 use anyhow::{ensure, Result};
 
 const INVLET_VAR: &str = "invlet";
@@ -13,6 +14,13 @@ const FAVORITE_VAR: &str = "favorite";
 /// BN `inv_chars`, without the braces and the two characters that close an
 /// item list or end an entry in this client.
 const SYMBOLS: &str = "!\"#&()*+:=@[\\]^_|";
+
+/// The record of an item without its letter, or None when nothing is left.
+pub(super) fn without_letter(state: &NativeItemState) -> Option<NativeItemState> {
+    let mut state = state.clone();
+    state.vars.remove(INVLET_VAR);
+    state.nonempty()
+}
 
 /// Whether an item can carry `letter`: BN allows no digit.
 pub fn item_letter_allowed(letter: char) -> bool {
@@ -67,7 +75,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn write_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
+    pub(super) fn write_letter(&mut self, id: u64, letter: Option<char>) -> Result<()> {
         self.update_item_state(id, |state| match letter {
             Some(ch) => {
                 state.vars.insert(INVLET_VAR.into(), ch.to_string());
@@ -85,6 +93,23 @@ impl World<'_> {
                 .item_state(id)
                 .and_then(|s| s.vars.get(FAVORITE_VAR))
                 .is_some_and(|v| v == "1")
+    }
+
+    /// Every favourite of this area, with the square that it lies on. One that
+    /// the survivor carries has none. What is inside another item counts too.
+    pub fn favorite_items(&self) -> Vec<(u64, Option<Point>)> {
+        if !self.in_wave(gates::UI_PICKUP_RULES) {
+            return Vec::new();
+        }
+        self.items
+            .native
+            .iter()
+            .filter(|(_, state)| state.vars.get(FAVORITE_VAR).is_some_and(|v| v == "1"))
+            .filter_map(|(&id, _)| {
+                let root = self.items.nested.root(id);
+                Some((id, self.items.batch(root)?.1.position))
+            })
+            .collect()
     }
 
     /// Mark or unmark physical item `id` as a favourite.

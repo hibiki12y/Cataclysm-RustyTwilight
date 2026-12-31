@@ -2,20 +2,55 @@
 //! through the fleet validator so saved cargo and every footprint are checked.
 mod cables;
 mod contents;
+mod decks;
+pub(super) use decks::{sort_by_floor, Downstairs};
 mod links;
 pub(super) use links::bubble_corner;
+mod parking;
+pub(super) use parking::Parking;
 mod parts;
 mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
-    vehicles::{Vehicle, VehicleIdentity, VehiclePart},
+    vehicles::{Vehicle, VehicleGrab, VehicleIdentity, VehiclePart},
     world::vehicles::VehicleLinks,
     Direction,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The square of what the survivor at `here` holds, if it is of this
+/// `object_type`. BN saves it relative to the survivor.
+pub(super) fn held_square(here: Point, player: &Value, object: &str) -> Option<Point> {
+    let [dx, dy, 0] = <[i16; 3]>::deserialize(&player["grab_point"]).ok()? else {
+        return None;
+    };
+    let beside = player["grab_type"] == object && dx.unsigned_abs().max(dy.unsigned_abs()) == 1;
+    beside.then_some(Point {
+        x: here.x.checked_add_signed(dx)?,
+        y: here.y.checked_add_signed(dy)?,
+    })
+}
+
+/// The held part of a BN vehicle. Resolve it on the validated fleet with the
+/// same choice of intact handles as a manual grab.
+pub(super) fn saved_grab(world: &World<'_>, player: &Value) -> Option<VehicleGrab> {
+    if player["in_vehicle"] == true || player.get("mounted_creature").is_some() {
+        return None;
+    }
+    let at = held_square(world.player(), player, "OBJECT_VEHICLE")?;
+    let car = world.vehicle_at(at)?;
+    let part = world
+        .grab_handles(car.id)
+        .into_iter()
+        .find(|&i| car.position(car.parts[i].offset) == Some(at))?;
+    Some(VehicleGrab {
+        vehicle: car.id,
+        part,
+    })
+}
 
 #[derive(Deserialize)]
 pub(super) struct RawVehicle {
@@ -42,6 +77,9 @@ struct Part {
     id: String,
     mount_dx: i16,
     mount_dy: i16,
+    /// The deck, since BN 10803.
+    #[serde(default)]
+    mount_dz: i16,
     base: Value,
     #[serde(default)]
     enabled: bool,
@@ -49,6 +87,9 @@ struct Part {
     open: bool,
     #[serde(default)]
     blood: i64,
+    /// Where a lamp points against the vehicle, in degrees.
+    #[serde(default)]
+    direction: i64,
     #[serde(default)]
     items: Vec<Value>,
     #[serde(default)]
@@ -90,8 +131,17 @@ pub(in crate::world::bn_save) struct Parked {
     pub(super) identity: Option<VehicleIdentity>,
     #[serde(default, skip_serializing_if = "VehicleLinks::is_empty")]
     pub(super) links: VehicleLinks,
+    /// The decks above this one, from the lowest up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    decks: Vec<Parked>,
+    /// The floor of the lowest deck, counted from the floor of the pivot.
+    #[serde(skip)]
+    floor: i8,
     #[serde(skip)]
     tow_point: Option<super::Abs>,
+    /// Raw links can disappear when two clips become a single cable.
+    #[serde(skip)]
+    anchored: bool,
 }
 
 impl RawVehicle {
@@ -132,10 +182,11 @@ impl RawVehicle {
         // BN stores the submap position at pivot_anchor, not mount (0,0).
         let (px, py) = match self.motion.pivot.as_deref() {
             None => (0, 0),
-            Some([x, y] | [x, y, 0]) => (*x, *y),
-            _ => anyhow::bail!("invalid or multi-level BN vehicle pivot"),
+            Some([x, y] | [x, y, _]) => (*x, *y),
+            _ => anyhow::bail!("invalid BN vehicle pivot"),
         };
         let engine_on = self.motion.engine_on;
+        let (lowest, mut levels) = decks::split(self.parts)?;
         let mut result = Parked {
             identity,
             motion: self.motion,
@@ -152,13 +203,98 @@ impl RawVehicle {
             cooling_parts: vec![],
             tank_cooling: vec![],
             links: Default::default(),
+            decks: vec![],
+            floor: i8::try_from(lowest)?,
             tow_point: None,
+            anchored: false,
         };
-        for p in self.parts {
+        let upper = levels.split_off(1);
+        let mut labels = self.labels;
+        for (level, parts) in (lowest + 1..).zip(upper) {
+            let mut deck = result.deck_above();
+            deck.read_parts(parts, [px, py], inventory)?;
+            deck.label(&mut labels, level, [px, py], inventory)?;
+            if !deck.clips.is_empty() {
+                deck.clips.clear();
+                inventory
+                    .warnings
+                    .insert("A power cable on an upper deck was left disconnected.".into());
+            }
+            result.anchored |= deck.anchored;
+            // Racks and cables work only on the lowest deck. The people of
+            // the others start below.
+            deck.motion = Default::default();
+            let crew = std::mem::take(&mut deck.links.crew);
+            deck.links = VehicleLinks::default();
+            deck.links.crew = crew;
+            result.decks.push(deck);
+        }
+        for parts in levels {
+            result.read_parts(parts, [px, py], inventory)?;
+        }
+        result.label(&mut labels, lowest, [px, py], inventory)?;
+        let locked = result.motion.is_locked;
+        links::read(
+            self.links,
+            [px, py, lowest],
+            locked,
+            engine_on,
+            &mut result,
+            inventory,
+        )?;
+        inventory.warnings.insert(
+            "Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.".into(),
+        );
+        Ok(result)
+    }
+}
+
+impl Parked {
+    /// Put the labels of one deck on its parts.
+    fn label(
+        &mut self,
+        labels: &mut Vec<parts::Label>,
+        level: i16,
+        pivot: [i16; 2],
+        inventory: &mut Inventory<'_>,
+    ) -> Result<()> {
+        let data = inventory.data.vehicle_catalog()?;
+        let (own, rest) = std::mem::take(labels)
+            .into_iter()
+            .partition(|label| label.z == i32::from(level));
+        *labels = rest;
+        if parts::attach(&mut self.parts, own, pivot, data) {
+            inventory
+                .warnings
+                .insert("A vehicle label without a part was omitted.".into());
+        }
+        Ok(())
+    }
+
+    /// Read the parts of one deck.
+    fn read_parts(
+        &mut self,
+        parts: Vec<Part>,
+        [px, py]: [i16; 2],
+        inventory: &mut Inventory<'_>,
+    ) -> Result<()> {
+        let data = inventory.data.vehicle_catalog()?;
+        let result = self;
+        for p in parts {
             let def = data
                 .parts()
                 .get(&p.id)
                 .with_context(|| format!("unknown BN vehicle part {}", p.id))?;
+            // Flags include passengers, animals, racks and grid clips. Keep
+            // both ends fixed even when only one side owns the joined link.
+            result.anchored |= p.flags != 0
+                || p.z_offset != 0
+                || def.flags.contains("POWER_TRANSFER")
+                || def.flags.contains("TOW_CABLE")
+                || def.flags.contains("UNMOUNT_ON_MOVE")
+                || def.flags.contains("FLOATS")
+                || def.flags.contains("RAIL")
+                || def.flags.iter().any(|f| f.starts_with("HARNESS_"));
             ensure!(
                 p.base["typeid"] == def.item,
                 "BN vehicle part item mismatch"
@@ -279,6 +415,10 @@ impl RawVehicle {
                     part.part
                 ));
             }
+            if crate::world::vehicles::lamp_turns(def) {
+                let aim = p.direction.rem_euclid(360) as u16;
+                part.systems.aim = (aim > 0).then_some(aim);
+            }
             let index = result.parts.len();
             p.links.read(p.flags, index, &mut result.links);
             if def.flags.contains("TOW_CABLE") && hp > 0 {
@@ -306,24 +446,7 @@ impl RawVehicle {
             }
             result.parts.push(part);
         }
-        if parts::attach(&mut result.parts, self.labels, [px, py], data) {
-            inventory
-                .warnings
-                .insert("A vehicle label without a part was omitted.".into());
-        }
-        let locked = result.motion.is_locked;
-        links::read(
-            self.links,
-            [px, py],
-            locked,
-            engine_on,
-            &mut result,
-            inventory,
-        )?;
-        inventory.warnings.insert(
-            "Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.".into(),
-        );
-        Ok(result)
+        Ok(())
     }
 }
 impl Parked {
@@ -339,7 +462,7 @@ impl Parked {
     pub(super) fn custom_chassis(&self) -> bool {
         self.prototype == "none"
     }
-    pub(super) fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
+    pub(super) fn validate(&self, saved: &dyn Fn(Point) -> bool) -> Result<()> {
         ensure!(
             valid_id(&self.prototype)
                 && self.identity.as_ref().map_or(true, |v| v
@@ -363,9 +486,25 @@ impl Parked {
                 }),
             "invalid BN vehicle"
         );
+        for deck in &self.decks {
+            ensure!(
+                deck.decks.is_empty()
+                    && deck.origin == self.origin
+                    && deck.facing == self.facing
+                    && deck.prototype == self.prototype,
+                "invalid BN vehicle decks"
+            );
+            deck.validate(saved)?;
+        }
         Ok(())
     }
-    pub(super) fn materialize(&self, world: &mut World<'_>, id: u32) -> Result<Vehicle> {
+    /// `powered` tells whether the batteries of all decks hold anything.
+    pub(super) fn materialize(
+        &self,
+        world: &mut World<'_>,
+        id: u32,
+        powered: bool,
+    ) -> Result<Vehicle> {
         self.validate_tank_switches(world)?;
         let mut cargo_parts = Vec::new();
         let mut cooling_parts = Default::default();
@@ -377,7 +516,7 @@ impl Parked {
                 self.cargo_parts.len() == self.cargo.len(),
                 "missing original cargo mounts"
             );
-            if world.vehicle_refrigeration_enabled() && self.battery_j > 0 {
+            if world.vehicle_refrigeration_enabled() && powered {
                 cooling_parts = self.enabled_coolers().collect();
             }
             let mut cargo = Vec::new();

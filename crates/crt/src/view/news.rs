@@ -1,17 +1,25 @@
 //! The words for [`WorldNews`], in Korean and English.
 
-use crt_core::{Catalog, FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+use crt_core::{
+    Catalog, FieldLine, FieldNews, FriendMove, FriendNews, FurnitureMove, FurnitureNews, HalluNews,
+    ShotEffect, WorldNews,
+};
 
-use super::{marks::Tone, Language};
+use super::{
+    marks::Tone,
+    names::{said_languages, Called},
+    Language,
+};
 use crate::messages::Message;
 
-pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
+/// `called` gives the Korean name of a resident.
+pub(crate) fn line(catalog: &Catalog, news: &WorldNews, called: Called) -> Option<Message> {
     let message = match news {
         WorldNews::Achievement(id) => {
             let name = &catalog.achievements_catalog().ok()?.get(id)?.name;
             Message::new(
                 Tone::Good,
-                &format!("업적을 달성했습니다: \"{name}\""),
+                &format!("도전과제를 달성했습니다: \"{name}\""),
                 &format!("You completed the achievement \"{name}\"."),
             )
         }
@@ -21,8 +29,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         }
         WorldNews::PhantomHit(id) => {
             let def = catalog.monster_definition(id)?;
-            let ko_name = Language::Ko.monster_name(def);
-            let en_name = Language::En.monster_name(def);
+            let [ko_name, en_name] = said_languages().map(|language| language.monster_name(def));
             Message::new(
                 Tone::Danger,
                 &format!("{ko_name}에게 맞았습니다!"),
@@ -31,23 +38,43 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         }
         WorldNews::SlimeTorn => Message::new(
             Tone::Warn,
-            "점액이 몸에서 뜯겨 나가 스스로 움직입니다!",
+            "슬라임이 몸에서 떨어져 나와 스스로 움직입니다!",
             "Slime is torn from you, and moves on its own!",
         ),
         WorldNews::SlimeBorn => Message::new(
             Tone::Good,
-            "집중하자 기분 좋게 갈라지며 새 슬라임이 태어납니다!",
+            "집중해서, 쾌활한 퐁 소리와 함께 새 슬라임 새끼를 낳았다!",
             "You focus, and with a pleasant splitting feeling, birth a new slimespring!",
         ),
         WorldNews::SlimeHemmed => Message::new(
             Tone::Warn,
-            "집중했지만 주위가 막혀 새 슬라임을 낳지 못했습니다!",
+            "집중해 봤지만, 새로운 슬라임 자식을 만들기엔 너무 비좁습니다!",
             "You focus, but are too hemmed in to birth a new slimespring!",
         ),
         WorldNews::OpenGround(id) => Message::new(
             Tone::Warn,
             &format!("그릴 수 없는 지형 {id}: 트인 땅입니다."),
             &format!("Cannot draw {id}: open ground instead."),
+        ),
+        WorldNews::Overburdened => Message::new(
+            Tone::Danger,
+            "너무 많은 짐을 들었다!",
+            "You're overburdened!",
+        ),
+        WorldNews::Tumbled => Message::new(
+            Tone::Danger,
+            "몇몇 물품이 바닥으로 굴러떨어졌습니다.",
+            "Some items tumble to the floor.",
+        ),
+        WorldNews::Strained => Message::new(
+            Tone::Danger,
+            "몸이 짊어진 짐에 짓눌립니다!",
+            "Your body strains under the weight!",
+        ),
+        WorldNews::Downed => Message::new(
+            Tone::Danger,
+            "바닥에 쓰러졌습니다!",
+            "You're knocked to the floor!",
         ),
         WorldNews::Barbs => Message::new(
             Tone::Plain,
@@ -58,7 +85,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             let (tone, ko, en) = shot(*effect);
             Message::new(tone, ko, en)
         }
-        WorldNews::Field(news) => field(news),
+        WorldNews::Field(news) => field(news, called),
         WorldNews::Wail => Message::new(Tone::Danger, "찢어지는 비명 소리!", "A piercing wail!"),
         WorldNews::ColdHarm { part, frostbite } => {
             let ko_part = Language::Ko.body_part(*part);
@@ -77,12 +104,178 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
                 )
             }
         }
+        WorldNews::Friend(news) => friend(catalog, news),
+        WorldNews::Furniture(news) => return furniture(catalog, news),
+        WorldNews::HandsOff => Message::new(
+            Tone::Plain,
+            "잡고 있던 물체를 놓습니다.",
+            "You let go of the grabbed object.",
+        ),
+        WorldNews::HeldGone => Message::new(
+            Tone::Warn,
+            "잡은 물체를 찾을 수 없습니다.",
+            "Can't find grabbed object.",
+        ),
+        WorldNews::PutAway { who, item } => {
+            let def = catalog.definition_for_item(*item)?;
+            let korean = called(who);
+            let [ko, en] = said_languages().map(|language| {
+                let item = language.item_name(def);
+                let words =
+                    language.text("%s(이)가 %s(을)를 다시 넣었습니다.", "%s puts away the %s.");
+                let who = language.text(&korean, who);
+                crate::translate::format_printf(words, &[who, item])
+            });
+            Message::new(Tone::Plain, &ko, &en)
+        }
+        WorldNews::Broke { item, burst } => {
+            let def = catalog.definition_for_item(*item)?;
+            let [ko, en] = said_languages().map(|language| {
+                let words = if *burst {
+                    language.text("%s(이)가 터졌습니다!", "The %s bursts!")
+                } else {
+                    language.text("%s(이)가 산산조각 났습니다!", "The %s shatters!")
+                };
+                crate::translate::format_printf(words, &[language.item_name(def)])
+            });
+            Message::new(Tone::Warn, &ko, &en)
+        }
         WorldNews::FishingGrade(grade) => {
             let words = crt_core::fishing_grade_words(*grade);
             Message::new(Tone::Plain, &words.ko, &words.en)
         }
     };
     Some(message)
+}
+
+/// BN `monster::name` of a creature that somebody named.
+pub(crate) fn called(species: &str, name: Option<&str>) -> String {
+    name.map_or_else(|| species.to_owned(), |name| format!("{species}: {name}"))
+}
+
+pub(crate) fn immovable(ko: &str, en: &str) -> Message {
+    Message::new(
+        Tone::Warn,
+        &format!("{ko}(을)를 밀어낼 수 없습니다."),
+        &format!("You cannot move the {en} out of the way."),
+    )
+}
+
+/// BN `game::place_player` about a friend on the square.
+fn friend(catalog: &Catalog, news: &FriendNews) -> Message {
+    let [ko, en] = said_languages().map(|language| {
+        called(
+            language.monster_name_by_id(catalog, &news.id),
+            news.name.as_deref(),
+        )
+    });
+    let (tone, ko, en) = match news.how {
+        FriendMove::Displaced => (
+            Tone::Plain,
+            format!("{ko}와(과) 자리를 바꾸었습니다."),
+            format!("You displace the {en}."),
+        ),
+        FriendMove::Stuck => return immovable(&ko, &en),
+        FriendMove::Pushed => (
+            Tone::Plain,
+            format!("{ko}(을)를 바깥으로 밀어냈습니다."),
+            format!("You push the {en} out of the way."),
+        ),
+        FriendMove::Hemmed => (
+            Tone::Warn,
+            format!("{ko}(을)를 밀어낼 공간이 없습니다."),
+            format!("There is no room to push the {en} out of the way."),
+        ),
+    };
+    Message::new(tone, &ko, &en)
+}
+
+/// The lines of BN `grab`, `game::grabbed_furn_move` and `map::move_furn`.
+pub(crate) fn furniture(catalog: &Catalog, news: &FurnitureNews) -> Option<Message> {
+    use FurnitureMove::*;
+    let def = catalog.furniture(&news.furniture)?;
+    let names = said_languages().map(|language| language.terrain_or_furniture_name(def));
+    let (tone, ko, en) = match &news.how {
+        Grabbed => (Tone::Good, "%s(을)를 붙잡습니다.", "You grab the %s."),
+        GrabbedHeavy => (
+            Tone::Warn,
+            "%s(을)를 붙잡습니다. 이거 진짜 무겁네요...",
+            "You grab the %s. It feels really heavy.",
+        ),
+        Released => (
+            Tone::Good,
+            "%s(을)를 손에서 놓습니다.",
+            "You release the %s.",
+        ),
+        Shifted => (Tone::Plain, "%s(을)를 옮깁니다.", "You move the %s."),
+        Collided => (
+            Tone::Plain,
+            "%s(이)가 무언가에 부딪힙니다.",
+            "The %s collides with something.",
+        ),
+        Strained => (
+            Tone::Danger,
+            "%s(이)가 너무 무거워 움직이기 힘듭니다!",
+            "You strain yourself trying to move the heavy %s!",
+        ),
+        StuffInTheWay => {
+            return Some(Message::new(
+                Tone::Plain,
+                "그쪽에 무언가가 있습니다.",
+                "There's stuff in the way.",
+            ))
+        }
+        Heavy => (
+            Tone::Danger,
+            "%s(은)는 정말로 무겁습니다!",
+            "The %s is really heavy!",
+        ),
+        Failed => (
+            Tone::Danger,
+            "%s(을)를 옮기는데 실패했습니다.",
+            "You fail to move the %s.",
+        ),
+        TooHeavy => (
+            Tone::Danger,
+            "%s(은)는 움직이기에 너무 무겁습니다.",
+            "The %s is too heavy for you to budge.",
+        ),
+        Slow => (
+            Tone::Plain,
+            "%s(이)가 무거워서 움직이는데 시간이 오래 걸립니다!",
+            "Moving the heavy %s is taking a lot of time!",
+        ),
+        RatherSlow => (
+            Tone::Plain,
+            "%s(이)가 무거워 움직이는데 시간이 좀 걸립니다.",
+            "It takes some time to move the heavy %s.",
+        ),
+        Spilled => (
+            Tone::Plain,
+            "%s에서 물건들이 굴러떨어집니다!",
+            "Stuff spills from the %s!",
+        ),
+        LetGo => (Tone::Plain, "%s(을)를 놓습니다.", "You let go of the %s."),
+        SlidPast(terrain) => {
+            let past = catalog.terrain(terrain)?;
+            let [ko, en] = said_languages().map(|l| l.terrain_or_furniture_name(past));
+            return Some(Message::new(
+                Tone::Plain,
+                &format!(
+                    "{ko}(을)를 지나 미끄러져 갈 때 {}(을)를 놓았습니다.",
+                    names[0]
+                ),
+                &format!("You let go of the {} as it slides past {en}.", names[1]),
+            ));
+        }
+        Destroyed => (
+            Tone::Warn,
+            "붙잡고 있던 %s(이)가 파괴되었습니다!",
+            "The %s you were grabbing is destroyed!",
+        ),
+    };
+    let [ko, en] = [ko.replace("%s", names[0]), en.replace("%s", names[1])];
+    Some(Message::new(tone, &ko, &en))
 }
 
 fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {
@@ -94,13 +287,13 @@ fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {
         ),
         ShotEffect::Paralyzing => (
             Tone::Danger,
-            "독이 몸에 퍼지는 것이 느껴집니다!",
+            "온몸에 독이 퍼지는게 느껴집니다!",
             "You feel poison coursing through your body!",
         ),
-        ShotEffect::Envenomed => (Tone::Danger, "중독되었습니다!", "You're envenomed!"),
+        ShotEffect::Envenomed => (Tone::Danger, "중독되었다!", "You're envenomed!"),
         ShotEffect::Venom => (
             Tone::Danger,
-            "맹독이 퍼지며 온몸이 아픕니다…",
+            "당신의 몸에 독이 흐르는게 느껴집니다. 고통이 당신을 쪼개버리는듯합니다…",
             "You feel venom flood your body, wracking you with pain…",
         ),
         ShotEffect::Stunned => (Tone::Danger, "충격에 정신이 멍합니다.", "You are stunned."),
@@ -109,7 +302,7 @@ fn shot(effect: ShotEffect) -> (Tone, &'static str, &'static str) {
 
 /// BN's `message` of a field for the survivor and `message_npc` for a
 /// resident.
-fn field(news: &FieldNews) -> Message {
+fn field(news: &FieldNews, called: Called) -> Message {
     use FieldLine::*;
     let substance = match news.line {
         Sap => Some(("수액", "sap")),
@@ -122,19 +315,20 @@ fn field(news: &FieldNews) -> Message {
     let spill = match news.line {
         Oil => Some(("기름", "oil")),
         CookingOil => Some(("식용유", "cooking oil")),
-        Lubricant => Some(("공업용 윤활유", "industrial lubricant")),
+        Lubricant => Some(("윤활유", "industrial lubricant")),
         SoapyWater => Some(("비눗물", "soapy water")),
         _ => None,
     };
-    let who = news.who.as_deref();
+    let korean = news.who.as_deref().map(called);
+    let who = korean.as_deref().zip(news.who.as_deref());
     let (ko, en) = if let Some((ko, en)) = substance {
         match who {
             None => (
                 format!("{ko}: 몸에 달라붙습니다!"),
                 format!("The {en} sticks to you!"),
             ),
-            Some(n) => (
-                format!("{ko}: {n}의 몸에 달라붙습니다!"),
+            Some((ko_name, n)) => (
+                format!("{ko}: {ko_name}의 몸에 달라붙습니다!"),
                 format!("The {en} sticks to {n}!"),
             ),
         }
@@ -144,23 +338,23 @@ fn field(news: &FieldNews) -> Message {
                 format!("{ko}에 미끄러집니다!"),
                 format!("You slip on the {en}!"),
             ),
-            Some(n) => (
-                format!("{n}: {ko}에 미끄러집니다!"),
+            Some((ko_name, n)) => (
+                format!("{ko_name}: {ko}에 미끄러집니다!"),
                 format!("{n} slips on the {en}!"),
             ),
         }
     } else {
         match (news.line, who) {
-            (Torched, Some(n)) => (
-                format!("{n}: 불길에 휩싸입니다!"),
+            (Torched, Some((ko_name, n))) => (
+                format!("{ko_name}: 불길에 닿았다!"),
                 format!("{n} is torched by flames!"),
             ),
-            (IncendiaryBurn, Some(n)) => (
-                format!("{n}: 소이 물질에 화상을 입습니다!"),
+            (IncendiaryBurn, Some((ko_name, n))) => (
+                format!("{ko_name}: 소이제가 불타오르며 몸을 불태운다!"),
                 format!("The incendiary burns {n}!"),
             ),
-            (IncendiaryMelt, Some(n)) => (
-                format!("{n}: 소이 물질이 살에 녹아듭니다!"),
+            (IncendiaryMelt, Some((ko_name, n))) => (
+                format!("{ko_name}: 소이제가 불타오르며 피부를 녹인다!"),
                 format!("The incendiary melts into {n}'s skin!"),
             ),
             (line, _) => {
@@ -192,16 +386,19 @@ fn field_of_survivor(line: FieldLine) -> (&'static str, &'static str) {
             "트리피드 꽃가루를 마셔 속이 메스껍습니다.",
             "You feel sick from inhaling the triffid pollen.",
         ),
-        Torched => ("불길에 휩싸입니다!", "You're torched by flames!"),
-        FlameProof => (
-            "이 불길은 당신을 태우지 못합니다.",
-            "These flames do not burn you.",
+        Torched => ("불길에 닿았다!", "You're torched by flames!"),
+        FlameProof => ("불길에 불타오르지 않는다.", "These flames do not burn you."),
+        Teleported => (
+            "급격하게 공간이동이 되었다!",
+            "You're violently teleported!",
         ),
-        Teleported => ("거칠게 순간이동합니다!", "You're violently teleported!"),
         Stung => ("벌에 쏘입니다!", "The bees sting you!"),
-        IncendiaryBurn => ("소이 물질에 화상을 입습니다!", "The incendiary burns you!"),
+        IncendiaryBurn => (
+            "소이제가 불타오르며 몸을 불태운다!",
+            "The incendiary burns you!",
+        ),
         IncendiaryMelt => (
-            "소이 물질이 살에 녹아듭니다!",
+            "소이제가 불타오르며 피부를 녹인다!",
             "The incendiary melts into your skin!",
         ),
         GasSick => (
@@ -219,42 +416,42 @@ fn hallu(phase: HalluNews) -> (Tone, &'static str, &'static str) {
     match phase {
         HalluNews::Strange => (
             Tone::Warn,
-            "기분이 조금 이상합니다.",
+            "조금 이상한 기분이 들었습니다.",
             "You feel a little strange.",
         ),
         HalluNews::Dreamlike => (
             Tone::Warn,
-            "세상이 꿈처럼 느껴집니다.",
+            "마치 꿈 속에 있는 것만 같습니다.",
             "The world takes on a dreamlike quality.",
         ),
         HalluNews::Nostalgic => (
             Tone::Warn,
-            "갑자기 그리운 느낌이 듭니다.",
+            "갑자기 향수에 잠깁니다.",
             "You have a sudden nostalgic feeling.",
         ),
         HalluNews::Breathing => (
             Tone::Warn,
-            "주위의 모든 것이 숨 쉬기 시작합니다.",
+            "주위의 모든 것이 숨쉬기 시작합니다.",
             "Everything around you is starting to breathe.",
         ),
         HalluNews::Wrong => (
             Tone::Warn,
-            "무언가 아주 크게 잘못된 느낌입니다.",
+            "뭔가 매우, 정말로 잘못된 것 같습니다.",
             "Something feels very, very wrong.",
         ),
         HalluNews::Fractals => (
             Tone::Danger,
-            "프랙털 무늬가 눈앞에서 춤춥니다.",
+            "눈 앞에 프랙탈 형상이 춤을 춥니다.",
             "Fractal patterns dance across your vision.",
         ),
         HalluNews::Boring => (
             Tone::Plain,
-            "이제 모든 것이 너무 지루해 보입니다.",
+            "모든 것이 아주 심심하고 뻔해보입니다.",
             "Everything looks SO boring now.",
         ),
         HalluNews::Normal => (
             Tone::Plain,
-            "상태가 정상으로 돌아옵니다.",
+            "뭔가 정상으로 돌아가는 것 같습니다.",
             "Things are returning to normal.",
         ),
         HalluNews::Sick => (
@@ -265,22 +462,22 @@ fn hallu(phase: HalluNews) -> (Tone, &'static str, &'static str) {
         HalluNews::NpcSay(pick) => match pick % 4 {
             0 => (
                 Tone::Warn,
-                "\"이제 슬슬 올라오는 것 같은데.\"",
+                "\"약빨이 듣는 것 같은데.\"",
                 "\"I think it's starting to kick in.\"",
             ),
             1 => (
                 Tone::Warn,
-                "\"맙소사, 대체 무슨 일이야?\"",
+                "\"오 맙소사, 대체 무슨 일이 벌어지고 있는 거야?\"",
                 "\"Oh God, what's happening?\"",
             ),
             2 => (
                 Tone::Warn,
-                "\"그렇지… 전부 프랙털이었어!\"",
+                "\"당연하지... 전부 프랙탈이야!\"",
                 "\"Of course… it's all fractals!\"",
             ),
             _ => (
                 Tone::Warn,
-                "\"어? 방금 그거 뭐였어?\"",
+                "\"흠? 방금 그게 뭐였지?\"",
                 "\"Huh?  What was that?\"",
             ),
         },

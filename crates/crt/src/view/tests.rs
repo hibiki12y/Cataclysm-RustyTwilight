@@ -3,6 +3,7 @@
 mod campaign;
 mod collapse;
 mod combat;
+mod harvest;
 mod monster_gait;
 mod ranged;
 mod scene;
@@ -21,6 +22,24 @@ use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::mission::Valley;
+
+/// Pull the pin or light the fuse of a carried bomb in the use menu. As in BN
+/// a throw alone arms nothing.
+fn arm(game: &mut Session, id: &str) {
+    let world = &game.mission.world;
+    let armed =
+        |it: &&crt_core::ItemUse| world.item_id(it.kind) == id && world.use_arms(it.item, it.slot);
+    let uses = world.item_uses();
+    let it = uses.iter().find(armed).unwrap();
+    let row = crate::controls::uses::row(it).unwrap();
+    // The answer to the question for a timer: "9" in hexadecimal.
+    let deed = if world.use_asks_timer(it.item, it.slot) {
+        "timer=39"
+    } else {
+        "."
+    };
+    game.replay(&format!("{{use-item:{row}:{deed}}}")).unwrap();
+}
 
 fn encounter(enemy_x: u16, door: bool) -> Session<'static> {
     arena(enemy_x, door, None)
@@ -362,7 +381,7 @@ fn inventory_uses_actual_skills_and_armor_for_each_weapon() {
             for label in [
                 language.text("공격당 -70 / 사거리 2", "Per hit -70 / Reach 2"),
                 language.text("공격 69/0.87s  방어 2", "ATK 69/0.87s  Armor 2"),
-                language.text("막음 2", "Block 2"),
+                language.text("막기 2", "Block 2"),
                 language.text("& 묶음", "& Pile"),
                 language.text("Z  동 1  HP 80", "Z  E 1  HP 80"),
                 language.text("I 소지품", "I bag"),
@@ -377,7 +396,7 @@ fn inventory_uses_actual_skills_and_armor_for_each_weapon() {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let bag = sized_frame(&session, language, cols, rows);
             for label in [
-                language.text("힘 8  민첩 10  근접 3", "STR 8  DEX 10  Melee 3"),
+                language.text("힘 8  민첩 10  근접전투 3", "STR 8  DEX 10  Melee 3"),
                 language.text("공격 51 / 0.70 s  지구력 -103", "ATK 51 / 0.70 s  STA -103"),
                 language.text("공격 69 / 0.87 s  지구력 -70", "ATK 69 / 0.87 s  STA -70"),
                 language.text("부담 7", "Enc 7"),
@@ -761,7 +780,7 @@ fn swapping_gear_updates_the_keys_and_attack_cost() {
             assert!(map.contains(language.text("공격 51/0.83s  방어 4", "ATK 51/0.83s  Armor 4")));
             assert!(map.contains("✓T )") && map.contains("✓X ]") && map.matches('✓').count() == 2);
             assert!(map.contains(language.text("조끼를 입었습니다.", "Put on the Kevlar vest.")));
-            assert!(map.contains(language.text("막음 4", "Block 4")) && map.contains("1.00 s"));
+            assert!(map.contains(language.text("막기 4", "Block 4")) && map.contains("1.00 s"));
         }
     }
     session.key('d').unwrap();
@@ -857,16 +876,16 @@ fn armor_lists_body_parts_and_reports_fully_blocked_contacts() {
     session.key('x').unwrap();
     for language in [Language::Ko, Language::En] {
         let protected = frame(&session, language);
-        assert!(protected.contains(language.text("피격 오른다리 막음 5", "Last  R leg  Block 5")));
+        assert!(protected.contains(language.text("피격 오른다리 막기 5", "Last  R leg  Block 5")));
         assert!(!protected.contains("-5 HP") && protected.contains("HP 90/100"));
     }
     session.key('i').unwrap();
     for language in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
             let bag = sized_frame(&session, language, cols, rows);
-            assert!(bag.contains(language.text("몸통·양팔", "Torso·Arms")) && bag.contains("90%"));
+            assert!(bag.contains(language.text("상체·양팔", "Torso·Arms")) && bag.contains("90%"));
             assert!(bag.contains(language.text(
-                "몸통·머리·눈·오른팔·오른다리",
+                "상체·머리·눈·오른팔·오른다리",
                 "Torso·Head·Eyes·R arm·R leg"
             )));
             assert!(bag.contains("100%") && bag.contains("× 65535"));
@@ -975,7 +994,7 @@ fn a_worn_jacket_reports_damage_prevented_during_treatment() {
         .unwrap();
     session.replay("svdif").unwrap();
     let ko = frame(&session, Language::Ko);
-    assert!(ko.contains("+11 HP") && ko.contains("피격 -9 HP") && ko.contains("막음 6"));
+    assert!(ko.contains("+11 HP") && ko.contains("피격 -9 HP") && ko.contains("막기 6"));
     let en = frame(&session, Language::En);
     assert!(en.contains("HP 91/100") && en.contains("You -9 HP") && en.contains("Block 6"));
     session.key('w').unwrap();
@@ -1221,13 +1240,7 @@ fn encounter_reserves_the_survivor_glyph_and_reports_visible_reactions() {
             "공격",
             "Attack",
         ),
-        (
-            "mon_dog_pup",
-            "강아지",
-            "Labrador puppy",
-            "무관심",
-            "Ignore",
-        ),
+        ("mon_dog_pup", "강아지", "Labrador puppy", "무시", "Ignore"),
         ("mon_rabbit", "토끼", "rabbit", "도주", "Flee"),
         (
             "mon_dragonfly_mega",

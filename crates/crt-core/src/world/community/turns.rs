@@ -31,6 +31,12 @@ pub(super) const JOBS: Feature = Feature {
     ..Feature::NONE
 };
 
+pub(super) const DECKS: Feature = Feature {
+    name: "decks",
+    pass: |w, id, _| w.follow_over_decks(id),
+    ..Feature::NONE
+};
+
 pub(super) const BRAWL: Feature = Feature {
     name: "brawl",
     act: |w, actor| {
@@ -67,7 +73,12 @@ pub(super) const WALK: Feature = Feature {
     check: Some(|case| {
         let npc = case.npc;
         ensure!(
-            npc.duty != Duty::Follow || !npc.alive() || npc.zone == case.world.active_zone(),
+            npc.duty != Duty::Follow
+                || !npc.alive()
+                || npc.zone == case.world.active_zone()
+                // The vehicles come later, and check it then.
+                || case.world.vehicles_enabled()
+                    && case.world.in_wave(crate::world::gates::VEH_DECKS),
             "stranded follower"
         );
         Ok(())
@@ -147,10 +158,21 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn strike_npc(&mut self, target: Point, cost: &mut u32) -> Outcome {
+        self.strike_person(target, cost, false)
+    }
+
+    /// A blow from afar uses no technique and no mech.
+    pub(in crate::world) fn strike_person(
+        &mut self,
+        target: Point,
+        cost: &mut u32,
+        reach: bool,
+    ) -> Outcome {
+        let from_afar = reach.then(|| distance(self.player, target));
         if self
             .martial_weapon(self.weapon())
-            .and_then(|kind| self.preview_weapon_attack(kind))
-            .is_some_and(|a| !a.in_range(1))
+            .and_then(|kind| self.attack_on_a_person(kind, from_afar))
+            .is_some_and(|a| !a.in_range(from_afar.unwrap_or(1)))
         {
             return Outcome::Blocked;
         }
@@ -159,9 +181,9 @@ impl World<'_> {
         if piloting {
             self.spend_mech_power(2);
         }
-        let lesson = self.swing_lesson(self.weapon());
+        let lesson = self.swing_lesson(self.weapon(), from_afar);
         if self.residents_defend() {
-            let (mut report, swings) = self.swing_at_resident(id);
+            let (mut report, swings) = self.swing_at_resident(id, from_afar);
             if report.part.is_none() {
                 self.record_blow(report);
                 self.damage_dealt = 0;
@@ -453,21 +475,33 @@ impl World<'_> {
             && crate::overmap::LevelCoord::from_zone_id(old)
                 .zip(crate::overmap::LevelCoord::from_zone_id(self.active_zone()))
                 .is_some_and(|(a, b)| a.region == b.region && a.z != b.z);
-        let max_gap = if stairs { 4 } else { 2 };
+        let decks = self.vehicle_at(self.player).is_some_and(|v| v.has_decks());
+        let max_gap = if stairs || decks { 4 } else { 2 };
+        // Who is on a deck above or below the old floor stays behind with it.
+        let left =
+            |n: &&Npc| n.zone == old || n.zone != self.active_zone() && !self.follows_on_deck(n);
         let followers: Vec<_> = self
             .npcs()
-            .filter(|n| n.alive() && n.zone == old && n.duty == Duty::Follow)
+            .filter(|n| n.alive() && n.duty == Duty::Follow)
+            .filter(left)
+            // Who has a seat in the vehicle of the survivor keeps it.
+            .filter(|n| !self.is_vehicle_passenger(n.id))
             .map(|n| {
                 let busy = orders && self.companion_has_order_or_rest(n);
-                (n.id, n.position, n.webbed, busy)
+                (n.id, n.zone.clone(), n.position, n.webbed, busy)
             })
             .collect();
-        for (id, at, webbed, busy) in followers {
+        for (id, from, at, webbed, busy) in followers {
             let landing = (!busy
+                && from == old
                 && webbed == 0
                 && self.boarded_vehicle().is_none()
                 && distance(at, departure) <= max_gap)
                 .then(|| {
+                    let deck = self.near_on_deck(self.player);
+                    if deck.is_some() || self.on_upper_deck() {
+                        return deck;
+                    }
                     self.near_free(self.player, 1).or_else(|| {
                         stairs.then(|| {
                             self.near_free(self.player, 2)
@@ -481,24 +515,29 @@ impl World<'_> {
                 if orders {
                     self.clear_orders_on_leave(id);
                 }
-                let n = self.npc_mut(id);
-                n.position = point;
-                n.zone = zone;
-                n.moves = 0;
-                self.forget_move_debt(id);
-                self.spoil_aim(id);
-            } else {
+                self.move_to_floor(id, zone, point);
+            } else if !self.follows_on_deck(self.resident(id)) {
                 let hostile = self.resident(id).hostile;
                 self.npc_mut(id).duty = Duty::Guard;
                 if orders
                     && !hostile
                     && self.companion_place(id).is_none()
-                    && self.zone_map(old).is_some_and(|m| m.at(at).is_some())
+                    && self.zone_map(&from).is_some_and(|m| m.at(at).is_some())
                 {
                     self.set_order_place(id, Some(at));
                 }
             }
         }
+    }
+
+    /// Somebody arrives on another floor and has no turn left there.
+    pub(in crate::world) fn move_to_floor(&mut self, id: u32, zone: String, at: Point) {
+        let n = self.npc_mut(id);
+        n.position = at;
+        n.zone = zone;
+        n.moves = 0;
+        self.forget_move_debt(id);
+        self.spoil_aim(id);
     }
 
     pub(in crate::world) fn advance_settlements(&mut self, start: u64) {
@@ -823,7 +862,7 @@ impl World<'_> {
                 MOVES_PER_TURN,
                 self.occupied_mounts().filter(|_| !doors).chain(extra),
                 self.in_wave(crate::world::gates::W_LOCKS),
-                |cost, _| cost,
+                |cost, _, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .and_then(|route| route.steps.first().copied())
@@ -836,13 +875,19 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+        self.move_resident(id, from, step, false);
+    }
+
+    /// A companion asked to move aside can spend the next turn's moves.
+    /// Normal AI movement still waits for enough accumulated moves.
+    pub(super) fn move_resident(&mut self, id: u32, from: Point, step: Point, immediate: bool) {
         // npc::move_to pays for the attempt even on success. An idle NPC
         // does not call Character::wait_effects, and adjacent melee bypasses
         // move_to entirely.
         let npc = self.npc(id).expect("walker");
         if npc.webbed > 0 {
             let strength = npc.strength.saturating_add(self.companion_bonuses(id).1);
-            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.spend_moves(id, MOVES_PER_TURN);
             self.spoil_aim(id);
             self.struggle_resident_web(id, strength);
             return;
@@ -880,10 +925,9 @@ impl World<'_> {
                 self.npc_mut(id).moves = 0;
                 return;
             }
-            let n = self.npc_mut(id);
-            if n.moves >= cost {
-                n.moves -= cost;
-                n.position = step;
+            if immediate || self.resident(id).moves >= cost {
+                self.spend_moves(id, cost);
+                self.npc_mut(id).position = step;
                 self.spoil_aim(id);
                 self.enter_resident_web(id);
                 self.resident_slips(id);
@@ -892,7 +936,7 @@ impl World<'_> {
         } else if doors && self.vehicle_at(step).is_some() {
             self.spoil_aim(id);
             if self.move_door(from, step, true, Walker::Npc) {
-                self.npc_mut(id).moves -= OPEN_MOVES;
+                self.spend_moves(id, OPEN_MOVES);
             } else {
                 self.npc_mut(id).moves = 0;
             }
@@ -902,7 +946,7 @@ impl World<'_> {
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.spoil_aim(id);
-            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.spend_moves(id, MOVES_PER_TURN);
         }
     }
 

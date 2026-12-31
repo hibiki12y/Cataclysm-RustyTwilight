@@ -289,7 +289,7 @@ impl World<'_> {
         }
     }
 
-    fn survivor_stamina_rules(&self) -> crate::StaminaRules {
+    pub(super) fn survivor_stamina_rules(&self) -> crate::StaminaRules {
         let mut rules = self.map.catalog().stamina_rules();
         rules.regen = self.mouth_stamina_regen(rules.regen);
         #[cfg(feature = "lua")]
@@ -348,7 +348,7 @@ impl World<'_> {
 
     /// Swing the actual mass of a filled container or a loaded gun.
     fn swing_stats(&self, item: Item) -> Option<WeaponStats> {
-        let base = self.weapon_stats(item)?;
+        let base = self.grip_stats(item)?;
         if self.item_definition(item)?.container.is_none()
             && !(self.ranged_enabled()
                 && (self.map.catalog().gun_stats(item).is_some() || self.ups_gun(item).is_some()))
@@ -438,6 +438,9 @@ impl World<'_> {
         };
         // A depleted survivor can still swing. Clamp the charge before recovering.
         s.stamina = s.stamina.saturating_sub(burn);
+        if result == Outcome::Moved && moves > 0 && !self.is_riding() {
+            self.strain_under_load(load, s.stamina == 0);
+        }
         // game::on_move_effects checks after the step, before any turn recovery.
         // A stationary action such as a strike cannot trigger this transition.
         if result == Outcome::Moved && self.running && !s.can_run(rules.maximum) {

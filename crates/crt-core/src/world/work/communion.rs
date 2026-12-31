@@ -109,6 +109,7 @@ fn parse_notes(value: &Value) -> Result<CommunionNotes> {
 /// adjacent tree. Roots for a mutation-dependent startup period, then reveals
 /// connected wooded/field tiles once per minute.
 pub(in crate::world) const TREE_COMMUNION: Job = Job {
+    vehicle: |_| None,
     id: "tree_communion",
     wave: gates::MISC_ACTIVITIES,
     name: ("나무와 교감", "Tree communion"),
@@ -162,7 +163,7 @@ pub(in crate::world) const TREE_COMMUNION: Job = Job {
         }
         if !has_adjacent_tree(world) {
             return Err(Words::new(
-                "나무 옆에서만 교감할 수 있습니다.",
+                "나무에 인접한 상태일 때만 할 수 있습니다.",
                 "You can only do that next to a tree.",
             ));
         }

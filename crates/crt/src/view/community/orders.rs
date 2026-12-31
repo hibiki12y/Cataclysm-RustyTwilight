@@ -3,6 +3,7 @@
 use crt_core::community::{
     Aim, AllyRule, Duty, Engagement, Handover, KitRefusal, Npc, Order, RestView, Rules,
 };
+use crt_core::overmap::LevelCoord;
 
 use super::super::{
     marks::{Mark, Shape, Tone},
@@ -36,7 +37,7 @@ fn aim_label(lang: Language, a: Aim) -> &'static str {
     }
 }
 
-fn rule_label(lang: Language, rule: AllyRule) -> &'static str {
+pub(crate) fn rule_label(lang: Language, rule: AllyRule) -> &'static str {
     use AllyRule::*;
     match rule {
         UseGuns => lang.text("총기 사용", "Use guns"),
@@ -67,7 +68,7 @@ fn flag_text(lang: Language, on: bool) -> &'static str {
     }
 }
 
-fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World<'_>) -> String {
+pub(crate) fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World<'_>) -> String {
     match world.companion_rest(npc.id) {
         Some(RestView::Asleep) => return lang.text("잠듦", "Asleep").to_owned(),
         Some(RestView::Lying) => return lang.text("눕는 중", "Lying down").to_owned(),
@@ -84,8 +85,8 @@ fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World<'_>) -> St
         }
     }
     match npc.duty {
-        Duty::Guard => lang.text("지키는 중", "Guarding").to_owned(),
-        Duty::Follow => lang.text("동행", "Following").to_owned(),
+        Duty::Guard => lang.text("경비 중", "Guarding").to_owned(),
+        Duty::Follow => lang.text("따라감", "Following").to_owned(),
         Duty::Settled => lang.text("정착", "Settled").to_owned(),
         Duty::Forage => lang.text("채집", "Foraging").to_owned(),
     }
@@ -126,6 +127,16 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
             } else {
                 tr("시야 밖", "Out of sight").to_owned()
             }
+        } else if game.mission.scenario_world() {
+            language.scenario_place(&game.mission, &npc.zone, npc.position)
+        } else if game.mission.scenario_region().is_some() {
+            match LevelCoord::travel_zone(&npc.zone) {
+                Some(LevelCoord { region, z }) => {
+                    let name = language.region(&game.mission, region);
+                    format!("{name} ({},{}) Z{z:+}", region.x, region.y)
+                }
+                None => tr("다른 지역", "Elsewhere").to_owned(),
+            }
         } else {
             npc.zone.clone()
         };
@@ -165,7 +176,11 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
         let where_text = format!("({}, {}) {z}", distant.abs[0], distant.abs[1]);
         let mut row = PanelRow::new(
             DISTANT_ROW_BASE + u64::from(distant.id as u32),
-            [distant.name, state.to_owned(), where_text],
+            [
+                language.resident_name(world, &distant.name).to_owned(),
+                state.to_owned(),
+                where_text,
+            ],
         );
         row.enabled = false;
         list.rows.push(row);
@@ -247,7 +262,7 @@ fn push_rule_rows(list: &mut ListPanel, npc: &Npc, lang: Language) {
         [
             lang.text("조준", "Aim").to_owned(),
             aim_label(lang, rules.aim).to_owned(),
-            idle_mark.to_owned(),
+            String::new(),
         ],
     ));
     list.rows.push(PanelRow::new(
@@ -370,49 +385,40 @@ pub(crate) fn gear_list(game: &Session, menu: &PanelMenu, language: Language) ->
         );
         list.rows.push(PanelRow::new(
             header_id,
-            [npc.name.clone(), room, String::new()],
+            [
+                language.resident_name(world, &npc.name).to_owned(),
+                room,
+                String::new(),
+            ],
         ));
         if npc.id != active.id {
             continue;
         }
         if let Some(gear) = npc.gear.as_ref() {
-            if let Some(id) = gear.weapon.filter(|&i| i < GEAR_SHIFT) {
+            let mut add_item = |id, slot: &str| {
+                if id >= GEAR_SHIFT {
+                    return;
+                }
                 let name = world
                     .cargo_item(id)
                     .map(|c| item_label(c.kind))
                     .unwrap_or_default();
-                let mut row = PanelRow::new(
-                    header_id + id,
-                    [name, tr("무기", "held").to_owned(), String::new()],
-                );
+                let mut row = PanelRow::new(header_id + id, [name, slot.to_owned(), String::new()]);
                 if let Err(r) = world.companion_can_take(npc.id, id) {
                     let (ko, en) = gear_refusal(r);
                     row.enabled = false;
                     row.detail = language.text(&ko, &en).to_owned();
                 }
                 list.rows.push(row);
+            };
+            if let Some(id) = gear.weapon {
+                add_item(id, tr("무기", "held"));
             }
-            for &id in gear.worn.iter().filter(|&&i| i < GEAR_SHIFT) {
-                let name = world
-                    .cargo_item(id)
-                    .map(|c| item_label(c.kind))
-                    .unwrap_or_default();
-                let mut row = PanelRow::new(
-                    header_id + id,
-                    [name, tr("착용 중", "worn").to_owned(), String::new()],
-                );
-                row.enabled = false;
-                list.rows.push(row);
+            for &id in &gear.worn {
+                add_item(id, tr("착용", "worn"));
             }
-            for &id in gear.carried.iter().filter(|&&i| i < GEAR_SHIFT) {
-                let name = world
-                    .cargo_item(id)
-                    .map(|c| item_label(c.kind))
-                    .unwrap_or_default();
-                list.rows.push(PanelRow::new(
-                    header_id + id,
-                    [name, tr("가방", "carried").to_owned(), String::new()],
-                ));
+            for &id in &gear.carried {
+                add_item(id, tr("가방", "carried"));
             }
         }
         for it in world

@@ -64,7 +64,7 @@ fn checks_game_data() {
     );
     let survival = success(&["--check-data", "--survival"]);
     for stat in [
-        "items=6167",
+        "items=6170",
         "monsters=631",
         "stamina_max=10000",
         "stamina_regen=20",
@@ -219,7 +219,7 @@ fn encounter_honors_seed_zero_and_spreads_the_default_pack() {
 fn item_queries_expose_playable_stats() {
     let output = success(&["--list-items"]);
     let ids: Vec<_> = output.lines().collect();
-    assert_eq!(ids.len(), 6167);
+    assert_eq!(ids.len(), 6170);
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(ids.contains(&"bat_metal_bolted") && !ids.contains(&"rag_abstract"));
     let item = |id| -> Value { serde_json::from_str(&success(&["--item-info", id])).unwrap() };
@@ -1504,7 +1504,7 @@ fn detailed_combat_queries_and_both_valley_routes_agree() {
     assert_eq!(zed["combat"]["melee_skill"], 4);
     let data = success(&["--survival", "--combat", "--check-data"]);
     assert!(
-        data.contains("combat_weapons=740 combat_armor=436 injuries=true"),
+        data.contains("combat_weapons=743 combat_armor=436 injuries=true"),
         "{data}"
     );
     for pickup in [&[][..], &["--manual-pickup"]] {

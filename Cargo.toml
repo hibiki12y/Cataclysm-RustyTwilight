@@ -3,7 +3,7 @@ members = ["crates/crt-core", "crates/crt", "crates/crt-kernel"]
 resolver = "2"
 
 [workspace.package]
-version = "0.210.0"
+version = "0.223.0"
 edition = "2021"
 rust-version = "1.75"
 license = "CC-BY-SA-3.0"
@@ -29,6 +29,13 @@ lto = "off"
 # The game reads 27 MB of JSON at each start, and so does nearly every test.
 [profile.dev.package.serde_json]
 opt-level = 3
+
+# For crates/scripts/test-parallel.py: the checks of a dev build, but the long
+# simulations finish in a fraction of the time.
+[profile.fast-test]
+inherits = "dev"
+opt-level = 1
+debug = "line-tables-only"
 
 # Keep zero-dependency SoA compute kernels at full speed even in dev/test builds.
 [profile.dev.package.crt-kernel]

@@ -6,6 +6,7 @@
 //! changes what the others do, and a rule keeps no random state in the save.
 
 mod bionics;
+mod crowd;
 mod exhaustion;
 mod radiation;
 pub use radiation::{rad_badge_color, RadiationStatMods};
@@ -37,6 +38,7 @@ const RULES: &[Suffering] = &[
         applies: |w| w.ailments_enabled() && w.has_modifier_span("datura"),
         act: |w, second, rolls| w.datura_second(second, rolls),
     },
+    crowd::CRUSH,
     // The implants, in the order of BN.
     bionics::SCRUBBER,
     bionics::SCRATCH,
@@ -46,6 +48,7 @@ const RULES: &[Suffering] = &[
     bionics::SHAKES,
     bionics::ITCHY,
     bionics::GLOWY,
+    super::carry::COLLAPSE,
     exhaustion::SYMPTOMS,
     super::hallucinations::TRIP,
     super::tactics::control::ATTENTION,
@@ -99,14 +102,39 @@ pub(super) fn stream(seed: u64, name: &str, second: u64) -> Random {
     stream_with_tag(seed, stream_tag(name), second)
 }
 
+fn mutation_only(name: &str) -> bool {
+    matches!(
+        name,
+        "roots3"
+            | "sunlight_traits"
+            | "radiation_radiogenic"
+            | "trait_asthma"
+            | "trait_chemimbalance"
+            | "trait_narcoleptic"
+            | "trait_jittery"
+            | "trait_moodswings"
+            | "trait_shout1"
+            | "trait_shout2"
+            | "trait_shout3"
+            | "trait_per_slime"
+            | "trait_pyromania"
+            | "trait_outdoor_sleep"
+    )
+}
+
 impl World<'_> {
     /// True when any `suffer` rule could actually mutate world state on the
     /// next second (used to safely coalesce uneventful ticks and skip inert loops).
     pub(in crate::world) fn has_active_suffer(&self) -> bool {
-        self.environment.is_some()
-            && RULES
-                .iter()
-                .any(|rule| self.in_wave(rule.wave) && (rule.applies)(self))
+        if self.environment.is_none() {
+            return false;
+        }
+        let any_mut = self.has_any_mutation_source();
+        RULES.iter().any(|rule| {
+            !(mutation_only(rule.name) && !any_mut)
+                && self.in_wave(rule.wave)
+                && (rule.applies)(self)
+        })
     }
 
     /// Run the rules for every second since `start`.

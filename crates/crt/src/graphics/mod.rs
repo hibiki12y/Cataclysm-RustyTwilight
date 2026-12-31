@@ -349,13 +349,6 @@ impl Client {
         if session.question.is_some() {
             return answer(key, modifiers).map(Request::Game);
         }
-        if !session.lessons.is_empty() {
-            return matches!(
-                key,
-                Keycode::RETURN | Keycode::KP_ENTER | Keycode::SPACE | Keycode::ESCAPE
-            )
-            .then_some(Request::Game(client::Command::Back {}));
-        }
         if key == Keycode::ESCAPE {
             return Some(self.request(Back));
         }
@@ -536,26 +529,24 @@ impl Client {
                 silent = refusal.kind == Refused::WalkStopped;
                 let tr = |ko, en| self.language.text(ko, en);
                 self.error = Some(match (refusal.kind, self.language) {
-                    (Refused::Unreachable, _) => tr(
-                        "아는 지형에 이동 가능한 칸을 선택하세요.",
-                        "Choose a reachable tile on known terrain.",
-                    )
-                    .into(),
-                    (Refused::WalkStopped, _) => tr(
-                        "이동 중지. 앞쪽 상황을 확인하세요.",
-                        "Walk stopped. Check the way ahead.",
-                    )
-                    .into(),
-                    (Refused::Gone, _) => tr(
-                        "목록이 바뀌었습니다. 다시 고르세요.",
-                        "The list has changed. Choose again.",
-                    )
-                    .into(),
-                    (Refused::ReadOnly, _) => tr(
-                        "관전자 모드에서는 조작할 수 없습니다.",
-                        "Watch mode is read-only.",
-                    )
-                    .into(),
+                    (
+                        Refused::Unreachable
+                        | Refused::WalkStopped
+                        | Refused::Gone
+                        | Refused::NothingToGrab
+                        | Refused::NoVehicleToGrab
+                        | Refused::NoWayDown
+                        | Refused::NoWayUp
+                        | Refused::ReadOnly,
+                        language,
+                    ) => View {
+                        language,
+                        color: false,
+                    }
+                    .refusal(refusal.kind)
+                    .1
+                    .trim_start()
+                    .to_owned(),
                     (Refused::Slot, _) => {
                         eprintln!("slot error: {:#}", refusal.detail);
                         tr(
@@ -698,7 +689,7 @@ impl Client {
         repeat: bool,
         session: &Session,
     ) -> Option<Request> {
-        let asked = session.question.is_some() || !session.lessons.is_empty();
+        let asked = session.question.is_some();
         let repeats = matches!(
             key,
             Keycode::UP | Keycode::DOWN | Keycode::LEFT | Keycode::RIGHT | Keycode::BACKSPACE
@@ -732,10 +723,7 @@ impl Client {
                 ..
             } => self.key_down(k, keymod, repeat, session),
             Event::MouseWheel { .. }
-                if shown.question.is_some()
-                    || shown.lesson.is_some()
-                    || self.tongue.is_some()
-                    || self.menu.is_some() =>
+                if shown.question.is_some() || self.tongue.is_some() || self.menu.is_some() =>
             {
                 None
             }
@@ -752,17 +740,6 @@ impl Client {
                         self.request(cmd.clone())
                     }),
                 )
-            }
-            // The one button of a lesson closes it.
-            Event::MouseButtonDown {
-                mouse_btn, x, y, ..
-            } if shown.lesson.is_some() => {
-                self.cursor = (x, y);
-                display
-                    .buttons
-                    .iter()
-                    .find(|(r, _)| mouse_btn == MouseButton::Left && r.contains_point((x, y)))
-                    .map(|(_, cmd)| self.request(cmd.clone()))
             }
             Event::MouseWheel { y, .. } if self.slots.selected.is_some() => {
                 Some(self.request(Command::Select(self.slots.neighbor(-y.signum()))))

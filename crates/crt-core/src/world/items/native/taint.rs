@@ -12,7 +12,7 @@ use super::super::super::{gates, World};
 use crate::{
     character::{MoraleGain, MoraleSubject, NativeItemState},
     world::settlement::Taint as SeedTaint,
-    Item,
+    Catalog, Item,
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,15 @@ pub struct Marks {
 impl Marks {
     pub fn is_none(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// These with the flags that every item of the type `id` has.
+    pub(in crate::world) fn with_type(mut self, data: &Catalog, id: &str) -> Self {
+        if let Some(def) = data.item_definition(id) {
+            self.hidden_poison |= def.flags.contains("HIDDEN_POISON");
+            self.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
+        }
+        self
     }
 
     /// The flags among the `item_tags` of a BN item.
@@ -97,15 +106,15 @@ pub(in crate::world) fn inherited(parts: impl IntoIterator<Item = (i32, Marks)>)
 }
 
 /// Whether two item records let their packs stack. BN `item::stacks_with`
-/// compares the flags and not the poison.
+/// compares the flags, but not the poison and not the mark of a drop.
 pub(super) fn stack_alike(a: Option<&NativeItemState>, b: Option<&NativeItemState>) -> bool {
-    let poisoned = |s: Option<&NativeItemState>| s.is_some_and(|s| s.poison != 0);
-    if !poisoned(a) && !poisoned(b) {
+    let differs = |s: &NativeItemState| s.poison != 0 || s.dropped.is_some();
+    if !a.is_some_and(differs) && !b.is_some_and(differs) {
         return a == b;
     }
     let plain = |s: Option<&NativeItemState>| {
         s.cloned()
-            .and_then(|s| NativeItemState { poison: 0, ..s }.nonempty())
+            .and_then(|s| NativeItemState { poison: 0, ..s }.unmarked())
     };
     plain(a) == plain(b)
 }
@@ -124,12 +133,8 @@ impl World<'_> {
 
     /// Flags of the item `id` with those that every item of its type has.
     pub(in crate::world) fn marks_of(&self, id: u64, kind: Item) -> Marks {
-        let mut marks = self.taint_of(id).1;
-        if let Some(def) = self.item_definition(kind) {
-            marks.hidden_poison |= def.flags.contains("HIDDEN_POISON");
-            marks.hidden_hallu |= def.flags.contains("HIDDEN_HALLU");
-        }
-        marks
+        let marks = self.taint_of(id).1;
+        marks.with_type(self.map.catalog(), self.item_id(kind))
     }
 
     /// The words behind the name of the item `id`. They never tell its poison.
@@ -137,15 +142,26 @@ impl World<'_> {
         if !self.in_wave(gates::B_TAINTED_FOOD) {
             return TaintTags::default();
         }
-        let kind = self
-            .contents(id)
-            .map(|stack| stack.kind)
-            .or_else(|| self.instance(id).map(|it| it.kind))
-            .or_else(|| self.cargo_item(id).map(|it| it.kind));
+        let (target, kind) = if let Some(stack) = self.contents(id) {
+            (id, Some(stack.kind))
+        } else if let Some((child_id, child)) = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| self.nested_food(id, batch))
+        {
+            (child_id, Some(child.kind))
+        } else {
+            (
+                id,
+                self.instance(id)
+                    .map(|it| it.kind)
+                    .or_else(|| self.cargo_item(id).map(|it| it.kind)),
+            )
+        };
         let Some(kind) = kind.filter(|&kind| self.map.catalog().food_stats(kind).is_some()) else {
             return TaintTags::default();
         };
-        self.marks_of(id, kind).seen(self.skill("survival"))
+        self.marks_of(target, kind).seen(self.skill("survival"))
     }
 
     /// Give a physical item, or the liquid with the stack id `id`, its poison

@@ -31,6 +31,7 @@ type gateway struct {
 	auth       *access
 	client     *http.Client
 	slots      chan struct{}
+	starting   atomic.Bool
 	active     atomic.Int64
 	rejected   [600]atomic.Uint64
 	overloaded atomic.Uint64

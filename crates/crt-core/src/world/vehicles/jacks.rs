@@ -40,7 +40,7 @@ impl World<'_> {
     pub fn vehicle_jacking(&self, id: u32, work: &VehicleWork) -> Option<Jacking> {
         let v = self.vehicle(id)?;
         let part = match work {
-            VehicleWork::Install { part, .. } => part,
+            VehicleWork::Install { part, .. } | VehicleWork::Raise { part, .. } => part,
             VehicleWork::Remove(index) => &v.parts.get(*index)?.part,
             VehicleWork::Repair(_) => return None,
         };
@@ -95,7 +95,7 @@ impl World<'_> {
     }
 
     /// BN `get_lift_strength_with_helpers`.
-    fn lifting_strength(&self) -> u64 {
+    pub(super) fn lifting_strength(&self) -> u64 {
         // BN: the frame of a mech lifts with its own strength.
         let mut own = match self.ridden_mech_strength() {
             Some(mech) => u64::from(mech),
@@ -117,7 +117,7 @@ impl World<'_> {
     }
 
     /// The strength of the mech that the survivor pilots, if it has one.
-    fn ridden_mech_strength(&self) -> Option<u16> {
+    pub(in crate::world) fn ridden_mech_strength(&self) -> Option<u16> {
         self.piloting_mech().then_some(())?;
         let bonus = self.ridden_animal()?.definition?.mech_str_bonus;
         (bonus != 0).then_some(bonus)

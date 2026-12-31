@@ -143,24 +143,54 @@ impl World<'_> {
             damage: (0, 0),
         })
     }
-    fn item_check(&self, action: Action) -> Option<(Callback<'_>, Option<u64>)> {
+    fn item_check(
+        &self,
+        action: Action,
+        adjacent_drop: bool,
+    ) -> Option<(Callback<'_>, Option<u64>)> {
         if !self.has_active_item_callbacks() {
             return None;
         }
+        // The hook runs on the original pack before it has been divided.
+        let action = match action {
+            Action::DropCharges {
+                id,
+                count,
+                position,
+            } => {
+                self.drop_charge_cost(id, count, position).ok()?;
+                Action::Drop {
+                    id,
+                    count: 1,
+                    position,
+                }
+            }
+            other => other,
+        };
         let item_id = match action {
-            Action::ToggleInstance(id) | Action::Pickup(id) | Action::Drop { id, .. } => Some(id),
+            Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
+            | Action::Pickup(id)
+            | Action::EquipPickup(id, _)
+            | Action::Drop { id, .. } => Some(id),
             Action::ToggleGear(_) => None,
             _ => None,
         };
         let event = match action {
             Action::ToggleInstance(id) => self.gear_change(id),
+            Action::Wield(id) => self.wield_change(id),
+            Action::Wear(id) => self.wear_change(id),
             Action::ToggleGear(kind) => self.gear_shortcut(kind),
             Action::Pickup(id) => self.pickup_preview(id),
+            Action::EquipPickup(id, gear) => self.pickup_equip_preview(id, gear),
             Action::Drop {
                 id,
                 count,
                 position,
-            } if self.drop_cost(id, count).is_ok() && self.can_drop_at(position) => {
+            } if self.drop_cost(id, count).is_ok()
+                && (adjacent_drop || self.can_drop_at(position)) =>
+            {
                 let it = self.instance(id)?;
                 let item_id = self.item_id(it.kind);
                 let wielded = self.weapon_instance() == Some(id);
@@ -201,7 +231,7 @@ impl World<'_> {
     /// The second value states which answer permits the command. The BN
     /// item-state drop hook returns a veto, unlike a can_wear predicate.
     pub fn lua_item_question(&self, action: Action) -> Result<Option<(String, bool)>> {
-        let Some((c, _)) = self.item_check(action) else {
+        let Some((c, _)) = self.item_check(action, false) else {
             return Ok(None);
         };
         let all_mods = self.all_item_callbacks();
@@ -210,9 +240,36 @@ impl World<'_> {
         Ok(q.map(|text| (text, yes)))
     }
     pub(in crate::world) fn allow_lua_item(&mut self, action: Action) -> bool {
-        let Some((c, subject_id)) = self.item_check(action) else {
+        self.allow_lua_item_at(action, None)
+    }
+
+    /// Advanced inventory has checked the real neighboring square. Run the
+    /// veto on the survivor's floor, with signed coordinates relative to it.
+    pub(in crate::world) fn allow_lua_neighbor_drop(
+        &mut self,
+        id: u64,
+        count: u16,
+        dir: Direction,
+    ) -> bool {
+        self.allow_lua_item_at(
+            Action::Drop {
+                id,
+                count,
+                position: self.player,
+            },
+            Some(dir),
+        )
+    }
+
+    fn allow_lua_item_at(&mut self, action: Action, edge: Option<Direction>) -> bool {
+        let Some((mut c, subject_id)) = self.item_check(action, edge.is_some()) else {
             return true;
         };
+        if let Some(dir) = edge {
+            let step = Point { x: 1, y: 1 }.neighbor(dir).expect("adjacent square");
+            c.pos.0 += i32::from(step.x) - 1;
+            c.pos.1 += i32::from(step.y) - 1;
+        }
         let answer = c.hook != "on_drop";
         let (item_id, name, hook, pos, damage) =
             (c.id.to_owned(), c.name.to_owned(), c.hook, c.pos, c.damage);
@@ -267,9 +324,12 @@ impl World<'_> {
         if !matches!(
             action,
             Action::ToggleInstance(_)
+                | Action::Wield(_)
+                | Action::Wear(_)
                 | Action::ToggleGear(_)
                 | Action::Drop { .. }
                 | Action::Pickup(_)
+                | Action::EquipPickup(_, _)
         ) || !self.has_active_item_callbacks()
         {
             return [None, None];
@@ -313,10 +373,20 @@ impl World<'_> {
             }
         }
         let item_id = match action {
-            Action::ToggleInstance(id) | Action::Pickup(id) | Action::Drop { id, .. } => Some(id),
+            Action::ToggleInstance(id)
+            | Action::Wield(id)
+            | Action::Wear(id)
+            | Action::Pickup(id)
+            | Action::EquipPickup(id, _)
+            | Action::Drop { id, .. } => Some(id),
             Action::ToggleGear(_) => None,
             _ => None,
         };
+        if let (Action::EquipPickup(_, _), Outcome::Worn(k) | Outcome::Wielded(k)) =
+            (action, outcome)
+        {
+            self.item_event(item_id, k, "on_pickup", (0, 0));
+        }
         let (kind, hook) = match outcome {
             Outcome::Wielded(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wield"),
             Outcome::Worn(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wear"),

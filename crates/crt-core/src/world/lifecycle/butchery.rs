@@ -27,12 +27,12 @@ const DELIBERATE: char = '!';
 
 pub(in crate::world) const QUICK: Job = job::<0>(
     "butcher_quick",
-    ("빠른 해체", "Quick butchery"),
+    ("빠른 도축", "Quick butchery"),
     &[activity("ACT_BUTCHER")],
 );
 pub(in crate::world) const FULL: Job = job::<1>(
     "butcher_full",
-    ("완전 해체", "Full butchery"),
+    ("완전한 도축", "Full butchery"),
     &[activity("ACT_BUTCHER_FULL")],
 );
 pub(in crate::world) const DRESS: Job = job::<2>(
@@ -106,7 +106,7 @@ pub(super) fn words(ko: &str, en: &str) -> Words {
 }
 
 pub(super) fn gone() -> Words {
-    words("시체가 없습니다.", "There's no corpse to butcher!")
+    words("도축할 시체가 없습니다!", "There's no corpse to butcher!")
 }
 
 /// The body and the deliberate mark that an order names.
@@ -176,7 +176,7 @@ impl World<'_> {
 
     /// Any level of BUTCHER or CUT_FINE that the survivor carries, has as an
     /// implant or has grown.
-    pub(super) fn has_cutting_tool(&self) -> bool {
+    pub fn has_cutting_tool(&self) -> bool {
         if self.mutation_modifiers().butchering_quality > 0 {
             return true;
         }
@@ -408,7 +408,10 @@ impl World<'_> {
         let def = self.species(body).ok_or_else(gone)?;
         let data = self.map.catalog();
         let carved = &body.carved;
-        let quartered = words("이미 4등분한 시체입니다.", "This is already quartered.");
+        let quartered = words(
+            "이건 이미 4등분 낸 조각입니다.",
+            "This is already quartered.",
+        );
         match method {
             Method::Dress if !data.has_part(def, Part::Offal) => {
                 Err(words("장기가 없는 시체입니다.", "This body has no organs."))
@@ -417,22 +420,22 @@ impl World<'_> {
                 Err(words("가죽이 없는 시체입니다.", "This body has no skin."))
             }
             Method::Dress if carved.is_dressed() => Err(words(
-                "이미 손질한 시체입니다.",
+                "이 시체는 이미 내장이 제거되었습니다.",
                 "This corpse is already field dressed.",
             )),
             Method::Dress if carved.is_quartered() => Err(quartered),
             Method::Skin if carved.part_skinned() => Err(words(
-                "이미 가죽을 벗긴 시체입니다.",
+                "이 시체는 이미 가죽이 벗겨져있습니다.",
                 "This corpse is already skinned.",
             )),
             Method::Quarter if def.size_rank() == 0 => Err(words(
-                "너무 작아 4등분할 수 없습니다.",
+                "이 시체는 4등분하기에 너무 작습니다.",
                 "This corpse is too small to quarter without damaging.",
             )),
             Method::Quarter if carved.is_quartered() => Err(quartered),
             Method::Quarter if !carved.is_dressed() && data.has_part(def, Part::Offal) => {
                 Err(words(
-                    "먼저 현장 손질을 해야 합니다.",
+                    "4등분하려면 먼저 내장을 제거해야 합니다.",
                     "You need to perform field dressing before quartering.",
                 ))
             }
@@ -446,25 +449,25 @@ impl World<'_> {
         let (slot, _, deliberate) = named(order).ok_or_else(gone)?;
         if self.mutation_powered("SHELL2") {
             return Err(words(
-                "등껍질 안에서는 해체할 수 없습니다.",
+                "껍질 안에 있는 동안엔 도축할 수 없습니다.",
                 "You can't butcher while you're in your shell.",
             ));
         }
         if self.is_riding() {
             return Err(words(
-                "탄 채로는 해체할 수 없습니다.",
+                "타고 있는 동안엔 도축할 수 없습니다.",
                 "You can't butcher while you're riding.",
             ));
         }
         if self.boarded_vehicle().is_some() && !self.passenger_only() {
             return Err(words(
-                "운전 중에는 해체할 수 없습니다.",
+                "운전 중에는 도축할 수 없습니다!",
                 "You can't butcher while driving!",
             ));
         }
         if !self.has_cutting_tool() {
             return Err(words(
-                "해체에 쓸 도구를 지니고 있지 않습니다.",
+                "도축에 쓸 도구가 없습니다.",
                 "You don't have a butchering tool.",
             ));
         }
@@ -491,7 +494,7 @@ impl World<'_> {
         }
         if !self.has_butcher_level() {
             return Err(words(
-                "해체에 쓸 도구가 없습니다.",
+                "소지 중인 절단 도구 중 도축에 적절한 것이 없습니다.",
                 "None of your cutting tools are suitable for butchering.",
             ));
         }
@@ -501,14 +504,14 @@ impl World<'_> {
         may?;
         if !deliberate && self.dreads_butchering(slot) {
             return Err(words(
-                "사람의 시체입니다. 정말 훼손하겠습니까?",
+                "우리와 동족인, 조금 전까지 살아있었던 인간의 남아있는 유해를 감히 가르겠습니까?",
                 "Would you dare desecrate the mortal remains of a fellow human being?",
             ));
         }
         Ok(Plan {
             moves: raw_moves(def.size_rank(), method, &body.carved),
             note: deliberate
-                .then(|| words("사기가 50 떨어집니다.", "This will cost you 50 morale.")),
+                .then(|| words("의욕이 50 떨어집니다.", "This will cost you 50 morale.")),
         })
     }
 
@@ -564,7 +567,7 @@ impl World<'_> {
         let body = self.ordered_body(&work.order).ok_or_else(gone)?;
         if !self.has_butcher_level() {
             return Err(words(
-                "해체에 쓸 도구가 없습니다.",
+                "소지 중인 절단 도구 중 도축에 적절한 것이 없습니다.",
                 "None of your cutting tools are suitable for butchering.",
             ));
         }

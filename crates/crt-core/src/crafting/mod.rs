@@ -1,7 +1,9 @@
 //! BN recipes, reusable requirements, and the capabilities of real tools.
 //! These records are loaded only for sessions that use crafting.
 mod capabilities;
+mod categories;
 pub(crate) use capabilities::quality_edits;
+pub use categories::RecipeCategory;
 mod gunsmith;
 pub(crate) use gunsmith::mend;
 pub use gunsmith::{fault_left, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
@@ -21,13 +23,17 @@ pub use service::{
 mod requirements;
 use requirements::Needs;
 
-use crate::catalog::optional::{self, Layers, Selection};
+use crate::catalog::{
+    additions,
+    optional::{self, Layers, Selection},
+};
 use anyhow::{ensure, Context, Result};
 pub use recipe::Recipe;
 pub use requirements::{Component, Quality, Requirements};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub(crate) const RECORDS: Selection<Row> = Selection {
     kinds: KINDS,
@@ -38,7 +44,7 @@ pub(crate) const RECORDS: Selection<Row> = Selection {
             let value = row.pick(|key| !known(key) && !key.starts_with("//"))?;
             Ok(Some(Row { value, needs }))
         }
-        "fault" | "material" | "MIGRATION" | "requirement" => {
+        "fault" | "material" | "MIGRATION" | "requirement" | "recipe_category" => {
             let value = row.pick(|key| !key.starts_with("//"))?;
             Ok(Some(value.into()))
         }
@@ -68,6 +74,7 @@ impl From<Value> for Row {
 
 const KINDS: &[&str] = &[
     "recipe",
+    "recipe_category",
     "fault",
     "uncraft",
     "material",
@@ -93,9 +100,11 @@ const KINDS: &[&str] = &[
     "BIONIC_ITEM",
 ];
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct RecipeCatalog {
     pub recipes: BTreeMap<String, Recipe>,
+    /// UI order from BN and active mods, independent of the recipe rules hash.
+    pub categories: Vec<RecipeCategory>,
     by_result: BTreeMap<String, Vec<String>>,
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
@@ -113,6 +122,8 @@ pub struct RecipeCatalog {
     raw: BTreeMap<String, Value>,
     tools: capabilities::Tools,
     by_quality: BTreeMap<String, Vec<(String, i16)>>,
+    /// The catalog of games that began before some recipes were there.
+    earlier: OnceLock<Option<Box<RecipeCatalog>>>,
 }
 
 impl RecipeCatalog {
@@ -166,6 +177,7 @@ impl RecipeCatalog {
         Self::build(rows.into_iter().map(Row::from).collect())
     }
     fn build(rows: Vec<Row>) -> Result<Self> {
+        let mut categories = Vec::new();
         let mut faults = BTreeMap::new();
         let mut all_faults = Vec::new();
         // Inline requirements of methods, unless a later record replaces one.
@@ -185,6 +197,7 @@ impl RecipeCatalog {
                 continue;
             }
             match row["type"].as_str() {
+                Some("recipe_category") => RecipeCategory::append(&mut categories, &row)?,
                 Some("fault") => {
                     for method in row["mending_methods"].as_array().into_iter().flatten() {
                         if let (Some(id), true) =
@@ -245,6 +258,7 @@ impl RecipeCatalog {
         // been migrated. BN drops these during dictionary finalization.
         explicit.retain(|id, _| items.contains_key(id) || !migrations.contains_key(id));
         let mut catalog = Self {
+            categories,
             tools: capabilities::Tools::read(items)?,
             repair_parts,
             ..Self::default()
@@ -315,6 +329,37 @@ impl RecipeCatalog {
             ensure_reversible(&recipe)?;
             catalog.dismantle.insert(id, recipe);
         }
+        catalog.bind_rules()?;
+        Ok(catalog)
+    }
+
+    /// The catalog of a game with the rules of `wave`, without the recipes that
+    /// are newer than it.
+    pub fn of_wave(&self, wave: Option<crate::Wave>) -> &Self {
+        let newer = |r: &Recipe| additions::is_newer(&r.result, wave);
+        let earlier = self.earlier.get_or_init(|| {
+            let any = |r: &Recipe| additions::is_newer(&r.result, None);
+            if !self.recipes.values().any(any) {
+                return None;
+            }
+            let mut old = self.clone();
+            old.recipes.retain(|_, r| !any(r));
+            old.dismantle.retain(|_, r| !any(r));
+            old.reversible.retain(|id| old.recipes.contains_key(id));
+            old.by_result
+                .retain(|item, _| !additions::is_newer(item, None));
+            old.bind_rules().ok()?;
+            Some(Box::new(old))
+        });
+        match earlier {
+            Some(old) if self.recipes.values().any(newer) => old,
+            _ => self,
+        }
+    }
+
+    /// Set the fingerprints that a workshop keeps.
+    fn bind_rules(&mut self) -> Result<()> {
+        let catalog = self;
         let mut rules = crate::fingerprint::Fingerprint::new();
         rules.record(&(
             &catalog.tools.repairs,
@@ -343,7 +388,7 @@ impl RecipeCatalog {
                 .collect::<Vec<_>>(),
         ))?;
         catalog.learning_rules = rules.finish();
-        Ok(catalog)
+        Ok(())
     }
     /// Every book, also one without a chapter.
     pub(crate) fn is_book(&self, id: &str) -> bool {
@@ -372,6 +417,11 @@ impl RecipeCatalog {
     }
     pub fn quality(&self, item: &str, quality: &str) -> Option<i16> {
         self.tools.qualities.get(item)?.get(quality).copied()
+    }
+    /// All qualities of an item with their levels, in the order of the ids.
+    pub fn qualities<'a>(&'a self, item: &str) -> impl Iterator<Item = (&'a str, i16)> {
+        let found = self.tools.qualities.get(item);
+        found.into_iter().flatten().map(|(id, n)| (id.as_str(), *n))
     }
     /// Every item with the quality, in the order of the ids.
     pub(crate) fn with_quality<'a>(

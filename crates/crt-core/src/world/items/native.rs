@@ -22,7 +22,7 @@ pub(in crate::world) use wear::{split_wear, wear_fits};
 
 use super::{super::FADED_LIMIT, World};
 use crate::{
-    character::{NativeItemState, StartingItem, UnfinishedCraft},
+    character::{DropToken, NativeItemState, StartingItem, UnfinishedCraft},
     Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -44,6 +44,8 @@ pub(in crate::world) struct NativeStates {
     counters: BTreeSet<u64>,
     conjured: BTreeSet<u64>,
     lit: BTreeSet<u64>,
+    /// A toggle or a mod makes these draw from a UPS.
+    ups: BTreeSet<u64>,
 }
 
 impl NativeStates {
@@ -73,6 +75,11 @@ impl NativeStates {
         } else {
             self.lit.remove(&id);
         }
+        if super::ups::state_draws(state) {
+            self.ups.insert(id);
+        } else {
+            self.ups.remove(&id);
+        }
     }
 
     fn clear_sets(&mut self, id: u64) {
@@ -81,10 +88,35 @@ impl NativeStates {
         self.counters.remove(&id);
         self.conjured.remove(&id);
         self.lit.remove(&id);
+        self.ups.remove(&id);
     }
 
+    /// The record of an item. The mark of a drop alone is none.
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
+        let state = self.record(id)?;
+        (state.dropped.is_none() || state.unmarked().is_some()).then_some(state)
+    }
+
+    /// What a save keeps, with the mark of a drop.
+    pub(super) fn record(&self, id: u64) -> Option<&NativeItemState> {
         self.entries.get(&id).map(Arc::as_ref)
+    }
+
+    pub(super) fn dropped(&self, id: u64) -> Option<DropToken> {
+        self.record(id)?.dropped
+    }
+
+    /// Mark what a unit was put down with. The caller has isolated the item.
+    pub(super) fn set_dropped(&mut self, id: u64, dropped: Option<DropToken>) {
+        let old = self.entries.get(&id);
+        if old.and_then(|state| state.dropped) == dropped {
+            return;
+        }
+        let state = old.map(|state| (**state).clone()).unwrap_or_default();
+        match (NativeItemState { dropped, ..state }).nonempty() {
+            Some(state) => self.put(id, state),
+            None => self.remove(id),
+        }
     }
 
     /// Every item state record in ascending physical id order.
@@ -105,6 +137,14 @@ impl NativeStates {
         parts.map(|part| part.id.as_str())
     }
 
+    pub(super) fn has_running(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    pub(super) fn has_cuffed(&self) -> bool {
+        !self.cuffed.is_empty()
+    }
+
     /// The ids of the running tools, in order.
     pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
         self.running.iter().copied()
@@ -120,7 +160,18 @@ impl NativeStates {
         self.counters.iter().copied()
     }
 
-    pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
+    /// The ids of items that a toggle or a mod connects to a UPS, in order.
+    pub(super) fn ids_on_ups(&self) -> impl Iterator<Item = u64> + '_ {
+        self.ups.iter().copied()
+    }
+
+    /// Whoever writes a state may not have seen the mark of a drop. It stays.
+    pub(super) fn insert(&mut self, id: u64, mut state: NativeItemState) {
+        state.dropped = state.dropped.or(self.dropped(id));
+        self.put(id, state);
+    }
+
+    fn put(&mut self, id: u64, state: NativeItemState) {
         self.sync_sets(id, &state);
         self.entries.insert(id, Arc::new(state));
     }
@@ -157,6 +208,11 @@ impl NativeStates {
         taint::stack_alike(self.get(a), self.get(b))
     }
 
+    pub(super) fn same_but_letter(&self, a: u64, b: u64) -> bool {
+        let plain = |id| super::marks::without_letter(self.get(id)?);
+        taint::stack_alike(plain(a).as_ref(), plain(b).as_ref())
+    }
+
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
         self.running
             .extend(incoming.running.into_iter().map(|id| id + offset));
@@ -168,6 +224,8 @@ impl NativeStates {
             .extend(incoming.conjured.into_iter().map(|id| id + offset));
         self.lit
             .extend(incoming.lit.into_iter().map(|id| id + offset));
+        self.ups
+            .extend(incoming.ups.into_iter().map(|id| id + offset));
         self.entries
             .extend(incoming.entries.into_iter().map(|(id, s)| (id + offset, s)));
     }
@@ -488,18 +546,22 @@ impl World<'_> {
             .item_definition(kind)
             .is_some_and(|def| def.liquid && def.count_by_charges);
         let mut state = self.item_state(id).cloned().unwrap_or_default();
-        let running = state.running;
+        let running = (state.running, state.loaded_cell);
         change(&mut state);
         ensure!(
             !loose || state.only_taint() || self.genome_dna(kind),
             "a loose liquid has no state of its own"
         );
-        ensure!(state.running == running, "only a use switches a tool");
+        ensure!(
+            (state.running, state.loaded_cell) == running,
+            "only a use switches a tool"
+        );
         ensure!(
             state.carried_damage == 0
                 && (!state.carries_wear() || self.in_wave(crate::world::gates::B_EXACT_WEAR)),
             "invalid item wear"
         );
+        state.dropped = state.dropped.or(self.items.native.dropped(id));
         let state = state.nonempty();
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
@@ -845,6 +907,44 @@ mod tests {
         old.items.native.insert(id, labeled("Ada").unwrap());
         old.note_own_pickups([id]);
         assert!(old.own_pickups().is_empty());
+    }
+
+    /// What: a report of picked up nails has their number, not one for the
+    /// pack. Why: BN's `show_pickup_message` adds up `item::count`, the charges
+    /// of such items. How: take four nails by hand, then two packs of them and
+    /// a hammer by a step onto their square.
+    #[test]
+    fn a_pickup_counts_the_charges_of_a_pack() {
+        let counts = |w: &World| {
+            let taken = w.last_pickups().iter();
+            let mut counts: Vec<_> = taken
+                .map(|&(kind, n)| (w.item_id(kind).to_owned(), n))
+                .collect();
+            counts.sort();
+            counts
+        };
+        let nails = |n| pack("nail", n, "");
+        let mut w = game();
+        let ids = w.place_bn_stack(HERE, &[nails(4)]).unwrap();
+        assert!(matches!(
+            w.apply(Action::Pickup(ids[0])),
+            Outcome::PickedUp(_)
+        ));
+        assert_eq!(counts(&w), [("nail".to_owned(), 4)]);
+
+        let mut w = game();
+        w.set_manual_pickup(false);
+        let hammer = StartingItem {
+            charges: None,
+            ..pack("hammer", 1, "")
+        };
+        w.place_bn_stack(THERE, &[nails(4), hammer, nails(3)])
+            .unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(
+            counts(&w),
+            [("hammer".to_owned(), 1), ("nail".to_owned(), 7)]
+        );
     }
 
     /// A row stands for one object. Reject a count above one and the state

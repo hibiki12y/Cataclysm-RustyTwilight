@@ -2,7 +2,8 @@
 //! required tool, charge, ingredient and destination has been validated.
 use super::World;
 use crate::{
-    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
+    character::{MoraleGain, MoraleSubject},
+    crafting::{Chapter, Consumption, ItemWork, RecipeCatalog, Requirements, Usage, WorkReport},
     Direction, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -30,6 +31,8 @@ impl World<'_> {
             self.hp > 0 && budget > 0,
             "work requires a living survivor and positive time"
         );
+        // The workshop is bound to the recipes that this game began with.
+        let recipes = recipes.of_wave(self.wave);
         let it = self.instance(item).context("missing work item")?;
         ensure!(
             !self.holds_animal(item),
@@ -95,6 +98,79 @@ impl World<'_> {
         Ok(result)
     }
 
+    /// The time of one chapter for this reader, before any interruption.
+    pub fn chapter_moves(&self, book: &Chapter) -> Option<u32> {
+        self.reading_time(book).ok()
+    }
+
+    /// The joy of reading a book of this kind, `get_book_fun_for`. Older games
+    /// read without any. CRT does not count the chapters of a book, which only
+    /// a mod can give it.
+    pub fn book_fun(&self, recipes: &RecipeCatalog, kind: &str) -> i32 {
+        let data = self.map.catalog();
+        let book = recipes.chapter(kind).zip(data.item_definition(kind));
+        let Some((book, def)) = book.filter(|_| self.in_wave(crate::world::gates::BOOK_FUN)) else {
+            return 0;
+        };
+        let about = |flag: &str| def.flags.contains(flag);
+        // The traits that have the flags SPIRITUAL, CANNIBAL and PSYCHOPATH.
+        let spiritual = self.knows_trait("SPIRITUAL") && about("INSPIRATIONAL");
+        let eager = |ids: &[&str]| ids.iter().any(|id| self.knows_trait(id));
+        let boosted = spiritual
+            || about("BOOK_CANNIBAL") && eager(&["CANNIBAL", "PSYCHOPATH", "SAPIOVORE", "KILLER"])
+            || about("MORBID") && eager(&["PSYCHOPATH", "KILLER"]);
+        let fun = if boosted { book.fun.abs() } else { book.fun };
+        fun + 2 * i32::from(spiritual) + i32::from(self.knows_trait("LOVES_BOOKS"))
+    }
+
+    /// The mood of a chapter. `avatar::read` keeps what is left of earlier
+    /// chapters for the `opened` moves of this one, and `avatar::do_read` adds
+    /// to it at the end, up to three times as much.
+    pub(super) fn enjoy_book(
+        &mut self,
+        recipes: &RecipeCatalog,
+        kind: &str,
+        opened: Option<u32>,
+    ) -> Result<()> {
+        let fun = self.book_fun(recipes, kind);
+        if fun == 0 || self.elapsed_moves == 0 {
+            return Ok(());
+        }
+        let (bonus, fades) = match opened {
+            Some(moves) => (0, i32::try_from(moves / 1000)?),
+            None => (fun * 5, 30 * 60),
+        };
+        self.add_morale(&MoraleGain {
+            kind: "morale_book",
+            subject: MoraleSubject::Item(kind.to_owned()),
+            bonus,
+            max: fun * 15,
+            lasts: fades + 30 * 60,
+            fades,
+            capped: opened.is_none(),
+        })
+    }
+
+    /// The first tool that is missing to take an item of this kind apart. The
+    /// result has one group of alternatives, as a tool or as a quality.
+    pub fn dismantling_lack(&self, recipes: &RecipeCatalog, kind: &str) -> Option<Requirements> {
+        let needs = recipes.disassembly(kind)?.requirements.reverse_tools();
+        let quality = |group| Requirements {
+            qualities: vec![group],
+            ..Default::default()
+        };
+        let tool = |group| Requirements {
+            tools: vec![group],
+            ..Default::default()
+        };
+        needs
+            .qualities
+            .into_iter()
+            .map(quality)
+            .chain(needs.tools.into_iter().map(tool))
+            .find(|need| self.check_requirements(recipes, need, 1).is_err())
+    }
+
     pub(super) fn reading_time(&self, book: &Chapter) -> Result<u32> {
         let student = self.training().context("reading requires a character")?;
         let deficit = if self.no_reading_complexity_penalty() {
@@ -102,9 +178,9 @@ impl World<'_> {
         } else {
             book.intelligence.saturating_sub(student.stats.intelligence)
         };
-        if self.rpg_traits_enabled() {
+        if self.reads_at_own_pace() || self.memory_coprocessor().is_some() {
             Ok(u32::try_from(
-                (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
+                (u64::from(book.moves) * u64::from(self.lit_reading_minute(book.intelligence)))
                     .div_ceil(6000),
             )?)
         } else {
@@ -129,11 +205,14 @@ impl World<'_> {
         if let Some(skill) = &book.skill {
             report.skill = Some(skill.clone());
             if book.max_level > 0 {
-                report.practice = self.practice(
-                    skill,
-                    (book.moves / (MOVES_PER_TURN * 15)).clamp(5, 200),
-                    book.max_level - 1,
-                );
+                let base = (book.moves / (MOVES_PER_TURN * 15)).clamp(5, 200);
+                // BN adds two points of chapter XP before adjusting for focus.
+                let extra = if self.memory_coprocessor().is_some() {
+                    2
+                } else {
+                    0
+                };
+                report.practice = self.practice(skill, base + extra, book.max_level - 1);
             }
         }
         for recipe in recipes.recipes.values().filter(|_| !learning) {
@@ -167,6 +246,7 @@ impl World<'_> {
             .context("select a readable book")?;
         let student = self.training().context("reading requires a character")?;
         ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        ensure!(!self.too_dark_to_read(), "too dark to read");
         self.ensure_focus()?;
         if let Some(skill) = &book.skill {
             ensure!(
@@ -175,7 +255,7 @@ impl World<'_> {
             );
         }
         let time = self.reading_time(book)?;
-        self.advance_fed_time(time)?;
+        self.restful(|w| w.advance_fed_time(time))?;
         if self.hp == 0 {
             return Ok(());
         }
@@ -242,7 +322,7 @@ impl World<'_> {
             .definition_for_item(it.kind)
             .context("unknown object")?;
         ensure!(
-            !it.equipped
+            (it.position.is_some() || self.in_bag_or_hand(&it))
                 && !def.liquid
                 && !self.holds_items(id)
                 && !self.items.ammo.loads.contains_key(&id)

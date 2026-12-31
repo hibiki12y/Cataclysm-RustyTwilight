@@ -282,6 +282,21 @@ fn altered_trap_saves_are_rejected_atomically() {
     let original = saved(&w);
     let mut target = trapped("tr_nailboard", 8);
     let before = saved(&target);
+    // A local event still uses the old save shape. An explicit origin
+    // must name an adjacent foreign map, never this map or an unknown one.
+    assert!(original["traps"]["last"].get("zone").is_none());
+    let old: WorldSnapshot = serde_json::from_value(original.clone()).unwrap();
+    let mut loaded = target.clone();
+    loaded.restore_snapshot(&old, |_| unreachable!()).unwrap();
+    assert!(loaded.trap_event().unwrap().zone.is_none());
+    assert_eq!(saved(&loaded), original);
+    for zone in [w.active_zone(), "missing"] {
+        let mut altered = original.clone();
+        altered["traps"]["last"]["zone"] = json!(zone);
+        let snap: WorldSnapshot = serde_json::from_value(altered).unwrap();
+        assert!(target.restore_snapshot(&snap, |_| unreachable!()).is_err());
+        assert_eq!(saved(&target), before);
+    }
     for (pointer, value) in [
         ("/traps/areas/valley/known", json!([[9, "tr_nailboard"]])),
         ("/traps/areas/valley/removed", json!([9, 9])),
@@ -470,12 +485,49 @@ fn a_pursuer_can_die_on_a_stair_landing_and_stay_dead_on_restore() {
     w.enter_zone_at("level/0/0/-1", Some(lower()), EAST)
         .unwrap();
     assert_eq!(w.approaching_monsters(), 1);
+    // A direct interaction with that parked floor supersedes the stair
+    // chase even partway through a turn. The new clock must still reload.
+    let mut contacted = w.clone();
+    contacted.advance_time(1).unwrap();
+    contacted.touch_parked_area("valley");
+    assert_eq!(contacted.approaching_monsters(), 0);
+    let mut restored = fresh.clone();
+    restored
+        .restore_snapshot(&contacted.snapshot().unwrap(), |_| Ok(lower()))
+        .unwrap();
+    assert_eq!(saved(&restored), saved(&contacted));
     w.advance_travel(100).unwrap();
     assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
     w.advance_time(800).unwrap();
     assert_eq!(w.approaching_monsters(), 0);
     assert_eq!(w.kills(), 1);
     assert_eq!(w.corpses().next().unwrap().position, EAST);
+    assert!(w.monsters().is_empty());
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(lower()))
+        .unwrap();
+    assert_eq!(saved(&fresh), saved(&w));
+}
+
+/// What: a hallucination that hunts the survivor stays behind on the stairs.
+/// Why: it is no creature of its floor, so the save could not say where it came
+/// from. How: imagine a zombie beside the stairs, go down and save.
+#[test]
+fn a_hallucination_does_not_follow_over_the_stairs() {
+    let mut fresh = initial("t_stairs_down", "");
+    fresh.enable_wave(crate::Wave::CURRENT).unwrap();
+    fresh.enable_monster_tactics().unwrap();
+    fresh.enable_advanced_tactics().unwrap();
+    fresh.enable_lifecycle(42).unwrap();
+    let mut w = fresh.clone();
+    w.spawn_hallucination("mon_zombie", Point { x: 4, y: 1 })
+        .unwrap();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    let lower = || level("t_stairs_up", "");
+    w.enter_zone_at("level/0/0/-1", Some(lower()), EAST)
+        .unwrap();
+    assert_eq!(w.approaching_monsters(), 0);
+    w.advance_time(800).unwrap();
     assert!(w.monsters().is_empty());
     fresh
         .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(lower()))

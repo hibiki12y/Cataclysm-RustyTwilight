@@ -28,6 +28,11 @@ pub(crate) fn with_tools(id: &str, seed: u64, ground: &str, tools: &[&str]) -> S
     fixture((!id.is_empty()).then_some(id), 0, seed, ground, None, tools)
 }
 
+/// A street with this vehicle of a BN save. The survivor stands at (5, 5).
+pub(crate) fn with_vehicle(vehicle: serde_json::Value) -> Session<'static> {
+    world((None, 0), 42, ("t_pavement", None), &[], json!([vehicle]))
+}
+
 fn fixture(
     trap: Option<&str>,
     radiation: u32,
@@ -36,6 +41,16 @@ fn fixture(
     // The terrain of the square east of the player, if it is not the ground.
     east: Option<&str>,
     tools: &[&str],
+) -> Session<'static> {
+    world((trap, radiation), seed, (ground, east), tools, json!([]))
+}
+
+fn world(
+    (trap, radiation): (Option<&str>, u32),
+    seed: u64,
+    (ground, east): (&str, Option<&str>),
+    tools: &[&str],
+    vehicles: serde_json::Value,
 ) -> Session<'static> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
@@ -55,7 +70,7 @@ fn fixture(
             .collect::<Vec<_>>());
     }
     let traps: Vec<_> = trap.into_iter().map(|id| json!([6, 5, id])).collect();
-    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[[ground,66],[east.unwrap_or(ground),1],[ground,77]],"traps":traps,"radiation":[0,66,radiation,1,0,77]}]);
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[[ground,66],[east.unwrap_or(ground),1],[ground,77]],"traps":traps,"radiation":[0,66,radiation,1,0,77],"vehicles":vehicles}]);
     let path = root.join("test.sav");
     fs::write(&path, format!("# version 30\n{character}")).unwrap();
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -82,6 +97,23 @@ fn resumed(game: &Session) -> Session<'static> {
     let next = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
     assert_eq!(checkpoint::encode(data, &next).unwrap(), bytes);
     next
+}
+
+/// What: another seed gives an imported world other dice for combat and wounds.
+/// Why: the import never seeded them, so every world rolled the same. How:
+/// import one save with two seeds, compare the streams and reopen the game.
+#[test]
+fn an_imported_world_rolls_combat_from_its_seed() {
+    let streams = |seed| {
+        let game = imported_hazards(None, 0, seed);
+        let state = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
+        assert!(resumed(&game).mission.imported_world());
+        ["combat", "drops", "hits"].map(|name| state["streams"][name].clone())
+    };
+    let (first, second) = (streams(1), streams(2));
+    for (a, b) in first.iter().zip(&second) {
+        assert!(!a.is_null() && a != b, "{a}");
+    }
 }
 
 /// A half-selected disarm must remain free in both languages and survive a restart.
@@ -461,7 +493,7 @@ fn temple_traps_tell_only_what_is_heard_and_felt() {
         "A loose tile! Water starts to flood the room.",
     );
     let shift = (
-        "바위가 갈리며 움직이는 소리가 들립니다.",
+        "돌이 움직이며 갈리는 소리가 들립니다",
         "You hear the grinding of shifting rock.",
     );
     for (id, ground, tools, keys, sentence) in [

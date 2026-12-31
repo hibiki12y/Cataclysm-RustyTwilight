@@ -77,8 +77,16 @@ func (w *testWorld) browser(t *testing.T, identity *identity) *browser {
 
 func (b *browser) http(t *testing.T, method, path string, want int) string {
 	t.Helper()
-	req, err := http.NewRequest(method, b.url+path, nil)
+	return b.request(t, method, path, nil, want)
+}
+
+func (b *browser) request(t *testing.T, method, path string, data io.Reader, want int) string {
+	t.Helper()
+	req, err := http.NewRequest(method, b.url+path, data)
 	must(t, err)
+	if data != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("X-Forwarded-User", "test-identity")
 	req.Header.Set("Authorization", "Bearer test-value")
 	if method == "POST" {
@@ -260,9 +268,9 @@ func TestProjection(t *testing.T) {
 	}
 }
 
-// Run with CRT_TEST_BIN and CRT_TEST_DATA to test two private, disposable
-// campaign processes. No saved data or sockets from the user's game are used.
-func startGame(t *testing.T, seed string) (int, string) {
+// Run with CRT_TEST_BIN and CRT_TEST_DATA to launch a disposable world.
+// No saved data or sockets from the user's game are used.
+func startGame(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	bin, data := os.Getenv("CRT_TEST_BIN"), os.Getenv("CRT_TEST_DATA")
 	if bin == "" && data == "" {
@@ -273,8 +281,9 @@ func startGame(t *testing.T, seed string) (int, string) {
 	}
 	dir := t.TempDir()
 	save := filepath.Join(dir, "campaign.json")
-	cmd := exec.Command(bin, "--web", "127.0.0.1:0", "--campaign", "--seed", seed,
-		"--data-dir", data, "--save", save, "--autosave", filepath.Join(dir, "auto.json"))
+	options := []string{"--web", "127.0.0.1:0", "--data-dir", data,
+		"--save", save, "--autosave", filepath.Join(dir, "auto.json")}
+	cmd := exec.Command(bin, append(options, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "CRT_WEB_ALLOWED_HOSTS=")
 	pipe, err := cmd.StderrPipe()
@@ -339,8 +348,8 @@ func savedTurns(t *testing.T, path, want string) {
 // Exercise the owner/observer matrix using the actual HTTP, WebSocket,
 // read-only refusal and save paths. Revocation must cover idle sockets too.
 func TestLiveWorlds(t *testing.T) {
-	portA, saveA := startGame(t, "42")
-	portB, saveB := startGame(t, "12345")
+	portA, saveA := startGame(t, "--campaign", "--seed", "42")
+	portB, saveB := startGame(t, "--campaign", "--seed", "12345")
 	dir, ids := identities(t)
 	rules := grantText("alpha", ids[0], ids[2])
 	alpha := serveWorld(t, dir, "alpha", rules, portA)

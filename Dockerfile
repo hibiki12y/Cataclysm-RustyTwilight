@@ -9,7 +9,7 @@ ARG CRT_FEATURES=lua,bn-sqlite,asm-kernels
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY data/names/en.json ./data/names/en.json
+COPY data/names/en.json data/names/ko.json ./data/names/
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
@@ -33,13 +33,27 @@ RUN --mount=type=bind,source=data/json,target=/catalog \
     find . -type f \( -name '*.json' -o -name '*.jsonc' \) \
         -exec cp --parents --target-directory=/records {} +
 
+# A lossless WebP beside each tile sheet makes the first load of the browser
+# shorter. Each source has its own step, as the largest sheets rarely change.
+FROM ${RUNTIME_IMAGE} AS tile-pictures
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends webp && \
+    rm -rf /var/lib/apt/lists/*
+COPY --chmod=0755 docker/tile-pictures.sh /usr/local/bin/tile-pictures
+COPY gfx /tiles/gfx
+RUN tile-pictures /tiles/gfx
+COPY data/json/external_tileset /tiles/data/json/external_tileset
+RUN tile-pictures /tiles/data/json/external_tileset
+COPY data/mods /tiles/data/mods
+RUN tile-pictures /tiles/data/mods
+
 FROM ${RUNTIME_IMAGE} AS web-base
 
 LABEL org.opencontainers.image.title="Cataclysm: Rusty Twilight" \
       org.opencontainers.image.description="Headless web server for Cataclysm: Rusty Twilight (pure-Rust HTTP/WebSocket client)" \
       org.opencontainers.image.source="https://github.com/hibiki12y/Cataclysm-RustyTwilight" \
       org.opencontainers.image.licenses="CC-BY-SA-3.0" \
-      org.opencontainers.image.version="0.210.0"
+      org.opencontainers.image.version="0.223.0"
 
 RUN set -eu; \
     groupadd --gid 10001 crt; \
@@ -61,10 +75,20 @@ COPY --chmod=a+rX \
     crates/crt/web/panels.js \
     crates/crt/web/protocol.js \
     crates/crt/web/renderer.js \
+    crates/crt/web/create.html \
+    crates/crt/web/create.js \
+    crates/crt/web/creation.css \
+    crates/crt/web/creation.js \
+    crates/crt/web/creation-model.js \
+    crates/crt/web/goals.js \
+    crates/crt/web/horizon.js \
     crates/crt/web/lobby.html \
     crates/crt/web/lobby.css \
     crates/crt/web/lobby.js \
     crates/crt/web/lobby-protocol.js \
+    crates/crt/web/world.css \
+    crates/crt/web/world.js \
+    crates/crt/web/world-model.js \
     /opt/crt/crates/crt/web/
 
 RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang
@@ -72,7 +96,7 @@ RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang
 ENV CRT_PORT=8080 \
     CRT_BIND=0.0.0.0 \
     CRT_LANG=ko \
-    CRT_MODE=campaign \
+    CRT_MODE=new \
     CRT_DATA_DIR=/opt/crt/data/json \
     CRT_SAVE_FILE=/var/lib/crt/campaign.json \
     CRT_AUTOSAVE_FILE=/var/lib/crt/autosave.json \
@@ -103,7 +127,7 @@ ENTRYPOINT ["/usr/bin/flock", "--exclusive", "--nonblock", "--no-fork", "/var/li
 # The default local image retains all nine tilesets and the original entrypoint.
 FROM web-base AS runtime
 COPY --chmod=a+rX data/json /opt/crt/data/json
-COPY --chmod=a+rX data/mods /opt/crt/data/mods
+COPY --from=tile-pictures --chmod=a+rX /tiles/data /opt/crt/data
 COPY --chmod=a+rX data/sound /opt/crt/data/sound
-COPY --chmod=a+rX gfx /opt/crt/gfx
+COPY --from=tile-pictures --chmod=a+rX /tiles/gfx /opt/crt/gfx
 EXPOSE 8080

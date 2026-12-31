@@ -69,9 +69,31 @@ fn running_tools_import_active_with_charges_and_ticks() {
     assert_eq!(w.running_charges(torch), Some(5));
     assert_eq!(w.item_state(torch).and_then(|s| s.running), Some(7));
 
-    let again = resume(&save, &w);
+    let mut again = resume(&save, &w);
     assert!(again.tool_running(flash));
     assert!(again.tool_running(torch));
+    assert_eq!(
+        again.dimensions(again.instance(flash).unwrap()),
+        (350_000, 100)
+    );
+
+    // An already running BN lamp also owns its cell. Switching off after
+    // restoring it should leave that cell available to Unload.
+    let slot = again
+        .item_uses()
+        .into_iter()
+        .find(|it| it.item == flash && it.denial.is_none())
+        .unwrap()
+        .slot;
+    again.use_item(flash, slot).unwrap();
+    let again = resume(&save, &again);
+    let cell = again.removable_tool_cell(flash).unwrap().0;
+    assert_eq!(again.battery(cell).unwrap().charges, 100);
+    assert!(again.instance(cell).is_none());
+    assert_eq!(
+        again.dimensions(again.instance(flash).unwrap()),
+        (350_000, 100)
+    );
 
     // Advance 20 seconds: torch (turns_per_charge 20, turns_active 7) hits 27 > 20 and spends 1 charge.
     for _ in 0..20 {
@@ -154,14 +176,14 @@ fn active_tool_with_counter_keeps_both_running_and_counter() {
 fn unsupported_active_tool_preserves_state_and_warns_by_name() {
     let pack = json!([
         {
-            "typeid": "radio_on",
+            "typeid": "geiger_on",
             "active": true,
             "contents": [
                 { "typeid": "light_battery_cell", "charges": 50 }
             ]
         },
         {
-            "typeid": "noise_emitter_on",
+            "typeid": "mp3_on",
             "active": true,
             "contents": [
                 { "typeid": "light_battery_cell", "charges": 50 }
@@ -176,21 +198,21 @@ fn unsupported_active_tool_preserves_state_and_warns_by_name() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        warnings.contains("radio"),
-        "expected warning naming radio: {warnings}"
+        warnings.contains("geiger counter"),
+        "expected warning naming geiger counter: {warnings}"
     );
     assert!(
-        warnings.contains("noise emitter"),
-        "expected warning naming noise emitter: {warnings}"
+        warnings.contains("mp3 player"),
+        "expected warning naming mp3 player: {warnings}"
     );
     let w = layered(&save);
     assert_eq!(
-        w.item_id(w.instance(one(&w, "radio_on")).unwrap().kind),
-        "radio_on"
+        w.item_id(w.instance(one(&w, "geiger_on")).unwrap().kind),
+        "geiger_on"
     );
     assert_eq!(
-        w.item_id(w.instance(one(&w, "noise_emitter_on")).unwrap().kind),
-        "noise_emitter_on"
+        w.item_id(w.instance(one(&w, "mp3_on")).unwrap().kind),
+        "mp3_on"
     );
 }
 

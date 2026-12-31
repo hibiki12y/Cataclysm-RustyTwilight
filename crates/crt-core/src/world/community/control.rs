@@ -219,6 +219,15 @@ impl Npc {
     pub(super) fn exchanged(&self) -> bool {
         self.features.stand.is_some()
     }
+
+    /// A previously controlled body carries an outfit cache. A later
+    /// manual reset must not resurrect the cached order on the next swap.
+    pub(super) fn remember_armor_order(&mut self, order: Option<Vec<u64>>) {
+        if let Some(body) = self.features.stand.as_mut().and_then(|s| s.body.as_mut()) {
+            body.outfit.layer_order.clear();
+        }
+        self.features.armor_order = order;
+    }
 }
 
 pub(super) const STAND: Feature = Feature {
@@ -263,7 +272,9 @@ impl Subsystem for Control {
         ensure!(
             world.npc(self.slot).is_some_and(Npc::exchanged)
                 && self.original.id == self.slot
-                && self.placed.id == self.slot,
+                && self.placed.id == self.slot
+                && self.original.valid_armor_order()
+                && self.placed.valid_armor_order(),
             "no record of the left body"
         );
         ensure!(
@@ -329,6 +340,15 @@ impl World<'_> {
         self.left_body() == Some(id)
     }
 
+    /// Projecting a controlled body resets its handover history. Future
+    /// trades are relative to this outfit, even for a newly acquired item.
+    pub(super) fn exchanged_outfit<'a>(&'a self, npc: &'a Npc) -> Option<&'a Outfit> {
+        if let Some(control) = self.features.control.as_ref().filter(|c| c.slot == npc.id) {
+            return Some(&control.own.outfit);
+        }
+        Some(&npc.features.stand.as_ref()?.body.as_ref()?.outfit)
+    }
+
     /// The skills of the old body while the player is away from it.
     pub(in crate::world) fn control_training(&self) -> Option<&Training> {
         self.features.control.as_ref()?.own.training.as_ref()
@@ -392,6 +412,7 @@ impl World<'_> {
         if self.is_riding()
             || self.boarded_vehicle().is_some()
             || self.vehicle_grab().is_some()
+            || self.furniture_grab().is_some()
             || self.rc_controller().is_some()
             || self.swimming()
             || self.webbed() > 0
@@ -703,12 +724,18 @@ impl World<'_> {
             }
         }
         let gear = gear_of(npc);
-        if placed.map_or(true, |p| gear_of(p) != gear) {
+        if placed.map_or(true, |p| {
+            gear_of(p) != gear || p.chosen_armor_order() != npc.chosen_armor_order()
+        }) {
             let mut outfit = std::mem::take(&mut body.outfit);
             let held = |id: &u64| gear.carried.contains(id);
             outfit.splints.retain(|(id, _)| held(id));
             let splinted: Vec<u64> = outfit.splints.iter().map(|s| s.0).collect();
-            outfit.layer_order.retain(|id| gear.worn.contains(id));
+            if let Some(order) = npc.chosen_armor_order() {
+                outfit.layer_order = order.to_vec();
+            } else {
+                outfit.layer_order.retain(|id| gear.worn.contains(id));
+            }
             if outfit.weapon != gear.weapon {
                 outfit.attack = None;
             }
@@ -820,10 +847,20 @@ impl World<'_> {
             worn: body.outfit.worn.clone(),
             carried,
         };
+        npc.features.armor_order = self.layer_override(&gear.worn, &body.outfit.layer_order);
         let any = gear.ids().next().is_some();
         npc.gear = any.then_some(gear);
         // The gear above is all there is, whatever was handed over before.
         npc.features.kit = None;
+        npc.features.fetched = None;
+        // The old body's ruined garments cannot explain the new outfit.
+        // Keep any remaining dodge count for the current turn.
+        if let Some(defense) = &mut npc.features.defense {
+            defense.ruined.clear();
+            if defense.dodges.is_none() {
+                npc.features.defense = None;
+            }
+        }
     }
 
     fn stand_of(&self, body: &Body, keep: bool) -> Box<Stand> {
@@ -867,6 +904,9 @@ impl World<'_> {
         let given = self.capture_body()?;
 
         let mut placed = original.clone();
+        if self.in_wave(gates::NPC_TRAIT_HEALTH) {
+            placed.features.build = Some(own.injuries.part(BodyPart::Torso).max_hp);
+        }
         self.project(&mut placed, &own);
         if no_npc_food {
             sated_npc_needs(&mut placed);
@@ -887,7 +927,6 @@ impl World<'_> {
         placed.features.combat = None;
         placed.features.ails = None;
         placed.features.bile = None;
-        placed.features.fetched = None;
         placed.features.restock = None;
         placed.features.talk = None;
         self.player = original.position;
@@ -1229,5 +1268,63 @@ mod tests {
         w.items.equip_weapon(Some(cuffs));
         assert_eq!(w.weapon_instance(), Some(cuffs));
         assert_eq!(w.control_check(id), Err(ControlRefusal::NotFree));
+    }
+
+    /// Checks that a rifle on a strap stays on the body that wears it while
+    /// the player controls a companion. The strap makes the rifle a garment,
+    /// and the type alone does not say so. It wears the rifle, changes the
+    /// body twice, and saves and opens the world each time.
+    #[test]
+    fn a_slung_rifle_stays_on_while_another_body_is_controlled() {
+        use crate::{Action::*, Calendar};
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(7);
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w.prepare_gun_mods().unwrap();
+        let [gun, strap] = ["m4a1", "shoulder_strap"]
+            .map(|id| w.give_starting_item(data.item_kind(id).unwrap()).unwrap());
+        let id = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        let origin = w.clone();
+        let reopen = |w: &World<'_>| {
+            let snap = w.snapshot().unwrap();
+            let mut fresh = origin.clone();
+            fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+            assert_eq!(
+                serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+                serde_json::to_value(snap).unwrap()
+            );
+            fresh
+        };
+        reopen(&w);
+        w.interact_npc(id, super::super::NpcAction::Follow).unwrap();
+        for action in [ToggleInstance(gun), InstallGunMod(strap), Wear(gun)] {
+            let outcome = w.apply(action);
+            assert_ne!(outcome, crate::Outcome::Blocked, "{action:?}");
+        }
+        assert!(w.worn_armor_ids().any(|worn| worn == gun));
+
+        w.control_npc(id).unwrap();
+        assert!(w.instance(gun).is_none());
+        let mut w = reopen(&w);
+        w.control_npc(id).unwrap();
+        assert!(w.worn_armor_ids().any(|worn| worn == gun));
+        w.items.assert_partition();
+        reopen(&w);
     }
 }

@@ -268,34 +268,35 @@ fn far_sight_needs_reading_glasses() {
 }
 
 /// Warm creatures show in the dark to infrared eyes: a zombie, not a security
-/// robot. Goggles give it only while they run.
+/// robot. Goggles give it only while they run. The creatures stand beyond the
+/// squares that the night vision of the implant shows without their warmth.
 #[test]
 fn infrared_shows_warm_creatures_in_the_dark() {
     let dark = |traits: &[&str]| {
-        let mut w = on(&["................"], Wave::CURRENT, NIGHT, traits);
-        w.spawn_monster(p(15), "mon_zombie").unwrap();
-        w.spawn_monster(p(14), "mon_secubot").unwrap();
+        let mut w = on(&[".".repeat(26).as_str()], Wave::CURRENT, NIGHT, traits);
+        w.spawn_monster(p(25), "mon_zombie").unwrap();
+        w.spawn_monster(p(24), "mon_secubot").unwrap();
         w
     };
     let mut w = dark(&[]);
-    assert!(!w.can_see(p(15)));
+    assert!(!w.can_see(p(25)));
     assert!(w.warmth().is_empty());
     wear(&mut w, "goggles_ir");
     assert!(w.warmth().is_empty(), "switched off");
 
     let w = dark(&["INFRARED"]);
-    assert_eq!(w.warmth(), [p(15)]);
+    assert_eq!(w.warmth(), [p(25)]);
 
     let mut w = dark(&[]);
     wear(&mut w, "goggles_ir_on");
-    assert_eq!(w.warmth(), [p(15)]);
+    assert_eq!(w.warmth(), [p(25)]);
 
     let mut w = dark(&[]);
     w.enable_bionics(&["bio_power_storage", "bio_night_vision"], 100_000)
         .unwrap();
     assert!(w.warmth().is_empty());
     w.set_bionic("bio_night_vision", true).unwrap();
-    assert_eq!(w.warmth(), [p(15)]);
+    assert_eq!(w.warmth(), [p(25)]);
 }
 
 /// Switched on night vision goggles give BN's ten squares in the dark.

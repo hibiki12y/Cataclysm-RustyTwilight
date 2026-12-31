@@ -12,8 +12,8 @@ use crate::{
         items::has_flag,
         loot_zones::ZoneSearch,
         work::{
-            Choice, Finish, Flow, Interruption, Job, Order, Pace, Plan, Target, Tool, Words, Work,
-            WorkEnd, Worker,
+            Choice, Finish, Flow, Interruption, Job, Offer, Order, Pace, Plan, Target, Tool, Words,
+            Work, WorkEnd, Worker,
         },
         World,
     },
@@ -183,7 +183,7 @@ fn lit() -> Finish {
 
 fn nothing_to_light() -> Words {
     Words::new(
-        "불을 붙일 것이 없습니다.",
+        "불붙일만한 것이 없습니다.",
         "There's nothing to light there.",
     )
 }
@@ -197,7 +197,7 @@ fn no_firestarter() -> Words {
 
 fn needs_tinder() -> Words {
     Words::new(
-        "이 도구를 쓰려면 그 칸에 불쏘시개가 있어야 합니다.",
+        "불을 붙이기 위해서는 부싯깃이 필요합니다.",
         "This item requires tinder to light.",
     )
 }
@@ -224,7 +224,7 @@ fn around(center: Point) -> impl Iterator<Item = Point> {
     })
 }
 
-fn flammable_site(cell: Cell<'_>) -> bool {
+pub(in crate::world) fn flammable_site(cell: Cell<'_>) -> bool {
     // `map_data_common_t`: the member `flammable` wins over the flags.
     [Some(cell.terrain), cell.furniture]
         .into_iter()
@@ -401,19 +401,19 @@ impl<'a> World<'a> {
     ) -> Result<(), Words> {
         if self.oxygen().is_some() {
             return Err(Words::new(
-                "물속에서는 할 수 없습니다.",
+                "수중에서는 할 수 없습니다.",
                 "You can't do that while underwater.",
             ));
         }
         if !self.has_charges_to_light(id, def) {
             return Err(Words::new(
-                "도구에 남은 연료나 전력이 모자랍니다.",
+                "도구의 충전량이 부족합니다.",
                 "This tool doesn't have enough charges.",
             ));
         }
         if rule.need_sunlight && self.lens_light() <= 0. {
             return Err(Words::new(
-                "햇빛이 바로 드는 곳이어야 합니다.",
+                "이 도구로 불을 붙이려면 직사광선이 필요합니다.",
                 "You need direct sunlight to light a fire with this.",
             ));
         }
@@ -422,9 +422,49 @@ impl<'a> World<'a> {
 
     /// Whether a carried or reachable firestarter works without a fire square,
     /// as BN's `Character::has_fire` asks.
-    pub(in crate::world) fn fire_tool_ready(&self, id: u64) -> bool {
+    pub fn fire_tool_ready(&self, id: u64) -> bool {
         self.firestarter(id)
             .is_some_and(|(def, rule)| self.check_firestarter(id, def, rule).is_ok())
+    }
+
+    /// BN's fireplace menu checks each carried actor before asking whether
+    /// the selected square has fuel. A failed plan still belongs on the menu.
+    pub fn fireplace_ignition(&self, at: Point) -> Option<Offer> {
+        if !self.lights_by_job()
+            || self.player.x.abs_diff(at.x) > 1
+            || self.player.y.abs_diff(at.y) > 1
+            || self.examine_action(at) != Some("fireplace")
+            || self.field_at(at, FieldKind::Fire) > 0
+            || self.is_riding()
+            || self.vehicle_wall(self.player, at)
+        {
+            return None;
+        }
+        let (_, tool) = self
+            .accessible_instances(false)
+            .filter_map(|item| {
+                let (def, rule) = self.firestarter(item.id)?;
+                if !def.flags.contains("FIRESTARTER") && !def.flags.contains("FIRE") {
+                    return None;
+                }
+                self.check_firestarter(item.id, def, rule).ok()?;
+                Some((rule.moves, item.id))
+            })
+            .min()?;
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(at),
+            tool: Some(tool),
+            pick: String::new(),
+            answer: Default::default(),
+        };
+        Some(Offer {
+            job: &LIGHT,
+            plan: (LIGHT.plan)(self, &order),
+            order,
+            label: None,
+            ask: Default::default(),
+        })
     }
 
     fn ignition(&self, order: &Order) -> Result<Ignition, Words> {
@@ -437,13 +477,13 @@ impl<'a> World<'a> {
         self.check_firestarter(tool, def, rule)?;
         if p == self.player {
             return Err(Words::new(
-                "자기 몸에 불을 붙이게 됩니다.",
+                "스스로를 불태우는건 별로 좋지 않은 생각 같습니다.",
                 "You would set yourself on fire.",
             ));
         }
         if self.field_at(p, FieldKind::Fire) > 0 {
             return Err(Words::new(
-                "이미 불이 있습니다.",
+                "그곳은 이미 불타고 있습니다.",
                 "There is already a fire.",
             ));
         }
@@ -570,7 +610,7 @@ impl<'a> World<'a> {
             None => lit(),
             Some(true) => Finish {
                 said: vec![Words::new(
-                    "즐겁게 불을 붙였습니다.",
+                    "콧노래를 부르며 불을 붙입니다.",
                     "You happily light a fire.",
                 )],
                 next: None,
@@ -988,6 +1028,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn until_refuel(&mut self, tends: bool, slice: u32) -> u32 {
         let near_fire = tends
             && self.in_wave(gates::ITEMS_FIRESTARTING)
+            && self.zone_has_fields(self.active_zone())
             && around(self.player).any(|p| self.field_at(p, FieldKind::Fire) > 0)
             && self.refuel_spot().is_some();
         if !near_fire {

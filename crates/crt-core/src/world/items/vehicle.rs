@@ -61,6 +61,10 @@ impl World<'_> {
             "temporary item cannot enter vehicle cargo"
         );
         ensure!(!self.fuse_burning(id), "a burning fuse cannot be stowed");
+        ensure!(
+            !self.holds_standing_drink(id),
+            "an open drink cannot be stowed"
+        );
         let item = self.instance(id).context("unknown cargo")?;
         ensure!(
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
@@ -72,9 +76,19 @@ impl World<'_> {
     /// The move of [`Self::store_cargo`] for a caller that has checked reach.
     pub(in crate::world) fn shelve(&mut self, id: u64) {
         let at = self.instance(id).and_then(|item| item.position);
-        self.spill_bucket(id, at.unwrap_or(self.player));
+        let at = at.unwrap_or(self.player);
+        self.spill_bucket(id, at);
+        if self.holds_standing_drink(id) {
+            self.spill_drink(id, at);
+        }
+        self.shelve_upright(id);
+    }
+    /// [`Self::shelve`] into the hands of a resident, which spill nothing.
+    pub(in crate::world) fn shelve_upright(&mut self, id: u64) {
+        let went = self.leaving(id);
         self.items.isolate(id);
         let mut batch = self.items.remove_batch(id).expect("isolated batch");
+        self.arrived(&went, None);
         if batch.position.take().is_none() {
             self.items
                 .quantities
@@ -247,6 +261,24 @@ impl World<'_> {
             b.contents = None;
             b.born_at = 0;
             b.rot_delta = 0;
+        }
+        Ok(())
+    }
+    /// Take `n` charges from an accessible loose solid-fuel stack (such as coal
+    /// or charcoal) when loading a vehicle fuel bunker.
+    pub(in crate::world) fn drain_solid_fuel(&mut self, id: u64, n: u16) -> Result<()> {
+        let it = self.instance(id).context("missing fuel")?;
+        ensure!(
+            !it.equipped && it.position.map_or(true, |p| self.can_access_items(p)),
+            "inaccessible fuel"
+        );
+        let available = self.pack_charges(id).context("not a solid fuel stack")?;
+        ensure!(n > 0 && n <= available, "insufficient fuel");
+        self.items.isolate(id);
+        if n == available {
+            self.items.consume_one(id);
+        } else {
+            self.items.portions.insert(id, available - n);
         }
         Ok(())
     }

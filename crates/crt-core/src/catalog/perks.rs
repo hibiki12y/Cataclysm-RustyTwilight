@@ -16,6 +16,8 @@ pub struct Perk {
     pub name: String,
     pub description: Option<String>,
     pub category: Option<String>,
+    /// BN excludes hidden perks from the menu. They still grant their effects.
+    pub hidden: bool,
     /// Flags aggregated from `enchantments[].flags`.
     pub flags: BTreeSet<String>,
 }
@@ -90,6 +92,7 @@ fn parse_perk(row: &Value, id: String) -> Result<Perk> {
         name,
         description,
         category,
+        hidden: row["hidden"] == true,
         flags,
     })
 }
@@ -102,5 +105,27 @@ fn parse_text(value: &Value) -> Result<String> {
             _ => bail!("invalid translation object"),
         },
         _ => bail!("expected string or translation object"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Hiding a perk only changes the menu. Its flags must still be active.
+    #[test]
+    fn hidden_perks_keep_their_enchantments() {
+        let mut row = json!({
+            "name": "Favorite book", "category": "Reading",
+            "enchantments": [{ "flags": ["NO_READING_COMPLEXITY_PENALTY"] }]
+        });
+        let shown = parse_perk(&row, "test".into()).unwrap();
+        assert!(!shown.hidden);
+        row["hidden"] = json!(true);
+        let hidden = parse_perk(&row, "test".into()).unwrap();
+        assert!(hidden.hidden);
+        assert!(hidden.flags.contains("NO_READING_COMPLEXITY_PENALTY"));
+        assert_eq!(hidden.flags, shown.flags);
     }
 }

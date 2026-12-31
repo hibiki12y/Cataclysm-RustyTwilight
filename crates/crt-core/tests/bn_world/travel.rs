@@ -3,7 +3,7 @@
 use super::*;
 use crt_core::{overmap::Vertical, Action, Direction, Outcome};
 
-fn border() -> Files {
+pub(super) fn border() -> Files {
     let f = Files::new();
     f.write("test.sav",json!({"turn":43200,"player":{
         "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,

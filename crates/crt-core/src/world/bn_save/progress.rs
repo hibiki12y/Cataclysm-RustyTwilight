@@ -204,6 +204,8 @@ impl Progress {
                 data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
             })
         };
+        let limited =
+            !wave.reaches(crate::world::gates::SM_CBM_SLOTS) || data.counts_bionic_slots();
         let mut slots = body::Slots::default();
         for module in input.my_bionics.iter().filter(|m| earlier(&m.id)) {
             slots.add(data, &module.id);
@@ -224,7 +226,7 @@ impl Progress {
                 });
                 continue;
             };
-            if !earlier(&module.id) && !slots.take(data, &module.id) {
+            if limited && !earlier(&module.id) && !slots.take(data, &module.id) {
                 warnings.insert(body::crowded(&module.id));
                 continue;
             }
@@ -414,6 +416,7 @@ impl Progress {
         let traits: Vec<_> = save.profile.traits.iter().map(String::as_str).collect();
         world.enable_mutations(&traits)?;
         world.import_mutations(&self.mutations, &self.spell_classes)?;
+        world.recalc_imported_health(save.health);
         // Check the original power before the optional starter kit adds storage.
         Bionics::check_import(
             data,
@@ -432,7 +435,7 @@ impl Progress {
                 installed.push(id);
             }
         }
-        world.enable_surgery(&installed, self.power_j, intelligence)?;
+        world.enable_imported_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
         world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
         self.body.apply(world)?;

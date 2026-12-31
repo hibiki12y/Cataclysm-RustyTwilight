@@ -8,7 +8,7 @@
 use super::{
     imported,
     offspring::{Offspring, Side},
-    Fate, Monster, Population, World, DAY, REVIVAL,
+    Fate, Monster, Population, World, DAY,
 };
 use crate::{
     catalog::CorpseRules, fingerprint::Fingerprint, Catalog, MonsterDefinition, Point, SpawnKind,
@@ -140,6 +140,9 @@ static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
     &crate::world::timed_events::temple::TEMPLE_SPAWN_CAUSE,
+    &crate::world::worksite::alien::GUARD,
+    &crate::world::worksite::dig::EXHUMED,
+    &crate::world::worksite::machines::HATCHED,
     &crate::world::console::CONSOLE_FAILURE,
     &crate::world::console::AMIGARA_HORROR,
     &crate::world::console::CASCADE_BIRTH,
@@ -159,9 +162,11 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::uncanny::FLESH_TENDRIL_SPAWN,
     &crate::world::mutations::powers::SLIMESPRING,
     &crate::world::devices::CORRUPTED_FILE_SPAWN,
+    &crate::world::items::uses::devices::DEVICE_PET,
     &crate::world::items::relics::ARTIFACT_SUMMON,
     &crate::world::items::relics::ARTIFACT_SHADOW,
     &crate::world::tactics::swarm::SWARM_SPAWN,
+    &crate::world::tactics::spellcasting::SPELL_BROOD,
     &crate::world::tactics::plants::GROW_VINE_BIRTH,
     &crate::world::tactics::fungi::FUNGAL_SPORE,
     &crate::world::tactics::fungi::FUNGAL_WALL,
@@ -274,6 +279,31 @@ impl Population {
 }
 
 impl<'a> World<'a> {
+    /// A wild creature released by work on a square. Campaigns rebuild it
+    /// from its birth. Standalone encounters can run without a lifecycle.
+    pub(in crate::world) fn release_wild(
+        &mut self,
+        cause: &BirthCause,
+        position: Point,
+        kind: &str,
+    ) -> Result<()> {
+        if !self.lifecycle_enabled() {
+            return self.spawn_monster(position, kind);
+        }
+        let young = Newborn {
+            kind,
+            maker: None,
+            side: Side::Wild,
+            position,
+        };
+        // These jobs used map spawns. Keep their death drops and the next
+        // draw in that stream, including when a square is already occupied.
+        let mut rolls = self.drop_rolls;
+        self.record_birth(cause, young, Some(rolls.next()))?;
+        self.drop_rolls = rolls;
+        Ok(())
+    }
+
     /// Add a permanent creature and its record. An error leaves both out.
     /// The new creature shifts later ones in the list, so look actors up by
     /// their number afterwards. It earns no moves for the time before now.
@@ -281,6 +311,15 @@ impl<'a> World<'a> {
         &mut self,
         cause: &BirthCause,
         young: Newborn<'_>,
+    ) -> Result<usize> {
+        self.record_birth(cause, young, None)
+    }
+
+    fn record_birth(
+        &mut self,
+        cause: &BirthCause,
+        young: Newborn<'_>,
+        drop_seed: Option<u64>,
     ) -> Result<usize> {
         let zone = self.active_zone().to_owned();
         let count = self
@@ -301,14 +340,22 @@ impl<'a> World<'a> {
             position: young.position,
         };
         let actor = birth.template(self, &zone, slot)?;
+        let def = actor.definition.context("unknown newborn")?;
         ensure!(
             self.map
                 .at(birth.position)
-                .zip(actor.definition)
-                .is_some_and(|(cell, def)| def.allows_water_depth(cell)),
+                .is_some_and(|cell| def.allows_water_depth(cell)),
             "invalid habitat for a newborn"
         );
-        self.insert_monster(actor, false)?;
+        if let Some(seed) = drop_seed {
+            self.record_drop_state(slot, def, seed)?;
+        }
+        if let Err(error) = self.insert_monster(actor, false) {
+            if drop_seed.is_some() {
+                self.remove_drop_state(&zone, slot);
+            }
+            return Err(error);
+        }
         std::sync::Arc::make_mut(
             self.lifecycle
                 .as_mut()
@@ -405,7 +452,7 @@ impl<'a> World<'a> {
             .get_mut(&zone)
             .and_then(|z| std::sync::Arc::make_mut(z).changed.get_mut(&slot))
             .expect("body record");
-        let ready = self.elapsed_moves - fate.waits_from(died_at) >= after;
+        let ready = self.elapsed_moves - fate.waits_from(died_at) >= after(self.revival_wait());
         if ready {
             fate.raise(self, slot, at, def, cause);
         }
@@ -427,6 +474,7 @@ impl<'a> World<'a> {
         ensure!(self.in_wave(cause.wave), "body change without its rules");
         let (data, now) = (self.map.catalog(), self.elapsed_moves);
         let rot_rate = self.world_options().rot_rate(3600);
+        let revival = self.revival_wait();
         let mut life = self.lifecycle.take().context("no whole body")?;
         let rules = (life.corpse_rules(), life.decay_rules.is_some());
         let turned = life
@@ -435,7 +483,7 @@ impl<'a> World<'a> {
             .and_then(|z| {
                 let z = std::sync::Arc::make_mut(z);
                 let fate = z.changed.get_mut(&slot)?;
-                let res = fate.turn(data, rules, now, rot_rate, cause);
+                let res = fate.turn(data, rules, now, rot_rate, revival, cause);
                 if res.is_ok() {
                     self.clear_rotted(life.seed, zone, &mut fate.remains);
                     z.sync_rotting_fate(slot);
@@ -474,8 +522,9 @@ pub(in crate::world) enum BodyEffect {
         who: fn(&MonsterDefinition) -> bool,
         /// Least time in moves since the death or the last restart. The
         /// history does not name earlier deaths, so a load can only check it
-        /// against the birth, revival or restart before the call.
-        after: u64,
+        /// against the birth, revival or restart before the call. It takes the
+        /// wait for an ordinary revival in this world.
+        after: fn(u64) -> u64,
     },
 }
 
@@ -501,13 +550,13 @@ impl BodyCause {
     }
 }
 
-/// The dead rise on their own after six hours.
+/// The dead rise on their own, by default after six hours.
 pub(super) static REANIMATION: BodyCause = BodyCause {
     name: "reanimation",
     wave: RECORDED,
     effect: BodyEffect::Raises {
         who: |def| def.flags.contains("REVIVES"),
-        after: REVIVAL,
+        after: |revival| revival,
     },
 };
 
@@ -522,7 +571,7 @@ pub(in crate::world) static NECROMANCY: BodyCause = BodyCause {
                 && def.species.contains("ZOMBIE")
                 && !def.flags.contains("NO_NECRO")
         },
-        after: 0,
+        after: |_| 0,
     },
 };
 
@@ -633,6 +682,7 @@ impl Fate {
         (rules, decays): (CorpseRules, bool),
         now: u64,
         rot_rate: u32,
+        revival: u64,
         cause: &BodyCause,
     ) -> Result<()> {
         let allow_pulped = cause.name == super::zombify::SCORCHED.name;
@@ -651,7 +701,7 @@ impl Fate {
         let body = self.remains.as_mut().expect("checked body");
         body.monster.clone_from(&next.id);
         body.revive_at =
-            (next.flags.contains("REVIVES") && body.can_rise()).then_some(waits_from + REVIVAL);
+            (next.flags.contains("REVIVES") && body.can_rise()).then_some(waits_from + revival);
         if !decays || data.corpse_shelf_seconds(next) == 0 {
             body.age_seconds = None;
             body.rot_remainder = 0;
@@ -770,7 +820,7 @@ impl<'f> BodyReplay<'f> {
                 }
                 BodyEffect::Raises { who, after } => {
                     ensure!(
-                        who(def) && event.at - self.waits_from >= after,
+                        who(def) && event.at - self.waits_from >= after(world.revival_wait()),
                         "invalid cause of a revival"
                     );
                     if self.turned_at.is_none() {
@@ -840,6 +890,7 @@ impl<'f> BodyReplay<'f> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::REVIVAL;
     use super::*;
     use crate::{MapSpec, Wave, WorldSnapshot};
     use serde_json::{json, Value};
@@ -887,7 +938,7 @@ mod tests {
         wave: 1,
         effect: BodyEffect::Raises {
             who: |def| def.id != "bones",
-            after: 0,
+            after: |_| 0,
         },
     };
 
@@ -1199,6 +1250,42 @@ mod tests {
             let seen = (wave == Wave::CURRENT).then_some(super::super::Rising::Corpse);
             assert_eq!(w.rising(), seen);
         }
+    }
+
+    /// REVIVIFICATION_FREQUENCY changes how long a body stays down. A save
+    /// repeats every revival of the game, so both must know the option: let a
+    /// body rise after two hours and open the save in the same world.
+    #[test]
+    fn the_dead_rise_at_the_pace_of_their_world() {
+        let mut setup = crate::setup::WorldSetup::default();
+        setup.set_option("REVIVIFICATION_FREQUENCY", "2").unwrap();
+        let quick: &'static Catalog = Box::leak(Box::new(data().for_world(&setup).unwrap()));
+        let empty = || {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["........"],"fill_ter":"t_dirt"})).unwrap();
+            World::new(spec.build(quick).unwrap(), at(0)).unwrap()
+        };
+        let fresh = || {
+            let mut w = empty();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_lifecycle(51).unwrap();
+            w.enable_corpse_decay().unwrap();
+            w.spawn_monster(at(4), "ghoul").unwrap();
+            w
+        };
+        let mut w = fresh();
+        assert!(w.kill_monster(0));
+        w.advance_time(2 * HOUR - 1).unwrap();
+        assert_eq!(w.monsters().len(), 0);
+        w.advance_time(1).unwrap();
+        assert_eq!(w.monsters().len(), 1);
+        assert!(w.kill_monster(0));
+        let saved: WorldSnapshot = serde_json::from_value(save(&w)).unwrap();
+        let mut next = fresh();
+        next.restore_snapshot(&saved, |_| Ok(empty())).unwrap();
+        assert_eq!(save(&next), save(&w));
+        next.advance_time(2 * HOUR).unwrap();
+        assert_eq!(next.monsters().len(), 1);
     }
 
     /// Take one body through a change of species, a second one that restarts

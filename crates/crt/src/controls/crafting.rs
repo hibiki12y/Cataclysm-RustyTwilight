@@ -1,11 +1,15 @@
 //! Browse only recipes known to the survivor. Paid actions record the
 //! unfiltered recipe number so replay does not depend on a search or viewport.
 
+mod browser;
+#[cfg(test)]
+mod tests;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::crafting::Recipe;
 use serde::{Deserialize, Serialize};
 
-use super::{Mode, Notice, Session};
+use super::{interrupt::Task, rest::Look, Mode, Notice, Session};
 use crate::{messages::Told, mission::Mission};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -27,6 +31,8 @@ pub struct CraftMenu {
     pub batch: u16,
     pub detail: usize,
     entry: Entry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser: Option<browser::Browser>,
 }
 
 impl Default for CraftMenu {
@@ -38,6 +44,7 @@ impl Default for CraftMenu {
             batch: 1,
             detail: 0,
             entry: Entry::None,
+            browser: None,
         }
     }
 }
@@ -47,7 +54,7 @@ impl CraftMenu {
         if mode != Mode::Crafting {
             return *self == Self::default();
         }
-        if mission.recipes().is_none() || mission.phase.finished() {
+        if self.browser.is_some() || mission.recipes().is_none() || mission.phase.finished() {
             return false;
         }
         let shape = self.filter.len() <= 64
@@ -102,7 +109,7 @@ impl CraftMenu {
         matches!(self.entry, Entry::BatchStart | Entry::Batch)
     }
 
-    pub fn rows<'a>(&self, mission: &'a Mission) -> Vec<&'a Recipe> {
+    pub fn rows<'a>(&self, mission: &Mission<'a>) -> Vec<&'a Recipe> {
         let Some(catalog) = mission.recipes() else {
             return Vec::new();
         };
@@ -187,7 +194,21 @@ impl Session<'_> {
         self.commit(told);
     }
 
+    fn start_selected_craft(&mut self, id: String, batch: u16, ordinal: usize) -> Result<()> {
+        let look = Look::new(&self.mission.world);
+        self.mission.craft(&id, batch)?;
+        if self.mission.scenario_world() {
+            self.scenario_controls.remember_recipe(id, batch);
+        }
+        self.ask_about(&look, Task::Craft);
+        self.record_craft(&format!("+{ordinal}*{batch}."), Told::Result);
+        Ok(())
+    }
+
     pub(super) fn craft_key(&mut self, key: char) -> Result<()> {
+        if self.crafting.browser.is_some() {
+            return self.browser_key(key);
+        }
         if self.crafting.editing {
             match key {
                 '.' | '/' => self.crafting.editing = false,
@@ -218,7 +239,9 @@ impl Session<'_> {
             match key {
                 '>' => {
                     let (id, batch) = (job.recipe.clone(), job.batch);
+                    let look = Look::new(&self.mission.world);
                     self.mission.craft(&id, batch)?;
+                    self.ask_about(&look, Task::Craft);
                     self.record_craft("+>", Told::Result);
                 }
                 'x' => {
@@ -288,8 +311,7 @@ impl Session<'_> {
                         .position(|r| r.id == id)
                         .context("unknown recipe")?
                 } + 1;
-                self.mission.craft(&id, batch)?;
-                self.record_craft(&format!("+{ordinal}*{batch}."), Told::Result);
+                self.start_selected_craft(id, batch, ordinal)?;
             }
             _ => bail!("choose a recipe or close with +"),
         }

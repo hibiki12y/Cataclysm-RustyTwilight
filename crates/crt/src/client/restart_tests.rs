@@ -32,6 +32,34 @@ fn send(table: &mut Table, game: &mut Session<'static>, cmd: Value) -> Reply {
     table.send(serde_json::from_value(cmd).unwrap(), game)
 }
 
+/// A late browser form must not count as a No to an unrelated question
+/// or cancel a pending save overwrite. Use the real command dispatcher.
+#[test]
+fn a_delayed_editor_cannot_answer_a_new_prompt() {
+    let (mut game, mut table) = started();
+    let stale = Command::SubmitEdit {
+        editor: "crafting".into(),
+        previous: String::new(),
+        text: "filter".into(),
+    };
+    table.done(Command::Restart {}, &mut game);
+    assert!(matches!(
+        table.send(stale.clone(), &mut game),
+        Reply::Ignored
+    ));
+    assert_eq!(game.question, Some(Question::Restart));
+    table.done(NO, &mut game);
+    table.done(Command::Slot { index: Some(1) }, &mut game);
+    table.done(Command::Save {}, &mut game);
+    table.done(Command::Slot { index: Some(1) }, &mut game);
+    assert!(matches!(
+        table.send(Command::Save {}, &mut game),
+        Reply::Confirm
+    ));
+    assert!(matches!(table.send(stale, &mut game), Reply::Ignored));
+    table.done(Command::Save {}, &mut game);
+}
+
 /// Open the question, cancel it and confirm it with JSON alone. The snapshot
 /// holds the words and the command of each answer. An answer without a
 /// question is refused, so a late or repeated yes can never restart.

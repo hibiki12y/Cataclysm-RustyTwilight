@@ -31,6 +31,11 @@ fn seals<'de, D: Deserializer<'de>>(data: D) -> Result<Vec<(String, u16)>, D::Er
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Bionic {
+    /// Only used to price a new survivor, never to fingerprint an installed CBM.
+    #[serde(skip_serializing)]
+    pub starting_bionic: bool,
+    #[serde(skip_serializing)]
+    pub points: i16,
     /// `FLASH_PROTECTION`. Only the rules of bombs fingerprint it.
     #[serde(skip)]
     pub(crate) flash: Vec<super::FlashRow>,
@@ -110,6 +115,15 @@ pub struct Bionic {
     pub available_upgrades: BTreeSet<String>,
     #[serde(skip)]
     pub active_strength: i16,
+    /// Active starter enchantments stay out of the older implant hashes.
+    #[serde(skip)]
+    pub(crate) active_focus: i16,
+    #[serde(skip)]
+    pub(crate) active_reading: f32,
+    #[serde(skip)]
+    pub(crate) active_encumbrance: i16,
+    #[serde(skip)]
+    pub(crate) active_eye_encumbrance: i16,
     #[serde(skip)]
     pub dispersion: f32,
     #[serde(skip)]
@@ -261,9 +275,10 @@ impl Implants {
             b.lift_mg = u64::try_from(super::weapon::mass_mg(v).context("invalid bionic lift")?)?;
         }
         for e in row["bio_enchantments"].as_array().into_iter().flatten() {
-            let active = e["conditions"]
-                .as_array()
-                .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
+            let active = e["condition"] == "ACTIVE"
+                || e["conditions"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
             let vision = e["special_vision"].as_array();
             b.infrared |= active && vision.is_some_and(|v| v.iter().any(|v| v == "INFRARED"));
             if vision.is_some_and(|v| v.iter().any(|v| v == "DRONE_CAM")) {
@@ -289,6 +304,18 @@ impl Implants {
                     }
                     (true, Some("STRENGTH")) => {
                         b.active_strength = serde_json::from_value(v["add"].clone())?
+                    }
+                    (true, Some("EFFECTIVE_FOCUS")) if b.id == "bio_memory" => {
+                        b.active_focus = serde_json::from_value(v["add"].clone())?
+                    }
+                    (true, Some("READING_SPEED")) if b.id == "bio_memory" => {
+                        b.active_reading = serde_json::from_value(v["multiply"].clone())?
+                    }
+                    (true, Some("ENCUMBRANCE")) if b.id == "bio_shock_absorber" => {
+                        b.active_encumbrance = serde_json::from_value(v["add"].clone())?
+                    }
+                    (true, Some("ENCUMBRANCE_EYES")) if b.id == "bio_shock_absorber" => {
+                        b.active_eye_encumbrance = serde_json::from_value(v["add"].clone())?
                     }
                     (false, Some("RANGED_DISPERSION")) => {
                         b.dispersion = serde_json::from_value(v["multiply"].clone())?

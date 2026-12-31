@@ -37,7 +37,7 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             let view = |s: &Session| sized_frame(s, lang, cols, rows);
             let map = view(&session);
             for label in [
-                tr("통증", "Pain"),
+                tr("고통", "Pain"),
                 tr("출혈", "Bleed"),
                 tr("F 치료", "F treat"),
             ] {
@@ -49,7 +49,7 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             assert_eq!(session.mode, Mode::Treat);
             let (current, list) = lang.actions(&session);
             assert!(current);
-            assert_eq!(list.first(), Some(&('1', tr("몸통", "Torso"))));
+            assert_eq!(list.first(), Some(&('1', tr("상체", "Torso"))));
             assert!(list.iter().map(|(key, _)| *key).eq('1'..='6'));
             let panel = view(&session);
             for label in [
@@ -63,7 +63,7 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
                 "66/84",
                 tr("출혈", "Bleed"),
                 tr("골절", "Fracture"),
-                tr("교상", "Bite"),
+                tr("물림", "Bite"),
                 tr("감염", "Infect"),
                 tr("지혈 90%", "Stop bleed 90%"),
                 tr("즉시 회복 +0 HP", "Immediate +0 HP"),
@@ -83,7 +83,7 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             assert!(walk > MOVES_PER_TURN);
             assert!(panel.contains(&format!(
                 "{} {}s",
-                tr("평지 걷기", "Walk"),
+                tr("걷기", "Walk"),
                 seconds(u64::from(walk))
             )));
             for invalid in ['0', '7', '.', 'w', 'e', 'i', ';', ','] {
@@ -145,7 +145,7 @@ fn treatment_keys_select_exactly_one_wound_and_replay_its_cost() {
         for lang in [Language::Ko, Language::En] {
             let msg = frame(&session, lang);
             assert!(
-                msg.contains(lang.text("붕대 사용", "Bandaged"))
+                msg.contains(lang.text("붕대 감음", "Bandaged"))
                     && msg.contains(lang.body_part(part.main())),
                 "{msg}"
             );
@@ -259,7 +259,7 @@ fn treatment_on_the_last_turn_keeps_the_result_and_elapsed_time() {
     session.mission.limit = world.elapsed_moves() + u64::from(MOVES_PER_TURN);
     for lang in [Language::Ko, Language::En] {
         let screen = frame(&session, lang);
-        assert!(screen.contains(lang.text("교상 1", "Bite 1")), "{screen}");
+        assert!(screen.contains(lang.text("물림 1", "Bite 1")), "{screen}");
     }
     session.replay("if").unwrap();
     for lang in [Language::Ko, Language::En] {
@@ -278,7 +278,7 @@ fn treatment_on_the_last_turn_keeps_the_result_and_elapsed_time() {
             let screen = sized_frame(&session, lang, cols, rows);
             for label in [
                 lang.text("시간 초과", "Time expired"),
-                lang.text("붕대 사용  왼팔", "Bandaged  L arm"),
+                lang.text("붕대 감음  왼팔", "Bandaged  L arm"),
                 lang.text("소요 시간", "Elapsed"),
                 lang.text("P 저장", "P save"),
                 lang.text("R 재시작", "R restart"),

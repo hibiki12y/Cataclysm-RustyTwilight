@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Open a previous CRT binary's checkpoints with the current client.
 
-Run with two release binaries and the same BN data directory. The old binary
-creates a checkpoint and plays through each decision. The new binary upgrades
+Run with two release binaries and the BN data directory. Give the old binary the
+data of its own release with --previous-data-dir, because it need not read what
+came later. The old binary creates a checkpoint and plays through each decision. The new binary upgrades
 a copy, reopens it, and must reach the same result as the old client.
 Pass --jobs N (-j N) to check N examples at once; output keeps the example
 order, and --jobs 1 checks them one after another.
@@ -12,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,9 @@ def version(binary):
 def examples(minor):
     """Keep inputs on their original rules, including open menus and later reports."""
     yield "route", ["--campaign"], "aeddva g>>>>>>>>d", ">d"
+    # Since 0.211 a zombie in sight interrupts who reads at the shelf. It does
+    # not see the square two steps to the east.
+    shelf, back = ("wdd", "aa") if minor >= 211 else ("w", "")
     if minor >= 99:
         yield (
             "inhaler",
@@ -208,6 +213,9 @@ def examples(minor):
             "aeddvag>>>>>>>>d",
         )
     if minor >= 150:
+        drive = "=>>>>>>>>d"
+        # 0.210 cannot load its own game once some refugees have arrived.
+        late = minor == 210
         yield (
             "panels",
             [
@@ -217,8 +225,8 @@ def examples(minor):
                 "--quest-id",
                 "MISSION_FREE_MERCHANTS_EVAC_4",
             ],
-            '"a.aeddvag,12.=>>>>>>>>d',
-            keys("solar-roof"),
+            '"a.aeddvag,12.' + ("" if late else drive),
+            (drive if late else "") + keys("solar-roof"),
         )
     if minor >= 151:
         yield (
@@ -244,8 +252,12 @@ def examples(minor):
         yield (
             "permit",
             [*skilled, "--quest-id", "MISSION_BEGGAR_2_PERMISSION"],
-            keys("dave-approval"),
-            keys("dave-report") + keys("dave-roof"),
+            permit_approval() if minor >= 219 else keys("dave-approval"),
+            (
+                permit_route_219()
+                if minor >= 219
+                else permit_route() if minor >= 210 else keys("dave-report") + keys("dave-roof")
+            ),
         )
     if minor >= 154:
         yield (
@@ -284,7 +296,9 @@ def examples(minor):
         yield (
             "tuition",
             ["--campaign", "--quest-giver", "refugee_UyenTran"],
-            'ws"s1."w.',
+            # Since 0.210 the bat and the lesson are one deal, and she keeps
+            # the change after a warning.
+            'ws"ws1..' if minor >= 210 else 'ws"s1."w.',
             '"z.',
         )
         yield ("ask", ["--campaign", "--quest-giver", "true_foodperson"], '"w', ".")
@@ -338,13 +352,14 @@ def examples(minor):
             "spell_tuition",
             ["--magical-nights", "--import-bn-world", "demo/spell_tuition/test.sav"],
             '"w.',
-            '"z.' * 28,
+            # Warm pockets end the lesson after 26 sessions since 0.210.
+            '"z.' * (26 if minor >= 210 else 28),
         )
     if minor >= 164:
         yield (
             "book_bonus",
             ["--campaign", "--magical-nights"],
-            "w0m.0s2",
+            f"{shelf}0m.0s2",
             "j",
         )
     if minor >= 165:
@@ -474,12 +489,15 @@ def examples(minor):
             ".",
         )
     if minor >= 175:
-        yield (
-            "carried_cat",
-            ["--import-bn-world", "demo/cats_road/test.sav"],
+        out = (
             # This litter escapes the first attempt under directed capture.
             '"a.' + "d" * 273 + "s" * 10 + ('"e."en.' if minor >= 181 else '"e.'),
             "w" * 10 + "a" * 273 + '"e."c.',
+        )
+        yield (
+            "carried_cat",
+            ["--import-bn-world", "demo/cats_road/test.sav"],
+            *(chase("cats_road") if minor >= 210 else out),
         )
         yield (
             "forest_pack",
@@ -513,11 +531,14 @@ def examples(minor):
             "a",
         )
     if minor >= 178:
+        out = (
+            "d" * 273 + "s" * 10 + '"e.',
+            "w" * 10 + "a" * 273 + '"e."c.',
+        )
         yield (
             "original_cat",
             ["--import-bn-world", "demo/cats_assigned/test.sav"],
-            "d" * 273 + "s" * 10 + '"e.',
-            "w" * 10 + "a" * 273 + '"e."c.',
+            *(chase("cats_assigned") if minor >= 210 else out),
         )
     if minor >= 179:
         # Only the pet grows at midnight. Its friendly sibling stays a puppy.
@@ -877,14 +898,14 @@ def examples(minor):
         yield (
             "pyro_practice",
             ["--campaign", "--magical-nights", "--shelter-item", "pyro"],
-            "w0m3.0m3",
+            f"{shelf}0m3.0m3",
             ".0sl",
         )
     if minor >= 38:
         yield (
             "book_aim",
             ["--campaign", "--magical-nights"],
-            "w0m.saeddvag>0s;",
+            f"{shelf}0m.{back}saeddvag>0s;",
             ".0s;.0s;.",
         )
 
@@ -894,6 +915,47 @@ def keys(name):
     return (
         (GENERATOR.parent.parent / "docs" / f"{name}.keys").read_text().rstrip("\r\n")
     )
+
+
+def permit_approval():
+    """Reach the refugee center merchant from Dino Dave since 0.219.
+
+    The manual valley detour in dave-approval.keys stalls at (104, 75), so
+    follow the guide east into evac_center_19 and walk to the merchant.
+    """
+    return '"a.aeddvag>>>>>>>>d366666666988666"i.'
+
+
+def permit_route():
+    """Lead the survivor back to Dave and up to the roof since 0.210.
+
+    Nothing grabs the survivor on the way, and Dave has stepped south to fight.
+    From the yard door on, the way to the roof is that of the guide.
+    """
+    back = keys("dave-report").replace("@g", "")
+    return back[: back.index("14447888")] + '1414"c.66' + keys("dave-roof")[7:]
+
+
+def permit_route_219():
+    """Return to Dave after permit_approval() and climb to the roof since 0.219."""
+    back = keys("dave-report").replace("@g", "")
+    return (
+        back[: back.index("14447888")]
+        + '1414788"c.>>>>>>>>d>>>>>>>>d>222'
+        + "4" * 18
+        + "7" * 7
+        + "]3323222"
+    )
+
+
+# Match import-smoke.py seeds for cases whose scripted fight or chase depends on them.
+SEEDS = {"wolves": "0", "original_cat": "0"}
+
+
+def chase(name):
+    """Give the keys of import-smoke.py for a cat, which flees since 0.210."""
+    script = runpy.run_path(str(GENERATOR.with_name("import-smoke.py")))
+    return script["CASES"][name][:2]
 
 
 def compare(label, old, new):
@@ -971,9 +1033,10 @@ def flushed(line):
     print(line, flush=True)
 
 
+# `data` gives the BN data directory of each binary.
 def verify(folder, data, old, new, case, options, first, second, log=flushed):
     def replay(app, args, keys, save=None):
-        command = [app, "--data-dir", data, *args, "--replay", keys]
+        command = [app, "--data-dir", data[app], *args, "--replay", keys]
         if save:
             command.extend(["--save", save])
         result = subprocess.run(
@@ -991,7 +1054,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
 
     def refuse(app, slot, keys, output, reason):
         before = {path: path.read_bytes() for path in {slot, output}}
-        cmd = [app, "--data-dir", data, "--load", slot, "--replay", keys, "--save", output]
+        cmd = [app, "--data-dir", data[app], "--load", slot, "--replay", keys, "--save", output]
         result = subprocess.run(
             cmd, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=180
         )
@@ -1012,17 +1075,18 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         )
     if case == "mounted_cables":
         mount_cables(folder / "demo" / "cables")
-    opening = replay(old, [*options, "--seed", "42"], first, source)
+    seed = ["--seed", SEEDS.get(case, "42")]
+    opening = replay(old, [*options, *seed], first, source)
     original = source.read_bytes()
     if case in WAVE_RULES:
         fresh = folder / "wave.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if wave_rule(case, updated) != WAVE_RULES[case][1]:
             raise RuntimeError(f"a new campaign got {wave_rule(case, updated)}")
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_blast":
         fresh = folder / "blast.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if (
             updated["kills"] != 1
             or updated["tactics"]["corpses"]
@@ -1033,14 +1097,14 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_fire":
         fresh = folder / "fire.json"
-        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        updated = replay(new, [*options, *seed], first, fresh)
         (zombie,) = updated["monsters"]
         if zombie.get("burning_moves") != 400 or not 70 <= zombie["hp"] <= 75:
             raise RuntimeError("new import lost the fire of the zombie")
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_worm":
         fresh = folder / "split.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         if (
             updated["kills"] != 1
             or updated["tactics"]["corpses"]
@@ -1050,7 +1114,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_robot_corpse":
         fresh = folder / "salvage.json"
-        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        updated = replay(new, [*options, *seed], first + second, fresh)
         floor = {
             it["id"]: it
             for it in updated["item_instances"]
@@ -1066,7 +1130,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case in ("old_emp", "old_truce"):
         fresh = folder / "pulse.json"
-        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        updated = replay(new, [*options, *seed], first, fresh)
         if case == "old_emp":
             thrown = replay(new, ["--load", fresh], ".")
             (live,) = thrown["active_explosives"]
@@ -1079,7 +1143,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_gun":
         fresh = folder / "aimed.json"
-        aimed = replay(new, [*options, "--seed", "42"], first, fresh)
+        aimed = replay(new, [*options, *seed], first, fresh)
         (turret,) = aimed["monsters"]
         if turret["gun_attacks"][0]["aimed"] != 800:
             raise RuntimeError("new turret did not aim")
@@ -1090,7 +1154,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         fresh = folder / "deployed.json"
         deployed = replay(
             new,
-            [*options, "--seed", "42"],
+            [*options, *seed],
             first + second + ",/bot_hazmatbot.a2",
             fresh,
         )
@@ -1252,6 +1316,11 @@ def main():
     parser.add_argument("current", type=Path, help="new CRT binary")
     parser.add_argument("--data-dir", type=Path, default=Path("data/json"))
     parser.add_argument(
+        "--previous-data-dir",
+        type=Path,
+        help="data for the previous binary (default: the same as --data-dir)",
+    )
+    parser.add_argument(
         "--case", action="append", help="limit to a named example, repeatable"
     )
     parser.add_argument(
@@ -1264,10 +1333,16 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
-    old, new, data = (
+    old, new, data, old_data = (
         path.resolve(strict=True)
-        for path in (args.previous, args.current, args.data_dir)
+        for path in (
+            args.previous,
+            args.current,
+            args.data_dir,
+            args.previous_data_dir or args.data_dir,
+        )
     )
+    data = {old: old_data, new: data}
     before, after = version(old), version(new)
     if before < 81 or before >= after:
         parser.error("choose a previous release from 0.81.0 onwards and a newer client")

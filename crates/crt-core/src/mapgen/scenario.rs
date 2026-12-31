@@ -1,0 +1,150 @@
+//! Draw a single overmap tile in its real surroundings. Preserve both the
+//! rotation chosen by JSON mapgen and the orientation of the overmap special.
+use super::{
+    nested, scenario_section, sites::lab::scenario_lab, GeneratedMap, MapLibrary, Neighbors,
+    SiteSection,
+};
+use crate::{gates, overmap::SECTOR_SIZE, Catalog, Point, Wave};
+use anyhow::{ensure, Result};
+
+fn orientation(id: &str) -> (&str, u16) {
+    ["_north", "_east", "_south", "_west"]
+        .iter()
+        .zip(0..)
+        .find_map(|(suffix, turns)| Some((id.strip_suffix(suffix)?, turns)))
+        .unwrap_or((id, 0))
+}
+
+/// The rooms that the laboratories of a game have. Earlier games keep the
+/// ground that they had, and each rule has all rooms of the one before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd)]
+pub(crate) enum LabRules {
+    Plain,
+    /// The whole Central Lab, and the accidents of every laboratory.
+    Whole,
+    /// The rooms beside a sewer, a slime pit or an ant hill too.
+    Beside,
+}
+
+impl LabRules {
+    pub(crate) fn of(wave: Wave) -> Self {
+        if wave.reaches(gates::W_LAB_NEIGHBORS) {
+            Self::Beside
+        } else if wave.reaches(gates::W_CENTRAL_LAB) {
+            Self::Whole
+        } else {
+            Self::Plain
+        }
+    }
+}
+
+/// The sections that the games before `W_CENTRAL_LAB` left as bare earth.
+pub(crate) fn late_section(id: &str) -> bool {
+    matches!(
+        id,
+        "central_lab_core"
+            | "central_lab_core_center"
+            | "central_lab_core_corner"
+            | "central_lab_core_edge"
+            | "central_lab_finale_access_edge"
+            | "central_lab_stairs"
+    )
+}
+
+impl MapLibrary {
+    pub(crate) fn scenario_tile<'a>(
+        &self,
+        data: &'a Catalog,
+        terrain: &str,
+        around: &Neighbors,
+        (seed, z): (u64, i32),
+        labs: LabRules,
+    ) -> Result<GeneratedMap<'a>> {
+        let (id, facing) = if data.geography()?.is_linear(terrain) {
+            (terrain, 0)
+        } else {
+            orientation(terrain)
+        };
+        ensure!(
+            labs >= LabRules::Whole || !late_section(id),
+            "{id} is new to this game"
+        );
+        // JSON spans draw a river_shore predecessor. Supply its wet sides
+        // here so adjacent rotated spans keep the river running underneath.
+        let shore = matches!(
+            id,
+            "bridge"
+                | "bridge_under"
+                | "bridgehead_ground"
+                | "dam"
+                | "dam_under"
+                | "dam_center_under"
+                | "damhead_ground"
+        )
+        .then(|| around.river_neighbors(id));
+        let full =
+            |g: &GeneratedMap<'_>| (g.map.width(), g.map.height()) == (SECTOR_SIZE, SECTOR_SIZE);
+        let (mut placed, turns) =
+            if let Some(mut lab) = scenario_lab(data, self, id, around, (seed, z), labs)? {
+                let turns = if z == 0 { facing } else { 0 };
+                nested::rotate_section(&mut lab, turns)?;
+                (lab, turns)
+            } else if let Some(drawn) = self
+                .scenario_record(data, id, seed, shore.as_ref().unwrap_or(around), facing)
+                .ok()
+                .filter(full)
+            {
+                let turns = drawn.map.section.as_ref().map_or(facing, |s| s.turns);
+                (drawn, turns)
+            } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
+                (drawn, facing)
+            } else if let Some(drawn) = scenario_section(data, terrain, around, seed)? {
+                (drawn, facing)
+            } else {
+                let (mut drawn, local) = self.special_section(data, id, seed)?;
+                nested::rotate_section(&mut drawn, facing)?;
+                (drawn, (local + facing) % 4)
+            };
+        ensure!(full(&placed), "incomplete overmap terrain {terrain}");
+        placed.map.section = Some(SiteSection {
+            map: id.to_owned(),
+            origin: Point { x: 0, y: 0 },
+            turns,
+        });
+        placed.map.section_seed = Some(seed);
+        Ok(placed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::checkout::checkout;
+
+    /// A steeple is a rotating building even though its name ends in
+    /// "end". A dead-end road keeps its direction in the terrain ID.
+    #[test]
+    fn scenario_steeple_and_road_end_use_their_own_rotations() -> Result<()> {
+        let (data, maps) = checkout();
+        for (name, id, turns, z) in [
+            ("church_steeple_end_south", "church_steeple_end", 2, 5),
+            ("road_end_south", "road_end_south", 0, 0),
+        ] {
+            let tile =
+                maps.scenario_tile(data, name, &Neighbors::default(), (42, z), LabRules::Beside)?;
+            let part = tile.map.section.as_ref().unwrap();
+            assert_eq!(part.map, id);
+            assert_eq!(part.turns, turns);
+            if z == 5 {
+                assert!((0..24).any(|x| (0..24).any(|y| tile
+                    .map
+                    .at(Point { x, y })
+                    .unwrap()
+                    .terrain
+                    .id
+                    == "t_stairs_down")));
+            }
+        }
+        Ok(())
+    }
+}

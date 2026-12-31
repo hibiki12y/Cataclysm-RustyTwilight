@@ -24,6 +24,8 @@ impl<'a> World<'a> {
         let counted = [(from, old), (to, new)].into_iter().any(|(kind, def)| {
             def.count_by_charges || def.battery.is_some() || data.food_stats(kind).is_some()
         });
+        // The charges of a bomb are its fuse, however many the type can hold.
+        let bomb = self.arms(to);
         // BN puts these charges into the gun, together with its usual parts.
         let loaded = match (&rule.target_ammo, rule.target_charges) {
             (Some(ammo), Some(_)) => {
@@ -32,10 +34,11 @@ impl<'a> World<'a> {
                     && data.gun_stats(from).is_none()
                     && data.gun_stats(to).is_some_and(|gun| gun.integral())
             }
+            (None, Some(_)) if bomb => true,
             (None, Some(n)) => data.gun_stats(to).is_none() && n <= new.tool_capacity,
             (_, None) => true,
         };
-        let known = rule.container.is_none() && rule.random_charges.is_empty();
+        let known = rule.container.is_none() && (bomb || rule.random_charges.is_empty());
         let stuck = new
             .uses
             .values()
@@ -46,6 +49,9 @@ impl<'a> World<'a> {
     /// Why the new type cannot be left running, if the use would do that.
     pub(super) fn refused_effect(&self, to: Item, rule: &Transform) -> Option<ToolEffect> {
         if !self.active_tools_enabled() {
+            return None;
+        }
+        if rule.active && self.arms(to) {
             return None;
         }
         if rule.set_timer || rule.countdown > 0 {
@@ -78,7 +84,7 @@ impl<'a> World<'a> {
         if rule.set_charges > 0 && level < rule.set_charges {
             return Some(Err(UseDenial::Empty));
         }
-        let mut used = match self.transform(id, &rule.change)? {
+        let mut used = match self.transform(id, &rule.change, None)? {
             Ok(used) => used,
             denied => return Some(denied),
         };
@@ -108,7 +114,7 @@ impl<'a> World<'a> {
         if rule.restricted {
             return Some(Err(UseDenial::MainPiece));
         }
-        self.transform(id, &rule.change)
+        self.transform(id, &rule.change, None)
     }
 
     /// The set_transformed action of an item, if it is a part with `flag`.
@@ -132,7 +138,7 @@ impl<'a> World<'a> {
         if self.refused_effect(to, rule).is_some() {
             return None;
         }
-        self.transformed(id, to, rule, true).ok()
+        self.transformed(id, to, rule, true, None).ok()
     }
 
     /// item::on_wear: a restricted part that is put on follows its main piece.
@@ -172,32 +178,49 @@ impl<'a> World<'a> {
         &self,
         id: u64,
         rule: &Transform,
+        timer: Option<u16>,
     ) -> Option<Result<Used<'a>, UseDenial>> {
         let from = self.items.batch(id)?.1.kind;
         let to = self.transform_target(from, rule)?;
+        self.transform_into(id, to, rule, timer)
+    }
+
+    /// Apply a validated target, including the normal use costs and checks.
+    pub(super) fn transform_into(
+        &self,
+        id: u64,
+        to: Item,
+        rule: &Transform,
+        timer: Option<u16>,
+    ) -> Option<Result<Used<'a>, UseDenial>> {
+        let from = self.items.batch(id)?.1.kind;
         if let Some(effect) = self.refused_effect(to, rule) {
             return Some(Err(UseDenial::Unsupported(effect)));
         }
-        Some(self.transformed(id, to, rule, false).map(|world| Used {
-            world,
-            report: UseReport {
-                care: None,
-                before: from,
-                after: to,
-                moves: rule.moves,
-            },
-        }))
+        Some(
+            self.transformed(id, to, rule, false, timer)
+                .map(|world| Used {
+                    world,
+                    report: UseReport {
+                        care: None,
+                        before: from,
+                        after: to,
+                        moves: rule.moves,
+                    },
+                }),
+        )
     }
 
     /// The checks of Character::invoke_item and iuse_transform in the order
     /// of BN, then the change itself. A `linked` change of a set part skips
     /// what only the menu asks.
-    fn transformed(
+    pub(super) fn transformed(
         &self,
         id: u64,
         to: Item,
         rule: &Transform,
         linked: bool,
+        timer: Option<u16>,
     ) -> Result<World<'a>, UseDenial> {
         let from = self.items.batch(id).expect("carried item").1.kind;
         let def = self.item_definition(from).expect("item with actions");
@@ -258,14 +281,18 @@ impl<'a> World<'a> {
                     .and(self.map.catalog().fresh_fuse(to))
             })
             .flatten();
+        let bomb = rule.active && self.arms(to);
         if let Some(fuse) = lit_fuse {
+            next.arm_item_fuse(id, fuse);
+        } else if bomb {
+            let fuse = next.bomb_fuse(to, rule, timer);
             next.arm_item_fuse(id, fuse);
         } else if next.active_tools_enabled() {
             let holder = power.map(|(holder, _)| holder);
             next.switch_tool(id, rule.active, holder, was)
                 .ok_or(UseDenial::Empty)?;
         }
-        self.finish_change(next, id, to, rule.active || was.is_none(), false)
+        self.finish_change(next, id, to, rule.active || was.is_none(), bomb)
     }
 
     fn finish_change(
@@ -282,7 +309,7 @@ impl<'a> World<'a> {
             next.dress_again().ok_or(UseDenial::Equipped)?;
         }
         if wielded {
-            if next.weapon_stats(to).is_none() {
+            if next.grip_stats(to).is_none() {
                 if allow_unwield {
                     next.items.weapon = None;
                     next.items.attack = None;
@@ -390,7 +417,25 @@ impl<'a> World<'a> {
     /// item::convert. Everything else of the item belongs to its id.
     /// None if the world has no room for one more item of the type.
     fn convert(&mut self, id: u64, to: Item, rule: &Transform) -> Option<()> {
-        self.convert_type(id, to, rule.target_ammo.as_deref(), rule.target_charges)
+        if rule.container.is_none() {
+            return self.convert_type(id, to, rule.target_ammo.as_deref(), rule.target_charges);
+        }
+        self.convert_type(id, to, None, None)?;
+        let mut food = Vec::new();
+        self.make_product(
+            &rule.target,
+            rule.target_charges?,
+            self.player,
+            None,
+            &mut food,
+        )
+        .ok()?;
+        // BN creates the full yield inside the vessel, even when it exceeds
+        // the capacity for manual insertion (20 portions on a 16-portion tray).
+        for item in food {
+            self.nest(item, id);
+        }
+        Some(())
     }
 
     /// Change the type of `id` in place (works for carried and ground items).
@@ -406,9 +451,14 @@ impl<'a> World<'a> {
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
         let ammo = target_ammo.and_then(|a| data.item_kind(a));
-        let batch = self.items.isolate(id);
+        let finished_wait = self.tracks_transform_age(self.items.batch(id)?.1.kind)
+            && !self.tracks_transform_age(to);
+        let from = self.items.isolate(id).kind;
+        let batch = self.items.retype(id, to);
         let carried = batch.position.is_none();
-        let from = std::mem::replace(&mut batch.kind, to);
+        if finished_wait {
+            batch.born_at = 0;
+        }
         batch.stored_charges = match (ammo, target_charges) {
             (None, Some(charges)) => Some(charges),
             _ => Some(level.min(capacity)),

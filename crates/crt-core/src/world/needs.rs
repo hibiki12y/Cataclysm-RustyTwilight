@@ -1,7 +1,7 @@
 //! Optional metabolism for a baseline human. Five-minute ticks are aligned to
 //! the world clock, so one long rest and a sequence of waits use the same rolls.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{bionics::recycled, World, MOVES_PER_TURN};
@@ -498,9 +498,28 @@ impl World<'_> {
         self.needs.as_ref()
     }
 
+    /// Start a practice as someone who has gone without for a while. Only a
+    /// survivor who has not acted yet can begin like this.
+    pub fn begin_needy(&mut self, thirst: u16, fatigue: u16, missing_kcal: u16) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && thirst < 600 && fatigue < 600 && missing_kcal < 5000,
+            "invalid needs of a new survivor"
+        );
+        let needs = self.needs.as_mut().context("needs are disabled")?;
+        needs.thirst = i32::from(thirst);
+        needs.fatigue = i32::from(fatigue);
+        needs.stored_kcal = CAPACITY - i32::from(missing_kcal).max(100);
+        needs.hunger = CAPACITY - needs.stored_kcal;
+        Ok(())
+    }
+
     /// Sleep for up to the supplied world moves. A hit, full rest or a
     /// life-threatening need wakes the survivor before the requested time.
     pub fn sleep(&mut self, moves: u32) -> Result<()> {
+        self.sleep_with(moves, super::sleep::Nearby::Stop)
+    }
+
+    pub(super) fn sleep_with(&mut self, moves: u32, nearby: super::sleep::Nearby) -> Result<()> {
         ensure!(
             moves > 0 && self.hp > 0 && self.needs.is_some() && !self.is_riding(),
             "cannot sleep"
@@ -508,7 +527,7 @@ impl World<'_> {
         self.running = false;
         self.reset_aim();
         if self.sleep_rules() {
-            return self.try_sleep(moves);
+            return self.try_sleep(moves, nearby);
         }
         let needs = self.needs.as_mut().expect("needs enabled");
         needs.sleeping = true;

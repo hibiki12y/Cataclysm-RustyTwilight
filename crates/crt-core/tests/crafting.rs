@@ -24,12 +24,65 @@ fn bytes(w: &World<'_>) -> Vec<u8> {
     serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
 }
 
+/// A starter made late in a campaign must wait just as long as the first.
+/// Craft both recipes an hour in and compare all their timers after reload.
+#[test]
+fn a_crafted_starter_waits_from_completion() {
+    use crt_core::{character::CharacterProfile, Survivor, UseDenial, Wave, MOVES_PER_TURN};
+
+    let (data, recipes) = data();
+    let mut base = fresh(data, "t_floor");
+    base.enable_wave(Wave::CURRENT).unwrap();
+    let mut profile = CharacterProfile::valley(Survivor::new(data), 15);
+    profile.skills.insert("cooking".into(), 10);
+    base.set_survivor(profile.survivor(data)).unwrap();
+    base.enable_training(&profile).unwrap();
+    let bottle = base.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    base.place_liquid(bottle, data.item_kind("water_clean").unwrap(), 2)
+        .unwrap();
+    for name in ["flour", "pot", "sourdough_starter_uncovered"] {
+        base.place_single_by_id(pos(1), name).unwrap();
+    }
+    for (recipe, delay, count) in [
+        ("sourdough_young_uncovered", 200_000, 1),
+        ("sourdough_split_uncovered", 180_000, 2),
+    ] {
+        let mut w = base.clone();
+        w.advance_time(3600 * MOVES_PER_TURN).unwrap();
+        let made = w.craft(recipes, recipe, 1).unwrap();
+        assert!(made.completed);
+        assert_eq!(made.produced.len(), count);
+        let finished = w.elapsed_moves();
+        for &id in &made.produced {
+            if w.instance(id).unwrap().position.is_some() {
+                assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+            }
+        }
+        let mut resumed = base.clone();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let elapsed = (w.elapsed_moves() - finished) as u32 / MOVES_PER_TURN;
+        for game in [&w, &resumed] {
+            let uses = game.item_uses();
+            for &id in &made.produced {
+                let action = uses.iter().find(|a| a.item == id).unwrap();
+                assert_eq!(
+                    action.denial,
+                    Some(UseDenial::NotReady(delay - elapsed)),
+                    "{recipe}"
+                );
+            }
+        }
+    }
+}
+
 /// Match the settled C++ dictionary, including overridden recipes, compact
 /// duration units, item migrations, alternate heat sources and batch discounts.
 #[test]
 fn real_recipes_resolve_to_checked_bn_values() {
     let (data, recipes) = data();
-    assert_eq!(recipes.recipes.len(), 3235);
+    assert_eq!(recipes.recipes.len(), 3238);
     assert_eq!(recipes.known_at_start(&BTreeMap::new()).len(), 314);
     assert!(recipes.recipes.values().all(|r| r.output(data, 1).is_ok()));
     let water = recipes.get("water_clean").unwrap();
@@ -432,7 +485,7 @@ fn recover_real_components_and_respect_access() {
             recipes.book_count(),
             recipes.repair_tool_count()
         ),
-        (1875, 332, 22)
+        (1878, 332, 22)
     );
     assert!(recipes.disassembly("xlsurvivor_suit").is_none());
     assert!(recipes.disassembly("xlhsurvivor_suit").is_none());
@@ -608,7 +661,9 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
     assert!(w.contents(ground_empty).is_none());
 
     // Without any empty vessel, crafting refuses cleanly without draining source water.
-    let (mut full, full_bag, full_bag_kind) = setup(crt_core::Wave::CURRENT);
+    // A later game pours it into the pan on the ground, as BN offers.
+    let old = crt_core::Wave::of_release("0.210.0").unwrap();
+    let (mut full, full_bag, full_bag_kind) = setup(old);
     let only = full.place_single_by_id(pos(1), "bottle_plastic").unwrap();
     full.place_liquid(only, water, 2).unwrap();
     assert_eq!(
@@ -702,8 +757,9 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
     );
     assert!(old2.contents(old_carried).is_none());
 
-    // An overburdened survivor falls back to an empty ground vessel instead of failing.
-    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::CURRENT);
+    // An overburdened survivor of an older game falls back to an empty ground
+    // vessel instead of failing. New games do not look at the weight.
+    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::of_release("0.211.0").unwrap());
     heavy.set_manual_pickup(true);
     let h_canteen = heavy
         .give_starting_item(data.item_kind("canteen").unwrap())
@@ -767,3 +823,170 @@ mod resume;
 
 #[path = "crafting/salvage.rs"]
 mod salvage;
+
+/// What: water in a bucket is an ingredient, clean water goes into the glass
+/// in the hand and not into the one in the bag, and a full pot boils nothing.
+/// Why: BN `crafting.cpp` fills open vessels in the hand or on the ground, and
+/// `item::get_quality` gives BOIL only to an empty vessel.
+/// How: stand beside a bucket of water with a full pot as the only thing to
+/// boil in, then add a pan and craft.
+#[test]
+fn open_vessels_supply_and_receive_the_liquid_of_a_recipe() {
+    let (data, recipes) = data();
+    let kind = |id: &str| data.item_kind(id).unwrap();
+    let mut w = fresh(data, "t_floor");
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.set_survivor(crt_core::Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    let held = w.give_starting_item(kind("wine_glass")).unwrap();
+    let stowed = w.give_starting_item(kind("wine_glass")).unwrap();
+    let cell = w.give_starting_item(kind("medium_battery_cell")).unwrap();
+    w.wield_starting_item(held).unwrap();
+    let bucket = w.place_single_by_id(pos(1), "bucket").unwrap();
+    w.place_liquid(bucket, kind("water"), 3).unwrap();
+    let pot = w.place_single_by_id(pos(1), "pot").unwrap();
+    w.place_liquid(pot, kind("water"), 1).unwrap();
+    w.place_single_by_id(pos(1), "hotplate").unwrap();
+    w.set_charger(pos(1)).unwrap();
+    let said = w.apply(Action::Charge {
+        id: cell,
+        amount: 10,
+    });
+    assert_eq!(said, Outcome::Charged(10));
+
+    assert!(
+        w.craft(recipes, "water_clean", 1).is_err(),
+        "the pot is full"
+    );
+    w.place_single_by_id(pos(1), "pan").unwrap();
+    assert!(w.craft(recipes, "water_clean", 1).unwrap().completed);
+    let left = |id| w.contents(id).map(|s| (s.kind, s.charges));
+    assert_eq!(left(held), Some((kind("water_clean"), 1)));
+    assert_eq!(left(stowed), None);
+    let water = [bucket, pot].map(|id| left(id).map_or(0, |(_, n)| n));
+    assert_eq!(water.iter().sum::<u16>(), 3);
+    let copy: crt_core::WorldSnapshot = serde_json::from_slice(&bytes(&w)).unwrap();
+    assert_eq!(serde_json::to_vec(&copy).unwrap(), bytes(&w));
+}
+
+/// What: a reader needs light. Why: BN refuses a book in the dark
+/// (`avatar::get_book_reader`) and reads slower in dim light
+/// (`avatar::time_to_read`), and a game of an older release goes on without
+/// it. How: read a chapter at noon and at midnight in the open. Then wait for
+/// the dusk and open the book in its last light: the chapter takes longer and
+/// is read to its end after dark, but the next one cannot be opened.
+#[test]
+fn a_book_needs_light() {
+    use crt_core::{
+        character::CharacterProfile, crafting::ItemWork, Action, Calendar, Survivor, Wave,
+    };
+    let (data, recipes) = data();
+    let reader = |wave: Wave, hour| {
+        let mut w = fresh(data, "t_grass");
+        w.enable_wave(wave).unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(data), 15);
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_senses(Calendar::new(0, hour, 30).unwrap())
+            .unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        let id = w.place_single_by_id(pos(1), "cookbook").unwrap();
+        (w, id)
+    };
+    let study = |w: &mut World<'_>, id, budget| {
+        w.item_work_for(recipes, id, ItemWork::Study, budget, &Default::default())
+    };
+    let old = Wave::of_release("0.219.0").unwrap();
+    let noon = 60_000;
+    for (wave, hour) in [(old, 12), (old, 0), (Wave::CURRENT, 12)] {
+        let (mut w, id) = reader(wave, hour);
+        assert_eq!(study(&mut w, id, u32::MAX).unwrap().moves, noon);
+    }
+    let refused = |w: &mut World<'_>, id| {
+        let before = bytes(w);
+        let error = study(w, id, u32::MAX).unwrap_err();
+        assert_eq!(error.to_string(), "too dark to read");
+        assert_eq!(bytes(w), before);
+    };
+    let (mut w, id) = reader(Wave::CURRENT, 0);
+    refused(&mut w, id);
+    let (mut w, id) = reader(Wave::CURRENT, 19);
+    while w.lit_reading_minute(0) <= 2 * w.reading_minute(0) {
+        assert!(w.elapsed_moves() < 2 * 360_000, "no dusk");
+        w.apply(Action::Wait);
+    }
+    assert!(!w.too_dark_to_read());
+    let first = study(&mut w, id, 6_000).unwrap();
+    let total = first.moves + first.remaining.unwrap();
+    assert!((2 * noon + 1..=4 * noon).contains(&total), "{total}");
+    while !w.too_dark_to_read() {
+        assert!(!study(&mut w, id, 6_000).unwrap().completed);
+    }
+    assert!(study(&mut w, id, u32::MAX).unwrap().completed);
+    refused(&mut w, id);
+}
+
+/// What: the mood of a book. Why: BN pays for the time of reading with joy,
+/// `get_book_fun_for`, and a game of an older release goes on without it. How:
+/// ask for the joy of four books by the traits of the reader, then read five
+/// chapters of a novel, before and after the rule. The mood comes at the end
+/// of a chapter, and it can hold that of three chapters.
+#[test]
+fn a_book_gives_the_mood_of_bn() {
+    use crt_core::{character::CharacterProfile, crafting::ItemWork, Survivor, Wave};
+    let (data, recipes) = data();
+    let reader = |wave: &str, traits: &[&str]| {
+        let mut w = fresh(data, "t_floor");
+        w.enable_wave(Wave::of_release(wave).unwrap()).unwrap();
+        let mut profile = CharacterProfile::valley(Survivor::new(data), 15);
+        profile
+            .traits
+            .extend(traits.iter().map(|&id| id.to_owned()));
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_repair_outcomes(7).unwrap();
+        w
+    };
+    let books = [
+        "novel_scifi",
+        "holybook_bible1",
+        "cookbook_human",
+        "manual_pistol",
+    ];
+    for (traits, joys) in [
+        (&[][..], [2, 1, -5, 0]),
+        (&["SPIRITUAL"], [2, 3, -5, 0]),
+        (&["CANNIBAL", "LOVES_BOOKS"], [3, 2, 6, 1]),
+    ] {
+        let w = reader("0.212.0", traits);
+        assert_eq!(books.map(|id| w.book_fun(recipes, id)), joys, "{traits:?}");
+        let w = reader("0.211.0", traits);
+        assert_eq!(books.map(|id| w.book_fun(recipes, id)), [0; 4]);
+    }
+    for (wave, first) in [("0.212.0", Some(10)), ("0.211.0", None)] {
+        let mut w = reader(wave, &[]);
+        let id = w.place_single_by_id(pos(1), "novel_scifi").unwrap();
+        let mood = |w: &World<'_>| {
+            let mut all = w.training().unwrap().morale_sources().into_iter();
+            all.find(|row| row.kind == "morale_book")
+                .map(|row| row.points)
+        };
+        let study = |w: &mut World<'_>, budget| {
+            let action = ItemWork::Study;
+            w.item_work_for(recipes, id, action, budget, &Default::default())
+                .unwrap()
+        };
+        assert!(!study(&mut w, 6_000).completed);
+        assert_eq!(mood(&w), None);
+        let mut moods = Vec::new();
+        for _ in 0..5 {
+            assert!(study(&mut w, u32::MAX).completed);
+            moods.push(mood(&w));
+        }
+        assert_eq!(moods[0], first);
+        assert_eq!(moods[1] > first, first.is_some());
+        assert!(moods.iter().all(|&points| points <= Some(30)));
+    }
+}

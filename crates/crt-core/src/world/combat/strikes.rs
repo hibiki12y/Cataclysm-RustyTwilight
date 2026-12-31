@@ -126,7 +126,11 @@ impl Weapon<'_> {
         technique: Option<&crate::Technique>,
         buffs: &Bonuses,
     ) -> Vec<DamageReport> {
-        self.swings(survivor, crit, rolls, technique, buffs)
+        Self::resolve_swings(self.swings(survivor, crit, rolls, technique, buffs), target)
+    }
+
+    fn resolve_swings(swings: Vec<Swing>, target: Option<&MonsterCombat>) -> Vec<DamageReport> {
+        swings
             .into_iter()
             .map(|swing| {
                 let raw = swing.value();
@@ -447,6 +451,12 @@ impl<'a> World<'a> {
         )
     }
 
+    /// The bashing skill that a blow with this thing uses.
+    #[cfg(test)]
+    pub(in crate::world) fn blow_skill(&self, item: Item) -> u8 {
+        self.melee_weapon(Some(item), None).bash_skill
+    }
+
     fn melee_weapon(
         &self,
         weapon: Option<Item>,
@@ -542,7 +552,14 @@ impl<'a> World<'a> {
             .and_then(|id| self.weapon_condition(id));
         let level = condition.map_or(0, |state| state.level);
         let unarmed = def.flags.contains("UNARMED_WEAPON");
-        let skill = |id| if profile.is_some() { self.skill(id) } else { 0 };
+        let all = self.in_wave(crate::world::gates::ITEMS_WIELD_ANY);
+        let skill = |id| {
+            if all || profile.is_some() {
+                self.skill(id)
+            } else {
+                0
+            }
+        };
         let bash_skill = if current && unarmed {
             self.unarmed_level()
         } else {
@@ -551,16 +568,19 @@ impl<'a> World<'a> {
         let cut_skill = skill("cutting");
         let stab_skill = skill("stabbing");
         // attack_statblock::melee_skill uses the last skill-bearing unit.
-        let attack_skill = profile
-            .and_then(|p| {
-                p.damage.iter().rev().find_map(|u| match u.kind {
-                    DamageType::Bash => Some(bash_skill),
-                    DamageType::Cut => Some(cut_skill),
-                    DamageType::Stab => Some(stab_skill),
-                    _ => None,
-                })
-            })
-            .unwrap_or(0);
+        let skill_of = |kind| match kind {
+            DamageType::Bash => Some(bash_skill),
+            DamageType::Cut => Some(cut_skill),
+            DamageType::Stab => Some(stab_skill),
+            _ => None,
+        };
+        let attack_skill = match profile {
+            Some(p) => p.damage.iter().rev().find_map(|u| skill_of(u.kind)),
+            None if !all => None,
+            None if def.cutting > 0 => skill_of(def.edge_type()),
+            None => (def.bashing > 0).then_some(bash_skill),
+        }
+        .unwrap_or(0);
         let cqb = |n| self.bio_cqb_skill("melee", n);
         Weapon {
             profile,
@@ -774,7 +794,7 @@ impl<'a> World<'a> {
         let Some(survivor) = self.spell_survivor() else {
             return Vec::new();
         };
-        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon, None) else {
             return Vec::new();
         };
         used.roll(
@@ -787,18 +807,40 @@ impl<'a> World<'a> {
         )
     }
 
+    /// The attack of a blow at a resident. `reach` is the distance of a reach
+    /// attack.
+    pub(in crate::world) fn attack_on_a_person(
+        &self,
+        kind: Item,
+        reach: Option<u16>,
+    ) -> Option<&'a crate::MeleeAttack> {
+        let usual = self.preview_weapon_attack(kind);
+        match reach {
+            Some(away) if self.selected_weapon_attack().is_none() => usual
+                .filter(|a| a.in_range(away))
+                .or_else(|| self.weapon_attacks().find(|a| a.in_range(away)))
+                .or(usual),
+            _ => usual,
+        }
+    }
+
     /// The item, attack and technique of a blow at a resident, so that the
-    /// damage and the lesson agree.
+    /// damage and the lesson agree. A reach attack has no technique.
     fn swing_against_a_person(
         &self,
         weapon: Option<Item>,
+        reach: Option<u16>,
     ) -> Option<(Weapon<'a>, Option<&crate::Technique>, Option<Item>)> {
-        if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
+        // The hands can hold a garment or a pile of material, which BN swings
+        // too. Only a preview of a thing that is not held has no blow.
+        if weapon.is_some_and(|kind| self.weapon() != Some(kind) && self.grip_stats(kind).is_none())
+        {
             return None;
         }
         let swung = self.martial_weapon(weapon);
-        let profile = swung.and_then(|k| self.preview_weapon_attack(k));
-        let technique = self.technique_for(weapon).filter(|t| {
+        let profile = swung.and_then(|k| self.attack_on_a_person(k, reach));
+        let technique = self.technique_for(weapon).filter(|_| reach.is_none());
+        let technique = technique.filter(|t| {
             !self.martial_techniques_enabled()
                 || !t.effects.critical_only
                     && swung.map_or(true, |kind| self.technique_profile(t, kind, profile))
@@ -816,8 +858,12 @@ impl<'a> World<'a> {
     }
 
     /// The lesson of a blow at a resident, which is measured before it lands.
-    pub(in crate::world) fn swing_lesson(&self, weapon: Option<Item>) -> Lesson {
-        self.swing_against_a_person(weapon)
+    pub(in crate::world) fn swing_lesson(
+        &self,
+        weapon: Option<Item>,
+        reach: Option<u16>,
+    ) -> Lesson {
+        self.swing_against_a_person(weapon, reach)
             .map_or(Lesson::Unarmed, |(used, _, swung)| {
                 self.lesson_of(used, swung)
             })
@@ -826,7 +872,11 @@ impl<'a> World<'a> {
     /// The survivor, or the mech that they pilot, against a hostile resident
     /// who dodges and wears armor: the report with its rolls and, on a hit,
     /// the swings.
-    pub(in crate::world) fn swing_at_resident(&mut self, id: u32) -> (AttackReport, Vec<Swing>) {
+    pub(in crate::world) fn swing_at_resident(
+        &mut self,
+        id: u32,
+        reach: Option<u16>,
+    ) -> (AttackReport, Vec<Swing>) {
         let now = self.elapsed_moves;
         if self.piloting_mech() {
             let mech = self.ridden_animal().expect("pilot");
@@ -849,7 +899,7 @@ impl<'a> World<'a> {
         let weapon = self.weapon();
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(weapon, now);
-        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon, reach) else {
             let target = self.combatant(Target::Resident(id));
             return (
                 AttackReport::new(Combatant::Player, target, -1, 0),
@@ -922,8 +972,10 @@ impl<'a> World<'a> {
         aimed: Option<u16>,
     ) -> Outcome {
         let p = self.zombies[index].position;
-        let distance =
-            aimed.unwrap_or_else(|| self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)));
+        let distance = aimed.unwrap_or_else(|| {
+            let (x, y) = self.melee_delta(p);
+            x.abs().max(y.abs()) as u16
+        });
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
         let swung = if reach {
@@ -1014,7 +1066,9 @@ impl<'a> World<'a> {
                 report.technique = active.map(|t| t.id.clone());
             }
             used = self.technique_weapon(weapon, active);
-            report.damage = used.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
+            let mut swings = used.swings(survivor, crit, Some(&mut rolls), active, &buffs);
+            let shock = self.shock_swing(&mut swings, false);
+            report.damage = Weapon::resolve_swings(swings, stats);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -1027,7 +1081,7 @@ impl<'a> World<'a> {
             } else {
                 crate::world::death::KillCredit::Survivor
             };
-            self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+            let outcome = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
                 if let Some(t) = active.filter(|t| world.throws(index, t)) {
                     thrown = true;
                     world.throwing_blow(
@@ -1053,7 +1107,14 @@ impl<'a> World<'a> {
                     }
                     world.damage_with_combo(index, &mut report, &combo, credit, &mut blasts)
                 }
-            })
+            });
+            // A lethal throw cancels the follow-up blow and clears its rows.
+            if let Some(cost) =
+                shock.filter(|_| outcome != Outcome::Blocked && !report.damage.is_empty())
+            {
+                self.finish_shock(cost, &report, Some(target_slot));
+            }
+            outcome
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -1459,8 +1520,8 @@ impl<'a> World<'a> {
         let disarmed = actor.disarmed();
         use crate::SpecialAttack::*;
         let projectile = matches!(special, Some(Acid | Boomer));
-        let beside = actor.position.x.abs_diff(self.player.x) <= 1
-            && actor.position.y.abs_diff(self.player.y) <= 1;
+        let (dx, dy) = self.melee_delta(actor.position);
+        let beside = dx.abs().max(dy.abs()) <= 1;
         let remote = projectile || !beside;
         let def = self.monster_definition(kind);
         let teaches = self.combat_practice_enabled();
@@ -1734,6 +1795,10 @@ impl<'a> World<'a> {
             .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
             .unwrap_or_default();
         self.lua_melee_attacked(source_slot, &source, "avatar", true);
+        // A grab has its own follow-up blow. A taser deals damage directly.
+        if !projectile && special != Some(Tazer) && !units.is_empty() {
+            self.shock_monster_attacker(slot);
+        }
         true
     }
 

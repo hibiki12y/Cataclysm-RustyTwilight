@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crt_core::{gates, BodyPart, ScoreLine};
 
-use super::{panels::ListPanel, panels::PanelRow, statistics::ROWS, Language, View};
+use super::{panels::ListPanel, panels::PanelRow, statistics::ROWS, victory, Language, View};
 use crate::{
     controls::{
         panels::{Deed, PanelDef, Step},
@@ -60,6 +60,11 @@ fn scores(game: &Session, language: Language) -> anyhow::Result<Vec<String>> {
 
 fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let mut list = ListPanel::new("scores", language.text("점수", "Scores"));
+    list.rows = score_rows(game, language);
+    list
+}
+
+pub(super) fn score_rows(game: &Session, language: Language) -> Vec<PanelRow> {
     let lines = scores(game, language).unwrap_or_else(|_| {
         vec![language
             .text(
@@ -76,12 +81,14 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             )
             .to_owned()
     });
-    for (id, line) in (1..).zip(lines.into_iter().chain(empty)) {
-        let mut row = PanelRow::new(id, [line.clone()]);
-        row.detail = line;
-        list.rows.push(row);
-    }
-    list
+    (1..)
+        .zip(lines.into_iter().chain(empty))
+        .map(|(id, line)| {
+            let mut row = PanelRow::new(id, [line.clone()]);
+            row.detail = line;
+            row
+        })
+        .collect()
 }
 
 /// The memorial of the survivor as it is now, one section after the other.
@@ -105,15 +112,16 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     };
 
     out.push(tr("Rusty Twilight 추모 기록", "Rusty Twilight memorial file").to_owned());
+    if let Some(name) = mission.survivor_name() {
+        out.push(name.to_owned());
+    }
     if let Some(profile) = mission.character() {
         let sex = if profile.female {
             tr("여성", "female")
         } else {
             tr("남성", "male")
         };
-        let title = language
-            .lookup_inline(&profile.title, None, None)
-            .unwrap_or(&profile.title);
+        let title = language.profession_title(&profile.title, profile.female);
         out.push(format!(
             "{}: {title} ({sex}, {} {})",
             tr("직업", "Profession"),
@@ -141,7 +149,10 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
 
     // Cause
     let mut cause = Vec::new();
-    if let Some(death) = world.needs().and_then(|needs| needs.death) {
+    let victory = victory::memorial_lines(game, language);
+    if world.victory().is_some_and(|won| won.sacrificed) {
+        cause.extend(victory.first().cloned());
+    } else if let Some(death) = world.needs().and_then(|needs| needs.death) {
         cause.push(
             language
                 .cause(death)
@@ -163,6 +174,9 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         });
     }
     section(&mut out, tr("사망 원인", "Cause of death"), cause);
+    if !victory.is_empty() {
+        section(&mut out, tr("승리", "Victory"), victory);
+    }
 
     let hp = match world.injuries() {
         Some(injuries) => injuries
@@ -184,15 +198,20 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             tr("지각", "Per"),
         )
     };
-    if let (Some(survivor), Some(profile)) = (world.survivor(), mission.character()) {
-        // The character screen reads intelligence from the profile as well.
-        let now = abilities(
-            survivor.strength,
-            survivor.dexterity,
-            profile.stats.intelligence,
-            world.perception(),
-        );
-        section(&mut out, tr("마지막 능력치", "Final stats"), vec![now]);
+    if mission.character().is_some() {
+        if let Some(stats) = world
+            .controlled_companion()
+            .map(|body| body.stats)
+            .or_else(|| world.effective_attributes())
+        {
+            let now = abilities(
+                stats.strength,
+                stats.dexterity,
+                stats.intelligence,
+                stats.perception,
+            );
+            section(&mut out, tr("마지막 능력치", "Final stats"), vec![now]);
+        }
     }
     if let Some(profile) = mission.character() {
         let base = profile.stats;
@@ -227,6 +246,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         people.extend(
             stats
                 .people()
+                .map(|(name, n)| (language.resident_name(world, name), n))
                 .map(|(name, n)| format!("@ - {n:4} {name} ({})", tr("사람", "person"))),
         );
     }
@@ -237,7 +257,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         .collect();
     rows.extend(people);
     rows.push(if total == 0 {
-        tr("처치한 괴물이 없습니다.", "No monsters were killed.").to_owned()
+        tr("아무것도 죽이지 않았습니다.", "No monsters were killed.").to_owned()
     } else {
         format!("{}: {total}", tr("처치한 괴물 합계", "Total kills"))
     });
@@ -259,7 +279,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     section(&mut out, tr("특성", "Traits"), traits);
 
     let pain = world.injuries().map_or(0, |injuries| injuries.pain());
-    let effects = (pain > 0).then(|| format!("{} ({pain})", tr("통증", "Pain")));
+    let effects = (pain > 0).then(|| format!("{} ({pain})", tr("고통", "Pain")));
     section(
         &mut out,
         tr("남은 상태", "Ongoing effects"),
@@ -278,7 +298,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             world.bionic_capacity_j() / 1000
         ));
     }
-    section(&mut out, tr("생체공학", "Bionics"), bionics);
+    section(&mut out, tr("바이오닉", "Bionics"), bionics);
 
     let weapon = world.weapon_instance();
     let worn: Vec<_> = world.worn_armor_ids().collect();
@@ -295,7 +315,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         Some(name)
     };
     let held = weapon.and_then(name).into_iter().collect();
-    section(&mut out, tr("든 무기", "Weapon"), held);
+    section(&mut out, tr("무기", "Weapon"), held);
     let clothes = worn.iter().copied().filter_map(name).collect();
     section(&mut out, tr("착용 장비", "Equipment"), clothes);
     let mut pack = BTreeMap::new();
@@ -332,7 +352,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
                 }
                 crt_core::Happening::MarlossThreshold => {
                     marloss.push(
-                        tr("마를로스 관문을 열었습니다.", "Opened the Marloss Gateway.").to_owned(),
+                        tr("말로스 관문을 열었습니다.", "Opened the Marloss Gateway.").to_owned(),
                     );
                 }
                 _ => {}

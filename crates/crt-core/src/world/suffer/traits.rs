@@ -3,6 +3,7 @@
 //! `PYROMANIA`, and outdoor sleeping mutations).
 
 use super::Suffering;
+use crate::catalog::status::FERAL_LUCIDITY;
 use crate::character::{MoraleGain, MoraleSubject};
 use crate::random::Random;
 use crate::world::{ailments::Dose, gates, World};
@@ -403,7 +404,7 @@ impl World<'_> {
 
     fn suffer_schizophrenic(&mut self, second: u64, mut rolls: Random) {
         if self.native_modifier_active_at("took_thorazine", second)
-            || self.native_modifier_active_at("feral_killed_recently", second)
+            || self.native_modifier_active_at(FERAL_LUCIDITY, second)
         {
             return;
         }

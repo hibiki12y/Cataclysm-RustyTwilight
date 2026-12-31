@@ -2,6 +2,12 @@
 //! the rest is drawn again from it and the seed of the game, on every load alike. A save
 //! holds only that seed and the list of the areas that were drawn during play.
 
+mod lifts;
+mod missions;
+mod scenario;
+
+pub use lifts::LiftFloor;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -10,10 +16,10 @@ use std::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::travel::{adjacent, edge, name};
+use super::travel::{adjacent, edge};
 use super::{valid_id, Abs, BnSave, Nearby, Point, World, SIDE, SUB};
 use crate::{
-    mapgen::{builtin_section, open_ground, Neighbors, Spawn, SpawnKind},
+    mapgen::{builtin_section, late_section, open_ground, LabRules, Neighbors, Spawn, SpawnKind},
     overmap::{Vertical, SECTOR_SIZE},
     random::Random,
     world::{gates, items::Items, zones::Zone, WorldNews},
@@ -24,8 +30,20 @@ use crate::{
 const OVERMAP: i32 = 180;
 const OMTS: i32 = 5;
 const SQUARES: u32 = (OVERMAP * OVERMAP) as u32;
-/// Areas that a game can hold at once. A save may hold 2²² squares.
+/// Areas that a game can hold at once before `V_FLIGHT`. A pre-flight save
+/// may hold at most 2²² squares.
 const MOST_AREAS: usize = 256;
+/// Areas that a flying game (`V_FLIGHT`) can hold at once, covering 1,000+
+/// traversed areas plus upper floors while staying within `WorldSnapshot::MAX_ZONES`.
+const FLIGHT_MOST_AREAS: usize = 2048;
+
+fn most_areas_for(wave: Option<crate::Wave>) -> usize {
+    if wave.is_some_and(|w| w.reaches(gates::V_FLIGHT)) {
+        FLIGHT_MOST_AREAS
+    } else {
+        MOST_AREAS
+    }
+}
 /// BN spreads a pack no further than this from its mark.
 const PACK_REACH: u16 = 3;
 /// A monster drawn this near a saved vehicle could stand inside it.
@@ -35,7 +53,29 @@ const VEHICLE_REACH: u16 = 8;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Atlas {
+    /// Regenerated from the character and seed. Serialized BN imports only
+    /// contain their original run-length encoded overmap.
+    #[serde(skip)]
+    scenario: Option<crate::overmap::geography::ScenarioMap>,
     ids: Vec<String>,
+    /// Open sides of linear sewers by their full BN id. Earlier imports have
+    /// no such connections and must redraw the same ground as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sewers: BTreeMap<String, [bool; 4]>,
+    /// Track directions come from the BN ids. Without this marker an older
+    /// import must still draw open ground where its survivor could stand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    subways: bool,
+    /// Draw the places that need the map rules of new games, such as a house whose
+    /// yard has things beyond its edge. An older import keeps open ground there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scenario_tiles: bool,
+    /// The halls of the Central Lab, which an older import left as open ground.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    central_lab: bool,
+    /// Every room of the laboratories, which an older import does not have.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lab_rooms: bool,
     /// Overmap x, overmap y and height, with pairs of an id and a length.
     layers: Vec<(Abs, Vec<(u16, u16)>)>,
     /// Areas that BN saved and that no path links to the imported ones.
@@ -75,7 +115,39 @@ impl Atlas {
             ensure!(total == SQUARES, "incomplete BN overmap");
             self.layers.push(([mx, my, z], runs));
         }
+        self.sewers = self.sewer_exits();
+        self.subways = self.has_subways();
+        self.scenario_tiles = true;
+        self.central_lab = self.has_central_lab();
+        self.lab_rooms = true;
         Ok(())
+    }
+
+    fn lab_rules(&self) -> LabRules {
+        if self.lab_rooms {
+            LabRules::Beside
+        } else if self.central_lab {
+            LabRules::Whole
+        } else {
+            LabRules::Plain
+        }
+    }
+
+    fn has_subways(&self) -> bool {
+        self.ids
+            .iter()
+            .any(|id| MapLibrary::subway_exits(id).is_some())
+    }
+
+    fn has_central_lab(&self) -> bool {
+        self.ids.iter().any(|id| late_section(turned(id).0))
+    }
+
+    fn sewer_exits(&self) -> BTreeMap<String, [bool; 4]> {
+        self.ids
+            .iter()
+            .filter_map(|id| MapLibrary::sewer_exits(id).map(|exits| (id.clone(), exits)))
+            .collect()
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -89,9 +161,13 @@ impl Atlas {
 
     pub(in crate::world::bn_save) fn validate(&self) -> Result<()> {
         let mut seen = BTreeSet::new();
+        let before_sewers = !self.subways && self.sewers.is_empty();
         ensure!(
             !self.layers.is_empty()
                 && self.ids.iter().all(|id| valid_id(id))
+                && (!self.subways || self.has_subways())
+                && (!self.central_lab || self.has_central_lab())
+                && (before_sewers || self.sewers == self.sewer_exits())
                 && self.held.iter().all(|&[_, _, z]| (-10..=10).contains(&z))
                 && self.layers.iter().all(|(key, runs)| {
                     (-10..=10).contains(&key[2])
@@ -106,9 +182,18 @@ impl Atlas {
         Ok(())
     }
 
+    /// Whether any overmap terrain in an area is not one of these.
+    fn describes(&self, [x, y, z]: Abs, plain: &[&str]) -> bool {
+        let (x, y) = (x.div_euclid(24), y.div_euclid(24));
+        (0..OMTS).any(|dy| (0..OMTS).any(|dx| !plain.contains(&self.label([x + dx, y + dy, z]))))
+    }
+
     /// The terrain of one overmap terrain square. An overmap that BN never made has
     /// BN's default layers: field on the ground, rock below it and air above.
     fn label(&self, [x, y, z]: Abs) -> &str {
+        if let Some(id) = self.scenario.as_ref().and_then(|map| map.label([x, y, z])) {
+            return id;
+        }
         let at = [x.div_euclid(OVERMAP), y.div_euclid(OVERMAP), z];
         let index = (y.rem_euclid(OVERMAP) * OVERMAP + x.rem_euclid(OVERMAP)) as u32;
         let found = self
@@ -135,6 +220,10 @@ impl Atlas {
 #[derive(Debug, Clone)]
 pub(in crate::world) struct Unsaved {
     atlas: Arc<Atlas>,
+    /// A start rule, reconstructed before residents receive physical item ids.
+    scenario_outfits: bool,
+    /// Read-only terrain drawings never register a visit, spawn or item.
+    pub(in crate::world) previews: Arc<crate::world::senses::EdgeCache>,
     seed: u64,
     /// The areas that were drawn during play.
     areas: BTreeSet<Abs>,
@@ -192,10 +281,14 @@ fn section<'a>(
     at: Abs,
     seed: u64,
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
+    if let Some(plan) = &atlas.scenario {
+        return scenario::section(data, maps, plan, at, &around(atlas, at));
+    }
     let [x, y, z] = at.map(|n| u64::from(n as u32));
     let seed =
         Random(seed ^ Random(x | y << 32).next() ^ Random(z ^ 0x756e_7361_7665).next()).next();
-    let (base, turns) = turned(atlas.label(at));
+    let id = atlas.label(at);
+    let (base, turns) = turned(id);
     let around = around(atlas, at);
     if let Ok(Some(drawn)) = builtin_section(data, base, &around, seed) {
         return Ok((drawn, None));
@@ -205,6 +298,27 @@ fn section<'a>(
             if (drawn.map.width(), drawn.map.height()) == (SECTOR_SIZE, SECTOR_SIZE) {
                 return Ok((drawn, None));
             }
+        }
+    }
+    let labs = atlas.lab_rules();
+    if labs >= LabRules::Whole && late_section(base) {
+        if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), labs) {
+            return Ok((drawn, None));
+        }
+    }
+    if let Some(&sides) = atlas.sewers.get(id) {
+        if let Ok(drawn) = MapLibrary::connected_sewer(data, sides, &around, seed) {
+            return Ok((drawn, None));
+        }
+    }
+    if let Some(sides) = MapLibrary::subway_exits(id).filter(|_| atlas.subways) {
+        if let Ok(drawn) = MapLibrary::connected_subway(data, sides, &around, seed) {
+            return Ok((drawn, None));
+        }
+    }
+    if atlas.scenario_tiles {
+        if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), labs) {
+            return Ok((drawn, None));
         }
     }
     Ok((open_ground(data)?, Some(base.to_owned())))
@@ -238,6 +352,8 @@ impl Nearby {
             conditions: None,
             actors: Default::default(),
             boarding: None,
+            grab: None,
+            held: None,
             fleet: Vec::new(),
             ground: Vec::new(),
             references: BTreeMap::new(),
@@ -260,6 +376,7 @@ impl Nearby {
         let mut spawns = Vec::new();
         let mut unsupported = BTreeSet::new();
         let mut present = 0u128;
+        let mut sections = Vec::new();
         let [x, y, z] = self.origin;
         for omt in 0..(OMTS * OMTS) as u16 {
             let missing: Vec<_> = self.unsaved(omt).collect();
@@ -284,6 +401,12 @@ impl Nearby {
                     y: p.y / SUB * SUB,
                 })
             };
+            if atlas.scenario.is_some() {
+                if let Some(mut part) = generated.map.section.clone() {
+                    part.origin = origin;
+                    sections.push(part);
+                }
+            }
             map.paste_unsaved(origin, &generated.map, keep);
             for p in &missing {
                 present |= 1 << (p.y / SUB * 10 + p.x / SUB);
@@ -296,10 +419,13 @@ impl Nearby {
                 keep(spawn.position).then_some(spawn)
             }));
         }
+        if !sections.is_empty() {
+            map.floor_sections = sections.into();
+        }
         if let Some(floor) = &mut map.native {
             Arc::make_mut(floor).saved |= present;
         }
-        let updated = super::travel::connections(map);
+        let updated = super::travel::connections(map, atlas.scenario.is_some());
         if let Some(floor) = &mut map.native {
             Arc::make_mut(floor).connections = updated;
         }
@@ -307,11 +433,11 @@ impl Nearby {
     }
 
     /// Items and monsters of the drawn ground. BN leaves out what finds no square.
-    fn settle(&self, world: &mut World<'_>, spawns: &[Spawn]) -> Result<()> {
+    fn settle(&self, world: &mut World<'_>, spawns: &[Spawn], scenario: bool) -> Result<()> {
         for spawn in spawns.iter().filter(|s| s.kind == SpawnKind::Item) {
-            if spawn.position != world.player {
+            if scenario || spawn.position != world.player {
                 // A square that holds no items refuses them.
-                let _ = world.place_spawn(spawn);
+                let _ = world.place_generated_spawn(spawn);
             }
         }
         for group in spawns.iter().filter(|s| s.kind == SpawnKind::Monster) {
@@ -359,7 +485,7 @@ impl Drawing<'_> {
     /// Draw the unsaved ground of one area into the world that holds it.
     pub(super) fn fill(&self, world: &mut World<'_>, area: &Nearby) -> Result<BTreeSet<String>> {
         let (spawns, unsupported) = area.draw(&mut world.map, self.maps, &self.atlas, self.seed)?;
-        area.settle(world, &spawns)?;
+        area.settle(world, &spawns, false)?;
         Ok(unsupported)
     }
 }
@@ -391,6 +517,8 @@ impl BnSave {
         let mut next = world.clone();
         next.unsaved = Some(Box::new(Unsaved {
             atlas: atlas.clone(),
+            scenario_outfits: false,
+            previews: Default::default(),
             seed,
             areas: BTreeSet::new(),
             told: BTreeSet::new(),
@@ -457,43 +585,67 @@ impl<'a> World<'a> {
 
     /// The area beside, above or below this one that is not there yet but can be drawn.
     fn undrawn(&self, side: usize) -> Option<(String, Abs)> {
-        let unsaved = self.unsaved.as_ref()?;
         let origin = self.map.native.as_ref()?.origin;
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
-        let target = adjacent(origin, side);
-        let id = name(target, start);
+        self.undrawn_area(adjacent(origin, side))
+    }
+
+    fn most_areas(&self) -> usize {
+        most_areas_for(self.wave)
+    }
+
+    fn undrawn_area(&self, target: Abs) -> Option<(String, Abs)> {
+        let unsaved = self.unsaved.as_ref()?;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
+        let id = self.native_zone_name(target, start);
         (!unsaved.atlas.capped
             && !unsaved.atlas.held.contains(&target)
             && (-10..=10).contains(&target[2])
             && self.zone_map(&id).is_none()
-            && self.visited_zones().count() < MOST_AREAS)
-            .then_some((id, target))
+            && self.visited_zones().count() < self.most_areas())
+        .then_some((id, target))
     }
 
     /// Draw the area and keep it as one that the survivor has not entered.
+    /// Open air is enough for the deck of a vehicle.
     fn draw_area(
         &mut self,
         maps: &MapLibrary,
         id: &str,
         origin: Abs,
         place_distant: bool,
+        for_deck: bool,
     ) -> Result<()> {
-        let unsaved = self.unsaved.as_ref().context("no drawn ground")?;
-        let area = Nearby::blank(origin);
         let data = self.map.catalog();
+        let unsaved = self.unsaved.as_mut().context("no drawn ground")?;
+        if unsaved.atlas.scenario.is_some() {
+            let [x, y, z] = origin;
+            let center = [x.div_euclid(24) + 2, y.div_euclid(24) + 2, z];
+            if let Some(plan) = &mut Arc::make_mut(&mut unsaved.atlas).scenario {
+                plan.cover(data, center, 15)?;
+            }
+        }
+        let area = Nearby::blank(origin);
         let mut map = area.map(data, true)?;
         let (spawns, unsupported) = area.draw(&mut map, maps, &unsaved.atlas, unsaved.seed)?;
         let seed = unsaved.seed;
         let at = (0..SIDE)
             .flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
             .find(|&p| map.standing_cost(p).is_some())
+            .or_else(|| for_deck.then(|| super::floors::air(&map))?)
             .context("the ground beyond is solid")?;
-        let mut new = World::new(map, at)?;
+        let mut new = World::above_ground(map, at)?;
         new.wave = self.wave;
         new.items.native_inventory = self.items.native_inventory;
         let [x, y, z] = origin.map(|n| u64::from(n as u32));
         new.seed_combat(seed ^ Random(x | y << 32).next() ^ z);
-        area.settle(&mut new, &spawns)?;
+        area.settle(&mut new, &spawns, unsaved.atlas.scenario.is_some())?;
+        if let Some(plan) = &unsaved.atlas.scenario {
+            missions::populate(&mut new, plan)?;
+        }
         if self.gun_wear && !new.gun_mods_enabled {
             new.prepare_gun_mods()?;
         }
@@ -515,8 +667,10 @@ impl<'a> World<'a> {
                 paused_at: self.elapsed_moves,
             }),
         );
+        self.promote_scouted(id, origin);
         if place_distant {
             self.place_distant_in_zone(id, origin, false)?;
+            self.draw_scenario_vehicle(id)?;
         }
         self.unsaved
             .as_mut()
@@ -527,10 +681,106 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Give a visible neighbor the same population and floor services it
+    /// would have on entry, without crossing, searching or advancing time.
+    /// Stage the entire change so an inaccessible floor or failed spawn
+    /// leaves neither entities nor item identities behind.
+    fn draw_neighbor(
+        &mut self,
+        maps: &MapLibrary,
+        id: String,
+        origin: Abs,
+        for_deck: bool,
+    ) -> Result<()> {
+        self.draw_beside(maps, id, origin, (Some(origin), for_deck))
+    }
+
+    /// `walked` is the area itself, unless somebody comes through the air.
+    fn draw_beside(
+        &mut self,
+        maps: &MapLibrary,
+        id: String,
+        origin: Abs,
+        (walked, for_deck): (Option<Abs>, bool),
+    ) -> Result<()> {
+        let Some(seed) = self
+            .scenario_seed()
+            .filter(|_| self.in_wave(gates::B_SCENARIO_NEIGHBORS))
+        else {
+            return self.draw_area(maps, &id, origin, true, for_deck);
+        };
+        let mut next = self.clone();
+        next.draw_area(maps, &id, origin, true, for_deck)?;
+        next.join_native_floors(walked)?;
+        let area = next
+            .zones
+            .parked
+            .get(&id)
+            .context("missing neighbor")?
+            .clone();
+        next.register_bare_traps(&id, &area.map);
+        next.register_bare_environment(&id, &area.map);
+        drop(area);
+        // Do not let vehicle placement or a modified worksite observe the
+        // map at the square reserved solely for returning to this area.
+        let senses = next.senses.take();
+        next.with_parked_area(&id, |world| -> Result<()> {
+            world.refresh_vehicle_sight();
+            let now = world.elapsed_moves;
+            world.enter_settlement(now);
+            world.advance_lifecycle(now, false);
+            if world.community_enabled() {
+                world.populate_neighbor_residents(seed)?;
+            }
+            if world.vehicles_enabled() {
+                let sections = world.scenario_sections();
+                world.populate_vehicle_sections(sections.as_deref(), seed)?;
+            }
+            Ok(())
+        })
+        .context("missing neighboring floor")??;
+        next.senses = senses;
+        next.refresh_vehicle_sight();
+        next.begin_offscreen(id);
+        *self = next;
+        Ok(())
+    }
+
+    /// A preview can be solid, disconnected or beyond the area budget.
+    /// Such terrain still participates in line of sight and map memory.
+    pub(in crate::world) fn populate_scenario_neighbor(
+        &mut self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> bool {
+        let Some((id, origin)) = self.undrawn_area(origin) else {
+            return false;
+        };
+        self.draw_neighbor(maps, id, origin, false).is_ok()
+    }
+
     /// Draw the area beyond a border of this one, if BN never saved it.
     pub fn draw_native_neighbor(&mut self, maps: &MapLibrary, dir: Direction) -> Result<()> {
-        match border(dir).and_then(|side| self.undrawn(side)) {
-            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
+        let next = match border(dir) {
+            Some(side) => self.undrawn(side),
+            None => self
+                .scenario_diagonal(dir)
+                .and_then(|(target, _)| self.undrawn_area(target)),
+        };
+        match next {
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin, false),
+            None => Ok(()),
+        }
+    }
+
+    /// Draw an area that BN never saved, whatever leads there.
+    pub(in crate::world) fn draw_native_area(
+        &mut self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> Result<()> {
+        match self.undrawn_area(origin) {
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin, true),
             None => Ok(()),
         }
     }
@@ -538,7 +788,7 @@ impl<'a> World<'a> {
     /// Draw the floor that the stairs under the survivor lead to, if BN never saved it.
     pub fn draw_native_floor(&mut self, maps: &MapLibrary, dir: Vertical) -> Result<()> {
         match self.undrawn_floor(dir) {
-            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
+            Some((id, origin)) => self.draw_area(maps, &id, origin, true, false),
             None => Ok(()),
         }
     }
@@ -556,8 +806,20 @@ impl<'a> World<'a> {
 
     /// The border square and the landing toward ground that is drawn on the way.
     pub(super) fn undrawn_exit(&self, dir: Direction) -> Option<(Point, Abs)> {
-        let side = border(dir)?;
         let unsaved = self.unsaved.as_ref()?;
+        let landing = |target: Abs, to: Point| {
+            let x = target[0] + i32::from(to.x);
+            let y = target[1] + i32::from(to.y);
+            let omt = [x.div_euclid(24), y.div_euclid(24), target[2]];
+            (!matches!(unsaved.atlas.label(omt), "empty_rock" | "rock" | "open_air"))
+                .then_some([x, y, target[2]])
+        };
+        if let Some((target, to)) = self.scenario_diagonal(dir) {
+            self.undrawn_area(target)?;
+            self.map.standing_cost(self.player)?;
+            return Some((self.player, landing(target, to)?));
+        }
+        let side = border(dir)?;
         let (_, target) = self.undrawn(side)?;
         let along = if side < 4 {
             self.player.y
@@ -566,26 +828,89 @@ impl<'a> World<'a> {
         };
         let n = (0..SIDE)
             .filter(|&n| {
-                self.map.standing_cost(edge(side, n)).is_some() && {
-                    let to = edge(side ^ 1, n);
-                    let omt = [
-                        (target[0] + i32::from(to.x)).div_euclid(24),
-                        (target[1] + i32::from(to.y)).div_euclid(24),
-                        target[2],
-                    ];
-                    !matches!(unsaved.atlas.label(omt), "empty_rock" | "rock" | "open_air")
-                }
+                self.map.standing_cost(edge(side, n)).is_some()
+                    && landing(target, edge(side ^ 1, n)).is_some()
             })
             .min_by_key(|&n| n.abs_diff(along))?;
-        let to = edge(side ^ 1, n);
-        Some((
-            edge(side, n),
-            [
-                target[0] + i32::from(to.x),
-                target[1] + i32::from(to.y),
-                target[2],
-            ],
-        ))
+        Some((edge(side, n), landing(target, edge(side ^ 1, n))?))
+    }
+
+    /// Whether play drew this area, instead of the import.
+    pub(super) fn drew_area(&self, origin: Abs) -> bool {
+        self.unsaved
+            .as_ref()
+            .is_some_and(|u| u.areas.contains(&origin))
+    }
+
+    /// What the overmap says of the floor over or under a visited area:
+    /// `None` without an overmap, else whether a map of a building or of the
+    /// ground describes any part of it. BN has bare rock and open air elsewhere.
+    pub(in crate::world) fn described_floor(&self, zone: &str, dir: Vertical) -> Option<bool> {
+        let unsaved = self.unsaved.as_ref()?;
+        let origin = self.zone_map(zone)?.native.as_ref()?.origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        Some(unsaved.atlas.describes(next, &["open_air", "empty_rock"]))
+    }
+
+    /// Whether the overmap has nothing but open air in this area.
+    pub(in crate::world) fn all_air(&self, origin: Abs) -> bool {
+        self.unsaved
+            .as_ref()
+            .is_some_and(|u| !u.atlas.describes(origin, &["open_air"]))
+    }
+
+    /// Draw the floor over or under a visited area from the overmap. `None`
+    /// where BN saved a floor that the import left out.
+    pub(in crate::world) fn draw_floor_beside(
+        &mut self,
+        maps: &MapLibrary,
+        zone: &str,
+        dir: Vertical,
+    ) -> Result<Option<String>> {
+        let origin = self
+            .zone_map(zone)
+            .and_then(|m| m.native.as_ref())
+            .context("not an area of a BN world")?
+            .origin;
+        let next = adjacent(origin, usize::from(dir == Vertical::Up));
+        let Some((id, origin)) = self.undrawn_area(next) else {
+            return Ok(None);
+        };
+        self.draw_beside(maps, id.clone(), origin, (None, false))?;
+        Ok(Some(id))
+    }
+
+    /// The ground beside the column of the active area, drawn if nobody has
+    /// been there. `None` where nothing tells what is there.
+    pub(in crate::world) fn ground_beside(
+        &mut self,
+        maps: Option<&MapLibrary>,
+        dir: Direction,
+    ) -> Result<Option<String>> {
+        let origin = self
+            .map
+            .native
+            .as_ref()
+            .context("not an area of a BN world")?
+            .origin;
+        let start = self
+            .zone_map(self.initial_zone_id())
+            .and_then(|m| m.native.as_ref())
+            .context("missing native start")?
+            .origin;
+        let Some(side) = border(dir) else {
+            return Ok(None);
+        };
+        let [x, y, _] = adjacent(origin, side);
+        let ground = [x, y, 0];
+        let id = self.native_zone_name(ground, start);
+        if self.zone_map(&id).is_none() {
+            let (Some(maps), Some((id, ground))) = (maps, self.undrawn_area(ground)) else {
+                return Ok(None);
+            };
+            self.draw_beside(maps, id, ground, (None, false))?;
+        }
+        Ok(Some(id))
     }
 
     /// The areas that a save says were drawn during play.
@@ -604,30 +929,44 @@ impl<'a> World<'a> {
             return Ok(());
         }
         let unsaved = self.unsaved.as_ref().context("unexpected drawn BN areas")?;
+        let most = self.most_areas().min(most_areas_for(saved.wave()));
         ensure!(
             !unsaved.atlas.capped
-                && areas.len() < MOST_AREAS
-                && self.visited_zones().count() + areas.len() <= MOST_AREAS,
+                && areas.len() < most
+                && self.visited_zones().count() + areas.len() <= most,
             "unexpected drawn BN areas"
         );
         let held = unsaved.atlas.held.clone();
         let start = self
-            .zone_map("valley")
+            .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
+        // Every scenario area was reached from the start. Reject missing
+        // intermediate areas before generating any distant overmaps. An
+        // imported world may have additional roots in its original save.
+        if unsaved.atlas.scenario.is_some() {
+            ensure!(
+                scenario::connected_areas(start, &areas),
+                "disconnected scenario areas"
+            );
+        }
+        // A save can name a floor that is there only for a deck.
+        let for_deck = self.in_wave(gates::VEH_DECKS);
         for origin in areas {
             let [x, y, z] = origin;
             ensure!(
                 (-10..=10).contains(&z)
                     && !held.contains(&origin)
-                    && (x - start[0]) % i32::from(SIDE) == 0
-                    && (y - start[1]) % i32::from(SIDE) == 0,
+                    && x.unsigned_abs() <= 2_000_000_000
+                    && y.unsigned_abs() <= 2_000_000_000
+                    && x.abs_diff(start[0]) % u32::from(SIDE) == 0
+                    && y.abs_diff(start[1]) % u32::from(SIDE) == 0,
                 "invalid drawn BN area"
             );
-            let id = name(origin, start);
+            let id = self.native_zone_name(origin, start);
             ensure!(self.zone_map(&id).is_none(), "duplicate drawn BN area");
-            self.draw_area(maps, &id, origin, false)?;
+            self.draw_area(maps, &id, origin, false, for_deck)?;
         }
         Ok(())
     }
@@ -653,5 +992,119 @@ fn border(dir: Direction) -> Option<usize> {
 impl World<'_> {
     pub(super) fn draws_native_ground(&self) -> bool {
         self.wave.is_some_and(|w| w.reaches(gates::B_UNSAVED_AREAS)) && self.unsaved.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Wave, WorldSnapshot};
+    use serde_json::json;
+
+    fn test_world(wave: Wave) -> (World<'static>, &'static MapLibrary) {
+        let (world, maps) = crate::world::settlement::construction::aloft::tests::shelter(wave)
+            .expect("shelter world");
+        (world, maps)
+    }
+
+    fn insert_parked_zones(world: &mut World<'static>, total: usize) {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["."],
+            "fill_ter": "t_dirt",
+        }))
+        .expect("tiny map spec");
+        let base_map = spec.build(data).expect("tiny map");
+        let template = Arc::new(Zone {
+            map: base_map,
+            player: Point { x: 0, y: 0 },
+            ground: crate::world::items::Ground::empty(),
+            monsters: Vec::new(),
+            unplaced: 0,
+            charger: None,
+            paused_at: 0,
+        });
+        let have = world.visited_zones().count();
+        for i in have..total {
+            world
+                .zones
+                .parked
+                .insert(format!("pad_{i}"), Arc::clone(&template));
+        }
+    }
+
+    /// Checks: `FLIGHT_MOST_AREAS` (2,048) raises the native area budget for
+    /// `V_FLIGHT` worlds so 1,000+ traversed areas remain drawable while keeping
+    /// pre-flight (`0.220.0`) worlds at `MOST_AREAS` (256) and enforcing the
+    /// cap at 2,048 and on `redraw_native_areas`. Why: flying crosses far more
+    /// areas than walking, yet pre-flight saves and `MAX_ZONES` limits must stay
+    /// intact. How: check constants and `most_areas_for`, fill parked zones to
+    /// 256 / 1,001 / 2,048 and probe `undrawn_area`, then verify
+    /// `redraw_native_areas` rejects 256 areas pre-flight and 2,048 in flight.
+    #[test]
+    fn flight_area_budget_allows_over_1000_areas_and_caps_safely() -> Result<()> {
+        let pre = Wave::of_release("0.220.0").context("0.220.0")?;
+        assert_eq!(most_areas_for(None), MOST_AREAS);
+        assert_eq!(most_areas_for(Some(pre)), MOST_AREAS);
+        assert_eq!(most_areas_for(Some(Wave::CURRENT)), FLIGHT_MOST_AREAS);
+        assert_eq!(FLIGHT_MOST_AREAS, 2048);
+        const _: () = assert!(FLIGHT_MOST_AREAS < WorldSnapshot::MAX_ZONES);
+
+        let (mut old, _maps) = test_world(pre);
+        let origin = old.map.native.as_ref().context("native")?.origin;
+        let east = [origin[0] + i32::from(SIDE), origin[1], origin[2]];
+        insert_parked_zones(&mut old, MOST_AREAS);
+        assert!(
+            old.undrawn_area(east).is_none(),
+            "pre-flight world stops at MOST_AREAS"
+        );
+
+        let (mut flying, maps) = test_world(Wave::CURRENT);
+        let f_origin = flying.map.native.as_ref().context("native")?.origin;
+        let f_east = [f_origin[0] + i32::from(SIDE), f_origin[1], f_origin[2]];
+        insert_parked_zones(&mut flying, MOST_AREAS);
+        assert!(
+            flying.undrawn_area(f_east).is_some(),
+            "V_FLIGHT world draws past MOST_AREAS"
+        );
+        insert_parked_zones(&mut flying, 1001);
+        assert!(
+            flying.undrawn_area(f_east).is_some(),
+            "V_FLIGHT world draws past 1,000 traversed areas"
+        );
+        insert_parked_zones(&mut flying, FLIGHT_MOST_AREAS);
+        assert!(
+            flying.undrawn_area(f_east).is_none(),
+            "V_FLIGHT world stops at FLIGHT_MOST_AREAS"
+        );
+
+        let with_areas = |snap: &WorldSnapshot, areas: BTreeSet<Abs>| -> Result<WorldSnapshot> {
+            let mut val = serde_json::to_value(snap)?;
+            val["unsaved"] = serde_json::to_value(UnsavedState {
+                areas,
+                told: BTreeSet::new(),
+            })?;
+            Ok(serde_json::from_value(val)?)
+        };
+
+        // Pre-flight snapshot with MOST_AREAS drawn entries is rejected even
+        // when restored into a V_FLIGHT world (min of both wave budgets).
+        let (mut fresh_pre, _) = test_world(pre);
+        let pre_areas: BTreeSet<Abs> = (1..=MOST_AREAS as i32)
+            .map(|i| [origin[0] + i * i32::from(SIDE), origin[1], origin[2]])
+            .collect();
+        let snap_pre = with_areas(&fresh_pre.snapshot()?, pre_areas)?;
+        assert!(fresh_pre.redraw_native_areas(&snap_pre, maps).is_err());
+
+        let (mut fresh_flight, _) = test_world(Wave::CURRENT);
+        assert!(fresh_flight.redraw_native_areas(&snap_pre, maps).is_err());
+
+        // V_FLIGHT snapshot with FLIGHT_MOST_AREAS entries is rejected.
+        let over_areas: BTreeSet<Abs> = (1..=FLIGHT_MOST_AREAS as i32)
+            .map(|i| [f_origin[0] + i * i32::from(SIDE), f_origin[1], f_origin[2]])
+            .collect();
+        let snap_over = with_areas(&fresh_flight.snapshot()?, over_areas)?;
+        assert!(fresh_flight.redraw_native_areas(&snap_over, maps).is_err());
+        Ok(())
     }
 }

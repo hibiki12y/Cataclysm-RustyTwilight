@@ -4,7 +4,8 @@
 use crt_core::{
     character::SkillGain,
     community::{Deed, ResidentDeed},
-    AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN,
+    AttackReport, AttackSource, Combatant, DropNote, HitResult, Item, Outcome, SpecialAttack,
+    World, MOVES_PER_TURN,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
@@ -14,6 +15,7 @@ use crate::{
     },
     messages::Message,
     mission::Mission,
+    translate::Tongue,
 };
 
 /// Wide enough for every text. A list row or its detail cuts it later.
@@ -21,15 +23,44 @@ pub(super) const WIDE: u16 = 400;
 /// The result of a longer action names its duration.
 const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
-/// The same text in both languages, or nothing.
-pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
-    let [ko, en] = [Language::Ko, Language::En].map(|language| {
+/// The same text in both languages, or nothing. The Korean one has the names
+/// of BN, as the windows do.
+pub(crate) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
+    let [ko, en] = [Tongue::bundled_korean(), Language::En].map(|language| {
         text(&View {
             language,
             color: false,
         })
     });
     Some(Message::new(tone, ko?.trim(), en?.trim()))
+}
+
+/// BN `drop_on_map` for things that tumble down. BN drops them in the first
+/// turn, and here they lie there from the start.
+pub(crate) fn tumbled(game: &Mission) -> Option<Message> {
+    let world = &game.world;
+    let ids = game.tumbled().iter();
+    let fallen: Vec<_> = ids.filter_map(|&id| world.instance(id)).collect();
+    let first = fallen.first()?;
+    let cell = world.map().at(first.position?)?;
+    let one_type = fallen.iter().all(|it| it.kind == first.kind);
+    let count: u64 = fallen.iter().map(|it| u64::from(it.count)).sum();
+    both(Tone::Danger, |view| {
+        let ground = view.ground_name(cell.furniture.unwrap_or(cell.terrain));
+        let tr = |ko: String, en: String| Some(view.language.text(&ko, &en).to_owned());
+        if !one_type {
+            return tr(
+                format!("몇몇 물품이 {ground}(으)로 굴러떨어졌습니다."),
+                format!("Some items tumble to the {ground}."),
+            );
+        }
+        let name = view.language.counted_item(world, first.kind, count);
+        let verb = if count == 1 { "tumbles" } else { "tumble" };
+        tr(
+            format!("{name}(이)가 {ground}(으)로 굴러떨어졌습니다."),
+            format!("Your {name} {verb} to the {ground}."),
+        )
+    })
 }
 
 /// What the last recorded action tells, in the order of the events. `passed`
@@ -58,11 +89,13 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
     });
     let mut news: Vec<_> = told.into_iter().chain(notice).collect();
     if fresh && session.report.is_none() {
+        news.extend(pickups(game));
         news.extend(both(outcome_tone(game, passed), |view| {
             view.outcome(session, passed)
         }));
     }
     if fresh {
+        news.extend(struck(game));
         news.extend(reports(game));
     }
     // A trap that goes off while another is laid ends that work at once.
@@ -90,6 +123,8 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
             }));
         }
         news.extend(events(session));
+        let heard = game.world.device_notes().iter();
+        news.extend(heard.map(|note| super::devices::heard(&game.world, note)));
     }
     if passed || fresh {
         news.extend(super::transfer::haul_news(&game.world));
@@ -100,6 +135,28 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
         }));
     }
     news
+}
+
+/// The words of BN's `show_pickup_message`.
+pub(super) fn picked_up(language: Language, world: &World, item: Item, count: u32) -> String {
+    let name = language.counted_item(world, item, count.into());
+    if language.korean() {
+        format!("획득: {count}개 {name}")
+    } else {
+        format!("You pick up: {count} {name}")
+    }
+}
+
+/// `show_pickup_message`: a line for each stack that the last action took.
+fn pickups(game: &Mission) -> Vec<Message> {
+    let taken = matches!(game.last, Some((Outcome::Moved | Outcome::PickedUp(_), _)));
+    let stacks = game.world.last_pickups().iter().filter(|_| taken);
+    let line = |&(item, count): &(Item, u32)| {
+        both(Tone::Plain, |view| {
+            Some(picked_up(view.language, &game.world, item, count))
+        })
+    };
+    stacks.filter_map(line).collect()
 }
 
 fn outcome_tone(game: &Mission, passed: bool) -> Tone {
@@ -153,6 +210,23 @@ fn bleeding(game: &Mission) -> bool {
 /// The line of the action must not count it a second time then.
 fn itemized(game: &Mission) -> bool {
     blows(game).next().is_some() || unexplained(game) > 0 && bleeding(game)
+}
+
+/// The sound of a blow and a tile that it can never break, one message each.
+fn struck(game: &Mission) -> Vec<Message> {
+    let lines = |language| {
+        View {
+            language,
+            color: false,
+        }
+        .struck(game)
+    };
+    let pairs = lines(Tongue::bundled_korean())
+        .into_iter()
+        .zip(lines(Language::En));
+    pairs
+        .map(|((tone, ko), (_, en))| Message::new(tone, &ko, &en))
+        .collect()
 }
 
 /// The reports of crafts, conversations, vehicles and other work.
@@ -214,10 +288,15 @@ fn events(session: &Session) -> Vec<Message> {
     let blast = world
         .ranged_report()
         .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
+    news.extend(super::bombs::news(game));
+    let since = session.action_start() / u64::from(crt_core::MOVES_PER_TURN);
+    news.extend(super::names::went_out(game, since));
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
     news.extend(gains.flat_map(skill_gain));
-    news.extend(blows(game).filter_map(|attack| {
+    // A blast has one line for all parts of the body.
+    let blasted = |it: &&AttackReport| it.source == AttackSource::Blast && !it.damage.is_empty();
+    news.extend(blows(game).filter(|it| !blasted(it)).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
         } else {
@@ -414,10 +493,108 @@ fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
 }
 
 impl View {
+    /// The sentences of `reload_finish`, `Character::wear_item` and
+    /// `Character::takeoff`. The small missions keep their own short words.
+    pub(crate) fn gear_sentence(&self, game: &Mission, outcome: Outcome) -> Option<String> {
+        if !game.scenario_world() {
+            return None;
+        }
+        let world = &game.world;
+        let name = |item| self.language.item_name_of(world, item);
+        let (ko, en, names) = match outcome {
+            Outcome::Worn(item) => (
+                "%s(을)를 착용합니다.",
+                "You put on your %s.",
+                vec![name(item)],
+            ),
+            Outcome::Removed(item) => (
+                "%s(을)를 벗습니다.",
+                "You take off your %s.",
+                vec![name(item)],
+            ),
+            Outcome::Reloaded => {
+                let gun = world.wielded_ranged()?;
+                let one = world
+                    .item_definition(gun.weapon)
+                    .is_some_and(|def| def.flags.contains("RELOAD_ONE"));
+                match gun.ammo.filter(|_| one) {
+                    Some(ammo) => (
+                        "%1$s에 %2$s(을)를 한 발 장전했습니다.",
+                        "You insert one %2$s into the %1$s.",
+                        vec![name(gun.weapon), name(ammo)],
+                    ),
+                    None => (
+                        "%s(을)를 재장전합니다.",
+                        "You reload the %s.",
+                        vec![name(gun.weapon)],
+                    ),
+                }
+            }
+            _ => return None,
+        };
+        let words = self.language.text(ko, en);
+        Some(crate::translate::format_printf(words, &names))
+    }
+
+    /// `sounds::process_sound_markers` and the end of `smash` for the last
+    /// blow of the survivor. A blow without a sound says nothing.
+    pub(super) fn struck(&self, game: &Mission) -> Vec<(Tone, String)> {
+        let world = &game.world;
+        let Some(blow) = world.struck() else {
+            return Vec::new();
+        };
+        let lang = self.language;
+        let mut lines = Vec::new();
+        if !blow.sound.trim().is_empty() {
+            let mut sound = lang.sound(&blow.sound);
+            if !sound.ends_with(['.', '!', '?', '…']) {
+                sound.push('.');
+            }
+            lines.push((
+                Tone::Warn,
+                match (blow.unseen, lang.korean()) {
+                    (None, true) => format!("{sound}(을)를 들었습니다."),
+                    (None, false) => format!("You hear {sound}"),
+                    (Some(from), true) => {
+                        format!("{}에서 {sound} (이)가 들립니다.", lang.compass_name(from))
+                    }
+                    (Some(from), false) => {
+                        let from = lang.compass_name(from).to_lowercase();
+                        format!("From the {from} you hear {sound}")
+                    }
+                },
+            ));
+        }
+        for words in blow.nerves.into_iter().flat_map(|n| n.words()) {
+            lines.push((Tone::Warn, lang.text(&words.ko, &words.en).to_owned()));
+        }
+        let hard = blow.unharmed.as_deref();
+        let data = world.map().catalog();
+        if let Some(tile) = hard.and_then(|id| data.furniture(id).or_else(|| data.terrain(id))) {
+            let name = self.ground_name(tile);
+            lines.push((
+                Tone::Plain,
+                if lang.korean() {
+                    format!("{name}(은)는 좀처럼 부서질 것 같지 않습니다.")
+                } else {
+                    format!("You don't seem to be damaging the {name}.")
+                },
+            ));
+        }
+        lines
+    }
+
     /// What BN prints when a resident the survivor sees looks after itself.
     pub(crate) fn resident_deed(&self, game: &Mission, deed: &ResidentDeed) -> Option<String> {
         let korean = self.language.korean();
-        let name = |id: u32| game.world.npc(id).map(|npc| npc.name.clone());
+        let name = |id: u32| {
+            let npc = game.world.npc(id)?;
+            Some(
+                self.language
+                    .resident_name(&game.world, &npc.name)
+                    .to_owned(),
+            )
+        };
         let item = |kind| self.item(game, kind).1;
         let who = name(deed.who)?;
         Some(match &deed.act {
@@ -533,7 +710,7 @@ impl View {
         // Blows and bleeding have lines of their own. A short action without
         // new wounds only repeats those that the screen still shows.
         let stale = cost < LONG && (unexplained(game) == 0 || !passed);
-        let block = format!("  {} {}", tr("막음", "Block"), game.world.blocked_damage());
+        let block = format!("  {} {}", tr("막기", "Block"), game.world.blocked_damage());
         let hit = format!("  {} -{} HP", tr("피격", "You"), game.world.damage_taken());
         if stale || passed && blows(game).next().is_some() {
             text = text.replacen(&block, "", 1);
@@ -541,12 +718,76 @@ impl View {
         if stale || passed && itemized(game) {
             text = text.replacen(&hit, "", 1);
         }
-        let quiet = match outcome {
-            Outcome::Moved => tr("이동", "Moved"),
-            Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
-            _ => return Some(text),
+        // The words of the status line end at its first detail.
+        let end = text.find("  ").unwrap_or(text.len());
+        let words = &text[..end];
+        let said = match outcome {
+            // The pickup lines name each stack already.
+            Outcome::Moved | Outcome::PickedUp(_) => {
+                words == self.pickup_words(game)
+                    || words == tr("보급품 획득", "Supplies collected.")
+            }
+            Outcome::Waited => words == tr("잠시 기다렸습니다.", "Waited."),
+            // The map shows a door that moved. BN says nothing about it.
+            Outcome::Opened | Outcome::Closed => true,
+            _ => false,
         };
-        (text != quiet).then_some(text)
+        if said {
+            text.replace_range(..end, "");
+            text = text.trim_start().to_owned();
+        }
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The words of `drop_on_map` for a drop on purpose. Without a note, as
+    /// in an older save, the ground has a name only where the item lies
+    /// underfoot.
+    pub(crate) fn dropped(&self, game: &Mission, item: Item, note: Option<DropNote>) -> String {
+        // The status line of a player without language files says what the log
+        // keeps.
+        if matches!(self.language, Language::Ko) {
+            let language = Tongue::bundled_korean();
+            return Self { language, ..*self }.dropped(game, item, note);
+        }
+        let world = &game.world;
+        let here = world.player();
+        let name = note.map_or_else(
+            || self.language.item_name_of(world, item).to_owned(),
+            |note| self.counted_name(world, note.id, item, note.units),
+        );
+        let at = match note {
+            Some(note) => (note.at == here || world.can_see(note.at)).then_some(note.at),
+            None => {
+                let below = world.items_at(here).iter().any(|&(kind, _)| kind == item);
+                below.then_some(here)
+            }
+        };
+        let cell = at.and_then(|at| world.map().at(at));
+        let ground = cell.map(|cell| self.ground_name(cell.furniture.unwrap_or(cell.terrain)));
+        // What one cannot walk on, such as a locker, holds the item.
+        let inside = note.is_some() && cell.is_some_and(|cell| cell.move_cost().is_none());
+        let several = note.is_some_and(|note| note.several);
+        match (self.language.korean(), ground) {
+            (true, Some(ground)) => match (several, inside) {
+                (true, true) => format!("{ground}에 몇 가지 물품을 넣었습니다."),
+                (true, false) => format!("{ground}에 몇 가지 물품을 버렸습니다."),
+                (false, true) => format!("{name}(을)를 {ground}에 두었습니다."),
+                (false, false) => format!("{name}(을)를 {ground}에 버렸습니다."),
+            },
+            (true, None) if several => "몇 가지 물품을 버렸습니다.".to_owned(),
+            (true, None) => format!("{name}(을)를 버렸습니다."),
+            (false, Some(ground)) => {
+                let way = if inside { "in" } else { "on" };
+                let verb = if inside { "put" } else { "drop" };
+                if several {
+                    format!("You {verb} several items {way} the {ground}.")
+                } else {
+                    format!("You {verb} your {name} {way} the {ground}.")
+                }
+            }
+            (false, None) if several => "You drop several items.".to_owned(),
+            (false, None) => format!("You drop your {name}."),
+        }
     }
 
     /// The last special attack of a monster, also one without a blow such as a
@@ -592,7 +833,7 @@ impl View {
             text.push_str(&format!("  {}", super::effects::name(self.language, id, 1)));
         }
         if let Some(block) = &attack.block {
-            text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));
+            text.push_str(&format!("  {} {}", tr("막기", "Block"), block.prevented));
         }
         format!("{text}  {}", self.attacker(game, attack))
     }
@@ -602,10 +843,22 @@ impl View {
 fn kind(tone: Tone, language: Language) -> &'static str {
     match tone {
         Tone::Plain => language.text("일반", "neutral"),
-        Tone::Good => language.text("좋음", "good"),
-        Tone::Warn => language.text("주의", "warning"),
-        Tone::Danger => language.text("위험", "bad"),
-        Tone::Muted => language.text("안내", "info"),
+        Tone::Good => language.text("긍정적", "good"),
+        Tone::Warn => language.text("경고", "warning"),
+        Tone::Danger => language.text("부정적", "bad"),
+        Tone::Muted | Tone::Info => language.text("정보", "info"),
+    }
+}
+
+/// The Korean words that the log showed before it took those of BN. The search
+/// still finds them, but no row shows them.
+fn former_kind(tone: Tone) -> Option<&'static str> {
+    match tone {
+        Tone::Plain => None,
+        Tone::Good => Some("좋음"),
+        Tone::Warn => Some("주의"),
+        Tone::Danger => Some("위험"),
+        Tone::Muted | Tone::Info => Some("안내"),
     }
 }
 
@@ -641,8 +894,7 @@ pub(crate) fn list(session: &Session, _: &PanelMenu, language: Language) -> List
     let game = &session.mission;
     let mut list = ListPanel::new("messages", tr("메시지 기록", "Message log"));
     list.rows = session
-        .history
-        .rows()
+        .visible_messages()
         .map(|(id, entry)| {
             let [time, date] = time(game, entry.at, language);
             let text = entry.message.text(language);
@@ -654,6 +906,8 @@ pub(crate) fn list(session: &Session, _: &PanelMenu, language: Language) -> List
             let kind = kind(entry.message.tone(), language);
             let mut row = PanelRow::new(id, [time, text.to_owned(), count]);
             row.detail = format!("{date}  {kind}  {text}");
+            row.terms
+                .extend(former_kind(entry.message.tone()).map(String::from));
             row
         })
         .collect();

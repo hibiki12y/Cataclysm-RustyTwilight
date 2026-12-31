@@ -1,6 +1,10 @@
 //! Movement cost, limb impairment and time estimates for a survivor.
 
-use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
+mod scenario;
+
+use super::{
+    gates, items::has_flag, Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN,
+};
 use crate::{Distance, Point, Route, StaminaRules};
 
 /// Only the resolved rule is stored on the world. Replaying a route or
@@ -11,6 +15,26 @@ pub(super) struct LuaStats {
     scripts: u64,
     dexterity: u8,
     speed_bonus: i16,
+}
+
+/// What the body and the gear of a survivor do to each step.
+struct Stride {
+    traits: crate::MutationEffects,
+    /// The factor of wheels on a flat road, and on any other ground.
+    road: f32,
+    rough: f32,
+    burden: f32,
+}
+
+impl Default for Stride {
+    fn default() -> Self {
+        Self {
+            traits: crate::MutationEffects::default(),
+            road: 1.,
+            rough: 1.,
+            burden: 0.,
+        }
+    }
 }
 
 pub(super) fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
@@ -26,14 +50,7 @@ impl StaminaRules {
     /// a diagonal with the rounded float 0.7071f, then rescales it using double
     /// precision and stores it back into a float. For example, 142 becomes 141.
     pub fn move_cost(self, base: u32, diagonal: bool, running: bool) -> u32 {
-        self.adjusted_cost(
-            base,
-            diagonal,
-            running,
-            None,
-            crate::MutationEffects::default(),
-            0.0,
-        )
+        self.adjusted_cost(base, diagonal, running, None, &Stride::default(), false)
     }
 
     fn adjusted_cost(
@@ -42,9 +59,10 @@ impl StaminaRules {
         diagonal: bool,
         running: bool,
         injuries: Option<&Injuries>,
-        traits: crate::MutationEffects,
-        burden: f32,
+        stride: &Stride,
+        road: bool,
     ) -> u32 {
+        let traits = &stride.traits;
         let mut cost = base as f32;
         if diagonal {
             cost *= 7071.0 / 10_000.0;
@@ -60,7 +78,12 @@ impl StaminaRules {
         if flat {
             cost *= traits.movecost_flatground_modifier;
         }
-        cost += burden;
+        cost *= if flat && road {
+            stride.road
+        } else {
+            stride.rough
+        };
+        cost += stride.burden;
         if running {
             cost /= 2.0;
         }
@@ -189,13 +212,45 @@ impl World<'_> {
         } else if !self.can_run() {
             Outcome::TooTired
         } else {
+            let before = self.posture();
             if let Some(m) = &mut self.mobility {
                 m.posture = super::Posture::Standing;
             }
             self.running = true;
             self.stop_haul();
+            self.charge_posture(before, super::Posture::Standing);
             Outcome::Running
         }
+    }
+
+    /// The traits, implants, worn gear and burden of the survivor.
+    fn stride(&self, running: bool) -> Stride {
+        let mut stride = Stride {
+            traits: self.mutation_effects(),
+            burden: self.stride_burden(),
+            ..Stride::default()
+        };
+        let pace = &mut stride.traits.movecost_modifier;
+        *pace *= self.servo_rate(running) * self.wing_rate();
+        if self.in_wave(gates::SM_SWIM_GEAR) && self.wears_flag("FIN") {
+            *pace *= 1.5;
+        }
+        if self.in_wave(gates::SM_STRIDE_GEAR) {
+            if self.wears_flag("SLOWS_MOVEMENT") {
+                *pace *= 1.1;
+            }
+            for (flag, road, rough) in [
+                ("ROLLER_INLINE", 0.5, 1.5),
+                ("ROLLER_QUAD", 0.7, 1.3),
+                ("ROLLER_ONE", 0.85, 1.1),
+            ] {
+                if self.wears_flag(flag) {
+                    stride.road *= road;
+                    stride.rough *= rough;
+                }
+            }
+        }
+        stride
     }
 
     /// Raw movement points for the current legs, before speed affects elapsed time.
@@ -207,8 +262,11 @@ impl World<'_> {
             return base;
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
-        let mut modifiers = self.mutation_effects();
-        modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
+        // BN asks for a road on the square that the step leaves.
+        let road = self
+            .map
+            .at(self.player)
+            .is_some_and(|c| has_flag(c, "ROAD"));
         self.map
             .catalog()
             .stamina_rules()
@@ -217,8 +275,8 @@ impl World<'_> {
                 diagonal,
                 running,
                 self.injuries.as_ref(),
-                modifiers,
-                self.stride_burden(),
+                &self.stride(running),
+                road,
             )
             .saturating_mul(self.posture().cost())
     }
@@ -312,42 +370,28 @@ impl World<'_> {
     }
 
     /// Precompute all loop-invariant modifiers of [`Self::movement_cost`] so
-    /// A* edge relaxation pays only per-edge arithmetic.
-    fn movement_pricer(&self, running: bool, speed: u32) -> impl Fn(u32, bool) -> u32 + '_ {
+    /// A* edge relaxation pays only per-edge arithmetic. The last argument
+    /// says whether the step leaves a road.
+    fn movement_pricer(&self, running: bool, speed: u32) -> impl Fn(u32, bool, bool) -> u32 + '_ {
         let riding = self.riding_cost_params();
         let has_survivor = self.survivor.is_some();
         let circular = self.distance == Distance::Circular;
         let rules = self.map.catalog().stamina_rules();
         let injuries = self.injuries.as_ref();
-        let mut modifiers = if riding.is_none() && has_survivor {
-            self.mutation_effects()
+        let stride = if riding.is_none() && has_survivor {
+            self.stride(running)
         } else {
-            crate::MutationEffects::default()
-        };
-        if riding.is_none() && has_survivor {
-            modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
-        }
-        let burden = if riding.is_none() && has_survivor {
-            self.stride_burden()
-        } else {
-            0.0
+            Stride::default()
         };
         let posture = self.posture().cost();
-        move |base: u32, diagonal: bool| {
+        move |base: u32, diagonal: bool, road: bool| {
             let moves = if let Some((excess, mount_speed)) = riding {
                 Self::riding_moves(base, excess, mount_speed)
             } else if !has_survivor {
                 base
             } else {
                 rules
-                    .adjusted_cost(
-                        base,
-                        diagonal && circular,
-                        running,
-                        injuries,
-                        modifiers,
-                        burden,
-                    )
+                    .adjusted_cost(base, diagonal && circular, running, injuries, &stride, road)
                     .saturating_mul(posture)
             };
             elapsed_at_speed(moves, speed)
@@ -387,6 +431,8 @@ impl World<'_> {
             .collect();
         let map_cells = usize::from(self.map.width()) * usize::from(self.map.height());
         let budget = Some(map_cells.saturating_mul(2).min(MAX_EXPANSIONS));
+        let leave_obstacle = self.on_exhumed_grave(self.active_zone(), &self.map, self.player)
+            || self.between_bars(&self.map, self.player);
         let find = |water: &[Point]| {
             self.map.route_with_budget(
                 self.player,
@@ -398,6 +444,7 @@ impl World<'_> {
                 &adjust,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
                 budget,
+                leave_obstacle,
             )
         };
         // A chase or a wet clothing penalty can exhaust the breath
@@ -492,8 +539,9 @@ mod tests {
         world.enable_senses(calendar).unwrap();
         world.enable_environment(calendar, 42).unwrap();
 
+        // The anvil below needs a survivor whose game has not started.
         for posture in [Posture::Standing, Posture::Crouching, Posture::Prone] {
-            world.set_posture(posture).unwrap();
+            world.start_in_posture(posture);
             for running in [false, true] {
                 for speed in [50u32, 100, 125] {
                     let pricer = world.movement_pricer(running, speed);
@@ -504,7 +552,7 @@ mod tests {
                                 speed,
                             );
                             assert_eq!(
-                                pricer(base, diagonal),
+                                pricer(base, diagonal, false),
                                 want,
                                 "mismatch for posture={posture:?} running={running} speed={speed} base={base} diag={diagonal}"
                             );
@@ -513,7 +561,7 @@ mod tests {
                 }
             }
         }
-        world.set_posture(Posture::Standing).unwrap();
+        world.start_in_posture(Posture::Standing);
 
         let frontier = Frontier::new(42);
         let east = frontier

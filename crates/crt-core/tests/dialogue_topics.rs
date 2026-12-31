@@ -288,7 +288,6 @@ const UNKNOWN_EFFECTS: &[&str] = &[
     "lead_to_safety",
     "leave",
     "mapgen_update",
-    "morale_chat_activity",
     "npc_change_faction",
     "npc_gets_item",
     "npc_gets_item_to_use",
@@ -757,7 +756,7 @@ fn after_the_last_word_only_a_mission_is_discussed() {
 }
 
 /// The faction's reputation decides who joins, and a reply can change it.
-/// A variable that a mission keeps cannot be set from a conversation.
+/// A variable that a mission counts with cannot be set from a conversation.
 #[test]
 fn reputation_and_missions_limit_what_a_reply_can_do() {
     let mut rows = vec![topic(json!([
@@ -769,7 +768,7 @@ fn reputation_and_missions_limit_what_a_reply_can_do() {
     ]))];
     rows.push(
         json!({"type":"mission_definition","id":"other","value":100,"goal":"MGOAL_FIND_ITEM","item":"rock",
-        "end":{"effect":{"u_add_var":"done","type":"mission","context":"flag","value":"yes"}}}),
+        "end":{"effect":{"u_adjust_var":"done","type":"mission","context":"flag","adjustment":1}}}),
     );
     let rules = camp(Value::Array(rows));
     let setup = Setup::new(&rules, "guide");
@@ -1336,6 +1335,51 @@ fn an_insult_ends_the_talk_before_the_next_deed() {
     }
 }
 
+/// A mission and a conversation can set the same variable, and the last one
+/// decides, as in BN. The speaker of the intercom trades after a mission or
+/// after some persuasion. How: a topic says "no", the mission says "yes", then
+/// the topic says "no" again, with a save after each. A variable that a
+/// mission counts stays locked.
+#[test]
+fn a_topic_can_set_what_a_mission_sets_too() {
+    let set =
+        |value: &str| json!({"npc_add_var":"deal","type":"dialogue","context":"t","value":value});
+    let has =
+        |value: &str| json!({"npc_has_var":"deal","type":"dialogue","context":"t","value":value});
+    let count = json!({"u_adjust_var":"seen","type":"dialogue","context":"t","adjustment":1});
+    let rules = camp(json!([
+        topic(json!([
+            {"text":"refuse","topic":"TALK_GUIDE","effect":set("no")},
+            {"text":"count","topic":"TALK_GUIDE",
+             "effect":{"u_add_var":"seen","type":"dialogue","context":"t","value":"5"}},
+            {"text":"denied","topic":"TALK_GUIDE","condition":has("no")},
+            {"text":"agreed","topic":"TALK_GUIDE","condition":has("yes")}
+        ])),
+        {"type":"npc","id":"trader","name_suffix":"Trader","class":"helper","faction":"camp",
+         "gender":"female","mission_offered":"deal","chat":"TALK_GUIDE"},
+        {"type":"mission_definition","id":"deal","name":"Deal","value":100,
+         "goal":"MGOAL_FIND_ITEM","item":"rock","start":{"effect":[set("yes"), count]}}
+    ]));
+    let setup = Setup::new(&rules, "trader");
+    let check = |w: &World<'_>, now: &str| {
+        for w in [w, &setup.resume(w)] {
+            assert_eq!(texts(w), ["refuse", "count", now]);
+        }
+    };
+    let mut w = setup.start();
+    open(&mut w);
+    assert!(matches!(lock(&w, "count"), Some(TalkLock::Mission(_))));
+    assert_eq!(lock(&w, "refuse"), None);
+    say(&mut w, "refuse");
+    check(&w, "denied");
+    w.interact_npc(ID, NpcAction::Leave).unwrap();
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut w);
+    check(&w, "agreed");
+    say(&mut w, "refuse");
+    check(&w, "denied");
+}
+
 /// A recruit on guard duty is still a friend and an ally. Someone who only
 /// walks along for a mission is a friend without being an ally, and only as
 /// long as they walk. The replies on offer show what the conditions say, also
@@ -1790,4 +1834,55 @@ fn a_reply_that_kills_or_angers_ends_the_talk() {
             assert_eq!(status == QuestStatus::Failed, dies, "{text}");
         }
     }
+}
+
+/// What: a friendly chat takes ten minutes and lifts the mood by three to ten
+/// points. Why: BN's `morale_chat_activity` ends a talk with a companion. How:
+/// give the reply of BN, look at the clock and the mood, and load the save.
+#[test]
+fn a_chat_takes_ten_minutes_and_lifts_the_mood() {
+    let rules = camp(json!([topic(json!([
+        {"text":"not bad","topic":"TALK_DONE","effect":["morale_chat_activity",
+            {"npc_add_effect":"asked_to_socialize","duration":7000}]}
+    ]))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let report = say(&mut w, "not bad");
+    assert_eq!(report.elapsed, 60_000);
+    assert!(report.talk.unwrap().chatted);
+    let loaded = setup.resume(&w);
+    let mood = loaded.training().unwrap().morale_sources();
+    let chat = mood.iter().find(|row| row.kind == "morale_chat").unwrap();
+    assert!((3..=10).contains(&chat.points), "{}", chat.points);
+}
+
+/// What: the class of a hub mercenary has the trait Tough, which gives 20%
+/// more health. Why: a resident had the health of somebody without traits.
+/// How: compare the limit with BN's formula, load the save, refuse a save with
+/// another limit, and start a game of an older release.
+#[test]
+fn a_tough_resident_has_more_health() {
+    let setup = Setup::new(residents(), "robofac_merc_1");
+    let w = setup.start();
+    let merc = w.npc(ID).unwrap();
+    assert!(w.resident_traits(merc).contains("TOUGH"));
+    let plain = 60 + 3 * merc.strength;
+    let tough = (f32::from(plain) * 1.2) as u16;
+    assert_eq!((merc.hp, merc.max_hp()), (tough, tough));
+    setup.resume(&w);
+
+    let mut forged = state(&w);
+    let row = &mut forged["community"]["npcs"][0]["features"]["build"];
+    assert_eq!(*row, tough);
+    *row = json!(tough + 1);
+    assert!(setup.load(&forged).is_err());
+
+    let old = Setup {
+        wave: Wave::of_release("0.211.0"),
+        ..setup
+    };
+    let w = old.start();
+    assert_eq!(w.npc(ID).unwrap().max_hp(), plain);
+    old.resume(&w);
 }

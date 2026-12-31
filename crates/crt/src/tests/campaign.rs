@@ -4,7 +4,7 @@
 mod assembly;
 mod claim_reports;
 mod community;
-mod drawn_ground;
+pub(crate) mod drawn_ground;
 mod route;
 mod vehicles;
 
@@ -597,4 +597,78 @@ fn bridgehead_ground_restores_across_all_orientations() {
         .restore_snapshot(&snap, |id| rest_campaign.restore_region(data, id))
         .unwrap();
     assert_eq!(restored.world.active_zone(), zone_id);
+}
+
+/// What: a campaign of the terminal starts in a lab with gear that finds no
+/// room on the survivor. Why: the gear lay on the stairs of the valley, and the
+/// start stopped with "changed surface landing". How: start the professions
+/// that carry too much, look for it beside them and load the game.
+#[test]
+fn a_campaign_starts_in_a_lab_with_too_much_gear() {
+    let (data, maps) = checkout();
+    for (scenario, profession) in [
+        ("lab_chal", "labtech"),
+        ("lab_chal", "bionic_labtech"),
+        ("lab_staff", "bionic_installer"),
+    ] {
+        let options = crt_core::character::CharacterOptions {
+            scenario: scenario.into(),
+            profession: profession.into(),
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            seed: Some(1),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            ..Default::default()
+        };
+        let game = Session::new(start.build(data, Some(maps)).unwrap());
+        let world = &game.mission.world;
+        assert!(world.elevation() < 0, "{profession}");
+        let here = world.player();
+        let near = std::iter::once(here).chain(Direction::ALL.map(|d| here.neighbor(d).unwrap()));
+        let on_floor = near.flat_map(|p| world.ground_instances_at(p)).count();
+        assert!(on_floor > 0, "{profession}");
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let loaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert!(crate::checkpoint::encode(data, &loaded).unwrap() == bytes);
+    }
+}
+
+/// What: a game of 0.218.0 that began above stairs with too much gear keeps
+/// that gear where it lay. Why: loading builds the start again and refuses the
+/// save when it differs, so the clear stairs of 0.219.0 must not reach older
+/// games. How: start a rancher under both rules, look whether the gear went
+/// along, and load the game.
+#[test]
+fn an_older_campaign_keeps_the_gear_on_its_stairs() {
+    let (data, maps) = checkout();
+    let options = crt_core::character::CharacterOptions {
+        scenario: "alone".into(),
+        profession: "rancher".into(),
+        freeform: true,
+        ..Default::default()
+    };
+    let old = crt_core::Wave::of_release("0.218.0").unwrap();
+    let released = crt_core::Wave::of_release("0.219.0").unwrap();
+    let beside = [old, released].map(|wave| {
+        let start = Start {
+            campaign: true,
+            campaign_rules: crate::mission::CampaignRules::Wave(wave),
+            seed: Some(1),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            ..Default::default()
+        };
+        let game = Session::new(start.build(data, Some(maps)).unwrap());
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        let world = &game.mission.world;
+        let here = world.player();
+        let near = std::iter::once(here).chain(Direction::ALL.map(|d| here.neighbor(d).unwrap()));
+        near.flat_map(|p| world.ground_instances_at(p)).count()
+    });
+    assert!(beside[0] < beside[1], "{beside:?}");
 }

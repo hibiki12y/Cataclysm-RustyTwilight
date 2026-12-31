@@ -199,7 +199,7 @@ impl World<'_> {
                     .and_then(|id| data.monster_definition(id))
                     .is_some()
             {
-                fate.turn(data, rules, now, rot_rate, &SCORCHED)?;
+                fate.turn(data, rules, now, rot_rate, self.revival_wait(), &SCORCHED)?;
                 if let Some(body) = &mut fate.remains {
                     body.burnt = 0;
                     if body.age_seconds.is_some() {

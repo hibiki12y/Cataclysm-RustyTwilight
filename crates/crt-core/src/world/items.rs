@@ -8,6 +8,10 @@ pub use auto_pickup::PickupRule;
 mod batteries;
 #[cfg(test)]
 mod blast_tests;
+#[cfg(test)]
+mod bucket_tests;
+mod carried;
+use carried::Carried;
 pub(in crate::world) mod cash;
 pub(in crate::world) use cash::Payment;
 mod clothing_mods;
@@ -25,7 +29,7 @@ mod durability;
 mod exchange;
 pub(in crate::world) use exchange::Outfit;
 mod fire;
-pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
+pub(in crate::world) use fire::jobs::{flammable_site, FINGER, LIGHT};
 mod firing;
 pub(in crate::world) use firing::AUX_MODE_PREFIX;
 mod fish_traps;
@@ -34,6 +38,8 @@ mod food;
 mod found;
 mod gas_mask;
 mod gear_denial;
+#[cfg(test)]
+mod hand_reach_tests;
 mod haul;
 mod holsters;
 pub use holsters::SewSpec;
@@ -48,6 +54,9 @@ pub(in crate::world) use native::split_wear;
 mod nesting;
 pub(in crate::world) use nesting::stays_inside;
 mod overflow;
+mod pickup;
+mod piles;
+mod pour_out;
 pub(super) use overflow::{ItemDrop, LiquidDrop};
 #[cfg(test)]
 mod powered_tests;
@@ -55,13 +64,20 @@ mod profile;
 pub(in crate::world) mod relics;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
+mod reach;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
 pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(in crate::world) use resident_guns::CargoSupply;
+mod quickdraw;
+pub use quickdraw::QuickDraw;
+mod shedding;
+pub use shedding::{BagDrop, DropPlan, PlannedDrop};
 pub(super) mod snapshot;
+mod sums;
+use sums::{Sums, Tracked};
 mod tailoring;
 mod temperature;
 mod toolmods;
@@ -71,21 +87,27 @@ pub(in crate::world) mod uses;
 mod vehicle;
 mod water;
 mod wear;
+#[cfg(test)]
+mod wield_tests;
+mod writing;
 pub use wear::GunModDamage;
 mod zones;
 
+pub use ammunition::MagazineDisposition;
 pub use ammunition::RangedWeaponState;
 pub use armor::WearDenial;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
-pub use crafting::{Breakage, BrokenPart, PartFate};
+pub use crafting::{Breakage, BrokenPart, CookerChoice, CookerNote, CookerState, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
 pub use gear_denial::GearDenial;
 pub(super) use haul::Haul;
-pub use haul::{HaulBlock, HaulReport};
+pub use haul::{HaulBlock, HaulReport, HaulRest};
 pub use liquids::LiquidStack;
+pub(in crate::world) use liquids::{fits_liquid, standing_vessel};
+pub use pour_out::PouredOut;
 
 /// BN keeps the fuel of a station in its tank and pumps, sealed or not.
 pub(crate) fn stores_fuel(terrain: &str) -> bool {
@@ -95,10 +117,15 @@ pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub(super) use native::{inherited, serving_poison};
 pub use native::{Marks, TaintTags};
 pub use nesting::{NestDenial, NestReport, NestedItem};
-pub use radio::{RadioReport, RcCarReport};
+pub use radio::{
+    DeviceNote, RadioForecast, RadioReport, RadioSignal, RadioWords, RcCarReport, Reception,
+};
+pub use reach::WieldDenial;
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
-pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
+pub use transfer::{
+    NearbyPlace, PlaceLoad, TransferPlace, TransferReport, TransferRun, TransferStays, TransferWhat,
+};
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
 pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
@@ -157,6 +184,22 @@ impl Item {
     }
 }
 
+/// What the last action put down, for BN's sentence about it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropNote {
+    /// The first item. It can be gone since, for example into a pack there.
+    pub id: u64,
+    /// The sum of [`World::pickup_units`].
+    pub units: u32,
+    pub at: Point,
+    /// When the first drop began, in moves of the world.
+    pub began: u64,
+    /// Items of other types followed in the same turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+}
+
 /// One physical item, identified independently of its type and location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ItemInstance {
@@ -184,8 +227,8 @@ pub(super) struct Batch {
     /// The relic clock travels with the physical cell, including through cargo.
     relic_turn: Option<u64>,
     gas_mask: Option<GasMask>,
-    /// Food clock in moves. Negative timestamps preserve accumulated BN rot
-    /// from before the import. A factory seal pauses this clock at turn zero.
+    /// Food clock in moves. BN rot shifts its origin in either direction.
+    /// A factory seal pauses this clock at turn zero.
     born_at: i128,
     /// Change from room-temperature ageing in 1/3600 movement points.
     /// Keep BN's imported rot and the physical creation time untouched.
@@ -310,6 +353,11 @@ pub(super) mod batch_index {
             self.rev = 0;
         }
 
+        /// These are again the batches of an earlier revision.
+        pub(super) fn restore_revision(&mut self, (id, rev): (u64, u64)) {
+            (self.id, self.rev) = (id, rev);
+        }
+
         pub(super) fn insert(&mut self, id: u64, batch: Batch) -> Option<Batch> {
             self.rev = self.rev.wrapping_add(1);
             self.map.insert(id, batch)
@@ -343,11 +391,6 @@ pub(super) mod batch_index {
             self.map.range_mut(range)
         }
 
-        pub(super) fn retain<F: FnMut(&u64, &mut Batch) -> bool>(&mut self, f: F) {
-            self.rev = self.rev.wrapping_add(1);
-            self.map.retain(f);
-        }
-
         pub(super) fn extend<T: IntoIterator<Item = (u64, Batch)>>(&mut self, iter: T) {
             self.rev = self.rev.wrapping_add(1);
             self.map.extend(iter);
@@ -367,8 +410,14 @@ pub(super) struct Items {
     /// The turret gun that is carried for the length of one operation, so
     /// that the rules of a gun apply to it. Never saved.
     pub(super) mounted: Option<(u64, Item)>,
+    /// While a save is read: somebody may hold the next item in the hands,
+    /// so an open vessel can be full. Never saved.
+    upright: bool,
     /// Set before issuing imported gear, including on a parked map.
     pub(super) exact_wrecks: bool,
+    /// Construction only. The start of a save from before garments could
+    /// share a layer, which dressed everybody by the older rule.
+    single_layers: bool,
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
@@ -393,8 +442,10 @@ pub(super) struct Items {
     batches: batch_index::BatchIndex,
     /// Monotonic token generator for `BatchIndex::stamp` (transient, never serialized).
     next_ground_id: u64,
-    /// Batch start ids with `position.is_none()`, kept in ascending id order.
-    pub(super) carried_batches: BTreeSet<u64>,
+    /// The batches with `position.is_none()`.
+    carried: Carried,
+    /// Derived from the items, never saved.
+    sums: Sums,
     /// Solid items inside other items.
     nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
@@ -404,8 +455,11 @@ pub(super) struct Items {
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
+    /// A profession can put a non-weapon in hand. Rebuilt from the original
+    /// outfit on load, so only this physical copy gets that permission.
+    profession_tool: Option<(u64, Item)>,
     attack: Option<String>,
-    ammo: ammunition::Ammunition,
+    ammo: Tracked<ammunition::Ammunition>,
     found: Vec<found::Found>,
     craft: Option<crate::crafting::CraftActivity>,
     /// What the current craft holds, from wave 2 on.
@@ -418,9 +472,9 @@ pub(super) struct Items {
     /// monster::to_item damage, label and SPAWN_FRIENDLY of one robot item.
     robot_items: BTreeMap<u64, crate::character::RobotItemState>,
     /// All other state that belongs to a single physical item.
-    native: native::NativeStates,
+    native: Tracked<native::NativeStates>,
     /// Remaining servings or loose rounds in an opened pack.
-    portions: BTreeMap<u64, u16>,
+    portions: Tracked<BTreeMap<u64, u16>>,
     pub(super) worn: Worn,
 }
 
@@ -448,9 +502,49 @@ impl Items {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
+    /// Every carried outer batch in id order (`batch.position.is_none()`).
+    pub(super) fn carried_batch_entries(&self) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        self.carried
+            .ids()
+            .filter_map(|first| Some((first, *self.batches.get(&first)?)))
+    }
+
+    /// Those of them whose type `keep` accepts, without a look at the others.
+    pub(super) fn carried_of(
+        &self,
+        keep: impl Fn(Item) -> bool,
+    ) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        let ids = self.carried.of(keep).into_iter();
+        ids.map(|first| (first, self.batches[&first]))
+    }
+
+    /// Whether anything of a type that `keep` accepts is carried.
+    pub(super) fn carries_kind(&self, keep: impl Fn(Item) -> bool) -> bool {
+        self.carried.kinds().any(keep)
+    }
+
+    /// The types on the active map, once for each square.
+    pub(super) fn ground_kinds(&self) -> impl Iterator<Item = Item> + '_ {
+        let tiles = self.ground.values();
+        tiles.flat_map(|tile| tile.stacks.iter().map(|&(kind, _)| kind))
+    }
+
+    /// Change the type of a unit that has a batch of its own. The stacks and
+    /// the quantities are up to the caller.
+    pub(in crate::world) fn retype(&mut self, id: u64, to: Item) -> &mut Batch {
+        let batch = *self.isolate(id);
+        if batch.position.is_none() {
+            self.carried.retype(id, batch.kind, to);
+        }
+        let batch = self.isolate(id);
+        batch.kind = to;
+        batch
+    }
+
     /// Sum of carried outer counts across item kinds satisfying `pred`.
     /// Uses `quantities` so callers skip scanning all zone batches when none
     /// are carried, while staying in sync with direct `holsters.rs` moves.
+    #[cfg(test)]
     pub(in crate::world) fn carried_quantity_sum(&self, pred: impl Fn(Item) -> bool) -> u32 {
         self.quantities
             .iter()
@@ -515,30 +609,28 @@ impl Items {
             if before > 0 {
                 self.batches.insert(first, segment(before));
             } else {
-                self.unindex_batch(first, batch.position);
+                self.unindex_batch(first, batch.kind, batch.position);
             }
             if after > 0 {
                 self.batches.insert(id + 1, segment(after));
-                self.index_batch(id + 1, batch.position);
+                self.index_batch(id + 1, batch.kind, batch.position);
             }
             self.batches.insert(id, segment(1));
-            self.index_batch(id, batch.position);
+            self.index_batch(id, batch.kind, batch.position);
         }
         self.batches.get_mut(&id).expect("isolated item")
     }
 
-    pub(super) fn index_batch(&mut self, id: u64, position: Option<Point>) {
+    pub(super) fn index_batch(&mut self, id: u64, kind: Item, position: Option<Point>) {
         match position {
             Some(pos) => {
                 self.ground.entry(pos).or_default().batches.insert(id);
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, kind),
         }
     }
 
-    pub(super) fn unindex_batch(&mut self, id: u64, position: Option<Point>) {
+    pub(super) fn unindex_batch(&mut self, id: u64, kind: Item, position: Option<Point>) {
         match position {
             Some(pos) => {
                 if let Some(tile) = self.ground.get_mut(&pos) {
@@ -548,13 +640,11 @@ impl Items {
                     }
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, kind),
         }
     }
 
-    /// Insert a new batch id into `batches` and update `ground` / `carried_batches`.
+    /// Insert a new batch id into `batches` and update `ground` / `carried`.
     pub(super) fn insert_batch(&mut self, id: u64, batch: Batch) {
         let previous = self.batches.insert(id, batch);
         debug_assert!(previous.is_none(), "duplicate batch id {id}");
@@ -566,13 +656,11 @@ impl Items {
                     u32::from(batch.count),
                 );
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, batch.kind),
         }
     }
 
-    /// Remove a batch id from `batches` and update `ground` / `carried_batches`.
+    /// Remove a batch id from `batches` and update `ground` / `carried`.
     pub(super) fn remove_batch(&mut self, id: u64) -> Option<Batch> {
         let batch = self.batches.remove(&id)?;
         match batch.position {
@@ -583,9 +671,7 @@ impl Items {
                     self.ground.remove(&pos);
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, batch.kind),
         }
         Some(batch)
     }
@@ -607,9 +693,7 @@ impl Items {
                     self.ground.remove(&pos);
                 }
             }
-            None => {
-                self.carried_batches.remove(&id);
-            }
+            None => self.carried.remove(id, kind),
         }
         match to {
             Some(pos) => {
@@ -618,9 +702,7 @@ impl Items {
                     .or_default()
                     .insert_batch(id, kind, count);
             }
-            None => {
-                self.carried_batches.insert(id);
-            }
+            None => self.carried.insert(id, kind),
         }
         Some(from)
     }
@@ -632,16 +714,19 @@ impl Items {
             .flat_map(|tile| tile.batches.iter().map(|&id| (id, self.batches[&id])))
     }
 
-    /// Assert that `carried_batches` and all `GroundTile::batches` partition
+    /// Assert that `carried` and all `GroundTile::batches` partition
     /// `self.batches`, and that each tile's stacks equal its batch sums.
     #[cfg(test)]
     pub(in crate::world) fn assert_partition(&self) {
         let mut seen = BTreeSet::new();
-        for &id in &self.carried_batches {
+        let mut kinds = Carried::default();
+        for id in self.carried.ids() {
             let batch = self.batches.get(&id).expect("carried batch exists");
+            kinds.insert(id, batch.kind);
             assert_eq!(batch.position, None, "carried batch {id} has position");
             assert!(seen.insert(id), "duplicate batch {id}");
         }
+        assert_eq!(self.carried, kinds, "carried types mismatch");
         for (&pos, tile) in &self.ground {
             assert!(!tile.is_empty(), "empty ground tile at {pos:?}");
             let mut expected = Vec::new();
@@ -735,7 +820,7 @@ impl Items {
                 kept_batches.insert(id);
             } else {
                 batch.position = None;
-                self.carried_batches.insert(id);
+                self.carried.insert(id, batch.kind);
                 Self::add_to_stacks(&mut stacks, batch.kind, u32::from(batch.count));
                 ids.push(id);
             }
@@ -788,8 +873,12 @@ impl Items {
             quantities.carried -= 1;
         }
         if empty {
+            // The last bite or dose of what the hands hold leaves them empty.
+            if self.weapon == Some(first) {
+                self.equip_weapon(None);
+            }
             self.batches.remove(&first);
-            self.unindex_batch(first, position);
+            self.unindex_batch(first, kind, position);
             self.end_nested(first);
             self.forget(first);
         }
@@ -959,9 +1048,20 @@ impl World<'_> {
     /// Transfer one item placement, using its local coordinates and raw quantity.
     /// A monster can have the same string id as an item in a separate namespace.
     pub fn place_spawn(&mut self, spawn: &Spawn) -> Result<()> {
+        ensure!(
+            spawn.position != self.player,
+            "invalid item position {:?}",
+            spawn.position
+        );
+        self.place_generated_spawn(spawn)
+    }
+
+    /// A newly drawn area only has a provisional player square. Its original
+    /// loot must survive until the survivor or a stair landing is placed.
+    pub(super) fn place_generated_spawn(&mut self, spawn: &Spawn) -> Result<()> {
         ensure!(spawn.kind == SpawnKind::Item, "expected an item placement");
         let first = self.items.last_id;
-        self.place_item_by_id(spawn.position, &spawn.id, spawn.count)?;
+        self.place_ground_by_id(spawn.position, &spawn.id, spawn.count)?;
         self.apply_spawn_modifiers(first + 1, spawn)
     }
 
@@ -971,13 +1071,18 @@ impl World<'_> {
 
     /// Accept a mapgen quantity only if every unit can be represented in play.
     pub fn place_item_by_id(&mut self, pos: Point, id: &str, count: u32) -> Result<()> {
+        ensure!(pos != self.player, "invalid item position {pos:?}");
+        self.place_ground_by_id(pos, id, count)
+    }
+
+    fn place_ground_by_id(&mut self, pos: Point, id: &str, count: u32) -> Result<()> {
         let item = self
             .map
             .catalog()
             .item_kind(id)
             .with_context(|| format!("unknown item {id}"))?;
         let count = u16::try_from(count).with_context(|| format!("too many {id} items"))?;
-        self.place_item(pos, item, count)
+        self.place_ground_stack(pos, item, count)
     }
 
     /// Return the newly assigned physical id so a scenario can initialize
@@ -1002,10 +1107,12 @@ impl World<'_> {
         let catalog = self.map.catalog();
         let liquid = catalog.definition_for_item(item).is_some_and(|d| d.liquid);
         ensure!(
-            self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
-                && (cell.terrain.cost > 0
-                    || has_flag(cell, "PLACE_ITEM")
-                    || liquid && stores_fuel(&cell.terrain.id))),
+            self.map
+                .at(pos)
+                .is_some_and(|cell| self.has_floor(cell, pos)
+                    && (cell.terrain.cost > 0
+                        || has_flag(cell, "PLACE_ITEM")
+                        || liquid && stores_fuel(&cell.terrain.id))),
             "invalid item position {pos:?}"
         );
         match item {
@@ -1209,7 +1316,7 @@ impl World<'_> {
             && self
                 .map
                 .at(pos)
-                .is_some_and(|cell| self.map.supported(cell) && !has_flag(cell, "NOITEM"))
+                .is_some_and(|cell| self.has_floor(cell, pos) && !has_flag(cell, "NOITEM"))
     }
 
     /// What monster::to_item wrote on this inactive robot item, if anything.
@@ -1268,7 +1375,7 @@ impl World<'_> {
                 batch.instance(id, items.equipped(id))
             })
         };
-        let carried = items.carried_batches.iter().copied().flat_map(expand);
+        let carried = items.carried.ids().flat_map(expand);
         let player = self.player;
         let ground = include_ground
             .then(|| {
@@ -1413,7 +1520,15 @@ impl World<'_> {
             .items
             .batches
             .iter()
-            .filter(|(&first, b)| b.carried(item) && !self.items.equipped(first))
+            .filter(|(_, b)| b.carried(item))
+            .filter(|&(&first, _)| !self.items.equipped(first))
+            // What the hands hold goes last.
+            .chain(
+                self.items
+                    .batches
+                    .iter()
+                    .filter(|&(&first, b)| b.carried(item) && self.uses_held(first)),
+            )
             .find_map(|(&first, b)| {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
@@ -1433,7 +1548,7 @@ impl World<'_> {
         true
     }
 
-    fn limited_inventory(&self) -> bool {
+    pub(super) fn limited_inventory(&self) -> bool {
         self.manual_pickup && self.survivor.is_some()
     }
 
@@ -1453,6 +1568,9 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let kind = item.kind;
+        if self.holds_standing_drink(id) {
+            return Outcome::NeedsContainer;
+        }
         if self.limited_inventory() {
             // Custom shelter supplies can include loose bionic weapons or files.
             // Taking one would permanently occupy the survivor's limited pockets.
@@ -1461,25 +1579,26 @@ impl World<'_> {
             }
             let load = self.load();
             let (weight, volume) = self.dimensions(item);
-            if !load.can_lift(weight, self.dangerous_pickups) {
+            if !load.can_lift(weight, self.lifts_overload()) {
                 return Outcome::TooHeavy;
             }
-            if !load.can_store(weight, volume, self.dangerous_pickups) {
+            if !load.can_store(weight, volume, self.lifts_overload()) {
                 let slot = if self.weapon().is_none()
                     && self.mech_weapon().is_none()
-                    && self.weapon_stats(kind).is_some()
+                    && self.is_weapon_instance(id, kind)
                 {
                     Outcome::Wielded(kind)
                 } else if self
-                    .armor_stats(kind)
-                    .is_some_and(|armor| self.free_armor_slot(kind, armor))
-                    && self.wear_denial_of(kind).is_none()
+                    .armor_instance_stats(id)
+                    .is_some_and(|armor| self.free_armor_slot_for(id, kind, armor))
+                    && self.wear_denial_for(id, kind).is_none()
                 {
                     Outcome::Worn(kind)
                 } else {
                     return Outcome::NoStorage;
                 };
-                return if self.incompatible_gear(item) {
+                let worn = matches!(slot, Outcome::Worn(_));
+                return if self.incompatible_gear(item) && !(worn && self.has_sling(id)) {
                     Outcome::HandsBusy
                 } else {
                     slot
@@ -1491,31 +1610,42 @@ impl World<'_> {
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         let preview = self.pickup_preview(id);
+        self.finish_pickup(id, preview, false)
+    }
+
+    fn finish_pickup(&mut self, id: u64, preview: Outcome, keeps: bool) -> Outcome {
         let worn = matches!(preview, Outcome::Worn(_));
+        let held = self.weapon_instance();
         match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
-            Outcome::Worn(kind) => {
-                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
+            Outcome::Worn(_) => {
+                self.items.worn =
+                    self.wearing(id, self.armor_instance_stats(id).expect("wearable pickup"))
             }
             Outcome::PickedUp(_) => {}
             failure => return failure,
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
-        self.spill_bucket(id, self.player);
+        if !keeps {
+            self.spill_bucket(id, self.player);
+        }
+        self.put_away_drink(id);
+        if let Some(old) = held {
+            self.put_away_drink(old);
+        }
         if worn {
             self.put_on(id);
         }
-        self.last_pickups.push((item.kind, u32::from(item.count)));
+        self.last_pickups.push((item.kind, self.pickup_units(item)));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
 
-    pub(super) fn collect(&mut self, item: ItemInstance) {
+    pub(in crate::world) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
         let ItemInstance { kind, count, .. } = item;
-        self.items.isolate(id);
-        self.items.move_batch_to(id, None);
+        self.put_unit(id, None);
         self.items
             .quantities
             .get_mut(&kind)
@@ -1533,7 +1663,8 @@ impl World<'_> {
             return Err(Outcome::CannotDrop);
         }
         if item.equipped
-            && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
+            && self.weapon_instance() != Some(id)
+            && (self.armor_instance_stats(id).is_some() || self.splint_kind(item.kind).is_some())
         {
             if self.limited_inventory()
                 && !self.fits_equipment(
@@ -1554,6 +1685,48 @@ impl World<'_> {
         }
         item.count = count;
         Ok(self.handling_moves(item))
+    }
+
+    /// A drop that the player asked for. Remember what BN's sentence about it
+    /// has to know.
+    pub(super) fn drop_on_purpose(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let note = self.instance(id).map(|it| {
+            // As in `place_carried`, a part of a stack gets the next id.
+            let (id, units) = if count < it.count {
+                (self.items.last_id.saturating_add(1), count.into())
+            } else {
+                (id, self.pickup_units(it))
+            };
+            DropNote {
+                id,
+                units,
+                at: position,
+                began: self.elapsed_moves,
+                several: false,
+            }
+        });
+        let outcome = self.drop_item(id, count, position);
+        if matches!(outcome, Outcome::Dropped(_)) {
+            self.last_drop = note;
+        }
+        outcome
+    }
+
+    /// What the last action put down, if it was a drop.
+    pub fn last_drop(&self) -> Option<DropNote> {
+        self.last_drop
+    }
+
+    /// BN `drop_on_map` tells about all items of one turn in one sentence.
+    /// Count the drop before the last one, of the same type or not, with it.
+    pub fn join_last_drop(&mut self, earlier: DropNote, same_type: bool) {
+        if let Some(note) = &mut self.last_drop {
+            *note = DropNote {
+                units: earlier.units.saturating_add(note.units),
+                several: earlier.several || !same_type,
+                ..earlier
+            };
+        }
     }
 
     /// After drop_cost validates the item, check the destination and keep the
@@ -1620,8 +1793,7 @@ impl World<'_> {
                 },
             );
         } else {
-            self.items.isolate(id);
-            self.items.move_batch_to(id, Some(position));
+            self.put_unit(id, Some(position));
             if self.items.weapon == Some(id) {
                 self.items.equip_weapon(None);
             }
@@ -1632,10 +1804,12 @@ impl World<'_> {
             .get_mut(&kind)
             .expect("carried item")
             .carried -= u32::from(count);
+        self.part_pile(id);
         Outcome::Dropped(kind)
     }
 
-    fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
+    /// The copy that the shortcut for this kind takes or puts away.
+    pub fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
         if self.hp == 0
             || matches!(item, Item::Battery | Item::Bandage)
             || (matches!(item, Item::Dynamic(_))
@@ -1690,11 +1864,40 @@ impl World<'_> {
         else {
             return Outcome::Blocked;
         };
-        let kind = item.kind;
+        let outcome = self.gear_change_of(item, false);
+        self.with_whole_pile(id, outcome, |view| view.gear_change(id))
+    }
+
+    /// The same for the `w` of BN: a garment goes into the hands and not onto
+    /// the body, also one that is worn now.
+    pub fn wield_change(&self, id: u64) -> Outcome {
+        self.instance(id)
+            .filter(|item| self.hp > 0 && item.position.is_none())
+            .map_or(Outcome::Blocked, |item| {
+                let outcome = self.gear_change_of(item, true);
+                self.with_whole_pile(id, outcome, |view| view.wield_change(id))
+            })
+    }
+
+    /// Whether the shortcut puts this kind on although hands can hold it.
+    pub fn goes_on_body(&self, kind: Item) -> bool {
+        self.weapon_stats(kind).is_none()
+            && (self.armor_stats(kind).is_some() || self.splint_kind(kind).is_some())
+    }
+
+    fn gear_change_of(&self, item: ItemInstance, hold: bool) -> Outcome {
+        let ItemInstance { id, kind, .. } = item;
+        let garment = self.goes_on_body(kind);
+        let wieldable = self.weapon_instance() == Some(id)
+            || self.can_wield_instance(id, kind) && (hold || !garment);
+        let slung = item.equipped && self.has_sling(id);
+        if wieldable && (garment || slung) && self.weapon_instance() != Some(id) {
+            return self.garment_in_hand(item);
+        }
         // Cuffs on the wrists stay, and nothing else can be taken in hand.
         if self
             .cuffs_locked()
-            .is_some_and(|cuffs| cuffs == id || self.weapon_stats(kind).is_some())
+            .is_some_and(|cuffs| cuffs == id || wieldable)
         {
             return Outcome::HandsBusy;
         }
@@ -1709,7 +1912,7 @@ impl World<'_> {
             return Outcome::HandsBusy;
         }
         let next = (!item.equipped).then_some(id);
-        if self.weapon_stats(kind).is_some() {
+        if wieldable {
             if self.implant_weapon().is_some() || self.mech_weapon().is_some() {
                 return Outcome::HandsBusy;
             }
@@ -1762,12 +1965,82 @@ impl World<'_> {
         }
     }
 
+    /// Whether a garment of the bag or of the body can go into the hands.
+    fn garment_in_hand(&self, item: ItemInstance) -> Outcome {
+        let ItemInstance { id, kind, .. } = item;
+        if self.cuffs_locked().is_some()
+            || self.implant_weapon().is_some()
+            || self.mech_weapon().is_some()
+        {
+            return Outcome::HandsBusy;
+        }
+        if item.equipped && self.wear_denial(id).is_some() {
+            return Outcome::Blocked;
+        }
+        // The shield that goes into the hands no longer hinders them.
+        let hindered = self.hinders_hands_without(Some(id));
+        if hindered && self.is_two_handed(id) {
+            return Outcome::HandsBusy;
+        }
+        let worn = self.items.worn.without(id);
+        if self.limited_inventory() && !self.fits_equipment(Some(id), &worn, None) {
+            // BN puts the old weapon away first. What the pockets of the
+            // garment held falls to the ground after it comes off.
+            let falls = item.equipped
+                && self.in_wave(gates::ITEMS_UNDRESS_TUMBLE)
+                && self.can_drop_at(self.player)
+                && (self.weapon_instance().is_none()
+                    || self.fits_equipment(Some(id), &self.items.worn, None));
+            if !falls {
+                return Outcome::NoStorage;
+            }
+        }
+        Outcome::Wielded(kind)
+    }
+
+    /// Moves of `Character::item_handling_cost` for a change of what the hands
+    /// hold: what they put away, and then what they take. None in older games,
+    /// where each change is one second.
+    pub(super) fn hand_moves(&self, id: u64, outcome: Outcome) -> Option<u32> {
+        if !self.in_wave(crate::world::gates::ITEMS_WIELD_ANY) {
+            return None;
+        }
+        let old = self.weapon_instance().and_then(|old| self.instance(old));
+        let stowed = old.map_or(0, |old| self.handling_moves(old));
+        match outcome {
+            Outcome::Stowed(_) => Some(stowed),
+            Outcome::Wielded(_) => Some(stowed + self.wield_moves(self.instance(id)?)),
+            _ => None,
+        }
+    }
+
     pub(super) fn toggle_instance(&mut self, id: u64) -> Outcome {
-        let outcome = self.gear_change(id);
+        self.change_gear(id, self.gear_change(id))
+    }
+
+    /// Take a carried or worn thing in hand, or put the one there away.
+    pub(super) fn wield_any(&mut self, id: u64) -> Outcome {
+        self.change_gear(id, self.wield_change(id))
+    }
+
+    pub(super) fn change_gear(&mut self, id: u64, outcome: Outcome) -> Outcome {
+        let held = self.weapon_instance();
+        let mut undressed = false;
         match outcome {
             Outcome::Wielded(_) => {
                 #[cfg(feature = "lua")]
                 let old_weapon = self.weapon_instance();
+                undressed = self.items.worn.ids().any(|worn| worn == id);
+                if undressed {
+                    #[cfg(feature = "lua")]
+                    if !self.lua_try_takeoff(id) {
+                        return Outcome::Blocked;
+                    }
+                    self.items.worn.remove(id);
+                    self.took_off(id);
+                    #[cfg(feature = "lua")]
+                    self.lua_on_item_takeoff(id);
+                }
                 self.items.isolate(id);
                 self.items.equip_weapon(Some(id));
                 #[cfg(feature = "lua")]
@@ -1787,7 +2060,7 @@ impl World<'_> {
                 let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = match self.splint_place(kind) {
                     Some(limb) => self.items.worn.splinted_with(id, limb),
-                    None => self.wearing(id, self.armor_stats(kind).expect("wearable item")),
+                    None => self.wearing(id, self.armor_instance_stats(id).expect("wearable item")),
                 };
                 for old in before {
                     if !self.worn_armor_ids().any(|it| it == old) {
@@ -1802,6 +2075,7 @@ impl World<'_> {
             }
             Outcome::Stowed(_) => {
                 self.items.equip_weapon(None);
+                self.spill_stowed(id);
                 #[cfg(feature = "lua")]
                 self.lua_on_unwield(id);
             }
@@ -1817,7 +2091,23 @@ impl World<'_> {
             }
             _ => {}
         }
+        if let Some(old) = held {
+            self.put_away_drink(old);
+            if self.weapon_instance() != Some(old) {
+                self.part_pile(old);
+            }
+        }
+        if undressed && self.in_wave(gates::ITEMS_UNDRESS_TUMBLE) {
+            self.let_tumble();
+        }
         outcome
+    }
+
+    /// BN `item::count`: the charges of what counts by charges, such as loose
+    /// nails, else the pieces.
+    pub fn pickup_units(&self, it: ItemInstance) -> u32 {
+        let charges = self.pack_charges_for(it);
+        charges.map_or(it.count, |n| n.max(1)).into()
     }
 
     /// Remember which of the items `ids`, just picked up, differ from others
@@ -1884,6 +2174,53 @@ impl World<'_> {
         self.armor_instance().map(|id| self.items.batches[&id].kind)
     }
 
+    /// Whether this copy is a weapon, or the tool that the profession holds.
+    fn is_weapon_instance(&self, id: u64, kind: Item) -> bool {
+        match self.items.profession_tool {
+            Some((issued, tool)) if tool == kind => id == issued,
+            _ => self.weapon_stats(kind).is_some(),
+        }
+    }
+
+    /// Whether the hands can hold it.
+    fn can_wield_instance(&self, id: u64, kind: Item) -> bool {
+        self.is_weapon_instance(id, kind) || self.any_grip(kind).is_some()
+    }
+
+    /// BN `Character::can_wield` keeps only liquids out of the hands. A thing
+    /// that never leaves the body has its own rules.
+    pub(super) fn any_grip(&self, kind: Item) -> Option<(WeaponStats, crate::DurabilityStats)> {
+        (self.in_wave(crate::world::gates::ITEMS_WIELD_ANY) && !self.needs_container(kind))
+            .then(|| self.map.catalog().any_grip(kind))?
+    }
+
+    /// The figures of a blow with this kind in the hands, weapon or not.
+    /// [`World::weapon_stats`] answers only for what counts as a weapon.
+    pub fn grip_stats(&self, kind: Item) -> Option<WeaponStats> {
+        self.weapon_stats(kind)
+            .or_else(|| self.any_grip(kind).map(|grip| grip.0))
+    }
+
+    /// Whether this is in the hands of a game where they give what they hold
+    /// like the bag does.
+    pub(in crate::world) fn uses_held(&self, id: u64) -> bool {
+        self.items.weapon == Some(id) && self.in_wave(crate::world::gates::ITEMS_WIELD_ANY)
+    }
+
+    /// Whether the survivor can use this up or give it away: it is in the bag
+    /// or in the hands. BN searches both.
+    pub(in crate::world) fn in_bag_or_hand(&self, it: &ItemInstance) -> bool {
+        it.position.is_none() && (!it.equipped || self.uses_held(it.id))
+    }
+
+    fn held_tool_stats(&self, item: Item) -> Option<WeaponStats> {
+        let def = self.item_definition(item)?;
+        if def.liquid || def.volume_ml <= 0 {
+            return None;
+        }
+        WeaponStats::melee(def, false).ok()
+    }
+
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
         if self.fist_gear {
             if let Some((stats, _)) = self.item_definition(item)?.fist_weapon {
@@ -1928,21 +2265,15 @@ impl World<'_> {
             self.map.catalog().weapon_stats(item)
         }
         .or_else(|| self.held_part(item).map(|part| part.0))
+        .or_else(|| {
+            let (_, tool) = self.items.profession_tool?;
+            (item == tool).then(|| self.held_tool_stats(item))?
+        })
     }
 
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {
         let n = self.tool_charges(id).expect("checked tool");
         self.items.isolate(id).stored_charges = Some(n - charges);
-    }
-
-    pub(in crate::world) fn add_tool_charges(&mut self, id: u64, added: u32, capacity: u32) -> u32 {
-        let current = self
-            .tool_charges(id)
-            .or_else(|| self.battery(id).map(|b| b.charges))
-            .unwrap_or(0);
-        let next = current.saturating_add(added).min(capacity);
-        self.items.isolate(id).stored_charges = Some(next);
-        next
     }
 
     pub fn armor_protection(&self, item: Item) -> Option<u16> {
@@ -2023,10 +2354,8 @@ impl World<'_> {
     }
 
     fn equipped_weapon_stats(&self) -> Option<WeaponStats> {
-        self.weapon().map(|item| {
-            self.weapon_stats(item)
-                .expect("placed weapon requires stats")
-        })
+        // In older games a garment that the hands hold has no figures.
+        self.weapon().and_then(|item| self.grip_stats(item))
     }
 
     /// Damage per strike before limiting the hit to the target's remaining HP.
@@ -2062,10 +2391,9 @@ impl World<'_> {
                 })
                 .fold(0, u16::saturating_add);
         }
-        self.armor().map_or(0, |item| {
-            self.armor_protection(item)
-                .expect("placed armor requires stats")
-        })
+        self.armor_instance()
+            .and_then(|id| self.armor_instance_stats(id))
+            .map_or(0, |stats| stats.protection)
     }
 }
 

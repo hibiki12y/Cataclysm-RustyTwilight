@@ -82,6 +82,13 @@ pub struct RobotCard {
 
 impl Monster<'_> {
     fn native_allegiance(&self) -> Allegiance {
+        if self.starting_pet {
+            return Allegiance {
+                friendly: true,
+                pet: Some(1),
+                paid_until: None,
+            };
+        }
         if let Some(origin) = self.offspring {
             return Allegiance {
                 friendly: origin.friendly(),
@@ -224,7 +231,7 @@ impl World<'_> {
     fn robot_target(&self, dir: Direction) -> Option<usize> {
         let index = self.examined_robot(dir)?;
         let m = &self.zombies[index];
-        (m.summon.is_none() && m.robot_controls()).then_some(index)
+        (!m.is_passing() && m.robot_controls()).then_some(index)
     }
 
     fn security_card(&self, id: &str) -> Option<u64> {
@@ -288,6 +295,20 @@ impl World<'_> {
 
     pub(in crate::world) fn validate_allegiance(&self, m: &Monster<'_>) -> Result<()> {
         if let Some(state) = m.timers.allegiance {
+            // BN `robot_control_finish` makes any robot a friend, and gives
+            // only a mech the `pet` effect.
+            let overridden = Allegiance {
+                friendly: true,
+                pet: m.has_monster_flag("RIDEABLE_MECH").then_some(1),
+                paid_until: None,
+            };
+            if self.in_wave(crate::gates::F_SITE_WORK)
+                && m.electronic()
+                && m.summon.is_none()
+                && state == overridden
+            {
+                return Ok(());
+            }
             ensure!(
                 self.native_robot_controls_enabled()
                     && m.summon.is_none()

@@ -1,5 +1,6 @@
 //! BN monster group draws with and without a population budget. See src/mongroup.cpp.
-//! Project the group table at BN's default start (spring, 08:00 on the day of the cataclysm).
+//! Project the group table on the first day of the world. BN's default start is a day of spring
+//! at 08:00 on the day of the cataclysm.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,28 +9,102 @@ use serde::Deserialize;
 
 use super::spawn::{Range, SpawnRolls};
 use super::{check_cycles, Spawn, SpawnKind};
-use crate::{random::Random, Catalog, Point};
+use crate::{random::Random, Catalog, GameOptions, Point, Season};
 
-#[derive(Debug, Default)]
+const DAY: f64 = 24. * 3600.;
+
+/// The time that decides which entries of a group count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FirstDay {
+    /// Seconds since the cataclysm.
+    since: f64,
+    /// MONSTER_UPGRADE_FACTOR, which BN also applies to `starts` and `ends`.
+    factor: f64,
+    season: Season,
+}
+
+impl Default for FirstDay {
+    fn default() -> Self {
+        Self {
+            since: DAY / 3.,
+            factor: 2.,
+            season: Season::Spring,
+        }
+    }
+}
+
+impl FirstDay {
+    /// Only what the player chose counts. The season of a random day stays spring, as does the
+    /// time of day, because the table never changes during a game.
+    pub(crate) fn of(options: &GameOptions) -> Self {
+        let mut first = Self::default();
+        if let Some(days) = options.asked_int("SPAWN_DELAY", false) {
+            first.since += days as f64 * DAY;
+        }
+        if let Some(factor) = options.asked_number("MONSTER_UPGRADE_FACTOR", false) {
+            first.factor = factor;
+        }
+        if let Some(day) = options
+            .asked_int("INITIAL_DAY", false)
+            .filter(|&day| day >= 0)
+        {
+            let length = options.asked_int("SEASON_LENGTH", false).unwrap_or(30);
+            first.season = match day / length % 4 {
+                0 => Season::Spring,
+                1 => Season::Summer,
+                2 => Season::Autumn,
+                _ => Season::Winter,
+            };
+        }
+        first
+    }
+}
+
+/// When an entry counts, as seconds after the cataclysm and as seasons. An `end` of 0 is never.
+#[derive(Clone, Debug, Default)]
+struct Window {
+    starts: u64,
+    ends: u64,
+    /// No season is every season.
+    seasons: Vec<Season>,
+    /// Neither a time of day nor one without DAY.
+    by_day: bool,
+}
+
+impl Window {
+    fn open(&self, now: &FirstDay) -> bool {
+        let [starts, ends] = [self.starts, self.ends].map(|time| time as f64 * now.factor);
+        starts < now.since
+            && (ends == 0. || ends > now.since)
+            && (self.seasons.is_empty() || self.seasons.contains(&now.season))
+            && self.by_day
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct MonsterGroups(BTreeMap<String, Group>);
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Group {
+    is_animal: bool,
     fallback: Option<String>,
     total: u64,
     frequencies: u64,
     entries: Vec<Member>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Member {
+    /// `listed`, or 0 on a day that the window excludes.
     frequency: u32,
+    listed: u32,
+    window: Window,
     target: Target,
     pack_size: Range,
     cost_multiplier: u32,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 enum Target {
     Monster(String),
     Group(String),
@@ -42,6 +117,7 @@ struct Record {
     #[serde(default, rename = "override")]
     replace: bool,
     default: Option<String>,
+    is_animal: Option<bool>,
     freq_total: Option<u32>,
     #[serde(default)]
     auto_total: bool,
@@ -96,37 +172,31 @@ impl Time {
 }
 
 impl Entry {
-    fn active(&self) -> Result<bool> {
-        // BN scales starts and ends by the default MONSTER_UPGRADE_FACTOR (2.0).
-        let now = 8 * 3600;
-        let starts = self
-            .starts
-            .as_ref()
-            .map(Time::seconds)
-            .transpose()?
-            .unwrap_or(0);
-        let ends = self
-            .ends
-            .as_ref()
-            .map(Time::seconds)
-            .transpose()?
-            .unwrap_or(0);
-        let matches = |allowed: &[&str], current: &str| {
-            !self
-                .conditions
-                .iter()
-                .any(|c| allowed.contains(&c.as_str()))
-                || self.conditions.iter().any(|c| c == current)
-        };
-        Ok(starts * 2 < now
-            && (ends == 0 || ends * 2 > now)
-            && matches(&["SPRING", "SUMMER", "AUTUMN", "WINTER"], "SPRING")
-            && matches(&["DAY", "NIGHT", "DAWN", "DUSK"], "DAY"))
+    fn window(&self) -> Result<Window> {
+        let seconds = |time: &Option<Time>| time.as_ref().map_or(Ok(0), Time::seconds);
+        let named = |name: &str| self.conditions.iter().any(|c| c == name);
+        let seasons = [
+            ("SPRING", Season::Spring),
+            ("SUMMER", Season::Summer),
+            ("AUTUMN", Season::Autumn),
+            ("WINTER", Season::Winter),
+        ];
+        Ok(Window {
+            starts: seconds(&self.starts)?,
+            ends: seconds(&self.ends)?,
+            seasons: (seasons.into_iter())
+                .filter_map(|(name, season)| named(name).then_some(season))
+                .collect(),
+            by_day: named("DAY") || !["NIGHT", "DAWN", "DUSK"].into_iter().any(named),
+        })
     }
 }
 
 impl Group {
     fn load(&mut self, record: Record) -> Result<()> {
+        if let Some(animal) = record.is_animal {
+            self.is_animal = animal;
+        }
         if let Some(id) = record.default {
             self.fallback = (id != "mon_null").then_some(id);
         }
@@ -141,7 +211,7 @@ impl Group {
                 _ => bail!("expected exactly one of freq and weight"),
             };
             self.frequencies += u64::from(frequency);
-            let active = entry.active()?;
+            let window = entry.window()?;
             let [min, max] = entry.pack_size.unwrap_or([1, 1]);
             ensure!(min <= max, "invalid monster group pack_size");
             let target = match (entry.monster, entry.monster_group) {
@@ -152,7 +222,13 @@ impl Group {
             // GetResultFromGroup only rolls packs when the maximum exceeds one.
             // In particular GROUP_WATER_TOWER_TANK's [0, 1] always contributes one.
             self.entries.push(Member {
-                frequency: if active { frequency } else { 0 },
+                frequency: if window.open(&FirstDay::default()) {
+                    frequency
+                } else {
+                    0
+                },
+                listed: frequency,
+                window,
                 target,
                 pack_size: if max > 1 {
                     Range::Pair([min, max])
@@ -202,6 +278,19 @@ impl Group {
 }
 
 impl MonsterGroups {
+    /// The same table on another first day.
+    pub(crate) fn at(&self, now: &FirstDay) -> Self {
+        let mut groups = self.clone();
+        for member in groups.0.values_mut().flat_map(|group| &mut group.entries) {
+            member.frequency = if member.window.open(now) {
+                member.listed
+            } else {
+                0
+            };
+        }
+        groups
+    }
+
     pub(crate) fn add(&mut self, text: &str) -> Result<()> {
         let record: Record = serde_json::from_str(text)?;
         ensure!(!record.id.is_empty(), "empty monster group id");
@@ -285,6 +374,10 @@ impl MonsterGroups {
                 .filter(|&(_, frequency)| frequency > 0)
                 .collect()
         })
+    }
+
+    pub(crate) fn is_animal(&self, id: &str) -> bool {
+        self.0.get(id).is_some_and(|group| group.is_animal)
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {
@@ -472,6 +565,42 @@ mod tests {
             })
             .collect();
         assert_eq!(tickets, ["mon_b", "mon_b", "mon_a", "-", "-", "-", "-"]);
+    }
+
+    /// A world can start long after the cataclysm or in another season, and the pace of
+    /// evolution stretches the times of the entries. List the entries that count then, and
+    /// check that the table of the usual start comes back unchanged.
+    #[test]
+    fn a_later_start_opens_other_entries() {
+        let mut groups = MonsterGroups::default();
+        groups
+            .add(
+                r#"{"name":"wild","monsters":[
+            {"monster":"mon_a","weight":1,"ends":"10 days"},
+            {"monster":"mon_a","weight":2,"starts":"30 days"},
+            {"monster":"mon_a","weight":4,"conditions":["WINTER"]},
+            {"monster":"mon_a","weight":8}]}"#,
+            )
+            .unwrap();
+        let open = |groups: &MonsterGroups| -> u32 {
+            groups.0["wild"].entries.iter().map(|m| m.frequency).sum()
+        };
+        assert_eq!(open(&groups), 1 + 8);
+        let on = |days: f64, factor: f64, season: Season| {
+            let since = days * DAY;
+            groups.at(&FirstDay {
+                since,
+                factor,
+                season,
+            })
+        };
+        assert_eq!(open(&on(19., 2., Season::Winter)), 1 + 4 + 8);
+        assert_eq!(open(&on(61., 2., Season::Summer)), 2 + 8);
+        assert_eq!(open(&on(61., 4., Season::Summer)), 8);
+        // Without evolution every start is past and no end comes.
+        assert_eq!(open(&on(1., 0., Season::Spring)), 1 + 2 + 8);
+        let late = on(61., 2., Season::Winter);
+        assert_eq!(open(&late.at(&FirstDay::default())), open(&groups));
     }
 
     /// The parent's default is used if the selected subgroup cannot place any monster.

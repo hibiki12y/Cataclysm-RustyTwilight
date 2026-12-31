@@ -10,8 +10,10 @@
 
 use std::{
     any::Any,
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Condvar, Mutex, OnceLock,
@@ -140,6 +142,7 @@ pub struct Options {
 
 thread_local! {
     static SCOPED_TURN_THREADS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static SCOPED_BATCH_THREADS: RefCell<Vec<Rc<usize>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Restores the calling thread's previous `PoolKind::Turn` override on drop.
@@ -166,13 +169,36 @@ pub fn scoped_turn_threads(threads: usize) -> TurnThreadsGuard {
     TurnThreadsGuard { prev }
 }
 
+/// Each guard belongs to its creating thread. Removing it by identity also
+/// handles overlapping scopes that finish in a different order.
+struct BatchThreadsGuard(Rc<usize>);
+
+impl Drop for BatchThreadsGuard {
+    fn drop(&mut self) {
+        SCOPED_BATCH_THREADS.with(|limits| {
+            limits.borrow_mut().retain(|n| !Rc::ptr_eq(n, &self.0));
+        });
+    }
+}
+
+/// Override the default batch thread count here until the guard drops.
+/// Use one thread to keep map generation in the room's Lua script scope
+/// when restoring several regions. Turn workers and other rooms are unchanged.
+#[must_use = "keep the guard while the override is needed"]
+pub fn scoped_batch_threads(threads: usize) -> impl Drop {
+    let limit = Rc::new(threads.clamp(1, MAX_THREADS));
+    SCOPED_BATCH_THREADS.with(|limits| limits.borrow_mut().push(Rc::clone(&limit)));
+    BatchThreadsGuard(limit)
+}
+
 impl Options {
     /// Build options using the resolved [`ParallelConfig`] default for `kind`.
     pub fn new(kind: PoolKind) -> Self {
-        let scoped = if kind == PoolKind::Turn {
-            SCOPED_TURN_THREADS.with(std::cell::Cell::get)
-        } else {
-            None
+        let scoped = match kind {
+            PoolKind::Turn => SCOPED_TURN_THREADS.with(std::cell::Cell::get),
+            PoolKind::Batch => {
+                SCOPED_BATCH_THREADS.with(|limits| limits.borrow().last().map(|n| **n))
+            }
         };
         Self {
             threads: scoped.unwrap_or_else(|| ParallelConfig::current().threads_for(kind)),
@@ -270,10 +296,17 @@ where
     let aborted_ref = &aborted;
     let f_ref = &f;
     thread::scope(|scope| {
-        for _ in 0..workers - 1 {
-            scope.spawn(move || run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref));
+        let work = move || run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref);
+        // Dropping a handle detaches its thread. glibc's `pthread_detach`
+        // reads the thread once more after that, and crashes when a thread
+        // without work has already ended and freed its stack.
+        let helpers: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+        work();
+        for helper in helpers {
+            if let Err(panic) = helper.join() {
+                resume_unwind(panic);
+            }
         }
-        run_chunk_loop(total_chunks, order, next_ref, aborted_ref, f_ref);
     });
 }
 
@@ -945,6 +978,29 @@ mod tests {
         }
     }
 
+    /// The scoped helpers join their threads. A panic inside one of them must
+    /// still reach the caller with its own message, and no other item may be
+    /// lost when helpers start and end again and again without work.
+    #[test]
+    fn scoped_helpers_pass_on_panics_and_end_cleanly() {
+        let opts = Options::new(PoolKind::Batch)
+            .with_threads(MAX_THREADS)
+            .with_grain(1);
+        let items: Vec<u32> = (0..64).collect();
+        for _ in 0..200 {
+            assert_eq!(par_map_indexed(&items, opts, |_, &n| n), items);
+        }
+        let caught = catch_unwind(|| {
+            par_map_indexed(&items, opts, |_, &n| {
+                assert!(n != 40, "item forty");
+                n
+            })
+        });
+        let panic = caught.expect_err("the panic of an item");
+        let text = panic.downcast_ref::<&str>().copied();
+        assert_eq!(text, Some("item forty"));
+    }
+
     /// Verify lowest-index error precedence holds under `T in [1, 2, 7, 32]` and
     /// `DispatchOrder::Reverse`.
     /// Why: arriving errors from later chunks must never mask an earlier logical error.
@@ -1158,6 +1214,32 @@ mod tests {
             })
             .next()
         );
+    }
+
+    /// Lua map generation needs the room's thread-local scripts on every
+    /// region. Check the actual worker IDs, sibling defaults and nested limits.
+    #[test]
+    fn scoped_batch_threads_keep_region_builds_on_the_caller() {
+        let base = Options::new(PoolKind::Batch).threads;
+        let _turn = scoped_turn_threads(7);
+        let outer = scoped_batch_threads(MAX_THREADS + 1);
+        assert_eq!(Options::new(PoolKind::Batch).threads, MAX_THREADS);
+        let sibling = thread::spawn(|| Options::new(PoolKind::Batch).threads);
+        assert_eq!(sibling.join().unwrap(), base);
+        {
+            let _room = scoped_batch_threads(1);
+            let opts = Options::new(PoolKind::Batch);
+            assert_eq!(opts.threads, 1);
+            assert_eq!(Options::new(PoolKind::Turn).threads, 7);
+            let ids = par_map_indexed(&[0; 8], opts, |_, _| thread::current().id());
+            assert_eq!(ids, [thread::current().id(); 8]);
+        }
+        assert_eq!(Options::new(PoolKind::Batch).threads, MAX_THREADS);
+        let inner = scoped_batch_threads(0);
+        drop(outer);
+        assert_eq!(Options::new(PoolKind::Batch).threads, 1);
+        drop(inner);
+        assert_eq!(Options::new(PoolKind::Batch).threads, base);
     }
 
     /// Verify `scoped_turn_threads` isolates `PoolKind::Turn` overrides to the

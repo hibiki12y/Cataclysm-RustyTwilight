@@ -1,7 +1,7 @@
 //! Check catalog identities and all active and parked occupancy before
 //! replacing the recipient world. Never spawn a second copy on restore.
 use super::features::{Case, Feature};
-use super::{QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
+use super::{NpcGear, QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
 
@@ -47,7 +47,46 @@ pub(super) const PROGRESS: Feature = Feature {
     ..Feature::NONE
 };
 
+/// The order in which things were pocketed depends on who handed them over.
+fn sorted(gear: Option<NpcGear>) -> Option<NpcGear> {
+    gear.map(|mut gear| {
+        gear.carried.sort_unstable();
+        gear
+    })
+}
+
 impl World<'_> {
+    /// Before 0.219.0 a stolen thing left the pockets of a resident and no
+    /// record said so. Add the record, else such a game does not open.
+    fn explain_stolen_gear(&self, mut saved: State) -> State {
+        let old = self.ownership_enabled() && !self.in_wave(super::super::gates::NPC_THEFT_RECORDS);
+        let Some(community) = self.community.as_ref().filter(|_| old) else {
+            return saved;
+        };
+        let mut stolen = Vec::new();
+        for (npc, start) in saved.npcs.iter().zip(&community.state.npcs) {
+            if !npc.alive() || npc.exchanged() {
+                continue;
+            }
+            let case = Case {
+                world: self,
+                saved: &saved,
+                npc,
+                start: Some(start),
+            };
+            let had = case.gear(saved.expected_gear(start, &community.medicine));
+            let has = |id: &u64| npc.gear.iter().flat_map(NpcGear::ids).any(|own| own == *id);
+            let had = had.into_iter().flat_map(|gear| gear.carried);
+            stolen.extend(had.filter(|id| !has(id)).map(|id| (npc.id, id)));
+        }
+        for (id, item) in stolen {
+            if let Some(npc) = saved.npcs.iter_mut().find(|n| n.id == id) {
+                npc.forget_item(item);
+            }
+        }
+        saved
+    }
+
     pub(in crate::world) fn restore_community(
         &mut self,
         saved: Option<&State>,
@@ -59,6 +98,7 @@ impl World<'_> {
             "community rule mismatch"
         );
         let Some(saved) = saved else { return Ok(()) };
+        let saved = &self.explain_stolen_gear(saved.clone());
         self.restore_random_npcs(saved)?;
         let community = self.community.as_ref().expect("enabled");
         let data = &community.data;
@@ -161,7 +201,9 @@ impl World<'_> {
                         && (low..=high).contains(&n.strength)
                         && n.hp <= n.max_hp()
                         && map.at(n.position).is_some()
-                        && (!n.alive() || map.standing_cost(n.position).is_some()),
+                        && (!n.alive()
+                            || self.stands_or_rides(map, n.position)
+                            || self.may_hover(map, n.position)),
                     "invalid hallucination resident"
                 );
                 case.check()?;
@@ -210,7 +252,8 @@ impl World<'_> {
                     n.alive() && g.ids().all(|id| self.cargo_item(id).is_some())
                 })
             } else {
-                n.gear == case.gear(start.and_then(|n| saved.expected_gear(n, &community.medicine)))
+                let left = start.and_then(|n| saved.expected_gear(n, &community.medicine));
+                sorted(n.gear.clone()) == sorted(case.gear(left))
             };
             ensure!(
                 n.id as usize == i + 1
@@ -262,7 +305,9 @@ impl World<'_> {
             kills += u64::from(n.kills);
             ensure!(
                 map.at(n.position).is_some()
-                    && (!n.alive() || map.standing_cost(n.position).is_some()),
+                    && (!n.alive()
+                        || self.stands_or_rides(map, n.position)
+                        || self.may_hover(map, n.position)),
                 "invalid NPC position"
             );
             if n.alive() {

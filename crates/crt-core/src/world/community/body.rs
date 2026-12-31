@@ -321,9 +321,7 @@ impl Rules {
         use AllyRule::*;
         matches!(
             rule,
-            UseGuns
-                | UseGrenades
-                | UseSilent
+            UseGrenades
                 | AvoidFriendlyFire
                 | AllowBash
                 | AllowPulp
@@ -904,6 +902,23 @@ impl World<'_> {
             }
             return Ok(());
         }
+        // Residents already placed on a parked floor at the start leave
+        // the list of distant imports, so keep their baseline here too.
+        if self.elapsed_moves == 0 && self.in_wave(gates::NPC_SURVIVAL) {
+            let bleeds: Vec<_> = profile
+                .afflictions
+                .iter()
+                .filter(|a| a.id == "bleed")
+                .cloned()
+                .collect();
+            if !bleeds.is_empty() {
+                self.community
+                    .as_mut()
+                    .expect("enabled")
+                    .starting_bleeds
+                    .insert(id, bleeds);
+            }
+        }
         let npc = self.npc_mut(id);
         if let Some(parts) = &profile.parts {
             npc.hp = parts.vital(npc.max_hp());
@@ -959,7 +974,24 @@ impl World<'_> {
                 rated: kind.rated,
             })
         });
-        dressings.chain(others).collect()
+        let doses = self
+            .npc(id)
+            .and_then(|n| n.features.survival.as_deref())
+            .into_iter()
+            .flat_map(|state| state.dose_effects(now))
+            .filter_map(|(id, seconds)| {
+                let kind = self.map.catalog().effect_kind(id)?;
+                Some(ResidentEffect {
+                    id,
+                    part: "num_bp",
+                    seconds: Some(seconds),
+                    level: 1,
+                    name: kind.name(1),
+                    single_name: kind.names.len() == 1,
+                    rated: kind.rated,
+                })
+            });
+        dressings.chain(others).chain(doses).collect()
     }
 }
 

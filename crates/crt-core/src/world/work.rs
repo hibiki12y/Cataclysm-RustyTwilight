@@ -91,6 +91,9 @@ pub struct Job {
     pub finish: fn(&mut World<'_>, &mut Work) -> Result<Finish>,
     /// Refuse a saved record that this job cannot have written.
     pub check: fn(&World<'_>, &Work) -> Result<()>,
+    /// The vehicle that a choice is about. Only the client can name it: the
+    /// player may have given it a name, and models have translations.
+    pub vehicle: fn(&Order) -> Option<u32>,
 }
 
 impl Job {
@@ -114,6 +117,7 @@ impl Job {
             ensure!(work.notes.is_null(), "unexpected notes of {}", work.job);
             Ok(())
         },
+        vehicle: |_| None,
     };
 
     /// The entry that a save or a command names.
@@ -227,6 +231,9 @@ pub enum Worker {
 pub enum Target {
     /// The square of the worker or one next to it, with a vehicle part there.
     Square(Point),
+    /// An adjacent square across a scenario boundary. It belongs to the
+    /// parked map, so its coordinates must never index the active floor.
+    Neighbor(crate::Direction),
     /// A physical item that is carried or in reach.
     Item(u64),
     /// The slot of a body in reach.
@@ -526,7 +533,12 @@ impl World<'_> {
     /// World moves that `work` still takes at the present pace, for a menu.
     /// None for an unknown job.
     pub fn work_time(&self, work: &Work) -> Option<u32> {
-        self.time_of(work)
+        let job = Job::named(&work.job)?;
+        Some(if job.id == super::items::CUT_UP_ALL.id {
+            self.salvage_batch_time(work)
+        } else {
+            self.stretch_time(job, work)
+        })
     }
 
     /// The pace of a BN activity for [`Job::pace`]: its `complex_moves` with

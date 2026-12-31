@@ -34,6 +34,289 @@ fn arrive(w: &mut World<'static>, b: &Building<'static>, zone: &str) {
     w.populate_residents(b.sections(0), 42).unwrap();
 }
 
+/// Completing either job must leave the other active. Cross to the actual
+/// pet store and pick up a dose back home, reloading after each objective.
+#[test]
+fn profession_visit_and_antibiotics_complete_in_either_order() {
+    const INFECTION: &str = "MISSION_INFECTED_START_FIND_ANTIBIOTICS";
+    const VISIT: &str = "MISSION_DOG_LOVER";
+    let d = data();
+    let (rules, _) = d
+        .data
+        .community_catalog()
+        .unwrap()
+        .with_mission_chains(INFECTION, None, d.data, d.maps, 42)
+        .unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, VISIT, 42).unwrap();
+    let store = &route[0];
+    assert_eq!(store.id, "s_petstore");
+    let mut initial = base(&rules, OPENER);
+    assert!(initial.start_profession_mission(VISIT).is_err());
+    initial.start_scenario_mission(INFECTION).unwrap();
+    assert!(initial.start_profession_mission(INFECTION).is_err());
+    assert!(initial
+        .start_profession_mission("MISSION_REACH_REFUGEE_CENTER")
+        .is_err());
+    initial.start_profession_mission(VISIT).unwrap();
+    assert!(initial
+        .start_profession_mission("MISSION_HEIST_DRIVER")
+        .is_err());
+    assert!(initial
+        .opening_missions()
+        .map(|q| q.id.as_str())
+        .eq([INFECTION, VISIT]));
+    initial.enable_mission_events(None).unwrap();
+    initial.enable_mission_rewards().unwrap();
+    let bottle = initial
+        .place_single_by_id(Point { x: 1, y: 1 }, "antibiotics")
+        .unwrap();
+    let doses = initial.pack_charges(bottle).unwrap_or(1);
+    for visit_first in [false, true] {
+        let mut w = initial.clone();
+        w.apply(Action::Wait);
+        for visit in [visit_first, !visit_first] {
+            if visit {
+                arrive(&mut w, store, "east");
+            } else {
+                if w.active_zone() != "valley" {
+                    w.enter_zone("valley", None).unwrap();
+                    w.populate_residents(None, 42).unwrap();
+                }
+                assert!(matches!(
+                    w.apply(Action::Pickup(bottle)),
+                    Outcome::PickedUp(_)
+                ));
+            }
+            w = restore(&w, store, &initial);
+            assert_eq!(
+                w.profession_mission().unwrap().completed_at.is_some(),
+                visit || visit_first
+            );
+            assert_eq!(
+                w.scenario_mission().unwrap().completed_at.is_some(),
+                !visit || !visit_first
+            );
+        }
+        w.apply(Action::Wait);
+        let w = restore(&w, store, &initial);
+        assert_eq!(
+            w.instance(bottle)
+                .map_or(0, |_| w.pack_charges(bottle).unwrap_or(1)),
+            doses - 1
+        );
+        assert_eq!(w.npc(1).unwrap().quest, initial.npc(1).unwrap().quest);
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        for change in ["missing", "identity", "location", "unrecorded"] {
+            let mut forged = saved.clone();
+            let job = &mut forged["community"]["profession"];
+            match change {
+                "missing" => *job = json!(null),
+                "identity" => job["id"] = json!("MISSION_HEIST_DRIVER"),
+                "location" => job["evidence"]["visit"]["zone"] = json!("valley"),
+                _ => {
+                    job["completed_at"] = json!(null);
+                    job["evidence"] = json!(null);
+                }
+            }
+            assert!(
+                initial
+                    .clone()
+                    .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| store.fresh(0))
+                    .is_err(),
+                "{change}"
+            );
+        }
+    }
+}
+
+/// The hunted driver has two different sites. Park and restore each one,
+/// then check that only the marked kill removes the nemesis trait.
+#[test]
+fn profession_visit_and_hunt_keep_separate_evidence_on_reload() {
+    const HUNT: &str = "MISSION_KILL_NEMESIS";
+    const VISIT: &str = "MISSION_HEIST_DRIVER";
+    let d = data();
+    let rules = d
+        .data
+        .community_catalog()
+        .unwrap()
+        .with_scenario_hunt(HUNT)
+        .unwrap();
+    let hunt = Building::mission_route(d.data, d.maps, &rules, HUNT, 42).unwrap();
+    let job = Building::mission_route(d.data, d.maps, &rules, VISIT, 42).unwrap();
+    assert_eq!(job[0].id, "bank");
+    let mut initial = base(&rules, OPENER);
+    initial.set_survivor(crate::Survivor::new(d.data)).unwrap();
+    initial.enable_mutations(&["HAS_NEMESIS"]).unwrap();
+    initial.start_scenario_mission(HUNT).unwrap();
+    initial.start_profession_mission(VISIT).unwrap();
+    initial.enable_mission_events(None).unwrap();
+    initial.enable_mission_rewards().unwrap();
+    for visit_first in [false, true] {
+        let mut w = initial.clone();
+        w.apply(Action::Wait);
+        for visit in [visit_first, !visit_first] {
+            if visit {
+                arrive(&mut w, &job[0], "bank");
+            } else {
+                arrive(&mut w, &hunt[0], "field");
+                assert!(w.field_target().is_none());
+                assert_eq!(w.opening_missions().count(), 2);
+                let index = w
+                    .monsters()
+                    .iter()
+                    .position(|m| m.kind.id() == "mon_zombie_nemesis")
+                    .unwrap();
+                assert!(w.kill_monster(index));
+            }
+            let saved = w.snapshot().unwrap();
+            w = initial.clone();
+            w.restore_snapshot(&saved, |zone| match zone {
+                "bank" => job[0].fresh(0),
+                "field" => hunt[0].fresh(0),
+                _ => unreachable!(),
+            })
+            .unwrap();
+            assert!(w.field_target().is_none());
+            assert_eq!(
+                w.profession_mission().unwrap().completed_at.is_some(),
+                visit || visit_first
+            );
+            assert_eq!(
+                w.scenario_mission().unwrap().completed_at.is_some(),
+                !visit || !visit_first
+            );
+            assert_eq!(w.has_mutation("HAS_NEMESIS"), visit && visit_first);
+        }
+    }
+    // sloc_bank can put a driver on the destination terrain before turn one.
+    let mut w = initial.clone();
+    arrive(&mut w, &job[0], "bank");
+    let mut w = restore(&w, &job[0], &initial);
+    assert!(w.profession_mission().unwrap().completed_at.is_none());
+    w.apply(Action::Wait);
+    assert!(w.profession_mission().unwrap().completed_at.is_some());
+}
+
+/// An NPC can issue the same hunt as a scenario. Its field marker must
+/// remain available to the community menu when the player reloads there.
+#[test]
+fn npc_hunt_keeps_its_field_target_across_reload() {
+    let id = "MISSION_KILL_NEMESIS";
+    let (w, site, initial) = trip(id);
+    let expected = (id, w.map.assignment.as_ref().unwrap().at, 1);
+    assert!(w.scenario_mission().is_none());
+    assert_eq!(w.field_target(), Some(expected));
+    assert_eq!(restore(&w, &site, &initial).field_target(), Some(expected));
+}
+
+/// Take each BN starting hunt to the actual mission map. Killing a guard
+/// must leave the objective open. Only the marked actor's death ends it,
+/// including when another creature is responsible and the map is parked.
+#[test]
+fn scenario_hunts_track_only_the_marked_monster_without_an_npc_report() {
+    use crate::world::death::KillCredit;
+    let d = data();
+    let catalog = d.data.community_catalog().unwrap();
+    assert!(catalog
+        .with_scenario_hunt("MISSION_KILL_JABBERWOCK")
+        .is_err());
+    for (id, map, species, name) in [
+        ("MISSION_KILL_NEMESIS", "field", "mon_zombie_nemesis", None),
+        (
+            "MISSION_ASSASSINATION",
+            "s_air_term",
+            "mon_feral_scientist_scalpel",
+            Some("The Target"),
+        ),
+        (
+            "MISSION_ONE_LAST_AUDIT",
+            "loffice_tower_13",
+            "mon_feral_corpo",
+            Some("The Tax Evader"),
+        ),
+    ] {
+        let rules = catalog
+            .clone()
+            .with_mission_identities(Some(id))
+            .unwrap()
+            .with_scenario_hunt(id)
+            .unwrap();
+        assert_eq!(
+            rules.templates()[OPENER].mission,
+            catalog.templates()[OPENER].mission
+        );
+        let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
+        assert_eq!(route.len(), 1);
+        let b = &route[0];
+        assert_eq!(b.id, map);
+        let mut initial = base(&rules, OPENER);
+        assert!(initial.mission_chains_enabled());
+        initial.enable_death_effects().unwrap();
+        initial.enable_death_spawns().unwrap();
+        initial.enable_death_blasts().unwrap();
+        let hunted = id == "MISSION_KILL_NEMESIS";
+        initial.set_survivor(crate::Survivor::new(d.data)).unwrap();
+        initial
+            .enable_mutations(if hunted { &["HAS_NEMESIS"] } else { &[] })
+            .unwrap();
+        initial.start_scenario_mission(id).unwrap();
+        initial.enable_mission_events(None).unwrap();
+        initial.enable_mission_rewards().unwrap();
+        let mut w = initial.clone();
+        w.apply(Action::Wait);
+        arrive(&mut w, b, "east");
+        if id == "MISSION_ASSASSINATION" {
+            let guard = w
+                .monsters()
+                .iter()
+                .position(|m| w.mission_monster_name(m) == Some("The Guard"))
+                .unwrap();
+            assert!(w.kill_monster(guard));
+        }
+        let mut w = restore(&w, b, &initial);
+        assert!(w.scenario_mission().unwrap().completed_at.is_none());
+        assert!(w.field_target().is_none());
+        assert_eq!(w.has_mutation("HAS_NEMESIS"), hunted);
+        let index = w
+            .monsters()
+            .iter()
+            .position(|m| m.kind.id() == species && w.mission_monster_name(m) == name)
+            .unwrap();
+        let slot = w.monsters()[index].spawn_index;
+        let hp = u32::from(w.monsters()[index].hp);
+        assert_eq!(
+            w.apply_monster_hit(index, hp, KillCredit::Other),
+            Outcome::Killed
+        );
+        let done = w.scenario_mission().unwrap().clone();
+        assert_eq!(done.completed_at, Some(w.elapsed_moves()));
+        assert!(
+            matches!(&done.evidence, Some(QuestEvidence::Field { zone, progress: FieldProgress::Hunt { slain } }) if zone == "east" && slain.contains(&slot))
+        );
+        assert!(!w.has_mutation("HAS_NEMESIS"));
+        assert_eq!(w.npc(1).unwrap().quest, initial.npc(1).unwrap().quest);
+        let mut w = restore(&w, b, &initial);
+        assert!(w.field_target().is_none());
+        w.enter_zone("valley", None).unwrap();
+        w.populate_residents(None, 42).unwrap();
+        let w = restore(&w, b, &initial);
+        assert_eq!(w.scenario_mission(), Some(&done));
+        assert!(!w.has_mutation("HAS_NEMESIS"));
+        let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        forged["community"]["scenario"]["evidence"]["field"]["progress"]["hunt"]["slain"] =
+            json!([slot + 1]);
+        let error = initial
+            .clone()
+            .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| b.fresh(0))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid scenario hunt target"),
+            "{error:#}"
+        );
+    }
+}
+
 /// Each no-giver destination completes on arrival. An unrelated survivor's
 /// offer survives, and an edited visit to the wrong zone cannot be restored.
 #[test]

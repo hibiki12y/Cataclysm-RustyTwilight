@@ -15,17 +15,22 @@ impl World<'_> {
     }
 
     fn layer_of(&self, id: u64) -> Option<ArmorLayer> {
-        let kind = self.instance(id)?.kind;
-        Some(self.armor_profile(kind)?.layer)
+        Some(self.armor_instance_profile(id)?.layer)
     }
 
     /// The worn armor, inner first. A blow meets the last one first.
     pub fn armor_order(&self) -> Vec<u64> {
-        let chosen = self.items.worn.order();
-        let mut rest: Vec<_> = self
-            .worn_armor_ids()
-            .filter(|id| !chosen.contains(id))
-            .collect();
+        self.order_garments(self.worn_armor_ids(), self.items.worn.order())
+    }
+
+    /// New garments fit around an existing order in the same way for
+    /// a survivor and a companion, including during a change of control.
+    pub(in crate::world) fn order_garments(
+        &self,
+        worn: impl Iterator<Item = u64>,
+        chosen: &[u64],
+    ) -> Vec<u64> {
+        let mut rest: Vec<_> = worn.filter(|id| !chosen.contains(id)).collect();
         rest.sort_by_key(|&id| self.layer_of(id));
         if chosen.is_empty() {
             return rest;
@@ -37,6 +42,27 @@ impl World<'_> {
             order.insert(at.unwrap_or(order.len()), id);
         }
         order
+    }
+
+    /// BN draws in worn order. After storage and fit have decided which
+    /// holsters can be worn, order just their slots by layer. On the same
+    /// layer the profession's earlier holster stays first.
+    pub(in crate::world::items) fn order_starting_holsters(&mut self, pairs: &[(u64, u64)]) {
+        if pairs.len() < 2 {
+            return;
+        }
+        let layers = &self.items.worn.layers;
+        let mut slots = Vec::new();
+        for &(host, _) in pairs {
+            // A harness with several guns has a pair for each of them.
+            let at = layers.iter().position(|&id| id == host);
+            slots.extend(at.filter(|at| !slots.contains(at)));
+        }
+        let ordered = self.order_garments(slots.iter().map(|&at| layers[at]), &[]);
+        slots.sort_unstable();
+        for (at, id) in slots.into_iter().zip(ordered) {
+            self.items.worn.layers[at] = id;
+        }
     }
 
     /// Sort the garments over one part, inner first.

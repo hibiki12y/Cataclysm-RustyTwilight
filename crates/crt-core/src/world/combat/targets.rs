@@ -34,7 +34,7 @@ impl World<'_> {
         if let Some(m) = self.zombies.iter().find(|m| m.position == at) {
             return Some(Target::Monster(m.spawn_index));
         }
-        if self.player == at {
+        if self.zones.edge.is_none() && self.player == at {
             return Some(Target::Player);
         }
         if let Some(npc) = self.npc_at(at) {
@@ -52,7 +52,7 @@ impl World<'_> {
     /// Where the target is on this map. None once it died, left or was folded.
     pub(in crate::world) fn target_square(&self, target: Target) -> Option<Point> {
         match target {
-            Target::Player => Some(self.player),
+            Target::Player => self.zones.edge.is_none().then_some(self.player),
             Target::Monster(slot) => Some(self.zombies[self.monster_index(slot)?].position),
             Target::Resident(id) => {
                 let npc = self.npc(id)?;
@@ -116,9 +116,8 @@ impl World<'_> {
     /// campaigns always name the attacker.
     pub(in crate::world) fn attacker_unseen(&self, from: Point) -> bool {
         let shut = || {
-            self.asleep()
-                && self.distance_to(from, self.player) > 1
-                && !self.has_mutation("SEESLEEP")
+            let (x, y) = self.melee_delta(from);
+            self.asleep() && x.abs().max(y.abs()) > 1 && !self.has_mutation("SEESLEEP")
         };
         self.in_wave(2) && (shut() || !self.can_see(from))
     }
@@ -252,7 +251,8 @@ mod tests {
         w.enable_combat_effects().unwrap();
         w.enable_weapon_attacks().unwrap();
         w.enable_monster_guns().unwrap();
-        let day = Calendar::new(15, hour, 30).unwrap();
+        // A new moon. The full moon of day 15 shows the turret at midnight.
+        let day = Calendar::new(10, hour, 30).unwrap();
         w.enable_senses(day).unwrap();
         // A shot at the survivor asks for the height of a rider.
         w.enable_mobility(0).unwrap();

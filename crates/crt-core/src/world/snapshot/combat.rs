@@ -325,6 +325,26 @@ fn validate_natural(
 fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
     use crate::{AttackSource, HitResult};
     use Combatant::{Monster, Player, Resident, Vehicle};
+    if attack.retaliation && attack.attacker == Player && matches!(attack.defender, Resident(_)) {
+        return world.has_bionic("bio_shock")
+            && attack.part == Some(crate::BodyPart::Torso)
+            && attack.damage.len() == 1
+            && attack.damage[0].kind == crate::DamageType::Electric
+            && attack.damage[0].flared == crate::world::Flared::None
+            && (5..=10).contains(&attack.damage[0].raw)
+            && attack.result == HitResult::Hit
+            && attack.source == AttackSource::Melee
+            && attack.attack_roll == 0
+            && attack.dodge_roll == 0
+            && attack.trajectory.is_none()
+            && attack.aimed_mount.is_none()
+            && attack.mutation.is_none()
+            && attack.spell.is_none()
+            && attack.block.is_none()
+            && attack.technique.is_none()
+            && attack.weapon_attack.is_none()
+            && attack.effects.is_empty();
+    }
     let unadorned = attack.spell.is_none()
         && attack.block.is_none()
         && attack.technique.is_none()
@@ -407,8 +427,9 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
             HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
         };
-    // `FLESH_TENDRIL` flings residents via `World::hurl` with a melee trajectory.
-    let tendril = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+    // `World::hurl` leaves a melee record with a path for a resident that a
+    // tendril, a brute or any blast throws.
+    let thrown = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
         && plain
         && attack.source == AttackSource::Melee
         && attack
@@ -440,11 +461,13 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => melee || !defends && blow && attack.part.is_none() || survivor,
+        (Player, Resident(_)) => {
+            melee || thrown || !defends && blow && attack.part.is_none() || survivor
+        }
         (Monster(_), Resident(_)) => {
             melee
                 || shot
-                || tendril
+                || thrown
                 || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined
@@ -491,7 +514,7 @@ fn validate_path(
         let ammo = resolve(data, &gun.ammo)?;
         ensure!(
             data.gun_stats(weapon).is_some()
-                && data.ammo_stats(ammo).is_some()
+                && data.loaded_ammo(ammo).is_some()
                 && !gun.attack.is_empty()
                 && gun.attack.len() <= 64,
             "invalid resident firearm projectile"
@@ -545,13 +568,24 @@ fn validate_path(
         .catalog()
         .monster_definition(id)
         .context("unknown trajectory source")?;
+    // A brute's blow, a tendril or the blast of a monster throws a body with
+    // `World::hurl`, like the survivor does. The blow of a mech rolls to hit
+    // and knocks a monster straight back, which has its own check below.
+    let hydraulic = def.rideable_mech()
+        && matches!(attack.defender, Combatant::Monster(_))
+        && (attack.attack_roll, attack.dodge_roll) != (0, 0);
+    if world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+        && !hydraulic
+        && trail.gun.is_none()
+        && trail.aim.is_none()
+    {
+        return world.validate_thrown_body(attack, trail);
+    }
     ensure!(
         (if trail.gun.is_some() {
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
-                || world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
-                    && def.tactics.declared.contains_key("FLESH_TENDRIL")
                 || world.traces_on_foot()
                     && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
                         .into_iter()
@@ -712,14 +746,11 @@ fn validate_path(
                     .zip(&trail.path)
                     .all(|(&p, &q)| p.neighbor(dir) == Some(q))
             });
-        let tendril_ok = world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
-            && def.tactics.declared.contains_key("FLESH_TENDRIL")
-            && trail.path.len() <= 4;
         ensure!(
             attack.source == AttackSource::Melee
                 && attack.result == HitResult::Hit
                 && attack.aimed_mount.is_none()
-                && (hydraulic_ok || tendril_ok),
+                && hydraulic_ok,
             "invalid hydraulic path"
         );
     }
@@ -850,7 +881,7 @@ pub(super) fn validate_ranged(
         if let Some(burst) = &report.burst {
             let gun = w.firing_gun(burst.weapon).context("missing burst weapon")?;
             let load = w.wielded_ranged().context("invalid burst load")?;
-            let shot = if burst.weapon == 0 {
+            let shot = if burst.weapon == 0 && w.mech_weapon().is_some() {
                 ensure!(
                     load.weapon == ammo && w.mech_weapon() == Some(report.projectile.as_str()),
                     "invalid laser projectile"

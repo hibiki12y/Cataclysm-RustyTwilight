@@ -98,21 +98,32 @@ pub(super) struct Arm<'a> {
     pub iron: bool,
 }
 
+/// BN `ranged::effective_dispersion` with zero eye encumbrance.
+fn sight_limit(perception: u8, sight_dispersion: u16) -> f64 {
+    let penalty = (f64::from(20_u8.saturating_sub(perception)) * 1.2).max(0.0) as i32;
+    (i32::from(sight_dispersion) + penalty).max(0) as f64
+}
+
+/// BN `ranged::get_most_accurate_sight`: best dispersion limit of iron and
+/// fitted optic sights.
+fn best_sight(perception: u8, gun: &GunStats) -> f64 {
+    let mut best = sight_limit(perception, gun.sight_dispersion);
+    for &(sight, _) in &gun.mounts.sights {
+        best = best.min(sight_limit(perception, sight));
+    }
+    best
+}
+
 impl Shooter {
     /// BN `ranged::effective_dispersion` with zero eye encumbrance.
     fn limit(&self, sight_dispersion: u16) -> f64 {
-        let penalty = (f64::from(20_u8.saturating_sub(self.perception)) * 1.2).max(0.0) as i32;
-        (i32::from(sight_dispersion) + penalty).max(0) as f64
+        sight_limit(self.perception, sight_dispersion)
     }
 
     /// BN `ranged::get_most_accurate_sight`: best dispersion limit of iron and
     /// fitted optic sights.
     pub(super) fn sight(&self, arm: &Arm<'_>) -> f64 {
-        let mut best = self.limit(arm.gun.sight_dispersion);
-        for &(sight, _) in &arm.gun.mounts.sights {
-            best = best.min(self.limit(sight));
-        }
-        best
+        best_sight(self.perception, arm.gun)
     }
 
     /// Strength bonus from weapon skill (BN: +1 at 4, +2 at 8, +3 at 10).
@@ -580,50 +591,49 @@ impl World<'_> {
         self.in_wave(gates::NPC_COMBAT_SHOOTING) && self.resident_combat() && self.ranged_enabled()
     }
 
-    pub(super) fn shooter(&self, id: u32) -> Shooter {
+    fn shooter_with_skill(&self, id: u32, gun_skill: Option<&str>) -> Shooter {
         let npc = self.npc(id).expect("registered NPC");
         let c = self.community.as_ref().expect("enabled");
         let seed = c.teacher_seed.unwrap_or(0);
-        let levels: BTreeMap<&str, u8> = c
-            .skill_levels(npc, seed)
-            .into_iter()
-            .flatten()
-            .map(|(skill, _, level)| (skill, level))
-            .collect();
-        let level = |skill: &str| levels.get(skill).copied().unwrap_or(0);
+        let mut marksmanship = 0;
+        let mut weapon = 0;
+        for (skill, _, level) in c.skill_levels(npc, seed).into_iter().flatten() {
+            if skill == "gun" {
+                marksmanship = level;
+            }
+            if gun_skill == Some(skill) {
+                weapon = level;
+            }
+        }
         let class = c
             .data
             .templates()
             .get(&npc.template)
             .and_then(|t| c.data.classes().get(&t.class));
         let strength = npc.strength.saturating_add(self.companion_bonuses(id).1);
-        let weapon_skill = npc
-            .gear
-            .as_ref()
-            .and_then(|g| g.weapon)
-            .and_then(|wid| self.cargo_gun(wid))
-            .map_or(0, |(_, gun)| level(&gun.skill));
         Shooter {
             strength: strength.min(255) as u8,
             dexterity: self.resident_dexterity(id).clamp(0, 255) as u8,
             perception: class.map_or(8, |k| k.instructor.stats(seed, id).1),
-            weapon: weapon_skill,
-            marksmanship: level("gun"),
+            weapon,
+            marksmanship,
         }
     }
 
+    pub(super) fn shooter(&self, id: u32) -> Shooter {
+        let weapon_skill = self
+            .npc(id)
+            .expect("registered NPC")
+            .gear
+            .as_ref()
+            .and_then(|g| g.weapon)
+            .and_then(|wid| self.cargo_gun(wid))
+            .map(|(_, gun)| gun.skill.clone());
+        self.shooter_with_skill(id, weapon_skill.as_deref())
+    }
+
     pub(super) fn shooter_for(&self, id: u32, gun: &GunStats) -> Shooter {
-        let mut s = self.shooter(id);
-        let npc = self.npc(id).expect("registered NPC");
-        let c = self.community.as_ref().expect("enabled");
-        let seed = c.teacher_seed.unwrap_or(0);
-        s.weapon = c
-            .skill_levels(npc, seed)
-            .into_iter()
-            .flatten()
-            .find(|&(skill, _, _)| skill == gun.skill)
-            .map_or(0, |(_, _, level)| level);
-        s
+        self.shooter_with_skill(id, Some(gun.skill.as_str()))
     }
 
     /// Build `Arm` and effective `ShotStats` for a resident's cargo gun.
@@ -737,12 +747,13 @@ impl World<'_> {
     pub(super) fn gun_friends_of(&self, id: u32) -> Vec<Point> {
         let mut friends: Vec<Point> = self.friends_of(id).into_iter().map(|(_, p)| p).collect();
         let npc = self.npc(id).expect("registered NPC");
-        if Self::is_resident_ally(npc) && self.hp > 0 && self.resident_sees(id, self.player) {
+        let ally = self.is_resident_ally_of(npc);
+        if ally && self.hp > 0 && self.resident_sees(id, self.player) {
             friends.push(self.player);
             friends.push(self.player);
         }
         let at = npc.position;
-        if Self::is_resident_ally(npc) {
+        if ally {
             for m in &self.zombies {
                 if m.attitude(self.player) == crate::MonsterAttitude::Friend
                     && self.distance_to(at, m.position) <= super::AWARENESS
@@ -883,7 +894,7 @@ impl World<'_> {
         let wid = npc.gear.as_ref().and_then(|g| g.weapon)?;
         let (held, gun) = self.cargo_gun(wid)?;
         let gun = gun.into_owned();
-        let ally = Self::is_resident_ally(npc);
+        let ally = self.is_resident_ally_of(npc);
         let rules = npc.rules().into_owned();
         let engagement = if ally {
             rules.engagement
@@ -1145,6 +1156,9 @@ impl World<'_> {
         let Some((held, gun)) = self.cargo_gun(wid) else {
             return false;
         };
+        if held.rounds >= held.capacity && held.rounds >= gun.ammo_to_fire {
+            return false;
+        }
         let gun = gun.into_owned();
         let shooter = self.shooter_for(id, &gun);
         let carried = self
@@ -1225,56 +1239,74 @@ impl World<'_> {
         }
         let mut reloaded = self.try_reload_resident_gun(id, wid, false);
         if !reloaded {
-            let carried: Vec<u64> = self
-                .npc(id)
-                .and_then(|n| n.gear.as_ref())
-                .map_or_else(Vec::new, |g| g.carried.clone());
-            let gun_skill = self.shooter(id).marksmanship;
-            for mid in carried {
-                let Some(batch) = self.cargo_item(mid) else {
-                    continue;
-                };
-                let Some(mag) = self.map.catalog().magazine_stats(batch.kind) else {
-                    continue;
-                };
-                let cur = self.cargo_magazine_load(mid).map_or(0, |(_, r)| r);
-                let others = self
+            let needs_mag = self.npc(id).and_then(|n| n.gear.as_ref()).is_some_and(|g| {
+                g.carried.iter().any(|&mid| {
+                    let Some(batch) = self.cargo_item(mid) else {
+                        return false;
+                    };
+                    let Some(mag) = self.map.catalog().magazine_stats(batch.kind) else {
+                        return false;
+                    };
+                    let cur = self.cargo_magazine_load(mid).map_or(0, |(_, r)| r);
+                    cur < mag.capacity
+                })
+            });
+            if needs_mag {
+                let carried: Vec<u64> = self
                     .npc(id)
                     .and_then(|n| n.gear.as_ref())
-                    .map_or(&[][..], |g| g.carried.as_slice());
-                let supplies = self.cargo_magazine_supplies(mid, others, gun_skill);
-                let need = Need {
-                    rounds: cur,
-                    capacity: mag.capacity,
-                    required: mag.capacity,
-                    integral: true,
-                };
-                if let Some((supply_id, qty)) = select(need, false, &supplies) {
-                    let cost = supplies
-                        .iter()
-                        .find(|s| s.id == supply_id)
-                        .map_or(25, |s| s.cost);
-                    let loaded = self.fill_cargo_magazine(mid, supply_id, qty);
-                    if loaded.used_up {
-                        let npc = self.npc_mut(id);
-                        if let Some(gear) = &mut npc.gear {
-                            let state = npc.features.combat.get_or_insert_with(Default::default);
-                            let gunner = state.gunner.get_or_insert_with(Default::default);
-                            gunner.put_in(gear, supply_id);
+                    .map_or_else(Vec::new, |g| g.carried.clone());
+                let gun_skill = self.shooter(id).marksmanship;
+                for mid in carried {
+                    let Some(batch) = self.cargo_item(mid) else {
+                        continue;
+                    };
+                    let Some(mag) = self.map.catalog().magazine_stats(batch.kind) else {
+                        continue;
+                    };
+                    let cur = self.cargo_magazine_load(mid).map_or(0, |(_, r)| r);
+                    if cur >= mag.capacity {
+                        continue;
+                    }
+                    let others = self
+                        .npc(id)
+                        .and_then(|n| n.gear.as_ref())
+                        .map_or(&[][..], |g| g.carried.as_slice());
+                    let supplies = self.cargo_magazine_supplies(mid, others, gun_skill);
+                    let need = Need {
+                        rounds: cur,
+                        capacity: mag.capacity,
+                        required: mag.capacity,
+                        integral: true,
+                    };
+                    if let Some((supply_id, qty)) = select(need, false, &supplies) {
+                        let cost = supplies
+                            .iter()
+                            .find(|s| s.id == supply_id)
+                            .map_or(25, |s| s.cost);
+                        let loaded = self.fill_cargo_magazine(mid, supply_id, qty);
+                        if loaded.used_up {
+                            let npc = self.npc_mut(id);
+                            if let Some(gear) = &mut npc.gear {
+                                let state =
+                                    npc.features.combat.get_or_insert_with(Default::default);
+                                let gunner = state.gunner.get_or_insert_with(Default::default);
+                                gunner.put_in(gear, supply_id);
+                            }
                         }
+                        self.spend_moves(id, cost);
+                        let npc = self.npc_mut(id);
+                        if npc
+                            .features
+                            .combat
+                            .as_ref()
+                            .is_some_and(|s| *s == Combat::default())
+                        {
+                            npc.features.combat = None;
+                        }
+                        reloaded = true;
+                        break;
                     }
-                    self.spend_moves(id, cost);
-                    let npc = self.npc_mut(id);
-                    if npc
-                        .features
-                        .combat
-                        .as_ref()
-                        .is_some_and(|s| *s == Combat::default())
-                    {
-                        npc.features.combat = None;
-                    }
-                    reloaded = true;
-                    break;
                 }
             }
         }
@@ -1285,7 +1317,27 @@ impl World<'_> {
         if moves == 0 {
             return;
         }
+        let recoil = self.resident_recoil(id);
+        if recoil == 0.0 {
+            return;
+        }
         if let Some((held, gun)) = self.cargo_gun(wid) {
+            let perception = self
+                .npc(id)
+                .zip(self.community.as_ref())
+                .and_then(|(npc, c)| {
+                    let seed = c.teacher_seed.unwrap_or(0);
+                    let k = c
+                        .data
+                        .templates()
+                        .get(&npc.template)
+                        .and_then(|t| c.data.classes().get(&t.class))?;
+                    Some(k.instructor.stats(seed, id).1)
+                })
+                .unwrap_or(8);
+            if recoil <= best_sight(perception, &gun) {
+                return;
+            }
             let gun = gun.into_owned();
             let shooter = self.shooter_for(id, &gun);
             if let Some((_, shot, ammo_disp, volume_ml)) =
@@ -1298,7 +1350,7 @@ impl World<'_> {
                     volume_ml,
                     iron: true,
                 };
-                let (used, next) = shooter.aim(&arm, self.resident_recoil(id), moves);
+                let (used, next) = shooter.aim(&arm, recoil, moves);
                 if used > 0 {
                     self.set_resident_recoil(id, next);
                 }
@@ -1578,6 +1630,9 @@ mod tests {
             {"type":"AMMO","id":"shot_00","name":"00 shot","symbol":"=","ammo_type":"shot",
              "range":12,"damage":{"damage_type":"bullet","amount":50},"dispersion":20,"recoil":1000,
              "shot":{"damage":{"damage_type":"bullet","amount":10},"count":5,"half_angle":3},"count":25},
+            {"type":"AMMO","id":"shot_bean","name":"beanbag","symbol":"=","ammo_type":"shot",
+             "range":12,"damage":{"damage_type":"bash","amount":8},"dispersion":20,"recoil":300,
+             "effects":["BEANBAG"],"count":25},
             {"type":"MAGAZINE","id":"glockmag","name":"glockmag","symbol":"#","ammo_type":"9mm",
              "capacity":15,"volume":"250 ml","weight":"100 g","reload_time":100},
             {"type":"MAGAZINE","id":"stanag30","name":"stanag30","symbol":"#","ammo_type":"223",

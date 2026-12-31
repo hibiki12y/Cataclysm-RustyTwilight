@@ -35,6 +35,18 @@ fn animals(job: &str, kind: &str, site: &str) -> Session<'static> {
     imported_campaign(save.unwrap(), Start::default())
 }
 
+/// Attack to the east until the target of the assignment is dead. The first
+/// blow can miss.
+pub(super) fn strike(s: &mut Session, target: &str) {
+    for _ in 0..20 {
+        s.replay("d").unwrap();
+        if s.community_info().get(target).is_none() {
+            return;
+        }
+    }
+    panic!("the target still lives");
+}
+
 /// Jesse's singular hunt marks a whole pack. Check the one-kill counter
 /// and clear the chart after a real hit while a second wolf survives.
 #[test]
@@ -51,7 +63,9 @@ fn a_marked_wolf_completes_the_hunt_without_clearing_the_pack() {
     s.replay("m\"m").unwrap();
     assert_eq!(s.community_info()["animal_target"], json!([-1, -1, 0]));
     shows(&s, &[("울창한 숲 OMT (-1,-1)", "Dense forest OMT (-1,-1)")]);
-    s.replay("\"d\"m").unwrap();
+    s.replay("\"").unwrap();
+    strike(&mut s, "animal_target");
+    s.replay("\"m").unwrap();
     assert_eq!(s.mission.world.monsters().len(), 1);
     assert!(s.community_info().get("animal_target").is_none());
     shows(

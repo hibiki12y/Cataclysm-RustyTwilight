@@ -1,0 +1,92 @@
+{
+  "start": {
+    "x": 12,
+    "y": 20
+  },
+  "tiles": [
+    {
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "terrain": "house_09_north",
+      "map": {
+        "fill_ter": "t_floor",
+        "rows": [
+          "fpffupffffpffffupffffpff",
+          "f......................f",
+          "p...####ww####ww####...f",
+          "f...#BB____#CSRO__K#...p",
+          "f...#BB____#_______#...f",
+          "u...w______+___qq__w...f",
+          "f...#W_____#___cc__#...p",
+          "f...####+###_______#...f",
+          "f...#______+_______#...f",
+          "f...#__UUo_#_______#...f",
+          "p...#____n_####+####...f",
+          "f...####+####..:.......f",
+          "f.......:......:.......u",
+          "f.......:......:.......f",
+          "f..u....:......:..u....f",
+          "f.......::::::::.......f",
+          "pf..........:.........pf",
+          "f...........:..........f",
+          "f...........:..........f",
+          "ff..........:.........ff",
+          "fpf.........:........upf",
+          "fff.........:.......fpff",
+          "fpfffp......:.....fffpfp",
+          "ffpfffuffffp:ffffupffffp"
+        ],
+        "terrain": {
+          "#": "t_wall_w",
+          "+": "t_door_c",
+          ".": "t_grass",
+          ":": "t_sidewalk",
+          "_": "t_floor",
+          "f": "t_tree",
+          "p": "t_tree_pine",
+          "u": "t_underbrush",
+          "w": "t_window_domestic"
+        },
+        "furniture": {
+          "B": "f_bed",
+          "C": "f_counter",
+          "K": "f_cupboard",
+          "O": "f_oven",
+          "R": "f_fridge",
+          "S": "f_sink",
+          "U": "f_bathtub",
+          "W": "f_wardrobe",
+          "c": "f_chair",
+          "n": "f_sink",
+          "o": "f_toilet",
+          "q": "f_table"
+        },
+        "place_item": [
+          {
+            "item": "can_beans",
+            "x": 15,
+            "y": 5
+          },
+          {
+            "item": "bandages",
+            "x": 8,
+            "y": 10
+          },
+          {
+            "item": "flashlight",
+            "x": 5,
+            "y": 6
+          },
+          {
+            "item": "bat",
+            "x": 14,
+            "y": 9
+          }
+        ]
+      }
+    }
+  ]
+}

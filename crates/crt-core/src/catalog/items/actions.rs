@@ -8,9 +8,11 @@
 //! own list. Earlier rules and their fingerprints read it, so it must not
 //! change.
 
+mod bomb;
 mod drug;
 mod practice;
 
+pub use bomb::BombActor;
 pub use drug::{DrugUse, EffectDose};
 pub use practice::{Instrument, SkillPractice};
 
@@ -67,11 +69,43 @@ pub enum UseRule {
     DeployTent(Box<DeployTent>),
     /// `reveal_map`: show a part of the overmap.
     RevealMap(Box<RevealMap>),
+    /// `explosion`: what a lit bomb says while its fuse burns.
+    Bomb(Box<BombActor>),
+    /// `change_scent`: cover the own smell with another.
+    ChangeScent(Box<ChangeScent>),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
     /// never use the action.
     Invalid(String),
+}
+
+/// `change_scent_iuse`. No item of BN has a waterproof scent or a strength of
+/// its own.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ChangeScent {
+    /// The BN scent type.
+    pub scent: String,
+    pub moves: u32,
+    pub seconds: u32,
+    /// Effects of the stuff on the skin and how many seconds they last.
+    pub effects: Vec<(String, u32)>,
+}
+
+impl ChangeScent {
+    fn read(value: &Value) -> Result<Self> {
+        let seconds = |raw: &Value| super::super::status::seconds(raw);
+        let effects = value["effects"].as_array().map_or(&[][..], Vec::as_slice);
+        Ok(Self {
+            scent: required(value, "scent_typeid")?,
+            moves: field(value, "moves")?.unwrap_or(0),
+            seconds: seconds(value.get("duration").context("missing duration")?)?,
+            effects: effects
+                .iter()
+                .map(|effect| Ok((required(effect, "id")?, seconds(&effect["duration"])?)))
+                .collect::<Result<_>>()?,
+        })
+    }
 }
 
 /// `unpack_actor`: consumes the package and drops its item group contents.
@@ -376,7 +410,9 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
             door_opened: required(value, "door_opened")?,
             door_closed: required(value, "door_closed")?,
         })),
+        "change_scent" => UseRule::ChangeScent(Box::new(ChangeScent::read(value)?)),
         "reveal_map" => UseRule::RevealMap(Box::new(RevealMap::read(value)?)),
+        "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
         _ => UseRule::Untyped,
     })
 }
@@ -528,6 +564,43 @@ impl Transform {
     }
 }
 
+/// The changes that BN's `iuse.cpp` makes by adding or taking `_on`.
+pub(crate) fn renamed(id: &str, action: &str) -> Option<Transform> {
+    let (on, moves, need_worn, need_dry) = match action {
+        "UNPACK_ITEM" => (true, 1000, false, true),
+        "PACK_ITEM" => (false, 1000, false, true),
+        "SOLARPACK" => (true, 0, true, false),
+        "SOLARPACK_OFF" => (false, 0, false, false),
+        _ => return None,
+    };
+    let target = if on {
+        format!("{id}_on")
+    } else {
+        id.strip_suffix("_on")?.to_owned()
+    };
+    Some(Transform {
+        target,
+        container: None,
+        target_ammo: None,
+        target_charges: None,
+        random_charges: Vec::new(),
+        active: false,
+        set_timer: false,
+        countdown: 0,
+        moves,
+        need_charges: 0,
+        transform_charges: 0,
+        need_fire: 0,
+        need_worn,
+        need_wielding: false,
+        need_dry,
+        qualities: BTreeMap::new(),
+        message: None,
+        need_charges_message: None,
+        need_fire_message: None,
+    })
+}
+
 impl Catalog {
     /// Whether one or more transformations turn the type `from` into `to`.
     /// With `switched`, sets and the end of a tool's power count too.
@@ -543,10 +616,18 @@ impl Catalog {
                     if let Some(lit) = self.lit_by_hand(&a.action) {
                         return Some(self.item_id(lit));
                     }
+                    if let Some(rule) = renamed(id, &a.action) {
+                        return self.item_kind(&rule.target).map(|to| self.item_id(to));
+                    }
                 }
                 match &a.rule {
                     UseRule::Transform(rule) => Some(rule.target.as_str()),
-                    UseRule::DelayedTransform(rule) => Some(rule.change.target.as_str()),
+                    UseRule::DelayedTransform(rule) => Some(
+                        rule.change
+                            .container
+                            .as_deref()
+                            .unwrap_or(&rule.change.target),
+                    ),
                     UseRule::SetTransform(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::SetTransformed(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::FireweaponOff(rule) if switched => Some(rule.target_id.as_str()),
@@ -748,11 +829,15 @@ mod tests {
                     }
                     UseRule::FireweaponOn(_) => {}
                     UseRule::Untyped
+                    | UseRule::Bomb(_)
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)
                     | UseRule::DeployFurn { .. }
                     | UseRule::DeployTent(_) => {}
+                    UseRule::ChangeScent(rule) => {
+                        assert!(data.scent_types.contains_key(&rule.scent), "{id}");
+                    }
                     UseRule::RevealMap(rule) => assert!(!rule.terrain.is_empty(), "{id}"),
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }

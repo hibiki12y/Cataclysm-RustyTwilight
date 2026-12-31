@@ -88,6 +88,14 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref()?.recipes
     }
 
+    /// Known, or written in a book within reach.
+    pub fn can_follow(&self, id: &str) -> bool {
+        self.knows_recipe(id)
+            || self
+                .recipes()
+                .is_some_and(|recipes| self.world.recipe_guide(recipes, id).is_some())
+    }
+
     pub fn knows_recipe(&self, id: &str) -> bool {
         let Some(recipe) = self.recipes().and_then(|r| r.get(id)) else {
             return false;
@@ -141,6 +149,22 @@ impl<'a> Mission<'a> {
             c.vehicle_report = None;
             c.tactics_report = None;
             c.powers_report = None;
+        }
+    }
+
+    pub(crate) fn same_work_reports(&self, other: &Self) -> bool {
+        match (&self.campaign, &other.campaign) {
+            (Some(a), Some(b)) => {
+                a.craft_report == b.craft_report
+                    && a.work_report == b.work_report
+                    && a.homestead_report == b.homestead_report
+                    && a.community_report == b.community_report
+                    && a.cat_report == b.cat_report
+                    && a.vehicle_report == b.vehicle_report
+                    && a.tactics_report == b.tactics_report
+                    && a.powers_report == b.powers_report
+            }
+            _ => true,
         }
     }
 

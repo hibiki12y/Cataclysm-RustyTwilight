@@ -10,11 +10,18 @@ use super::{
     walk::Walk,
     Refused, Reply,
 };
+use crate::messages::Message;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<Route>,
+    /// A route to a neighboring area already uses the web scene's coordinates.
+    #[serde(skip)]
+    pub window_route: bool,
+    /// An overmap walk may have been selected from a private map search.
+    #[serde(skip)]
+    pub private_route: bool,
     pub slots: SlotState,
     /// Why the last command did nothing. The next accepted one removes it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,6 +37,15 @@ pub(crate) struct Route {
     pub steps: Vec<Point>,
     /// Started: the front end sends Stride until the route ends.
     pub moving: bool,
+    /// Owner-only revision of a paused overmap walk's stop question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_stop: Option<u32>,
+    /// The words of that question, which can name an enemy in sight.
+    #[serde(skip)]
+    pub stop_text: Option<Message>,
+    /// The same words in the language of the snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_question: Option<String>,
 }
 
 /// The save slots by their number from zero.
@@ -52,10 +68,15 @@ pub(crate) struct SlotState {
 /// `last` is the reply to the last command that was not ignored.
 pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -> Status {
     Status {
+        window_route: walk.is_some_and(|walk| walk.window.is_some()),
+        private_route: walk.is_some_and(Walk::is_chart_walk),
         route: walk.map(|walk| Route {
             target: walk.target,
             steps: walk.steps.iter().map(|&(_, at)| at).collect(),
             moving: walk.due.is_some(),
+            confirm_stop: walk.stop_question().map(|asked| asked.serial),
+            stop_text: walk.stop_question().map(|asked| asked.text.clone()),
+            stop_question: None,
         }),
         slots: SlotState {
             active: slots.active,

@@ -124,7 +124,7 @@ fn off_gate_attempts_leave_the_route_and_physical_state_alone() {
         ],
     );
     game.key('g').unwrap();
-    check(&game, &[("↑  도보", "↑  Walk")]);
+    check(&game, &[("↑  걷기", "↑  Walk")]);
     assert_eq!(game.commands(), commands);
     assert_eq!(game.mission.world.elapsed_moves(), time);
     game.replay("w<").unwrap();

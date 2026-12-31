@@ -1,6 +1,8 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
+pub(super) mod browser;
+
 use crt_core::{
     crafting::{
         Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
@@ -23,7 +25,7 @@ impl Language {
     }
 
     /// The name of what a recipe makes.
-    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+    pub(crate) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
         let data = world.map().catalog();
         if let Some(def) = data.item_definition(&recipe.result) {
             let translated = self.item_name(def);
@@ -44,7 +46,7 @@ impl Language {
     pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "your eyes won't focus without reading glasses" => self.text(
-                "돋보기가 없으면 글자에 초점이 맞지 않습니다.",
+                "원시용 안경이 없으면 초점을 맞출 수가 없습니다.",
                 "Your eyes won't focus without reading glasses.",
             ),
             "not enough liquid storage" => self.text(
@@ -76,7 +78,7 @@ impl Language {
                 "Too dark to craft this.",
             ),
             "morale is too low to craft" => self.text(
-                "사기가 너무 낮아 제작할 수 없습니다.",
+                "의욕이 너무 낮아 제작할 수 없습니다.",
                 "Your morale is too low to craft this.",
             ),
             "the work is too large for this place" => self.text(
@@ -107,7 +109,7 @@ impl Language {
         let percent = |n: f32| (n * 100.).round() as i32;
         let place = match speed.place {
             WorkPlace::Hands => self.text("맨손", "Hands"),
-            WorkPlace::Ground => self.text("바닥", "Ground"),
+            WorkPlace::Ground => self.text("지면", "Ground"),
             WorkPlace::Bench => self.text("작업대", "Bench"),
         };
         let total = if speed.stop().is_some() {
@@ -119,9 +121,9 @@ impl Language {
         for (label, value) in [
             (self.text("조명", "Light"), speed.light),
             (place, speed.bench),
-            (self.text("사기", "Morale"), speed.morale),
+            (self.text("의욕", "Morale"), speed.morale),
             (self.text("몸 상태", "Body"), speed.body),
-            (self.text("체질", "Traits"), speed.traits),
+            (self.text("특성", "Traits"), speed.traits),
         ] {
             if percent(value) != 100 {
                 line.push_str(&format!("   {label} {}%", percent(value)));
@@ -139,7 +141,7 @@ impl Language {
                 format!("{} {lost}", self.text("모두 망가짐", "Work ruined"))
             }
             Some(CraftStop::Dark) => self.text("어두워서 중단", "Too dark").into(),
-            Some(CraftStop::Morale) => self.text("사기가 낮아 중단", "Morale too low").into(),
+            Some(CraftStop::Morale) => self.text("의욕이 낮아 중단", "Morale too low").into(),
             Some(CraftStop::Bench) => self.text("작업대 필요", "Needs a bench").into(),
             Some(CraftStop::Storage) => self.text("놓을 곳 없음", "No room for it").into(),
             Some(CraftStop::Charges) => self.text("충전량 부족으로 중단", "Out of charges").into(),
@@ -179,7 +181,7 @@ impl Language {
 
     /// Each group must be met. Entries with the same group number are
     /// alternatives, so even long lists of substitute heat sources can be read.
-    pub(super) fn requirement_rows(
+    pub(crate) fn requirement_rows(
         self,
         data: &Catalog,
         req: &Requirements,
@@ -230,6 +232,19 @@ impl Language {
 
 /// Columns that a long product name keeps in a short status line.
 const NAME_ROOM: usize = 16;
+
+/// The terminal and the web detail pane use the same batch discount and
+/// local work speed. A blocked work site has no completion estimate.
+fn recipe_eta(world: &World, recipe: &Recipe, batch: u16, speed: Option<&CraftSpeed>) -> String {
+    recipe
+        .batch_time(batch)
+        .ok()
+        .and_then(|moves| match speed {
+            Some(speed) => speed.stop().is_none().then(|| speed.time(moves)),
+            None => Some(world.craft_time(moves)),
+        })
+        .map_or_else(|| "?".into(), |moves| seconds(u64::from(moves)))
+}
 
 /// The parts that say something, two spaces apart.
 fn spaced(parts: &[&str]) -> String {
@@ -334,7 +349,7 @@ impl View {
                             width,
                         ));
                     }
-                    ItemWork::Study => tr("독서", "Read"),
+                    ItemWork::Study => tr("읽기", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
                     ItemWork::Repair if work.gun_repair.is_some() => {
                         use crt_core::crafting::GunRepairStep::*;
@@ -485,15 +500,29 @@ impl View {
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
         let menu = &session.crafting;
-        let recipes = menu.rows(game);
-        let count = recipes.len();
+        let recipes = menu.display_rows(session);
+        let quantity = menu.choosing_batch();
+        let count = if quantity {
+            usize::from(crate::controls::CraftMenu::MAX_BATCH)
+        } else {
+            recipes.len()
+        };
         let active = world.current_craft();
         let batch = active.map_or(menu.batch, |job| job.batch);
         let selected = recipes.get(menu.index);
-        let current = if selected.is_some() {
-            menu.index + 1
+        if let Some(recipe) = selected.filter(|_| menu.inspecting_result()) {
+            return self.recipe_result(session, recipe, width, rows);
+        }
+        let cursor = if quantity {
+            usize::from(batch - 1)
         } else {
-            0
+            menu.index
+        };
+        let current = if selected.is_some() { cursor + 1 } else { 0 };
+        let tabs = if quantity || menu.editing || !menu.filter.is_empty() {
+            None
+        } else {
+            self.language.recipe_tabs(session, width)
         };
         let prompt = if let Some(job) = active {
             let mut text = format!(
@@ -509,6 +538,14 @@ impl View {
                 text.push_str(&format!("   {} {}%", tr("진행", "Done"), 100 - left));
             }
             text
+        } else if quantity {
+            tr(
+                "↑↓ 수량 선택   b 제작 목록",
+                "↑↓ Select quantity   b Back to recipes",
+            )
+            .to_owned()
+        } else if let Some([heading, _]) = &tabs {
+            heading.clone()
         } else {
             let prefix = tr("/ 검색  ", "/ Filter  ");
             let suffix = if menu.editing { "_" } else { "" };
@@ -521,19 +558,23 @@ impl View {
                 line(&format!(
                     "{}   {current}/{count}   {} ×{batch}{}   {}",
                     tr("제작", "CRAFT"),
-                    tr("수량", "Batch"),
+                    tr("일괄제작", "Batch"),
                     if menu.entering_batch() { "_" } else { "" },
                     tr("일시 정지", "PAUSED")
                 )),
             ),
             line(&prompt),
-            rule.clone(),
+            if let Some([_, subcategory]) = &tabs {
+                self.paint(WATER, line(subcategory))
+            } else {
+                rule.clone()
+            },
         ];
         // Four list entries and three requirement rows fit in 56 x 21. The
         // line about speed takes the place of one entry.
         let fixed = if world.in_wave(2) { 18 } else { 17 };
         let page = usize::from(rows.saturating_sub(fixed)).max(1);
-        let start = menu.index / page * page;
+        let start = cursor / page * page;
         // The book that explains a recipe the survivor does not know.
         let guide = |id: &str| {
             let catalog = game.recipes()?;
@@ -542,17 +583,46 @@ impl View {
                 .flatten()
         };
         for index in start..start + page {
-            if let Some(recipe) = recipes.get(index) {
+            let recipe = if quantity {
+                selected.filter(|_| index < count)
+            } else {
+                recipes.get(index)
+            };
+            if let Some(recipe) = recipe {
                 let name = self.language.product(game, recipe);
-                let (pointer, color) = if index == menu.index {
+                let (pointer, color) = if index == cursor {
                     ('>', AMBER)
                 } else {
                     (' ', PALE)
                 };
-                let mark = guide(&recipe.id).map_or("", |_| tr("[책] ", "[B] "));
+                let mark = if guide(&recipe.id).is_some() {
+                    tr("[책] ", "[B] ")
+                } else if menu.shows_unavailable() && !game.knows_recipe(&recipe.id) {
+                    tr("[미습득] ", "[Unknown] ")
+                } else {
+                    ""
+                };
+                let favorite = if menu.browsing()
+                    && session
+                        .scenario_controls
+                        .favorite_recipes
+                        .contains(&recipe.id)
+                {
+                    "* "
+                } else {
+                    ""
+                };
+                let amount = if quantity {
+                    format!("×{}  ", index + 1)
+                } else {
+                    String::new()
+                };
                 lines.push(self.paint(
                     color,
-                    line(&format!("{pointer} {:>4}   {mark}{name}", index + 1)),
+                    line(&format!(
+                        "{pointer} {:>4}   {amount}{favorite}{mark}{name}",
+                        index + 1
+                    )),
                 ));
             } else if index == 0 {
                 lines.push(line(tr(
@@ -571,14 +641,7 @@ impl View {
                 .map_or_else(|_| "?".into(), |n| n.to_string());
             let catalog = game.recipes().expect("crafting catalog");
             let speed = world.craft_speed(catalog, &recipe.id, batch);
-            let eta = recipe
-                .batch_time(batch)
-                .ok()
-                .and_then(|moves| match speed {
-                    Some(speed) => speed.stop().is_none().then(|| speed.time(moves)),
-                    None => Some(world.craft_time(moves)),
-                })
-                .map_or_else(|| "?".into(), |moves| seconds(u64::from(moves)));
+            let eta = recipe_eta(world, recipe, batch, speed.as_ref());
             let name = self.language.product(game, recipe);
             lines.push(self.paint(WATER, line(&format!("×{amount}   {eta}s   {name}"))));
             let skill = if let Some(id) = &recipe.skill_used {
@@ -655,10 +718,11 @@ impl View {
             } else {
                 menu.detail + 1
             };
+            let scroll = if menu.browsing() { "[ ]" } else { "A/D" };
             lines.push(self.paint(
                 WATER,
                 line(&format!(
-                    "A/D {first}/{}   {}",
+                    "{scroll} {first}/{}   {}",
                     details.len(),
                     tr("각 묶음마다 한 가지 필요", "One option required per group")
                 )),
@@ -668,7 +732,28 @@ impl View {
             }
         }
         lines.push(rule);
-        if menu.editing {
+        if menu.browsing() && menu.editing {
+            lines.push(line(tr(
+                "재료 c:   도구 t:   기술 s:   제외 -",
+                "Part c:   Tool t:   Skill s:   Exclude -",
+            )));
+            lines.push(line(tr(
+                "Enter 검색   Esc 취소",
+                "Enter Search   Esc Cancel",
+            )));
+        } else if menu.browsing() {
+            lines.push(self.paint(
+                AMBER,
+                line(tr(
+                    "↑↓ 선택   b 묶음   e 결과   Enter 제작",
+                    "↑↓ Select   b Batch   e Result   Enter Craft",
+                )),
+            ));
+            lines.push(line(tr(
+                "f 검색   r 초기화   * 즐겨찾기   s 숨김   Esc 닫기",
+                "f Filter   r Reset   * Favorite   s Hide   Esc Back",
+            )));
+        } else if menu.editing {
             lines.push(line(tr(
                 "BN ID·영문 이름 입력   Enter / . 검색",
                 "BN id or name   Enter / . to filter",

@@ -15,6 +15,8 @@ mod bionics;
 mod character;
 #[path = "../diet.rs"]
 mod diet;
+#[path = "../disturbed_reading.rs"]
+mod disturbed_reading;
 #[path = "../dreams.rs"]
 mod dreams;
 #[path = "../drugs.rs"]
@@ -67,6 +69,8 @@ mod spell_progression;
 mod spell_rules;
 #[path = "../spell_world.rs"]
 mod spell_world;
+#[path = "../starting_gear.rs"]
+mod starting_gear;
 #[path = "../stat_growth.rs"]
 mod stat_growth;
 #[path = "../thermal.rs"]
@@ -79,5 +83,7 @@ mod trait_symptoms;
 mod translocation;
 #[path = "../treatment.rs"]
 mod treatment;
+#[path = "../trinkets.rs"]
+mod trinkets;
 #[path = "../vitamins.rs"]
 mod vitamins;

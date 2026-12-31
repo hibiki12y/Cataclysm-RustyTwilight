@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, ItemInstance, Outcome, Point, SpellPracticeDuration, World};
 use serde::{Deserialize, Serialize};
 
+pub(super) mod blood;
 mod body;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -56,7 +57,7 @@ impl PowersPage {
         }
         tabs
     }
-    fn key(self) -> char {
+    pub(crate) fn key(self) -> char {
         match self {
             Self::Mutations => 'v',
             Self::Abilities => 'a',
@@ -216,6 +217,26 @@ impl DeviceMenu {
     }
 }
 impl PowersReport {
+    /// A finished action of this page that has done nothing yet.
+    pub(super) fn of(action: PowersPage) -> Self {
+        Self {
+            action,
+            moves: 0,
+            complete: true,
+            units: 0,
+            hits: 0,
+            healed: 0,
+            experience: None,
+            self_damage: None,
+            fuel_j: None,
+            drawn: Vec::new(),
+        }
+    }
+
+    pub(crate) fn blood_analysis(&self) -> bool {
+        self.action == PowersPage::Implants && self.units == blood::RESULT
+    }
+
     fn drawn_from(&self, list: &crt_core::Spell) -> bool {
         list.effect == Some(crt_core::SpellEffect::Wonder)
             && list.rules.as_ref().is_some_and(|rules| {
@@ -264,7 +285,10 @@ impl PowersReport {
                     self.healed == 0
                         && (self.hits > 0) == (self.units == 3)
                         && self.complete
-                        && self.units <= 4
+                        && (self.units <= 4
+                            || self.blood_analysis()
+                                && self.moves == 0
+                                && world.has_blood_analyzer())
                         && (self.moves == 0 || self.units >= 2)
                 }
                 Install | Remove if world.surgery_enabled() => {
@@ -504,18 +528,7 @@ impl PowersMenu {
         next.clear_action_feedback();
         let start = next.elapsed_moves();
         let mut command = format!("0{}{}", self.page.key(), self.index + 1);
-        let mut report = PowersReport {
-            action: self.page,
-            moves: 0,
-            complete: true,
-            units: 0,
-            hits: 0,
-            healed: 0,
-            experience: None,
-            self_damage: None,
-            fuel_j: None,
-            drawn: Vec::new(),
-        };
+        let mut report = PowersReport::of(self.page);
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
             Purify => {
@@ -618,6 +631,9 @@ impl PowersMenu {
                     let on = !next.bionic_active(&implant.id);
                     next.set_bionic(&implant.id, on)?;
                     report.units = u32::from(on);
+                } else if implant.id == "bio_blood_anal" {
+                    next.analyze_blood_implant()?;
+                    report.units = blood::RESULT;
                 } else if implant.id == "bio_water_extractor" {
                     // The first body; the list of its own chooses among more.
                     let player = next.player();
@@ -716,6 +732,20 @@ impl PowersMenu {
 }
 
 impl Session<'_> {
+    /// The operation page with this CBM selected. It shows the chance and asks.
+    pub(super) fn open_implant(&mut self, item: u64) {
+        if self.begin_powers().is_err() {
+            return;
+        }
+        let mut menu = PowersMenu {
+            page: PowersPage::Install,
+            ..Default::default()
+        };
+        let rows = menu.items(&self.mission.world);
+        menu.index = rows.iter().position(|it| it.id == item).unwrap_or(0);
+        self.powers = menu;
+    }
+
     pub(super) fn begin_powers(&mut self) -> Result<()> {
         ensure!(
             self.mission.campaign.is_some()
@@ -1028,6 +1058,7 @@ impl Session<'_> {
             // A translocation spell asks for its gate first.
             '.' if menu.travels(world) => self.open_panel(super::translocator::ID)?,
             '.' | '+' if key == '.' || menu.gun_aims(world) => {
+                let look = super::rest::Look::new(world);
                 let result = if key == '+' {
                     menu.aim_implant(&mut self.mission)
                 } else {
@@ -1062,6 +1093,10 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
                 self.commit_commands();
+                self.follow_work(look, Default::default());
+                if (blood::PANEL.available)(self) {
+                    self.open_panel(blood::PANEL.id)?;
+                }
             }
             _ => anyhow::bail!("choose an ability or device"),
         }

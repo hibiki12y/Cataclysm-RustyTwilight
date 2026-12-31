@@ -43,10 +43,23 @@ impl World<'_> {
         self.in_wave(gates::MISC_INSTRUMENTS_WIRING)
     }
 
-    /// Whether the survivor carries a voltmeter.
-    pub(in crate::world) fn has_voltmeter(&self) -> bool {
-        self.instances()
+    /// Prefer a carried meter. Otherwise the electrosense kit can supply
+    /// the tool without turning on its separate creature scanner.
+    pub(in crate::world) fn voltmeter_cost_j(&self) -> Option<u64> {
+        if self
+            .instances()
             .any(|it| it.position.is_none() && self.item_id(it.kind) == "voltmeter")
+        {
+            return Some(0);
+        }
+        const METER: &str = "bio_electrosense_voltmeter";
+        if !self.has_bionic(METER) {
+            return None;
+        }
+        self.map
+            .catalog()
+            .bionic(METER)
+            .map(|b| u64::from(b.activation_j))
     }
 }
 
@@ -54,14 +67,18 @@ impl World<'_> {
 mod tests {
     use super::*;
     use crate::{
-        catalog::checkout::data, Action, Calendar, Cell, Map, Point, Survivor, Wave, WorldSnapshot,
+        catalog::checkout::{data, implants},
+        Action, Calendar, Catalog, Cell, Map, Point, Survivor, Wave, WorldSnapshot,
     };
 
     const START: Point = Point { x: 1, y: 1 };
     const AT: Point = Point { x: 2, y: 1 };
 
     fn start(wave: Wave) -> World<'static> {
-        let data = data();
+        start_with(data(), wave)
+    }
+
+    fn start_with(data: &'static Catalog, wave: Wave) -> World<'static> {
         let floor = Cell {
             terrain: data.terrain("t_floor").unwrap(),
             furniture: None,
@@ -78,6 +95,63 @@ mod tests {
         let item = w.place_single_by_id(AT, id).unwrap();
         w.apply(Action::Pickup(item));
         item
+    }
+
+    /// Wire a local grid with the scanner off. A successful change alone
+    /// uses the meter's charge, and a carried meter works even below 10 J.
+    #[test]
+    fn electrosense_voltmeter_bills_completed_changes_only() -> anyhow::Result<()> {
+        let data = implants();
+        let recipes = data.recipe_catalog()?;
+        let equipped = || -> anyhow::Result<World<'static>> {
+            let mut w = start_with(data, Wave::CURRENT);
+            w.enable_injuries()?;
+            w.enable_starting_surgery(
+                &[
+                    "bio_power_storage",
+                    "bio_electrosense",
+                    "bio_electrosense_voltmeter",
+                ],
+                8,
+            )?;
+            Ok(w)
+        };
+        let mut w = equipped()?;
+        assert!(!w.bionic_active("bio_electrosense"));
+        let plan = w.wire_plan(1).unwrap();
+        assert!(plan.meter && !plan.connected);
+        assert_eq!(plan.bionic_cost_j, Some(10));
+        assert!(w.toggle_wire(1, recipes).is_err());
+        assert_eq!((w.bionic_power_j(), w.elapsed_moves()), (100_000, 0));
+        give(&mut w, "cable");
+        let iron = give(&mut w, "soldering_ethanol");
+        w.items.isolate(iron).stored_charges = Some(100);
+        w.toggle_wire(1, recipes)?;
+        assert_eq!(w.bionic_power_j(), 99_990);
+        let saved = serde_json::to_vec(&w.snapshot()?)?;
+        let mut resumed = equipped()?;
+        resumed.restore_snapshot(&serde_json::from_slice(&saved)?, |_| unreachable!())?;
+        assert_eq!(resumed.bionic_power_j(), 99_990);
+        assert!(resumed.wire_plan(1).unwrap().connected);
+        resumed.drain_bionic_power_j(99_980);
+        assert!(resumed.wire_plan(1).unwrap().meter);
+        resumed.toggle_wire(1, recipes)?;
+        assert_eq!(resumed.bionic_power_j(), 0);
+        assert!(!resumed.wire_plan(1).unwrap().connected);
+
+        w.drain_bionic_power_j(99_981);
+        let plan = w.wire_plan(1).unwrap();
+        assert!(!plan.meter && plan.connected);
+        assert_eq!(plan.bionic_cost_j, Some(10));
+        assert!(w.toggle_wire(1, recipes).is_err());
+        assert_eq!(w.bionic_power_j(), 9);
+        give(&mut w, "voltmeter");
+        let plan = w.wire_plan(1).unwrap();
+        assert!(plan.meter && plan.connected);
+        assert_eq!(plan.bionic_cost_j, None);
+        w.toggle_wire(1, recipes)?;
+        assert_eq!(w.bionic_power_j(), 9);
+        Ok(())
     }
 
     /// What: a new game without imported BN banks can connect and disconnect
@@ -101,8 +175,11 @@ mod tests {
         let plan = w.wire_plan(1).unwrap();
         assert!(plan.meter && !plan.connected && plan.units == 2);
 
+        let power = w.grid();
+        assert!(power.is_some());
         w.toggle_wire(1, recipes).unwrap();
         assert!(!w.has_native_networks());
+        assert_eq!(w.grid(), power, "a wire hides no power");
         assert!(w.wire_plan(1).unwrap().connected);
         assert_eq!(w.wire_plan(1).unwrap().units, 0);
 

@@ -85,18 +85,25 @@ impl Language {
             if let (true, Target::Square(p)) = (near, &line.order.target) {
                 mark(*p, Shape::Frame, Tone::Warn);
             }
-            let cells = [self.work_title(line), place, format!("{}%", percent(work))];
+            let cells = [
+                self.work_title(world, line),
+                place,
+                format!("{}%", percent(work)),
+            ];
             let mut row = PanelRow::new(paused.row, cells);
             let left = world.work_time(work).unwrap_or(work.remaining());
             let left = format!("{} {}", tr("남은 시간", "time left"), time(left));
+            let note = line.plan.as_ref().ok().and_then(|plan| plan.note.as_ref());
             let mut detail = Vec::new();
             match &line.plan {
-                Err(words) => detail.extend([self.said(words).to_owned(), left]),
+                Err(words) => detail.extend([self.said(words), left]),
                 Ok(_) => {
                     detail.push(left);
                     detail.extend(self.work_amount(&line.ask));
+                    detail.extend(note.map(|words| self.said(words).to_owned()));
                     if line.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        let now = "바로 이어서 하지 않으면 진행도가 사라집니다.";
+                        detail.push(tr(now, "Go on now, or the progress is lost.").into());
                     }
                     if near {
                         detail.extend(self.work_tool(game, line));
@@ -117,13 +124,13 @@ impl Language {
                 Err(_) => tr("불가", "No").into(),
             };
             let cells = [
-                self.work_title(offer),
+                self.work_title(world, offer),
                 self.work_place(game, &offer.order.target),
                 state.clone(),
             ];
             let mut row = PanelRow::new(offer.row(), cells);
             row.detail = match &offer.plan {
-                Err(words) => self.said(words).to_owned(),
+                Err(words) => self.said(words),
                 Ok(plan) => {
                     let mut detail = vec![if plan.moves == 0 {
                         state
@@ -132,9 +139,15 @@ impl Language {
                     }];
                     // What the job gives or costs comes before the warnings.
                     detail.extend(self.work_amount(&offer.ask));
-                    detail.extend(plan.note.as_ref().map(|note| self.said(note).to_owned()));
+                    detail.extend(plan.note.as_ref().map(|note| self.said(note)));
                     if plan.moves > 0 && offer.job.interruption == Interruption::Restart {
-                        detail.push(self.restart_warning().into());
+                        detail.push(
+                            tr(
+                                "멈추면 바로 이어서 하지 않는 한 처음부터 다시 해야 합니다.",
+                                "If interrupted, go on at once or start over.",
+                            )
+                            .into(),
+                        );
                     }
                     if let Some((_, paused)) = &paused {
                         // The engine never gives back work that cannot resume,
@@ -190,23 +203,24 @@ impl Language {
         list
     }
 
-    fn said(self, words: &Words) -> &str {
-        self.text(&words.ko, &words.en)
-    }
-
-    fn restart_warning(self) -> &'static str {
-        self.text(
-            "멈추면 처음부터 다시 해야 합니다.",
-            "An interruption loses all progress.",
-        )
-    }
-
-    fn work_title(self, offer: &Offer) -> String {
-        let name = self.text(offer.job.name.0, offer.job.name.1);
-        match &offer.label {
-            Some(label) => format!("{name}: {}", self.said(label)),
-            None => name.into(),
+    pub(crate) fn said(self, words: &Words) -> String {
+        if self.korean() {
+            Self::korean_names(&words.ko)
+        } else {
+            words.en.clone()
         }
+    }
+
+    fn work_title(self, world: &World, offer: &Offer) -> String {
+        let mut title = self.text(offer.job.name.0, offer.job.name.1).to_owned();
+        let vehicle = (offer.job.vehicle)(&offer.order).and_then(|id| world.vehicle(id));
+        if let Some(vehicle) = vehicle {
+            title.push_str(&format!(": {}", self.vehicle_name(world, vehicle)));
+        }
+        if let Some(label) = &offer.label {
+            title.push_str(&format!(": {}", self.said(label)));
+        }
+        title
     }
 
     fn work_item(self, game: &Session, id: u64) -> Option<(String, bool)> {
@@ -238,6 +252,20 @@ impl Language {
         let tr = |ko, en| self.text(ko, en);
         let world = &game.mission.world;
         match *target {
+            Target::Neighbor(dir) => {
+                let side = self
+                    .direction_commands()
+                    .into_iter()
+                    .find_map(|(d, name)| (dir == d).then_some(name))
+                    .expect("compass direction");
+                let name = world
+                    .neighbor_interior(dir)
+                    .map(|cell| {
+                        self.terrain_or_furniture_name(cell.furniture.unwrap_or(cell.terrain))
+                    })
+                    .unwrap_or_else(|| tr("보이지 않음", "Out of sight"));
+                format!("{side}  {name}")
+            }
             Target::Square(p) => {
                 let player = world.player();
                 let toward = |d: &Direction| player.neighbor(*d) == Some(p);
@@ -277,11 +305,11 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
     let spent = time(report.moves);
     let record = world.current_work().filter(|work| work.job == job.id);
     let done = record.map_or(0, percent);
-    let said: Vec<&str> = report.said.iter().map(|w| language.said(w)).collect();
+    let said: Vec<String> = report.said.iter().map(|w| language.said(w)).collect();
     let said = said.join(" ");
     let mut text = match &report.end {
         WorkEnd::Finished if said.is_empty() => {
-            return format!("{}: {name}  {spent}", tr("끝냄", "Done"))
+            return format!("{}: {name}  {spent}", tr("완료", "Done"))
         }
         WorkEnd::Finished => return format!("{said}  {spent}"),
         WorkEnd::Spent => {
@@ -301,7 +329,7 @@ fn line(language: Language, world: &World, job: &Job, report: &WorkReport) -> St
         WorkEnd::Stopped(words) if record.is_some() => {
             format!("{}   {name} {done}%", language.said(words))
         }
-        WorkEnd::Stopped(words) => language.said(words).into(),
+        WorkEnd::Stopped(words) => language.said(words),
     };
     if !said.is_empty() {
         text.push_str("   ");

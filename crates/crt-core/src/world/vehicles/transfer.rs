@@ -98,8 +98,6 @@ impl World<'_> {
             for (part, p) in v.parts.iter().enumerate() {
                 let def = &fleet.data.parts()[&p.part];
                 if p.room(data, def, liquid) > 0 {
-                    let vehicle = v.identity.as_ref().and_then(|i| i.name.as_deref());
-                    let vehicle = vehicle.unwrap_or(&v.prototype);
                     let tank = data
                         .item_kind(&def.item)
                         .and_then(|kind| self.item_definition(kind))
@@ -107,7 +105,7 @@ impl World<'_> {
                     tanks.push(PumpTank {
                         vehicle: v.id,
                         part,
-                        name: format!("{vehicle}: {tank}"),
+                        name: tank.to_owned(),
                     });
                 }
             }

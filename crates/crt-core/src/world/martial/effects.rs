@@ -1,19 +1,12 @@
 //! A technique costs one attack. Each extra target rolls its own accuracy,
 //! armor, contact response and death drops in original spawn order.
 use super::{Outcome, World, MOVES_PER_TURN};
-use crate::{random::Random, AttackArea, Monster, MonsterAttitude, Point, TechniqueEffects};
+use crate::{random::Random, AttackArea, Monster, MonsterAttitude, TechniqueEffects};
 
 impl Monster<'_> {
     pub fn armed(&self) -> bool {
         !self.held.is_empty() && !self.disarmed()
     }
-}
-
-fn offset(p: Point, from: Point) -> (i32, i32) {
-    (
-        i32::from(p.x) - i32::from(from.x),
-        i32::from(p.y) - i32::from(from.y),
-    )
 }
 
 /// Somebody a sweep will hit, and how far away they stood when it began.
@@ -26,21 +19,22 @@ impl World<'_> {
     pub(in crate::world) fn area_targets(&self, index: usize, area: AttackArea) -> Vec<Swept> {
         let mut targets = Vec::new();
         let primary = &self.zombies[index];
-        let (dx, dy) = offset(primary.position, self.player);
+        let (dx, dy) = self.melee_delta(primary.position);
         if dx.abs().max(dy.abs()) != 1 {
             return targets;
         }
         for other in &self.zombies {
             let p = other.position;
+            let (x, y) = self.melee_delta(p);
+            let distance = x.abs().max(y.abs()) as u16;
             if primary.spawn_index == other.spawn_index
-                || other.attitude(self.player) != MonsterAttitude::Attack
+                || other.attitude_at_distance(distance, false) != MonsterAttitude::Attack
                 || self.npc_at(p).is_some()
                 || self.vehicle_at(p).is_some()
-                || !self.sees(self.player, p)
+                || self.zones.edge.is_none() && !self.sees(self.player, p)
             {
                 continue;
             }
-            let (x, y) = offset(p, self.player);
             let adjacent = x.abs().max(y.abs()) == 1;
             let include = match area {
                 AttackArea::Spin => adjacent,
@@ -56,7 +50,7 @@ impl World<'_> {
             if include {
                 targets.push(Swept {
                     slot: other.spawn_index,
-                    distance: x.abs().max(y.abs()) as u16,
+                    distance,
                 });
             }
         }

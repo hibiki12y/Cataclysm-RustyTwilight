@@ -9,8 +9,12 @@ use super::{
 };
 use crate::{
     catalog::{AttackDeclaration, MonsterSpell},
-    world::{combat::Target, gates},
-    Catalog, DamageUnit, MonsterDefinition, SpellEffect,
+    world::{
+        combat::Target,
+        gates,
+        lifecycle::{BirthCause, Newborn, Side},
+    },
+    Catalog, DamageUnit, MonsterDefinition, Point, SpawnKind, Spell, SpellEffect,
 };
 
 pub(super) const SPELL: NamedAttack = NamedAttack {
@@ -25,6 +29,124 @@ pub(super) const SPELL: NamedAttack = NamedAttack {
     memory: None,
 };
 
+/// A creature that a monster called with a spell and that stays.
+pub(in crate::world) static SPELL_BROOD: BirthCause = BirthCause {
+    name: "spell_brood",
+    wave: gates::COMBAT_MONSTER_SPELLS,
+    body_only: false,
+    allows: |data, birth| {
+        let maker = birth.maker.as_deref();
+        birth.side == Side::Wild
+            && maker
+                .and_then(|id| data.monster_definition(id))
+                .is_some_and(|def| {
+                    def.tactics.declared.values().any(|attack| {
+                        attack.actor.as_deref() == Some("spell")
+                            && MonsterSpell::read(attack)
+                                .ok()
+                                .and_then(|decl| data.spell(&decl.spell_id))
+                                .is_some_and(|spell| {
+                                    let mut all = data.spell_extras(spell).chain([spell]);
+                                    all.any(|s| brood(s) == Some(&birth.kind))
+                                })
+                    })
+                })
+    },
+    shape: |_, _| {},
+};
+
+/// The species that a spell calls for good, always as an enemy.
+pub(super) fn brood(spell: &Spell) -> Option<&str> {
+    let row = spell.row();
+    let stays = ["HOSTILE_SUMMON", "PERMANENT"]
+        .iter()
+        .all(|flag| spell.flags.contains(*flag));
+    (row["effect"] == "summon" && stays && row.get("extra_effects").is_none())
+        .then(|| row["effect_str"].as_str())?
+}
+
+/// BN `monster_message` of the spells that call a [`brood`].
+fn brood_line(spell: &str) -> Option<AttackText> {
+    let (ko, en) = match spell {
+        "stormbringer_electric_ball" => (
+            "스톰브링거가 손짓하자 충전된 구름이 응축됩니다!",
+            "Stormbringer beckons, and the charged cloud condenses!",
+        ),
+        "centipede_mom_summon" => (
+            "작은 지네가 전투 와중에 튀어나옵니다!",
+            "A small centipede is shaken off in the struggle!",
+        ),
+        "dermatik_emergence" => (
+            "숙주가 갑자기 움직이자 더마틱 유충이 도망칩니다!",
+            "The sudden motion of their host cause some dermatik larvae to flee!",
+        ),
+        "suspended_task_force_swarm" => (
+            "탄피와 탄환으로 이뤄진 폭풍이 떨어져나와 당신에게 몰아칩니다!",
+            "A swarm of casings and bullets breaks off from the swarm and flies towards you!",
+        ),
+        _ => return None,
+    };
+    Some(AttackText::new(ko, en))
+}
+
+/// The free squares around `center` that a called creature can stand on.
+pub(super) fn call_sites(
+    world: &World<'_>,
+    center: Point,
+    radius: u16,
+    def: &MonsterDefinition,
+) -> Vec<Point> {
+    world
+        .nearby_squares(center, radius)
+        .filter(|&q| {
+            world.distance_to(center, q) <= radius
+                && world.free_square(q)
+                && world.sees(center, q)
+                && world.map.at(q).is_some_and(|c| def.allows_water_depth(c))
+        })
+        .collect()
+}
+
+/// How many creatures one cast calls.
+pub(super) fn roll_count(world: &mut World<'_>, spell: &Spell, level: u8) -> u32 {
+    let (lo, hi) = spell.power(level);
+    let (lo, hi) = (lo.unsigned_abs(), hi.unsigned_abs());
+    if hi > lo {
+        lo + world.combat_state().rolls.below(u64::from(hi - lo) + 1) as u32
+    } else {
+        lo
+    }
+}
+
+/// BN `spell_effect::spawn_summoned_monster`: each creature takes a random
+/// free square of the area around the target.
+pub(super) fn call_brood(
+    world: &mut World<'_>,
+    caster: &str,
+    center: Point,
+    spell: &Spell,
+    level: u8,
+) {
+    let data = world.map.catalog();
+    let Some(def) = brood(spell).and_then(|id| data.monster_definition(id)) else {
+        return;
+    };
+    let mut sites = call_sites(world, center, spell.radius(level), def);
+    let mut left = roll_count(world, spell, level);
+    while left > 0 && !sites.is_empty() && world.under_zone_cap() {
+        let pick = world.combat_state().rolls.below(sites.len() as u64) as usize;
+        let young = Newborn {
+            kind: &def.id,
+            maker: Some(caster),
+            side: Side::Wild,
+            position: sites.swap_remove(pick),
+        };
+        if world.give_birth(&SPELL_BROOD, young).is_ok() {
+            left -= 1;
+        }
+    }
+}
+
 fn accepts_spell(data: &Catalog, _: &MonsterDefinition, attack: &AttackDeclaration) -> bool {
     let Ok(decl) = MonsterSpell::read(attack) else {
         return false;
@@ -32,6 +154,9 @@ fn accepts_spell(data: &Catalog, _: &MonsterDefinition, attack: &AttackDeclarati
     let Some(spell) = data.spell(&decl.spell_id) else {
         return false;
     };
+    if let Some(id) = brood(spell) {
+        return data.spawn_enabled(SpawnKind::Monster, id) && spell.power(decl.level).1 != 0;
+    }
     // Keep spells with extra follow-up effects unsupported until monster
     // spellcasting executes follow-up chains.
     if spell
@@ -58,6 +183,19 @@ fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     let spell = world.map.catalog().spell(&decl.spell_id)?;
     let idx = world.monster_index(turn.slot)?;
     let mon_pos = world.zombies[idx].position;
+    if brood(spell).is_some() {
+        // BN checks neither range nor sight and takes no moves for these.
+        let square = if decl.hit_self {
+            mon_pos
+        } else {
+            world.target_square(foe)?
+        };
+        return world.under_zone_cap().then_some(Plan {
+            cost: 0,
+            target: Some(foe),
+            square: Some(square),
+        });
+    }
     let cost = spell.casting_time(decl.level);
     match spell.effect? {
         SpellEffect::Attack(_) => {
@@ -126,6 +264,16 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
     };
     let mon_pos = world.zombies[idx].position;
     let caster = world.zombies[idx].kind.id().to_owned();
+    if brood(spell).is_some() {
+        let Some(center) = plan.square else {
+            return Performed::No;
+        };
+        call_brood(world, &caster, center, spell, decl.level);
+        return match brood_line(&spell.id) {
+            Some(line) if world.sees(world.player, center) => Performed::Saying(line),
+            _ => Performed::Yes,
+        };
+    }
     match spell.effect {
         Some(SpellEffect::Attack(kind)) => {
             if plan.target != Some(Target::Player) {
@@ -203,7 +351,7 @@ fn teleport_targets(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         world::tactics::named::{rule, AttackSupport},
@@ -212,7 +360,7 @@ mod tests {
     use serde_json::json;
     use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
-    fn data() -> &'static Catalog {
+    pub(in crate::world::tactics) fn data() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
         DATA.get_or_init(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
@@ -278,42 +426,41 @@ mod tests {
                 }
             }
         }
-        assert_eq!(supported, BTreeSet::new());
-        let expected_unsupported = BTreeSet::from([
-            "anomaly_clone".to_owned(),
-            "centipede_mom_summon".to_owned(),
-            "conjoiner_heal".to_owned(),
-            "deafening_howl".to_owned(),
-            "dermatik_emergence".to_owned(),
-            "feral_pa_boss_time_dilation".to_owned(),
-            "fpf_boss_shockwave".to_owned(),
-            "mi-go_slaver_beam".to_owned(),
-            "signal_tree_emission".to_owned(),
-            "spell_ghost_in_the_machine_blink".to_owned(),
-            "spell_ghost_in_the_machine_static_bolt".to_owned(),
-            "spell_kraken_boss_summon".to_owned(),
-            "spell_mothman_ninja_vanish".to_owned(),
-            "spell_mutant_alpha".to_owned(),
-            "spell_mutant_elfa".to_owned(),
-            "spell_mutant_elfa_decoy".to_owned(),
-            "spell_mutant_medical".to_owned(),
-            "spell_mutant_medical_summon".to_owned(),
-            "spell_radiant_triffid_boss_blind".to_owned(),
-            "spell_shade_boss_summon".to_owned(),
-            "stormbringer_electric_ball".to_owned(),
-            "summon_task_force".to_owned(),
-            "suspended_task_force_swarm".to_owned(),
-            "zombie_foreman_summoning".to_owned(),
-            "zombie_supply_sergeant_summoning".to_owned(),
-        ]);
-        assert_eq!(unsupported.len(), 25);
-        assert_eq!(unsupported, expected_unsupported);
+        let calls = [
+            "anomaly_clone",
+            "centipede_mom_summon",
+            "conjoiner_heal",
+            "deafening_howl",
+            "dermatik_emergence",
+            "feral_pa_boss_time_dilation",
+            "fpf_boss_shockwave",
+            "mi-go_slaver_beam",
+            "signal_tree_emission",
+            "spell_ghost_in_the_machine_blink",
+            "spell_ghost_in_the_machine_static_bolt",
+            "spell_kraken_boss_summon",
+            "spell_mothman_ninja_vanish",
+            "spell_mutant_alpha",
+            "spell_mutant_elfa",
+            "spell_mutant_elfa_decoy",
+            "spell_mutant_medical",
+            "spell_mutant_medical_summon",
+            "spell_radiant_triffid_boss_blind",
+            "spell_shade_boss_summon",
+            "stormbringer_electric_ball",
+            "summon_task_force",
+            "suspended_task_force_swarm",
+            "zombie_foreman_summoning",
+            "zombie_supply_sergeant_summoning",
+        ];
+        assert_eq!(supported, calls.map(str::to_owned).into());
+        assert_eq!(unsupported, BTreeSet::new());
 
         let conjoiner_spell = cat
             .special_attacks()
             .find(|(m, a, _)| *m == "mon_zombie_conjoiner" && *a == "spell")
             .map(|(_, _, s)| s);
-        assert_eq!(conjoiner_spell, Some(AttackSupport::Missing));
+        assert_eq!(conjoiner_spell, Some(AttackSupport::Named));
     }
 
     /// Checks: `teleport_targets` excludes squares occupied by a resident.
@@ -369,5 +516,56 @@ mod tests {
         let targets = teleport_targets(&w, Point { x: 2, y: 0 }, 1, def);
         assert!(!targets.contains(&Point { x: 1, y: 0 }), "{targets:?}");
         assert!(targets.contains(&Point { x: 3, y: 0 }), "{targets:?}");
+    }
+
+    /// Checks: a stormbringer calls one electric ball near the survivor, with
+    /// BN's line, and the ball survives a save. Why: BN calls it without a
+    /// check of range and leaves it on the map for good. How: play the attack
+    /// once, look at the newcomer, then restore the snapshot.
+    #[test]
+    fn a_stormbringer_calls_a_ball_that_stays() {
+        let cat = data();
+        let start = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec![".".repeat(24); 24], "fill_ter": "t_floor"
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(cat).unwrap(), Point { x: 4, y: 4 }).unwrap();
+            w.set_survivor(Survivor::new(cat)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.spawn_monster(Point { x: 20, y: 4 }, "mon_zombie_stormbringer")
+                .unwrap();
+            w
+        };
+        let mut w = start();
+        let slot = w.zombies[0].slot();
+        let def = cat.monster_definition("mon_zombie_stormbringer").unwrap();
+        let turn = Turn {
+            slot,
+            now: w.elapsed_moves,
+            foe: Some(Target::Player),
+            attack: &def.tactics.declared["spell"],
+        };
+        let plan = (SPELL.prepare)(&w, &turn).unwrap();
+        assert_eq!(plan.cost, 0);
+        let done = (SPELL.perform)(&mut w, &turn, &plan);
+        assert_eq!(
+            done,
+            Performed::Saying(brood_line("stormbringer_electric_ball").unwrap())
+        );
+        let balls: Vec<_> = w.zombies[1..].iter().collect();
+        assert_eq!(balls.len(), 1);
+        assert_eq!(balls[0].kind.id(), "mon_stormbringer_electric_ball");
+        assert!(distance(balls[0].position, w.player) <= 8);
+        let mut copy = start();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| anyhow::bail!("no other zones"))
+            .unwrap();
+        let saved = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert_eq!(saved(&copy), saved(&w));
+        assert_eq!(copy.zombies.len(), 2);
     }
 }
