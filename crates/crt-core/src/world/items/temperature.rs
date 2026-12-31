@@ -114,6 +114,24 @@ impl ParkedZoneCache {
     }
 }
 
+#[derive(Clone, Debug)]
+struct CargoAgingEntry {
+    vehicle: u32,
+    part: usize,
+    id: u64,
+    ages: bool,
+    children: Vec<u64>,
+}
+
+#[derive(Clone, Debug)]
+struct CargoCache {
+    epoch: u64,
+    nested_rev: u64,
+    cargo_len: usize,
+    refrigerated: bool,
+    entries: Arc<Vec<CargoAgingEntry>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct FoodClock {
     /// Keep parked maps shared across previews. Materialize their changes
@@ -124,6 +142,8 @@ pub(super) struct FoodClock {
     /// Derived per-parked-zone aging index, rate cache, and deferred moves
     /// accumulated while weather/map/ground/fields stay constant (never serialized).
     parked_cache: BTreeMap<String, ParkedZoneCache>,
+    /// Derived vehicle-cargo aging index (never serialized).
+    cargo_cache: Option<CargoCache>,
     /// Fast flag: true whenever any entry in `parked_cache` has `pending_moves != 0`.
     any_pending_moves: bool,
 }
@@ -156,6 +176,22 @@ impl FoodClock {
         }
     }
 
+    fn keep_cargo_epoch(&mut self, before: u64, now: u64) {
+        if let Some(cache) = &mut self.cargo_cache {
+            if cache.epoch == before {
+                cache.epoch = now;
+            }
+        }
+    }
+
+    fn keep_cargo_len(&mut self, before: usize, now: usize) {
+        if let Some(cache) = &mut self.cargo_cache {
+            if cache.cargo_len == before {
+                cache.cargo_len = now;
+            }
+        }
+    }
+
     pub(super) fn flush_zone(&mut self, zone: &str) {
         if let Some(cache) = self.parked_cache.get_mut(zone) {
             cache.flush_into(&mut self.parked);
@@ -182,6 +218,18 @@ impl super::Items {
     pub(super) fn keep_food_clock(&mut self, before: (u64, u64), now: (u64, u64)) {
         if let Some(clock) = &mut self.food_clock {
             clock.keep(before, now);
+        }
+    }
+
+    pub(in crate::world) fn keep_cargo_epoch(&mut self, before: u64, now: u64) {
+        if let Some(clock) = &mut self.food_clock {
+            clock.keep_cargo_epoch(before, now);
+        }
+    }
+
+    pub(super) fn keep_cargo_len(&mut self, before: usize, now: usize) {
+        if let Some(clock) = &mut self.food_clock {
+            clock.keep_cargo_len(before, now);
         }
     }
 }
@@ -447,7 +495,7 @@ impl World<'_> {
     }
 
     /// Whether the clock of the food has an entry for this item.
-    pub(super) fn food_in(&self, id: u64, batch: &Batch) -> bool {
+    pub(in crate::world) fn food_in(&self, id: u64, batch: &Batch) -> bool {
         let mut inside = Vec::new();
         self.push_aging_inside(id, batch, &mut inside, &mut Vec::new());
         batch.ages(self) || !inside.is_empty()
@@ -689,16 +737,79 @@ impl World<'_> {
         };
         self.advance_tank_liquids(start, &outages);
         let mut cargo = Vec::new();
-        for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
-            if refrigerated {
-                for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
-                    let batch = &self.items.cargo[&id];
-                    children.clear();
-                    self.push_aging_inside(id, batch, &mut children, &mut stack);
-                    let ages = batch.ages(self);
-                    if !ages && children.is_empty() {
-                        continue;
+        let cargo_epoch = self.cargo_epoch();
+        let cargo_len = self.items.cargo.len();
+        let cargo_entries = {
+            let valid = clock.cargo_cache.as_ref().is_some_and(|c| {
+                c.epoch == cargo_epoch
+                    && c.nested_rev == nested_rev
+                    && c.cargo_len == cargo_len
+                    && c.refrigerated == refrigerated
+            });
+            if valid {
+                Arc::clone(
+                    &clock
+                        .cargo_cache
+                        .as_ref()
+                        .expect("valid cargo cache")
+                        .entries,
+                )
+            } else {
+                let mut entries = Vec::new();
+                for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
+                    if refrigerated {
+                        for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
+                            let batch = &self.items.cargo[&id];
+                            children.clear();
+                            self.push_aging_inside(id, batch, &mut children, &mut stack);
+                            let ages = batch.ages(self);
+                            if ages || !children.is_empty() {
+                                entries.push(CargoAgingEntry {
+                                    vehicle: v.id,
+                                    part,
+                                    id,
+                                    ages,
+                                    children: children.clone(),
+                                });
+                            }
+                        }
+                    } else {
+                        for &id in &v.cargo {
+                            let batch = &self.items.cargo[&id];
+                            children.clear();
+                            self.push_aging_inside(id, batch, &mut children, &mut stack);
+                            let ages = batch.ages(self);
+                            if ages || !children.is_empty() {
+                                entries.push(CargoAgingEntry {
+                                    vehicle: v.id,
+                                    part: 0,
+                                    id,
+                                    ages,
+                                    children: children.clone(),
+                                });
+                            }
+                        }
                     }
+                }
+                let entries = Arc::new(entries);
+                clock.cargo_cache = Some(CargoCache {
+                    epoch: cargo_epoch,
+                    nested_rev,
+                    cargo_len,
+                    refrigerated,
+                    entries: Arc::clone(&entries),
+                });
+                entries
+            }
+        };
+        if !cargo_entries.is_empty() && moves != 0 {
+            let mut ambient_deltas: BTreeMap<u32, i128> = BTreeMap::new();
+            for entry in cargo_entries.iter() {
+                let Some(v) = self.vehicle(entry.vehicle) else {
+                    continue;
+                };
+                let delta = if refrigerated {
+                    let part = entry.part;
                     let current =
                         self.compartment_temperature(v, part, v.cooling_parts.contains(&part));
                     let mut delta = correction(current);
@@ -710,36 +821,25 @@ impl World<'_> {
                         delta += i128::from(*at - start)
                             * (i128::from(cooled.rot_per_hour) - i128::from(current.rot_per_hour));
                     }
-                    if ages {
-                        cargo.push((id, delta));
-                    }
-                    inside.extend(children.iter().map(|&child| (child, delta)));
+                    delta
+                } else {
+                    *ambient_deltas.entry(v.id).or_insert_with(|| {
+                        let mode = if self.engine_heater_on(v) {
+                            FoodStorage::Heater
+                        } else {
+                            FoodStorage::Ambient
+                        };
+                        correction(
+                            self.rotted(
+                                mode.at(self.ambient_temperature_at(&v.zone, v.origin), false),
+                            ),
+                        )
+                    })
+                };
+                if entry.ages {
+                    cargo.push((entry.id, delta));
                 }
-                continue;
-            }
-            let mode = if self.engine_heater_on(v) {
-                FoodStorage::Heater
-            } else {
-                FoodStorage::Ambient
-            };
-            let mut delta = None;
-            for &id in &v.cargo {
-                let batch = &self.items.cargo[&id];
-                children.clear();
-                self.push_aging_inside(id, batch, &mut children, &mut stack);
-                let ages = batch.ages(self);
-                if !ages && children.is_empty() {
-                    continue;
-                }
-                let d = *delta.get_or_insert_with(|| {
-                    correction(
-                        self.rotted(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false)),
-                    )
-                });
-                if ages {
-                    cargo.push((id, d));
-                }
-                inside.extend(children.iter().map(|&child| (child, d)));
+                inside.extend(entry.children.iter().map(|&child| (child, delta)));
             }
         }
         for (id, delta) in active {

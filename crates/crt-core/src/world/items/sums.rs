@@ -40,7 +40,7 @@ impl<T> DerefMut for Tracked<T> {
 
 /// Differs whenever anything changed that the size of an item depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
+pub(super) struct Stamp {
     batches: (u64, u64),
     nested: u64,
     ammo: u64,
@@ -52,7 +52,19 @@ struct Stamp {
 }
 
 impl World<'_> {
-    fn stamp(&self) -> Stamp {
+    /// Transient stamp tracking changes that can alter cargo item dimensions.
+    pub(in crate::world) fn cargo_size_stamp(&self) -> (u64, u64, u64, u64, usize) {
+        let items = &self.items;
+        (
+            items.nested.rev(),
+            items.ammo.changes,
+            items.native.changes,
+            items.portions.changes,
+            items.cargo.len(),
+        )
+    }
+
+    pub(super) fn stamp(&self) -> Stamp {
         let items = &self.items;
         Stamp {
             batches: items.batches.revision(),
@@ -151,6 +163,33 @@ impl Sums {
         known.places.push((place, sum));
     }
 
+    /// Adjust a cached square sum in place without recounting every item on the tile.
+    pub(super) fn replace_on_square(
+        &mut self,
+        before: Stamp,
+        now: Stamp,
+        at: Point,
+        removed: Sum,
+        added: Sum,
+    ) {
+        let known = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let Some(known) = known.as_mut().filter(|k| k.stamp == before) else {
+            return;
+        };
+        known.stamp = now;
+        let target = Place::Square(at);
+        known.places.retain_mut(|(place, sum)| {
+            if *place != target {
+                return true;
+            }
+            let Some(left) = sum.without(removed) else {
+                return false;
+            };
+            *sum = left.add(added);
+            true
+        });
+    }
+
     /// Something of this size went from one place to the other, and nothing
     /// else changed in between.
     fn moved(&mut self, went: &Moved, now: Stamp, to: Option<Place>) {
@@ -183,7 +222,7 @@ pub(super) struct Moved {
     from: Option<Place>,
     size: Sum,
     /// It has a part in the clock of the food.
-    ages: bool,
+    pub(super) ages: bool,
 }
 
 impl World<'_> {
@@ -220,7 +259,7 @@ impl World<'_> {
         }
     }
 
-    fn outer_size(&self, id: u64) -> Sum {
+    pub(super) fn outer_size(&self, id: u64) -> Sum {
         self.instance(id).map_or_else(Sum::default, |item| {
             let (weight_mg, volume_ml) = self.dimensions(item);
             Sum {

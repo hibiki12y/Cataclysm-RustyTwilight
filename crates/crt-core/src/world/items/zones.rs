@@ -8,14 +8,33 @@ use anyhow::{ensure, Context, Result};
 use super::{batch_index::BatchIndex, Batch, Item, Items, World};
 use crate::Point;
 
+/// Build per-kind batch sets once a tile exceeds this many distinct batches.
+const BY_KIND_THRESHOLD: usize = 16;
+
 /// Cached totals and sorted batch start ids for one ground square.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct GroundTile {
     pub(super) stacks: Vec<(Item, u32)>,
     pub(super) batches: BTreeSet<u64>,
+    /// Lazy per-kind index maintained once `batches.len() > BY_KIND_THRESHOLD`.
+    by_kind: Option<Box<BTreeMap<Item, BTreeSet<u64>>>>,
 }
 
 impl GroundTile {
+    pub(super) fn from_parts(
+        stacks: Vec<(Item, u32)>,
+        batches: BTreeSet<u64>,
+        index: &BatchIndex,
+    ) -> Self {
+        let mut tile = Self {
+            stacks,
+            batches,
+            by_kind: None,
+        };
+        tile.ensure_by_kind(index);
+        tile
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.stacks.is_empty() && self.batches.is_empty()
     }
@@ -35,14 +54,57 @@ impl GroundTile {
         }
     }
 
+    pub(super) fn insert_id(&mut self, id: u64, item: Item) {
+        self.batches.insert(id);
+        if let Some(map) = &mut self.by_kind {
+            map.entry(item).or_default().insert(id);
+        }
+    }
+
+    pub(super) fn remove_id(&mut self, id: u64, item: Item) {
+        self.batches.remove(&id);
+        if let Some(map) = &mut self.by_kind {
+            if let Some(ids) = map.get_mut(&item) {
+                ids.remove(&id);
+                if ids.is_empty() {
+                    map.remove(&item);
+                }
+            }
+        }
+    }
+
+    pub(super) fn ensure_by_kind(&mut self, batches: &BatchIndex) {
+        if self.by_kind.is_none() && self.batches.len() > BY_KIND_THRESHOLD {
+            let mut map: BTreeMap<Item, BTreeSet<u64>> = BTreeMap::new();
+            for &id in &self.batches {
+                let kind = batches[&id].kind;
+                map.entry(kind).or_default().insert(id);
+            }
+            self.by_kind = Some(Box::new(map));
+        }
+    }
+
+    pub(super) fn batches_of(&self, item: Item) -> Option<&BTreeSet<u64>> {
+        self.by_kind.as_ref().map(|map| {
+            static EMPTY: BTreeSet<u64> = BTreeSet::new();
+            map.get(&item).unwrap_or(&EMPTY)
+        })
+    }
+
+    pub(super) fn total_of(&self, item: Item) -> u32 {
+        self.stacks
+            .binary_search_by_key(&item, |&(kind, _)| kind)
+            .map_or(0, |index| self.stacks[index].1)
+    }
+
     pub(super) fn insert_batch(&mut self, id: u64, item: Item, count: u32) {
         self.add_stack(item, count);
-        self.batches.insert(id);
+        self.insert_id(id, item);
     }
 
     pub(super) fn remove_batch(&mut self, id: u64, item: Item, count: u32) {
         self.remove_stack(item, count);
-        self.batches.remove(&id);
+        self.remove_id(id, item);
     }
 }
 
@@ -68,10 +130,9 @@ impl Ground {
         let pos = batch.position.expect("ground batch position");
         let previous = self.batches.insert(id, batch);
         debug_assert!(previous.is_none(), "duplicate parked batch id {id}");
-        self.stacks
-            .entry(pos)
-            .or_default()
-            .insert_batch(id, batch.kind, u32::from(batch.count));
+        let tile = self.stacks.entry(pos).or_default();
+        tile.insert_batch(id, batch.kind, u32::from(batch.count));
+        tile.ensure_by_kind(&self.batches);
     }
 
     pub(super) fn remove_batch(&mut self, id: u64) -> Option<Batch> {
@@ -100,17 +161,18 @@ impl Ground {
             if before > 0 {
                 self.batches.insert(first, segment(before));
             } else if let Some(tile) = tile.as_deref_mut() {
-                tile.batches.remove(&first);
+                tile.remove_id(first, batch.kind);
             }
             if after > 0 {
                 self.batches.insert(id + 1, segment(after));
                 if let Some(tile) = tile.as_deref_mut() {
-                    tile.batches.insert(id + 1);
+                    tile.insert_id(id + 1, batch.kind);
                 }
             }
             self.batches.insert(id, segment(1));
             if let Some(tile) = tile {
-                tile.batches.insert(id);
+                tile.insert_id(id, batch.kind);
+                tile.ensure_by_kind(&self.batches);
             }
         }
         self.batches.get_mut(&id)
@@ -143,10 +205,13 @@ impl Ground {
                 if batch.units() > 1 {
                     self.batches.insert(id, Batch { count: 1, ..batch });
                     if let Some(tile) = tile.as_deref_mut() {
-                        tile.batches.insert(id);
+                        tile.insert_id(id, batch.kind);
                     }
                 }
                 found.push((id, batch.kind));
+            }
+            if let Some(tile) = tile {
+                tile.ensure_by_kind(&self.batches);
             }
         }
         found
@@ -237,11 +302,21 @@ impl Items {
             .into_iter()
             .map(|(pos, tile)| {
                 let batches = tile.batches.into_iter().map(|id| id + offset).collect();
+                let by_kind = tile.by_kind.map(|map| {
+                    Box::new(
+                        map.into_iter()
+                            .map(|(kind, ids)| {
+                                (kind, ids.into_iter().map(|id| id + offset).collect())
+                            })
+                            .collect(),
+                    )
+                });
                 (
                     pos,
                     GroundTile {
                         stacks: tile.stacks,
                         batches,
+                        by_kind,
                     },
                 )
             })
@@ -469,6 +544,16 @@ impl Ground {
                 Items::add_to_stacks(&mut expected, batch.kind, u32::from(batch.count));
             }
             assert_eq!(tile.stacks, expected, "parked stacks mismatch at {pos:?}");
+            if let Some(by_kind) = &tile.by_kind {
+                let mut rebuilt: BTreeMap<Item, BTreeSet<u64>> = BTreeMap::new();
+                for &id in &tile.batches {
+                    rebuilt
+                        .entry(self.batches[&id].kind)
+                        .or_default()
+                        .insert(id);
+                }
+                assert_eq!(by_kind.as_ref(), &rebuilt, "by_kind mismatch at {pos:?}");
+            }
         }
         assert_eq!(seen.len(), self.batches.len(), "parked partition missed");
     }

@@ -239,66 +239,200 @@ impl World<'_> {
         let report = &mut run.report;
         let mut credit = 0;
         let start = self.player;
+        let mut src_hold: Option<crate::world::vehicles::HoldSnapshot> = None;
+        let mut dst_hold: Option<crate::world::vehicles::HoldSnapshot> = None;
+        let ensure_hold = |world: &World<'_>,
+                           slot: &mut Option<crate::world::vehicles::HoldSnapshot>,
+                           vehicle: u32,
+                           part: usize|
+         -> Option<()> {
+            let epoch = world.cargo_epoch();
+            let stamp = world.cargo_size_stamp();
+            let fresh = slot.as_ref().is_some_and(|h| {
+                h.vehicle == vehicle && h.part == part && h.epoch == epoch && h.stamp == stamp
+            });
+            if !fresh {
+                *slot = world.hold_snapshot(vehicle, part);
+            }
+            slot.as_ref().map(|_| ())
+        };
         for id in ids {
             if amount == 0 {
                 break;
             }
-            // An earlier item's turn can consume a later item.
-            let Some(units) =
-                self.at_site(&source, |w| Ok(w.stored_item(id).map(|_| w.item_units(id))))?
-            else {
-                continue;
+            // Refresh cached hold snapshots only when an external mutation occurred.
+            if let Place::Hold { vehicle, part } = from.place {
+                let _ = ensure_hold(self, &mut src_hold, vehicle, part);
+                debug_assert_eq!(
+                    src_hold.as_ref().is_some_and(|h| h.members.contains(&id)),
+                    self.hold_has(vehicle, part, id)
+                );
+            }
+            if let Place::Hold { vehicle, part } = to.place {
+                let _ = ensure_hold(self, &mut dst_hold, vehicle, part);
+                debug_assert_eq!(
+                    dst_hold.as_ref().and_then(|h| h.room()),
+                    self.hold_room(vehicle, part)
+                );
+            }
+            let src_has_cached = match from.place {
+                Place::Hold { vehicle, part } => Some(src_hold.as_ref().is_some_and(|h| {
+                    h.vehicle == vehicle && h.part == part && h.members.contains(&id)
+                })),
+                _ => None,
             };
-            let want = units.min(amount);
-            amount -= want;
+            let dst_space_cached = match to.place {
+                Place::Hold { .. } => {
+                    let room = dst_hold.as_ref().and_then(|h| h.room());
+                    room.map(|(free_ml, count)| {
+                        if count >= super::MAX_ITEMS_IN_SQUARE {
+                            super::Space::Full
+                        } else {
+                            super::Space::Available(Some((free_ml, u64::MAX)))
+                        }
+                    })
+                }
+                _ => None,
+            };
+            let fast_local_target = target.floor.is_none()
+                && (source.floor.is_none()
+                    || matches!(from.place, Place::Hold { .. })
+                    || !matches!(to.place, Place::Ground(_)));
+            let space_pre = if fast_local_target {
+                if let Some(space) = dst_space_cached {
+                    Some(space)
+                } else if target.reachable(self) {
+                    Some(self.transfer_space(to.place)?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let mut prepared = None;
+            let mut skipped = false;
             if across
                 && !run.interrupted
                 && (self.player != start || self.transfer_ready().is_err())
             {
                 run.interrupted = true;
             }
-            if run.interrupted {
-                report.left += want;
-                run.rest.push(id);
-                run.pending += want;
-                continue;
-            }
-            let fixed = self.at_site(&source, |w| Ok(w.fixed_item_to(id, from.place, to)))?;
-            let (n, reason) = if fixed {
-                (0, Some(TransferStays::Fixed))
-            } else {
-                // Recheck both ends after the previous item's turn and hooks.
-                let space = self.at_site(&target, |w| {
-                    if !target.reachable(w) || (across && w.check_destination(to.place).is_err()) {
+            if fast_local_target && !run.interrupted {
+                let src_info = self.at_site(&source, |w| {
+                    let Some(units) = w.stored_item(id).map(|_| w.item_units(id)) else {
                         return Ok(None);
+                    };
+                    let want = units.min(amount);
+                    if w.fixed_item_to(id, from.place, to) {
+                        return Ok(Some((units, want, 0, Some(TransferStays::Fixed))));
                     }
-                    w.transfer_space(to.place).map(Some)
-                })?;
-                self.at_site(&source, |w| {
-                    let Some(space) = space.filter(|_| {
-                        (from.edge.is_none() || source.reachable(w)) && w.lies_at(id, from.place)
-                    }) else {
-                        return Ok((0, Some(TransferStays::NoRoom)));
+                    let reachable = (from.edge.is_none() || source.reachable(w))
+                        && match (from.place, src_has_cached) {
+                            (Place::Hold { .. }, Some(has)) => {
+                                has && w.place_in_reach(from.place) && w.can_be_moved(id)
+                            }
+                            _ => w.lies_at(id, from.place),
+                        };
+                    let Some(space) = space_pre.as_ref().filter(|_| reachable) else {
+                        return Ok(Some((units, want, 0, Some(TransferStays::NoRoom))));
+                    };
+                    let space = match space {
+                        super::Space::Full => super::Space::Full,
+                        super::Space::Available(lim) => super::Space::Available(*lim),
                     };
                     let (n, reason) =
                         w.transfer_room_in(&Moving { id, want }, Some(from.place), space)?;
                     if n > 0 && n < units && !w.divisible(id) {
-                        return Ok((0, Some(TransferStays::Fixed)));
+                        return Ok(Some((units, want, 0, Some(TransferStays::Fixed))));
                     }
-                    Ok((n, reason))
-                })?
-            };
-            report.left += want - n;
-            report.reason = report.reason.or(reason);
-            if n == 0 {
+                    Ok(Some((units, want, n, reason)))
+                })?;
+                if let Some((units, want, n, reason)) = src_info {
+                    amount -= want;
+                    report.left += want - n;
+                    report.reason = report.reason.or(reason);
+                    if n == 0 {
+                        skipped = true;
+                    } else {
+                        prepared = Some((units, n));
+                    }
+                } else {
+                    continue;
+                }
+            } else {
+                // An earlier item's turn can consume a later item.
+                let Some(units) =
+                    self.at_site(&source, |w| Ok(w.stored_item(id).map(|_| w.item_units(id))))?
+                else {
+                    continue;
+                };
+                let want = units.min(amount);
+                amount -= want;
+                if run.interrupted {
+                    report.left += want;
+                    run.rest.push(id);
+                    run.pending += want;
+                    continue;
+                }
+                let (fixed, src_ok) = self.at_site(&source, |w| {
+                    let fixed = w.fixed_item_to(id, from.place, to);
+                    let src_ok = (from.edge.is_none() || source.reachable(w))
+                        && match (from.place, src_has_cached) {
+                            (Place::Hold { .. }, Some(has)) => {
+                                has && w.place_in_reach(from.place) && w.can_be_moved(id)
+                            }
+                            _ => w.lies_at(id, from.place),
+                        };
+                    Ok((fixed, src_ok))
+                })?;
+                let (n, reason) = if fixed {
+                    (0, Some(TransferStays::Fixed))
+                } else if !src_ok {
+                    (0, Some(TransferStays::NoRoom))
+                } else {
+                    let space = if let Some(space) = dst_space_cached {
+                        Some(space)
+                    } else {
+                        self.at_site(&target, |w| {
+                            if !target.reachable(w)
+                                || (across && w.check_destination(to.place).is_err())
+                            {
+                                return Ok(None);
+                            }
+                            w.transfer_space(to.place).map(Some)
+                        })?
+                    };
+                    self.at_site(&source, |w| {
+                        let Some(space) = space else {
+                            return Ok((0, Some(TransferStays::NoRoom)));
+                        };
+                        let (n, reason) =
+                            w.transfer_room_in(&Moving { id, want }, Some(from.place), space)?;
+                        if n > 0 && n < units && !w.divisible(id) {
+                            return Ok((0, Some(TransferStays::Fixed)));
+                        }
+                        Ok((n, reason))
+                    })?
+                };
+                report.left += want - n;
+                report.reason = report.reason.or(reason);
+                if n == 0 {
+                    skipped = true;
+                } else {
+                    prepared = Some((units, n));
+                }
+            }
+            if skipped {
                 continue;
             }
+            let (units, n) = prepared.expect("prepared item");
             let speed = self.speed();
             let listed = n == units;
-            let (id, weight, kind) = self.at_site(&source, |w| {
+            let (id, weight, volume, kind) = self.at_site(&source, |w| {
                 let id = if listed { id } else { w.divide_pack(id, n)? };
                 let kind = w.stored_item(id).map(|it| it.kind);
-                Ok((id, w.stored_dimensions(id).0, kind))
+                let (weight, volume) = w.stored_dimensions(id);
+                Ok((id, weight, volume, kind))
             })?;
             let cost = match (from.place, to.place) {
                 (_, Place::Bag) => 100,
@@ -317,6 +451,24 @@ impl World<'_> {
                 }
             };
             self.carry_between_sites(id, &source, &target, listed)?;
+            if listed {
+                let after_epoch = self.cargo_epoch();
+                let after_stamp = self.cargo_size_stamp();
+                if let (Place::Hold { .. }, Some(h)) = (from.place, src_hold.as_mut()) {
+                    if h.members.remove(&id) {
+                        h.used_ml = h.used_ml.saturating_sub(volume);
+                    }
+                    h.epoch = after_epoch;
+                    h.stamp = after_stamp;
+                }
+                if let (Place::Hold { .. }, Some(h)) = (to.place, dst_hold.as_mut()) {
+                    if h.members.insert(id) {
+                        h.used_ml = h.used_ml.saturating_add(volume);
+                    }
+                    h.epoch = after_epoch;
+                    h.stamp = after_stamp;
+                }
+            }
             self.invalidate_visibility();
             report.count(n, kind);
             let time = time_for(cost, speed, &mut credit);

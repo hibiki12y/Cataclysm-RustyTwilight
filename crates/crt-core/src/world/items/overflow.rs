@@ -417,26 +417,59 @@ impl World<'_> {
         if !plain(self, id) {
             return None;
         }
-        let (into, total) = self.items.ground_batches(at).find_map(|(first, b)| {
-            (first != id
-                && b.kind == new.kind
-                && b.units() == 1
-                && b.damage == new.damage
-                && b.born_at == new.born_at
-                && b.rot_delta == new.rot_delta
-                && b.stored_charges.is_none()
-                && plain(self, first)
-                && self.items.native.same(id, first))
-            .then(|| Some((first, self.loose_rounds(first)?.checked_add(rounds)?)))
-            .flatten()
-        })?;
+        if self
+            .items
+            .ground
+            .get(&at)
+            .map_or(true, |tile| tile.total_of(new.kind) <= u32::from(new.count))
+        {
+            return None;
+        }
+        let (into, total) = self
+            .items
+            .ground_batches_of(at, new.kind)
+            .find_map(|(first, b)| {
+                (first != id
+                    && b.kind == new.kind
+                    && b.units() == 1
+                    && b.damage == new.damage
+                    && b.born_at == new.born_at
+                    && b.rot_delta == new.rot_delta
+                    && b.stored_charges.is_none()
+                    && plain(self, first)
+                    && self.items.native.same(id, first))
+                .then(|| Some((first, self.loose_rounds(first)?.checked_add(rounds)?)))
+                .flatten()
+            })?;
+        let before_stamp = self.stamp();
+        let before_into = self.outer_size(into);
+        let removed_id = self.outer_size(id);
+        let removed = super::sums::Sum {
+            weight_mg: before_into.weight_mg.saturating_add(removed_id.weight_mg),
+            volume_ml: before_into.volume_ml.saturating_add(removed_id.volume_ml),
+            units: before_into.units + removed_id.units,
+        };
         let full = self.item_definition(new.kind)?.default_charges.max(1);
         if total == full {
             self.items.portions.remove(&into);
         } else {
             self.items.portions.insert(into, total);
         }
+        let ages = self
+            .items
+            .batch(id)
+            .map_or(true, |(_, batch)| self.food_in(id, &batch));
+        let before_rev = self.items.batches.revision();
         self.dismiss_item(id);
+        if !ages {
+            self.items
+                .keep_food_clock(before_rev, self.items.batches.revision());
+        }
+        let after_into = self.outer_size(into);
+        let now_stamp = self.stamp();
+        self.items
+            .sums
+            .replace_on_square(before_stamp, now_stamp, at, removed, after_into);
         Some(into)
     }
 
