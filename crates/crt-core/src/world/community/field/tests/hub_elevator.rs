@@ -255,3 +255,37 @@ fn hub_elevator_preserves_a_guard_who_follows_to_the_surface() {
     assert_eq!(ally.faction, "robofac_auxiliaries");
     assert_eq!(ally.duty, crate::community::Duty::Follow);
 }
+
+/// Checks: `restore_factory` allows restoring a native zone (`map.native.is_some()`)
+/// containing a lower Hub stop without `hub_clearance()`, while still rejecting
+/// non-native zones without clearance. Why: #492 caused saves to fail after
+/// `senses/scouted.rs` loaded a visible Hub executive elevator neighbor from a
+/// microlab corridor. How: call `restore_factory` directly with a `b.fresh(-2)`
+/// zone both without and with `NativeFloor`.
+#[test]
+fn restore_factory_allows_native_hub_neighbor_without_clearance() {
+    let (start, route) = trip_hub(42);
+    let b = &route[1];
+    let non_native = b.fresh(-2).unwrap();
+    assert!(non_native.map.hub_stop().is_some_and(|i| i > 0));
+    assert!(non_native.map.native.is_none());
+    let mut native = non_native.clone();
+    native.map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+        origin: [2760, 5184, -2],
+        saved: 0,
+        connections: [0; 6],
+        offsets: std::collections::BTreeMap::new(),
+        sky: std::collections::BTreeMap::new(),
+        bare: std::collections::BTreeMap::new(),
+        sites: std::sync::Arc::new(Vec::new()),
+    }));
+    let mut zones_bad = std::collections::BTreeMap::new();
+    zones_bad.insert("bn/2760/5184/-2", non_native.clone());
+    let err = start.restore_factory(None, &mut zones_bad).unwrap_err();
+    assert!(err.to_string().contains("unauthorized Hub floor"), "{err}");
+
+    let mut zones_ok = std::collections::BTreeMap::new();
+    zones_ok.insert("bn/2760/5184/-2", native);
+    start.restore_factory(None, &mut zones_ok).unwrap();
+    let _ = non_native;
+}

@@ -730,4 +730,64 @@ mod tests {
             .is_err());
         assert_same(&game, &reload(&game), "older");
     }
+
+    /// What: after a terminal login row disappears, selection stays `NO_ROW`
+    /// so stale Enter refuses without running a command, while the first Down
+    /// (including after save/reload) lands on the first enabled command rather
+    /// than the disabled title. Why: #467 forced an extra Down past the title.
+    /// How: log in to `secured()`, check `NO_ROW` and stale Enter, reload,
+    /// press `'j'`, and verify the selected row is enabled (or falls back when
+    /// none is enabled).
+    #[test]
+    fn after_login_first_down_skips_disabled_title_and_survives_reload() {
+        let (mut game, at) = secured();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "terminal"}),
+            &mut game,
+        );
+        let direction = Direction::ALL
+            .into_iter()
+            .position(|d| game.mission.world.player().neighbor(d) == Some(at))
+            .unwrap();
+        let login = row(direction, LOGIN);
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "terminal", "row": login, "action": "."}),
+            &mut game,
+        );
+        assert_eq!(
+            game.panel().unwrap().row,
+            Some(super::super::panels::NO_ROW)
+        );
+        let before = game.mission.world.elapsed_moves();
+        table.refused(
+            Command::Choose {
+                panel: "terminal".into(),
+                row: login,
+                action: '.',
+            },
+            &mut game,
+            Refused::Gone,
+        );
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+
+        let mut reloaded = reload(&game);
+        assert_eq!(
+            reloaded.panel().unwrap().row,
+            Some(super::super::panels::NO_ROW)
+        );
+        reloaded.key('j').unwrap();
+        let list = current(&reloaded, Language::En).unwrap();
+        let picked = reloaded.panel().unwrap().row.unwrap();
+        let expected = list
+            .rows
+            .iter()
+            .find(|r| r.enabled)
+            .or_else(|| list.rows.first())
+            .unwrap()
+            .id;
+        assert_eq!(picked, expected);
+    }
 }

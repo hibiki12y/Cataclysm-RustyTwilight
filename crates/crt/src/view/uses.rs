@@ -91,6 +91,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Play music", "연주하기"),
     ("Plug in", "귀마개 끼기"),
     ("Open cover", "덮개 열기"),
+    ("Open pocket dimension", "주머니 차원 열기"),
     ("Practise", "연습하기"),
     ("Pull pin", "핀 뽑기"),
     ("Put in the lenses", "렌즈 끼기"),
@@ -1496,6 +1497,22 @@ mod tests {
             msg.text(Language::Ko).contains("풀어 내용물을 발밑에"),
             "{}",
             msg.text(Language::Ko)
+        );
+    }
+
+    /// What: the item-use menu translates `"Open pocket dimension"` into
+    /// Korean (`"주머니 차원 열기"`) while keeping English unchanged.
+    /// Why: #498 showed raw English next to `주머니 동굴 열쇠` in `--lang ko`.
+    /// How: call `label` in both languages on the exact string from `uses.rs`.
+    #[test]
+    fn pocket_dimension_use_label_is_localized_in_korean() {
+        assert_eq!(
+            label(Language::Ko, "Open pocket dimension"),
+            "주머니 차원 열기"
+        );
+        assert_eq!(
+            label(Language::En, "Open pocket dimension"),
+            "Open pocket dimension"
         );
     }
 }

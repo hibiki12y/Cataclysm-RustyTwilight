@@ -1583,18 +1583,33 @@ impl Session<'_> {
                 let wrap = dialogue
                     || self.panel.id == super::look::LIST_ITEMS.id && self.panel.pages.is_empty();
                 // Without a chosen row, the first move chooses the first one.
-                let next = index.map_or(0, |index| {
-                    if wrap && down && index + 1 == ids.len() {
-                        0
-                    } else if wrap && !down && index == 0 {
-                        ids.len() - 1
-                    } else if down {
-                        (index + 1).min(ids.len().saturating_sub(1))
+                // On a terminal, Down skips the disabled title so login moves
+                // straight to an enabled command when one exists (#467).
+                let next_row =
+                    if self.panel.id == super::console::PANEL.id && down && index.is_none() {
+                        data::current(self, Language::default())
+                            .and_then(|list| {
+                                list.rows
+                                    .iter()
+                                    .find(|r| r.enabled && ids.contains(&r.id))
+                                    .map(|r| r.id)
+                            })
+                            .or_else(|| ids.first().copied())
                     } else {
-                        index.saturating_sub(1)
-                    }
-                });
-                self.panel.row = ids.get(next).copied();
+                        let next = index.map_or(0, |index| {
+                            if wrap && down && index + 1 == ids.len() {
+                                0
+                            } else if wrap && !down && index == 0 {
+                                ids.len() - 1
+                            } else if down {
+                                (index + 1).min(ids.len().saturating_sub(1))
+                            } else {
+                                index.saturating_sub(1)
+                            }
+                        });
+                        ids.get(next).copied()
+                    };
+                self.panel.row = next_row;
             }
             '[' | ']' if self.panel.tabbed_panel() => return self.change_tab(key == ']'),
             '[' | ']' => {
