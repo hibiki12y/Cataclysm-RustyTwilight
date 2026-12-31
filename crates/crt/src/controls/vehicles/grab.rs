@@ -19,21 +19,24 @@ fn square(v: &Vehicle, part: usize) -> Option<Point> {
     v.position(v.parts.get(part)?.offset)
 }
 
-pub(super) fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
+fn side(game: &Mission, at: Point, lang: Language) -> &'static str {
     let here = game.world.player();
     let found = Direction::ALL
         .into_iter()
         .find(|&d| here.neighbor(d) == Some(at));
-    let (ko, en) = match found {
-        None => ("", ""),
-        Some(Direction::North) => ("북", "N"),
-        Some(Direction::NorthEast) => ("북동", "NE"),
-        Some(Direction::East) => ("동", "E"),
-        Some(Direction::SouthEast) => ("남동", "SE"),
-        Some(Direction::South) => ("남", "S"),
-        Some(Direction::SouthWest) => ("남서", "SW"),
-        Some(Direction::West) => ("서", "W"),
-        Some(Direction::NorthWest) => ("북서", "NW"),
+    found.map_or("", |dir| side_name(dir, lang))
+}
+
+pub(super) fn side_name(dir: Direction, lang: Language) -> &'static str {
+    let (ko, en) = match dir {
+        Direction::North => ("북", "N"),
+        Direction::NorthEast => ("북동", "NE"),
+        Direction::East => ("동", "E"),
+        Direction::SouthEast => ("남동", "SE"),
+        Direction::South => ("남", "S"),
+        Direction::SouthWest => ("남서", "SW"),
+        Direction::West => ("서", "W"),
+        Direction::NorthWest => ("북서", "NW"),
     };
     lang.text(ko, en)
 }

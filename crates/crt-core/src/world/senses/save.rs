@@ -227,9 +227,7 @@ impl World<'_> {
                 trace.sounds.len() <= MAX_NOISES
                     && trace.sounds.iter().all(|n| {
                         let after_departure = n.at <= self.elapsed_moves
-                            && s.passages
-                                .iter()
-                                .any(|l| l.from(id).is_some_and(|(at, _, _)| at == n.position));
+                            && s.passages.iter().any(|l| l.leads_to_square(id, n.position));
                         (n.at <= now || after_departure)
                             && n.volume > 0
                             && map.at(n.position).is_some()

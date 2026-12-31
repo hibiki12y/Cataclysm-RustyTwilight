@@ -667,3 +667,126 @@ fn direct_build_checks_ramp_order_and_impassable_destination_furniture() {
         "t_floor"
     );
 }
+
+/// What: a game opens again after a noise below went up a ramp. Why: a ramp is
+/// a passage of its own for each way, and the check of a save looked for the
+/// noise at the other one. How: walk up and down, call out, save and load.
+#[test]
+fn a_noise_that_went_up_a_ramp_opens_again() {
+    let at = |x| Point { x, y: 1 };
+    let lower = || {
+        let mut w = bn_floor(&["......", ".lh...", "......"], at(0), Wave::CURRENT);
+        w.enable_layered_floors(None).unwrap();
+        w
+    };
+    let upper = || bn_floor(&["......", ".LH...", "......"], at(0), Wave::CURRENT);
+    let mut w = lower();
+    w.enter_zone(&upper_id(), Some(upper())).unwrap();
+    w.enter_zone(&lower_id(), None).unwrap();
+    for dir in [Direction::East, Direction::East, Direction::West] {
+        assert_eq!(step(&mut w, dir), Outcome::Moved);
+    }
+    assert_eq!(w.active_zone(), lower_id());
+    w.apply(Action::Wait);
+    w.emit_sound(at(1), 90).unwrap();
+    let snap = w.snapshot().unwrap();
+    lower().restore_snapshot(&snap, |_| Ok(upper())).unwrap();
+}
+
+/// What: a chair is pushed up a ramp and pulled down again, as in BN. Why: up
+/// it asks for half as much strength more, and a slope takes twice the time of
+/// a flat step. How: take each step with the chair and once more without it;
+/// the difference is the effort. Save and load between the steps.
+#[test]
+fn a_held_chair_goes_up_a_ramp_and_down_again() {
+    let at = |x| Point { x, y: 1 };
+    let lower = |wave| {
+        let mut w = bn_floor(&["........", "...lh...", "........"], at(1), wave);
+        w.enable_layered_floors(None).unwrap();
+        w
+    };
+    let upper = |wave| bn_floor(&["........", "...LH...", "........"], at(1), wave);
+    let make = |wave| {
+        let mut w = lower(wave);
+        w.enter_zone(&upper_id(), Some(upper(wave))).unwrap();
+        w.enter_zone(&lower_id(), None).unwrap();
+        let mut cell = w.map().at(at(2)).unwrap();
+        cell.furniture = w.map().catalog().furniture("f_chair");
+        w.edit_floor(&lower_id(), at(2), cell).unwrap();
+        w.grab_furniture(at(2)).unwrap();
+        w
+    };
+    let chair = |w: &World<'_>, up: bool, x| {
+        let id = if up { upper_id() } else { lower_id() };
+        let cell = w.zone_map(&id).unwrap().at(at(x)).unwrap();
+        cell.furniture.is_some_and(|f| f.id == "f_chair")
+    };
+    let mut w = make(Wave::CURRENT);
+    let need = w.held_furniture().unwrap().1.site.required_strength;
+    let need = u64::from(need.unwrap());
+    let climb = (need * 3).div_ceil(2) * 20;
+    for (dir, me_up, me, up, x, effort) in [
+        (Direction::East, false, 2, false, 3, need * 10),
+        (Direction::East, false, 3, true, 4, climb),
+        (Direction::East, true, 4, true, 5, need * 10),
+        (Direction::East, true, 5, true, 6, need * 10),
+        (Direction::West, true, 4, true, 5, need * 10),
+        (Direction::West, false, 3, true, 4, need * 10),
+        (Direction::West, false, 2, false, 3, need * 20),
+        (Direction::West, false, 1, false, 2, need * 10),
+    ] {
+        let snap = w.snapshot().unwrap();
+        let mut next = lower(Wave::CURRENT);
+        next.restore_snapshot(&snap, |_| Ok(upper(Wave::CURRENT)))
+            .unwrap();
+        w = next;
+        let before = w.elapsed_moves();
+        let mut free = w.clone();
+        free.release_furniture().unwrap();
+        // The chair itself is an obstacle for a walk without it.
+        let ahead = free.player().neighbor(dir).unwrap();
+        for id in [lower_id(), upper_id()] {
+            let mut cell = free.zone_map(&id).unwrap().at(ahead).unwrap();
+            cell.furniture = None;
+            free.edit_floor(&id, ahead, cell).unwrap();
+        }
+        assert_eq!(step(&mut free, dir), Outcome::Moved);
+        assert_eq!(step(&mut w, dir), Outcome::Moved, "{dir:?} {me}");
+        let floor = if me_up { upper_id() } else { lower_id() };
+        assert_eq!((w.active_zone(), w.player()), (floor.as_str(), at(me)));
+        assert!(chair(&w, up, x), "{dir:?} {me}");
+        assert!(w.held_furniture().is_some(), "{dir:?} {me}");
+        let walk = free.elapsed_moves() - before;
+        assert_eq!(w.elapsed_moves() - before - walk, effort, "{dir:?} {me}");
+    }
+
+    // An older game keeps the chair off the ramp.
+    let mut old = make(Wave::of_release("0.223.0").unwrap());
+    let before = old.elapsed_moves();
+    assert_eq!(step(&mut old, Direction::East), Outcome::Blocked);
+    assert_eq!(old.elapsed_moves() - before, 50);
+    assert!(chair(&old, false, 2));
+}
+
+/// What: a step to the side onto a ramp leaves the floor, so the hand opens
+/// and the chair stays. How: stand on the low end with a chair to the north.
+#[test]
+fn a_climb_past_the_held_chair_opens_the_hand() {
+    let low = Point { x: 3, y: 1 };
+    let mut w = bn_floor(&["........", "...lh...", "........"], low, Wave::CURRENT);
+    let upper = bn_floor(&["........", "...LH...", "........"], low, Wave::CURRENT);
+    w.enter_zone(&upper_id(), Some(upper)).unwrap();
+    w.enter_zone(&lower_id(), None).unwrap();
+    let north = Point { x: 3, y: 0 };
+    let mut cell = w.map().at(north).unwrap();
+    cell.furniture = w.map().catalog().furniture("f_chair");
+    w.edit_floor(&lower_id(), north, cell).unwrap();
+    w.grab_furniture(north).unwrap();
+    w.take_news();
+    assert_eq!(step(&mut w, Direction::East), Outcome::Moved);
+    assert_eq!(w.active_zone(), upper_id());
+    assert!(w.held_furniture().is_none());
+    assert!(w.take_news().contains(&crate::WorldNews::HandsOff));
+    let below = w.zone_map(&lower_id()).unwrap();
+    assert!(below.at(north).unwrap().furniture.is_some());
+}

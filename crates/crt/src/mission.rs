@@ -2054,6 +2054,9 @@ impl<'a> Mission<'a> {
         let before = self.world.elapsed_moves();
         let outcome = match action {
             Action::Step(dir) if self.furniture_would_block(dir) => self.world.bump_furniture(dir),
+            Action::Step(dir) if self.furniture_meets_border(dir) => {
+                self.with_drawn_way(dir).lead_furniture(self, dir)
+            }
             _ => self.world.apply(action),
         };
         let now = self.world.elapsed_moves();

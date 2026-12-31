@@ -405,7 +405,8 @@ impl<'a> World<'a> {
         self.haul_report = None;
         self.haul_rest = None;
         self.haul_across(&old, departure, driver.is_some());
-        self.settle_furniture_grip();
+        let climbed = self.level_of(&old) != self.level_of(id);
+        self.grip_after_transition(climbed);
         self.observe();
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);
