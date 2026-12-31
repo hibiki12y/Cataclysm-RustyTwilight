@@ -451,6 +451,7 @@ mod tests {
 
     fn base_scene(width: u16, height: u16, cells: Vec<Cell>, ids: Vec<String>) -> Scene {
         Scene {
+            gen: 0,
             zone: "test".into(),
             floor: 0,
             width,
