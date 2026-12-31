@@ -288,14 +288,20 @@ impl World<'_> {
                 && self.open_for_deck(map, at)
     }
 
-    /// Only a deck holds a person up in the air. The square to which one
-    /// returns on another floor can be left behind by its vehicle.
+    /// Only a deck or a flying vehicle holds a person up in the air. The square
+    /// to which one returns on another floor can be left behind by its vehicle.
     pub(super) fn validate_deck_riders(&self) -> Result<()> {
         let holds = |zone: &str, at| {
             self.deck_holds(zone, at)
                 || self
                     .zone_map(zone)
                     .is_some_and(|map| map.standing_cost(at).is_some())
+                || self.in_wave(gates::V_FLIGHT)
+                    && self.zone_map(zone).is_some_and(|map| map.elevation() > 0)
+                    && self
+                        .vehicle_in_zone(zone, at)
+                        .zip(self.fleet.as_ref())
+                        .is_some_and(|(v, f)| v.has_lift(&f.data))
         };
         let mut people = self.npcs().filter(|n| n.alive());
         ensure!(people.all(|n| holds(&n.zone, n.position)), "NPC in the air");
