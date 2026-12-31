@@ -116,7 +116,7 @@ impl ScenarioMap {
         search: &Search<'_>,
         rng: &mut Rng,
     ) -> Result<Option<Tile>> {
-        let source = data.geography()?;
+        let source = data.geography()?.of_wave(self.wave);
         let start = self.start;
         let [x, y, _] = start;
         let radius = search.max;

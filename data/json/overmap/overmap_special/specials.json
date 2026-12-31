@@ -6983,6 +6983,18 @@
   },
   {
     "type": "overmap_special",
+    "id": "floating_cargo_ship",
+    "overmaps": [
+      { "point": [ 0, 0, 0 ], "overmap": "floating_cargo_ship_a_east" },
+      { "point": [ 1, 0, 0 ], "overmap": "floating_cargo_ship_b_east" },
+      { "point": [ 2, 0, 0 ], "overmap": "floating_cargo_ship_c_east" }
+    ],
+    "locations": [ "lake_surface" ],
+    "occurrences": [ 0, 2 ],
+    "flags": [ "LAKE", "CLASSIC", "WILDERNESS" ]
+  },
+  {
+    "type": "overmap_special",
     "id": "sunken_ship_wood",
     "overmaps": [
       { "point": [ 0, 0, -4 ], "overmap": "wooden_shipwreck_a_2_north", "locations": [ "lake_water_cube" ] },

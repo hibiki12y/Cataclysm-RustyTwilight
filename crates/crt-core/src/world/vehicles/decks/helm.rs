@@ -191,8 +191,18 @@ impl World<'_> {
             }
             self.swap_parked_senses(&zone, &parked_ground);
         } else {
+            let max_rally = ground_paused_at.saturating_add(60 * u64::from(crate::MOVES_PER_TURN));
+            let rallied_now = self.zones.parked.get(&parked_ground).is_some_and(|p| {
+                p.monsters
+                    .iter()
+                    .any(|m| m.rally_destination(max_rally).is_some())
+            });
             if let Some(parked) = self.zones.parked.get_mut(&parked_ground) {
-                Arc::make_mut(parked).paused_at = ground_paused_at;
+                Arc::make_mut(parked).paused_at = if rallied_now {
+                    self.elapsed_moves
+                } else {
+                    ground_paused_at
+                };
             }
             match ground_field_at {
                 Some(t) => self.note_parked_zone(&parked_ground, t),

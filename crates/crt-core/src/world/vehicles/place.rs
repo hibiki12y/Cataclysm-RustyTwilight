@@ -173,6 +173,30 @@ impl World<'_> {
             .iter()
             .filter_map(|part| v.vehicle.position(part.offset))
             .collect();
+        let radius = if self.in_wave(crate::world::gates::W_FLOATING_CARGO_SHIP)
+            && self.fleet.as_ref().is_some_and(|f| {
+                v.vehicle
+                    .working(&f.data)
+                    .any(|(_, d)| d.has_flag("FLOATS"))
+            }) {
+            let half_x = under
+                .iter()
+                .map(|p| p.x.abs_diff(v.vehicle.origin.x))
+                .max()
+                .unwrap_or(0);
+            let half_y = under
+                .iter()
+                .map(|p| p.y.abs_diff(v.vehicle.origin.y))
+                .max()
+                .unwrap_or(0);
+            half_x.min(half_y).saturating_add(3).clamp(3, 16)
+        } else {
+            3
+        };
+        let (max_x, max_y) = (
+            self.map.width().saturating_sub(1),
+            self.map.height().saturating_sub(1),
+        );
         let mut taken: Vec<Point> = vec![];
         let mut moves: Vec<(usize, Point, Point)> = vec![];
         for (index, monster) in self.zombies.iter().enumerate() {
@@ -192,9 +216,11 @@ impl World<'_> {
                     && self.unoccupied(*p)
                     && !lot.iter().any(|old| old.vehicle.occupies(*p))
             };
-            let to = (0..self.map.height())
-                .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
-                .filter(|p| p.x.abs_diff(from.x) <= 3 && p.y.abs_diff(from.y) <= 3)
+            let to = (from.y.saturating_sub(radius)..=from.y.saturating_add(radius).min(max_y))
+                .flat_map(|y| {
+                    (from.x.saturating_sub(radius)..=from.x.saturating_add(radius).min(max_x))
+                        .map(move |x| Point { x, y })
+                })
                 .filter(free)
                 .min_by_key(|p| {
                     let (dx, dy) = (p.x.abs_diff(from.x), p.y.abs_diff(from.y));

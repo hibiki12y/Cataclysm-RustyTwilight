@@ -21,7 +21,7 @@ use super::{
     place::Condition, systems::Case, systems::System, PartDefinition, State, Vehicle,
     VehicleCatalog, World, MAX_VEHICLES,
 };
-use crate::{world::gates, Point};
+use crate::{fingerprint::Fingerprint, random::Random, world::gates, Point, SpawnKind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -242,10 +242,18 @@ impl World<'_> {
     }
 
     /// Whether the square itself lets one be in a vehicle there. A deck
-    /// carries whoever stands on it over open air.
+    /// carries whoever stands on it over open air, and a floating hull carries
+    /// whoever stands on it over deep water under `W_FLOATING_CARGO_SHIP`.
     pub(super) fn vehicle_ground(&self, map: &crate::Map<'_>, v: &Vehicle, at: Point) -> bool {
         if v.is_upper_deck() {
             self.open_for_deck(map, at)
+        } else if self.in_wave(gates::W_FLOATING_CARGO_SHIP) {
+            super::road(map, at)
+                || self.can_lie(map, at)
+                    && self
+                        .fleet
+                        .as_ref()
+                        .is_some_and(|f| v.working(&f.data).any(|(_, d)| d.has_flag("FLOATS")))
         } else {
             super::road(map, at)
         }
@@ -457,6 +465,99 @@ impl World<'_> {
             let deck = finish.apply(deck, level, &data, self.map.catalog());
             self.add_deck(id, deck)?;
         }
+        let seed = match finish {
+            Finish::Rolled { seed, .. } => seed,
+            Finish::Worn { .. } => self.scenario_seed().unwrap_or(0),
+        };
+        self.spawn_deck_monsters(id, seed)?;
+        Ok(())
+    }
+
+    /// Spawn creatures declared in `VehiclePrototype.extra["monsters"]` on
+    /// `deck_id`'s floor when `W_FLOATING_CARGO_SHIP` is active, skipping stair
+    /// mounts, blocking barriers, and occupied tiles.
+    pub(super) fn spawn_deck_monsters(&mut self, deck_id: u32, seed: u64) -> Result<()> {
+        if !self.in_wave(gates::W_FLOATING_CARGO_SHIP)
+            || self.on_practice_ground()
+            || self.lifecycle.is_none()
+        {
+            return Ok(());
+        }
+        let Some(deck) = self.vehicle(deck_id).cloned() else {
+            return Ok(());
+        };
+        if deck.zone != self.active_zone() {
+            return Ok(());
+        }
+        let data = self.fleet.as_ref().expect("has a vehicle").data.clone();
+        let Some(model) = data.prototypes().get(&deck.prototype) else {
+            return Ok(());
+        };
+        let entries = model.ship_monsters()?;
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let target_z = i16::from(model.lowest) + i16::from(deck.level());
+        let zone = deck.zone.clone();
+        self.count_population(&zone);
+        for (idx, entry) in entries.into_iter().enumerate() {
+            if i16::from(entry.z) != target_z {
+                continue;
+            }
+            let offset = [entry.x, entry.y];
+            let Some(at) = deck.position(offset) else {
+                continue;
+            };
+            let is_stair = deck.parts.iter().any(|p| {
+                if p.offset != offset {
+                    return false;
+                }
+                let def = data.part_def(p);
+                def.has_flag("VEHICLE_STAIRS_UP") || def.has_flag("VEHICLE_STAIRS_DOWN")
+            });
+            if is_stair
+                || deck.barrier(&data, offset).is_some()
+                || self.map.at(at).is_none()
+                || self.player == at
+                || self.npc_in_zone(&zone, at).is_some()
+                || self.zombies.iter().any(|m| m.position == at)
+            {
+                continue;
+            }
+            let mut hash = Fingerprint::new();
+            hash.record(&(
+                "ship_crew",
+                seed,
+                deck.id,
+                &deck.prototype,
+                deck.level(),
+                idx as u32,
+            ))?;
+            let mut rng = Random(hash.finish());
+            if entry.chance < 100 && rng.below(100) >= u64::from(entry.chance) {
+                continue;
+            }
+            let catalog = self.map.catalog();
+            let mon_id = match (entry.monster.as_deref(), entry.group.as_deref()) {
+                (Some(id), None) => Some(id.to_owned()),
+                (None, Some(group)) => catalog
+                    .groups
+                    .population(group, 1, &mut rng)?
+                    .into_iter()
+                    .next()
+                    .map(|s| s.id),
+                _ => None,
+            };
+            let Some(mon_id) = mon_id else {
+                continue;
+            };
+            if !catalog.spawn_enabled(SpawnKind::Monster, &mon_id)
+                || catalog.monster_definition(&mon_id).is_none()
+            {
+                continue;
+            }
+            self.spawn_ship_crew(at, &mon_id)?;
+        }
         Ok(())
     }
 
@@ -520,3 +621,303 @@ pub(super) fn on_top(def: &PartDefinition) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cargo_ship_tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::checkout,
+        overmap::{SiteSection, Vertical},
+        vehicles::{VehicleCatalog, MAX_PARTS},
+        Calendar, Cell, Direction, Map, Survivor, Wave,
+    };
+
+    const LAKE_SIDE: u16 = 120;
+    const LAKE_REGION: crate::overmap::RegionCoord = crate::overmap::RegionCoord::new(1, 0);
+
+    fn lake_map_world() -> World<'static> {
+        let data = &checkout().0;
+        let deep = Cell {
+            terrain: data.terrain("t_water_dp").expect("t_water_dp"),
+            furniture: None,
+        };
+        let cells = vec![deep; usize::from(LAKE_SIDE) * usize::from(LAKE_SIDE)];
+        let map = Map::from_cells(data, LAKE_SIDE, LAKE_SIDE, cells);
+        World::new(map, Point { x: 2, y: 2 }).unwrap()
+    }
+
+    fn fresh_lake_world(wave: Wave) -> World<'static> {
+        let data = &checkout().0;
+        let mut w = lake_map_world();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_wave(wave).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        let cars = VehicleCatalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        w.enable_vehicle_cables().unwrap();
+        w
+    }
+
+    fn lake_world(wave: Wave) -> World<'static> {
+        let mut w = fresh_lake_world(wave);
+        w.enter_zone(&LAKE_REGION.zone_id(), Some(lake_map_world()))
+            .unwrap();
+        w
+    }
+
+    /// What: the real `cargo_ship` prototype loads with `<= MAX_PARTS`, stays
+    /// joined and buoyant with generous reserve, spawns shipboard zombies across
+    /// all 3 decks without blocking stairs, climbs `Z+0 <-> Z+1 <-> Z+2`, sails
+    /// and turns from the `Z+2` helm carrying crew and cargo, and round-trips a
+    /// snapshot cleanly. Why: `W_FLOATING_CARGO_SHIP` end-to-end invariant test.
+    /// How: spawn `cargo_ship` on a `120x120` `t_water_dp` lake and exercise
+    /// invariants, climbing, engine ignition, driving/turning, and reload.
+    #[test]
+    fn cargo_ship_floats_climbs_sails_and_reloads() {
+        let data = &checkout().0;
+        let cars = data.vehicle_catalog().unwrap();
+        let proto = cars.prototypes().get("cargo_ship").expect("cargo_ship");
+        let total_mounts = proto.parts.len() + proto.decks.iter().map(Vec::len).sum::<usize>();
+        assert!(
+            total_mounts <= MAX_PARTS,
+            "cargo_ship has {total_mounts} mounts (> {MAX_PARTS})"
+        );
+        assert_eq!(proto.decks.len(), 2, "expected 3 decks (z=0,1,2)");
+        for (level, mounts) in std::iter::once(&proto.parts)
+            .chain(&proto.decks)
+            .enumerate()
+        {
+            for m in mounts {
+                let def = &cars.parts()[&m.part];
+                if level > 0 {
+                    assert!(
+                        !def.has_flag("FLOATS"),
+                        "FLOATS on upper deck z={level}: {}",
+                        m.part
+                    );
+                }
+                if on_top(def) {
+                    if let Some(above) = proto.decks.get(level) {
+                        assert!(
+                            !above.iter().any(|a| a.offset == m.offset),
+                            "roof/on_roof {} at {:?} z={level} under z+1",
+                            m.part,
+                            m.offset
+                        );
+                    }
+                    assert!(
+                        !mounts.iter().any(|s| s.offset == m.offset
+                            && cars.parts()[&s.part].has_flag("VEHICLE_STAIRS_UP")),
+                        "roof/on_roof {} on stair at {:?} z={level}",
+                        m.part,
+                        m.offset
+                    );
+                }
+            }
+        }
+
+        // Verify real catalog wave filtering omits cargo_ship before W_FLOATING_CARGO_SHIP.
+        let pre_ship = cars.of_wave(Wave::try_from(gates::W_FLOATING_CARGO_SHIP - 1).ok());
+        assert!(!pre_ship.prototypes().contains_key("cargo_ship"));
+        assert_ne!(cars.0.hash, pre_ship.0.hash);
+        assert!(cars
+            .of_wave(Some(Wave::CURRENT))
+            .prototypes()
+            .contains_key("cargo_ship"));
+
+        let mut w = lake_world(Wave::CURRENT);
+        let start = Point { x: 55, y: 60 };
+        let id = w
+            .spawn_vehicle("cargo_ship", start, Direction::East, 85)
+            .expect("cargo_ship spawns on deep water");
+        w.stock_vehicles(&[id], 77).unwrap();
+        let decks: Vec<_> = w.decks(id).cloned().collect();
+        assert_eq!(decks.len(), 3);
+        assert!(w.fleet.as_ref().unwrap().state.frames_joined(&decks[0]));
+
+        let vdata = w.fleet.as_ref().unwrap().data.clone();
+        // `vehicle_mass_mg` already sums every deck of the vehicle.
+        let total_mass_kg = w.vehicle_mass_mg(&decks[0], &vdata) as f64 / 1_000_000.0;
+        let metrics = decks[0].water_metrics(&vdata, total_mass_kg);
+        let stability = w.vehicle_stability(id).unwrap();
+        assert!(
+            metrics.can_float,
+            "cargo_ship must float (mass={total_mass_kg:.1} kg, max_buoyancy_n={:.1})",
+            metrics.max_buoyancy_n
+        );
+        assert!(
+            metrics.max_buoyancy_n > total_mass_kg * super::super::propulsion::GRAVITY * 1.5,
+            "expected generous buoyancy reserve: {metrics:?}"
+        );
+        eprintln!(
+            "cargo_ship metrics: mounts={total_mounts} (z0={}, z1={}, z2={}), mass_kg={total_mass_kg:.1}, max_float_kg={:.1}, draft_m={:.3}, hull_cov={:.2}, water_drag={:.1}, stability={stability}%",
+            decks[0].parts.len(),
+            decks[1].parts.len(),
+            decks[2].parts.len(),
+            metrics.max_buoyancy_n / super::super::propulsion::GRAVITY,
+            metrics.draft_m,
+            metrics.hull_coverage,
+            metrics.water_drag,
+        );
+        assert_eq!(w.monsters_in(&decks[0].zone).len(), 7, "z0 ship monsters");
+        assert!(
+            !decks[0].cargo.is_empty(),
+            "expected cargo loaded on z0 hold"
+        );
+
+        // Climb Z+0 -> Z+1 -> Z+2 via vehicle_stairs / vehicle_stair_landing.
+        let stair_01 = decks[0].position([-15, -1]).unwrap();
+        let stair_12 = decks[1].position([-15, 1]).unwrap();
+        w.player = stair_01;
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        assert_eq!(w.elevation(), 1);
+        assert_eq!(w.monsters_in(&decks[1].zone).len(), 6, "z1 ship monsters");
+        assert!(!w.vehicle(decks[1].id).unwrap().cargo.is_empty());
+
+        w.player = stair_12;
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        assert_eq!(w.elevation(), 2);
+        assert_eq!(w.monsters_in(&decks[2].zone).len(), 2, "z2 ship monsters");
+        assert!(!w.vehicle(decks[2].id).unwrap().cargo.is_empty());
+
+        // Descent round-trip Z+2 -> Z+1 -> Z+0.
+        w.climb_vehicle(Vertical::Down, None, None).unwrap();
+        assert_eq!(w.elevation(), 1);
+        w.player = stair_01;
+        w.climb_vehicle(Vertical::Down, None, None).unwrap();
+        assert_eq!(w.elevation(), 0);
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        w.player = stair_12;
+        w.climb_vehicle(Vertical::Up, None, None).unwrap();
+        assert_eq!(w.elevation(), 2);
+
+        // Board helm on Z+2, start engine, sail forward and turn.
+        let helm = w.vehicle(decks[2].id).unwrap().position([-13, 0]).unwrap();
+        w.player = helm;
+        w.vehicle_action(decks[2].id, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        w.vehicle_action(decks[2].id, crate::vehicles::VehicleAction::Start)
+            .unwrap();
+        assert!(w.vehicle(id).unwrap().engine_on);
+        let z0_before = w.vehicle(id).unwrap().origin;
+        let report_fwd = w
+            .vehicle_action(
+                decks[2].id,
+                crate::vehicles::VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )
+            .unwrap();
+        assert!(
+            !report_fwd.collision,
+            "forward sail collided: {report_fwd:?}"
+        );
+        let z0_after = w.vehicle(id).unwrap().origin;
+        assert_ne!(z0_after, z0_before, "ship must advance across deep water");
+        let report_turn = w
+            .vehicle_action(
+                decks[2].id,
+                crate::vehicles::VehicleAction::Drive {
+                    steer: 1,
+                    throttle: 0,
+                },
+            )
+            .unwrap();
+        assert!(!report_turn.collision, "turn collided: {report_turn:?}");
+        let moved_base = w.vehicle(id).unwrap().clone();
+        assert!(w.fleet.as_ref().unwrap().state.frames_joined(&moved_base));
+
+        // Verify all 15 shipboard monsters rode along on their decks (a z=1
+        // zombie may chase the survivor up the stairwell onto z=2).
+        let counts_after: Vec<usize> = (0..3)
+            .map(|idx| {
+                let d = w.vehicle(decks[idx].id).unwrap();
+                let list = w.monsters_in(&d.zone);
+                for m in list {
+                    assert!(
+                        d.occupies(m.position),
+                        "monster {:?} fell off deck z={idx}",
+                        m.position
+                    );
+                }
+                list.len()
+            })
+            .collect();
+        assert_eq!(counts_after.iter().sum::<usize>(), 15, "total ship crew");
+
+        // Snapshot and restore on Z+2 while aboard the helm.
+        let snap = w.snapshot().unwrap();
+        let mut reloaded = fresh_lake_world(Wave::CURRENT);
+        reloaded
+            .restore_snapshot(&snap, |_| Ok(lake_map_world()))
+            .unwrap();
+        assert_eq!(reloaded.elevation(), 2);
+        assert!(reloaded
+            .fleet
+            .as_ref()
+            .unwrap()
+            .state
+            .frames_joined(reloaded.vehicle(id).unwrap()));
+        for (idx, expected) in counts_after.iter().enumerate() {
+            assert_eq!(
+                reloaded.monsters_in(&decks[idx].zone).len(),
+                *expected,
+                "reloaded deck z={idx} monster count"
+            );
+        }
+
+        // Verify 3x1 mapgen placement (`lake_floating_cargo.json`) populates cargo_ship cleanly
+        // even when a lake fish spawns at the dead center of the 15-wide hull.
+        let mut mapgen_world = lake_world(Wave::CURRENT);
+        mapgen_world
+            .spawn_ship_crew(Point { x: 60, y: 60 }, "mon_fish_pbass")
+            .unwrap();
+        let sections = [
+            SiteSection {
+                map: "floating_cargo_ship_a".into(),
+                origin: Point { x: 24, y: 48 },
+                turns: 0,
+            },
+            SiteSection {
+                map: "floating_cargo_ship_b".into(),
+                origin: Point { x: 48, y: 48 },
+                turns: 0,
+            },
+            SiteSection {
+                map: "floating_cargo_ship_c".into(),
+                origin: Point { x: 72, y: 48 },
+                turns: 0,
+            },
+        ];
+        let spawned = mapgen_world
+            .populate_vehicle_sections(Some(&sections), 42)
+            .unwrap();
+        assert_eq!(spawned.len(), 1, "expected 1 cargo_ship from 3x1 mapgen");
+        let ship = mapgen_world.vehicle(spawned[0]).unwrap();
+        assert_eq!(ship.prototype, "cargo_ship");
+        assert_eq!(mapgen_world.decks(ship.id).count(), 3);
+        assert_eq!(ship.origin, Point { x: 60, y: 60 });
+        let fish = mapgen_world
+            .monsters_in(&ship.zone)
+            .iter()
+            .find(|m| m.kind == crate::catalog::ZombieKind::Dynamic("mon_fish_pbass"))
+            .expect("displaced lake fish should survive outside the hull");
+        assert!(
+            !ship.occupies(fish.position),
+            "displaced fish {:?} must sit outside the cargo ship hull",
+            fish.position
+        );
+    }
+}
