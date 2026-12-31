@@ -321,6 +321,15 @@ impl World<'_> {
             let Some(def) = self.item_definition(item.kind) else {
                 continue;
             };
+            let price = self.vending_price(item.id);
+            if self.in_wave(gates::W_VENDING_EMPTY_WRAPPERS)
+                && price == 0
+                && def.container.is_some()
+                && self.contents(item.id).is_none()
+                && self.nested(item.id).next().is_none()
+            {
+                continue;
+            }
             let name = match self.contents(item.id) {
                 Some(stack) => {
                     let liquid = self.item_definition(stack.kind);
@@ -329,7 +338,6 @@ impl World<'_> {
                 }
                 None => def.name.clone(),
             };
-            let price = self.vending_price(item.id);
             match rows.iter_mut().find(|r| r.1 == name && r.2 == price) {
                 Some(row) => row.3 += 1,
                 None => rows.push((item.id, name, price, 1)),
@@ -912,3 +920,48 @@ pub(super) const GAS_PUMP: Job = Job {
     vehicle: |order| tank_pick(&order.pick).map(|(vehicle, _)| vehicle),
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Survivor, Wave};
+
+    /// What: vending machines must omit zero-priced empty unpacked containers
+    /// (`bag_plastic`, `box_small`, `bag_zipper_small`) left beside snacks by
+    /// `items::found::separate_with`, while keeping snacks, priced containers,
+    /// and pre-gate `0.248.0` listings unchanged.
+    /// Why: reproduces #343 (`case429-v249vd-vending_ui.png`).
+    /// How: place `bag_plastic`, `box_small`, `bag_zipper_small`, and `chips2`
+    /// on a `f_vending_c` tile and inspect `vending_stock`.
+    #[test]
+    fn vending_hides_zero_dollar_empty_wrappers() {
+        let (data, _) = crate::catalog::checkout::checkout();
+        let make = |wave: Wave| {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": [".v."],
+                "fill_ter": "t_floor",
+                "terrain": { ".": "t_floor" },
+                "furniture": { "v": "f_vending_c" },
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            let at = Point { x: 1, y: 0 };
+            for id in ["bag_plastic", "box_small", "bag_zipper_small", "chips2"] {
+                let kind = data.item_kind(id).unwrap();
+                w.place_item(at, kind, 1).unwrap();
+            }
+            w
+        };
+        let at = Point { x: 1, y: 0 };
+        let cur = make(Wave::CURRENT);
+        let stock = cur.vending_stock(at);
+        let names: Vec<_> = stock.iter().map(|r| r.1.as_str()).collect();
+        assert_eq!(names.len(), 1, "{stock:?}");
+        assert!(stock[0].2 > 0, "{stock:?}");
+
+        let old = make(Wave::of_release("0.248.0").unwrap());
+        assert_eq!(old.vending_stock(at).len(), 4);
+    }
+}
