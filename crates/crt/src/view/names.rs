@@ -373,6 +373,7 @@ impl Language {
                 "mon_dog_pup" => Some("강아지"),
                 "mon_rabbit" => Some("토끼"),
                 "mon_zombie" => Some("좀비"),
+                "mon_zombie_child" => Some("어린이 좀비"),
                 "mon_zombie_rot" => Some("부패한 좀비"),
                 "mon_zombie_tough" => Some("강인한 좀비"),
                 "mon_dog" => Some("개"),

@@ -95,6 +95,17 @@ fn a_kill_earns_an_achievement_that_the_player_sees() {
         .filter(|line| line.contains("One Down, Billions to Go"))
         .count();
     assert_eq!(told, 1, "{log:?}");
+    let ko_told = game
+        .history
+        .rows()
+        .map(|(_, e)| e.message.text(Language::Ko))
+        .filter(|line| {
+            line.contains("전투")
+                && line.contains("한 마리 잡았고")
+                && !line.contains("One Down, Billions to Go")
+        })
+        .count();
+    assert_eq!(ko_told, 1);
 
     game.open_panel(PANEL.id).unwrap();
     let list = current(&game, Language::En).unwrap();
