@@ -983,7 +983,7 @@ impl Window<'_, '_, '_> {
                 events.wait_event_timeout(
                     due.saturating_duration_since(Instant::now())
                         .as_millis()
-                        .clamp(1, 165) as u32,
+                        .clamp(1, 28) as u32,
                 )
             } else {
                 Some(events.wait_event())
@@ -1013,7 +1013,7 @@ impl Window<'_, '_, '_> {
 }
 
 /// The time between two turns of a car that drives itself, as of a walk.
-const DRIVE_STEP: Duration = Duration::from_millis(165);
+const DRIVE_STEP: Duration = Duration::from_millis(28);
 
 /// Draw the snapshot. The game itself only answers what is on one square.
 fn paint(

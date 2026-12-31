@@ -31,6 +31,15 @@ pub(crate) struct Walk {
 /// Shared single-step safety check used by both local click-to-walk and
 /// multi-region overmap auto-travel.
 pub(crate) fn step_safe(game: &Session, direction: Direction, pos: Point) -> Option<RouteStop> {
+    step_safe_checked(game, direction, pos, true)
+}
+
+fn step_safe_checked(
+    game: &Session,
+    direction: Direction,
+    pos: Point,
+    check_enemies: bool,
+) -> Option<RouteStop> {
     let world = &game.mission.world;
     if let Some(reason) = cannot_walk(game) {
         return Some(reason);
@@ -41,7 +50,7 @@ pub(crate) fn step_safe(game: &Session, direction: Direction, pos: Point) -> Opt
     if world.senses_enabled() && !world.can_see(pos) {
         return Some(RouteStop::Unseen);
     }
-    danger(&game.mission, pos)
+    danger_checked(&game.mission, pos, check_enemies)
 }
 
 fn cannot_walk(game: &Session) -> Option<RouteStop> {
@@ -65,7 +74,11 @@ fn walking_block(game: &Session) -> Option<RouteStop> {
     None
 }
 
-fn danger(mission: &Mission, pos: Point) -> Option<RouteStop> {
+pub(super) fn danger_checked(
+    mission: &Mission,
+    pos: Point,
+    check_enemies: bool,
+) -> Option<RouteStop> {
     let world = &mission.world;
     if world.trap_on_the_way(pos) {
         return Some(RouteStop::Trap);
@@ -90,6 +103,9 @@ fn danger(mission: &Mission, pos: Point) -> Option<RouteStop> {
         && !world.can_open_on_step(pos)
     {
         return Some(RouteStop::VehicleBlocked);
+    }
+    if !check_enemies {
+        return None;
     }
     if enemy_near(world, [i32::from(pos.x), i32::from(pos.y)]) {
         return Some(RouteStop::Enemy);
@@ -183,11 +199,10 @@ impl Walk {
         } else {
             pos
         };
-        match step_safe(game, direction, pos) {
-            None => {}
-            // `can_enter_on_step` below refuses a creature on the way itself.
-            Some(RouteStop::Enemy) if trip => {}
-            Some(_) => return None,
+        // `can_enter_on_step` below refuses a creature on the way itself, so
+        // a trip skips the discarded `RouteStop::Enemy` scan and edge raycast.
+        if step_safe_checked(game, direction, pos, !trip).is_some() {
+            return None;
         }
         if game.mission.scenario_world() {
             let world = &game.mission.world;
@@ -210,7 +225,7 @@ impl Walk {
         let Some((dir, step)) = self.steps.pop_front() else {
             return false;
         };
-        self.due = Some(Instant::now() + Duration::from_millis(165));
+        self.due = Some(Instant::now() + Duration::from_millis(28));
         // A trip asks about a wound before its next step, which a hold refuses.
         let unhurt = world.damage_taken() == 0
             && world.last_hit_part().is_none()
