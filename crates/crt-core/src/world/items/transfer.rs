@@ -140,6 +140,7 @@ pub(super) fn time_for(cost: u32, speed: u32, credit: &mut u64) -> u32 {
 }
 
 /// Available millilitres and milligrams, or no limit when storage is disabled.
+#[derive(Clone, Copy)]
 enum Space {
     Full,
     Available(Option<(u64, u64)>),

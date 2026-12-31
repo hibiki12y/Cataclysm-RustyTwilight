@@ -1559,6 +1559,7 @@ impl World<'_> {
             self.practice_failed_dodge(contact.struck(melee));
         }
         self.shock_resident_attacker(id);
+        self.check_balance_on_hit(now, false, Combatant::Resident(id));
         false
     }
 }

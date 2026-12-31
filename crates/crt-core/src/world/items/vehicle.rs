@@ -96,7 +96,12 @@ impl World<'_> {
                 .expect("item")
                 .carried -= u32::from(batch.count);
         }
+        let before_len = self.items.cargo.len();
         self.items.cargo.insert(id, batch);
+        if !went.ages {
+            self.items
+                .keep_cargo_len(before_len, self.items.cargo.len());
+        }
     }
     /// Preflight the same constraints for the selection and its execution.
     pub(in crate::world) fn validate_cargo_split(&self, id: u64, count: u16) -> Result<u16> {
@@ -350,7 +355,29 @@ impl World<'_> {
         position: crate::Point,
         ids: impl Iterator<Item = u64>,
     ) {
-        let parked = (self.active_zone() != zone).then(|| {
+        let active = self.active_zone() == zone;
+        let before_rev = self.items.batches.revision();
+        let before_len = self.items.cargo.len();
+        let before_stamp = active.then(|| self.stamp());
+        let mut any_ages = false;
+        let mut added = super::sums::Sum::default();
+        let mut taken = Vec::new();
+        for id in ids {
+            let mut batch = self.items.cargo.remove(&id).expect("resident gear");
+            if !any_ages && self.items.food_clock.is_some() {
+                any_ages = self.food_in(id, &batch);
+            }
+            if active {
+                let (weight_mg, volume_ml) =
+                    self.physical_dimensions(id, batch.kind, batch.count, batch.contents);
+                added.weight_mg = added.weight_mg.saturating_add(weight_mg);
+                added.volume_ml = added.volume_ml.saturating_add(volume_ml);
+                added.units += 1;
+            }
+            batch.position = Some(position);
+            taken.push((id, batch));
+        }
+        let parked = (!active).then(|| {
             let floor = self.zones.parked.get_mut(zone).expect("resident floor");
             &mut std::sync::Arc::make_mut(floor).ground
         });
@@ -358,15 +385,29 @@ impl World<'_> {
             Some(floor) => (&mut floor.batches, &mut floor.stacks),
             None => (&mut self.items.batches, &mut self.items.ground),
         };
-        for id in ids {
-            let mut batch = self.items.cargo.remove(&id).expect("resident gear");
-            batch.position = Some(position);
-            stacks.entry(position).or_default().insert_batch(
-                id,
-                batch.kind,
-                u32::from(batch.count),
-            );
+        for (id, batch) in taken {
+            let tile = stacks.entry(position).or_default();
+            tile.insert_batch(id, batch.kind, u32::from(batch.count));
             batches.insert(id, batch);
+            tile.ensure_by_kind(batches);
+        }
+        if let Some(before) = before_stamp {
+            let now = self.stamp();
+            self.items.sums.replace_on_square(
+                before,
+                now,
+                position,
+                super::sums::Sum::default(),
+                added,
+            );
+        }
+        if !any_ages {
+            self.items
+                .keep_cargo_len(before_len, self.items.cargo.len());
+            if active {
+                self.items
+                    .keep_food_clock(before_rev, self.items.batches.revision());
+            }
         }
     }
 }

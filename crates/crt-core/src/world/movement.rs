@@ -37,6 +37,25 @@ impl Default for Stride {
     }
 }
 
+impl Stride {
+    fn apply_gear(&mut self, wears: impl Fn(&str) -> bool) {
+        let pace = &mut self.traits.movecost_modifier;
+        if wears("SLOWS_MOVEMENT") {
+            *pace *= 1.1;
+        }
+        for (flag, road, rough) in [
+            ("ROLLER_INLINE", 0.5, 1.5),
+            ("ROLLER_QUAD", 0.7, 1.3),
+            ("ROLLER_ONE", 0.85, 1.1),
+        ] {
+            if wears(flag) {
+                self.road *= road;
+                self.rough *= rough;
+            }
+        }
+    }
+}
+
 pub(super) fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
     if speed == MOVES_PER_TURN {
         return moves;
@@ -236,21 +255,103 @@ impl World<'_> {
             *pace *= 1.5;
         }
         if self.in_wave(gates::SM_STRIDE_GEAR) {
-            if self.wears_flag("SLOWS_MOVEMENT") {
-                *pace *= 1.1;
-            }
-            for (flag, road, rough) in [
-                ("ROLLER_INLINE", 0.5, 1.5),
-                ("ROLLER_QUAD", 0.7, 1.3),
-                ("ROLLER_ONE", 0.85, 1.1),
-            ] {
-                if self.wears_flag(flag) {
-                    stride.road *= road;
-                    stride.rough *= rough;
+            stride.apply_gear(|flag| self.wears_flag(flag));
+        }
+        stride
+    }
+
+    /// BN `Character::run_cost` footwear, `SLOWS_MOVEMENT`, `FIN`, and `ROLLER_*`
+    /// modifiers for a resident, gated on `gates::NPC_STRIDE_GEAR`.
+    fn resident_stride(&self, id: u32) -> Stride {
+        let mut stride = Stride::default();
+        if !self.in_wave(gates::NPC_STRIDE_GEAR) {
+            return stride;
+        }
+        if self.resident_wears_flag(id, "FIN") {
+            stride.traits.movecost_modifier *= 1.5;
+        }
+        stride.apply_gear(|flag| self.resident_wears_flag(id, flag));
+        let (mut feet, mut legs) = (0_u32, 0_u32);
+        if let Some(gear) = self.npc(id).and_then(|npc| npc.gear.as_ref()) {
+            for &worn in &gear.worn {
+                let Some(kind) = self.cargo_item(worn).map(|it| it.kind) else {
+                    continue;
+                };
+                let Some(armor) = self.armor_stats(kind) else {
+                    continue;
+                };
+                let sewn = self.clothing_mod_stats(worn).encumbrance.round() as i32;
+                let adjust = |base: u32| {
+                    if base == 0 {
+                        0
+                    } else {
+                        base.saturating_add_signed(sewn)
+                    }
+                };
+                let whole = u32::from(armor.encumbrance);
+                for side in [crate::Side::Left, crate::Side::Right] {
+                    if armor.covers_foot(side) || armor.suit_contact[1] {
+                        let base = if armor.is_split() {
+                            armor.encumbrance_foot(side)
+                        } else {
+                            whole
+                        };
+                        feet = feet.saturating_add(adjust(base));
+                    }
+                }
+                for part in [crate::BodyPart::LegL, crate::BodyPart::LegR] {
+                    legs = legs.saturating_add(adjust(armor.encumbrance_on(part)));
                 }
             }
         }
+        stride.burden = (feet as f32 * 2.5 + legs as f32 * 1.5) / 10.0;
         stride
+    }
+
+    pub(in crate::world) fn resident_pricer(
+        &self,
+        id: u32,
+    ) -> impl Fn(u32, bool, bool) -> u32 + '_ {
+        let active = self.in_wave(gates::NPC_STRIDE_GEAR);
+        let circular = self.distance == Distance::Circular;
+        let rules = self.map.catalog().stamina_rules();
+        let stride = self.resident_stride(id);
+        move |base: u32, diagonal: bool, road: bool| {
+            if active {
+                rules.adjusted_cost(base, diagonal && circular, false, None, &stride, road)
+            } else {
+                base
+            }
+        }
+    }
+
+    /// The step cost of a resident leaving `from` toward `to`, including
+    /// footwear and roller gear under `gates::NPC_STRIDE_GEAR`.
+    pub(in crate::world) fn resident_step_cost(
+        &self,
+        id: u32,
+        from: Point,
+        to: Point,
+    ) -> Option<u32> {
+        let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
+        let base = if doors {
+            self.walk_cost(from, to)?
+        } else {
+            self.map.step_cost(from, to, self.distance)?
+        };
+        if !self.in_wave(gates::NPC_STRIDE_GEAR) {
+            return Some(base);
+        }
+        let diagonal = self.distance == Distance::Circular && from.x != to.x && from.y != to.y;
+        let road = self.map.at(from).is_some_and(|c| has_flag(c, "ROAD"));
+        Some(self.map.catalog().stamina_rules().adjusted_cost(
+            base,
+            diagonal,
+            false,
+            None,
+            &self.resident_stride(id),
+            road,
+        ))
     }
 
     /// Raw movement points for the current legs, before speed affects elapsed time.
@@ -598,5 +699,91 @@ mod tests {
             heavy_ms < 1_000,
             "Sinking-swimmer Evac Shelter East+South routing regressed to {heavy_ms} ms"
         );
+    }
+
+    /// What: verifies `NPC_STRIDE_GEAR` applies BN `Character::run_cost`
+    /// footwear encumbrance, `SLOWS_MOVEMENT`, and `ROLLER_*` modifiers on road
+    /// and rough ground for NPCs in Wave 17, while keeping `0.223.0` unchanged.
+    /// Why: matches BN `src/npc.cpp:3137` / `src/character.cpp:12153-12190`.
+    /// How: spawns a resident wearing real `data/json` skates/suit/sneakers on
+    /// road (`t_floor`) and rough (`t_grass`) maps across `0.223.0` and `Wave::CURRENT`.
+    #[test]
+    fn npc_stride_gear_matches_bn_in_wave_17_only() {
+        let catalog = data();
+        let make = |wave: Wave, terrain: &str, item: &str| {
+            let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": [".....", ".....", "....."],
+                "fill_ter": terrain,
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(catalog).unwrap(), Point { x: 0, y: 1 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(catalog)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_community(catalog.community_catalog().unwrap())
+                .unwrap();
+            let id = w
+                .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+                .unwrap();
+            let gear = w.place_single_by_id(Point { x: 3, y: 1 }, item).unwrap();
+            w.shelve_upright(gear);
+            w.npc_mut(id).gear.get_or_insert_with(Default::default).worn = vec![gear];
+            (w, id)
+        };
+        let old = Wave::of_release("0.223.0").unwrap();
+        let from = Point { x: 2, y: 1 };
+        let to = Point { x: 3, y: 1 };
+        for (item, road_delta, rough_delta) in [
+            ("roller_blades", -50_i64, 50_i64),
+            ("rollerskates", -30, 30),
+            ("roller_shoes_on", -15, 10),
+            ("stillsuit", 10, 10),
+            ("sneakers", 0, 0),
+        ] {
+            for (terrain, delta) in [("t_pavement", road_delta), ("t_grass", rough_delta)] {
+                let (w_old, id_old) = make(old, terrain, item);
+                let (w_new, id_new) = make(Wave::CURRENT, terrain, item);
+                let base = w_old.walk_cost(from, to).unwrap();
+                assert_eq!(w_old.resident_step_cost(id_old, from, to), Some(base));
+                let cur = w_new.resident_step_cost(id_new, from, to).unwrap();
+                // Player wearing the exact same item on the same terrain must match.
+                let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+                    "rows": [".....", ".....", "....."],
+                    "fill_ter": terrain,
+                }))
+                .unwrap();
+                let mut wp = World::new(spec.build(catalog).unwrap(), from).unwrap();
+                wp.enable_wave(Wave::CURRENT).unwrap();
+                wp.set_survivor(Survivor::new(catalog)).unwrap();
+                wp.enable_injuries().unwrap();
+                wp.enable_combat().unwrap();
+                wp.enable_needs().unwrap();
+                let p_item = wp
+                    .give_starting_item(catalog.item_kind(item).unwrap())
+                    .unwrap();
+                let worn = wp.apply(Action::ToggleInstance(p_item));
+                assert!(matches!(worn, Outcome::Worn(_)), "{item}: {worn:?}");
+                let expected = wp.movement_cost(base, false, false);
+                assert_eq!(
+                    cur, expected,
+                    "{item} on {terrain}: npc={cur} player={expected} base={base}"
+                );
+                // Confirm directional delta relative to base (road_delta/rough_delta + encumbrance).
+                let diff = i64::from(cur) - i64::from(base);
+                assert!(
+                    if delta < 0 {
+                        diff < 0
+                    } else if delta > 0 {
+                        diff > 0
+                    } else {
+                        diff >= 0
+                    },
+                    "{item} on {terrain}: diff={diff} delta={delta} cur={cur} base={base}"
+                );
+            }
+        }
     }
 }

@@ -491,16 +491,16 @@ impl World<'_> {
             if before > 0 {
                 ground.batches.insert(first, segment(before));
             } else {
-                tile.batches.remove(&first);
+                tile.remove_id(first, batch.kind);
             }
             if after > 0 {
                 ground.batches.insert(id + 1, segment(after));
-                tile.batches.insert(id + 1);
+                tile.insert_id(id + 1, batch.kind);
             }
             taken = segment(1);
         } else {
             ground.batches.remove(&first);
-            tile.batches.remove(&first);
+            tile.remove_id(first, batch.kind);
         }
         tile.remove_stack(taken.kind, u32::from(taken.count));
         if tile.is_empty() {

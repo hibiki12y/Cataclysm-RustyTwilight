@@ -40,7 +40,7 @@ impl<T> DerefMut for Tracked<T> {
 
 /// Differs whenever anything changed that the size of an item depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
+pub(super) struct Stamp {
     batches: (u64, u64),
     nested: u64,
     ammo: u64,
@@ -52,7 +52,19 @@ struct Stamp {
 }
 
 impl World<'_> {
-    fn stamp(&self) -> Stamp {
+    /// Transient stamp tracking changes that can alter cargo item dimensions.
+    pub(in crate::world) fn cargo_size_stamp(&self) -> (u64, u64, u64, u64, usize) {
+        let items = &self.items;
+        (
+            items.nested.rev(),
+            items.ammo.changes,
+            items.native.changes,
+            items.portions.changes,
+            items.cargo.len(),
+        )
+    }
+
+    pub(super) fn stamp(&self) -> Stamp {
         let items = &self.items;
         Stamp {
             batches: items.batches.revision(),
@@ -87,7 +99,7 @@ pub(in crate::world) struct Sum {
 }
 
 impl Sum {
-    fn add(self, other: Self) -> Self {
+    pub(super) fn add(self, other: Self) -> Self {
         Self {
             weight_mg: self.weight_mg.saturating_add(other.weight_mg),
             volume_ml: self.volume_ml.saturating_add(other.volume_ml),
@@ -96,7 +108,7 @@ impl Sum {
     }
 
     /// None if a sum that reached its limit cannot tell what is left.
-    fn without(self, other: Self) -> Option<Self> {
+    pub(super) fn without(self, other: Self) -> Option<Self> {
         let known = self.weight_mg < u64::MAX && self.volume_ml < u64::MAX;
         known.then_some(Self {
             weight_mg: self.weight_mg.checked_sub(other.weight_mg)?,
@@ -151,6 +163,33 @@ impl Sums {
         known.places.push((place, sum));
     }
 
+    /// Adjust a cached square sum in place without recounting every item on the tile.
+    pub(super) fn replace_on_square(
+        &mut self,
+        before: Stamp,
+        now: Stamp,
+        at: Point,
+        removed: Sum,
+        added: Sum,
+    ) {
+        let known = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let Some(known) = known.as_mut().filter(|k| k.stamp == before) else {
+            return;
+        };
+        known.stamp = now;
+        let target = Place::Square(at);
+        known.places.retain_mut(|(place, sum)| {
+            if *place != target {
+                return true;
+            }
+            let Some(left) = sum.without(removed) else {
+                return false;
+            };
+            *sum = left.add(added);
+            true
+        });
+    }
+
     /// Something of this size went from one place to the other, and nothing
     /// else changed in between.
     fn moved(&mut self, went: &Moved, now: Stamp, to: Option<Place>) {
@@ -183,12 +222,12 @@ pub(super) struct Moved {
     from: Option<Place>,
     size: Sum,
     /// It has a part in the clock of the food.
-    ages: bool,
+    pub(super) ages: bool,
 }
 
 impl World<'_> {
     /// The size of these also depends on creatures and vehicles.
-    fn sizes_vary(&self) -> bool {
+    pub(super) fn sizes_vary(&self) -> bool {
         let live = |id| {
             let kind = self.map.catalog().item_kind(id);
             kind.and_then(|kind| self.items.quantities.get(&kind))
@@ -220,7 +259,7 @@ impl World<'_> {
         }
     }
 
-    fn outer_size(&self, id: u64) -> Sum {
+    pub(super) fn outer_size(&self, id: u64) -> Sum {
         self.instance(id).map_or_else(Sum::default, |item| {
             let (weight_mg, volume_ml) = self.dimensions(item);
             Sum {
@@ -254,6 +293,30 @@ impl World<'_> {
 
     pub(in crate::world) fn square_sum(&self, at: Point) -> Sum {
         self.sum_at(Place::Square(at))
+    }
+
+    /// Floor-local batch revision (survives `change_ground` swaps unchanged).
+    pub(super) fn ground_rev(&self) -> u64 {
+        self.items.batches.revision().1
+    }
+
+    /// Seed the cached sum for `at` at the current stamp so subsequent
+    /// `square_load` / `transfer_space` calls stay O(1) across area swaps.
+    pub(super) fn seed_square_sum(&mut self, at: Point, sum: Sum) {
+        if self.sizes_vary() {
+            return;
+        }
+        let stamp = self.stamp();
+        debug_assert_eq!(sum, self.count_at(Place::Square(at)), "seeded stale sum");
+        self.items.sums.put(stamp, Place::Square(at), sum);
+    }
+
+    /// Return the already-cached sum for `at` without triggering a recount.
+    pub(super) fn cached_square_sum(&self, at: Point) -> Option<Sum> {
+        if self.sizes_vary() {
+            return None;
+        }
+        self.items.sums.get(self.stamp(), Place::Square(at))
     }
 
     /// Look at an item before it changes its place. [`World::arrived`] has to

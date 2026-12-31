@@ -13,6 +13,10 @@ pub(super) struct Agility {
     pub torso: u32,
     /// In a beartrap or a snare.
     pub snared: bool,
+    /// Wearing `ROLLER_INLINE`, `ROLLER_QUAD`, or `ROLLER_ONE` under `SM_SKATE_BALANCE`.
+    pub skates: bool,
+    /// Has `PROF_SKATER`, softening the skate dodge penalty to /2 instead of /5.
+    pub skater: bool,
     /// Dodges already spent in this turn. The first one is free.
     pub dodged: u32,
 }
@@ -23,7 +27,16 @@ pub(super) fn agility(a: &Agility) -> f32 {
         - a.legs as f32 / 20.0
         - a.torso as f32 / 10.0;
     let share = if a.snared { 0.5 } else { 1.0 };
-    (base * share - 2.0 * a.dodged as f32).max(0.0)
+    let wheeled = if a.skates {
+        if a.skater {
+            0.5
+        } else {
+            0.2
+        }
+    } else {
+        1.0
+    };
+    (base * share * wheeled - 2.0 * a.dodged as f32).max(0.0)
 }
 
 /// The part that a blow strikes, BN `anatomy::select_body_part`. `size` is
@@ -108,6 +121,8 @@ mod tests {
             legs,
             torso,
             snared,
+            skates: false,
+            skater: false,
             dodged,
         })
     }
@@ -126,6 +141,22 @@ mod tests {
         assert_eq!(dodge(12, 3, 40, 0, false, 0), 4.0);
         assert_eq!(dodge(12, 3, 0, 0, true, 0), 3.0);
         assert_eq!(dodge(12, 3, 0, 0, true, 1), 1.0);
+        let wheeled = |skater, dodged| {
+            agility(&Agility {
+                dexterity: 12,
+                skill: 2,
+                traits: 0,
+                legs: 0,
+                torso: 0,
+                snared: false,
+                skates: true,
+                skater,
+                dodged,
+            })
+        };
+        assert!((wheeled(false, 0) - 1.0).abs() < 1e-6);
+        assert!((wheeled(true, 0) - 2.5).abs() < 1e-6);
+        assert!((wheeled(true, 1) - 0.5).abs() < 1e-6);
     }
 
     fn table() -> HitTable {
