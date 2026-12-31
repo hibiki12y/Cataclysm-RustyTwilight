@@ -2,7 +2,7 @@
 //! checked once, when one of its ids is requested.
 
 mod scenario;
-pub(in crate::mapgen) use scenario::redirect_rooms;
+pub(in crate::mapgen) use scenario::redirect_rooms_tagged;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +44,8 @@ enum Repair {
 enum State {
     Supported(nested::Template),
     Special(nested::Template),
+    /// Supported only by Wave 28+ mapgen rules (gunshow, wasp, stream chunks).
+    Wave28(nested::Template),
     /// Floors and fixed stairs of an unsupported section.
     Base(MapSpec),
     Unsupported,
@@ -179,20 +181,32 @@ impl Index {
         let known = Known::at_load(catalog);
         let Some(mut spec) = nested::Template::read_as(entry.body.value(), Some(entry.size), mode)
         else {
-            let special = self.scenario_template(entry)?;
-            return (special.size() == entry.size && self.nested.supports(known, &special))
-                .then_some(State::Special(special));
+            let (special, wave28) = self.scenario_template(entry)?;
+            let fits = special.size() == entry.size && self.nested.supports(known, &special);
+            return fits.then_some(
+                if wave28 || self.nested.uses_wave28_palette(catalog, &special) {
+                    State::Wave28(special)
+                } else {
+                    State::Special(special)
+                },
+            );
         };
         if spec.size() != entry.size {
             return None;
         }
         if entry.repair != Repair::Special && self.nested.supports(known, &spec) {
-            return Some(State::Supported(spec));
+            return Some(if self.nested.uses_wave28_palette(catalog, &spec) {
+                State::Wave28(spec)
+            } else {
+                State::Supported(spec)
+            });
         }
+        let mut wave28 = false;
         match entry.repair {
             Repair::None => {
-                if let Some(repaired) = self.scenario_template(entry) {
+                if let Some((repaired, repaired_w28)) = self.scenario_template(entry) {
                     spec = repaired;
+                    wave28 = repaired_w28;
                 } else {
                     return spec.into_base().map(State::Base);
                 }
@@ -201,9 +215,13 @@ impl Index {
             Repair::OmitRows => spec.omit_external_rows(),
             Repair::Clip => spec.clip = true,
         }
-        self.nested
-            .supports(known, &spec)
-            .then_some(State::Special(spec))
+        self.nested.supports(known, &spec).then_some(
+            if wave28 || self.nested.uses_wave28_palette(catalog, &spec) {
+                State::Wave28(spec)
+            } else {
+                State::Special(spec)
+            },
+        )
     }
 
     fn select<'a>(
@@ -235,6 +253,14 @@ impl Index {
         id: &str,
     ) -> impl Iterator<Item = (Section, u32)> + 'a {
         self.select(catalog, id, |state| matches!(state, State::Special(_)))
+    }
+
+    pub(super) fn wave28<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &str,
+    ) -> impl Iterator<Item = (Section, u32)> + 'a {
+        self.select(catalog, id, |state| matches!(state, State::Wave28(_)))
     }
 
     /// Keep an explicit base projection only for a single 24×24 section.
@@ -276,7 +302,9 @@ impl Index {
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
-        let (State::Supported(spec) | State::Special(spec)) = self.state(record, catalog) else {
+        let (State::Supported(spec) | State::Special(spec) | State::Wave28(spec)) =
+            self.state(record, catalog)
+        else {
             anyhow::bail!("unsupported map record");
         };
         self.nested
@@ -295,7 +323,9 @@ impl Index {
         turns: u16,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
-        let (State::Supported(spec) | State::Special(spec)) = self.state(record, catalog) else {
+        let (State::Supported(spec) | State::Special(spec) | State::Wave28(spec)) =
+            self.state(record, catalog)
+        else {
             anyhow::bail!("unsupported map record");
         };
         let side = i32::from(SECTOR_SIZE);

@@ -2,7 +2,7 @@
 //! are supported and depend only on available chunks, at most 16 levels deep.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
@@ -47,7 +47,7 @@ pub(in crate::mapgen) struct Library {
 #[derive(Default, Debug)]
 struct Palettes {
     records: Vec<Body>,
-    ready: OnceLock<BTreeMap<String, Palette>>,
+    ready: OnceLock<(BTreeMap<String, Palette>, BTreeSet<String>)>,
 }
 
 /// The chunks that the current one was requested by, innermost first.
@@ -136,11 +136,29 @@ impl Library {
     pub(super) fn palettes<'a>(&'a self, catalog: &'a Catalog) -> &'a BTreeMap<String, Palette> {
         self.check_catalog(catalog);
         match &self.palettes {
-            Some(palettes) => palettes
-                .ready
-                .get_or_init(|| palettes.read(catalog, self.ruled)),
+            Some(palettes) => {
+                &palettes
+                    .ready
+                    .get_or_init(|| palettes.read(catalog, self.ruled))
+                    .0
+            }
             None => &catalog.palettes,
         }
+    }
+
+    pub(in crate::mapgen) fn uses_wave28_palette(
+        &self,
+        catalog: &Catalog,
+        spec: &Template,
+    ) -> bool {
+        self.check_catalog(catalog);
+        let Some(palettes) = &self.palettes else {
+            return false;
+        };
+        let (table, wave28) = palettes
+            .ready
+            .get_or_init(|| palettes.read(catalog, self.ruled));
+        spec.spec.palette.uses_any(table, wave28)
     }
 
     #[cfg(feature = "lua")]
@@ -248,13 +266,17 @@ impl Library {
 
 impl Palettes {
     /// Skip a palette without a projection. An earlier one of that id remains.
-    fn read(&self, catalog: &Catalog, ruled: bool) -> BTreeMap<String, Palette> {
+    fn read(
+        &self,
+        catalog: &Catalog,
+        ruled: bool,
+    ) -> (BTreeMap<String, Palette>, BTreeSet<String>) {
         let mut result = BTreeMap::new();
+        let mut wave28 = BTreeSet::new();
         for body in &self.records {
             let mut value = body.value();
-            if ruled {
-                crate::mapgen::library::redirect_rooms(&mut value);
-            }
+            let redirected_w28 =
+                ruled && crate::mapgen::library::redirect_rooms_tagged(&mut value).1;
             let Some(fixtures) =
                 start::project(&mut value, ruled).filter(|f| f.coordinates.is_empty())
             else {
@@ -265,10 +287,16 @@ impl Palettes {
                 palette.fixtures = fixtures.symbols;
                 palette.removals = fixtures.removals;
                 palette.placed = fixtures.placed.symbols;
+                if redirected_w28 {
+                    wave28.insert(id.clone());
+                } else {
+                    wave28.remove(&id);
+                }
                 result.insert(id, palette);
             }
         }
         result.retain(|_, palette: &mut Palette| palette.validate(Known::at_load(catalog)).is_ok());
-        result
+        wave28.retain(|id| result.contains_key(id));
+        (result, wave28)
     }
 }

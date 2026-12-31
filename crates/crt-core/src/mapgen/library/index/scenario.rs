@@ -40,8 +40,21 @@ fn placements<'a>(body: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mu
         .flatten()
 }
 
-pub(in crate::mapgen) fn redirect_rooms(body: &mut Value) -> bool {
+fn is_wave28_chunk(id: &str) -> bool {
+    matches!(
+        id,
+        "convention_up_left_gunshow"
+            | "convention_up_right_gunshow"
+            | "convention_down_left_gunshow"
+            | "convention_down_right_gunshow"
+            | "radio_tower_wasp"
+            | "stream_8x8_ll_01"
+    )
+}
+
+pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool) {
     let mut redirected = false;
+    let mut wave28 = false;
     for key in ["place_nested", "nested"] {
         let nests: Vec<_> = match body.get_mut(key) {
             Some(Value::Array(rows)) => rows.iter_mut().collect(),
@@ -60,13 +73,16 @@ pub(in crate::mapgen) fn redirect_rooms(body: &mut Value) -> bool {
             } else {
                 chunk
             };
-            if let Some(id) = name.as_str().and_then(scenario_chunk) {
-                *name = Value::String(id);
-                redirected = true;
+            if let Some(raw) = name.as_str() {
+                if let Some(id) = scenario_chunk(raw) {
+                    wave28 |= is_wave28_chunk(raw);
+                    *name = Value::String(id);
+                    redirected = true;
+                }
             }
         }
     }
-    redirected
+    (redirected, wave28)
 }
 
 /// Move the blows of `set` to the key that only a repaired chunk may have.
@@ -166,7 +182,7 @@ impl Index {
                     }
                 }
                 _ => {
-                    redirect_rooms(&mut copy);
+                    redirect_rooms_tagged(&mut copy);
                     allow_impacts(&mut copy);
                 }
             }
@@ -176,12 +192,12 @@ impl Index {
     }
 
     /// Only scenario_record reads special variants from the ruled index.
-    pub(super) fn scenario_template(&self, entry: &Extra) -> Option<nested::Template> {
+    pub(super) fn scenario_template(&self, entry: &Extra) -> Option<(nested::Template, bool)> {
         if self.nested.mode() != nested::Mode::Ruled {
             return None;
         }
         let mut body = entry.body.value();
-        let mut changed = redirect_rooms(&mut body);
+        let (mut changed, wave28) = redirect_rooms_tagged(&mut body);
         if entry.locations.first()?.0 == "mall_a_19" {
             omit_outside(&mut body, "place_monster", "x", entry.size.0.into());
             changed = true;
@@ -199,6 +215,9 @@ impl Index {
         if !changed {
             return None;
         }
-        nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)
+        Some((
+            nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)?,
+            wave28,
+        ))
     }
 }

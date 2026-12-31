@@ -359,6 +359,31 @@ impl Palette {
         Some(keys)
     }
 
+    pub(super) fn uses_any(
+        &self,
+        palettes: &BTreeMap<String, Palette>,
+        targets: &BTreeSet<String>,
+    ) -> bool {
+        if targets.is_empty() {
+            return false;
+        }
+        let mut pending = vec![self];
+        let mut seen = BTreeSet::new();
+        while let Some(palette) = pending.pop() {
+            for id in palette.palettes.iter().flat_map(Selection::values) {
+                if targets.contains(id) {
+                    return true;
+                }
+                if seen.insert(id) {
+                    if let Some(next) = palettes.get(id) {
+                        pending.push(next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// CRT missions take only terrain and furniture from named BN palettes.
     pub(crate) fn clear_spawns(&mut self) {
         self.validated.clear();

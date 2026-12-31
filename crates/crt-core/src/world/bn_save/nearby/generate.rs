@@ -123,9 +123,13 @@ impl Atlas {
         Ok(())
     }
 
-    fn lab_rules(&self) -> LabRules {
+    fn lab_rules(&self, wave: Option<crate::Wave>) -> LabRules {
         if self.lab_rooms {
-            LabRules::Beside
+            if wave.is_some_and(|w| w.reaches(gates::W_HIVE_MAPGEN)) {
+                LabRules::HiveChunks
+            } else {
+                LabRules::Beside
+            }
         } else if self.central_lab {
             LabRules::Whole
         } else {
@@ -280,6 +284,7 @@ fn section<'a>(
     atlas: &Atlas,
     at: Abs,
     seed: u64,
+    wave: Option<crate::Wave>,
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
     if let Some(plan) = &atlas.scenario {
         return scenario::section(data, maps, plan, at, &around(atlas, at));
@@ -300,7 +305,7 @@ fn section<'a>(
             }
         }
     }
-    let labs = atlas.lab_rules();
+    let labs = atlas.lab_rules(wave);
     if labs >= LabRules::Whole && late_section(base) {
         if let Ok(drawn) = maps.scenario_tile(data, id, &around, (seed, at[2]), labs) {
             return Ok((drawn, None));
@@ -372,6 +377,7 @@ impl Nearby {
         maps: &MapLibrary,
         atlas: &Atlas,
         seed: u64,
+        wave: Option<crate::Wave>,
     ) -> Result<(Vec<Spawn>, BTreeSet<String>)> {
         let mut spawns = Vec::new();
         let mut unsupported = BTreeSet::new();
@@ -389,7 +395,7 @@ impl Nearby {
                 y.div_euclid(24) + i32::from(row),
                 z,
             ];
-            let (generated, unknown) = section(map.catalog(), maps, atlas, at, seed)?;
+            let (generated, unknown) = section(map.catalog(), maps, atlas, at, seed, wave)?;
             unsupported.extend(unknown);
             let origin = Point {
                 x: col * SECTOR_SIZE,
@@ -484,7 +490,13 @@ pub(super) struct Drawing<'a> {
 impl Drawing<'_> {
     /// Draw the unsaved ground of one area into the world that holds it.
     pub(super) fn fill(&self, world: &mut World<'_>, area: &Nearby) -> Result<BTreeSet<String>> {
-        let (spawns, unsupported) = area.draw(&mut world.map, self.maps, &self.atlas, self.seed)?;
+        let (spawns, unsupported) = area.draw(
+            &mut world.map,
+            self.maps,
+            &self.atlas,
+            self.seed,
+            world.wave,
+        )?;
         area.settle(world, &spawns, false)?;
         Ok(unsupported)
     }
@@ -630,7 +642,8 @@ impl<'a> World<'a> {
         }
         let area = Nearby::blank(origin);
         let mut map = area.map(data, true)?;
-        let (spawns, unsupported) = area.draw(&mut map, maps, &unsaved.atlas, unsaved.seed)?;
+        let (spawns, unsupported) =
+            area.draw(&mut map, maps, &unsaved.atlas, unsaved.seed, self.wave)?;
         let seed = unsaved.seed;
         let at = (0..SIDE)
             .flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
