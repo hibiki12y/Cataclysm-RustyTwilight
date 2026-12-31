@@ -278,7 +278,7 @@ impl Start<'_> {
         );
         ensure!(
             data.world_setup().is_default()
-                || self.campaign && !self.tutorial && self.bn_import.is_none(),
+                || self.campaign && self.tutorial.is_none() && self.bn_import.is_none(),
             "world options need a new campaign"
         );
         ensure!(
