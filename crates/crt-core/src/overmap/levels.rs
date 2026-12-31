@@ -201,7 +201,14 @@ impl World<'_> {
     /// Accept exactly the lower zone selected by the regenerated start, with
     /// both original landings intact. Other floors must still form complete columns.
     pub fn validate_site_zones(&self, stairs: Option<&SiteStairs>) -> Result<()> {
-        if self.map().native.is_some() {
+        let pocket_ok = self.in_wave(crate::world::gates::ITEMS_POCKET_DIMENSION);
+        if self.map().native.is_some()
+            || (pocket_ok
+                && self.pocket_boundary(self.active_zone()).is_some()
+                && self
+                    .zone_map(self.initial_zone_id())
+                    .is_some_and(|m| m.native.is_some()))
+        {
             ensure!(stairs.is_none(), "native maps cannot use generated stairs");
             return self.validate_native_floors();
         }
@@ -228,6 +235,7 @@ impl World<'_> {
         }
         let coords = self
             .visited_zones()
+            .filter(|id| !(pocket_ok && self.pocket_boundary(id).is_some()))
             .filter(|id| deep_lab.is_none() || SiteStairs::lab_depth(id).is_none())
             .filter(|id| stairs.is_none() || *id != SiteStairs::ZONE)
             .map(|id| LevelCoord::from_zone_id(id).context("invalid campaign floor id"))

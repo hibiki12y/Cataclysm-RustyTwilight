@@ -460,8 +460,10 @@ impl World<'_> {
     /// after driving it out of its original zone and returning on foot.
     pub fn validate_vehicle_zones(&self) -> Result<()> {
         if let Some(fleet) = &self.fleet {
+            let pocket_ok = self.in_wave(crate::world::gates::ITEMS_POCKET_DIMENSION);
             ensure!(
                 self.visited_zones()
+                    .filter(|z| !(pocket_ok && self.pocket_boundary(z).is_some()))
                     .all(|z| fleet.state.populated.contains(z)),
                 "missing vehicle population record"
             );

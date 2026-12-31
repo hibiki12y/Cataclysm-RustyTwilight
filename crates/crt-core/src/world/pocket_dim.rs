@@ -223,7 +223,7 @@ impl World<'_> {
     }
 
     /// Saved perimeter terrain id for a generated pocket dimension zone.
-    pub(in crate::world) fn pocket_boundary(&self, zone: &str) -> Option<&str> {
+    pub(crate) fn pocket_boundary(&self, zone: &str) -> Option<&str> {
         self.features.pocket_dims.as_deref()?.boundary_for(zone)
     }
 
@@ -557,14 +557,19 @@ mod tests {
         );
     }
 
-    /// Checks `#497`: entering a pocket dimension inside a native BN scenario
-    /// world round-trips through `World::restore_snapshot` both while active
-    /// inside the pocket and after exiting with the pocket parked, validates
-    /// native floors, and still rejects unknown extra zones.
+    /// Checks `#497` and pocket-dim zone validators: entering a pocket dimension
+    /// inside a native BN scenario world with community NPCs and vehicle fleet
+    /// enabled round-trips through `World::restore_snapshot` both while active
+    /// inside the pocket and after exiting with the pocket parked, passes
+    /// `validate_native_floors`, `validate_resident_zones`,
+    /// `validate_vehicle_zones`, and `validate_site_zones`, and still rejects
+    /// unknown extra zones.
     #[test]
     fn native_bn_world_reloads_active_and_parked_pocket_dimension() {
         let (data, maps) = crate::catalog::checkout::checkout();
         let characters = data.character_catalog().unwrap();
+        let community = data.community_catalog().unwrap();
+        let vehicles = data.vehicle_catalog().unwrap();
         let build = || {
             let start = crate::overmap::ScenarioStart {
                 seed: 42,
@@ -576,6 +581,12 @@ mod tests {
             };
             let (mut w, _) = World::new_scenario(data, maps, start).unwrap();
             w.clear_starting_monsters(w.player()).unwrap();
+            w.enable_community(community).unwrap();
+            w.enable_vehicles(vehicles, crate::Calendar::default())
+                .unwrap();
+            let start_zone = w.active_zone().to_owned();
+            w.register_bare_community(&start_zone);
+            w.register_bare_vehicles(&start_zone);
             w
         };
 
@@ -590,6 +601,9 @@ mod tests {
         };
         assert_eq!(w.active_zone(), zone);
         w.validate_native_floors().unwrap();
+        w.validate_resident_zones().unwrap();
+        w.validate_vehicle_zones().unwrap();
+        w.validate_site_zones(None).unwrap();
 
         // Reload while inside the pocket dimension.
         let inside_snap = w.snapshot().unwrap();
@@ -607,6 +621,7 @@ mod tests {
         inside.validate_native_floors().unwrap();
         inside.validate_resident_zones().unwrap();
         inside.validate_vehicle_zones().unwrap();
+        inside.validate_site_zones(None).unwrap();
 
         // Exit back to bn/start and reload with the pocket parked.
         assert_eq!(
@@ -618,6 +633,9 @@ mod tests {
         assert_eq!(inside.active_zone(), origin_zone);
         assert_eq!(inside.player(), origin_pos);
         inside.validate_native_floors().unwrap();
+        inside.validate_resident_zones().unwrap();
+        inside.validate_vehicle_zones().unwrap();
+        inside.validate_site_zones(None).unwrap();
         let parked_snap = inside.snapshot().unwrap();
         let mut parked = build();
         parked
@@ -628,6 +646,9 @@ mod tests {
         assert_eq!(parked.active_zone(), origin_zone);
         assert_eq!(parked.player(), origin_pos);
         parked.validate_native_floors().unwrap();
+        parked.validate_resident_zones().unwrap();
+        parked.validate_vehicle_zones().unwrap();
+        parked.validate_site_zones(None).unwrap();
         let reentered = parked.use_pocket_dimension(key).unwrap();
         assert!(matches!(reentered, PocketOutcome::Entered { zone: z, .. } if z == zone));
 
