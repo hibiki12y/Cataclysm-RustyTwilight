@@ -107,6 +107,39 @@ impl Site {
     }
 }
 
+/// Transient square sum surviving `with_parked_area` / `with_edge_combat`
+/// ground swaps when neither the floor revision nor item sizes changed.
+struct FloorSquareSum {
+    at: Point,
+    sum: crate::world::items::Sum,
+    rev: u64,
+    size_stamp: (u64, u64, u64, u64, usize),
+}
+
+impl FloorSquareSum {
+    fn of(world: &World<'_>, at: Point, sum: crate::world::items::Sum) -> Self {
+        Self {
+            at,
+            sum,
+            rev: world.ground_rev(),
+            size_stamp: world.cargo_size_stamp(),
+        }
+    }
+
+    fn matches(&self, world: &World<'_>, at: Point) -> bool {
+        !world.sizes_vary()
+            && self.at == at
+            && self.rev == world.ground_rev()
+            && self.size_stamp == world.cargo_size_stamp()
+    }
+
+    fn seed_into(&self, world: &mut World<'_>, at: Point) {
+        if self.matches(world, at) {
+            world.seed_square_sum(at, self.sum);
+        }
+    }
+}
+
 impl World<'_> {
     /// Resolve both ends before accepting item ids or invoking drop hooks.
     pub fn check_transfer_nearby(&self, from: NearbyPlace, to: NearbyPlace) -> Result<()> {
@@ -157,7 +190,15 @@ impl World<'_> {
 
     /// Physical cargo is global. Only a transfer between two ground squares
     /// on different maps has to detach a batch from one index and reinsert it.
-    fn carry_between_sites(&mut self, id: u64, from: &Site, to: &Site, listed: bool) -> Result<()> {
+    fn carry_between_sites(
+        &mut self,
+        id: u64,
+        from: &Site,
+        to: &Site,
+        listed: bool,
+        src_sq: &mut Option<FloorSquareSum>,
+        dst_sq: &mut Option<FloorSquareSum>,
+    ) -> Result<()> {
         let (source, target) = (from.end.place, to.end.place);
         if from.floor.is_none() && to.floor.is_none() {
             return self.carry_over(id, source, target, listed);
@@ -170,35 +211,118 @@ impl World<'_> {
         if let Place::Ground(p) = target {
             let different = from.floor.as_ref().map(|(zone, _)| zone)
                 != to.floor.as_ref().map(|(zone, _)| zone);
+            let mut non_aging = false;
             let batch = if different && matches!(source, Place::Ground(_)) {
-                Some(self.at_site(from, |w| {
+                let home_before = self.items.batches.revision();
+                let parked_before = from.floor.as_ref().and_then(|(zone, _)| {
+                    self.zones
+                        .parked
+                        .get(zone)
+                        .map(|z| (zone.as_str(), z.ground.batches.revision()))
+                });
+                let removed = self.at_site(from, |w| {
+                    let removed_sum = if let Place::Ground(src_p) = source {
+                        src_sq
+                            .as_ref()
+                            .filter(|s| s.matches(w, src_p))
+                            .map(|s| s.sum)
+                            .or_else(|| w.cached_square_sum(src_p))
+                            .map(|sum| sum.without(w.outer_size(id)))
+                    } else {
+                        None
+                    };
+                    let ages = w
+                        .items
+                        .batch(id)
+                        .map_or(true, |(_, batch)| w.food_in(id, &batch));
                     w.items.isolate(id);
-                    w.items.remove_batch(id).context("missing ground item")
-                })?)
+                    let batch = w.items.remove_batch(id).context("missing ground item")?;
+                    if let (Place::Ground(src_p), Some(Some(left))) = (source, removed_sum) {
+                        *src_sq = Some(FloorSquareSum::of(w, src_p, left));
+                    } else {
+                        *src_sq = None;
+                    }
+                    Ok((batch, ages))
+                })?;
+                non_aging = !removed.1;
+                if non_aging {
+                    self.items
+                        .keep_food_clock(home_before, self.items.batches.revision());
+                    if let Some((zone, before)) = parked_before {
+                        if let Some(after) = self
+                            .zones
+                            .parked
+                            .get(zone)
+                            .map(|z| z.ground.batches.revision())
+                        {
+                            self.items.keep_parked_food_clock(zone, before, after);
+                        }
+                    }
+                }
+                Some(removed.0)
             } else {
                 None
             };
-            let place = |w: &mut Self| {
+            let is_detached = batch.is_some();
+            let mut placed_non_aging_here = false;
+            let mut place = |w: &mut Self| {
                 if let Some(mut batch) = batch {
+                    let prev_dst = dst_sq.take().filter(|s| s.matches(w, p)).map(|s| s.sum);
                     batch.position = Some(p);
                     w.items.insert_batch(id, batch);
+                    if let Some(prev) = prev_dst {
+                        let added = w.outer_size(id);
+                        w.seed_square_sum(p, prev.add(added));
+                    }
                     w.settle_overflowing(p, &[id], false);
+                    if w.instance(id).is_some_and(|it| it.position == Some(p)) {
+                        placed_non_aging_here = non_aging;
+                        if let Some(sum) = w.cached_square_sum(p) {
+                            *dst_sq = Some(FloorSquareSum::of(w, p, sum));
+                        }
+                    }
                     Ok(())
                 } else {
                     w.carry_over(id, source, target, listed)
                 }
             };
             if let Some((zone, at)) = &to.floor {
+                let home_before = self.items.batches.revision();
+                let parked_before = self
+                    .zones
+                    .parked
+                    .get(zone)
+                    .map(|z| z.ground.batches.revision());
                 // A drop can trigger a blast. Keep vehicle sight, fuses and
                 // the survivor's actual position on the correct side.
-                return self
+                let res = self
                     .with_edge_combat(zone, |w| {
                         w.player = *at;
                         place(w)
                     })
                     .context("missing adjacent floor")?;
+                if is_detached && placed_non_aging_here {
+                    self.items
+                        .keep_food_clock(home_before, self.items.batches.revision());
+                    if let (Some(before), Some(after)) = (
+                        parked_before,
+                        self.zones
+                            .parked
+                            .get(zone)
+                            .map(|z| z.ground.batches.revision()),
+                    ) {
+                        self.items.keep_parked_food_clock(zone, before, after);
+                    }
+                }
+                return res;
             }
-            return place(self);
+            let home_before = self.items.batches.revision();
+            let res = place(self);
+            if is_detached && placed_non_aging_here {
+                self.items
+                    .keep_food_clock(home_before, self.items.batches.revision());
+            }
+            return res;
         }
         self.at_site(from, |w| w.carry_over(id, source, target, listed))
     }
@@ -241,6 +365,8 @@ impl World<'_> {
         let start = self.player;
         let mut src_hold: Option<crate::world::vehicles::HoldSnapshot> = None;
         let mut dst_hold: Option<crate::world::vehicles::HoldSnapshot> = None;
+        let mut src_sq: Option<FloorSquareSum> = None;
+        let mut dst_sq: Option<FloorSquareSum> = None;
         let ensure_hold = |world: &World<'_>,
                            slot: &mut Option<crate::world::vehicles::HoldSnapshot>,
                            vehicle: u32,
@@ -302,7 +428,16 @@ impl World<'_> {
                 if let Some(space) = dst_space_cached {
                     Some(space)
                 } else if target.reachable(self) {
-                    Some(self.transfer_space(to.place)?)
+                    if let (Place::Ground(dst_p), Some(s)) = (to.place, dst_sq.as_ref()) {
+                        s.seed_into(self, dst_p);
+                    }
+                    let space = self.transfer_space(to.place)?;
+                    if let Place::Ground(dst_p) = to.place {
+                        if let Some(sum) = self.cached_square_sum(dst_p) {
+                            dst_sq = Some(FloorSquareSum::of(self, dst_p, sum));
+                        }
+                    }
+                    Some(space)
                 } else {
                     None
                 }
@@ -360,22 +495,39 @@ impl World<'_> {
                     continue;
                 }
             } else {
-                // An earlier item's turn can consume a later item.
-                let Some(units) =
-                    self.at_site(&source, |w| Ok(w.stored_item(id).map(|_| w.item_units(id))))?
-                else {
-                    continue;
-                };
-                let want = units.min(amount);
-                amount -= want;
-                if run.interrupted {
-                    report.left += want;
-                    run.rest.push(id);
-                    run.pending += want;
-                    continue;
+                // Coalesce source checks to minimize `with_parked_area` swaps.
+                enum SrcStep {
+                    Missing,
+                    Interrupted(u32),
+                    Done {
+                        want: u32,
+                        reason: Option<TransferStays>,
+                    },
+                    NeedSpace {
+                        units: u32,
+                        want: u32,
+                    },
+                    Ready {
+                        units: u32,
+                        want: u32,
+                        n: u32,
+                        reason: Option<TransferStays>,
+                    },
                 }
-                let (fixed, src_ok) = self.at_site(&source, |w| {
-                    let fixed = w.fixed_item_to(id, from.place, to);
+                let step = self.at_site(&source, |w| {
+                    let Some(units) = w.stored_item(id).map(|_| w.item_units(id)) else {
+                        return Ok(SrcStep::Missing);
+                    };
+                    let want = units.min(amount);
+                    if run.interrupted {
+                        return Ok(SrcStep::Interrupted(want));
+                    }
+                    if w.fixed_item_to(id, from.place, to) {
+                        return Ok(SrcStep::Done {
+                            want,
+                            reason: Some(TransferStays::Fixed),
+                        });
+                    }
                     let src_ok = (from.edge.is_none() || source.reachable(w))
                         && match (from.place, src_has_cached) {
                             (Place::Hold { .. }, Some(has)) => {
@@ -383,43 +535,98 @@ impl World<'_> {
                             }
                             _ => w.lies_at(id, from.place),
                         };
-                    Ok((fixed, src_ok))
+                    if !src_ok {
+                        return Ok(SrcStep::Done {
+                            want,
+                            reason: Some(TransferStays::NoRoom),
+                        });
+                    }
+                    if let Some(space) = dst_space_cached {
+                        let (n, reason) =
+                            w.transfer_room_in(&Moving { id, want }, Some(from.place), space)?;
+                        if n > 0 && n < units && !w.divisible(id) {
+                            return Ok(SrcStep::Done {
+                                want,
+                                reason: Some(TransferStays::Fixed),
+                            });
+                        }
+                        return Ok(SrcStep::Ready {
+                            units,
+                            want,
+                            n,
+                            reason,
+                        });
+                    }
+                    Ok(SrcStep::NeedSpace { units, want })
                 })?;
-                let (n, reason) = if fixed {
-                    (0, Some(TransferStays::Fixed))
-                } else if !src_ok {
-                    (0, Some(TransferStays::NoRoom))
-                } else {
-                    let space = if let Some(space) = dst_space_cached {
-                        Some(space)
-                    } else {
-                        self.at_site(&target, |w| {
+                match step {
+                    SrcStep::Missing => continue,
+                    SrcStep::Interrupted(want) => {
+                        amount -= want;
+                        report.left += want;
+                        run.rest.push(id);
+                        run.pending += want;
+                        continue;
+                    }
+                    SrcStep::Done { want, reason } => {
+                        amount -= want;
+                        report.left += want;
+                        report.reason = report.reason.or(reason);
+                        skipped = true;
+                    }
+                    SrcStep::Ready {
+                        units,
+                        want,
+                        n,
+                        reason,
+                    } => {
+                        amount -= want;
+                        report.left += want - n;
+                        report.reason = report.reason.or(reason);
+                        if n == 0 {
+                            skipped = true;
+                        } else {
+                            prepared = Some((units, n));
+                        }
+                    }
+                    SrcStep::NeedSpace { units, want } => {
+                        amount -= want;
+                        let space = self.at_site(&target, |w| {
                             if !target.reachable(w)
                                 || (across && w.check_destination(to.place).is_err())
                             {
                                 return Ok(None);
                             }
-                            w.transfer_space(to.place).map(Some)
-                        })?
-                    };
-                    self.at_site(&source, |w| {
-                        let Some(space) = space else {
-                            return Ok((0, Some(TransferStays::NoRoom)));
-                        };
-                        let (n, reason) =
-                            w.transfer_room_in(&Moving { id, want }, Some(from.place), space)?;
-                        if n > 0 && n < units && !w.divisible(id) {
-                            return Ok((0, Some(TransferStays::Fixed)));
+                            if let (Place::Ground(dst_p), Some(s)) = (to.place, dst_sq.as_ref()) {
+                                s.seed_into(w, dst_p);
+                            }
+                            let space = w.transfer_space(to.place)?;
+                            if let Place::Ground(dst_p) = to.place {
+                                if let Some(sum) = w.cached_square_sum(dst_p) {
+                                    dst_sq = Some(FloorSquareSum::of(w, dst_p, sum));
+                                }
+                            }
+                            Ok(Some(space))
+                        })?;
+                        let (n, reason) = self.at_site(&source, |w| {
+                            let Some(space) = space else {
+                                return Ok((0, Some(TransferStays::NoRoom)));
+                            };
+                            let (n, reason) =
+                                w.transfer_room_in(&Moving { id, want }, Some(from.place), space)?;
+                            if n > 0 && n < units && !w.divisible(id) {
+                                return Ok((0, Some(TransferStays::Fixed)));
+                            }
+                            Ok((n, reason))
+                        })?;
+                        report.left += want - n;
+                        report.reason = report.reason.or(reason);
+                        if n == 0 {
+                            skipped = true;
+                        } else {
+                            prepared = Some((units, n));
                         }
-                        Ok((n, reason))
-                    })?
-                };
-                report.left += want - n;
-                report.reason = report.reason.or(reason);
-                if n == 0 {
-                    skipped = true;
-                } else {
-                    prepared = Some((units, n));
+                    }
                 }
             }
             if skipped {
@@ -450,7 +657,7 @@ impl World<'_> {
                     )
                 }
             };
-            self.carry_between_sites(id, &source, &target, listed)?;
+            self.carry_between_sites(id, &source, &target, listed, &mut src_sq, &mut dst_sq)?;
             if listed {
                 let after_epoch = self.cargo_epoch();
                 let after_stamp = self.cargo_size_stamp();

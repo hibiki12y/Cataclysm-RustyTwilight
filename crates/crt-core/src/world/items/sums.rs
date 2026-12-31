@@ -99,7 +99,7 @@ pub(in crate::world) struct Sum {
 }
 
 impl Sum {
-    fn add(self, other: Self) -> Self {
+    pub(super) fn add(self, other: Self) -> Self {
         Self {
             weight_mg: self.weight_mg.saturating_add(other.weight_mg),
             volume_ml: self.volume_ml.saturating_add(other.volume_ml),
@@ -108,7 +108,7 @@ impl Sum {
     }
 
     /// None if a sum that reached its limit cannot tell what is left.
-    fn without(self, other: Self) -> Option<Self> {
+    pub(super) fn without(self, other: Self) -> Option<Self> {
         let known = self.weight_mg < u64::MAX && self.volume_ml < u64::MAX;
         known.then_some(Self {
             weight_mg: self.weight_mg.checked_sub(other.weight_mg)?,
@@ -227,7 +227,7 @@ pub(super) struct Moved {
 
 impl World<'_> {
     /// The size of these also depends on creatures and vehicles.
-    fn sizes_vary(&self) -> bool {
+    pub(super) fn sizes_vary(&self) -> bool {
         let live = |id| {
             let kind = self.map.catalog().item_kind(id);
             kind.and_then(|kind| self.items.quantities.get(&kind))
@@ -293,6 +293,30 @@ impl World<'_> {
 
     pub(in crate::world) fn square_sum(&self, at: Point) -> Sum {
         self.sum_at(Place::Square(at))
+    }
+
+    /// Floor-local batch revision (survives `change_ground` swaps unchanged).
+    pub(super) fn ground_rev(&self) -> u64 {
+        self.items.batches.revision().1
+    }
+
+    /// Seed the cached sum for `at` at the current stamp so subsequent
+    /// `square_load` / `transfer_space` calls stay O(1) across area swaps.
+    pub(super) fn seed_square_sum(&mut self, at: Point, sum: Sum) {
+        if self.sizes_vary() {
+            return;
+        }
+        let stamp = self.stamp();
+        debug_assert_eq!(sum, self.count_at(Place::Square(at)), "seeded stale sum");
+        self.items.sums.put(stamp, Place::Square(at), sum);
+    }
+
+    /// Return the already-cached sum for `at` without triggering a recount.
+    pub(super) fn cached_square_sum(&self, at: Point) -> Option<Sum> {
+        if self.sizes_vary() {
+            return None;
+        }
+        self.items.sums.get(self.stamp(), Place::Square(at))
     }
 
     /// Look at an item before it changes its place. [`World::arrived`] has to

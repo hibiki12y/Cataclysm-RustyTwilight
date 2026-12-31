@@ -77,6 +77,7 @@ mod shedding;
 pub use shedding::{BagDrop, DropPlan, PlannedDrop};
 pub(super) mod snapshot;
 mod sums;
+pub(super) use sums::Sum;
 use sums::{Sums, Tracked};
 mod tailoring;
 mod temperature;

@@ -176,6 +176,14 @@ impl FoodClock {
         }
     }
 
+    fn keep_parked(&mut self, zone: &str, before: (u64, u64), now: (u64, u64)) {
+        if let Some(cache) = self.parked_cache.get_mut(zone) {
+            if before.0 != 0 && cache.ground_rev == before {
+                cache.ground_rev = now;
+            }
+        }
+    }
+
     fn keep_cargo_epoch(&mut self, before: u64, now: u64) {
         if let Some(cache) = &mut self.cargo_cache {
             if cache.epoch == before {
@@ -218,6 +226,17 @@ impl super::Items {
     pub(super) fn keep_food_clock(&mut self, before: (u64, u64), now: (u64, u64)) {
         if let Some(clock) = &mut self.food_clock {
             clock.keep(before, now);
+        }
+    }
+
+    pub(super) fn keep_parked_food_clock(
+        &mut self,
+        zone: &str,
+        before: (u64, u64),
+        now: (u64, u64),
+    ) {
+        if let Some(clock) = &mut self.food_clock {
+            clock.keep_parked(zone, before, now);
         }
     }
 

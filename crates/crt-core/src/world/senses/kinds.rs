@@ -151,6 +151,16 @@ impl<'a> World<'a> {
         senses.map_or(0, |s| s.here.kinds.at(index(&self.map, p)))
     }
 
+    /// Remembered squares in ascending row-major index order `(idx, glyph, kind)`.
+    pub fn remembered_entries(&self) -> impl Iterator<Item = (u32, char, u16)> + '_ {
+        self.senses.as_ref().into_iter().flat_map(|s| {
+            s.here
+                .memory
+                .iter()
+                .map(|(&i, &glyph)| (i, glyph, s.here.kinds.at(i)))
+        })
+    }
+
     /// Kinds that a save names must exist, once each.
     pub(super) fn check_kinds(&self, kinds: &[Kind]) -> Result<()> {
         let data = self.map.catalog();

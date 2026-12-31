@@ -17,7 +17,7 @@ pub(super) struct GroundTile {
     pub(super) stacks: Vec<(Item, u32)>,
     pub(super) batches: BTreeSet<u64>,
     /// Lazy per-kind index maintained once `batches.len() > BY_KIND_THRESHOLD`.
-    by_kind: Option<Box<BTreeMap<Item, BTreeSet<u64>>>>,
+    by_kind: Option<BTreeMap<Item, BTreeSet<u64>>>,
 }
 
 impl GroundTile {
@@ -80,7 +80,7 @@ impl GroundTile {
                 let kind = batches[&id].kind;
                 map.entry(kind).or_default().insert(id);
             }
-            self.by_kind = Some(Box::new(map));
+            self.by_kind = Some(map);
         }
     }
 
@@ -303,13 +303,9 @@ impl Items {
             .map(|(pos, tile)| {
                 let batches = tile.batches.into_iter().map(|id| id + offset).collect();
                 let by_kind = tile.by_kind.map(|map| {
-                    Box::new(
-                        map.into_iter()
-                            .map(|(kind, ids)| {
-                                (kind, ids.into_iter().map(|id| id + offset).collect())
-                            })
-                            .collect(),
-                    )
+                    map.into_iter()
+                        .map(|(kind, ids)| (kind, ids.into_iter().map(|id| id + offset).collect()))
+                        .collect()
                 });
                 (
                     pos,
@@ -335,13 +331,18 @@ impl Items {
     pub(in crate::world) fn change_ground(&mut self, next: Ground) -> Ground {
         let next_active_id = self.next_ground_id();
         let next_parked_id = self.next_ground_id();
+        // Moving carried items between indices does not alter either floor's
+        // ground batches; keep each floor's local `rev` while bumping `ground_id`.
+        let active_rev = next.batches.revision().1;
+        let parked_rev = self.batches.revision().1;
         let mut batches = std::mem::replace(&mut self.batches, next.batches);
         self.batches.stamp(next_active_id);
         for id in self.carried.ids() {
             let batch = batches.remove(&id).expect("carried batch");
             self.batches.insert(id, batch);
         }
-        batches.stamp(next_parked_id);
+        self.batches.restore_revision((next_active_id, active_rev));
+        batches.restore_revision((next_parked_id, parked_rev));
         Ground {
             batches,
             stacks: std::mem::replace(&mut self.ground, next.stacks),
@@ -552,7 +553,7 @@ impl Ground {
                         .or_default()
                         .insert(id);
                 }
-                assert_eq!(by_kind.as_ref(), &rebuilt, "by_kind mismatch at {pos:?}");
+                assert_eq!(by_kind, &rebuilt, "by_kind mismatch at {pos:?}");
             }
         }
         assert_eq!(seen.len(), self.batches.len(), "parked partition missed");
