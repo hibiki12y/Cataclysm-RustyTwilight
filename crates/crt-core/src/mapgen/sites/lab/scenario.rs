@@ -156,6 +156,7 @@ fn underground_room<'a>(
         rules >= LabRules::CodexMapgenFixes,
         rules >= LabRules::CodexMapgenB2,
         rules >= LabRules::CodexMapgenW2B1,
+        rules >= LabRules::CodexMapgenW2B2,
     )?;
     if single && !matches!(room, "lab_finale" | "tower_lab_finale") {
         let dir = sides

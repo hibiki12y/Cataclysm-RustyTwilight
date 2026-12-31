@@ -152,6 +152,7 @@ mod tests {
         region_rules: true,
         codex_links: false,
         codex_w2_b1: false,
+        codex_w2_b2: false,
     };
 
     /// What: worlds with other cities do not share overmaps. Why: rooms of a

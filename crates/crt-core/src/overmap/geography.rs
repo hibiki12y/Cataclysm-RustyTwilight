@@ -5,6 +5,7 @@ mod destinations;
 use destinations::Destination;
 mod landscape;
 pub(crate) use landscape::Water;
+mod mutable;
 mod noise;
 mod population;
 mod practice;
@@ -121,6 +122,8 @@ struct Grid {
     legacy_region: bool,
     codex_links: bool,
     codex_w2_b1: bool,
+    codex_w2_b2: bool,
+    mutable_roots: Vec<(Pos, usize, String)>,
     land: Vec<Land>,
     cities: Vec<City>,
     tiles: BTreeMap<Tile, String>,
@@ -148,6 +151,8 @@ impl Grid {
             legacy_region,
             codex_links: false,
             codex_w2_b1: false,
+            codex_w2_b2: false,
+            mutable_roots: Vec::new(),
             land: vec![Land::Field; (SIZE * SIZE) as usize],
             cities: Vec::new(),
             tiles: BTreeMap::new(),
@@ -341,10 +346,17 @@ struct Shape {
     region_rules: bool,
     codex_links: bool,
     codex_w2_b1: bool,
+    codex_w2_b2: bool,
 }
 
 impl Shape {
-    fn of(data: &Catalog, region_rules: bool, codex_links: bool, codex_w2_b1: bool) -> Self {
+    fn of(
+        data: &Catalog,
+        region_rules: bool,
+        codex_links: bool,
+        codex_w2_b1: bool,
+        codex_w2_b2: bool,
+    ) -> Self {
         let options = data.options();
         let int =
             |name, default, low, high| options.int(name).unwrap_or(default).clamp(low, high) as i32;
@@ -359,6 +371,7 @@ impl Shape {
             region_rules,
             codex_links,
             codex_w2_b1,
+            codex_w2_b2,
         }
     }
 }
@@ -461,7 +474,7 @@ impl Geography {
 
     #[cfg(test)]
     fn grid(&self, data: &Catalog, seed: u64, om: Pos) -> Arc<Grid> {
-        self.grid_excluding(data, seed, om, &[], true, true, true)
+        self.grid_excluding(data, seed, om, &[], true, true, true, true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -474,8 +487,9 @@ impl Geography {
         region_rules: bool,
         codex_links: bool,
         codex_w2_b1: bool,
+        codex_w2_b2: bool,
     ) -> Arc<Grid> {
-        let shape = Shape::of(data, region_rules, codex_links, codex_w2_b1);
+        let shape = Shape::of(data, region_rules, codex_links, codex_w2_b1, codex_w2_b2);
         self.cached(shape, seed, om, excluded, |base| {
             let prepared = base.get_or_init(|| self.prepare(shape, seed, om));
             self.draw(prepared.clone(), excluded)
@@ -539,6 +553,7 @@ impl Geography {
         let mut grid = Grid::with_landscape(seed, om, landscape, legacy_region);
         grid.codex_links = shape.codex_links;
         grid.codex_w2_b1 = shape.codex_w2_b1;
+        grid.codex_w2_b2 = shape.codex_w2_b2;
         let mut rng = Rng::overmap(seed, om[0], om[1]);
         let (size, spacing) = (shape.city_size, shape.city_spacing);
         grid.special_spacing = shape.special_spacing;
@@ -624,6 +639,9 @@ impl ScenarioMap {
         let codex_w2_b1 = self
             .wave
             .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B1));
+        let codex_w2_b2 = self
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B2));
         self.ownership
             .resolve(overmap(self.start), om, |at, excluded| {
                 source.grid_excluding(
@@ -634,6 +652,7 @@ impl ScenarioMap {
                     region_rules,
                     codex_links,
                     codex_w2_b1,
+                    codex_w2_b2,
                 )
             })
     }
@@ -679,13 +698,31 @@ impl ScenarioMap {
     }
 
     /// Every non-default generated tile across covered overmaps, in absolute
-    /// OMT coordinates `(x, y, z)` with its raw terrain id.
+    /// OMT coordinates `(x, y, z)` with its raw terrain id. Under
+    /// `W_CODEX_MAPGEN_W2_B2`, includes surface bridges (`#480`).
     pub(crate) fn indexed_tiles(&self) -> impl Iterator<Item = (Tile, &str)> + '_ {
-        self.grids.values().flat_map(|grid| {
-            grid.tiles.iter().map(move |(&[x, y, z], id)| {
+        let include_bridges = self
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B2));
+        self.grids.values().flat_map(move |grid| {
+            let sparse = grid.tiles.iter().map(move |(&[x, y, z], id)| {
                 let [ax, ay] = grid.abs([x, y]);
                 ([ax, ay, z], id.as_str())
-            })
+            });
+            let bridges = include_bridges
+                .then(move || {
+                    points()
+                        .filter(move |&[x, y]| {
+                            grid.get([x, y]) == Land::Bridge && !grid.tiles.contains_key(&[x, y, 0])
+                        })
+                        .map(move |[x, y]| {
+                            let [ax, ay] = grid.abs([x, y]);
+                            ([ax, ay, 0], grid.label([x, y, 0]))
+                        })
+                })
+                .into_iter()
+                .flatten();
+            sparse.chain(bridges)
         })
     }
 
@@ -753,5 +790,41 @@ mod tests {
             with_ship.of_wave(Some(crate::Wave::CURRENT)).rules,
             with_ship.rules
         );
+    }
+
+    /// `ScenarioMap::indexed_tiles` includes surface `bridge_north` and
+    /// `bridge_east` tiles under `W_CODEX_MAPGEN_W2_B2` (`#480`), while pre-gate
+    /// waves omit them.
+    #[test]
+    fn codex_480_indexed_tiles_includes_bridges_only_when_gated() {
+        let mut grid = Grid::new(42, [0, 0]);
+        grid.set([10, 10], Land::Bridge);
+        grid.set([10, 9], Land::Road);
+        grid.set([10, 11], Land::Road);
+        grid.set([20, 20], Land::Bridge);
+        grid.set([19, 20], Land::Road);
+        grid.set([21, 20], Land::Road);
+        let grid = Arc::new(grid);
+        let make = |wave| ScenarioMap {
+            start: [0, 0, 0],
+            fingerprint: 0,
+            bordered: false,
+            seed: 42,
+            wave,
+            extra: None,
+            labs: LabRules::Plain,
+            region_rules: true,
+            ownership: unique::Ownership::from_start(&grid),
+            grids: BTreeMap::from([([0, 0], grid.clone())]),
+            destinations: BTreeMap::new(),
+            practice: None,
+        };
+        let old = make(crate::Wave::try_from(crate::world::gates::W_CODEX_MAPGEN_W2_B2 - 1).ok());
+        let new = make(Some(crate::Wave::CURRENT));
+        let old_tiles: Vec<_> = old.indexed_tiles().collect();
+        let new_tiles: Vec<_> = new.indexed_tiles().collect();
+        assert!(!old_tiles.iter().any(|(_, id)| id.starts_with("bridge_")));
+        assert!(new_tiles.contains(&([10, 10, 0], "bridge_north")));
+        assert!(new_tiles.contains(&([20, 20, 0], "bridge_east")));
     }
 }

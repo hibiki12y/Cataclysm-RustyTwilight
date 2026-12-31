@@ -328,6 +328,9 @@ impl Origins<'_> {
                 grid.unique.push(plan.id.clone());
             }
             plan.put(grid, at, turns);
+            if grid.codex_w2_b2 && super::mutable::supported_mutable(&plan.id) {
+                grid.mutable_roots.push((at, turns, plan.id.clone()));
+            }
             let city = town.map(|(id, _)| {
                 by_city[id] += 1;
                 grid.cities[id]
@@ -607,8 +610,8 @@ mod tests {
         }
 
         // Verify real Central Lab depot on seed 301 at [0, -1] gets an adjacent subway tile.
-        let old = geo.grid_excluding(catalog, 301, [0, -1], &[], true, false, false);
-        let new = geo.grid_excluding(catalog, 301, [0, -1], &[], true, true, false);
+        let old = geo.grid_excluding(catalog, 301, [0, -1], &[], true, false, false, false);
+        let new = geo.grid_excluding(catalog, 301, [0, -1], &[], true, true, false, false);
         let depot = old
             .tiles
             .iter()
@@ -628,5 +631,26 @@ mod tests {
             adj(&new) >= 1,
             "expected subway link next to depot {depot:?}"
         );
+    }
+
+    /// Island Cove keeps `cave_underground` at B1 instead of letting nested
+    /// `island_column_center` overwrite it with `empty_rock` under
+    /// `codex_w2_b2` (`#475`), while preserving B2-B5 rock and pre-gate saves.
+    #[test]
+    fn codex_475_island_cove_preserves_b1_cave_above_deeper_rock() {
+        let sites = &data().geography().unwrap().sites;
+        let plan = sites.plan("Island Cove").unwrap();
+        let mut old_grid = Grid::new(301, [0, 0]);
+        plan.put(&mut old_grid, [80, 80], 0);
+        assert_eq!(old_grid.label([80, 80, -1]), "empty_rock");
+
+        let mut new_grid = Grid::new(301, [0, 0]);
+        new_grid.codex_w2_b2 = true;
+        plan.put(&mut new_grid, [80, 80], 0);
+        assert_eq!(new_grid.label([80, 80, 0]), "cave");
+        assert_eq!(new_grid.label([80, 80, -1]), "cave_underground");
+        for z in -5..=-2 {
+            assert_eq!(new_grid.label([80, 80, z]), "empty_rock");
+        }
     }
 }
