@@ -42,6 +42,9 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
          Melee damage: Bash: 2  Pierce: 18  To-hit bonus: +1\n\
          Moves per attack: 82\nStamina Cost: 84\n--\n\
          Techniques when wielded: Rapid Strike\n--\n\
+         Base throw damage: Pierce: 14\n\
+         Throw damage: Bash: 2  Pierce: 14\n\
+         Throw range: 16\n--\n\
          Used on:\n  Category: [Submachine Guns] or [Rifles] or [Machine Guns] \
          or [Gatling Guns] or [Shotguns] or [Crossbows]\nLocation: underbarrel\n--\n\
          Has level 19 butchering quality.\n\
@@ -53,6 +56,9 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
     assert!(ko.contains("근접 피해: 타격 피해:2  관통 피해:18  추가 명중률:+1\n"));
     assert!(ko.contains("공격 당 행동력 소모: 82\n지구력 소모량: 84\n"));
     assert!(ko.contains("장비 시 기술: "));
+    assert!(ko.contains(
+        "기본 투척 피해: 관통 피해: 14\n투척 피해: 타격 피해: 2  관통 피해: 14\n투척 사거리: 16\n"
+    ));
     assert!(ko.contains("1단계 cutting 기능."));
 }
 
@@ -77,10 +83,25 @@ fn garments_tell_what_they_cover_and_how_they_protect() {
     assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:보통.\n"));
 }
 
+/// What: throwable items show BN's `Base throw damage`, `Throw damage`, and
+/// `Throw range` block in both English and Korean. Why: #253 omitted the throw
+/// section on weapons such as baseball bats. How: inspect `bat` in EN and KO.
+#[test]
+fn throwable_weapons_show_base_projected_damage_and_range() {
+    let en = told("bat", Language::En);
+    assert!(en.contains("Base throw damage: Bash: "), "{en}");
+    assert!(en.contains("Throw damage: Bash: "), "{en}");
+    assert!(en.contains("Throw range: "), "{en}");
+    let ko = told("bat", Language::Ko);
+    assert!(ko.contains("기본 투척 피해: 타격 피해: "), "{ko}");
+    assert!(ko.contains("투척 피해: 타격 피해: "), "{ko}");
+    assert!(ko.contains("투척 사거리: "), "{ko}");
+}
+
 /// Food, containers and lifting tools have sections of their own.
 #[test]
 fn food_containers_and_jacks_tell_their_own_figures() {
-    assert!(told("apple", Language::En).ends_with(
+    assert!(told("apple", Language::En).contains(
         "Calories (kcal): 95  Quench: 3\nEnjoyability: 3\nHealthy: 1\nPortions: 1\n\
          * This food is perishable, and at room temperature has an estimated \
          nominal shelf life of 6 days.\n\

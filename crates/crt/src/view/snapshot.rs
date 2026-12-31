@@ -2895,11 +2895,14 @@ impl Snapshot {
                 .to_owned()
             });
             let injuries_alert = game.mission.world.injuries().and_then(|inj| {
-                let has_alert = inj.pain() > 0
-                    || inj
-                        .parts()
-                        .any(|(_, s)| s.bleeding > 0 || s.fractured || s.infected || s.bitten);
-                has_alert.then(|| view.injury_summary(&game.mission, 95).trim().to_owned())
+                let (mut bleed, mut bites, mut fractures, mut infected) = (0_u32, 0_u8, 0_u8, 0_u8);
+                for (_, s) in inj.parts() {
+                    bleed += u32::from(s.bleeding);
+                    bites += u8::from(s.bitten);
+                    fractures += u8::from(s.fractured);
+                    infected += u8::from(s.infected);
+                }
+                format_injury_alert(language, bleed, bites, fractures, infected)
             });
             let aim = build_aim_info(game, &view);
             let guide = build_guide_label(game, language);
@@ -3373,9 +3376,49 @@ fn aim_line_blocked(preview: Option<&Result<crt_core::RangedPreview, crt_core::O
     )
 }
 
+fn format_injury_alert(
+    language: Language,
+    bleed: u32,
+    bites: u8,
+    fractures: u8,
+    infected: u8,
+) -> Option<String> {
+    let tr = |ko, en| language.text(ko, en);
+    let mut parts = Vec::new();
+    for (label, count) in [
+        (tr("출혈", "Bleed"), bleed),
+        (tr("물림", "Bite"), u32::from(bites)),
+        (tr("골절", "Break"), u32::from(fractures)),
+        (tr("감염", "Inf"), u32::from(infected)),
+    ] {
+        if count > 0 {
+            parts.push(format!("{label} {count}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
+
 #[cfg(test)]
 mod aim_tests {
     use super::*;
+
+    /// What: the web sidebar `injuries_alert` pill shows only active wound
+    /// conditions (bleed/bite/break/infection) without repeating Pain, Speed,
+    /// limb HP, or `# <weather>`. Why: #338 embedded the terminal status line
+    /// and weather hint inside the yellow alert box. How: call
+    /// `format_injury_alert` directly for empty and active wound states.
+    #[test]
+    fn injury_alert_contains_only_active_wound_conditions() {
+        assert_eq!(format_injury_alert(Language::Ko, 0, 0, 0, 0), None);
+        assert_eq!(
+            format_injury_alert(Language::Ko, 0, 0, 0, 1).as_deref(),
+            Some("감염 1")
+        );
+        assert_eq!(
+            format_injury_alert(Language::En, 2, 1, 1, 0).as_deref(),
+            Some("Bleed 2  Bite 1  Break 1")
+        );
+    }
 
     /// What: `Line blocked` triggers only for real obstructions (`Outcome::Blocked`
     /// or `blocked_at`), not missing magazine/ammo errors, and KO localizes
