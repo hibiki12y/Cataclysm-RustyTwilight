@@ -305,7 +305,7 @@ impl Template {
                 .spec
                 .fill_ter
                 .as_ref()
-                .is_some_and(|id| catalog.terrain(id).is_none())
+                .is_some_and(|id| id != "t_null" && catalog.terrain(id).is_none())
             || self
                 .spec
                 .coordinate_rules()

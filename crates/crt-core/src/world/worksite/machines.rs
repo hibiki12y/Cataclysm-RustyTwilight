@@ -335,19 +335,61 @@ impl<'a> World<'a> {
             .is_some_and(|d| d.liquid && d.count_by_charges)
     }
 
-    /// What the order makes: the item, its amount and its material units.
-    fn nanofab_order(&self, order: &Order) -> Result<(Point, String, u16, u16), Words> {
+    /// Containers in reach that can accept at least one unit of `liquid_id`,
+    /// carried containers before adjacent ground vessels.
+    pub fn nanofab_containers(&self, liquid_id: &str) -> Vec<u64> {
+        let Some(kind) = self.map.catalog().item_kind(liquid_id) else {
+            return Vec::new();
+        };
+        let load = self.load();
+        let mut found: Vec<_> = self
+            .instances()
+            .filter(|it| {
+                it.position.map_or(true, |at| self.can_access_items(at))
+                    && !self.worn_armor_ids().any(|worn| worn == it.id)
+                    && self.tank_vessel_room(*it, kind, load) > 0
+            })
+            .collect();
+        found.sort_by_key(|it| (it.position.is_some(), it.id));
+        found.into_iter().map(|it| it.id).collect()
+    }
+
+    /// What the order makes: the item, its amount, material units, and target.
+    fn nanofab_order(
+        &self,
+        order: &Order,
+    ) -> Result<(Point, String, u16, u16, Option<u64>), Words> {
         let gone = || words("틀을 사용할 수 없습니다.", "The template is unavailable.");
         let at = panel(self, order.worker, &order.target, "nanofab").ok_or_else(gone)?;
         let spout = body(self, at, "NANOFAB_BODY")
             .ok_or_else(|| words("제작기 본체가 없습니다.", "There is no fabricator body."))?;
-        let (template, result) = order.pick.split_once('/').ok_or_else(gone)?;
+        let mut parts = order.pick.splitn(3, '/');
+        let (Some(template), Some(result), vessel) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(gone());
+        };
         let template: u64 = template.parse().map_err(|_| gone())?;
         if !self.templates().contains(&template)
             || !self.template_results(template).iter().any(|r| r == result)
         {
             return Err(gone());
         }
+        let container = match vessel {
+            None => None,
+            Some(id) => {
+                if !self.in_wave(gates::W_NANOFAB_LIQUID) || !self.dispenses_liquid(result) {
+                    return Err(gone());
+                }
+                let id: u64 = id.parse().map_err(|_| gone())?;
+                if !self.nanofab_containers(result).contains(&id) {
+                    return Err(words(
+                        "그 용기를 사용할 수 없습니다.",
+                        "That container is unavailable.",
+                    ));
+                }
+                Some(id)
+            }
+        };
         // A liquid comes in the units asked for, anything else as one pack.
         let (count, charges) = if self.dispenses_liquid(result) {
             let units = match order.answer {
@@ -359,7 +401,7 @@ impl<'a> World<'a> {
             (1, self.full_charges(result))
         };
         let steps = self.nanofab_steps(result, charges);
-        Ok((spout, result.to_owned(), count, steps))
+        Ok((spout, result.to_owned(), count, steps, container))
     }
 
     fn nanofab_needs(&self, steps: u16) -> Result<Requirements, Words> {
@@ -919,31 +961,60 @@ pub(super) const NANOFAB: Job = Job {
                     .nanofab_volume(&result)
                     .clamp(1, u64::from(u32::MAX) / 5);
                 let text = format!("{name} [{cost}]");
-                let mut row = choice(format!("{template}/{result}"), text.clone(), text);
-                if world.dispenses_liquid(&result) {
+                let liquid = world.dispenses_liquid(&result);
+                let mut row = choice(format!("{template}/{result}"), text.clone(), text.clone());
+                if liquid {
                     row.ask = Ask::Amount { most: 10_000 };
                 }
                 out.push(row);
+                if liquid && world.in_wave(gates::W_NANOFAB_LIQUID) {
+                    for container in world.nanofab_containers(&result) {
+                        let mut into = choice(
+                            format!("{template}/{result}/{container}"),
+                            text.clone(),
+                            text.clone(),
+                        );
+                        into.ask = Ask::Amount { most: 10_000 };
+                        out.push(into);
+                    }
+                }
             }
         }
         out
     },
     plan: |world, order| {
-        let (_, _, _, steps) = world.nanofab_order(order)?;
+        let (_, _, _, steps, _) = world.nanofab_order(order)?;
         world.nanofab_needs(steps)?;
         Ok(Plan::default())
     },
     finish: |world, work| {
-        let (spout, result, count, steps) = world.nanofab_order(&work.order)?;
+        let (spout, result, count, steps, container) = world.nanofab_order(&work.order)?;
         let needs = world.nanofab_needs(steps)?;
         world.spend_supplies(&needs, steps)?;
+        let mut spilled = 0u16;
+        let mut poured = 0u16;
+        let mut vessel_name = None;
         let made = if world.dispenses_liquid(&result) {
             let kind = world
                 .map
                 .catalog()
                 .item_kind(&result)
                 .context("unknown liquid")?;
-            world.place_loose_liquid(spout, kind, count, None)?;
+            if let Some(id) = container {
+                let host = world.instance(id).context("the container is gone")?;
+                vessel_name = Some(world.name_of(world.item_id(host.kind)).to_owned());
+                let room = world.tank_vessel_room(host, kind, world.load());
+                poured = count.min(room);
+                if poured > 0 {
+                    world.add_liquid(id, kind, poured)?;
+                }
+                spilled = count - poured;
+                if spilled > 0 {
+                    world.place_loose_liquid(spout, kind, spilled, None)?;
+                }
+            } else {
+                world.place_loose_liquid(spout, kind, count, None)?;
+            }
             None
         } else {
             Some(world.create_at(spout, &result, count)?)
@@ -953,10 +1024,23 @@ pub(super) const NANOFAB: Job = Job {
         }
         world.refresh_senses();
         let name = world.name_of(&result);
-        done(words(
-            format!("{name}이(가) 만들어졌습니다."),
-            format!("The fabricator dispenses: {name}."),
-        ))
+        let msg = match (vessel_name, poured, spilled) {
+            (Some(vessel), n, 0) => words(
+                format!("{name} {n}개를 {vessel}에 담았습니다."),
+                format!("The fabricator dispenses {n} {name} into {vessel}."),
+            ),
+            (Some(vessel), n, rest) if n > 0 => words(
+                format!("{name} {n}개를 {vessel}에 담고 남은 {rest}개를 바닥에 쏟았습니다."),
+                format!(
+                    "The fabricator dispenses {n} {name} into {vessel} and spills {rest} on the floor."
+                ),
+            ),
+            _ => words(
+                format!("{name}이(가) 만들어졌습니다."),
+                format!("The fabricator dispenses: {name}."),
+            ),
+        };
+        done(msg)
     },
     ..Job::PLAIN
 };

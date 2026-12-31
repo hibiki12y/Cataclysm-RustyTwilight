@@ -232,6 +232,7 @@ impl MapSpec {
         let fill = self
             .fill_ter
             .as_deref()
+            .filter(|&id| id != "t_null")
             .map(|id| {
                 catalog
                     .terrain(id)
@@ -371,5 +372,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(other.id, catalog.id);
         assert!(good.build_populated(&other, 7).is_err());
+    }
+
+    /// What: `fill_ter: "t_null"` leaves background fill empty instead of
+    /// failing with `unknown terrain t_null`. Why: BN `src/mapgen/mapgen.cpp`
+    /// treats `t_null` as no fill (used by `MagicalNights/worldgen/orc_camp.json`).
+    /// How: build one spec where all cells map to terrain and one where a cell
+    /// omits terrain with `fill_ter: "t_null"`.
+    #[test]
+    fn fill_ter_t_null_acts_as_no_background_fill() {
+        let catalog = crate::catalog::checkout::data();
+        let complete: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".#"],
+            "fill_ter": "t_null",
+            "terrain": { ".": "t_floor", "#": "t_wall" }
+        }))
+        .unwrap();
+        let built = complete.build_populated(catalog, 1).unwrap();
+        assert_eq!(
+            built.map.at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_floor"
+        );
+        let missing: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [". "],
+            "fill_ter": "t_null",
+            "terrain": { ".": "t_floor" }
+        }))
+        .unwrap();
+        assert!(missing.build_populated(catalog, 1).is_err());
     }
 }

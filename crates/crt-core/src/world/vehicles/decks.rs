@@ -261,6 +261,27 @@ impl World<'_> {
         })
     }
 
+    /// Whether any vehicle lies on `zone`.
+    pub(in crate::world) fn zone_has_vehicle(&self, zone: &str) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| f.state.vehicles.iter().any(|v| v.zone == zone))
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn set_vehicle_zone_for_test(&mut self, id: u32, zone: String) -> bool {
+        let moved = self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.state.vehicles.iter_mut().find(|v| v.id == id))
+            .map(|v| v.zone = zone)
+            .is_some();
+        if moved {
+            self.refresh_vehicle_sight();
+        }
+        moved
+    }
+
     /// Whether the floor of an upper deck lies on this square.
     pub(in crate::world) fn deck_floor_at(&self, zone: &str, at: Point) -> bool {
         self.fleet.as_ref().is_some_and(|f| {

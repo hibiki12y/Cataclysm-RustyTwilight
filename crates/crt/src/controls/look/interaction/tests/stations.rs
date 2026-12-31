@@ -611,6 +611,106 @@ fn a_nanofabricator_asks_as_bn_does() {
     assert_eq!(state(&game).unwrap(), state(&replayed(&game)).unwrap());
 }
 
+/// What: a nanofabricator dispensing liquid with a carried container prompts
+/// for the container (or the ground), pours into the chosen bottle, and spills
+/// any overflow onto the fabricator square while restoring open prompts from a
+/// save. Why: BN `iexamine::nanofab` calls `liquid_handler::handle_all_liquid`
+/// (`src/iexamine.cpp:444`) instead of pouring straight onto the floor. How:
+/// give a reachable plastic bottle holding 2 units less than its diesel
+/// capacity, dispense 3 units into it, check it fills completely and 1 unit
+/// spills at the body, verify save/restore on the container menu, and verify
+/// ground choice with a carried bottle pours everything onto `at`.
+#[test]
+fn a_nanofabricator_pours_liquid_into_a_chosen_container() {
+    let (mut game, at) = beside("f_nanofab_portable");
+    let tpl = give(&mut game, "standard_template_construct");
+    game.mission
+        .world
+        .update_item_state(tpl, |state| {
+            let group = "nanofab_template_power".to_owned();
+            state.vars.insert("NANOFAB_GROUP_ID".into(), group);
+        })
+        .unwrap();
+    give(&mut game, "nanomaterial");
+    let floor = game.mission.world.player();
+    let bottle = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| floor.neighbor(d))
+        .find_map(|p| {
+            game.mission
+                .world
+                .place_single_by_id(p, "bottle_plastic")
+                .ok()
+        })
+        .expect("a free square beside the survivor");
+    let diesel_kind = game
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_kind("diesel")
+        .unwrap();
+    let cap = game.mission.world.remaining_charges(bottle, diesel_kind);
+    assert!(cap > 2, "expected bottle capacity > 2, got {cap}");
+    let prefill = cap - 2;
+    game.mission
+        .world
+        .place_liquid(bottle, diesel_kind, prefill)
+        .unwrap();
+
+    examine(&mut game, '6');
+    game.key('1').unwrap();
+    let rows = labels(&game);
+    let diesel = rows.iter().position(|r| r.starts_with("diesel [")).unwrap();
+    game.key(LETTERS.chars().nth(diesel).unwrap()).unwrap();
+    assert_eq!(title(&game, Language::En), "Container for diesel");
+    let opts = labels(&game);
+    assert!(
+        opts.iter()
+            .any(|l| l == &format!("plastic bottle ({prefill}/{cap})")),
+        "{opts:?}"
+    );
+    assert!(opts.iter().any(|l| l == "Pour on the ground"), "{opts:?}");
+
+    // Save and reload while the container selection page is open.
+    let reloaded = reload(&game);
+    assert_eq!(reloaded.panel(), game.panel());
+    assert_eq!(
+        current(&reloaded, Language::En).map(|l| (l.title, l.rows)),
+        current(&game, Language::En).map(|l| (l.title, l.rows))
+    );
+    game = reloaded;
+
+    // Pick the bottle and dispense 3 units (1 more than the remaining room).
+    game.key('1').unwrap();
+    let edit = game.panel().unwrap().edit.clone().expect("an amount");
+    assert_eq!(edit.label[1], "Dispense how many units?");
+    Table::new(&game).press(Input::Backspace, &mut game);
+    game.type_text("3").unwrap();
+    game.key('\n').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    let inside = game.mission.world.contents(bottle).expect("filled bottle");
+    assert_eq!(game.mission.world.item_id(inside.kind), "diesel");
+    assert_eq!(inside.charges, cap);
+    assert_eq!(poured(&game, at), 1);
+
+    // Choosing "Pour on the ground" with another container in reach still pours to floor.
+    let bottle2 = give(&mut game, "bottle_plastic");
+    examine(&mut game, '6');
+    game.key('1').unwrap();
+    game.key(LETTERS.chars().nth(diesel).unwrap()).unwrap();
+    let ground_idx = labels(&game)
+        .iter()
+        .position(|l| l == "Pour on the ground")
+        .unwrap();
+    game.key(LETTERS.chars().nth(ground_idx).unwrap()).unwrap();
+    Table::new(&game).press(Input::Backspace, &mut game);
+    game.type_text("2").unwrap();
+    game.key('\n').unwrap();
+    assert!(game.mission.world.contents(bottle2).is_none());
+    assert_eq!(poured(&game, at), 3);
+}
+
 /// The units of diesel on a square.
 fn poured(game: &Session, at: Point) -> u32 {
     let world = &game.mission.world;
