@@ -516,6 +516,7 @@ pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memo
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
 pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
+pub const W_SRCF_NEIGHBOR_CONTROL: u16 = OPEN; // find and prepare sarcophagus elevator controls in adjacent 120x120 area (#507)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
