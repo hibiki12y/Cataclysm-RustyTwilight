@@ -119,7 +119,9 @@ impl World<'_> {
                     && hit.dodge_roll == 0
                     && first.raw > 0
                     && hit.damage.len() == 1
-                    && spell.effect == Some(SpellEffect::Attack(first.kind))
+                    && (spell.effect == Some(SpellEffect::Attack(first.kind))
+                        || (spell.id == "fpf_boss_shockwave"
+                            && first.kind == crate::DamageType::Heat))
                     && bound.is_some_and(|limit| f64::from(first.raw) <= limit),
                 "invalid monster spell impact"
             );
