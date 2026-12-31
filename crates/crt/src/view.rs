@@ -2499,6 +2499,24 @@ impl View {
                 .into(),
                 tr(" P 저장   Q 종료", " P save   Q quit").into(),
             ]);
+        } else if let Some((dir, [x, y, z])) = session.stair_one_way {
+            let prompt = if dir == crt_core::overmap::Vertical::Up {
+                tr(
+                    " 이 계단으로는 다시 내려오지 못할 수도 있습니다. 계속 올라갑니까?",
+                    " You may be unable to return back down these stairs.  Continue up?",
+                )
+            } else {
+                tr(
+                    " 내려가는 길 절반쯤에 낭떠러지가 있습니다. 뛰어내립니까?",
+                    " There is a sheer drop halfway down.  Jump?",
+                )
+            };
+            lines.extend([
+                self.paint(AMBER, prompt),
+                format!(" {}   ({x},{y}) Z{z:+}", tr("도착 위치", "Landing")),
+                tr(" Y 예   N / Esc 취소", " Y yes   N / Esc cancel").into(),
+                tr(" P 저장   Q 종료", " P save   Q quit").into(),
+            ]);
         } else if session.mode == Mode::Combat {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {

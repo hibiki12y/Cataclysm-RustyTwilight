@@ -1007,7 +1007,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if editing {
                 return Err(Refused::NotNow.because("close the text field first"));
             }
-            if game.stair_push.is_some() {
+            if game.stair_push.is_some() || game.stair_one_way.is_some() {
                 return Err(Refused::NotNow.because("answer the stair prompt first"));
             }
             slots.select(None);

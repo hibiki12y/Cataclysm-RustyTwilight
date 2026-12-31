@@ -66,6 +66,7 @@ pub(crate) struct Screen {
 pub(crate) fn map_mode(game: &Session) -> bool {
     !game.start_menu_visible()
         && game.stair_push.is_none()
+        && game.stair_one_way.is_none()
         && game.theft.is_none()
         && matches!(
             game.mode,
@@ -344,6 +345,7 @@ impl View {
         if game.mode == Mode::Panel
             && game.map_cursor().is_none()
             && game.stair_push.is_none()
+            && game.stair_one_way.is_none()
             && !game.start_menu_visible()
         {
             let header = self.frame_header(game, size.0, draw_map).0.join("\n");

@@ -23,6 +23,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.community.trade_query().is_some()
         || game.mobility.submenu()
         || game.stair_push.is_some()
+        || game.stair_one_way.is_some()
         || game.theft.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
@@ -66,7 +67,9 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         return Some(answer(Some(key)));
     }
     // These questions show no choice. BN starts both on No.
-    if key == Input::Enter && (game.stair_push.is_some() || game.theft.is_some()) {
+    if key == Input::Enter
+        && (game.stair_push.is_some() || game.stair_one_way.is_some() || game.theft.is_some())
+    {
         return Some(Command::Key { key: 'n' });
     }
     // A Lua hook asks this one, and BN's `ui.query_yn` starts on Yes.

@@ -384,6 +384,8 @@ pub struct Session<'a> {
     pub(crate) guide_cache: std::sync::Mutex<Vec<crate::view::valley::CachedGuide>>,
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
+    /// Confirmation for unpaired one-way stairs/ladders (`#477`). Never saved.
+    pub(crate) stair_one_way: Option<(crt_core::overmap::Vertical, [i32; 3])>,
     /// The question before a theft, with the name of the owner. Never saved.
     pub(crate) theft: Option<(theft::Held, [String; 2])>,
     /// The answer that the action under way records.
@@ -493,6 +495,7 @@ impl<'a> Session<'a> {
             guide_stair: None,
             guide_cache: Default::default(),
             stair_push: None,
+            stair_one_way: None,
             theft: None,
             theft_answer: None,
             sleeping: false,
@@ -1411,6 +1414,9 @@ impl<'a> Session<'a> {
         self.notice = None;
         if self.stair_push.is_some() {
             return self.stair_push_key(key.to_ascii_lowercase());
+        }
+        if self.stair_one_way.is_some() {
+            return self.stair_one_way_key(key.to_ascii_lowercase());
         }
         if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
             return self.mobility_key(key);

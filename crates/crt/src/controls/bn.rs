@@ -101,6 +101,7 @@ impl Session<'_> {
                 && !self.start_menu_visible()
                 && self.theft.is_none()
                 && self.stair_push.is_none()
+                && self.stair_one_way.is_none()
                 && self.autodriving().is_none()
                 && world.arrest_question().is_none()
                 && world.animal_work().is_none()
