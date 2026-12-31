@@ -52,7 +52,19 @@ fn is_wave28_chunk(id: &str) -> bool {
     )
 }
 
-pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool) {
+fn codex_chunk(id: &str) -> Option<String> {
+    matches!(
+        id,
+        "lab_16x1_bash" | "lab_mutagen_16x16_animal_pen" | "lab_mutagen_9x9_E"
+    )
+    .then(|| format!("\0codex/{id}"))
+}
+
+fn redirect_with(
+    body: &mut Value,
+    map: fn(&str) -> Option<String>,
+    tag_wave28: bool,
+) -> (bool, bool) {
     let mut redirected = false;
     let mut wave28 = false;
     for key in ["place_nested", "nested"] {
@@ -74,8 +86,10 @@ pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool)
                 chunk
             };
             if let Some(raw) = name.as_str() {
-                if let Some(id) = scenario_chunk(raw) {
-                    wave28 |= is_wave28_chunk(raw);
+                if let Some(id) = map(raw) {
+                    if tag_wave28 {
+                        wave28 |= is_wave28_chunk(raw);
+                    }
                     *name = Value::String(id);
                     redirected = true;
                 }
@@ -83,6 +97,14 @@ pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool)
         }
     }
     (redirected, wave28)
+}
+
+pub(in crate::mapgen) fn redirect_rooms_tagged(body: &mut Value) -> (bool, bool) {
+    redirect_with(body, scenario_chunk, true)
+}
+
+fn redirect_codex_rooms(body: &mut Value) -> bool {
+    redirect_with(body, codex_chunk, false).0
 }
 
 /// Move the blows of `set` to the key that only a repaired chunk may have.
@@ -96,6 +118,46 @@ fn allow_impacts(body: &mut Value) {
         .partition(|row| row["point"] == "bash");
     *set = rest;
     body[nested::IMPACTS] = Value::Array(impacts);
+}
+
+/// Move `point: "bash"` entries from `set` into `CODEX_IMPACTS`, which runs
+/// after rows and furniture are painted.
+fn allow_codex_impacts(body: &mut Value) {
+    let Some(set) = body.get_mut("set").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let (impacts, rest) = std::mem::take(set)
+        .into_iter()
+        .partition(|row| row["point"] == "bash");
+    *set = rest;
+    if !impacts.is_empty() {
+        body[nested::CODEX_IMPACTS] = Value::Array(impacts);
+    }
+}
+
+fn replace_row_char(
+    body: &mut Value,
+    x: usize,
+    y: usize,
+    expected: char,
+    replacement: char,
+) -> bool {
+    let Some(row) = body
+        .get("rows")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.get(y))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    let mut chars: Vec<char> = row.chars().collect();
+    if chars.get(x).copied() != Some(expected) {
+        return false;
+    }
+    chars[x] = replacement;
+    body["rows"][y] = Value::String(chars.into_iter().collect());
+    true
 }
 
 /// BN's jmapgen_objects ignores a placement whose first coordinate is
@@ -188,7 +250,86 @@ impl Index {
             }
             self.nested.add(&alias, Body::Value(copy), weight);
         }
+        if let Some(alias) = codex_chunk(id) {
+            let mut copy = body.value();
+            redirect_rooms_tagged(&mut copy);
+            redirect_codex_rooms(&mut copy);
+            allow_codex_impacts(&mut copy);
+            self.nested.add(&alias, Body::Value(copy), weight);
+        }
         self.nested.add(id, body, weight);
+    }
+
+    /// Repaired variants gated behind `W_CODEX_MAPGEN_FIXES` so pre-gate saves
+    /// keep their exact `0.246.0` mapgen results.
+    pub(super) fn codex_template(
+        &self,
+        entry: &Extra,
+        catalog: &crate::Catalog,
+    ) -> Option<nested::Template> {
+        if self.nested.mode() != nested::Mode::Ruled {
+            return None;
+        }
+        let first = entry.locations.first()?.0.as_str();
+        let mut body = entry.body.value();
+        let changed = match first {
+            // #428: drop placements wholly outside the map grid.
+            "retirement_community_27" => {
+                omit_outside(&mut body, "place_monster", "y", entry.size.1.into());
+                true
+            }
+            "p_resort_1nw" => {
+                omit_outside(&mut body, "place_items", "x", entry.size.0.into());
+                true
+            }
+            "p_resort_pm" => {
+                omit_outside(&mut body, "place_signs", "y", entry.size.1.into());
+                true
+            }
+            // #429: read symbol-keyed graffiti without unlocking it pre-gate.
+            "vending_park_1" => {
+                if let Some(graffiti) = body.as_object_mut()?.remove("graffiti") {
+                    body["\0codex_graffiti"] = graffiti;
+                    true
+                } else {
+                    false
+                }
+            }
+            // #430: apply `set` `point: "bash"` damage after painting rows.
+            "cabin_aban1" | "car_corner_aban1" | "dirtplaza_aban1" => {
+                allow_codex_impacts(&mut body);
+                true
+            }
+            // #431: apply `place_rubble` after painting rows and furniture.
+            "cabin_1" => {
+                if let Some(rubble) = body.as_object_mut()?.remove("place_rubble") {
+                    body[nested::CODEX_RUBBLE] = rubble;
+                    true
+                } else {
+                    false
+                }
+            }
+            // #434: match `urban_35_8` down stair at (19, 2) with an up stair.
+            "urban_35_4" => replace_row_char(&mut body, 19, 2, 'c', '>'),
+            // #424: remove dead-end down stair on `silo_finale` bottom floor.
+            "silo_finale" => replace_row_char(&mut body, 19, 22, '>', '.'),
+            // #448: route mutagen lab sections to repaired bash chunks.
+            "lab_2x2_MUT_tier_1_NW"
+            | "lab_2x2_MUT_tier_2_NW_final_flr"
+            | "lab_2x2_MUT_tier_2_SE"
+            | "lab_2x2_MUT_tier_2_SW" => {
+                let (r1, _) = redirect_rooms_tagged(&mut body);
+                let r2 = redirect_codex_rooms(&mut body);
+                r1 || r2
+            }
+            _ => false,
+        };
+        if !changed {
+            return None;
+        }
+        let spec = nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)?;
+        let known = super::Known::at_load(catalog);
+        (spec.size() == entry.size && self.nested.supports(known, &spec)).then_some(spec)
     }
 
     /// Only scenario_record reads special variants from the ruled index.
