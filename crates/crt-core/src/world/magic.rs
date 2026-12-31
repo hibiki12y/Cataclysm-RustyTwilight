@@ -5,6 +5,7 @@ mod arcana;
 mod chain;
 mod displacement;
 mod effects;
+mod hit_effects;
 mod impact;
 mod progression;
 mod rites;

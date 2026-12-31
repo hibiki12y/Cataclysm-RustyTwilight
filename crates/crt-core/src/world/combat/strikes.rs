@@ -1272,6 +1272,9 @@ impl<'a> World<'a> {
                         performed_cost,
                     );
                 }
+                if self.hp > 0 {
+                    self.trigger_hit_you_effects(target_slot, p);
+                }
             }
             self.lua_melee_attacked(Some(target_slot), "avatar", target_id, hit);
         }
@@ -1893,6 +1896,9 @@ impl<'a> World<'a> {
         // A grab has its own follow-up blow. A taser deals damage directly.
         if !projectile && special != Some(Tazer) && !units.is_empty() {
             self.shock_monster_attacker(slot);
+        }
+        if !projectile && self.hp > 0 {
+            self.trigger_hit_me_effects(slot);
         }
         true
     }
