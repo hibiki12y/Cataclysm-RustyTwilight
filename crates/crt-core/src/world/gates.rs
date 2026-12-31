@@ -51,9 +51,10 @@
 // Release 0.248.0 ended at 77dfd8e6a9e23d6673dd26935c194e58f54c1b3c.
 // Release 0.249.0 ended at 74a48049636c6ab837602eb316470f019073e10e.
 // Release 0.250.0 ended at cce7ed64cc5e460f883721009e69676b1f22c741.
+// Release 0.251.0 ended at 52999b8acf98f9508015dc11d277ee949ef43883.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 44;
+pub const OPEN: u16 = 45;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -490,7 +491,7 @@ pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behi
 pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
-pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = OPEN; // skip unwalkable intermediate elevator floors (#432)
+pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
