@@ -56,12 +56,12 @@ pub(crate) fn scenario_lab<'a>(
         // A nested template can fail to draw or leave no eligible stair square.
         // Keep the first successful room and its real neighbors on every retry.
         let mut rolls = Random(seed ^ 0x6c61_625f_726f_6c6c);
-        let mut result = underground_room(data, maps, id, around, seed);
+        let mut result = underground_room(data, maps, id, around, seed, rules);
         for _ in 1..8 {
             if result.is_ok() {
                 break;
             }
-            result = underground_room(data, maps, id, around, rolls.next());
+            result = underground_room(data, maps, id, around, rolls.next(), rules);
         }
         result?
     };
@@ -123,6 +123,7 @@ fn underground_room<'a>(
     id: &str,
     around: &Neighbors,
     seed: u64,
+    rules: LabRules,
 ) -> Result<GeneratedMap<'a>> {
     let room = id.strip_prefix("ice_").unwrap_or(id);
     let sides = lab_sides(around);
@@ -137,7 +138,14 @@ fn underground_room<'a>(
         "lab_filler" => "lab_4side_filler",
         _ => "lab_4side",
     };
-    let mut drawn = maps.scenario_record(data, template, seed, around, 0)?;
+    let mut drawn = maps.scenario_record(
+        data,
+        template,
+        seed,
+        around,
+        0,
+        rules >= LabRules::HiveChunks,
+    )?;
     if single && room != "lab_finale" {
         let dir = sides
             .iter()
