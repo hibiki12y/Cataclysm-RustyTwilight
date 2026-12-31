@@ -315,6 +315,7 @@ pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG ru
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
 pub const SM_SENSES: u16 = 3; // S15, S20
+pub const SM_SKATE_BALANCE: u16 = OPEN; // ROLLER_* dodge penalty and REQUIRES_BALANCE knockdown on hit
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01

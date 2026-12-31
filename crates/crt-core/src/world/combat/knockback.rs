@@ -611,6 +611,23 @@ impl World<'_> {
         Ok(())
     }
 
+    pub(in crate::world) fn fling_for_balance(&mut self, body: Target, now: u64, by: Combatant) {
+        let degrees = self.combat_state().rolls.below(360) as f64;
+        let rad = degrees.to_radians();
+        let dx = (rad.cos() * 1000.0).round() as i32;
+        let dy = (rad.sin() * 1000.0).round() as i32;
+        let throw = Throw {
+            course: Course::toward(dx, dy),
+            twice_velocity: 20,
+            now,
+            by,
+            credit: KillCredit::Other,
+        };
+        let mut blasts = BlastQueue::default();
+        self.hurl(body, throw, &mut blasts);
+        blasts.resolve(self);
+    }
+
     /// game::fling_creature for the survivor. Ledges stay with `climb.rs`:
     /// a square without a floor stops the flight.
     pub(super) fn fling_survivor(&mut self, throw: &Throw, blasts: &mut BlastQueue) -> Flung {

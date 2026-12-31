@@ -50,6 +50,8 @@ pub enum WorldNews {
     Strained,
     /// The survivor was knocked to the floor.
     Downed,
+    /// Somebody lost their balance while being hit on skates or an unstable seat.
+    LostBalance { who: Option<String> },
     /// A friend stood where the survivor wanted to go.
     Friend(FriendNews),
     /// What happened to the furniture in the hands of the survivor.

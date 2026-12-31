@@ -1433,6 +1433,7 @@ impl<'a> World<'a> {
             .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0)
             * self.held_dodge(now);
+        let agility = agility * self.skate_dodge_factor();
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);
         if state.dodge_turn != turn {
@@ -1441,6 +1442,80 @@ impl<'a> World<'a> {
         }
         let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
         (agility - 2.0 * spent as f32).max(0.0)
+    }
+
+    /// BN `Character::get_dodge`: skates divide dodge by 2 for skaters, else 5.
+    fn skate_dodge_factor(&self) -> f32 {
+        if !self.in_wave(crate::world::gates::SM_SKATE_BALANCE) {
+            return 1.0;
+        }
+        let skates = self.wears_flag("ROLLER_INLINE")
+            || self.wears_flag("ROLLER_QUAD")
+            || self.wears_flag("ROLLER_ONE");
+        if !skates {
+            return 1.0;
+        }
+        let skater = self.has_mutation("PROF_SKATER")
+            || self.training().is_some_and(|t| t.has_trait("PROF_SKATER"));
+        if skater {
+            0.5
+        } else {
+            0.2
+        }
+    }
+
+    /// BN `Character::on_hit` (`src/character.cpp:10171-10198`): wearing
+    /// `REQUIRES_BALANCE` footwear or standing on a `SEAT_REQUIRES_BALANCE`
+    /// vehicle part can knock the survivor down (and fling from the vehicle)
+    /// ignoring throw immunity.
+    pub(in crate::world) fn check_balance_on_hit(
+        &mut self,
+        now: u64,
+        projectile: bool,
+        attacker: Combatant,
+    ) {
+        if projectile
+            || !self.in_wave(crate::world::gates::SM_SKATE_BALANCE)
+            || self.hp == 0
+            || !self.has_combat_effects()
+            || self.downed_at(now)
+        {
+            return;
+        }
+        let in_skater_vehicle =
+            self.in_vehicle() && self.vehicle_mount_flag(self.player, "SEAT_REQUIRES_BALANCE");
+        if !self.wears_flag("REQUIRES_BALANCE") && !in_skater_vehicle {
+            return;
+        }
+        let mut rolls: i32 = 4;
+        if self.wears_flag("ROLLER_ONE") && !in_skater_vehicle {
+            rolls += 2;
+        }
+        if self.has_mutation("PROF_SKATER")
+            || self.training().is_some_and(|t| t.has_trait("PROF_SKATER"))
+        {
+            rolls -= 1;
+        }
+        if self.has_mutation("DEFT") || self.training().is_some_and(|t| t.has_trait("DEFT")) {
+            rolls -= 1;
+        }
+        let Some(s) = self.spell_survivor() else {
+            return;
+        };
+        let stability = f32::from(self.cqb_skill("melee"))
+            + f32::from(s.strength)
+            + f32::from(self.perception()) / 3.0
+            + f32::from(s.dexterity) / 4.0;
+        let rolled: u64 = (0..rolls.max(0))
+            .map(|_| 1 + self.combat_state().rolls.below(10))
+            .sum();
+        if stability < rolled as f32 {
+            self.tell_news(crate::WorldNews::LostBalance { who: None });
+            if in_skater_vehicle {
+                self.fling_for_balance(Target::Player, now, attacker);
+            }
+            self.force_downed_silent(now, 2);
+        }
     }
 
     /// BN takes a quarter of the dodge for each monster that holds on.
@@ -1795,6 +1870,7 @@ impl<'a> World<'a> {
             .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
             .unwrap_or_default();
         self.lua_melee_attacked(source_slot, &source, "avatar", true);
+        self.check_balance_on_hit(now, projectile, Combatant::Monster(source));
         // A grab has its own follow-up blow. A taser deals damage directly.
         if !projectile && special != Some(Tazer) && !units.is_empty() {
             self.shock_monster_attacker(slot);
@@ -1928,5 +2004,150 @@ mod tests {
         };
         let doubled = MeleeRelic::multiplying_penetration(DamageType::Cut, 1.);
         assert_eq!(cut(doubled), cut(MeleeRelic::default()));
+    }
+
+    /// What: verifies `SM_SKATE_BALANCE` divides survivor dodge by 5 (or 2 with
+    /// `PROF_SKATER`) on `ROLLER_*` footwear, triggers `LostBalance` + 2 s
+    /// `Downed` on melee hit (ignoring throw immunity and `projectile = true`),
+    /// flings on `SEAT_REQUIRES_BALANCE`, and leaves `0.223.0` untouched.
+    /// Why: matches BN `src/melee.cpp:2051-2055` and `src/character.cpp:10171-10198`.
+    /// How: builds worlds with real `data/json` skates and a `SEAT_REQUIRES_BALANCE`
+    /// vehicle part on `0.223.0` and `Wave::CURRENT`.
+    #[test]
+    fn skates_reduce_dodge_and_knock_down_on_hit_in_wave_17() {
+        use crate::{Action, Calendar, Direction, MapSpec, Point, Wave, WorldNews};
+        let data = crate::catalog::checkout::data();
+        let make = |wave: Wave, item: &str, traits: &[&str]| {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": vec!["....."; 5],
+                "fill_ter": "t_floor",
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            let mut s = Survivor::new(data);
+            s.strength = 4;
+            s.dexterity = 12;
+            s.stamina = w.stamina_max();
+            w.set_survivor(s).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_mobility(0).unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            let mut profile = crate::character::CharacterProfile::valley(s, 15);
+            for &tr in traits {
+                profile.traits.insert(tr.into());
+            }
+            w.enable_training(&profile).unwrap();
+            let id = w.give_starting_item(data.item_kind(item).unwrap()).unwrap();
+            assert!(matches!(
+                w.apply(Action::ToggleInstance(id)),
+                Outcome::Worn(_)
+            ));
+            w
+        };
+        let old = Wave::of_release("0.223.0").unwrap();
+        let buffs = Bonuses::default();
+        for item in ["roller_blades", "rollerskates", "roller_shoes_on"] {
+            let mut w_old = make(old, item, &[]);
+            let mut w_new = make(Wave::CURRENT, item, &[]);
+            let mut w_pro = make(Wave::CURRENT, item, &["PROF_SKATER"]);
+            let base = w_old.survivor_avoidance(0, &buffs);
+            let cur = w_new.survivor_avoidance(0, &buffs);
+            let pro = w_pro.survivor_avoidance(0, &buffs);
+            assert!(base > 1.0, "{item}: base={base}");
+            assert!(
+                (cur - base * 0.2).abs() < 1e-5,
+                "{item}: cur={cur} base={base}"
+            );
+            assert!(
+                (pro - base * 0.5).abs() < 1e-5,
+                "{item}: pro={pro} base={base}"
+            );
+
+            // Wave 0.223.0 never knocks down on hit.
+            for seed in 1..=30 {
+                w_old.combat_state().rolls = Random(seed);
+                w_old.check_balance_on_hit(0, false, Combatant::Monster("mon_zombie".into()));
+            }
+            assert!(!w_old.downed_at(0), "{item} old wave knocked down");
+            assert!(w_old.take_news().is_empty());
+
+            // Projectiles never trigger Character::on_hit balance knockdown.
+            for seed in 1..=30 {
+                w_new.combat_state().rolls = Random(seed);
+                w_new.check_balance_on_hit(0, true, Combatant::Monster("mon_zombie".into()));
+            }
+            assert!(!w_new.downed_at(0), "{item} projectile knocked down");
+
+            // Melee hits knock down for 2 seconds with LostBalance news.
+            let mut fell = false;
+            for seed in 1..=40 {
+                let mut trial = make(Wave::CURRENT, item, &[]);
+                trial.combat_state().rolls = Random(seed);
+                trial.check_balance_on_hit(100, false, Combatant::Monster("mon_zombie".into()));
+                if trial.downed_at(100) {
+                    assert!(trial.downed_at(299));
+                    assert!(!trial.downed_at(300));
+                    assert!(trial
+                        .take_news()
+                        .contains(&WorldNews::LostBalance { who: None }));
+                    fell = true;
+                    break;
+                }
+            }
+            assert!(fell, "{item} never lost balance");
+        }
+
+        // SEAT_REQUIRES_BALANCE knocks down and flings the survivor from the tile.
+        let cars = crate::vehicles::VehicleCatalog::from_json(
+            &serde_json::json!([
+                {"type":"vehicle_part","id":"frame","item":"rock","location":"structure",
+                    "symbol":"+","durability":100,
+                    "flags":["BOARDABLE","SEAT_REQUIRES_BALANCE","INITIAL_PART"]},
+                {"type":"vehicle","id":"board","name":"board",
+                    "parts":[{"x":0,"y":0,"parts":["frame"]}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec!["....."; 5],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut flung = false;
+        for seed in 1..=40 {
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 2 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            let mut s = Survivor::new(data);
+            s.strength = 4;
+            w.set_survivor(s).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_mobility(0).unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_vehicles(&cars, Calendar::default()).unwrap();
+            w.spawn_vehicle("board", Point { x: 2, y: 2 }, Direction::East, 0)
+                .unwrap();
+            assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+            assert_eq!(w.player(), Point { x: 2, y: 2 });
+            w.combat_state().rolls = Random(seed);
+            w.check_balance_on_hit(100, false, Combatant::Monster("mon_zombie".into()));
+            if w.downed_at(100) {
+                assert!(w
+                    .take_news()
+                    .contains(&WorldNews::LostBalance { who: None }));
+                flung = w.player() != Point { x: 2, y: 2 };
+                if flung {
+                    break;
+                }
+            }
+        }
+        assert!(flung, "SEAT_REQUIRES_BALANCE never flung survivor");
     }
 }
