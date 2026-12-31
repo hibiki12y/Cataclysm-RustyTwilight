@@ -49,9 +49,10 @@
 // Release 0.246.0 ended at 2b4aad3538724189784f518685bf9782be1158e0.
 // Release 0.247.0 ended at 005f140ee36fdc1344ebbc1bbdb072ba9b67a605.
 // Release 0.248.0 ended at 77dfd8e6a9e23d6673dd26935c194e58f54c1b3c.
+// Release 0.249.0 ended at 74a48049636c6ab837602eb316470f019073e10e.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 42;
+pub const OPEN: u16 = 43;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -446,7 +447,7 @@ pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
-pub const W_CODEX_MAPGEN_FIXES: u16 = OPEN; // #424, #428, #429, #430, #431, #434, #436, #448
+pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434, #436, #448
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
@@ -494,8 +495,8 @@ pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_SPAWN_NO_FLOOR: u16 = 41; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
-pub const W_MONSTER_SIGHT_SHADOWCAST: u16 = OPEN; // match can_see_monster to gaze shadowcast and clairvoyance (#363)
-pub const W_DECK_OPENING_BROKEN_FLOOR: u16 = OPEN; // show floor below broken upper-deck floor parts (trip.rs)
+pub const W_MONSTER_SIGHT_SHADOWCAST: u16 = 42; // match can_see_monster to gaze shadowcast and clairvoyance (#363)
+pub const W_DECK_OPENING_BROKEN_FLOOR: u16 = 42; // show floor below broken upper-deck floor parts (trip.rs)
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
