@@ -642,3 +642,15 @@ test('character sheet and crafting tabs reserve room for KO bionics and full tab
   assert.match(css, /\.recipe-subcategories \{ gap: 0\.5ch; margin-right: 39ch; padding: 0 0\.5ch; border: 0; \}/);
   assert.match(css, /\.recipe-subcategories \.recipe-tab\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); box-shadow: none; \}/);
 });
+
+// What: desktop inventory/drop and examine modals stay inside #viewport-pane
+// instead of covering the right sidebar, and phone overmap keeps all 8 note
+// buttons visible without clipping the last row. Why: #207 overlapped the KO
+// sidebar at 1440x900, examine-dialog clipped sidebar text (#297), and 192px
+// cut off the bottom button row at 390x844. How: assert the style.css rules.
+test('desktop modals stay inside viewport-pane and mobile overmap shows all controls', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.viewport-modal:has\(> \.examine-dialog\) \{ position: absolute; inset: 0; padding: 16px; pointer-events: none; \}/);
+  assert.match(css, /\.viewport-modal:has\(> \.inventory-sheet\) \{\s*position: absolute;[^}]*max-width: calc\(100% - 16px\);[^}]*max-height: calc\(100% - 32px\);/);
+  assert.match(css, /\.overmap-split\.scenario-chart:has\(\.om-note-tools\) \{\s*grid-template-rows: minmax\(0, 1fr\) min\(45%, 240px\);/);
+});
