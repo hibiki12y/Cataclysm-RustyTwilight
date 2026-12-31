@@ -347,6 +347,7 @@ pub const SM_SPELL_BODY: u16 = 3; // M01
 pub const SM_SPELL_WORLD: u16 = 3; // M01
 pub const SM_START_THIRST: u16 = 25; // New survivors start at thirst 1 (Hydrated) per BN start_game
 pub const SM_STAT_GROWTH: u16 = 3; // S12
+pub const STAT_GROWTH_FROM_MOD: u16 = OPEN; // #222 STATS_THROUGH_KILLS mod enables stat growth
 pub const SM_STRIDE_GEAR: u16 = 12; // SLOWS_MOVEMENT and ROLLER_* of Character::run_cost
 pub const SM_SWIM_GEAR: u16 = 8; // fins, paws and webs of Character::swim_speed, run_cost
 pub const SM_TRAIT_MODIFIERS: u16 = 4; // recalc_hp and hearing_ability of traits
