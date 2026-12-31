@@ -224,7 +224,7 @@ impl Walk {
             || landed.trap_alert()
             || landed.damage_taken() > 0
             || landed.last_hit_part().is_some()
-            || danger(&trial, landed.player()).is_some_and(|stop| !trip || stop != RouteStop::Enemy)
+            || danger_checked(&trial, landed.player(), !trip).is_some()
         {
             return None;
         }

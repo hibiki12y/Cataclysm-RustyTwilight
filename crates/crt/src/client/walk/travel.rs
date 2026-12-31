@@ -6,7 +6,7 @@ use anyhow::{ensure, Result};
 use crt_core::{Direction, Outcome, Point};
 
 use super::{
-    cannot_walk, danger,
+    cannot_walk, danger_checked,
     overmap::{destination, distance},
     Mode, RouteStop, Session, Walk,
 };
@@ -334,7 +334,7 @@ impl Walk {
         // The next stride asks about an enemy or a wound. Safe mode or a hold
         // refuses that stride if the answer is No, as in BN.
         if cannot_walk(game).is_some_and(|stop| stop != RouteStop::Restrained)
-            || danger(&game.mission, world.player()).is_some_and(|stop| stop != RouteStop::Enemy)
+            || danger_checked(&game.mission, world.player(), false).is_some()
         {
             return false;
         }
