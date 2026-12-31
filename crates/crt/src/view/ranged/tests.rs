@@ -338,3 +338,92 @@ fn unseen_ranged_report_impact_hides_critical_and_grazing() {
         }
     }
 }
+
+/// What: a worn `WORN_GUN` (`briefcase_smg`) shows its own name and ammo in
+/// `held_gun`, `aim_sidebar`, and `Snapshot` (`wielded` and `aim`) even while
+/// wielding a melee weapon (`pockknife`). Why: four ranged display paths read
+/// `weapon_instance()` instead of `firing_weapon_id()`. How: wear a loaded
+/// `briefcase_smg`, wield `pockknife`, open aim mode with `f`, and assert both
+/// HUD and snapshot output name the briefcase SMG rather than the pocket knife.
+#[test]
+fn worn_gun_displays_its_own_name_across_hud_aim_and_snapshot() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let data = Catalog::load_with_maps(&root).unwrap().0;
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(16); 6],
+        "fill_ter": "t_pavement"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(&data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(&data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    world
+        .enable_senses(crt_core::Calendar::new(15, 12, 30).unwrap())
+        .unwrap();
+    for id in ["briefcase_smg", "mp5mag", "9mm", "pockknife"] {
+        world
+            .give_starting_item(data.item_kind(id).unwrap())
+            .unwrap();
+    }
+    let gun = 1;
+    let mag = 2;
+    let ammo = 3;
+    let knife = 4;
+    assert_eq!(
+        world.apply(Action::Wear(gun)),
+        Outcome::Worn(data.item_kind("briefcase_smg").unwrap())
+    );
+    assert!(world.select_default_ammo(ammo).unwrap());
+    world.reload_selected(mag, ammo, Some(10)).unwrap();
+    assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(
+        world.apply(Action::ToggleInstance(knife)),
+        Outcome::Wielded(data.item_kind("pockknife").unwrap())
+    );
+    world
+        .spawn_monster(Point { x: 6, y: 2 }, "mon_zombie")
+        .unwrap();
+    let mut session = Session::new(Mission {
+        compatibility: None,
+        campaign: None,
+        injury_start: None,
+        sector: None,
+        sector_battery: None,
+        world,
+        encounter: None,
+        valley: None,
+        survival: true,
+        battery: Point { x: 6, y: 0 },
+        relay: Point { x: 15, y: 0 },
+        limit: 10_000,
+        phase: Phase::FindBattery,
+        last: None,
+        diary: Default::default(),
+    });
+    session.begin_aim(None).unwrap();
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let held = view.held_gun(&session.mission).expect("worn gun line");
+    assert!(held.contains("H&K") && held.contains("10/30"), "{held}");
+    assert!(!held.contains("pocket knife"), "{held}");
+    let screen = view.frame(&session, 80, 24);
+    assert!(screen.contains("H&K"), "{screen}");
+    assert!(!screen.contains("pocket knife"), "{screen}");
+    let snap = serde_json::to_value(crate::view::snapshot::Snapshot::new(
+        &session,
+        Default::default(),
+        Language::En,
+    ))
+    .unwrap();
+    let wielded = snap["hud"]["wielded"]["name"].as_str().unwrap_or_default();
+    let aimed = snap["aim"]["weapon"].as_str().unwrap_or_default();
+    assert!(wielded.contains("H&K operational briefcase"), "{wielded}");
+    assert!(!wielded.contains("pocket knife"), "{wielded}");
+    assert!(aimed.contains("H&K operational briefcase"), "{aimed}");
+    assert!(!aimed.contains("pocket knife"), "{aimed}");
+}
