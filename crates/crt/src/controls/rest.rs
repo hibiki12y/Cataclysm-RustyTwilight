@@ -125,6 +125,9 @@ impl Halt {
                 ),
                 Distraction::Noise => ("소음(을)를 들었습니다.".into(), "Heard a noise!".into()),
                 Distraction::Alert => unreachable!("only an alarm is an alert"),
+                Distraction::TalkedTo | Distraction::Asthma | Distraction::WeatherChange => {
+                    unreachable!("not emitted by Look")
+                }
             },
         };
         Message::new(Tone::Danger, &ko, &en)
