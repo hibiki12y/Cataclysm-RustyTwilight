@@ -260,6 +260,21 @@ impl World<'_> {
         }
     }
 
+    /// Whether a floating, boardable boat deck carries whoever stands at `p`
+    /// above water (BN `map::is_divable`).
+    pub(in crate::world) fn on_floating_deck(&self, p: Point) -> bool {
+        if !self.in_wave(gates::VEH_BOAT_DECK_DRY) {
+            return false;
+        }
+        let Some(v) = self.vehicle_at(p) else {
+            return false;
+        };
+        let data = self.parts_data();
+        v.can_float(data, self.propulsion_mass_kg(v, data))
+            && v.flagged(data, "BOARDABLE")
+                .any(|part| v.position(part.offset) == Some(p))
+    }
+
     /// Whether any upper deck lies on `zone`.
     pub(in crate::world) fn zone_has_upper_deck(&self, zone: &str) -> bool {
         self.fleet.as_ref().is_some_and(|f| {

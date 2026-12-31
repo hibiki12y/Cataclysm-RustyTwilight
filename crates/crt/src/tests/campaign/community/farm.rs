@@ -194,3 +194,113 @@ fn farm_chris_keeps_the_multilevel_tower_before_the_empty_cabin() {
         .furniture
         .is_none());
 }
+
+/// What: a deaf survivor cannot bypass `TALK_DEAF` using the `"a.` accept
+/// shortcut (#348), while a hearing survivor still accepts normally. Why:
+/// `controls/community.rs` sent `NpcAction::Accept` without checking `DEAF`.
+/// How: start next to Chris with `DEAF` trait, press `"a.`, verify refusal and
+/// unchanged guard/offered state, then repeat without `DEAF`.
+#[test]
+fn deaf_survivor_cannot_accept_mission_via_shortcut() {
+    use crt_core::character::CharacterOptions;
+
+    let (data, maps) = checkout();
+    let deaf = CharacterOptions {
+        traits: vec!["DEAF".into()],
+        freeform: true,
+        ..Default::default()
+    };
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(1234),
+            quest_giver: Some("isherwood_chris"),
+            character: Some(&deaf),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let err = format!("{:#}", game.replay("\"a.").unwrap_err());
+    assert!(err.contains("deaf"), "{err}");
+    let chris = game.mission.world.npc(1).unwrap();
+    assert_eq!(chris.duty, Duty::Guard);
+    assert!(chris
+        .quests()
+        .all(|q| q.status != crt_core::community::QuestStatus::Active));
+
+    let mut hearing = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(1234),
+            quest_giver: Some("isherwood_chris"),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    hearing.replay("\"a.").unwrap();
+    assert_eq!(hearing.mission.world.npc(1).unwrap().duty, Duty::Follow);
+}
+
+/// What: Chris's mission banner updates direction from the player's current
+/// region and elevation instead of hardcoding East (#349). Why:
+/// `view/community.rs` printed `East` even after passing the tower into the
+/// cabin. How: check `"m` at the starting valley (`East`), after entering the
+/// tower (`Above` on Z0), and after entering the cabin (`West`).
+#[test]
+fn chris_mission_bearing_updates_across_valley_tower_and_cabin() {
+    use crate::view::{Language, View};
+
+    let (data, maps) = checkout();
+    let mut valley = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::pinned(),
+            seed: Some(42),
+            quest_giver: Some("isherwood_chris"),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    valley.replay("\"a.\"m").unwrap();
+    for (lang, expected) in [(Language::En, "East  "), (Language::Ko, "동쪽  ")] {
+        let frame = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&valley, 100, 30);
+        assert!(frame.contains(expected), "{frame}");
+    }
+
+    let mut game = field_job("isherwood_chris");
+    assert_eq!(game.mission.region_name(), "Mi-Go Scout Tower");
+    game.replay("\"m").unwrap();
+    for (lang, expected) in [(Language::En, "Above  "), (Language::Ko, "위층  ")] {
+        let frame = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&game, 100, 30);
+        assert!(frame.contains(expected), "{frame}");
+    }
+
+    game.key('"').unwrap();
+    east(&mut game);
+    assert_eq!(game.mission.region_coord().x, 2);
+    game.replay("\"m").unwrap();
+    for (lang, expected) in [(Language::En, "West  "), (Language::Ko, "서쪽  ")] {
+        let frame = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&game, 100, 30);
+        assert!(frame.contains(expected), "{frame}");
+    }
+}

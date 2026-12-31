@@ -42,9 +42,10 @@
 // Release 0.239.0 ended at 1e87b52fb477abfd18e964a1ba6a4880e628c8c4.
 // Release 0.240.0 ended at b4605717a21b3af4a725fb4605f55b6e3ec6a6af.
 // Release 0.241.0 ended at e2911ac5ecca5e1d46c42ab6cfb052cc71eeb0f7.
+// Release 0.242.0 ended at 6cfabef78c17163e7e2023b2c7412493751c66a8.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 35;
+pub const OPEN: u16 = 36;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -156,7 +157,7 @@ pub const COMBAT_UNCANNY_ATTACKS: u16 = 3; // C10
 pub const COMBAT_WEAPON_PRACTICE: u16 = 3; // C25
 pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
-pub const DEBUG_DREAM_MENU: u16 = OPEN; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
+pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -394,7 +395,7 @@ pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution d
 pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above every place
 pub const VEH_FLIGHT_TERRAIN_SUPPORT: u16 = 34; // flight/climb.rs: ignore impassable ground furniture when checking z-1 support (#340)
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
-pub const UNDERGROUND_DYNAMIC_TEMP: u16 = OPEN; // #361 UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE blends z=-1/-2 with surface
+pub const UNDERGROUND_DYNAMIC_TEMP: u16 = 35; // #361 UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE blends z=-1/-2 with surface
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_ANIMAL_ENGINE: u16 = 30; // animal-only wagons/harnesses start, move, and steer with reins
@@ -404,6 +405,7 @@ pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
+pub const VEH_BOAT_DECK_DRY: u16 = OPEN; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
@@ -454,8 +456,9 @@ pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
+pub const W_SECURITY_FLOOR: u16 = OPEN; // draw lab_security_z-1/-2/-4 via security_floor in scenario_tile (#345)
 pub const W_LEDGES: u16 = 3; // W17
-pub const W_LEDGE_UNVISITED: u16 = OPEN; // draw unvisited lower floors before ledge climb/leap checks (#346)
+pub const W_LEDGE_UNVISITED: u16 = 35; // draw unvisited lower floors before ledge climb/leap checks (#346)
 pub const W_LOCKS: u16 = 3; // W01, W06
 pub const W_MACHINES: u16 = 3; // W02
 pub const W_MAPGEN_LEVELS: u16 = 3; // W09

@@ -260,10 +260,11 @@ impl World<'_> {
     /// water (BN `src/game.cpp`). Returns `true` if any fire was extinguished.
     pub fn extinguish_in_water(&mut self) -> Result<bool> {
         self.check_ablaze_wave()?;
-        let in_water = self.map.at(self.player).is_some_and(|cell| {
-            matches!(cell.terrain.id.as_str(), "t_water_sh" | "t_water_dp")
-                || cell.terrain.flags.contains("SWIMMABLE")
-        });
+        let in_water = !self.on_floating_deck(self.player)
+            && self.map.at(self.player).is_some_and(|cell| {
+                matches!(cell.terrain.id.as_str(), "t_water_sh" | "t_water_dp")
+                    || cell.terrain.flags.contains("SWIMMABLE")
+            });
         if !in_water {
             return Ok(false);
         }

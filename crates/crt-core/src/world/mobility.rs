@@ -155,6 +155,7 @@ impl World<'_> {
         self.map
             .at(p)
             .is_some_and(|c| has_flag(c, "DEEP_WATER") && has_flag(c, "SWIMMABLE"))
+            && !self.on_floating_deck(p)
     }
 
     /// The athletics skill at the start, for a game without training.

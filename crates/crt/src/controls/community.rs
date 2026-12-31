@@ -250,6 +250,16 @@ impl LessonList<'_> {
     }
 }
 
+/// Matches `talk.rs` `TALK_DEAF` so shortcuts cannot bypass spoken refusals (#348).
+fn player_is_deaf(world: &World) -> bool {
+    world.has_mutation("DEAF")
+        || world
+            .worn_armor_ids()
+            .filter_map(|id| world.instance(id))
+            .filter_map(|it| world.item_definition(it.kind))
+            .any(|def| def.flags.contains("DEAF"))
+}
+
 impl CommunityMenu {
     pub fn neighbors<'a>(world: &'a World) -> impl Iterator<Item = &'a Npc> {
         world.npcs().filter(move |npc| {
@@ -742,7 +752,10 @@ impl CommunityMenu {
             Forage => NpcAction::Forage,
             Work(kind) => NpcAction::Work(kind),
             StopWork => NpcAction::StopWork,
-            Accept => NpcAction::Accept,
+            Accept => {
+                ensure!(!player_is_deaf(&game.world), "You are deaf and can't talk.");
+                NpcAction::Accept
+            }
             ClaimVictory => {
                 self.claim_chance(game, npc)
                     .context("cannot claim this kill")?;

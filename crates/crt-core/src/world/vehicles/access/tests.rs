@@ -717,3 +717,113 @@ fn floating_boat_deck_is_walkable_over_deep_water() {
     bike.refresh_vehicle_sight();
     assert_eq!(bike.foothold(Point { x: 12, y: 12 }), None);
 }
+
+/// Standing or walking on a floating, boardable boat deck over deep water must
+/// not trigger swimming speed, drowning oxygen loss, or water extinguishing
+/// (`#377`). Pre-gate waves, sunk hulls, and non-floating vehicles stay wet.
+#[test]
+fn floating_boat_deck_is_dry_and_walk_speed_over_deep_water() {
+    let data = catalog();
+    let vdata = data.vehicle_catalog().unwrap();
+    let make_water = |wave| {
+        let cell = crate::Cell {
+            terrain: data.terrain("t_water_dp").unwrap(),
+            furniture: None,
+        };
+        let map = crate::Map::from_cells(data, 24, 24, vec![cell; 24 * 24]);
+        let mut w = World::new(map, Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_mobility(1).unwrap();
+        w.enable_vehicles(vdata, Calendar::default()).unwrap();
+        w
+    };
+    let mut w = make_water(Wave::CURRENT);
+    w.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    w.player = Point { x: 11, y: 12 };
+    // Player stands on [0, 1] (wooden_aisle_vertical + boat_board) over t_water_dp.
+    assert!(w.on_floating_deck(Point { x: 11, y: 12 }));
+    assert!(!w.deep(Point { x: 11, y: 12 }));
+    assert!(!w.swimming());
+    w.enter_water();
+    assert_eq!(w.oxygen(), None);
+    let walk = w.step_moves(Point { x: 12, y: 12 }, 100, false);
+    assert!(walk < w.swim_cost().unwrap(), "walk={walk} vs swim");
+    assert!(!w.extinguish_in_water().unwrap());
+
+    // Pre-VEH_BOAT_DECK_DRY save wave preserves old terrain-only behavior.
+    let mut old = make_water(Wave::CURRENT);
+    old.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    old.player = Point { x: 11, y: 12 };
+    old.wave = Some(Wave::of_release("0.239.0").unwrap());
+    assert!(!old.on_floating_deck(Point { x: 11, y: 12 }));
+    assert!(old.deep(Point { x: 11, y: 12 }));
+
+    // Sunk boat (no working FLOATS parts) on deep water still swims/drowns.
+    let mut sunk = make_water(Wave::CURRENT);
+    sunk.spawn_vehicle(
+        "pirate_ship",
+        Point { x: 12, y: 12 },
+        crate::Direction::South,
+        100,
+    )
+    .unwrap();
+    sunk.player = Point { x: 11, y: 12 };
+    for p in &mut sunk.vehicle_mut(1).parts {
+        if p.part == "boat_board" {
+            p.hp = 0;
+        }
+    }
+    sunk.refresh_vehicle_sight();
+    assert!(!sunk.on_floating_deck(Point { x: 11, y: 12 }));
+    assert!(sunk.deep(Point { x: 11, y: 12 }));
+    assert!(sunk.swimming());
+
+    // Open water next to the boat still swims normally.
+    assert!(!w.on_floating_deck(Point { x: 2, y: 2 }));
+    assert!(w.deep(Point { x: 2, y: 2 }));
+
+    // Non-floating land vehicle resting on deep water still swims/drowns.
+    let mut cells = vec![
+        crate::Cell {
+            terrain: data.terrain("t_water_dp").unwrap(),
+            furniture: None,
+        };
+        24 * 24
+    ];
+    for x in 2..=6 {
+        cells[12 * 24 + x].terrain = data.terrain("t_pavement").unwrap();
+    }
+    let mut bike = World::new(
+        crate::Map::from_cells(data, 24, 24, cells),
+        Point { x: 2, y: 2 },
+    )
+    .unwrap();
+    bike.enable_wave(Wave::CURRENT).unwrap();
+    bike.set_survivor(Survivor::new(data)).unwrap();
+    bike.enable_mobility(1).unwrap();
+    bike.enable_vehicles(vdata, Calendar::default()).unwrap();
+    bike.spawn_vehicle(
+        "bicycle",
+        Point { x: 4, y: 12 },
+        crate::Direction::East,
+        100,
+    )
+    .unwrap();
+    bike.vehicle_mut(1).origin = Point { x: 12, y: 12 };
+    bike.refresh_vehicle_sight();
+    assert!(!bike.on_floating_deck(Point { x: 12, y: 12 }));
+    assert!(bike.deep(Point { x: 12, y: 12 }));
+}

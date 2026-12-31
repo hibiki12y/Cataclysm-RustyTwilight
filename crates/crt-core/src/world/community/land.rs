@@ -149,9 +149,18 @@ impl World<'_> {
     }
 
     /// The name of a faction that the residents know.
-    pub(in crate::world) fn faction_title(&self, id: &str) -> Option<&str> {
+    pub(in crate::world) fn faction_title<'b>(&'b self, id: &'b str) -> Option<&'b str> {
         let community = self.community.as_ref()?;
-        community.data.factions().get(id).map(|f| f.name.as_str())
+        if let Some(f) = community.data.factions().get(id) {
+            return Some(f.name.as_str());
+        }
+        // Independent residents keep `solo_<name>` in saves/reputation (#350).
+        community
+            .state
+            .events
+            .as_ref()
+            .filter(|e| e.is_independent(id))
+            .and_then(|_| id.strip_prefix("solo_"))
     }
 
     /// Bring every visited floor up to date after a report or an arrival.
