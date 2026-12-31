@@ -46,9 +46,10 @@
 // Release 0.243.0 ended at da1708a3c6ce74b54843d01338a216bca98d445d.
 // Release 0.244.0 ended at 699f181d4aede2ac2cc5cec5c47c74133455093c.
 // Release 0.245.0 ended at 5520d53f3c4c4da0177d4c12b6d502ed1becb5df.
+// Release 0.246.0 ended at 2b4aad3538724189784f518685bf9782be1158e0.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 39;
+pub const OPEN: u16 = 40;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
