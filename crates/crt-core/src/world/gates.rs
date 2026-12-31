@@ -294,6 +294,7 @@ pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
 pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
+pub const SENSES_MEMORY_RLE: u16 = OPEN; // delta-RLE save encoding for remembered map glyphs
 pub const SENSES_VEHICLES: u16 = 18; // cata_tiles::draw_vpart map memory
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
