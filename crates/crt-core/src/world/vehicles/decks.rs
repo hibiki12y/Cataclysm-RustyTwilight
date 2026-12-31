@@ -337,16 +337,10 @@ impl World<'_> {
     /// to which one returns on another floor can be left behind by its vehicle.
     pub(super) fn validate_deck_riders(&self) -> Result<()> {
         let holds = |zone: &str, at| {
-            self.deck_holds(zone, at)
+            self.vehicle_supports_in_air(zone, at)
                 || self
                     .zone_map(zone)
                     .is_some_and(|map| map.standing_cost(at).is_some())
-                || self.in_wave(gates::V_FLIGHT)
-                    && self.zone_map(zone).is_some_and(|map| map.elevation() > 0)
-                    && self
-                        .vehicle_in_zone(zone, at)
-                        .zip(self.fleet.as_ref())
-                        .is_some_and(|(v, f)| v.has_lift(&f.data))
         };
         let mut people = self.npcs().filter(|n| n.alive());
         ensure!(people.all(|n| holds(&n.zone, n.position)), "NPC in the air");
@@ -358,6 +352,17 @@ impl World<'_> {
             "survivor in the air"
         );
         Ok(())
+    }
+
+    /// Whether an upper deck or an aloft lift vehicle holds a person up at `at`.
+    pub(in crate::world) fn vehicle_supports_in_air(&self, zone: &str, at: Point) -> bool {
+        self.deck_holds(zone, at)
+            || self.in_wave(gates::V_FLIGHT)
+                && self.zone_map(zone).is_some_and(|map| map.elevation() > 0)
+                && self
+                    .vehicle_in_zone(zone, at)
+                    .zip(self.fleet.as_ref())
+                    .is_some_and(|(v, f)| v.has_lift(&f.data))
     }
 
     /// Whether a deck holds up who stands on this square, with or without a
