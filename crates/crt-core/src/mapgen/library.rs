@@ -268,6 +268,7 @@ impl MapLibrary {
             around,
             turns,
             rotate_neighbors,
+            false,
         )
     }
 
@@ -284,6 +285,7 @@ impl MapLibrary {
         turns: u16,
         wave28: bool,
         rotate_neighbors: bool,
+        codex_fixes: bool,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
         if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
@@ -297,7 +299,19 @@ impl MapLibrary {
         } else if variants.is_empty() {
             variants.extend(index.special(catalog, id));
         }
-        self.draw_terrain(variants, catalog, id, seed, around, turns, rotate_neighbors)
+        if codex_fixes {
+            variants.extend(index.codex_only(catalog, id));
+        }
+        self.draw_terrain(
+            variants,
+            catalog,
+            id,
+            seed,
+            around,
+            turns,
+            rotate_neighbors,
+            codex_fixes,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -310,6 +324,7 @@ impl MapLibrary {
         around: &super::Neighbors,
         turns: u16,
         rotate_neighbors: bool,
+        codex_fixes: bool,
     ) -> Result<GeneratedMap<'a>> {
         let index = self.rules.as_ref().context("start map index not loaded")?;
         ensure!(!variants.is_empty(), "no record of {id:?} can turn");
@@ -322,6 +337,7 @@ impl MapLibrary {
             around,
             turns,
             rotate_neighbors,
+            codex_fixes,
         )?;
         Self::crop(&mut generated, section.origin)?;
         nested::rotate_section(&mut generated, turns)?;

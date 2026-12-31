@@ -104,6 +104,10 @@ struct Operations {
 
 /// The blows of `set` in a chunk that only the scenario maps may read.
 pub(super) const IMPACTS: &str = "\0impacts";
+/// Bash impacts applied after rows and furniture (`W_CODEX_MAPGEN_FIXES`).
+pub(super) const CODEX_IMPACTS: &str = "\0codex_impacts";
+/// Rubble placements applied after rows and furniture (`W_CODEX_MAPGEN_FIXES`).
+pub(super) const CODEX_RUBBLE: &str = "\0codex_rubble";
 
 #[derive(Debug)]
 pub(super) struct Template {
@@ -115,6 +119,8 @@ pub(super) struct Template {
     radiation: Vec<super::radiation::Stroke>,
     pub(super) clip: bool,
     damage: Vec<rooms::Damage>,
+    damage_after: Vec<rooms::Damage>,
+    rubble: Vec<rooms::Rubble>,
     /// The builtin ground that the record draws on top of.
     ground: Option<Ground>,
     /// BN `ERASE_ALL_BEFORE_PLACING_TERRAIN`.
@@ -149,12 +155,24 @@ impl Template {
         let mut erase = false;
         let mut conditions = Vec::new();
         let mut damage = Vec::new();
+        let mut damage_after = Vec::new();
+        let mut rubble = Vec::new();
         if mode == Mode::Ruled {
             if let Some(rows) = object.remove(IMPACTS) {
                 let rows = rows.as_array()?.iter();
                 damage = rows
                     .map(|row| rooms::Damage::read(row, None))
                     .collect::<Option<_>>()?;
+            }
+            if let Some(rows) = object.remove(CODEX_IMPACTS) {
+                let rows = rows.as_array()?.iter();
+                damage_after = rows
+                    .map(|row| rooms::Damage::read(row, None))
+                    .collect::<Option<_>>()?;
+            }
+            if let Some(rows) = object.remove(CODEX_RUBBLE) {
+                let rows = rows.as_array()?.iter();
+                rubble = rows.map(rooms::Rubble::read).collect::<Option<_>>()?;
             }
             if let Some(id) = object.remove("predecessor_mapgen") {
                 ground = Some(Ground::named(id.as_str()?)?);
@@ -253,6 +271,8 @@ impl Template {
             clip: mode == Mode::Ruled,
             ruled: mode == Mode::Ruled,
             damage,
+            damage_after,
+            rubble,
             ground,
             erase,
         })
@@ -291,6 +311,9 @@ impl Template {
         if self.ground.is_some_and(|ground| {
             self.size != (SECTOR_SIZE, SECTOR_SIZE) || ground.check(catalog).is_err()
         }) || !self.damage.iter().all(|blow| blow.fits(self.size))
+            || !self.damage_after.iter().all(|blow| blow.fits(self.size))
+            || !self.rubble.iter().all(|pile| pile.fits(self.size))
+            || (!self.rubble.is_empty() && catalog.furniture("f_rubble").is_none())
         {
             return false;
         }
@@ -365,11 +388,12 @@ impl Library {
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
-        self.generate_with(root, catalog, seed, &lookup, None, false)
+        self.generate_with(root, catalog, seed, &lookup, None, false, false)
     }
 
     /// Draw with the new rules: the record lies `turns` quarter turns from the way it was
     /// written, between the neighbors of `around`. The result's turns include `turns`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn generate_ruled<'a>(
         &self,
         root: &Template,
@@ -378,6 +402,7 @@ impl Library {
         around: &Around,
         turns: u16,
         rotate_neighbors: bool,
+        codex_fixes: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
         self.generate_with(
@@ -387,6 +412,7 @@ impl Library {
             &lookup,
             Some((around, turns)),
             rotate_neighbors,
+            codex_fixes,
         )
     }
 
@@ -408,9 +434,10 @@ impl Library {
             root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &wing, None, false)
+        self.generate_with(&root, catalog, seed, &wing, None, false, false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn generate_with<'a: 'b, 'b>(
         &'b self,
         root: &Template,
@@ -419,6 +446,7 @@ impl Library {
         chunks: &'b Lookup<'b>,
         place: Option<(&'b Around<'b>, u16)>,
         rotate_neighbors: bool,
+        codex_fixes: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
@@ -446,6 +474,7 @@ impl Library {
                 outer: place.filter(|_| rotate_neighbors).map_or(0, |p| p.1 % 4),
                 erase: root.erase,
                 cleared: Vec::new(),
+                codex_fixes,
             },
         };
         run.reserve(area)?;
@@ -594,6 +623,8 @@ struct Placing<'a> {
     erase: bool,
     /// Squares of the whole map that the record cleared.
     cleared: Vec<Point>,
+    /// Enable `W_CODEX_MAPGEN_FIXES` behaviors inside fixture application.
+    codex_fixes: bool,
 }
 
 impl Run<'_> {
@@ -619,7 +650,7 @@ impl Run<'_> {
             &mut self.budget,
         )?;
         for damage in &template.damage {
-            damage.apply(canvas, &mut self.fields.rng, &mut self.budget)?;
+            damage.apply(canvas, &mut self.fields.rng, &mut self.budget, false)?;
         }
         for stroke in &template.radiation {
             stroke.apply(canvas, &mut self.radiation, &mut self.radiation_budget)?;
@@ -675,6 +706,12 @@ impl Run<'_> {
             .ops
             .paint
             .furniture(canvas, &mut self.rng, &mut self.budget)?;
+        for damage in &template.damage_after {
+            damage.apply(canvas, &mut self.fields.rng, &mut self.budget, true)?;
+        }
+        for pile in &template.rubble {
+            pile.apply(canvas, &mut self.fields.rng, &mut self.budget)?;
+        }
         fixtures.extend(template.fixtures.iter().map(|f| (None, f)));
         for (at, fixture) in fixtures {
             fixture.apply(
@@ -684,6 +721,7 @@ impl Run<'_> {
                 &mut self.rolls,
                 &mut self.fields,
                 &mut self.notes,
+                self.place.codex_fixes,
             )?;
         }
         placed.extend(template.placed.iter().map(|p| (None, p)));

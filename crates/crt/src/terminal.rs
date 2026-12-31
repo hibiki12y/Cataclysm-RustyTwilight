@@ -870,7 +870,9 @@ fn interact<'a>(
             storage: &mut *storage,
         };
         busy.store(true, Ordering::Relaxed);
-        let reply = client::apply(cmd, session, desk);
+        let reply = crate::translate::Tongue::with_message_korean(view.language, || {
+            client::apply(cmd, session, desk)
+        });
         busy.store(false, Ordering::Relaxed);
         match reply {
             Reply::Quit => break,

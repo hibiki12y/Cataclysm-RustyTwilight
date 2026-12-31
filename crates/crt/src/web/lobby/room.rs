@@ -1215,15 +1215,21 @@ fn run_room_with_paths<'a>(
                                 SnapshotCache::command_resets_world(cmd, &session, &slots)
                             });
                             let reply = match command {
-                                Ok(command) => window::apply(
-                                    command,
-                                    &mut session,
-                                    Desk {
-                                        slots: &mut slots,
-                                        walk: &mut walk,
-                                        storage: &mut storage,
-                                    },
-                                ),
+                                Ok(command) => {
+                                    let msg_lang =
+                                        viewers.get(&id).map_or(Language::Ko, |v| v.language);
+                                    crate::translate::Tongue::with_message_korean(msg_lang, || {
+                                        window::apply(
+                                            command,
+                                            &mut session,
+                                            Desk {
+                                                slots: &mut slots,
+                                                walk: &mut walk,
+                                                storage: &mut storage,
+                                            },
+                                        )
+                                    })
+                                }
                                 Err(detail) => {
                                     tighten_save_modes(save_dir);
                                     session.notice = Some(crate::controls::Notice::SaveFailed);

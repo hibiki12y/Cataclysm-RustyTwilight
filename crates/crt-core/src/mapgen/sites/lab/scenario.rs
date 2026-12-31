@@ -146,6 +146,7 @@ fn underground_room<'a>(
         0,
         rules >= LabRules::HiveChunks,
         rules >= LabRules::NeighborRotation,
+        rules >= LabRules::CodexMapgenFixes,
     )?;
     if single && room != "lab_finale" {
         let dir = sides

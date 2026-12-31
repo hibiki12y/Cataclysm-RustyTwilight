@@ -27,6 +27,8 @@ struct Extra {
     repair: Repair,
     body: Body,
     state: OnceLock<State>,
+    /// Repaired template used only when `W_CODEX_MAPGEN_FIXES` is active.
+    codex: OnceLock<Option<nested::Template>>,
 }
 
 /// How to treat a projected record that needs more than its own section.
@@ -137,6 +139,7 @@ impl Index {
             repair: Repair::None,
             body,
             state: OnceLock::new(),
+            codex: OnceLock::new(),
         });
     }
 
@@ -263,6 +266,35 @@ impl Index {
         self.select(catalog, id, |state| matches!(state, State::Wave28(_)))
     }
 
+    fn codex_spec<'a>(&self, entry: &'a Extra, catalog: &Catalog) -> Option<&'a nested::Template> {
+        self.nested.check_catalog(catalog);
+        entry
+            .codex
+            .get_or_init(|| self.codex_template(entry, catalog))
+            .as_ref()
+    }
+
+    /// Variants admitted only when `W_CODEX_MAPGEN_FIXES` is active, excluding
+    /// records already present in `Supported`, `Special`, or `Wave28`.
+    pub(super) fn codex_only<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &str,
+    ) -> impl Iterator<Item = (Section, u32)> + 'a {
+        self.sections
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(move |section| {
+                let entry = &self.extra[section.record];
+                !matches!(
+                    self.state(section.record, catalog),
+                    State::Supported(_) | State::Special(_) | State::Wave28(_)
+                ) && self.codex_spec(entry, catalog).is_some()
+            })
+            .map(|&section| (section, self.extra[section.record].weight))
+    }
+
     /// Keep an explicit base projection only for a single 24×24 section.
     /// A fully supported variant in MapLibrary always takes precedence.
     pub(super) fn base<'a>(
@@ -314,6 +346,7 @@ impl Index {
 
     /// Draw a record between the neighbors of `around`, the members of its own grid among
     /// them. See `nested::Library::generate_ruled`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn generate_ruled<'a>(
         &self,
         record: usize,
@@ -322,12 +355,24 @@ impl Index {
         around: &Neighbors,
         turns: u16,
         rotate_neighbors: bool,
+        codex_fixes: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
-        let (State::Supported(spec) | State::Special(spec) | State::Wave28(spec)) =
-            self.state(record, catalog)
-        else {
-            anyhow::bail!("unsupported map record");
+        let spec = if codex_fixes {
+            self.codex_spec(entry, catalog)
+        } else {
+            None
+        };
+        let spec = match spec {
+            Some(spec) => spec,
+            None => {
+                let (State::Supported(spec) | State::Special(spec) | State::Wave28(spec)) =
+                    self.state(record, catalog)
+                else {
+                    anyhow::bail!("unsupported map record");
+                };
+                spec
+            }
         };
         let side = i32::from(SECTOR_SIZE);
         let grid = entry
@@ -340,7 +385,15 @@ impl Index {
             .collect();
         let around = Around::new(around, grid);
         self.nested
-            .generate_ruled(spec, catalog, seed, &around, turns, rotate_neighbors)
+            .generate_ruled(
+                spec,
+                catalog,
+                seed,
+                &around,
+                turns,
+                rotate_neighbors,
+                codex_fixes,
+            )
             .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
     }
 }

@@ -365,6 +365,7 @@ impl Fixture {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply(
         &self,
         at: Option<Point>,
@@ -373,6 +374,7 @@ impl Fixture {
         out: &mut SpawnRolls,
         fields: &mut FieldRolls,
         notes: &mut annotations::Rolls<'_>,
+        codex_fixes: bool,
     ) -> Result<()> {
         // Adding a trap or field cannot perturb existing terrain, loot or actors.
         let rng = match &self.object {
@@ -442,13 +444,21 @@ impl Fixture {
                     if chance > 1 && rng.below(u64::from(chance)) != 0 {
                         continue;
                     }
-                    let count = match amount {
-                        Some(r) if r.bounds().1 > 0 => r.pick(rng),
-                        _ => catalog
-                            .item_definition(liquid)
-                            .context("missing liquid")?
-                            .default_charges
-                            .max(1),
+                    let def_charges = catalog
+                        .item_definition(liquid)
+                        .context("missing liquid")?
+                        .default_charges
+                        .max(1);
+                    let count = if codex_fixes {
+                        match amount {
+                            Some(r) if r.bounds().1 > 0 => r.pick(rng).div_ceil(def_charges),
+                            _ => 1,
+                        }
+                    } else {
+                        match amount {
+                            Some(r) if r.bounds().1 > 0 => r.pick(rng),
+                            _ => def_charges,
+                        }
                     };
                     liquid_stack(liquid, count);
                 }

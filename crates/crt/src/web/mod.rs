@@ -1671,15 +1671,19 @@ fn serve_on_with_timeouts<'a>(
                                     }
                                 }
                             } else {
-                                window::apply(
-                                    command,
-                                    game,
-                                    Desk {
-                                        slots: &mut slots,
-                                        walk: &mut walk,
-                                        storage,
-                                    },
-                                )
+                                let msg_lang =
+                                    viewers.get(&id).map_or(Language::Ko, |v| v.language);
+                                crate::translate::Tongue::with_message_korean(msg_lang, || {
+                                    window::apply(
+                                        command,
+                                        game,
+                                        Desk {
+                                            slots: &mut slots,
+                                            walk: &mut walk,
+                                            storage,
+                                        },
+                                    )
+                                })
                             };
                             match reply {
                                 Reply::Refused(refusal) => {

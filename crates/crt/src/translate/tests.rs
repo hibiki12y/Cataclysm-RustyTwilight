@@ -271,3 +271,35 @@ fn worlds_of_bright_nights_have_korean_names_without_files() {
         }
     }
 }
+
+/// What: `Tongue::with_message_korean` makes loaded Korean mod PO catalogs
+/// visible to `view::messages::both` and restores `bundled_korean` on exit.
+/// Why: #440 showed raw English mod item names in the log while the sidebar
+/// showed localized Korean names. How: load a synthetic `ko_KR` PO entry and
+/// call `view::messages::both` inside and outside the scope.
+#[test]
+fn message_both_uses_scoped_korean_mod_catalog() {
+    let po = "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\nContent-Transfer-Encoding: 8bit\\n\"\n\nmsgid \"moonstone fang\"\nmsgstr \"월석 송곳니\"\n";
+    let modded = Tongue::from_po("ko_KR", po);
+    let outside = crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
+        Some(
+            view.language
+                .lookup_inline("moonstone fang", None, None)?
+                .to_owned(),
+        )
+    });
+    assert!(outside.is_none());
+    let inside = Tongue::with_message_korean(modded, || {
+        crate::view::messages::both(crate::view::marks::Tone::Plain, |view| {
+            let ko_or_en = view
+                .language
+                .lookup_inline("moonstone fang", None, None)
+                .unwrap_or("moonstone fang");
+            Some(ko_or_en.to_owned())
+        })
+    })
+    .unwrap();
+    assert_eq!(inside.text(Language::Ko), "월석 송곳니");
+    assert_eq!(inside.text(Language::En), "moonstone fang");
+    assert_eq!(Tongue::message_korean(), Tongue::bundled_korean());
+}

@@ -715,6 +715,16 @@ impl Session<'_> {
         return_look: Option<MapCursor>,
     ) -> Result<()> {
         let def = self.listed(id)?;
+        // Match BN `src/game.cpp:12463`: keep the player on the live map when
+        // opening Butcher with no corpses in reach (#411).
+        if def.id == crate::view::butchery::PANEL.id && !crate::view::butchery::has_bodies(self) {
+            self.tell(crate::messages::Message::new(
+                crate::view::marks::Tone::Warn,
+                "이곳에는 해체할 시체가 없습니다.",
+                "There are no corpses here to butcher.",
+            ));
+            return Ok(());
+        }
         let step = (def.open)(self);
         ensure!(
             !step.changed() && !matches!(step, Step::Close | Step::Page(_)),

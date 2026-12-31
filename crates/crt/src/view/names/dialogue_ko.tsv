@@ -4732,7 +4732,7 @@ snippet	CHOP SHOP CRACKDOWN.  [Photograph: Captain Soula Anagnos poses with seiz
 snippet	CLAY	점토
 snippet	CLEAN AND EFFICIENT!  When our facility is complete, it will be completely self-sustaining no matter what may come.  Our new reactor complex on level 3 will provide continuous, uninterrupted power even in the event of EMP from nuclear attack.  Until and unless such an event occurs, our growing planned community topside will provide regular exchange of personnel and materiel.	깨끗하고 효율적으로! 본 시설이 완성되면 무슨 일이 일어나더라도 자기유지가 가능해질 것입니다. 3층에 위치한 새 반응로 시설이 설령 핵공격으로 인한 EMP가 발생하더라도 끊기지 않고 지속적으로 전력을 공급할 것입니다. 그런 일이 일어날 때까지는, 그리고 설령 일어나더라도 발전 계획에 따른 지상 공동체가 정기적으로 인원 및 물자를 공급할 것입니다.
 snippet	COMMAND: REACTIVATE ELEVATOR	지휘부: 엘리베이터 재작동
-snippet	COMMAND: SEAL SRCF [4423]	지휘부: SEAL팀 SRCF 관련 [4423]
+snippet	COMMAND: SEAL SRCF [4423]	지휘부: SRCF 봉인 [4423]
 snippet	COMPACT BIONIC MODULES PASS PHASE 3 CLINICAL TRIALS.  Uncanny, a former toy company now rebranded into a biomedical and military parts manufacturer, has unveiled its groundbreaking line of implantable medical devices, called "compact bionic modules", or CBMs.  "The cost is still high, and we're aware of that," said spokesperson Danny Veil, "but we believe the product is worth it."  Although a joint-assist servo CBM, for use in people with partial or complete motor nerve damage, currently costs between ten and fifteen thousand dollars, that doesn't include the cost of installation, rehabilitation, and power and recharging modules.  All told, the average medical CBM will put you - or your high end insurance - out by upwards of anywhere from one to three hundred thousand dollars.	"소형 바이오닉 모듈, 임상 3상 통과"\n장난감 회사에서 생체의학 및 군사 부품 제조사로 변모한 언캐니(Uncanny) 사가 "소형 바이오닉 모듈(CBM)"이라 명명된 획기적인 이식형 의료 기기 제품군을 공개했습니다. 대변인 대니 베일은 "비용이 여전히 높다는 점은 인지하고 있으나, 그만한 가치가 충분하다고 확신합니다."라고 밝혔습니다. 부분적 또는 완전 운동 신경 손상 환자를 위한 관절 보조 서보 CBM의 단가는 현재 1만~1만 5천 달러 선이지만, 이는 수술비, 재활 비용, 전력 및 충전 모듈 비용을 제외한 금액입니다. 제반 비용을 합산할 경우, 평균적인 의료용 CBM 시술에는 환자 본인 부담금 혹은 고액 보험 청구액이 10만 달러에서 30만 달러 이상 소요될 것으로 예상됩니다.
 snippet	COPPER	구리
 snippet	CRAFTY CRAFTERS QUARTERLY: Macaroni isn't just for eating anymore!  Learn how to make jewelry and art from it as well!  We also discuss the correct way to use superglue without gluing your hands together!	크래프티 크래프터스 계간지: 마카로니, 이제는 먹는 것만으로 끝나지 않습니다! 보석부터 예술 작품까지 만드는 법을 배워보세요. 덤으로, 손가락을 붙이지 않고 순간접착제를 다루는 확실한 요령도 알려드립니다!
@@ -5562,7 +5562,7 @@ snippet	UNLOCK SECURITY DOORS	보안문 잠금 해제
 snippet	UNLOCK STORAGE	저장고 잠금 해제
 snippet	UNLOCK STORAGE - CAUTION: RADIATION LEAK DETECTED	저장고 개방 - 경고: 방사능 누출 감지됨
 snippet	US IGNORES UN DEMANDS: The US ambassador to the UN today turned down UN requests to begin mutual nuclear disarmament of China, the US and North Korea.  "We have a right to defend ourselves," insisted the ambassador.  "We'll back down when they do".	"미국이 UN의 요구에 불응하다."\n금일 미국의 UN 대사는 중국과 미국, 북한의 상호 핵군축에 대한 내용이 담긴 UN의 요구를 거절했다. 대사는 "우리는 스스로를 방어할 권리가 있다. 그들이 먼저 철수하면 우리도 그렇게 할 것이다." 라고 주장했다.
-snippet	USARMY: SEAL SRCF [987167]	미 육군: SEAL팀 SRCF 관련 [987167]
+snippet	USARMY: SEAL SRCF [987167]	미 육군: SRCF 봉인 [987167]
 snippet	Unlock Armory	무기고 잠금 해제
 snippet	Unlock Door	문 잠금 해제하기
 snippet	Unlock Evidence Locker	증거물 금고 잠금 해제
