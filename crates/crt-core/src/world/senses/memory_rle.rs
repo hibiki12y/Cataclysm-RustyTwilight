@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 use anyhow::{ensure, Context, Result};
 use unicode_width::UnicodeWidthChar;
 
-/// Maximum remembered squares accepted per zone, matching `kinds::MAX_SQUARES`.
-const MAX_SQUARES: usize = 1 << 22;
+use super::kinds::MAX_SQUARES;
 
 /// One delta-RLE run: `(gap, count, glyph)`.
 pub(super) type Run = (u32, u32, char);

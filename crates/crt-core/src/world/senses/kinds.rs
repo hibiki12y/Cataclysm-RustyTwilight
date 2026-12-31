@@ -13,7 +13,7 @@ use crate::{world::gates, Cell, Definition, Point, World};
 pub(in crate::world) type Kind = (String, Option<String>);
 
 /// More squares than any map has.
-const MAX_SQUARES: usize = 1 << 22;
+pub(super) const MAX_SQUARES: usize = 1 << 22;
 
 /// For each square a place in the list of kinds, counted from one. Zero is an
 /// unknown kind. A save holds runs of squares alike.
