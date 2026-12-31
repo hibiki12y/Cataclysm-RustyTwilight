@@ -25,6 +25,7 @@ pub use items::relics::ArtifactNote;
 pub use items::DropNote;
 mod core_scripts;
 mod death;
+mod debug_tools;
 mod devices;
 mod disease;
 mod disturbed;

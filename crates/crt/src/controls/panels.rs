@@ -112,6 +112,8 @@ pub(crate) enum Step {
     ResetSquare {
         from: Point,
     },
+    /// Open another panel without modifying world state or recording an action.
+    Switch(&'static str),
 }
 
 impl Step {
@@ -139,6 +141,8 @@ pub(crate) enum After {
     Aim,
     /// The list of what may stop an activity.
     Distractions,
+    /// The hidden debug menu unlocked via `chat-yell`.
+    Debug,
 }
 
 /// Pages that a list can stack above its first one.
@@ -757,6 +761,7 @@ impl Session<'_> {
                 "the cursor starts outside the map"
             ),
             Step::Page(key) => ensure!(*key != 0, "no such page"),
+            Step::Switch(id) => ensure!(registered(id).is_some(), "no such list"),
             Step::Changed | Step::Then(_) | Step::Free | Step::Close | Step::Implant { .. } => {}
         }
         Ok(())
@@ -779,7 +784,7 @@ impl Session<'_> {
             self.panel.read = 0;
         }
         match step {
-            Step::Changed | Step::Free | Step::Then(_) => {}
+            Step::Changed | Step::Free | Step::Then(_) | Step::Switch(_) => {}
             Step::Close => self.cancel(),
             Step::Implant { item } => self.open_implant(item),
             Step::Text {
@@ -1221,6 +1226,10 @@ impl Session<'_> {
 
     /// What the list does after a choice that was performed.
     fn settle_step(&mut self, panel: &str, row: u64, step: Step) {
+        if let Step::Switch(id) = step {
+            let _ = self.open_panel(id);
+            return;
+        }
         let finished = self.panel().is_none();
         if let Step::Then(after) = step {
             // Settling the choice may have replaced this list with a new
@@ -1599,6 +1608,18 @@ impl Session<'_> {
                 } else {
                     self.panel.read.min(last).saturating_sub(1)
                 };
+            }
+            key if self.panel.id == super::debug_menu::PANEL.id && action_letter(key) => {
+                if let Some(row) = data::current(self, Language::default()).and_then(|list| {
+                    list.rows
+                        .into_iter()
+                        .find(|r| r.enabled && r.shortcut == Some(key))
+                }) {
+                    return self.pick(super::debug_menu::PANEL.id, row.id, '.');
+                }
+                let row = data::selected(self).unwrap_or(0);
+                let id = self.panel.id.clone();
+                return self.pick(&id, row, key);
             }
             key if action_letter(key) || key == 'p' && self.panel.id == super::look::EXAMINE.id => {
                 let row = data::selected(self).unwrap_or(0);

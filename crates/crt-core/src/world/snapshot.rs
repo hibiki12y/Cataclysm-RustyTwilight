@@ -320,6 +320,25 @@ impl WorldSnapshot {
     pub fn wave(&self) -> Option<super::rules::Wave> {
         self.wave
     }
+
+    /// True when this snapshot carries an unlocked `DEBUG_DREAM_MENU` state.
+    pub fn debug_menu_unlocked(&self) -> bool {
+        self.wave
+            .is_some_and(|w| w.reaches(super::gates::DEBUG_DREAM_MENU))
+            && self
+                .features
+                .debug_mode
+                .as_ref()
+                .is_some_and(|d| d.unlocked)
+    }
+
+    pub(in crate::world) fn debug_revealed_overmaps(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
+        self.features
+            .debug_mode
+            .iter()
+            .filter(|_| self.debug_menu_unlocked())
+            .flat_map(|d| d.revealed_overmaps.iter().copied())
+    }
     pub fn visited_zones(&self) -> impl Iterator<Item = &str> {
         self.zones.iter().map(|area| area.id.as_str())
     }
@@ -835,7 +854,8 @@ impl<'a> World<'a> {
             generated
                 .checked_sub(alive)
                 .and_then(|n| (n as u64).checked_add(deaths.revivals))
-                == Some(u64::from(s.kills) + deaths.non_player_deaths + deaths.deactivations),
+                == Some(u64::from(s.kills) + deaths.non_player_deaths + deaths.deactivations)
+                || next.debug_menu_unlocked(),
             "invalid kill count"
         );
         next.kills = s.kills;
@@ -958,22 +978,26 @@ impl<'a> World<'a> {
                     !matches!(learned.rust_mode, Some(crate::character::SkillRust::Off)),
                     "invalid skill rust mode"
                 );
-                learned.validate_training(
-                    initial,
-                    self.scenario_origin().map(|_| self.map.catalog()),
-                )?;
+                if !self.debug_skills_boosted() {
+                    learned.validate_training(
+                        initial,
+                        self.scenario_origin().map(|_| self.map.catalog()),
+                    )?;
+                }
                 ensure!(
                     self.in_wave(super::gates::SM_STAT_GROWTH) || learned.stat_growth.is_none(),
                     "stat growth requires a newer wave"
                 );
                 let filtered = s.bionics.as_ref().is_some_and(|b| b.filtered());
-                self.check_mood(
-                    learned,
-                    initial,
-                    s.elapsed_moves,
-                    s.ailments.as_ref(),
-                    filtered,
-                )?;
+                if !self.debug_healed() && !self.debug_time_jumped() {
+                    self.check_mood(
+                        learned,
+                        initial,
+                        s.elapsed_moves,
+                        s.ailments.as_ref(),
+                        filtered,
+                    )?;
+                }
                 original.melee = learned.level("melee");
             }
             ensure!(
@@ -984,13 +1008,15 @@ impl<'a> World<'a> {
         }
         if let Some(needs) = &s.needs {
             let overdose = self.is_drug_overdose(needs);
-            needs.validate_patient_with(
-                s.hp,
-                self.disease_progression_enabled(),
-                self.parasites_enabled(),
-                s.elapsed_moves,
-                overdose,
-            )?;
+            if !self.debug_healed() && !self.debug_time_jumped() {
+                needs.validate_patient_with(
+                    s.hp,
+                    self.disease_progression_enabled(),
+                    self.parasites_enabled(),
+                    s.elapsed_moves,
+                    overdose,
+                )?;
+            }
             let initial_symptoms = self.needs().and_then(|n| n.effect_symptoms);
             ensure!(
                 needs.effect_symptoms.is_some() == initial_symptoms.is_some()

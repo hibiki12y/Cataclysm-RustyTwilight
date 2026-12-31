@@ -790,6 +790,100 @@ impl World<'_> {
         Ok(id)
     }
 
+    /// Number of vehicle records required to spawn `prototype`, including upper decks.
+    pub(in crate::world) fn debug_vehicle_slot_count(&self, prototype: &str) -> Result<usize> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        let proto = fleet
+            .data
+            .prototypes()
+            .get(prototype)
+            .with_context(|| format!("unknown vehicle prototype {prototype}"))?;
+        let decks = if self.in_wave(crate::gates::VEH_DECKS) {
+            proto.decks.len()
+        } else {
+            0
+        };
+        Ok(1 + decks)
+    }
+
+    /// Spawn a vehicle or multi-deck ship for debug testing near the survivor
+    /// with full fuel/battery, upper decks raised, and water-hull placement.
+    pub(in crate::world) fn spawn_debug_vehicle(
+        &mut self,
+        prototype: &str,
+        facing: Direction,
+    ) -> Result<(u32, Vec<u32>)> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        let allow_water = fleet.data.prototypes().get(prototype).is_some_and(|proto| {
+            proto.parts.iter().any(|m| {
+                fleet
+                    .data
+                    .parts()
+                    .get(&m.part)
+                    .is_some_and(|d| d.has_flag("FLOATS"))
+            })
+        });
+        let player = self.player;
+        let room_fn: fn(&Self, &Vehicle, Point) -> bool = if allow_water {
+            |w, _v, at| w.unoccupied(at) && (road(&w.map, at) || afloat(&w.map, at))
+        } else {
+            Self::has_room
+        };
+        let mut placed = None;
+        'search: for radius in 0i32..=16 {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx.abs().max(dy.abs()) != radius {
+                        continue;
+                    }
+                    let x = i32::from(player.x) + dx;
+                    let y = i32::from(player.y) + dy;
+                    if x < 0 || y < 0 {
+                        continue;
+                    }
+                    let origin = Point {
+                        x: x as u16,
+                        y: y as u16,
+                    };
+                    if self.map.at(origin).is_none() {
+                        continue;
+                    }
+                    if let Ok(id) = self.set_down_vehicle(prototype, (origin, facing), 100, room_fn)
+                    {
+                        placed = Some(id);
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let id = placed.with_context(|| format!("no room near player to spawn {prototype}"))?;
+        let finish = decks::Finish::Worn {
+            fuel: 100,
+            wear: 100,
+        };
+        self.raise_decks(id, finish)?;
+        let deck_ids = self
+            .fleet
+            .as_ref()
+            .map(|f| f.state.decks(id).map(|v| v.id).collect())
+            .unwrap_or_else(|| vec![id]);
+        Ok((id, deck_ids))
+    }
+
+    /// Safely unboard any vehicle and stop its engine before a debug teleport.
+    pub(in crate::world) fn debug_unboard_for_teleport(&mut self) {
+        if let Some(fleet) = self.fleet.as_mut() {
+            if let Some(vid) = fleet.state.boarded.take() {
+                if let Some(v) = fleet.state.vehicles.iter_mut().find(|v| v.id == vid) {
+                    v.speed = 0;
+                    v.engine_on = false;
+                }
+            }
+            fleet.state.grab = None;
+            fleet.state.passenger_only = false;
+        }
+    }
+
     /// Put a new vehicle where `room` allows each of its mounts.
     fn set_down_vehicle(
         &mut self,

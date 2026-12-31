@@ -341,7 +341,7 @@ impl World<'_> {
                     };
                     ensure!(
                         (self.can_lie(map, at)
-                            || moored && afloat(map, at)
+                            || (moored || self.debug_spawned_vehicle(v.id)) && afloat(map, at)
                             || v.is_upper_deck() && map.at(at).is_some())
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| held
                                 && saved.passengers.get(&n.id) == Some(&p.offset)

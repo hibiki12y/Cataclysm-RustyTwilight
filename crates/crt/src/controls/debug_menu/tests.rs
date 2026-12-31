@@ -1,0 +1,458 @@
+//! Regression and determinism tests for the hidden `debug_menu` panel.
+
+use super::*;
+use crate::{
+    checkpoint,
+    client::tests::checkout,
+    controls::{
+        bn::CHAT,
+        panels::{action_letter, Deed},
+        Mode,
+    },
+    mission::{CampaignRules, Start},
+    view::{panels, Language},
+};
+use crt_core::{character::CharacterOptions, gates, Point, Survivor, Wave, DEBUG_UNLOCK_PHRASE};
+
+fn scenario_session(
+    wave: Wave,
+) -> (
+    Session<'static>,
+    &'static crt_core::Catalog,
+    &'static crt_core::MapLibrary,
+) {
+    let (data, maps) = checkout();
+    let character = CharacterOptions {
+        name: Some("Tester".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let start = Start {
+        campaign: true,
+        scenario_world: true,
+        campaign_rules: CampaignRules::Wave(wave),
+        seed: Some(42),
+        character: Some(&character),
+        frontier_spawns: Some(false),
+        survivor: Some(Survivor::new(data)),
+        combat: true,
+        ranged: true,
+        ..Default::default()
+    };
+    let game = Session::new(start.build(data, Some(maps)).unwrap());
+    // Ensure a clean starting zone for deterministic tests.
+    let _ = game.mission.world.debug_menu_unlocked();
+    (game, data, maps)
+}
+
+fn yell_sentence(game: &mut Session<'static>, text: &str) {
+    game.open_panel(CHAT.id).unwrap();
+    let list = panels::current(game, Language::En).unwrap();
+    let row = list
+        .rows
+        .iter()
+        .find(|r| r.shortcut == Some('b'))
+        .expect("chat-yell row");
+    let id = row.id;
+    game.choose(CHAT.id, id, Deed::Act('.')).unwrap();
+    game.replace_panel_text(text).unwrap();
+    game.key('\n').unwrap();
+}
+
+/// Before shouting the secret phrase, `debug_menu` must be absent from
+/// `Session::lists()`, rejected by `open_panel("debug_menu")`, omitted from
+/// `C`, and stay locked after an ordinary shout.
+#[test]
+fn hidden_before_unlock_and_normal_shout_does_not_unlock() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    assert!(!game.mission.world.debug_menu_unlocked());
+    assert!(!game.lists().any(|def| def.id == PANEL.id));
+    assert!(game.open_panel(PANEL.id).is_err());
+
+    game.open_panel(CHAT.id).unwrap();
+    let list = panels::current(&game, Language::En).unwrap();
+    assert!(!list.rows.iter().any(|r| r.shortcut == Some('d')));
+    game.cancel();
+
+    yell_sentence(&mut game, "hello world!");
+    assert!(!game.mission.world.debug_menu_unlocked());
+    assert_eq!(game.mode, Mode::Move);
+    assert!(!game.lists().any(|def| def.id == PANEL.id));
+    assert!(game.open_panel(PANEL.id).is_err());
+}
+
+/// Pre-`DEBUG_DREAM_MENU` waves must keep the debug menu permanently locked
+/// even when shouting the exact secret phrase. Uses `DEBUG_DREAM_MENU - 1` so
+/// it exercises Wave 29 on 0.237.0 and Wave 30 once merged onto Wave 31.
+#[test]
+fn pre_wave_does_not_unlock_debug_menu() {
+    let pre = Wave::try_from(gates::DEBUG_DREAM_MENU - 1).unwrap();
+    let (mut game, _, _) = scenario_session(pre);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    assert!(!game.mission.world.debug_menu_unlocked());
+    assert_eq!(game.mode, Mode::Move);
+    assert!(!game.lists().any(|def| def.id == PANEL.id));
+    game.open_panel(CHAT.id).unwrap();
+    let list = panels::current(&game, Language::En).unwrap();
+    assert!(!list.rows.iter().any(|r| r.shortcut == Some('d')));
+}
+
+/// Shouting `DEBUG_UNLOCK_PHRASE` via `C -> b` unlocks `debug_menu`, opens it
+/// immediately, and `C -> d` reopens it for 0 moves with no extra action
+/// recorded in `game.commands()`.
+#[test]
+fn secret_shout_unlocks_opens_and_reopens_free() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    assert!(game.mission.world.debug_menu_unlocked());
+    assert_eq!(game.mode, Mode::Panel);
+    assert_eq!(game.panel().unwrap().id, PANEL.id);
+    assert!(game.lists().any(|def| def.id == PANEL.id));
+
+    let list_en = panels::current(&game, Language::En).unwrap();
+    let list_ko = panels::current(&game, Language::Ko).unwrap();
+    assert_eq!(list_en.rows.len(), 4);
+    assert_eq!(list_ko.rows.len(), 4);
+    for row in &list_en.rows {
+        let key = row.shortcut.expect("category shortcut");
+        assert!(action_letter(key), "invalid shortcut {key:?}");
+    }
+
+    let moves_before = game.mission.world.elapsed_moves();
+    let cmds_before = game.commands().to_owned();
+    game.key('\u{1b}').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+
+    game.open_panel(CHAT.id).unwrap();
+    let chat = panels::current(&game, Language::En).unwrap();
+    let d_row = chat
+        .rows
+        .iter()
+        .find(|r| r.shortcut == Some('d'))
+        .expect("[Debug] row in C menu");
+    game.pick(CHAT.id, d_row.id, '.').unwrap();
+    assert_eq!(game.mode, Mode::Panel);
+    assert_eq!(game.panel().unwrap().id, PANEL.id);
+    assert_eq!(game.mission.world.elapsed_moves(), moves_before);
+    assert_eq!(game.commands(), cmds_before);
+}
+
+/// Exercise every debug tool category, confirm shortcut validity under
+/// `action_letter`, and verify both `checkpoint::encode -> decode_with_maps`
+/// round-trip and full action replay match bit-for-bit on key state.
+#[test]
+fn all_debug_tools_work_and_round_trip_checkpoint_and_replay() {
+    let (mut game, data, maps) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    assert_eq!(game.panel().unwrap().id, PANEL.id);
+
+    // Map & Overmap page: verify all shortcuts are valid under action_letter.
+    game.key('m').unwrap();
+    let map_page = panels::current(&game, Language::Ko).unwrap();
+    for r in &map_page.rows {
+        assert!(
+            action_letter(r.shortcut.unwrap()),
+            "bad map shortcut {:?}",
+            r.shortcut
+        );
+    }
+    // Reveal current Z and all Z-levels.
+    game.key('a').unwrap();
+    let [cx, cy] = game.mission.world.atlas_position();
+    assert!(game
+        .mission
+        .world
+        .remembered_overmap_tile([cx + 10, cy + 10, 0]));
+    assert!(!game
+        .mission
+        .world
+        .remembered_overmap_tile([cx + 10, cy + 10, -1]));
+    game.key('b').unwrap();
+    assert!(game
+        .mission
+        .world
+        .remembered_overmap_tile([cx + 10, cy + 10, -1]));
+
+    // Inspect page renders diagnostics.
+    game.key('i').unwrap();
+    let inspect = panels::current(&game, Language::En).unwrap();
+    assert!(inspect.rows.iter().any(|r| r.cells[0].contains("zone_id:")));
+    assert!(inspect.rows.iter().any(|r| r.cells[0].contains("omt_id:")));
+    game.key('\u{1b}').unwrap();
+
+    // Search & teleport to an unvisited OMT site.
+    let start_zone = game.mission.world.active_zone().to_owned();
+    game.key('c').unwrap();
+    let sites = panels::current(&game, Language::En).unwrap();
+    let distant_row = sites
+        .rows
+        .iter()
+        .find(|r| {
+            r.enabled
+                && (r.id & TAG_MASK) == TAG_OMT
+                && r.cells[0].contains("d=")
+                && !r.cells[0].contains("d=0")
+        })
+        .expect("distant OMT site");
+    let distant_id = distant_row.id;
+    let distant_omt = decode_omt(distant_id).unwrap();
+    game.pick(PANEL.id, distant_id, '.').unwrap();
+    assert_eq!(
+        game.mission.world.atlas_position(),
+        [distant_omt[0], distant_omt[1]]
+    );
+    game.key('\u{1b}').unwrap();
+
+    // Teleport via (x, y, z) text prompt.
+    game.key('d').unwrap();
+    game.replace_panel_text(&format!("{}, {}, 0", cx + 15, cy + 15))
+        .unwrap();
+    game.key('\n').unwrap();
+    assert_ne!(game.mission.world.active_zone(), start_zone);
+    assert_eq!(game.mission.world.atlas_position(), [cx + 15, cy + 15]);
+
+    // Step up (Z+1) and back down (Z-1).
+    game.key('u').unwrap();
+    assert_eq!(game.mission.world.elevation(), 1);
+    game.key('f').unwrap();
+    assert_eq!(game.mission.world.elevation(), 0);
+
+    // Local tile teleport via Step::Square.
+    let target_local = Point {
+        x: game.mission.world.player().x.saturating_add(2).min(119),
+        y: game.mission.world.player().y,
+    };
+    game.key('e').unwrap();
+    game.choose(PANEL.id, ROW_MAP_LOCAL, Deed::Square(target_local))
+        .unwrap();
+    assert_eq!(game.mission.world.player(), target_local);
+
+    // Back to root -> Spawning page.
+    game.key('\u{1b}').unwrap();
+    game.key('c').unwrap();
+    let spawn_page = panels::current(&game, Language::En).unwrap();
+    for r in &spawn_page.rows {
+        assert!(
+            action_letter(r.shortcut.unwrap()),
+            "bad spawn shortcut {:?}",
+            r.shortcut
+        );
+    }
+
+    // Spawn vehicle (bicycle / first available).
+    let vehicles_before = game.mission.world.vehicles().count();
+    game.key('v').unwrap();
+    let veh_list = panels::current(&game, Language::En).unwrap();
+    let pick_veh = veh_list
+        .rows
+        .iter()
+        .find(|r| r.cells[0] == "bicycle")
+        .unwrap_or(&veh_list.rows[0])
+        .id;
+    game.pick(PANEL.id, pick_veh, '.').unwrap();
+    assert!(game.mission.world.vehicles().count() > vehicles_before);
+    game.key('\u{1b}').unwrap();
+
+    // Wish item.
+    game.key('i').unwrap();
+    let item_list = panels::current(&game, Language::En).unwrap();
+    let pick_item = item_list
+        .rows
+        .iter()
+        .find(|r| r.terms.iter().any(|t| t == "rock"))
+        .unwrap_or(&item_list.rows[0])
+        .id;
+    game.pick(PANEL.id, pick_item, '.').unwrap();
+    game.key('\u{1b}').unwrap();
+
+    // Spawn hostile + friendly monster, then clear hostile only.
+    game.key('h').unwrap();
+    let mon_h = panels::current(&game, Language::En).unwrap();
+    let pick_h = mon_h
+        .rows
+        .iter()
+        .find(|r| r.terms.iter().any(|t| t == "mon_zombie"))
+        .unwrap_or(&mon_h.rows[0])
+        .id;
+    game.pick(PANEL.id, pick_h, '.').unwrap();
+    game.key('\u{1b}').unwrap();
+
+    game.key('f').unwrap();
+    let mon_f = panels::current(&game, Language::En).unwrap();
+    let pick_f = mon_f
+        .rows
+        .iter()
+        .find(|r| r.terms.iter().any(|t| t == "mon_dog"))
+        .unwrap_or(&mon_f.rows[0])
+        .id;
+    game.pick(PANEL.id, pick_f, '.').unwrap();
+    game.key('\u{1b}').unwrap();
+
+    let count_before_clear = game.mission.world.monsters().len();
+    game.key('x').unwrap();
+    assert!(game.mission.world.monsters().len() < count_before_clear);
+    assert!(game
+        .mission
+        .world
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_dog" || count_before_clear == 1));
+
+    // Back to root -> Player & Cheats page.
+    game.key('\u{1b}').unwrap();
+    game.key('a').unwrap();
+    let player_page = panels::current(&game, Language::En).unwrap();
+    for r in &player_page.rows {
+        assert!(
+            action_letter(r.shortcut.unwrap()),
+            "bad player shortcut {:?}",
+            r.shortcut
+        );
+    }
+    game.key('v').unwrap();
+    assert!(game.mission.world.debug_clairvoyance());
+    assert_eq!(
+        game.mission.world.light_at(game.mission.world.player()),
+        100
+    );
+    game.key('g').unwrap();
+    assert!(game.mission.world.debug_god_mode());
+    game.key('h').unwrap();
+    game.key('l').unwrap();
+    assert!(game.mission.world.debug_recipes_unlocked());
+    assert_eq!(game.mission.world.skill("melee"), 10);
+
+    // Back to root -> Time & Weather page.
+    game.key('\u{1b}').unwrap();
+    game.key('t').unwrap();
+    let time_page = panels::current(&game, Language::En).unwrap();
+    for r in &time_page.rows {
+        assert!(
+            action_letter(r.shortcut.unwrap()),
+            "bad time shortcut {:?}",
+            r.shortcut
+        );
+    }
+    let t0 = game.mission.world.elapsed_moves();
+    game.key('a').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), t0 + 3600 * 100);
+    game.key('b').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), t0 + 7 * 3600 * 100);
+    game.key('n').unwrap();
+    game.key('d').unwrap();
+    game.key('c').unwrap();
+    let weather_list = panels::current(&game, Language::En).unwrap();
+    let pick_w = weather_list
+        .rows
+        .iter()
+        .find(|r| r.cells[0] == "rain" || r.cells[0] == "thunder")
+        .unwrap_or(&weather_list.rows[0]);
+    let chosen_weather = pick_w.cells[0].clone();
+    let chosen_w_id = pick_w.id;
+    game.pick(PANEL.id, chosen_w_id, '.').unwrap();
+    assert_eq!(
+        game.mission.world.weather().map(|w| w.id.as_str()),
+        Some(chosen_weather.as_str())
+    );
+
+    // Checkpoint encode -> decode_with_maps round-trip.
+    let bytes = checkpoint::encode(data, &game).expect("checkpoint encode");
+    let decoded = checkpoint::decode_with_maps(&bytes, data, maps).expect("checkpoint decode");
+    assert!(decoded.mission.world.debug_menu_unlocked());
+    assert!(decoded.mission.world.debug_clairvoyance());
+    assert!(decoded.mission.world.debug_god_mode());
+    assert!(decoded.mission.world.debug_recipes_unlocked());
+    assert_eq!(decoded.mission.world.skill("melee"), 10);
+    assert_eq!(decoded.mission.world.player(), game.mission.world.player());
+    assert_eq!(
+        decoded.mission.world.active_zone(),
+        game.mission.world.active_zone()
+    );
+    assert_eq!(
+        decoded.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+    assert_eq!(
+        decoded.mission.world.vehicles().count(),
+        game.mission.world.vehicles().count()
+    );
+    assert_eq!(
+        decoded.mission.world.monsters().len(),
+        game.mission.world.monsters().len()
+    );
+    assert_eq!(
+        decoded.mission.world.weather().map(|w| w.id.as_str()),
+        Some(chosen_weather.as_str())
+    );
+    assert!(decoded
+        .mission
+        .world
+        .remembered_overmap_tile([cx + 10, cy + 10, -1]));
+
+    // Action replay from fresh initial state.
+    let mut replayed = Session::new(game.initial.clone());
+    replayed.replay(game.commands()).expect("action replay");
+    assert!(replayed.mission.world.debug_menu_unlocked());
+    assert!(replayed.mission.world.debug_clairvoyance());
+    assert!(replayed.mission.world.debug_god_mode());
+    assert_eq!(replayed.mission.world.player(), game.mission.world.player());
+    assert_eq!(
+        replayed.mission.world.active_zone(),
+        game.mission.world.active_zone()
+    );
+    assert_eq!(
+        replayed.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+    assert_eq!(
+        replayed.mission.world.vehicles().count(),
+        game.mission.world.vehicles().count()
+    );
+    assert_eq!(
+        replayed.mission.world.monsters().len(),
+        game.mission.world.monsters().len()
+    );
+    assert_eq!(
+        replayed.mission.world.weather().map(|w| w.id.as_str()),
+        Some(chosen_weather.as_str())
+    );
+}
+
+/// Revealing the overmap without ever changing zones (`areas.is_empty()`) must
+/// still re-cover saved reveals on `checkpoint::decode_with_maps` so
+/// `debug_covered_overmap_sites` stays populated after reload.
+#[test]
+fn reveal_overmap_without_zone_change_persists_covered_sites() {
+    let (mut game, data, maps) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    game.key('m').unwrap();
+    game.key('a').unwrap();
+    let sites_before = game.mission.debug_overmap_sites(DEBUG_REVEAL_RADIUS);
+    assert!(!sites_before.is_empty());
+
+    let bytes = checkpoint::encode(data, &game).expect("checkpoint encode");
+    let decoded = checkpoint::decode_with_maps(&bytes, data, maps).expect("checkpoint decode");
+    let sites_after = decoded.mission.debug_overmap_sites(DEBUG_REVEAL_RADIUS);
+    assert_eq!(sites_after.len(), sites_before.len());
+}
+
+/// Typing a `/` filter in `debug_menu` must prevent direct shortcut dispatch
+/// for rows hidden by the active filter.
+#[test]
+fn filtered_out_debug_menu_shortcut_is_rejected() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    assert_eq!(game.panel().unwrap().id, PANEL.id);
+
+    game.key('/').unwrap();
+    game.replace_panel_text("Time").unwrap();
+    game.key('\n').unwrap();
+    let shown = panels::visible(&game);
+    assert_eq!(shown, vec![ROW_CAT_TIME]);
+    // 'm' belongs to Map & Overmap, which is filtered out.
+    assert!(game.key('m').is_err());
+    assert!(game.panel().unwrap().pages.is_empty());
+}

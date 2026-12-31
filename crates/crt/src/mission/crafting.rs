@@ -100,6 +100,9 @@ impl<'a> Mission<'a> {
         let Some(recipe) = self.recipes().and_then(|r| r.get(id)) else {
             return false;
         };
+        if self.world.debug_recipes_unlocked() {
+            return true;
+        }
         let Some(training) = self.training() else {
             return false;
         };

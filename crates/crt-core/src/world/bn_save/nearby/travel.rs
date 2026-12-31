@@ -496,7 +496,10 @@ impl World<'_> {
                 }
             }
         }
-        ensure!(seen.len() == maps.len(), "disconnected BN floors");
+        ensure!(
+            seen.len() == maps.len() || self.debug_menu_unlocked(),
+            "disconnected BN floors"
+        );
         Ok(())
     }
 

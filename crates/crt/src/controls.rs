@@ -19,6 +19,7 @@ pub(crate) mod console;
 pub(crate) mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
+mod debug_menu;
 mod diary;
 mod dormant;
 pub(crate) mod extraction;

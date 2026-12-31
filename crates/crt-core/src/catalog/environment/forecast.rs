@@ -426,6 +426,33 @@ impl Catalog {
             ranged_penalty: w.ranged_penalty,
         }
     }
+
+    /// Weather type ids available in the loaded climate catalog.
+    pub fn weather_ids(&self) -> impl Iterator<Item = &str> {
+        self.climate.types.keys().map(String::as_str)
+    }
+
+    /// Whether `id` is a known weather type in the loaded climate catalog.
+    pub fn has_weather(&self, id: &str) -> bool {
+        self.climate.types.contains_key(id)
+    }
+
+    /// Forecast using an explicit weather type id (debug override), keeping
+    /// the calendar/seed temperature, humidity, pressure and wind values.
+    pub fn weather_with_id(&self, calendar: Calendar, seed: u64, moves: u64, id: &str) -> Weather {
+        let mut weather = self.weather_at(calendar, seed, moves);
+        if let Some(w) = self.climate.types.get(id) {
+            weather.id = id.into();
+            weather.precipitation = w.precipitation;
+            weather.rain = w.rains;
+            weather.acidic = w.acidic;
+            weather.light_modifier = w.light_modifier;
+            weather.sight_penalty = w.sight_penalty.max(1.);
+            weather.sound_attenuation = w.sound_attn;
+            weather.ranged_penalty = w.ranged_penalty;
+        }
+        weather
+    }
 }
 
 #[cfg(test)]

@@ -973,6 +973,9 @@ impl World<'_> {
         if self.map.at(p).is_none() {
             return 0;
         }
+        if self.debug_clairvoyance() {
+            return 100;
+        }
         self.senses.as_ref().map_or(100, |s| {
             s.light_with(
                 &self.map,
@@ -1027,6 +1030,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn can_see_with(&self, pass: &SightPass, p: Point) -> bool {
+        if self.debug_clairvoyance() {
+            return self.map.at(p).is_some();
+        }
         if let Some(view) = &pass.neighbor_view {
             return self.map.at(p).is_some() && view.get(p.x, p.y);
         }

@@ -154,6 +154,9 @@ fn main_menu(game: &Session, lang: Language) -> ListPanel {
     add('a', yell.into());
     add('b', tr("고함 질러 말하기", "Yell a sentence").into());
     add('O', tr("모놀로그", "Monologue").into());
+    if world.debug_menu_unlocked() {
+        add('d', tr("[디버그] 디버그 메뉴", "[Debug] Debug menu").into());
+    }
     if emotes(world).next().is_some() {
         add('E', tr("감정표현", "Emote").into());
     }
@@ -379,7 +382,8 @@ impl Session<'_> {
             None => {
                 let key = char::from_u32(u32::try_from(row)?).context("invalid choice")?;
                 let ids = listeners(self, key);
-                if matches!(key, 'b' | 'O' | 'E') || temporary::handles(row) || ids.len() > 1 {
+                if matches!(key, 'b' | 'O' | 'E' | 'd') || temporary::handles(row) || ids.len() > 1
+                {
                     return self.choose(CHAT.id, row, Deed::Act('.'));
                 }
                 (key, ids.first().copied().unwrap_or(0))
@@ -489,6 +493,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
         Deed::Act('.') if row >= CLEAR => emote(game, row)?,
         Deed::Act('.') => {
+            if row == b'd' as u64 && game.mission.world.debug_menu_unlocked() {
+                return Ok(Step::Switch(crate::controls::debug_menu::PANEL.id));
+            }
             if let Some(step) = prompt(row) {
                 return Ok(step);
             }
@@ -511,6 +518,17 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                     );
                     if !text.is_empty() {
                         game.tell(Message::yell(text));
+                    }
+                    if game.mission.world.in_wave(gates::DEBUG_DREAM_MENU)
+                        && text.trim() == crt_core::DEBUG_UNLOCK_PHRASE
+                    {
+                        game.mission.debug_unlock();
+                        game.tell(Message::new(
+                            Tone::Good,
+                            "디버그 메뉴가 활성화되었습니다! ([C] → [d] 또는 동작 메뉴에서 열기)",
+                            "Debug menu unlocked! (Open via [C] -> [d] or Actions)",
+                        ));
+                        return Ok(Step::Then(After::Debug));
                     }
                 }
                 (MONOLOGUE, "chat-monologue") => {
