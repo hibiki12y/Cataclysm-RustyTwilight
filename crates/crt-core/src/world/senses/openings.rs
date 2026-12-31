@@ -220,7 +220,12 @@ impl<'a> World<'a> {
             if has_veh && veh_open {
                 let panels = self.panels(&floors[level]);
                 if !panels.is_empty() {
-                    blocked.extend(panels.into_iter().map(|p| index(map, p)));
+                    blocked.extend(
+                        panels
+                            .into_iter()
+                            .filter(|&p| map.at(p).is_some())
+                            .map(|p| index(map, p)),
+                    );
                     blocked.sort_unstable();
                     blocked.dedup();
                 }
