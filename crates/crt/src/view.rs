@@ -2062,6 +2062,22 @@ impl View {
         }
     }
 
+    /// One amber row of tutorial instructions or the due hint for text screens.
+    fn tutorial_advice(&self, session: &Session, cols: u16) -> Option<String> {
+        if session.mode != Mode::Move
+            || session.aim.is_some()
+            || session.turret_aim().is_some()
+            || session.map_cursor().is_some()
+            || session.mission.phase.finished()
+        {
+            return None;
+        }
+        let goals = tutorial::GoalPanel::new(session, self.language, false)?;
+        let advice = goals.advice().replace('\n', " ");
+        let text = fit_name(&advice, usize::from(cols.saturating_sub(2)));
+        Some(format!(" {}", self.paint(AMBER, text)))
+    }
+
     fn local_map(
         &self,
         session: &Session,
@@ -2078,7 +2094,8 @@ impl View {
         // Four columns separate the map from the left edge and the sidebar.
         let avail_width = cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 };
         let width = avail_width.min(map.width());
-        let height = rows.saturating_sub(7).min(map.height());
+        let reserve = u16::from(self.tutorial_advice(session, cols).is_some());
+        let height = rows.saturating_sub(7 + reserve).min(map.height());
         let player = game.world.player();
         let signs = panels::signs(session);
         let electric: std::collections::HashSet<_> =
@@ -2570,6 +2587,9 @@ impl View {
                 .or_else(|| Some(Sight::turret(&game.world, session.turret_aim()?)));
             if draw_map {
                 lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
+                if let Some(advice) = self.tutorial_advice(session, cols) {
+                    lines.push(advice);
+                }
             }
             lines.push(if let Some(sight) = &sight {
                 self.aim_hint(&game.world, sight)
