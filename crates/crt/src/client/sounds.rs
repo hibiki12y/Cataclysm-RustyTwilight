@@ -139,7 +139,10 @@ pub(crate) fn heard_for(game: &Session) -> Heard {
             push_cue(&mut sounds, "environment", "rain", base, 0, deaf);
         }
     }
-    if world.boarded_vehicle().is_some_and(|v| v.engine_on) {
+    if world
+        .boarded_vehicle()
+        .is_some_and(|v| world.lead_deck(v).engine_on)
+    {
         push_cue(
             &mut sounds,
             "engine_working_internal",

@@ -31,6 +31,12 @@ pub(super) const JOBS: Feature = Feature {
     ..Feature::NONE
 };
 
+pub(super) const DECKS: Feature = Feature {
+    name: "decks",
+    pass: |w, id, _| w.follow_over_decks(id),
+    ..Feature::NONE
+};
+
 pub(super) const BRAWL: Feature = Feature {
     name: "brawl",
     act: |w, actor| {
@@ -67,7 +73,12 @@ pub(super) const WALK: Feature = Feature {
     check: Some(|case| {
         let npc = case.npc;
         ensure!(
-            npc.duty != Duty::Follow || !npc.alive() || npc.zone == case.world.active_zone(),
+            npc.duty != Duty::Follow
+                || !npc.alive()
+                || npc.zone == case.world.active_zone()
+                // The vehicles come later, and check it then.
+                || case.world.vehicles_enabled()
+                    && case.world.in_wave(crate::world::gates::VEH_DECKS),
             "stranded follower"
         );
         Ok(())
@@ -464,21 +475,33 @@ impl World<'_> {
             && crate::overmap::LevelCoord::from_zone_id(old)
                 .zip(crate::overmap::LevelCoord::from_zone_id(self.active_zone()))
                 .is_some_and(|(a, b)| a.region == b.region && a.z != b.z);
-        let max_gap = if stairs { 4 } else { 2 };
+        let decks = self.vehicle_at(self.player).is_some_and(|v| v.has_decks());
+        let max_gap = if stairs || decks { 4 } else { 2 };
+        // Who is on a deck above or below the old floor stays behind with it.
+        let left =
+            |n: &&Npc| n.zone == old || n.zone != self.active_zone() && !self.follows_on_deck(n);
         let followers: Vec<_> = self
             .npcs()
-            .filter(|n| n.alive() && n.zone == old && n.duty == Duty::Follow)
+            .filter(|n| n.alive() && n.duty == Duty::Follow)
+            .filter(left)
+            // Who has a seat in the vehicle of the survivor keeps it.
+            .filter(|n| !self.is_vehicle_passenger(n.id))
             .map(|n| {
                 let busy = orders && self.companion_has_order_or_rest(n);
-                (n.id, n.position, n.webbed, busy)
+                (n.id, n.zone.clone(), n.position, n.webbed, busy)
             })
             .collect();
-        for (id, at, webbed, busy) in followers {
+        for (id, from, at, webbed, busy) in followers {
             let landing = (!busy
+                && from == old
                 && webbed == 0
                 && self.boarded_vehicle().is_none()
                 && distance(at, departure) <= max_gap)
                 .then(|| {
+                    let deck = self.near_on_deck(self.player);
+                    if deck.is_some() || self.on_upper_deck() {
+                        return deck;
+                    }
                     self.near_free(self.player, 1).or_else(|| {
                         stairs.then(|| {
                             self.near_free(self.player, 2)
@@ -492,24 +515,29 @@ impl World<'_> {
                 if orders {
                     self.clear_orders_on_leave(id);
                 }
-                let n = self.npc_mut(id);
-                n.position = point;
-                n.zone = zone;
-                n.moves = 0;
-                self.forget_move_debt(id);
-                self.spoil_aim(id);
-            } else {
+                self.move_to_floor(id, zone, point);
+            } else if !self.follows_on_deck(self.resident(id)) {
                 let hostile = self.resident(id).hostile;
                 self.npc_mut(id).duty = Duty::Guard;
                 if orders
                     && !hostile
                     && self.companion_place(id).is_none()
-                    && self.zone_map(old).is_some_and(|m| m.at(at).is_some())
+                    && self.zone_map(&from).is_some_and(|m| m.at(at).is_some())
                 {
                     self.set_order_place(id, Some(at));
                 }
             }
         }
+    }
+
+    /// Somebody arrives on another floor and has no turn left there.
+    pub(in crate::world) fn move_to_floor(&mut self, id: u32, zone: String, at: Point) {
+        let n = self.npc_mut(id);
+        n.position = at;
+        n.zone = zone;
+        n.moves = 0;
+        self.forget_move_debt(id);
+        self.spoil_aim(id);
     }
 
     pub(in crate::world) fn advance_settlements(&mut self, start: u64) {

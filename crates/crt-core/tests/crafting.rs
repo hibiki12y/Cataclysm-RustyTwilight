@@ -82,7 +82,7 @@ fn a_crafted_starter_waits_from_completion() {
 #[test]
 fn real_recipes_resolve_to_checked_bn_values() {
     let (data, recipes) = data();
-    assert_eq!(recipes.recipes.len(), 3235);
+    assert_eq!(recipes.recipes.len(), 3238);
     assert_eq!(recipes.known_at_start(&BTreeMap::new()).len(), 314);
     assert!(recipes.recipes.values().all(|r| r.output(data, 1).is_ok()));
     let water = recipes.get("water_clean").unwrap();
@@ -485,7 +485,7 @@ fn recover_real_components_and_respect_access() {
             recipes.book_count(),
             recipes.repair_tool_count()
         ),
-        (1875, 332, 22)
+        (1878, 332, 22)
     );
     assert!(recipes.disassembly("xlsurvivor_suit").is_none());
     assert!(recipes.disassembly("xlhsurvivor_suit").is_none());

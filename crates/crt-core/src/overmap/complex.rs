@@ -233,6 +233,15 @@ impl<'a> Building<'a> {
             .clone())
     }
 
+    /// A floor as somebody finds it who comes from the rest of `world`.
+    pub fn unvisited(&self, world: &mut World<'a>, z: i8) -> Result<World<'a>> {
+        let mut floor = self.fresh(z)?;
+        if self.id == "Occupied Lumbermill" && z == 1 {
+            world.prepare_mill_roof(&mut floor)?;
+        }
+        Ok(floor)
+    }
+
     pub fn sections(&self, z: i8) -> Option<&[SiteSection]> {
         Some(&self.floors.get(&z)?.sections)
     }
@@ -291,11 +300,7 @@ impl<'a> Building<'a> {
                 world.visited_zones().count() < WorldSnapshot::MAX_ZONES,
                 "visited region limit reached"
             );
-            let mut floor = self.fresh(to.z)?;
-            if self.id == "Occupied Lumbermill" && to.z == 1 {
-                world.prepare_mill_roof(&mut floor)?;
-            }
-            Some(floor)
+            Some(self.unvisited(world, to.z)?)
         } else {
             None
         };

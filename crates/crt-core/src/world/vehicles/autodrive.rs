@@ -182,6 +182,7 @@ impl<'a> FootprintCache<'a> {
         for n in world.npcs() {
             if !n.alive()
                 || (aboard && world.is_vehicle_passenger(n.id))
+                || vehicle.has_decks() && n.zone != vehicle.zone
                 || n.position.x >= width
                 || n.position.y >= height
             {
@@ -241,7 +242,15 @@ impl<'a> FootprintCache<'a> {
                 return false;
             }
         }
-        true
+        if !self.vehicle.has_decks() {
+            return true;
+        }
+        let pose = Vehicle {
+            origin,
+            facing,
+            ..self.vehicle.clone()
+        };
+        self.world.high_obstacle(&pose).is_none()
     }
 }
 
@@ -377,12 +386,16 @@ impl World<'_> {
     }
 
     pub fn vehicle_autodrive_destination(&self, id: u32) -> Option<(&str, Point)> {
-        let a = self.vehicle(id)?.systems.autodrive.as_ref()?;
+        let a = self.lowest_deck(id)?.systems.autodrive.as_ref()?;
         Some((a.zone.as_deref()?, a.destination?))
     }
 
     pub fn vehicle_autodrive_stop_reason(&self, id: u32) -> Option<AutodriveStop> {
-        self.vehicle(id)?.systems.autodrive.as_ref()?.stop_reason
+        self.lowest_deck(id)?
+            .systems
+            .autodrive
+            .as_ref()?
+            .stop_reason
     }
 
     /// Compute a whole-body deterministic path to `destination` without
@@ -417,8 +430,19 @@ impl World<'_> {
     ) -> Result<()> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
         ensure!(self.hp > 0, "driver dead");
-        let zone = zone.into();
+        let mut zone = zone.into();
         ensure!(!zone.is_empty(), "empty autodrive zone");
+        if self.boarded_vehicle().is_some_and(Vehicle::is_upper_deck) && self.is_aboard(id) {
+            ensure!(!self.passenger_only(), "take the wheel first");
+            // A square of the floor upstairs means the road below it.
+            let here = zone == self.active_zone();
+            return self.at_helm(id, None, |next, base| {
+                if here {
+                    next.active_zone().clone_into(&mut zone);
+                }
+                next.start_autodrive_to_zone(base, zone, destination)
+            });
+        }
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
         ensure!(
             self.boarded_vehicle().map(|b| b.id) == Some(id),
@@ -445,7 +469,10 @@ impl World<'_> {
             "vehicle has insufficient wheel support"
         );
         self.tow_limited_speed(v.id, v.speed, 1)?;
-        ensure!(v.source(&data, 2).is_some(), "no power or fuel");
+        ensure!(
+            self.drive_source(&v, &data, 2).is_some(),
+            "no power or fuel"
+        );
         if zone == self.active_zone() && v.origin != destination {
             ensure!(
                 compute_path(self, &v, destination, AUTODRIVE_MAX_NODES).is_some(),
@@ -465,8 +492,9 @@ impl World<'_> {
     /// Cancel an active autodrive run and record [`AutodriveStop::Cancelled`].
     pub fn cancel_autodrive(&mut self, id: u32) -> Result<()> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
-        let zone = self.vehicle(id).context("unknown vehicle")?.zone.as_str();
-        ensure!(zone == self.active_zone(), "vehicle in another zone");
+        let v = self.lowest_deck(id).context("unknown vehicle")?;
+        ensure!(self.is_heard(v), "vehicle in another zone");
+        let id = v.id;
         let v = self.vehicle_mut(id);
         if let Some(a) = &mut v.systems.autodrive {
             a.stop(AutodriveStop::Cancelled);
@@ -481,6 +509,7 @@ impl World<'_> {
             a.stop(reason);
         }
         self.vehicle_mut(id).speed = 0;
+        self.sync_decks();
         if reason != AutodriveStop::Arrived {
             if let Some(pos) = origin {
                 self.noise(pos, ALERT_NOISE, self.elapsed_moves);
@@ -507,7 +536,7 @@ impl World<'_> {
         if self.hp < start_hp {
             return Some(self.stop_autodrive(id, AutodriveStop::Damaged));
         }
-        if !v.engine_on || v.source(data, 2).is_none() {
+        if !v.engine_on || self.drive_source(v, data, 2).is_none() {
             return Some(self.stop_autodrive(id, AutodriveStop::NoPower));
         }
         if self.visible_hostile() {
@@ -628,7 +657,7 @@ impl World<'_> {
         if squares > 1 {
             v.speed = squares as i8;
         }
-        let source = v.source(&data, cost);
+        let source = next.drive_source(&v, &data, cost);
         if source.is_none() && !exploded {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
         }
@@ -637,7 +666,7 @@ impl World<'_> {
             next.burn_aloft(&mut v, &data, load)?;
         } else if let Some(source) = source {
             if !(exploded && !v.engine_on) {
-                v.run_engine(&mut next, &data, source)?;
+                next.burn_from(&mut v, &data, source)?;
             }
         }
         if !exploded {
@@ -660,6 +689,7 @@ impl World<'_> {
         if next.player != departure {
             next.rider_scent(departure);
         }
+        next.leave_wheels(None)?;
         let load = next.load();
         next.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
         *self = next;
@@ -672,6 +702,10 @@ impl World<'_> {
     /// Execute one autodrive step toward the active destination inside the
     /// current zone. Returns `Some(reason)` when the run stops.
     pub fn step_autodrive(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
+        self.at_helm(id, None, Self::step_autodrive_at_wheels)
+    }
+
+    fn step_autodrive_at_wheels(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
         ensure!(self.hp > 0, "driver dead");
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
@@ -715,7 +749,7 @@ impl World<'_> {
         if after.zone == target_zone && after.origin == goal {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
         }
-        if after.source(&data, 2).is_none() {
+        if self.drive_source(after, &data, 2).is_none() {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
         }
         Ok(None)
@@ -724,6 +758,17 @@ impl World<'_> {
     /// Execute one autodrive step, crossing road boundaries via `frontier`
     /// when the saved destination lies in another zone.
     pub fn step_autodrive_with_frontier(
+        &mut self,
+        id: u32,
+        frontier: &Frontier,
+        maps: &MapLibrary,
+    ) -> Result<Option<AutodriveStop>> {
+        self.at_helm(id, Some(maps), |next, id| {
+            next.step_autodrive_along_roads(id, frontier, maps)
+        })
+    }
+
+    fn step_autodrive_along_roads(
         &mut self,
         id: u32,
         frontier: &Frontier,
@@ -776,7 +821,7 @@ impl World<'_> {
                 return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
             }
             // The next map is where this run was going.
-            if self.active_zone() == target_zone {
+            if self.vehicle(id).is_some_and(|v| v.zone == target_zone) {
                 return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
             }
             return Ok(None);

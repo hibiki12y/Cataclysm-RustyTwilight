@@ -356,6 +356,18 @@ pub(crate) struct Place {
     pub focus: Option<Point>,
 }
 
+/// The ids of the mods that a game was started with, in their load order.
+pub(crate) fn world_mods<'a>(game: &'a Session) -> Vec<&'a str> {
+    game.mission
+        .world
+        .map()
+        .catalog()
+        .mods()
+        .iter()
+        .map(|info| info.id.as_str())
+        .collect()
+}
+
 #[cfg(feature = "graphics")]
 pub(crate) fn place(game: &Session) -> Place {
     let world = &game.mission.world;

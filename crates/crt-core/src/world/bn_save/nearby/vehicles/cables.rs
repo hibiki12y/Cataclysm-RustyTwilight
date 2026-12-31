@@ -243,7 +243,7 @@ impl Nearby {
         let grids = self.fleet.iter().any(|car| !car.grid_cables.is_empty());
         if world.vehicle_refrigeration_enabled() {
             for (i, car) in self.fleet.iter().enumerate() {
-                if car.enabled_coolers().next().is_none() || car.battery_j != 0 {
+                if car.enabled_coolers().next().is_none() || car.stored_j() != 0 {
                     continue;
                 }
                 if world.imported_cable_power(fleet, fleet[i].id) {
@@ -272,7 +272,8 @@ impl BnSave {
         self.native_areas().any(|area| {
             area.fleet
                 .iter()
-                .any(|v| !v.cables.is_empty() || !v.grid_cables.is_empty())
+                // The decks of a vehicle share their power like cables do.
+                .any(|v| !v.cables.is_empty() || !v.grid_cables.is_empty() || !v.decks.is_empty())
                 || self.in_wave(crate::world::gates::B_VEHICLE_LINKS)
                     && area.fleet.iter().any(|v| v.links.tower.is_some())
                 || area.conditions.iter().flat_map(|c| &c.devices).any(|t| {

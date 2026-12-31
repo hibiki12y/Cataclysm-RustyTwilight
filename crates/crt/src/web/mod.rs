@@ -202,8 +202,7 @@ pub(in crate::web) enum ServerMsg<'a> {
 
 /// The ids of the mods that a game was started with, in their load order.
 pub(super) fn world_mods<'a>(game: &'a Session) -> Vec<&'a str> {
-    let mods = game.mission.world.map().catalog().mods();
-    mods.iter().map(|info| info.id.as_str()).collect()
+    crate::client::world_mods(game)
 }
 
 /// Server configuration for both character creation and play.

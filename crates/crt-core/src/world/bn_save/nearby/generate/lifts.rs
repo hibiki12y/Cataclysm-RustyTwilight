@@ -120,9 +120,11 @@ impl World<'_> {
                 .lift_floor_at(level)
                 .context("no floor of this building")?;
             match next.undrawn_area(target) {
-                Some((id, origin)) if level == z => next.draw_area(maps, &id, origin, true)?,
+                Some((id, origin)) if level == z => {
+                    next.draw_area(maps, &id, origin, true, false)?
+                }
                 // Nobody enters this floor now, but a save needs its clocks.
-                Some((id, origin)) => next.draw_neighbor(maps, id, origin)?,
+                Some((id, origin)) => next.draw_neighbor(maps, id, origin, false)?,
                 None => {}
             }
         }

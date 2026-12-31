@@ -647,7 +647,7 @@ impl<'a> World<'a> {
             map.standing_cost(player).is_some(),
             "invalid starting position {player:?}"
         );
-        Ok(Self::placed(map, player))
+        Self::above_ground(map, player)
     }
 
     /// The same for somebody whom a vehicle may hold up in the air. The
@@ -658,11 +658,13 @@ impl<'a> World<'a> {
             map.elevation() > 0 && map.resident(player).is_some_and(open),
             "invalid starting position {player:?}"
         );
-        Ok(Self::placed(map, player))
+        Self::above_ground(map, player)
     }
 
-    fn placed(map: Map<'a>, player: Point) -> Self {
-        Self {
+    /// Also a floor where only the deck of a vehicle holds somebody.
+    fn above_ground(map: Map<'a>, player: Point) -> Result<Self> {
+        ensure!(map.at(player).is_some(), "invalid position {player:?}");
+        Ok(Self {
             map,
             zones: zones::Zones::default(),
             wave: None,
@@ -797,7 +799,7 @@ impl<'a> World<'a> {
             sound_epoch: 0,
             sight_epoch: 0,
             parallel_opts: None,
-        }
+        })
     }
 
     pub fn map(&self) -> &Map<'a> {

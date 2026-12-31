@@ -556,7 +556,9 @@ impl View {
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if let Some(trap) = gaze.known_trap(pos).filter(|_| visible) {
+        // The air beside a roof or a deck hides nothing.
+        let known = gaze.known_trap(pos).filter(|_| visible);
+        if let Some(trap) = known.filter(|t| below.is_none() || t.action != "ledge") {
             let glyph = if trap.symbol.width() == Some(1) {
                 trap.symbol
             } else {

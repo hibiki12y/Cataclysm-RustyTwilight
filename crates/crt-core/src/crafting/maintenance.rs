@@ -98,7 +98,7 @@ impl GunMaintenance {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct GunService {
     pub moves: u32,
     pub skills: BTreeMap<String, u8>,
@@ -108,7 +108,7 @@ pub struct GunService {
 }
 
 /// A fault record with the methods that can mend it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Fault {
     pub name: String,
     pub description: String,
@@ -118,7 +118,7 @@ pub struct Fault {
     pub methods: BTreeMap<String, FaultMethod>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FaultMethod {
     pub name: String,
     pub description: String,

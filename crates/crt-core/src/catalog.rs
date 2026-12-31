@@ -3,6 +3,7 @@
 
 mod achievements;
 mod activity;
+pub(crate) mod additions;
 pub(crate) use activity::{Need, PaceRule, Stat};
 mod addiction;
 mod artifacts;

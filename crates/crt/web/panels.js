@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg19';
+} from './protocol.js?v=cg20';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg19';
+} from './sidebar.js?v=cg20';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -2493,14 +2493,15 @@ function vehicleAxis(mounts, axis) {
 function vehicleDiagram(plan, t, button) {
   const grid = el('table', 'vehicle-grid');
   grid.setAttribute('aria-label', t('차량 도면 · 앞쪽이 위', 'Vehicle plan · Front at top'));
-  const xs = vehicleAxis(plan.mounts, 'x');
-  const ys = vehicleAxis(plan.mounts, 'y');
+  const below = (plan.deck?.outline ?? []).map(([x, y]) => ({ x, y, below: true }));
+  const xs = vehicleAxis([...plan.mounts, ...below], 'x');
+  const ys = vehicleAxis([...plan.mounts, ...below], 'y');
   const columns = el('colgroup');
   for (const x of xs) columns.appendChild(el('col', x === plan.selected.x ? 'vehicle-guide' : ''));
   grid.appendChild(columns);
   const body = el('tbody');
   const lines = new Map(ys.map(y => [y, []]));
-  for (const spot of plan.mounts) lines.get(spot.y).push(spot);
+  for (const spot of [...plan.mounts, ...below]) lines.get(spot.y).push(spot);
   let selected;
   for (const [y, spots] of lines) {
     const line = el('tr', y === plan.selected.y ? 'vehicle-guide' : '');
@@ -2514,6 +2515,13 @@ function vehicleDiagram(plan, t, button) {
     };
     for (const spot of spots.sort((a, b) => a.x - b.x)) {
       space(xs.indexOf(spot.x));
+      if (spot.below) {
+        const mark = el('td', 'vehicle-below', ':');
+        mark.setAttribute('aria-hidden', 'true');
+        line.appendChild(mark);
+        index++;
+        continue;
+      }
       const active = spot === plan.selected;
       const cls = 'vehicle-mount ' + vehicleCondition(spot.condition) + (active ? ' selected' : '');
       const cell = button(cls, spot.symbol || '·', spot.pick);
@@ -2596,18 +2604,39 @@ function renderVehiclePlan(modal, snapshot, canMutate, lang, handlers) {
   const actions = el('div', 'vehicle-actions');
   actions.setAttribute('role', 'group');
   actions.setAttribute('aria-label', t('차량 정비', 'Vehicle work'));
+  const decks = { '<': null, '>': null };
   for (const item of plan.actions) {
     const control = button('control-btn vehicle-action', '', item.pick);
+    if (plan.deck && Object.hasOwn(decks, item.key)) decks[item.key] = control;
     control.dataset.action = item.key;
     control.setAttribute('aria-keyshortcuts', item.key);
     control.appendChild(el('span', 'bn-fg-yellow', '[' + item.key + ']'));
     control.appendChild(el('span', '', ' ' + item.label));
-    actions.appendChild(control);
+    if (!Object.values(decks).includes(control)) actions.appendChild(control);
   }
   if (actions.children.length) modal.appendChild(actions);
 
   const body = el('div', 'vehicle-workspace');
   const drawing = el('section', 'vehicle-drawing');
+  if (plan.deck) {
+    const row = el('div', 'vehicle-tools vehicle-decks');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', t('차량의 층', 'Vehicle decks'));
+    const text = el('span', '');
+    text.appendChild(el('span', 'bn-fg-white', plan.deck.name));
+    text.appendChild(el('span', 'muted', ' ' + plan.deck.below));
+    row.appendChild(text);
+    for (const [key, label] of [['<', t('위층', 'Up')], ['>', t('아래층', 'Down')]]) {
+      let control = decks[key];
+      if (!control) {
+        control = button('control-btn vehicle-action', '', null);
+        control.appendChild(el('span', 'bn-fg-yellow', '[' + key + ']'));
+        control.appendChild(el('span', '', ' ' + label));
+      }
+      row.appendChild(control);
+    }
+    drawing.appendChild(row);
+  }
   const tools = el('div', 'vehicle-tools');
   tools.appendChild(el('span', 'bn-fg-lcyan', t('▲ 차량 앞쪽', '▲ Front')));
   const zoomOut = button('control-btn', 'Z −', () => view.move('vehicle_zoom_out'));

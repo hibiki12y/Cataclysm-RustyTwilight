@@ -124,7 +124,7 @@ impl<'a> World<'a> {
 
     /// Put the floor in `dir` among the visited ones, without a visit.
     /// `arrival` is the passable square where the stair or ramp lands.
-    pub(super) fn raise_floor(
+    pub(in crate::world) fn raise_floor(
         &mut self,
         dir: Vertical,
         site: Option<Point>,

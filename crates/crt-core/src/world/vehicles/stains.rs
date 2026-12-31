@@ -75,7 +75,7 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
         return;
     }
     let wet = world.rained(start, u64::from(most));
-    let Some(map) = world.zone_map(&v.zone).filter(|_| wet > 0) else {
+    let Some(map) = world.zone_map(world.sky_zone(v)).filter(|_| wet > 0) else {
         return;
     };
     let outside: Vec<usize> = (0..v.parts.len())

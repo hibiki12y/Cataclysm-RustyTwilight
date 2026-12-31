@@ -179,6 +179,7 @@ impl World<'_> {
                 if self.ownership_enabled() {
                     self.set_vehicle_owner(id, Some("your_followers"))?;
                 }
+                self.raise_decks(id, super::decks::Finish::Worn { fuel, wear: 100 })?;
                 self.stock_vehicles(&[id], plan.seed)?;
                 self.refresh_vehicle_sight();
                 return Ok(true);

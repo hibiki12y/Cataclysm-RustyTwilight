@@ -602,10 +602,13 @@ impl World<'_> {
         self.strike_part(v, data, part, Blow::new(kind, rest, 0));
         let items = self.map.catalog();
         v.limit_charge(data, items);
-        let driven = v.source(data, 2).is_some()
-            && self.berth(v, data) == Some(self.player)
+        let upstairs = v.has_decks()
+            && self.is_aboard(v.id)
+            && self.boarded_vehicle().is_some_and(Vehicle::is_upper_deck);
+        let driven = self.drive_source(v, data, 2).is_some()
+            && (upstairs || self.berth(v, data) == Some(self.player))
             // The last working controls with a seat keep the engine alive.
-            && (!self.rider() || v.seat(data).is_some())
+            && (!self.rider() || self.has_wheel(v, data))
             && (!self.vehicle_hazards_enabled() || v.speed.abs() <= v.rolling_limit(data, items));
         if v.engine_on && !driven {
             v.halt(data, items);

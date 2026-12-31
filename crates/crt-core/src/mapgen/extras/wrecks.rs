@@ -571,7 +571,7 @@ fn crash_origin(center: Point, bounds: [i32; 4], angle: i32) -> Point {
 }
 
 fn crash_builder(site: &mut Site<'_, '_>, group: &str) -> Result<bool> {
-    let vehicles = site.catalog.vehicle_catalog()?;
+    let vehicles = site.vehicles()?;
     let Some(entries) = vehicles.groups().get(group) else {
         return Ok(false);
     };
@@ -1691,6 +1691,7 @@ mod tests {
                 generated: &mut gen,
                 rng: Random(7),
                 around: super::super::Surroundings::default(),
+                wave: crate::Wave::CURRENT,
             };
             guard_post(&mut site, post).unwrap();
             let traps = gen.map.initial_traps();

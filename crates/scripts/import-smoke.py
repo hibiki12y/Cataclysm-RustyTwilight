@@ -165,6 +165,7 @@ CASES = {
     "parasites": (".;2", "!;3!.", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
+    "double_decker": ("]", "[", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
     "mount_push": ("]n", "]y", ["--seed", "42"]),
     "mount_aligned": ("", "]", ["--seed", "42"]),
@@ -333,6 +334,25 @@ def check_coolers(initial, continued):
         raise RuntimeError(
             "individual cooler switches changed the wrong cargo or power draw"
         )
+
+
+def check_double_decker(initial, continued):
+    """The stairs of the bus lead up over open air and back to the same square."""
+    for report, z in [(initial, 1), (continued, 0)]:
+        if report["bn_import"]["current_position"] != [-6, -6, z]:
+            raise RuntimeError("the vehicle stairs led to a wrong square")
+        lower, upper = report["vehicles"]
+        if not (
+            len(lower["parts"]) == len(upper["parts"]) == 16
+            and lower["origin"] == upper["origin"]
+            and lower["facing"] == upper["facing"]
+            and lower["zone"] != upper["zone"]
+            and upper["systems"]["deck"]["base"] == lower["id"]
+            and [len(hold["items"]) for hold in upper["holds"]] == [1] + [0] * 6
+        ):
+            raise RuntimeError("the decks of the bus or their cargo changed")
+    if (initial["elapsed_moves"], continued["elapsed_moves"]) != (100, 200):
+        raise RuntimeError("the vehicle stairs changed their cost")
 
 
 def check_follower(initial, continued):
@@ -3044,6 +3064,8 @@ def check_world(binary, data, directory, source, log=print):
         check_tailor(initial, continued)
     if name == "coolers":
         check_coolers(initial, continued)
+    if name == "double_decker":
+        check_double_decker(initial, continued)
     if name == "modifiers":
         early = {e["id"]: e for e in initial["tactics"]["native_modifiers"]}
         late = {e["id"]: e for e in continued["tactics"]["native_modifiers"]}

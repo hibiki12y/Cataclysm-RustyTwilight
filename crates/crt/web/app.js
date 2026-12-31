@@ -6,9 +6,9 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg19';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg19';
-import { GoalClock, LIT, renderGoals } from './goals.js?v=cg19';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg20';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg20';
+import { GoalClock, LIT, renderGoals } from './goals.js?v=cg20';
 import {
   OPTION_TABS,
   buildActionMenuItems,
@@ -37,7 +37,7 @@ import {
   resetTravelDialog,
   scrollSheetText,
   turnTextPage,
-} from './panels.js?v=cg19';
+} from './panels.js?v=cg20';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -100,9 +100,9 @@ import {
   zoomPixels,
   zoomScale,
   showColors,
-} from './protocol.js?v=cg19';
-import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg19';
-import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg19';
+} from './protocol.js?v=cg20';
+import { MapRenderer, REDRAW_MS, reprojectPan } from './renderer.js?v=cg20';
+import { drawPixelMinimap, moveSidebarCursor, SIDEBAR_PANELS } from './sidebar.js?v=cg20';
 
 const els = {
   appShell: document.getElementById('app'),

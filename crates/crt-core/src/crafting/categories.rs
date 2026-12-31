@@ -5,7 +5,7 @@ use crate::catalog::optional;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecipeCategory {
     pub id: String,
     pub subcategories: Vec<String>,

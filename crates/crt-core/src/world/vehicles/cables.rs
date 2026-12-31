@@ -76,6 +76,9 @@ pub(super) struct Cables {
     /// topology until a cable is attached, removed or dropped on departure.
     #[serde(skip)]
     index: OnceLock<Arc<CableIndex>>,
+    /// The decks of one vehicle share their power without a cable.
+    #[serde(skip)]
+    joins: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Default)]
@@ -86,18 +89,19 @@ struct CableIndex {
 }
 
 impl CableIndex {
-    fn build(links: &[VehicleCable]) -> Self {
+    fn build(joins: &[[u32; 2]], links: &[VehicleCable]) -> Self {
         let mut index = Self::default();
-        for link in links {
-            let last = link.a.max(link.b) as usize;
-            if last > MAX_VEHICLES || link.a == 0 || link.b == 0 {
+        let cables = links.iter().map(|link| [link.a, link.b]);
+        for [a, b] in joins.iter().copied().chain(cables) {
+            let last = a.max(b) as usize;
+            if last > MAX_VEHICLES || a == 0 || b == 0 {
                 continue;
             }
             if index.neighbors.len() <= last {
                 index.neighbors.resize_with(last + 1, Vec::new);
             }
-            index.neighbors[link.a as usize].push(link.b);
-            index.neighbors[link.b as usize].push(link.a);
+            index.neighbors[a as usize].push(b);
+            index.neighbors[b as usize].push(a);
         }
         let mut seen = vec![false; index.neighbors.len()];
         index.group.resize(seen.len(), usize::MAX);
@@ -139,11 +143,11 @@ impl CableIndex {
 impl Cables {
     fn index(&self) -> &CableIndex {
         self.index
-            .get_or_init(|| Arc::new(CableIndex::build(&self.links)))
+            .get_or_init(|| Arc::new(CableIndex::build(&self.joins, &self.links)))
     }
 
     pub(super) fn members(&self, id: u32) -> Option<&[u32]> {
-        if self.links.is_empty() {
+        if self.links.is_empty() && self.joins.is_empty() {
             return None;
         }
         let index = self.index();
@@ -152,7 +156,7 @@ impl Cables {
     }
 
     pub(super) fn components(&self) -> &[Vec<u32>] {
-        if self.links.is_empty() {
+        if self.links.is_empty() && self.joins.is_empty() {
             &[]
         } else {
             &self.index().components
@@ -202,6 +206,15 @@ impl VehicleCable {
 }
 
 impl State {
+    /// Call after the decks of a vehicle change.
+    pub(super) fn join_decks(&mut self) {
+        let joins = self.joined_decks();
+        if let Some(cables) = self.cables.as_mut().filter(|c| c.joins != joins) {
+            cables.joins = joins;
+            cables.index.take();
+        }
+    }
+
     pub(super) fn tows(&self) -> &[TowLine] {
         self.cables.as_ref().map_or(&[], |c| &c.tows)
     }
@@ -285,6 +298,7 @@ impl World<'_> {
             grid: vec![],
             entries: vec![],
             index: OnceLock::new(),
+            joins: vec![],
         });
         Ok(())
     }
@@ -357,6 +371,10 @@ impl World<'_> {
     /// the one that will pull.
     fn tow_options(&self, v: &Vehicle) -> Vec<CableOption> {
         let mut result = Vec::new();
+        // The line moves the lowest deck, which has the wheels.
+        if v.is_upper_deck() {
+            return result;
+        }
         let beside =
             |at: Point| self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1;
         if let Some(line) = self.vehicle_tows().iter().find(|t| t.involves(v.id)) {
@@ -404,6 +422,7 @@ impl World<'_> {
         let taken = |id| self.vehicle_tows().iter().any(|t| t.involves(id));
         for remote in self.vehicles().filter(|b| {
             b.id != v.id
+                && !b.is_upper_deck()
                 && b.zone == v.zone
                 && b.speed == 0
                 && b.folded_item.is_none()
@@ -552,10 +571,16 @@ impl World<'_> {
     }
 
     pub fn vehicle_has_cables(&self, id: u32) -> bool {
-        self.fleet
-            .as_ref()
-            .and_then(|f| f.state.cables.as_ref())
-            .is_some_and(|c| c.members(id).is_some() || c.grid.iter().any(|g| g.vehicle == id))
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        // What joins the decks of one vehicle is no cable.
+        fleet.state.cables.as_ref().is_some_and(|c| {
+            fleet.state.decks(id).any(|v| {
+                c.links.iter().any(|link| link.a == v.id || link.b == v.id)
+                    || c.grid.iter().any(|g| g.vehicle == v.id)
+            })
+        })
     }
 
     /// The local clip must be reachable. For each other parked chassis,
@@ -748,6 +773,21 @@ impl World<'_> {
     /// UNMOUNT_ON_MOVE drops one spool at the departing mount, including
     /// on a zone crossing. Remove the remote end before drawing power again.
     pub(in crate::world) fn shed_vehicle_cables(&mut self, id: u32) -> Vec<u64> {
+        let Some(v) = self.vehicle(id) else {
+            return vec![];
+        };
+        if !v.has_decks() {
+            return self.shed_deck_cables(id);
+        }
+        let ids = self.deck_ids(id);
+        let mut shed = Vec::new();
+        for deck_id in ids {
+            shed.extend(self.shed_deck_cables(deck_id));
+        }
+        shed
+    }
+
+    fn shed_deck_cables(&mut self, id: u32) -> Vec<u64> {
         let Some(v) = self.vehicle(id).filter(|_| self.vehicle_has_cables(id)) else {
             return vec![];
         };

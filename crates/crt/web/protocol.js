@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg19';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg20';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -718,6 +718,11 @@ export function detectStairUnderPlayer(scene, direction) {
   }
   const targetGlyph = direction === 'down' ? '>' : '<';
   const ids = Array.isArray(scene.ids) ? scene.ids : [];
+  // Stairs and ladders between the decks of a vehicle. The server says why
+  // when one of them leads nowhere.
+  const part = ids[(cell.vehicle ?? cell.contents?.vehicle)?.part];
+  if (typeof part === 'string' && (part.startsWith('vehicle_ladder')
+    || part === (direction === 'down' ? 'vehicle_stair_landing' : 'vehicle_stairs'))) return true;
   for (const sprite of [cell.terrain, cell.furniture]) {
     if (!sprite) continue;
     if (sprite.glyph === targetGlyph) return true;
@@ -1297,13 +1302,29 @@ const ISO_STEPS = Object.freeze({ 8: '9', 9: '6', 6: '3', 3: '2', 2: '1', 1: '4'
 
 const VEHICLE_VIEW_KEYS = Object.freeze({
   z: 'vehicle_zoom_in', Z: 'vehicle_zoom_out',
-  '-': 'vehicle_parts_up', '=': 'vehicle_parts_down', '<': 'vehicle_parts_up', '>': 'vehicle_parts_down',
+  '-': 'vehicle_parts_up', '=': 'vehicle_parts_down', '^': 'vehicle_parts_up', V: 'vehicle_parts_down',
+  '<': 'vehicle_parts_up', '>': 'vehicle_parts_down',
   '[': 'vehicle_summary_up', ']': 'vehicle_summary_down', '{': 'vehicle_summary_up', '}': 'vehicle_summary_down',
 });
-const VEHICLE_WORK_KEYS = new Set('eairomfdspwc');
+const VEHICLE_WORK_KEYS = new Set('eairomfdspwc<>');
+// LEVEL_UP and LEVEL_DOWN of BN. Without decks < and > still scroll the parts.
+const VEHICLE_DECK_KEYS = Object.freeze({ '<': '<', '>': '>', PageUp: '<', PageDown: '>' });
 
 export function inspectingVehicle(list) {
   return list?.id === 'vehicle-inspection' && Boolean(list.vehicle_plan) && !list.edit;
+}
+
+// The deck in view. Its outline shows the squares of the deck below that have
+// no part here, so none of them can hide or replace a mount.
+function deckView(deck, taken) {
+  if (typeof deck?.name !== 'string' || typeof deck.below !== 'string') return null;
+  const drawn = new Set(taken);
+  const outline = (Array.isArray(deck.outline) ? deck.outline.slice(0, 512) : []).filter(at => {
+    if (!Array.isArray(at) || !at.every(Number.isSafeInteger) || at.length !== 2 || drawn.has(at.join())) return false;
+    drawn.add(at.join());
+    return true;
+  });
+  return { name: deck.name, below: deck.below, outline };
 }
 
 // Match each spot on the front-up diagram to the server's physical row.
@@ -1348,13 +1369,17 @@ export function vehiclePlan(list) {
       }
     }
   }
-  return { name: plan.name, summary: plan.summary, mounts, selected, actions };
+  return { name: plan.name, summary: plan.summary, mounts, selected, actions, deck: deckView(plan.deck, seen) };
 }
 
 function vehicleKey(key, event, list) {
   if (['Escape', 'q', 'Q', ' '].includes(key)) return event.repeat ? null : press('esc');
   const plan = vehiclePlan(list);
   if (!plan) return null;
+  if (plan.deck && Object.hasOwn(VEHICLE_DECK_KEYS, key)) {
+    const step = plan.actions.find(action => action.key === VEHICLE_DECK_KEYS[key]);
+    return step && !event.repeat ? command(step.pick) : null;
+  }
   if (Object.hasOwn(VEHICLE_VIEW_KEYS, key)) return local(VEHICLE_VIEW_KEYS[key]);
   if (Object.hasOwn(MAP_DIGITS, key)) {
     // The plan axes are independent of the world's isometric projection.

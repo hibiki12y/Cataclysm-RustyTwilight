@@ -2448,13 +2448,16 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                         hazard::check(hazard, &data)?;
                     }
                     let setup_game = |options: Start<'_>| -> Result<Session<'_>> {
-                        let imported = compatibility.read_import(&data)?;
+                        let mut imported = compatibility.read_import(&data)?;
                         let is_import = imported.is_some();
                         let mut game = Start {
                             bn_import: imported.as_ref(),
                             ..options
                         }
                         .prepare(&data, maps)?;
+                        if let Some(save) = &mut imported {
+                            save.send_upstairs(&mut game.world, maps);
+                        }
                         // BN reports the fault data that it cannot use.
                         if let Some(recipes) = game.recipes() {
                             for (id, why) in &recipes.fault_errors {

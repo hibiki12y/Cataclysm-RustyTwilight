@@ -17,7 +17,7 @@ use crate::{
         death::KillCredit,
         gates,
     },
-    AttackReport, Combatant, Direction, HitResult, Point, MOVES_PER_TURN,
+    AttackReport, Combatant, Direction, HitResult, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 
 /// Parked places that get turns, the nearest first.
@@ -72,6 +72,31 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The floor below a running vehicle does not stop while the survivor is
+    /// on one of its upper decks.
+    fn follow_ride(&mut self) {
+        let Some(ground) = self.ride_below().map(|v| v.zone.clone()) else {
+            return;
+        };
+        if self.zones.parked.contains_key(&ground) {
+            self.begin_missing_clock(ground);
+        }
+    }
+
+    fn begin_missing_clock(&mut self, ground: String) {
+        if !self.offscreen_runs() {
+            return;
+        }
+        let ticked = floor_second(self.elapsed_moves);
+        if let Some(state) = &mut self.lifecycle {
+            let clock = state.offscreen.entry(ground).or_insert(Offscreen {
+                ticked,
+                left: OFFSCREEN_TURNS,
+            });
+            clock.left = OFFSCREEN_TURNS;
+        }
+    }
+
     /// Turns that a parked place may still run before the next visit.
     pub fn offscreen_turns_left(&self, zone: &str) -> Option<u32> {
         let state = self.lifecycle.as_ref()?;
@@ -119,6 +144,7 @@ impl<'a> World<'a> {
     /// Run every second that has passed up to `until`.
     pub(in crate::world) fn advance_offscreen(&mut self, until: u64) {
         let until = floor_second(until);
+        self.follow_ride();
         let due = self
             .lifecycle
             .as_ref()
@@ -254,6 +280,26 @@ impl<'a> World<'a> {
             })
     }
 
+    /// The nearest square of the running vehicle that carries the survivor
+    /// upstairs, if this monster hunts them and sees that square.
+    fn offscreen_ride(&self, index: usize) -> Option<Point> {
+        let ride = self.ride_below().filter(|v| v.zone == self.active_zone())?;
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        let sight = def.vision_day.max(def.vision_night);
+        let away = |p: &Point| (gap(actor.position, *p), p.y, p.x);
+        ride.parts
+            .iter()
+            .filter_map(|p| ride.position(p.offset))
+            .min_by_key(away)
+            .filter(|&p| {
+                let far = gap(actor.position, p);
+                (2..=sight).contains(&far)
+                    && actor.attitude_at_distance(far, false) == MonsterAttitude::Attack
+                    && self.map.sees(actor.position, p)
+            })
+    }
+
     fn offscreen_act(&mut self, slot: usize, pursuing: &[usize], at: u64) {
         let Some(index) = self.monster_index(slot) else {
             return;
@@ -286,6 +332,13 @@ impl<'a> World<'a> {
         let fixed = self.zombies[index].has_monster_flag("IMMOBILE")
             || self.zombies[index].has_monster_flag("STATIONARY");
         let Some(enemy) = self.offscreen_enemy(index, pursuing, at) else {
+            // The survivor upstairs is out of reach, but not the vehicle.
+            if let Some(ride) = self.offscreen_ride(index).filter(|_| !fixed) {
+                let step = self
+                    .pursuit_step(&self.zombies[index], ride)
+                    .filter(|&(p, _)| self.offscreen_step(index, p).is_some());
+                return self.offscreen_move(index, step);
+            }
             // BN stumbles one turn in ten.
             if fixed || !self.zombies[index].spend(MOVES_PER_TURN) {
                 return false;

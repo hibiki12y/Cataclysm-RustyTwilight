@@ -91,7 +91,13 @@ impl GoalPanel {
             of: CHAPTERS.len(),
             goals: goals.collect(),
             text,
-            hints: now.map_or_else(Vec::new, |goal| goal.hints.map(tr).to_vec()),
+            hints: now.map_or_else(Vec::new, |goal| {
+                goal.hints
+                    .map(tr)
+                    .into_iter()
+                    .filter(|hint| !hint.is_empty())
+                    .collect()
+            }),
             level: PATIENCE.iter().filter(|&&n| course.idle >= n).count(),
             action: now.and_then(|goal| Some(goal.action?(&scene))),
             mark: mark.and_then(shown),

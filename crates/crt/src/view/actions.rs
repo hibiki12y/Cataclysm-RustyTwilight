@@ -1265,6 +1265,9 @@ impl Language {
                     ('g', tr("운전", "Drive")),
                 ];
                 if game.vehicle.input == crate::controls::VehicleInput::Extend {
+                    if world.vehicle_decks_enabled() {
+                        buttons.push(('^', tr("위층", "Deck above")));
+                    }
                     buttons.extend([
                         ('>', tr("다음 부품", "Next part")),
                         ('/', tr("부품 ID", "Part ID")),

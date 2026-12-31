@@ -169,7 +169,7 @@ pub struct Recovery {
     pub lost_to_damage: u32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Repair {
     materials: BTreeSet<String>,
     pub skill: String,

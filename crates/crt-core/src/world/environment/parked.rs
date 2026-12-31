@@ -436,7 +436,7 @@ impl World<'_> {
     }
 
     /// Record the last evaluated time of a newly parked zone.
-    pub(super) fn note_parked_zone(&mut self, zone: &str, at: u64) {
+    pub(in crate::world) fn note_parked_zone(&mut self, zone: &str, at: u64) {
         if !self.in_wave(gates::SM_PARKED_FIELDS) {
             return;
         }
@@ -446,7 +446,7 @@ impl World<'_> {
     }
 
     /// Remove the parked timestamp when the player returns to `zone`.
-    pub(super) fn clear_parked_timestamp(&mut self, zone: &str) {
+    pub(in crate::world) fn clear_parked_timestamp(&mut self, zone: &str) {
         if let Some(e) = &mut self.environment {
             e.parked_at.remove(zone);
         }
@@ -465,6 +465,20 @@ impl World<'_> {
             .or_insert_with(|| std::sync::Arc::new(Fields::new(map, fuel)));
         std::mem::swap(&mut e.here, std::sync::Arc::make_mut(fields));
         std::sync::Arc::make_mut(e.parked.get_mut(zone).expect("inserted")).refresh_fire();
+    }
+
+    /// The floor of the survivor and `zone` have changed places for a while:
+    /// keep the fields in front under the name of the floor they belong to.
+    pub(in crate::world) fn rename_parked_fields(&mut self, zone: &str, home: &str) {
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        if let Some(fields) = e.parked.remove(zone) {
+            e.parked.insert(home.into(), fields);
+        }
+        if let Some(at) = e.parked_at.remove(zone) {
+            e.parked_at.insert(home.into(), at);
+        }
     }
 
     /// Read-only accessor for tests and snapshot validation.

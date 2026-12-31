@@ -135,6 +135,7 @@ impl BnSave {
         self.native_areas().any(|a| {
             a.fleet
                 .iter()
+                .flat_map(Parked::all_decks)
                 .any(|v| !v.tank_cooling.is_empty() || v.parts.iter().any(|p| p.liquid.is_some()))
         })
     }

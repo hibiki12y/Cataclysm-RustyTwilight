@@ -22,9 +22,10 @@
 // Release 0.219.0 ended at 8be38cb10fef4ecd56d09a43150ea10578b70cd6.
 // Release 0.220.0 ended at 23c04f1c64cd28ad9fd63a31004bbfa40689f5c2.
 // Release 0.221.0 ended at 7181e94070eea727359eb30e3d46cd02331fabd6.
+// Release 0.222.0 ended at cad79c04fc235412542bc8c4368a5a294c8ae0b6.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 15;
+pub const OPEN: u16 = 16;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -337,13 +338,14 @@ pub const UI_SAFE_MODE: u16 = 3; // U02
 pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
 pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution defaults in a new game
-pub const V_FLIGHT: u16 = OPEN; // rotors, wings, balloons and the open air above every place
+pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above every place
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
+pub const VEH_DECKS: u16 = OPEN; // B09, vehicles of several decks (BN 10803)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FUEL_LEAK: u16 = 3; // V17

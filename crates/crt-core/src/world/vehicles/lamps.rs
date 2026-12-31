@@ -199,6 +199,27 @@ impl Vehicle {
     }
 }
 
+impl World<'_> {
+    /// The same switch for the lamps of all decks.
+    pub(super) fn switch_deck_lamps(
+        &mut self,
+        id: u32,
+        data: &VehicleCatalog,
+        powered: bool,
+    ) -> Result<()> {
+        let shone = self.decks(id).any(Vehicle::shines);
+        let mut switched = false;
+        for deck in self.deck_ids(id) {
+            let v = self.vehicle_mut(deck);
+            if v.shines() == shone {
+                switched |= v.switch_lamps(data, powered).is_ok();
+            }
+        }
+        ensure!(switched, "lights unavailable");
+        Ok(())
+    }
+}
+
 fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
     v.parts
         .iter()

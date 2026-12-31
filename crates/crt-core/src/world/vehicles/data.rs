@@ -1,5 +1,6 @@
 //! BN vehicle parts, directional shapes, assembly lists and mapgen groups.
 mod assembly;
+mod decks;
 use crate::{
     catalog::{
         self,
@@ -15,7 +16,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 /// Only few members of the frequent mapgen, ammunition and construction
@@ -139,7 +140,7 @@ const MODEL_FIELDS: &[&str] = &[
     "blueprint",
     "blueprint_origin",
 ];
-const MOUNT_FIELDS: &[&str] = &["x", "y", "part", "parts", "fuel"];
+const MOUNT_FIELDS: &[&str] = &["x", "y", "z", "part", "parts", "fuel"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PartDefinition {
@@ -209,14 +210,22 @@ pub struct Mount {
 #[derive(Clone, Debug, Serialize)]
 pub struct VehiclePrototype {
     pub name: String,
+    /// The lowest deck.
     pub parts: Vec<Mount>,
+    /// The decks above it, from the bottom up.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decks: Vec<Vec<Mount>>,
+    /// The height in the data of the lowest deck.
+    #[serde(skip)]
+    pub(super) lowest: i8,
     #[serde(skip)]
     pub extra: Extra,
 }
 
 impl VehiclePrototype {
     fn check(&self, rules: &Rules) -> Result<()> {
-        for (index, Mount { part, .. }) in self.parts.iter().enumerate() {
+        let mounts = self.parts.iter().chain(self.decks.iter().flatten());
+        for (index, Mount { part, .. }) in mounts.enumerate() {
             ensure!(
                 rules.parts.contains_key(part),
                 "unknown vehicle part {part}"
@@ -227,7 +236,7 @@ impl VehiclePrototype {
     }
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Clone, Debug, Serialize, Default)]
 pub(super) struct Rules {
     pub parts: BTreeMap<String, PartDefinition>,
     pub prototypes: BTreeMap<String, VehiclePrototype>,
@@ -242,6 +251,12 @@ pub(super) struct Rules {
     pub start: Option<Value>,
     #[serde(skip)]
     pub hash: u64,
+    /// The one vehicle of a group that is left without the tall ones.
+    #[serde(skip)]
+    lone: BTreeMap<String, String>,
+    /// See [`VehicleCatalog::of_wave`].
+    #[serde(skip)]
+    flat: OnceLock<Option<VehicleCatalog>>,
 }
 
 #[derive(Clone, Debug)]
@@ -477,8 +492,8 @@ impl PartDefinition {
 }
 
 fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
-    let mut parts = vec![];
-    let mut add = |offset: [i16; 2], entry: &Value| -> Result<()> {
+    let mut parts = decks::Stack::default();
+    let mut add = |offset: [i16; 2], z: i8, entry: &Value| -> Result<()> {
         let part = entry
             .as_str()
             .or_else(|| entry["part"].as_str())
@@ -487,36 +502,29 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
             rules.parts.contains_key(part),
             "unknown vehicle part {part}"
         );
-        parts.push(Mount {
-            part: part.into(),
-            offset,
-            fuel: entry["fuel"].as_str().map(str::to_owned),
-            extra: Extra::of(entry, MOUNT_FIELDS),
-        });
+        parts.add(
+            z,
+            Mount {
+                part: part.into(),
+                offset,
+                fuel: entry["fuel"].as_str().map(str::to_owned),
+                extra: Extra::of(entry, MOUNT_FIELDS),
+            },
+        );
         ensure!(parts.len() <= super::MAX_PARTS, "too many vehicle parts");
         Ok(())
     };
     if let Some(palette) = row["palette"].as_object() {
         let origin = &row["blueprint_origin"];
-        for (y, line) in row["blueprint"]
-            .as_array()
-            .context("missing vehicle blueprint")?
-            .iter()
-            .enumerate()
-        {
-            for (x, ch) in line
-                .as_str()
-                .context("invalid blueprint")?
-                .chars()
-                .enumerate()
-            {
+        for (z, y, line) in decks::blueprint(row)? {
+            for (x, ch) in line.chars().enumerate() {
                 if let Some(entries) = palette.get(&ch.to_string()) {
                     let offset = [
                         x as i64 - origin["x"].as_i64().unwrap_or(0),
                         y as i64 - origin["y"].as_i64().unwrap_or(0),
                     ];
                     for entry in entries.as_array().context("invalid vehicle palette")? {
-                        add([offset[0].try_into()?, offset[1].try_into()?], entry)?;
+                        add([offset[0].try_into()?, offset[1].try_into()?], z, entry)?;
                     }
                 }
             }
@@ -527,18 +535,15 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
             serde_json::from_value(tile["x"].clone())?,
             serde_json::from_value(tile["y"].clone())?,
         ];
+        let z = decks::height(tile)?;
         for part in tile["parts"]
             .as_array()
             .map_or(std::slice::from_ref(tile), Vec::as_slice)
         {
-            add(offset, part)?;
+            add(offset, z, part)?;
         }
     }
-    Ok(VehiclePrototype {
-        name: text(&row["name"]).into(),
-        parts,
-        extra: Extra::of(row, MODEL_FIELDS),
-    })
+    parts.prototype(text(&row["name"]).into(), Extra::of(row, MODEL_FIELDS))
 }
 
 impl VehicleCatalog {
@@ -575,7 +580,7 @@ impl VehicleCatalog {
         }
         for (id, model) in self.prototypes() {
             record(id, &model.extra)?;
-            for mount in &model.parts {
+            for mount in model.parts.iter().chain(model.decks.iter().flatten()) {
                 record(id, &mount.extra)?;
             }
         }
