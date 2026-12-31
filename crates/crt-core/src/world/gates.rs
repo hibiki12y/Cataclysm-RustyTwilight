@@ -450,6 +450,7 @@ pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and
 pub const WAIT_ASKS: u16 = 3; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = 3; // and so does other disturbed work
 pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however far
+pub const WORN_GUN: u16 = OPEN; // firing.rs, ammunition.rs: allow firing and reloading worn WORN_GUN gear (#227)
 pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
