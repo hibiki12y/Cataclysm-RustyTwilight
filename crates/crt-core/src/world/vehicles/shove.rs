@@ -395,11 +395,11 @@ impl<'a> World<'a> {
 
     /// `veh_collision::target_name`: a vehicle, then a creature, then the
     /// ground. `None` for anything that is out of sight.
-    fn seen_obstacle(&self, at: Point) -> Option<Obstacle<'a>> {
+    fn seen_obstacle(&self, at: Point, ignore_vehicle: Option<u32>) -> Option<Obstacle<'a>> {
         if !self.can_see(at) {
             return None;
         }
-        if let Some(v) = self.vehicle_at(at) {
+        if let Some(v) = self.vehicle_at(at).filter(|v| Some(v.id) != ignore_vehicle) {
             return Some(Obstacle::Vehicle(v.id));
         }
         if let Some(npc) = self.npc_at(at) {
@@ -425,7 +425,8 @@ impl<'a> World<'a> {
             Ok(()) => Outcome::Moved,
             Err(refused) => {
                 // It can walk off while the try takes time.
-                let seen = refused.at.and_then(|at| self.seen_obstacle(at));
+                let held = self.vehicle_grab().map(|g| g.vehicle);
+                let seen = refused.at.and_then(|at| self.seen_obstacle(at, held));
                 self.spend_failed_drag(drag, &refused);
                 self.failed_drag = Some(FailedDrag {
                     why: refused.why,
@@ -1350,5 +1351,58 @@ mod tests {
         assert_eq!(str_requirement(1_000_000_000, &[4, 4, 4, 4]), 9);
         assert_eq!(str_requirement(500_000_000, &[]), 50);
         assert_eq!(str_requirement(30_000_000, &[]), 3);
+    }
+
+    /// What: a boat-only craft resting on dry land can be grabbed and dragged
+    /// over passable unoccupied tiles under `VEH_BOAT_DRY_DRAG`, while a wall
+    /// still blocks it and `seen_obstacle` never reports self-collision even
+    /// on pre-gate waves (`#501`).
+    /// Why: rental rafts sit on dry land beside rivers, and `drag_to` called
+    /// `open_square` -> `Ground::Barred` while `seen_obstacle` returned the
+    /// grabbed craft itself.
+    /// How: grab a `kayak` on dry floor, push east on `Wave::CURRENT` (open
+    /// tile then wall) and on `VEH_BOAT_DRY_DRAG - 1`, checking movement and
+    /// `failed_drag().seen`.
+    #[test]
+    fn boat_only_dry_drag_moves_and_never_reports_self_collision() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "kayak", 20);
+        assert!(w
+            .vehicle(id)
+            .unwrap()
+            .is_boat_only(&w.fleet.as_ref().unwrap().data));
+        let (part, west) = west_end(&w, id);
+        w.player = west.neighbor(Direction::West).unwrap();
+        w.grab_vehicle(id, part).unwrap();
+        let before = w.vehicle(id).unwrap().origin;
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.vehicle(id).unwrap().origin.x, before.x + 1);
+
+        let wall_at = w
+            .vehicle(id)
+            .unwrap()
+            .parts
+            .iter()
+            .filter_map(|p| w.vehicle(id).unwrap().position(p.offset))
+            .max_by_key(|p| p.x)
+            .unwrap()
+            .neighbor(Direction::East)
+            .unwrap();
+        ground(&mut w, wall_at, "t_wall");
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Blocked);
+        assert!(!matches!(
+            w.failed_drag().and_then(|f| f.seen.as_ref()),
+            Some(Obstacle::Vehicle(hit)) if *hit == id
+        ));
+
+        let pre = Wave::try_from(gates::VEH_BOAT_DRY_DRAG - 1).unwrap();
+        let (mut old, oid, _) = test_world(pre, "kayak", 20);
+        let (opart, owest) = west_end(&old, oid);
+        old.player = owest.neighbor(Direction::West).unwrap();
+        old.grab_vehicle(oid, opart).unwrap();
+        assert_eq!(old.apply(Action::Step(Direction::East)), Outcome::Blocked);
+        assert!(!matches!(
+            old.failed_drag().and_then(|f| f.seen.as_ref()),
+            Some(Obstacle::Vehicle(hit)) if *hit == oid
+        ));
     }
 }

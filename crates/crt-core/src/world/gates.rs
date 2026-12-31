@@ -411,6 +411,7 @@ pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_ANIMAL_ENGINE: u16 = 30; // animal-only wagons/harnesses start, move, and steer with reins
 pub const VEH_AUTODRIVE: u16 = 3; // V02
+pub const VEH_BOAT_DRY_DRAG: u16 = OPEN; // nudge.rs: allow grabbing and dragging boat-only craft over passable dry land (#501)
 pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
