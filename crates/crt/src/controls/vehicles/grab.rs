@@ -392,4 +392,110 @@ pub(super) mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), moves);
         assert_eq!(at(&resumed(&game), id).y, car.y + 1);
     }
+
+    /// What: pressing `G` in an imported BN world opens the grab list for both
+    /// movable furniture and vehicles, pushes/pulls them, and releases them on
+    /// a second `G`, while omitting fixed furniture.
+    /// Why: `controls.rs` only bound `G` when `scenario_world()` was true, so
+    /// imported BN saves (`imported_world() == true`, `scenario_world() ==
+    /// false`) ignored or misrouted `G`.
+    /// How: import a BN dirt yard with a dresser to the east, a fixed bed to
+    /// the west, and a bicycle two squares south; drive both grabs through `G`,
+    /// save/reload with `resumed`, and replay the recorded command history.
+    #[test]
+    fn the_grab_key_works_for_furniture_and_vehicles_in_imported_bn_worlds() {
+        let start = || {
+            let map = json!({
+                "terrain": [["t_dirt", 144]],
+                "furniture": [[6, 5, "f_dresser"], [4, 5, "f_bed"]],
+            });
+            let mut mission = imported(map, |_| {});
+            let here = mission.world.player();
+            let bike = mission
+                .world
+                .spawn_vehicle(
+                    "bicycle",
+                    Point {
+                        x: here.x,
+                        y: here.y + 1,
+                    },
+                    East,
+                    0,
+                )
+                .unwrap();
+            (mission, bike)
+        };
+        let (mission, bike) = start();
+        let here = mission.world.player();
+        let mut game = Session::new(mission);
+        assert!(!game.mission.scenario_world());
+        assert!(game.mission.imported_world());
+
+        // Open grab list via `G`, check both bicycle and dresser appear and bed does not.
+        game.key('G').unwrap();
+        assert_eq!(game.panel().unwrap().id, "vehicle-handling");
+        for frame in frames(&game) {
+            assert!(
+                frame.contains("dresser") || frame.contains("서랍장"),
+                "{frame}"
+            );
+            assert!(
+                frame.contains("손으로 잡기") || frame.contains("Grab"),
+                "{frame}"
+            );
+            assert!(!frame.contains("침대 (") && !frame.contains("bed ("));
+        }
+        // Choose the bicycle row (first), verify push/pull and release via `G`.
+        game.key('.').unwrap();
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(
+            game.mission.world.vehicle_grab().map(|g| g.vehicle),
+            Some(bike)
+        );
+        let bike_origin = at(&game, bike);
+        game.key('s').unwrap();
+        assert_eq!(game.mission.world.player().y, here.y + 1);
+        assert_eq!(at(&game, bike).y, bike_origin.y + 1);
+        game = resumed(&game);
+        game.key('G').unwrap();
+        assert!(game.mission.world.vehicle_grab().is_none());
+        assert_eq!(game.mode, Mode::Move);
+
+        // Return north, open grab list via `G`, select the dresser, push it, and release via `G`.
+        game.key('w').unwrap();
+        assert_eq!(game.mission.world.player(), here);
+        game.key('G').unwrap();
+        let list = crate::view::panels::current(&game, Language::En).unwrap();
+        let dresser_row = list
+            .rows
+            .iter()
+            .position(|r| r.cells.iter().any(|c| c.contains("dresser")))
+            .unwrap();
+        for _ in 0..dresser_row {
+            game.key('j').unwrap();
+        }
+        game.key('.').unwrap();
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(
+            game.mission.world.held_furniture().map(|(side, _)| side),
+            Some(East)
+        );
+        game = resumed(&game);
+        game.key('d').unwrap();
+        assert_eq!(game.mission.world.player().x, here.x + 1);
+        assert_eq!(
+            game.mission
+                .world
+                .furniture_grab()
+                .map(|(p, def)| (p.x, def.id.as_str())),
+            Some((here.x + 2, "f_dresser"))
+        );
+        game.key('G').unwrap();
+        assert!(game.mission.world.held_furniture().is_none());
+        assert_eq!(game.mode, Mode::Move);
+
+        let mut replayed = Session::new(start().0);
+        replayed.replay(game.commands()).unwrap();
+        crate::client::tests::assert_same(&game, &replayed, "replayed imported BN grabs");
+    }
 }
