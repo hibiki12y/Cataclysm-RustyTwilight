@@ -21,6 +21,7 @@ pub(crate) fn scenario_section<'a>(
     around: &Neighbors,
     seed: u64,
     wave28: bool,
+    crater_highway: bool,
 ) -> Result<Option<GeneratedMap<'a>>> {
     if let Some(section) = underground::section(data, id, around, seed)? {
         return Ok(Some(section));
@@ -40,6 +41,10 @@ pub(crate) fn scenario_section<'a>(
         }
         "river_center" => fill(&mut canvas, "t_water_moving_dp")?,
         "hive" if wave28 => hive(&mut canvas, around, &mut rng, &mut rolls)?,
+        "crater" if crater_highway => crater(&mut canvas, around, &mut rng, &mut rolls)?,
+        "hiway_ns" | "hiway_ew" if crater_highway => {
+            highway(&mut canvas, id == "hiway_ew", &mut rng, &mut rolls)?
+        }
         id if id == "river"
             || id.starts_with("river_")
             || matches!(
@@ -396,6 +401,84 @@ fn paint_hive_walls(
     Ok(())
 }
 
+/// BN `mapgen_crater` (`src/mapgen/mapgen_functions.cpp:177-198`): shallow
+/// pit, rock rubble and radiation bounded by non-crater cardinal neighbors,
+/// with `wreckage` loot at 83%.
+fn crater(
+    canvas: &mut Canvas,
+    around: &Neighbors,
+    rng: &mut Random,
+    rolls: &mut SpawnRolls,
+) -> Result<()> {
+    let fac = |dir: usize| {
+        if around.toward(dir) == Some("crater") {
+            0u64
+        } else {
+            6u64
+        }
+    };
+    let [n_fac, e_fac, s_fac, w_fac] = [fac(0), fac(1), fac(2), fac(3)];
+    let rubble = canvas
+        .catalog
+        .furniture("f_rubble_rock")
+        .context("unknown furniture f_rubble_rock")?;
+    for p @ Point { x, y } in points(SIZE) {
+        let inside = rng.below(w_fac + 1) as u16 <= x
+            && rng.below(e_fac + 1) as u16 <= LAST - x
+            && rng.below(n_fac + 1) as u16 <= y
+            && rng.below(s_fac + 1) as u16 <= LAST - y;
+        if inside {
+            paint(canvas, p, "t_pit_shallow")?;
+            let tile = &mut canvas.tiles[index(p, SIZE.0)];
+            tile.furniture = Some(rubble);
+            tile.radiation = (rng.below(5) * rng.below(3)) as u32;
+        } else {
+            paint(canvas, p, "t_region_groundcover")?;
+            canvas.tiles[index(p, SIZE.0)].radiation =
+                (rng.below(3) * rng.below(3) * rng.below(3)) as u32;
+        }
+    }
+    let wreckage: ItemPlacement = serde_json::from_value(json!({
+        "item": "wreckage",
+        "chance": 83,
+        "x": [0, LAST],
+        "y": [0, LAST]
+    }))?;
+    wreckage.roll(None, canvas.catalog, rng, rolls)
+}
+
+/// BN `mapgen_highway` (`src/mapgen/mapgen_functions.cpp:1139-1163`):
+/// groundcover shoulders, `t_railing` guardrails, `t_pavement` lanes with
+/// dashed `t_pavement_y` centerline, rotated 90° for `hiway_ew`, and `road`
+/// litter at 8%. (`default_highway` vehicles spawn outside `GeneratedMap`.)
+fn highway(
+    canvas: &mut Canvas,
+    east_west: bool,
+    rng: &mut Random,
+    rolls: &mut SpawnRolls,
+) -> Result<()> {
+    for p @ Point { x, y } in points(SIZE) {
+        let ter = if !(3..=LAST - 3).contains(&x) {
+            "t_region_groundcover"
+        } else if x == 3 || x == LAST - 3 {
+            "t_railing"
+        } else if (x == HALF - 1 || x == HALF) && y % 4 != 0 {
+            "t_pavement_y"
+        } else {
+            "t_pavement"
+        };
+        let target = if east_west { rotate(p, SIZE, 1) } else { p };
+        paint(canvas, target, ter)?;
+    }
+    let litter: ItemPlacement = serde_json::from_value(json!({
+        "item": "road",
+        "chance": 8,
+        "x": [0, LAST],
+        "y": [0, LAST]
+    }))?;
+    litter.roll(None, canvas.catalog, rng, rolls)
+}
+
 impl Neighbors {
     /// Reuse the river shore painter for straight and curved banks. These have
     /// a fixed shape even if the adjacent section has not been generated yet.
@@ -693,7 +776,7 @@ mod tests {
     };
 
     fn draw(id: &str, around: &Neighbors) -> GeneratedMap<'static> {
-        scenario_section(data(), id, around, 42, true)
+        scenario_section(data(), id, around, 42, true, true)
             .unwrap()
             .unwrap()
     }
@@ -753,7 +836,7 @@ mod tests {
             .with("north_west", "cargo_ship_surface");
         for (id, turns) in [("bridge_north", 0), ("bridge_east", 1)] {
             let placed = maps
-                .scenario_tile(data, id, &around, (42, 0), LabRules::HiveChunks)
+                .scenario_tile(data, id, &around, (42, 0), LabRules::CraterHighway)
                 .unwrap();
             for span in [placed, draw(id, &around)] {
                 for y in 0..=LAST {
@@ -781,9 +864,11 @@ mod tests {
                 assert_eq!(tile(&old, p) == "t_pavement", y >= 4, "{id} {p:?}");
             }
         }
-        assert!(scenario_section(data(), "road_special", &around, 42, true)
-            .unwrap()
-            .is_none());
+        assert!(
+            scenario_section(data(), "road_special", &around, 42, true, true)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// A manhole intersection has exactly one cover where a player can
@@ -941,7 +1026,7 @@ mod tests {
         );
         let surrounded = below.with("north", "mine").with("south", "mine");
         for seed in 0..12 {
-            let drawn = scenario_section(data(), "mine_down", &surrounded, seed, true)
+            let drawn = scenario_section(data(), "mine_down", &surrounded, seed, true, true)
                 .unwrap()
                 .unwrap();
             for slope in ["t_slope_up", "t_slope_down"] {
@@ -1007,5 +1092,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What: `crater` draws shallow pits, rock rubble, radiation and `wreckage`
+    /// items bounded by non-crater neighbors, and `hiway_ns` / `hiway_ew` draw
+    /// groundcover shoulders, guardrails, pavement and rotated centerlines.
+    /// Why: CRT lacked builtin handlers for these BN mapgens (`#272`). How:
+    /// generate isolated and surrounded craters plus both highway orientations
+    /// with fixed seeds.
+    #[test]
+    fn crater_and_highway_draw_bn_layouts() {
+        let isolated = draw("crater", &Neighbors::default());
+        assert!(points(SIZE).any(|p| tile(&isolated, p) == "t_pit_shallow"));
+        assert!(points(SIZE).any(|p| {
+            isolated
+                .map
+                .at(p)
+                .and_then(|c| c.furniture)
+                .is_some_and(|f| f.id == "f_rubble_rock")
+        }));
+        let surrounded = Neighbors::default()
+            .with("north", "crater")
+            .with("east", "crater")
+            .with("south", "crater")
+            .with("west", "crater");
+        let full = draw("crater", &surrounded);
+        assert!(points(SIZE).all(|p| tile(&full, p) == "t_pit_shallow"));
+        assert!(points(SIZE).any(|p| full.map.initial_radiation(p).unwrap_or(0) > 0));
+        let saw_wreck = (0..12).any(|seed| {
+            scenario_section(data(), "crater", &Neighbors::default(), seed, true, true)
+                .unwrap()
+                .unwrap()
+                .spawns
+                .iter()
+                .any(|s| s.kind == crate::mapgen::SpawnKind::Item)
+        });
+        assert!(saw_wreck, "expected crater wreckage loot");
+        for gated in ["crater", "hiway_ns", "hiway_ew"] {
+            assert!(
+                scenario_section(data(), gated, &Neighbors::default(), 42, true, false)
+                    .unwrap()
+                    .is_none(),
+                "{gated} must stay gated for pre-OPEN saves"
+            );
+        }
+
+        let ns = draw("hiway_ns", &Neighbors::default());
+        assert!(matches!(
+            tile(&ns, Point { x: 0, y: 5 }),
+            "t_grass" | "t_dirt"
+        ));
+        assert_eq!(tile(&ns, Point { x: 3, y: 5 }), "t_railing");
+        assert_eq!(tile(&ns, Point { x: LAST - 3, y: 5 }), "t_railing");
+        assert_eq!(tile(&ns, Point { x: HALF, y: 1 }), "t_pavement_y");
+        assert_eq!(tile(&ns, Point { x: HALF, y: 4 }), "t_pavement");
+        assert_eq!(tile(&ns, Point { x: 6, y: 1 }), "t_pavement");
+
+        let ew = draw("hiway_ew", &Neighbors::default());
+        assert!(matches!(
+            tile(&ew, Point { x: 5, y: 0 }),
+            "t_grass" | "t_dirt"
+        ));
+        assert_eq!(tile(&ew, Point { x: 5, y: 3 }), "t_railing");
+        assert_eq!(tile(&ew, Point { x: 5, y: LAST - 3 }), "t_railing");
+        assert_eq!(
+            tile(
+                &ew,
+                Point {
+                    x: LAST - 1,
+                    y: HALF
+                }
+            ),
+            "t_pavement_y"
+        );
+        assert_eq!(
+            tile(
+                &ew,
+                Point {
+                    x: LAST - 4,
+                    y: HALF
+                }
+            ),
+            "t_pavement"
+        );
     }
 }

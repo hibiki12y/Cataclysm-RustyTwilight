@@ -422,6 +422,7 @@ pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes alo
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
 pub const W_CONSOLE_CORE_HACKING: u16 = 3; // W13
+pub const W_CRATER_HIGHWAY_MAPGEN: u16 = OPEN; // crater, hiway_ns, hiway_ew builtin mapgens (#272)
 pub const W_COOKOFF: u16 = 3; // W12
 pub const W_DIG: u16 = 3; // W04
 pub const W_EMIT: u16 = 3; // W19

@@ -26,11 +26,15 @@ pub(crate) enum LabRules {
     Beside,
     /// Wave 28: hive builtin, convention gunshow chunks, wasp and stream chunks.
     HiveChunks,
+    /// Open wave: crater, hiway_ns, and hiway_ew builtin mapgens.
+    CraterHighway,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_HIVE_MAPGEN) {
+        if wave.reaches(gates::W_CRATER_HIGHWAY_MAPGEN) {
+            Self::CraterHighway
+        } else if wave.reaches(gates::W_HIVE_MAPGEN) {
             Self::HiveChunks
         } else if wave.reaches(gates::W_LAB_NEIGHBORS) {
             Self::Beside
@@ -109,9 +113,14 @@ impl MapLibrary {
                 (drawn, turns)
             } else if let Some(drawn) = self.scenario_tower(data, id, seed, facing)? {
                 (drawn, facing)
-            } else if let Some(drawn) =
-                scenario_section(data, terrain, around, seed, labs >= LabRules::HiveChunks)?
-            {
+            } else if let Some(drawn) = scenario_section(
+                data,
+                terrain,
+                around,
+                seed,
+                labs >= LabRules::HiveChunks,
+                labs >= LabRules::CraterHighway,
+            )? {
                 (drawn, facing)
             } else {
                 let (mut drawn, local) = self.special_section(data, id, seed)?;
@@ -287,6 +296,7 @@ mod tests {
             LabRules::of(Wave::of_release("0.235.0").unwrap()),
             LabRules::HiveChunks
         );
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CraterHighway);
         Ok(())
     }
 }
