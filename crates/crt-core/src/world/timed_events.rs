@@ -290,6 +290,24 @@ impl World<'_> {
         }
     }
 
+    /// Settle and remove timed events whose deadline has passed after a debug
+    /// clock jump so the next checkpoint stays reloadable (`#446`).
+    pub(super) fn settle_timed_events(&mut self) {
+        if self.hp == 0 || self.timed_events.queue.is_empty() {
+            return;
+        }
+        let now = self.elapsed_moves / SECOND;
+        let mut i = 0;
+        while let Some(event) = self.timed_events.queue.get(i).cloned() {
+            if event.until <= now {
+                self.timed_events.queue.remove(i);
+                self.end_event(&event);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// The work of every second, the last one included. BN calls it per_turn.
     /// Return true if the event is over before its time.
     fn turn_event(&mut self, event: &TimedEvent, second: u64) -> bool {

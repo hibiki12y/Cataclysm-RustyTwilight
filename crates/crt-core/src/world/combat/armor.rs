@@ -530,7 +530,8 @@ impl World<'_> {
             .map(|row| row.dealt)
             .fold(0, u16::saturating_add);
         self.heat_landed(part, heat, None);
-        report.cap_damage(before);
+        let cap = if self.debug_god_mode() { 0 } else { before };
+        report.cap_damage(cap);
         self.combat_state().record(report);
         struck
     }

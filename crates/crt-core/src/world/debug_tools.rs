@@ -706,9 +706,10 @@ impl<'a> World<'a> {
         let mapgen_source = section
             .map(|s| format!("{} ({},{})", s.map, s.origin.x, s.origin.y))
             .unwrap_or_else(|| self.active_zone().to_owned());
+        let mut seen_bases: BTreeSet<u32> = BTreeSet::new();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for v in self.vehicles() {
-            if v.zone == self.active_zone() && !v.is_upper_deck() {
+            if v.zone == self.active_zone() && seen_bases.insert(v.base()) {
                 *counts.entry(v.prototype.clone()).or_default() += 1;
             }
         }
@@ -1024,6 +1025,10 @@ impl<'a> World<'a> {
     /// the survivor during mapgen/lighting inspection.
     pub fn debug_advance_seconds(&mut self, seconds: u64) -> Result<()> {
         self.ensure_debug_unlocked()?;
+        ensure!(
+            self.active_explosives().is_empty(),
+            "cannot jump time while an explosive fuse is active"
+        );
         let delta = seconds
             .checked_mul(u64::from(MOVES_PER_TURN))
             .context("time jump overflow")?;
@@ -1032,6 +1037,7 @@ impl<'a> World<'a> {
             .checked_add(delta)
             .context("clock overflow")?;
         self.debug_state_mut()?.time_jumped = true;
+        self.settle_timed_events();
         self.debug_refresh_weather();
         self.sight_epoch = self.sight_epoch.wrapping_add(1);
         self.invalidate_visibility();
@@ -1268,6 +1274,135 @@ mod tests {
                 .len(),
             MAX_REVEALED_OVERMAPS
         );
+    }
+
+    /// Checks: `debug_advance_seconds` settles and removes expired timed events
+    /// such as a bank alarm `Wanted` timer so saving immediately after a jump
+    /// stays reloadable (`#446`).
+    /// Why: `restore_timed_events` rejects `until <= now` for a living survivor.
+    /// How: queue a 1800s `Wanted` event, jump +3600s, and verify queue & restore.
+    #[test]
+    fn debug_time_jump_settles_expired_timed_events() {
+        let mut w = test_world_with_vehicle();
+        w.enable_lifecycle(42).unwrap();
+        w.schedule_event(crate::TimedEventKind::Wanted, 1800)
+            .unwrap();
+        let stale = w.timed_events.clone();
+        assert_eq!(w.timed_events().len(), 1);
+        w.debug_advance_seconds(3600).unwrap();
+        assert!(w.timed_events().is_empty());
+        assert!(w.restore_timed_events(&stale).is_err());
+        let settled = w.timed_events.clone();
+        w.restore_timed_events(&settled).unwrap();
+    }
+
+    /// Checks: `debug_advance_seconds` refuses to advance the clock while an
+    /// explosive fuse is active, leaving `elapsed_moves` and `detonate_at` intact
+    /// (`#469`).
+    /// Why: jumping past `detonate_at` fails reload with `invalid explosive or fuse deadline`.
+    /// How: queue a 6s active fuse, attempt +3600s jump, and confirm refusal & state.
+    #[test]
+    fn debug_time_jump_refuses_active_explosive_fuse() {
+        let mut w = test_world_with_vehicle();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.arm_explosive(
+            "grenade_act".to_owned(),
+            w.player,
+            crate::ExplosionStats {
+                damage: 100,
+                radius: 3,
+                fuse: 6,
+                fragment_damage: 0,
+                fragment_range: 0,
+                fragment_type: crate::DamageType::Bullet,
+                fragment_armor_percent: 0,
+            },
+            None,
+        );
+        let err = w.debug_advance_seconds(3600).unwrap_err();
+        assert!(err.to_string().contains("explosive fuse"), "{err}");
+        assert_eq!(w.elapsed_moves(), 0);
+        assert_eq!(w.active_explosives().len(), 1);
+        assert_eq!(w.active_explosives()[0].detonate_at, 600);
+    }
+
+    /// Checks: `give_up_life` kills the survivor even while debug god mode is on,
+    /// while `die_from_needs` still honors god mode (`#443`).
+    /// Why: intentional portal sacrifice must not record `sacrificed: true` on a
+    /// living survivor (BN `src/iexamine.cpp:8250-8253`).
+    /// How: enable injuries and god mode, call both methods, and inspect HP/limbs.
+    #[test]
+    fn portal_sacrifice_bypasses_god_mode_while_needs_honor_it() {
+        let mut w = test_world_with_vehicle();
+        w.enable_injuries().unwrap();
+        assert!(w.debug_toggle_god_mode().unwrap());
+        w.die_from_needs();
+        assert!(w.hp() > 0);
+        w.give_up_life();
+        assert_eq!(w.hp(), 0);
+        assert!(w.injuries().unwrap().parts().all(|(_, part)| part.hp == 0));
+    }
+
+    /// Checks: `debug_mapgen_info` counts distinct base vehicles occupying the
+    /// active floor, including upper decks (`#437`).
+    /// Why: standing on a double-decker bus or ship deck reported `vehicles: none`.
+    /// How: spawn `test_decker`, switch into its upper-deck zone, and inspect.
+    #[test]
+    fn mapgen_info_counts_upper_deck_vehicles() {
+        let mut w = test_world_with_vehicle();
+        w.debug_spawn_vehicle("test_decker", Direction::North)
+            .unwrap();
+        let deck_zone = w
+            .vehicles()
+            .find(|v| v.is_upper_deck())
+            .unwrap()
+            .zone
+            .clone();
+        let prev = w.zones.active.replace(deck_zone);
+        let info = w.debug_mapgen_info();
+        w.zones.active = prev;
+        assert_eq!(info.vehicle_prototypes, vec![("test_decker".to_owned(), 1)]);
+    }
+
+    /// Checks: incoming hits prevented by debug god mode record `0` dealt HP on
+    /// `AttackReport` while preserving hit result, attacker, and body part (`#444`).
+    /// Why: `view/messages.rs` skips `-N HP` when dealt damage is `0`.
+    /// How: enable injuries, combat, and god mode, resolve a bash hit, and inspect.
+    #[test]
+    fn god_mode_reports_zero_dealt_hp_on_prevented_hits() {
+        let mut w = test_world_with_vehicle();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        assert!(w.debug_toggle_god_mode().unwrap());
+        let before = w.injuries().unwrap().part(crate::BodyPart::Torso).hp;
+        let report = crate::AttackReport::new(
+            crate::Combatant::Monster("mon_zombie".to_owned()),
+            crate::Combatant::Player,
+            10,
+            0,
+        );
+        w.resolve_incoming(
+            report,
+            crate::BodyPart::Torso,
+            vec![crate::DamageUnit {
+                kind: crate::DamageType::Bash,
+                amount: 8,
+                penetration: 0,
+            }],
+            false,
+            None,
+            Default::default(),
+        );
+        assert_eq!(
+            w.injuries().unwrap().part(crate::BodyPart::Torso).hp,
+            before
+        );
+        let recorded = w.combat_report().unwrap().attacks.last().unwrap();
+        assert_eq!(recorded.result, crate::HitResult::Hit);
+        assert_eq!(recorded.part, Some(crate::BodyPart::Torso));
+        assert!(recorded.damage.iter().all(|row| row.dealt == 0));
     }
 
     /// Extreme `[cx, cy]` values must be rejected by `DebugMode::validate`,
