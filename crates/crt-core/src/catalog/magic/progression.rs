@@ -257,14 +257,16 @@ impl Catalog {
             super::chains::validate(&mut spells);
             self.load_later_summons(root)?;
             let mut later_effects = effects.clone();
-            if let Some(raw) = self
-                .effect_types
-                .get("magic_sign_exertion")
-                .and_then(|e| e.spell_mods.as_ref())
-            {
-                later_effects
-                    .entry("magic_sign_exertion".to_owned())
-                    .or_insert_with(|| raw.clone());
+            for id in ["magic_sign_exertion", "hardened_senses", "zapped"] {
+                if let Some(raw) = self
+                    .effect_types
+                    .get(id)
+                    .and_then(|e| e.spell_mods.as_ref())
+                {
+                    later_effects
+                        .entry(id.to_owned())
+                        .or_insert_with(|| raw.clone());
+                }
             }
             let pack = Expansion {
                 effects: &later_effects,
@@ -566,8 +568,10 @@ impl Spell {
                         {
                             mods = effects.get(effect_str).context("missing self effect")?;
                         }
-                        "magic_sign_exertion" if later && own => {
-                            mods = effects.get(effect_str).context("missing exertion effect")?;
+                        "magic_sign_exertion" | "hardened_senses" | "zapped" if later && own => {
+                            mods = effects
+                                .get(effect_str)
+                                .context("missing later self effect")?;
                         }
                         _ => return Ok(()),
                     }

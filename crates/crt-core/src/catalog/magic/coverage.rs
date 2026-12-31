@@ -277,25 +277,45 @@ impl Roster {
             Err(e) => return Err(e),
         };
         let mut children = Vec::new();
+        let mut needs_sign_profs = matches!(
+            later.rules.as_ref().expect("resolved").status.as_deref(),
+            Some("hardened_senses" | "zapped")
+        );
         for step in &later.rules.as_ref().expect("resolved").followups {
             let child = spells
                 .get(&step.id)
                 .with_context(|| format!("unknown extra spell {}", step.id))?;
             let mut effect = child.effect;
+            let mut child_rite = None;
             if effect.is_none() {
-                let child = match resolve(child, pack, None) {
-                    Ok(child) => child,
-                    Err(_) if exertion => return Ok(()),
-                    Err(e) => return Err(e).with_context(|| format!("extra spell {}", step.id)),
-                };
-                let rules = child.rules.as_ref().expect("resolved");
-                ensure!(
-                    rules.followups.is_empty(),
-                    "extra spell {} is a list",
-                    step.id
-                );
-                effect = child.effect;
-                children.push(child);
+                if let Some(rite @ Rite::Moves) = self.rites.get(&step.id).filter(|_| exertion) {
+                    let child = resolve(child, pack, Some(rite.clone()))?;
+                    effect = child.effect;
+                    child_rite = Some(rite.clone());
+                    needs_sign_profs = true;
+                    children.push(child);
+                } else {
+                    let child = match resolve(child, pack, None) {
+                        Ok(child) => child,
+                        Err(_) if exertion => return Ok(()),
+                        Err(e) => {
+                            return Err(e).with_context(|| format!("extra spell {}", step.id))
+                        }
+                    };
+                    let rules = child.rules.as_ref().expect("resolved");
+                    ensure!(
+                        rules.followups.is_empty(),
+                        "extra spell {} is a list",
+                        step.id
+                    );
+                    if exertion
+                        && matches!(rules.status.as_deref(), Some("hardened_senses" | "zapped"))
+                    {
+                        needs_sign_profs = true;
+                    }
+                    effect = child.effect;
+                    children.push(child);
+                }
             }
             let known = match effect.expect("resolved") {
                 SpellEffect::Attack(_)
@@ -305,6 +325,7 @@ impl Roster {
                 | SpellEffect::Create
                 | SpellEffect::Noise => true,
                 SpellEffect::Summon => list,
+                SpellEffect::Rite => exertion && matches!(child_rite, Some(Rite::Moves)),
                 _ => false,
             };
             if exertion && !known {
@@ -312,7 +333,9 @@ impl Roster {
             }
             ensure!(known, "extra spell {} cannot be cast", step.id);
         }
-        let since = if exertion {
+        let since = if exertion && needs_sign_profs {
+            crate::world::gates::MAGIC_ARCANA_SIGN_PROFS
+        } else if exertion {
             crate::world::gates::MAGIC_ARCANA_EXERTION
         } else {
             RULES

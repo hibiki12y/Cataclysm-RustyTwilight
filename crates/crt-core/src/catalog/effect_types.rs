@@ -96,7 +96,7 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
     if let Some(entries) = row.get("base_enchantments").and_then(Value::as_array) {
         kind.base_enchantments_raw = entries.clone();
     }
-    if id == "magic_sign_exertion" {
+    if matches!(id, "magic_sign_exertion" | "hardened_senses" | "zapped") {
         kind.spell_mods = Some(row.clone());
     }
     table.insert(id.into(), kind);
