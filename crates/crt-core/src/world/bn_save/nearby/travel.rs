@@ -456,7 +456,11 @@ impl World<'_> {
         let mut elevator_masks = BTreeMap::new();
         let scenario = self.scenario_origin().is_some();
         let skip_shaft = scenario && self.in_wave(crate::world::gates::W_SRCF_ELEVATOR_UNVISITED);
+        let pocket_ok = self.in_wave(crate::world::gates::ITEMS_POCKET_DIMENSION);
         for id in self.visited_zones() {
+            if pocket_ok && self.pocket_boundary(id).is_some() {
+                continue;
+            }
             let map = self.zone_map(id).context("missing BN floor")?;
             let area = map.native.as_ref().context("missing BN origin")?;
             ensure!(

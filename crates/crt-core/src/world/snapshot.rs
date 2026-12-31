@@ -616,12 +616,15 @@ impl<'a> World<'a> {
             self.animal_followers == s.animal_followers,
             "changed BN animal follower rules"
         );
+        let pocket_ok = self.in_wave(super::gates::ITEMS_POCKET_DIMENSION);
         ensure!(
             !native
                 || self
                     .visited_zones()
                     .filter(|id| !self.is_bare_floor(id))
-                    .eq(s.visited_zones().filter(|id| !s.made(id))),
+                    .eq(s.visited_zones().filter(|id| {
+                        !s.made(id) && !(pocket_ok && s.pocket_boundary(id).is_some())
+                    })),
             "changed BN floor set"
         );
         // A save from Wave 14+ without scripts keeps working across data edits
@@ -727,6 +730,13 @@ impl<'a> World<'a> {
                 next.bare_floor_world(&area.id, self.native_zone_origin(&area.id))?
             {
                 made
+            } else if let Some(boundary) = (native && pocket_ok)
+                .then(|| s.pocket_boundary(&area.id))
+                .flatten()
+            {
+                let seed = super::pocket_dim::pocket_zone_seed(&area.id)
+                    .context("invalid pocket zone id")?;
+                super::pocket_dim::build_pocket_map(catalog, boundary, seed)?
             } else if native {
                 self.native_source(&area.id)?
             } else if area.id == initial_zone {
@@ -876,6 +886,12 @@ impl<'a> World<'a> {
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.check_held_drinks()?;
+        let pre_turret_rules = s
+            .vehicles
+            .as_ref()
+            .is_some_and(|v| next.has_broken_stocked_turret(v))
+            .then(|| next.item_rules())
+            .transpose()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.check_footing()?;
         next.validate_companion_orders()?;
@@ -912,10 +928,15 @@ impl<'a> World<'a> {
         next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
         next.restore_animal_work(self, s.animal_work)?;
         next.restore_loot_zones(s.loot_zones.as_ref())?;
-        ensure!(
-            next.item_rules()? == s.item_rules,
-            "saved item rules changed"
-        );
+        if let Some(before) = pre_turret_rules {
+            ensure!(before == s.item_rules, "saved item rules changed");
+            let _ = next.item_rules()?;
+        } else {
+            ensure!(
+                next.item_rules()? == s.item_rules,
+                "saved item rules changed"
+            );
+        }
         #[cfg(feature = "lua")]
         next.restore_lua_session(s.lua_storage.as_ref())?;
         ensure!(

@@ -256,3 +256,146 @@ fn imported_part_contents_ammo_is_visible_and_migrates_once() {
         }]
     );
 }
+
+/// What: `stock_turrets` skips destroyed turret mounts (`hp == 0`) and
+/// `load_turret` refuses to load them (`#484`).
+/// Why: generated Humvees with a broken `mounted_m240` received a gun item and
+/// immediately wrote unloadable turn-zero Overrun saves.
+/// How: build a rig with `"ammo": 100`, break the turret mount, run
+/// `stock_turrets` and `load_turret`, and assert no gun attaches and reload works.
+#[test]
+fn stock_turrets_skips_broken_turret_mounts() {
+    let cars = json!([
+        {"type":"vehicle_part","id":"frame","item":"frame","location":"structure","symbol":"+",
+            "durability":100,"flags":["MOUNTABLE","INITIAL_PART"]},
+        {"type":"vehicle_part","id":"mount","item":"turret_mount","location":"center","symbol":"+",
+            "durability":100,"flags":["TURRET_MOUNT"]},
+        {"type":"vehicle_part","id":"m249","item":"m249","location":"on_turret","symbol":"+",
+            "durability":100,"flags":["TURRET"]},
+        {"type":"vehicle","id":"rig","name":"rig","parts":[
+            {"x":0,"y":0,"parts":["frame"]},
+            {"x":1,"y":0,"parts":["frame","mount",{"part":"m249","ammo":100,"ammo_types":["556"],"ammo_qty":[10,10]}]}]}
+    ]);
+    let cars = VehicleCatalog::from_json(&cars.to_string()).unwrap();
+    let map: MapSpec =
+        serde_json::from_value(json!({"fill_ter":"t_floor","rows":vec![".".repeat(20); 9]}))
+            .unwrap();
+    let mut w = World::new(map.build(data()).unwrap(), Point { x: 2, y: 4 }).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_vehicles(&cars, Calendar::default()).unwrap();
+    let id = w
+        .spawn_vehicle("rig", Point { x: 4, y: 4 }, East, 0)
+        .unwrap();
+    w.vehicle_mut(id).parts[AT.part].hp = 0;
+
+    w.stock_turrets(&[id], 42).unwrap();
+    assert!(w.vehicle(id).unwrap().parts[AT.part]
+        .systems
+        .turret
+        .is_none());
+
+    let round = data().item_kind("556").unwrap();
+    assert!(w
+        .load_turret(AT, round, 10)
+        .expect_err("broken turret must refuse loading")
+        .to_string()
+        .contains("broken turret"));
+
+    let snap = w.snapshot().unwrap();
+    let mut reloaded = World::new(map.build(data()).unwrap(), Point { x: 2, y: 4 }).unwrap();
+    reloaded.set_survivor(Survivor::new(data())).unwrap();
+    reloaded.enable_wave(Wave::CURRENT).unwrap();
+    reloaded.enable_injuries().unwrap();
+    reloaded.enable_combat().unwrap();
+    reloaded.enable_ranged().unwrap();
+    reloaded
+        .enable_vehicles(&cars, Calendar::default())
+        .unwrap();
+    reloaded
+        .restore_snapshot(&snap, |_| unreachable!())
+        .expect("broken empty turret must reload");
+}
+
+/// What: restoring an older save whose destroyed turret (`hp == 0`) still holds
+/// a valid gun discards the gun and clears `systems.turret` cleanly (including
+/// in an inactive parked area), while still rejecting tampered gun references
+/// (`#484`).
+/// Why: affected Overrun and neighboring-road saves failed restore with
+/// `gun on a part that is no working turret`.
+/// How: load `AT`, set `hp = 0`, verify restore clears the mount and allows a
+/// clean re-save (also in a parked zone), then tamper the gun kind and verify
+/// restore still rejects it.
+#[test]
+fn restore_recovers_legacy_broken_stocked_turret_and_rejects_tampered() {
+    let mut w = yard();
+    let round = data().item_kind("556").unwrap();
+    w.load_turret(AT, round, 20).unwrap();
+    assert!(w.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .systems
+        .turret
+        .is_some());
+    let gun_id = w.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .systems
+        .turret
+        .as_ref()
+        .unwrap()
+        .gun;
+    w.vehicle_mut(AT.vehicle).parts[AT.part].hp = 0;
+
+    let snap = w.snapshot().unwrap();
+    let mut recovered = yard();
+    recovered
+        .restore_snapshot(&snap, |_| unreachable!())
+        .expect("legacy broken stocked turret must recover");
+    assert!(recovered.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .systems
+        .turret
+        .is_none());
+    assert!(recovered.cargo_item(gun_id).is_none());
+    let resaved = recovered.snapshot().unwrap();
+    yard()
+        .restore_snapshot(&resaved, |_| unreachable!())
+        .unwrap();
+
+    // Also recover when the broken stocked turret sits in an inactive parked area.
+    let map: MapSpec =
+        serde_json::from_value(json!({"fill_ter":"t_floor","rows":vec![".".repeat(20); 9]}))
+            .unwrap();
+    let mut away = w.clone();
+    away.enter_zone(
+        "other",
+        Some(World::new(map.build(data()).unwrap(), Point { x: 2, y: 4 }).unwrap()),
+    )
+    .unwrap();
+    let away_snap = away.snapshot().unwrap();
+    let mut recovered_away = yard();
+    recovered_away
+        .restore_snapshot(&away_snap, |id| {
+            assert_eq!(id, "other");
+            Ok(World::new(map.build(data()).unwrap(), Point { x: 2, y: 4 }).unwrap())
+        })
+        .expect("inactive parked broken stocked turret must recover");
+    assert!(recovered_away.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .systems
+        .turret
+        .is_none());
+
+    // A tampered gun reference (missing or wrong item id) must still fail restore.
+    let mut tampered = serde_json::to_value(&snap).unwrap();
+    let gun_field = tampered
+        .pointer_mut("/vehicles/vehicles/0/parts/3/systems/turret/gun")
+        .expect("serialized turret gun field");
+    *gun_field = json!(999_999);
+    let tampered_snap = serde_json::from_value(tampered).unwrap();
+    let err = yard()
+        .restore_snapshot(&tampered_snap, |_| unreachable!())
+        .expect_err("tampered broken turret gun must still fail");
+    assert!(
+        err.to_string().contains("working turret"),
+        "unexpected error: {err:#}"
+    );
+}
