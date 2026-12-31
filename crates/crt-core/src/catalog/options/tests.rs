@@ -363,6 +363,7 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
         "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
         "PATHFINDING_RANGE_MULT",
         "RESTOCK_DELAY_MULT",
+        "STATS_THROUGH_KILLS",
     ];
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
         let loaded = small(&[row(name, "string", json!("fast"))]);
@@ -630,4 +631,20 @@ fn item_spawn_rates_take_effect() {
     .unwrap();
     let left = names(&data, &[]);
     assert!(left.iter().all(|name| !name.contains("SPAWN")), "{left:?}");
+}
+
+/// Checks: loading `stats_through_kills` does not report `STATS_THROUGH_KILLS`
+/// as an option without effect. Why: new campaigns read this option to enable
+/// BN stat growth on kills. How: load the shipped mod and inspect `without_effect`.
+#[test]
+fn stats_through_kills_mod_option_is_reported_as_applied() {
+    let index =
+        ModIndex::discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods")).unwrap();
+    let data = index
+        .resolve_existing(&["stats_through_kills"])
+        .unwrap()
+        .load_for_mission()
+        .unwrap();
+    assert_eq!(data.options().bool("STATS_THROUGH_KILLS"), Some(true));
+    assert!(names(&data, &[]).is_empty(), "{:?}", names(&data, &[]));
 }
