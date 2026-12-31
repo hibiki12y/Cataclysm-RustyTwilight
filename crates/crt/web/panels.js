@@ -33,6 +33,7 @@ import {
   isTuiKeybindLine,
   LOCALES,
   lookCursorFocus,
+  MAX_DIARY_EDIT_BYTES,
   MAX_EDIT_BYTES,
   MAX_EDIT_CHARS,
   nearbyChoice,
@@ -2384,16 +2385,20 @@ function composingDraft(input, snapshot) {
 
 function bindEditor(input, apply, snapshot, edit, handlers, counter, preview, clear) {
   const construction = edit === snapshot.construction;
+  const diary = typeof edit.editor === 'string' && edit.editor.startsWith('diary:');
+  const maxBytes = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_BYTES;
+  const maxChars = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_CHARS;
   const charLimit = edit.char_limit ?? (construction ? 100 : null);
   const byteLimit = edit.limit ?? (construction ? 400 : 64);
+  const byteCap = Math.min(byteLimit, maxBytes);
   const previous = edit.text ?? edit.filter;
   editorSources.set(input, { editor: edit.editor, previous });
   const validate = () => {
     const bytes = utf8ByteLength(input.value);
-    const chars = charLimit == null ? null : Array.from(input.value).length;
-    if (counter) counter.textContent = charLimit == null ? bytes + '/' + byteLimit : chars + '/' + charLimit;
-    const invalid = bytes > Math.min(byteLimit, MAX_EDIT_BYTES) || UNPRINTABLE.test(input.value) ||
-      (charLimit != null && chars > charLimit);
+    const chars = Array.from(input.value).length;
+    if (counter) counter.textContent = charLimit == null ? bytes + '/' + byteCap : chars + '/' + charLimit;
+    const invalid = bytes > byteCap || UNPRINTABLE.test(input.value) ||
+      chars > (charLimit ?? maxChars);
     input.setAttribute('aria-invalid', String(invalid));
     const locked = Boolean(input.disabled || input.dataset?.composing || submittedEdits.get(snapshot) === edit);
     apply.disabled = locked || invalid;
@@ -2471,7 +2476,8 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'edit-input';
-    input.maxLength = MAX_EDIT_CHARS;
+    const diary = typeof list.edit.editor === 'string' && list.edit.editor.startsWith('diary:');
+    input.maxLength = list.edit.char_limit ?? (diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_CHARS);
     input.value = keepValue !== null ? keepValue : list.edit.text;
     input.disabled = !canMutate;
     input.setAttribute('aria-label', list.edit.label);
