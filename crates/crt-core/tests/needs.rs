@@ -417,3 +417,22 @@ fn meal_preview_includes_caps_without_rolling_for_contamination() {
     assert_eq!(w.needs().unwrap().stomach_kcal, last.stomach_kcal);
     assert!(w.after_consuming(id).is_none());
 }
+
+/// What: a new wave-24 survivor starts at thirst 1 (Hydrated) instead of 0
+/// (Turgid), while older waves keep thirst 0. Why: Bright Nights runs
+/// `u.process_turn()` inside `start_game()`, ticking `update_needs` once at
+/// spawn. How: compare `enable_needs()` with and without `Wave::CURRENT`.
+#[test]
+fn new_wave_survivor_starts_hydrated() {
+    let data = fixture(vec![]);
+    let legacy = game(&data);
+    assert_eq!(legacy.needs().unwrap().thirst, 0);
+
+    let mut current = bare(&data);
+    current.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    current.seed_combat(42);
+    current.set_survivor(Survivor::new(&data)).unwrap();
+    current.enable_injuries().unwrap();
+    current.enable_needs().unwrap();
+    assert_eq!(current.needs().unwrap().thirst, 1);
+}

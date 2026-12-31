@@ -489,6 +489,9 @@ impl World<'_> {
         if self.in_wave(super::gates::SM_SLEEP) {
             self.map.catalog().check_mutation_traits()?;
         }
+        if self.in_wave(super::gates::SM_START_THIRST) {
+            needs.thirst = 1;
+        }
         self.needs = Some(needs);
         self.resize_reserve();
         Ok(())

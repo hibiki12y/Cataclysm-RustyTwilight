@@ -393,10 +393,11 @@ fn heroin_weed_and_meth() {
     let meth = give(&mut w, "meth");
     let t = w.elapsed_moves();
     let kcal = w.needs().unwrap().stored_kcal;
+    let thirst = w.needs().unwrap().thirst;
     assert!(matches!(w.apply(Consume(meth)), Outcome::Consumed(_)));
     assert_eq!(w.elapsed_moves() - t, 500);
     assert_eq!(w.needs().unwrap().stored_kcal, (kcal + 1000).min(17500));
-    assert_eq!(w.needs().unwrap().thirst, -100);
+    assert_eq!(w.needs().unwrap().thirst, (thirst - 100).max(-100));
     assert!(effect_left(&w, "meth").is_some());
 }
 
