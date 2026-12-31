@@ -104,6 +104,15 @@ fn targets(world: &World, cursor: AimCursor) -> Vec<Point> {
     }
     if reach {
         targets.retain(|&(at, _)| world.weapon_reaches(at) && world.reach_line(at).stop.is_none());
+    } else if scenario {
+        // Keep auto-targeting inside weapon/throw range (#389).
+        targets.retain(|&(at, _)| match thrown {
+            Some(id) => !matches!(
+                world.throw_preview(id, at),
+                Err(Outcome::OutOfRange | Outcome::TooHeavy | Outcome::CannotThrow)
+            ),
+            None => !matches!(world.shot_preview(at), Err(Outcome::OutOfRange)),
+        });
     }
     targets.sort_unstable_by_key(|&(point, hostile)| {
         let dx = u64::from(point.x.abs_diff(here.x));
@@ -378,16 +387,31 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str("*m*");
                 self.commit_setting();
-                let mode_label = self
-                    .mission
-                    .world
+                let world = &self.mission.world;
+                let (ko_label, en_label) = match world
                     .firing_weapon_id()
-                    .and_then(|id| self.mission.world.fire_mode(id))
-                    .unwrap_or("default");
+                    .and_then(|id| world.selected_auxiliary(id))
+                {
+                    Some(aux) => (
+                        crate::view::Language::Ko
+                            .item_name_of(world, aux.kind)
+                            .to_owned(),
+                        crate::view::Language::En
+                            .item_name_of(world, aux.kind)
+                            .to_owned(),
+                    ),
+                    None => {
+                        let mode_label = world
+                            .firing_weapon_id()
+                            .and_then(|id| world.fire_mode(id))
+                            .unwrap_or("default");
+                        (mode_label.to_owned(), mode_label.to_owned())
+                    }
+                };
                 self.notice = Some(super::Notice::Kept(crate::messages::Message::new(
                     crate::view::marks::Tone::Good,
-                    &format!("사격 방식: {mode_label}"),
-                    &format!("Fire mode: {mode_label}"),
+                    &format!("사격 방식: {ko_label}"),
+                    &format!("Fire mode: {en_label}"),
                 )));
             }
             'o' if cursor.shoots() && world.can_switch_aim_ammo() => {

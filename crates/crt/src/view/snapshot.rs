@@ -742,6 +742,8 @@ pub(crate) struct AimInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recoil: Option<u32>,
     pub distance: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_range: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1190,7 +1192,7 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
         if let Some(gun) = world.wielded_ranged() {
             let selected = weapon_id.and_then(|id| world.selected_auxiliary(id));
             let (part, kind, ammo, dry) = match selected {
-                Some(aux) => (
+                Some(ref aux) => (
                     Some(aux.mod_id),
                     aux.kind,
                     format!("{}/{}", aux.rounds, aux.capacity),
@@ -1203,7 +1205,11 @@ fn build_wielded(game: &Session, view: &View) -> Option<WieldedInfo> {
                     gun.ammo.is_none(),
                 ),
             };
-            let fire_mode = world.wielded_fire_mode().map(str::to_owned);
+            let fire_mode = if selected.is_some() {
+                None
+            } else {
+                world.wielded_fire_mode().map(str::to_owned)
+            };
             return Some(WieldedInfo {
                 name: view.name_of(&game.mission, part, kind).to_string(),
                 ranged: true,
@@ -2161,14 +2167,28 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         });
         (name, None, None)
     } else if let Some(gun) = world.wielded_ranged() {
-        let wname = view
-            .name_of(&game.mission, world.weapon_instance(), gun.weapon)
-            .to_string();
-        let ammo_text = view.ammo_text(world, &gun, false);
-        let mode = world
-            .wielded_fire_mode()
-            .map(|m| fire_mode_label(view.language, m).to_owned());
-        (Some(wname), Some(ammo_text), mode)
+        if let Some(aux) = world
+            .weapon_instance()
+            .and_then(|id| world.selected_auxiliary(id))
+        {
+            let aux_name = view
+                .name_of(&game.mission, Some(aux.mod_id), aux.kind)
+                .to_string();
+            (
+                Some(aux_name),
+                Some(format!("{}/{}", aux.rounds, aux.capacity)),
+                None,
+            )
+        } else {
+            let wname = view
+                .name_of(&game.mission, world.weapon_instance(), gun.weapon)
+                .to_string();
+            let ammo_text = view.ammo_text(world, &gun, false);
+            let mode = world
+                .wielded_fire_mode()
+                .map(|m| fire_mode_label(view.language, m).to_owned());
+            (Some(wname), Some(ammo_text), mode)
+        }
     } else {
         (None, None, None)
     };
@@ -2204,7 +2224,19 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         (None, None)
     };
-    let recoil = (!cursor.reach).then(|| world.target_recoil(target));
+    let recoil = (!cursor.reach && cursor.thrown.is_none()).then(|| world.target_recoil(target));
+    let max_range = if let Some(thrown_id) = cursor.thrown {
+        world.throw_range(thrown_id)
+    } else if cursor.reach {
+        preview
+            .as_ref()
+            .and_then(|r| r.as_ref().ok().map(|p| p.range))
+    } else {
+        preview
+            .as_ref()
+            .and_then(|r| r.as_ref().ok().map(|p| p.range))
+            .or_else(|| world.wielded_ranged().map(|g| g.range))
+    };
     let hint = match &preview {
         Some(Err(outcome)) => view.shot_error(world, *outcome).to_owned(),
         _ => view
@@ -2221,6 +2253,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
         fire_mode,
         recoil,
         distance,
+        max_range,
         target_name,
         target_hp,
         blocked,
