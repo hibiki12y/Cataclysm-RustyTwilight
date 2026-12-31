@@ -199,10 +199,23 @@ impl Plan {
     }
 
     /// The caller checks that the entire footprint fits before placing it.
+    /// Under `codex_w2_b2` (`#475`), nested `empty_rock` cells cannot overwrite
+    /// an explicit non-rock cell placed earlier by the same plan (Island Cove).
     pub(super) fn put(&self, grid: &mut Grid, origin: Pos, turns: usize) {
+        let mut written = grid.codex_w2_b2.then(std::collections::BTreeSet::new);
         for cell in &self.cells {
             let [x, y] = cell.pos(origin, turns);
-            grid.put([x, y, cell.at[2]], cell.terrain(turns));
+            let at = [x, y, cell.at[2]];
+            let id = cell.terrain(turns);
+            if let Some(seen) = &mut written {
+                if id == "empty_rock" && seen.contains(&at) {
+                    continue;
+                }
+                if id != "empty_rock" {
+                    seen.insert(at);
+                }
+            }
+            grid.put(at, id);
         }
     }
 }

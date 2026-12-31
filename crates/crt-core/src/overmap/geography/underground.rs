@@ -47,6 +47,9 @@ pub(super) fn generate(grid: &mut Grid, rng: &mut Rng, sites: &Sites) {
         .filter_map(|(&p, id)| root(id, p[2], grid.codex_w2_b1).map(|_| p))
         .collect::<Vec<_>>();
     extend(grid, rng, sites, origins);
+    if grid.codex_w2_b2 {
+        super::mutable::expand(grid, sites);
+    }
 }
 
 /// BN includes every possible terrain of nested mutable specials in a
@@ -165,7 +168,7 @@ pub(super) fn hidden_lab(grid: &mut Grid, rng: &mut Rng, sites: &Sites) -> bool 
 
 /// A fixed or uniform amount scales directly. A chance gives at most one
 /// placement and a Poisson rule scales the mean, as in BN int_distribution.
-fn sample(dist: &Value, scale: i32, rng: &mut Rng) -> i32 {
+pub(super) fn sample(dist: &Value, scale: i32, rng: &mut Rng) -> i32 {
     if let Some(n) = dist.as_i64() {
         return (n as i32).saturating_mul(scale);
     }
@@ -198,7 +201,7 @@ fn sample(dist: &Value, scale: i32, rng: &mut Rng) -> i32 {
     i32::MAX
 }
 
-fn choose(weights: &[i32], rng: &mut Rng) -> Option<usize> {
+pub(super) fn choose(weights: &[i32], rng: &mut Rng) -> Option<usize> {
     let total = weights.iter().map(|&n| n.max(0) as usize).sum::<usize>();
     if total == 0 {
         return None;

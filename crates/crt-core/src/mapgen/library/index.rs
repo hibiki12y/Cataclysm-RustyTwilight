@@ -382,6 +382,7 @@ impl Index {
         codex_fixes: bool,
         codex_b2: bool,
         codex_w2_b1: bool,
+        codex_w2_b2: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let entry = &self.extra[record];
         let spec = if codex_fixes {
@@ -420,6 +421,7 @@ impl Index {
                 rotate_neighbors,
                 codex_fixes,
                 codex_w2_b1,
+                codex_w2_b2,
             )
             .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
     }
