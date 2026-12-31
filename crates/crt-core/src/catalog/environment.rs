@@ -332,8 +332,18 @@ impl Default for Climate {
 }
 
 impl Climate {
-    /// Region overlays may select a named extension of the default list.
+    /// Region settings or overlays may replace the default weather profile or
+    /// extend its weather list.
     pub(super) fn overlay(&mut self, row: &Value) -> Result<()> {
+        if row.get("copy-from").is_none()
+            && row.get("extend").is_none()
+            && row.get("delete").is_none()
+            && row["weather_types"].is_array()
+        {
+            self.base = forecast::Base::read(row)?;
+            self.extra_weather.clear();
+            return Ok(());
+        }
         ensure!(
             row["copy-from"] == "default"
                 && row["extend"]["weather_types"].is_array()

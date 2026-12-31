@@ -128,10 +128,17 @@ pub(super) fn lockable(v: &Vehicle, data: &VehicleCatalog) -> bool {
     })
 }
 
-fn engine_fuelled(v: &Vehicle, def: &PartDefinition, wind: bool) -> bool {
+fn engine_fuelled(
+    v: &Vehicle,
+    def: &PartDefinition,
+    data: &VehicleCatalog,
+    wind: bool,
+    animal: bool,
+) -> bool {
     def.fuels.iter().any(|fuel| match fuel.as_str() {
         "muscle" => true,
         "wind" => wind,
+        "animal" => animal && v.has_harnessed_animal(data),
         "battery" => v.battery_j > 0,
         _ => v.fuel(fuel) > 0,
     })
@@ -241,11 +248,12 @@ impl World<'_> {
         let temp = self.ignition_temp_f();
         let mut moves = MIN_START_MOVES;
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
-        for (part, def) in v
-            .working(&data)
-            .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
-        {
-            let fuelled = engine_fuelled(&v, def, wind);
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+        for (part, def) in v.working(&data).filter(|(_, d)| {
+            d.flags.contains("ENGINE")
+                && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
+        }) {
+            let fuelled = engine_fuelled(&v, def, &data, wind, animal);
             let starter = Starter::of(part, def, fuelled, faults(part))?;
             moves = moves.max(starter.moves(temp));
         }
@@ -342,6 +350,7 @@ impl World<'_> {
             .map_or(0, |i| i.tries);
         let mut rolls = ignition_dice(next.ignition_seed(), KIND_START, id, u64::from(tries));
 
+        let animal = next.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
         let engine_parts: Vec<usize> = next
             .whole(next.vehicle(id).expect("checked"))
             .parts
@@ -349,7 +358,9 @@ impl World<'_> {
             .enumerate()
             .filter(|(_, p)| {
                 let d = &data.parts()[&p.part];
-                p.hp > 0 && d.flags.contains("ENGINE") && d.power > 0
+                p.hp > 0
+                    && d.flags.contains("ENGINE")
+                    && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
             })
             .map(|(i, _)| i)
             .collect();
@@ -362,12 +373,13 @@ impl World<'_> {
         let mut banged = false;
 
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
         for part_idx in engine_parts {
             let cur = next.vehicle(id).expect("checked");
             let cur = next.whole(cur).into_owned();
             let part = &cur.parts[part_idx];
             let def = &data.parts()[&part.part];
-            let fuelled = engine_fuelled(&cur, def, wind);
+            let fuelled = engine_fuelled(&cur, def, &data, wind, animal);
             if !fuelled {
                 last_fail = Start::Fault;
                 continue;

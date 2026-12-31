@@ -413,6 +413,14 @@ impl Catalog {
         let ids = rows.into_iter().flatten().filter_map(|r| r["id"].as_str());
         ids.filter_map(|id| self.spell(id))
     }
+    /// Whether the active catalog enables player magic via spell progression or spellbooks.
+    pub fn has_player_magic(&self) -> bool {
+        self.spell_progression()
+            || self
+                .item_definitions()
+                .any(|it| !it.teaches_spells.is_empty())
+    }
+
     pub fn spells(&self) -> impl ExactSizeIterator<Item = &Spell> {
         self.magic.spells.values()
     }

@@ -31,9 +31,9 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     choose,
 };
 
-const SWITCH: char = 'S';
-const ENABLE: char = 'E';
-const DISABLE: char = 'D';
+const SWITCH: char = 't';
+const ENABLE: char = 'e';
+const DISABLE: char = 'd';
 
 fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);

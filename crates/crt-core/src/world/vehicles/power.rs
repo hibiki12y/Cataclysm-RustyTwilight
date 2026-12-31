@@ -27,6 +27,7 @@ impl World<'_> {
         let items = self.map.catalog();
         let flight = self.in_wave(crate::world::gates::V_FLIGHT);
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
         let held = |fuel: &str| match fuel {
             "battery" => v.capacity(data, items),
             _ => (v.working(data))
@@ -48,7 +49,9 @@ impl World<'_> {
         let (fuel, room) = burnt
             .chain(stored)
             .chain(["battery"])
-            .filter(|&fuel| fuel != "muscle" && !(wind && fuel == "wind"))
+            .filter(|&fuel| {
+                fuel != "muscle" && !(wind && fuel == "wind") && !(animal && fuel == "animal")
+            })
             .map(|fuel| (fuel, held(fuel)))
             .find(|&(_, room)| room > 0)?;
         let left = match fuel {
@@ -56,6 +59,40 @@ impl World<'_> {
             _ => v.fuel(fuel),
         };
         Some((fuel.to_owned(), left, room))
+    }
+
+    /// BN `vehicle::part_vpower_w` for harnessed animals (`vehicle.cpp:1630`).
+    /// Returns 0 pre-`VEH_ANIMAL_ENGINE` so older waves replay identically.
+    pub(in crate::world::vehicles) fn animal_pull_watts(
+        &self,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+    ) -> i64 {
+        if !self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE) {
+            return 0;
+        }
+        let catalog = self.map.catalog();
+        v.parts
+            .iter()
+            .filter_map(|p| {
+                let spawn = p.systems.harness?;
+                if p.hp == 0
+                    || !data
+                        .parts()
+                        .get(&p.part)
+                        .is_some_and(|d| d.fuels.iter().any(|f| f == "animal"))
+                {
+                    return None;
+                }
+                let mon = self.zombies.iter().find(|m| m.spawn_index == spawn)?;
+                let def = catalog.monster_definition(mon.kind.id())?;
+                // BN m_size enum: TINY=1, SMALL=2, MEDIUM=3, LARGE=4, HUGE=5.
+                let size = i64::from(def.creature_size() as u8) + 1;
+                let ratio_five = f64::from(def.mount_ratio_millionths) * 5.0 / 1_000_000.0;
+                let watts = (f64::from(def.speed) * (size * 3) as f64 * ratio_five).round() as i64;
+                Some(watts.max(0))
+            })
+            .sum()
     }
 
     /// Whether `item` is an accessible solid-fuel stack that a working bunker
@@ -139,7 +176,7 @@ impl Vehicle {
         }
     }
     pub(super) fn source(&self, data: &VehicleCatalog, tile_cost: u16) -> Option<Source> {
-        self.source_with_wind(data, tile_cost, false)
+        self.source_with_flags(data, tile_cost, false, false)
     }
     pub(super) fn source_with_wind(
         &self,
@@ -147,12 +184,21 @@ impl Vehicle {
         tile_cost: u16,
         wind: bool,
     ) -> Option<Source> {
+        self.source_with_flags(data, tile_cost, wind, false)
+    }
+    pub(super) fn source_with_flags(
+        &self,
+        data: &VehicleCatalog,
+        tile_cost: u16,
+        wind: bool,
+        animal: bool,
+    ) -> Option<Source> {
         let mut pedals = None;
         let mut wind_src = None;
-        for (part, engine) in self
-            .working(data)
-            .filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
-        {
+        for (part, engine) in self.working(data).filter(|(_, d)| {
+            d.flags.contains("ENGINE")
+                && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
+        }) {
             // A road tile costs two. Increase demand on rough ground.
             let demand = u64::from(engine.consumption.max(1))
                 * u64::from(tile_cost.max(2))
@@ -494,6 +540,7 @@ impl World<'_> {
             self.advance_vehicle_power(start);
         }
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
         if let Some(mut fleet) = self.fleet.take() {
             // Accessories can spend the last charge needed for motion
             // after the driving action paid for its own engine work.
@@ -505,7 +552,7 @@ impl World<'_> {
                         && !v.is_upper_deck()
                         && state
                             .whole(v)
-                            .source_with_wind(&fleet.data, 2, wind)
+                            .source_with_flags(&fleet.data, 2, wind, animal)
                             .is_none()
                     {
                         let v = &mut state.vehicles[i];

@@ -405,14 +405,19 @@ impl Vehicle {
             && self.walls(data, b)
     }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
+        self.seat_with_animal(data, false)
+    }
+    pub(super) fn seat_with_animal(&self, data: &VehicleCatalog, animal: bool) -> Option<Point> {
         use crate::catalog::flags::PartFlags;
+        let hitched = animal && self.has_harnessed_animal(data);
         let mut boardables = Vec::new();
         let mut controls = BTreeSet::new();
         for (p, d) in self.working(data) {
             if d.flag_bits.has(PartFlags::BOARDABLE) {
                 boardables.push(p.offset);
             }
-            if d.flag_bits.has(PartFlags::CONTROLS) {
+            if d.flag_bits.has(PartFlags::CONTROLS) || hitched && d.flags.contains("CONTROL_ANIMAL")
+            {
                 controls.insert(p.offset);
             }
         }
@@ -678,13 +683,13 @@ impl World<'_> {
         let Some(fleet) = &self.fleet else {
             return false;
         };
+        let hitched = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE)
+            && v.has_harnessed_animal(&fleet.data);
         v.parts.get(part_idx).is_some_and(|p| {
             p.hp > 0
-                && fleet
-                    .data
-                    .parts()
-                    .get(&p.part)
-                    .is_some_and(|def| def.has_flag("CONTROLS"))
+                && fleet.data.parts().get(&p.part).is_some_and(|def| {
+                    def.has_flag("CONTROLS") || hitched && def.has_flag("CONTROL_ANIMAL")
+                })
         })
     }
     pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {

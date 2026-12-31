@@ -36,9 +36,10 @@
 // Release 0.233.0 ended at 026c9d87a517d6ad50f006acea50b9aa705cdc42.
 // Release 0.234.0 ended at bdf2480d2d7dfe43610956830cf7b5ea9e45274e.
 // Release 0.235.0 ended at f998c60ca1d23b7fb0b4a4d0ed87418f0e43e963.
+// Release 0.236.0 ended at f0dcc707551b3b9b2e7c4fa3c17d9da87a26e88a.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 29;
+pub const OPEN: u16 = 30;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -83,6 +84,7 @@ pub const B_VEHICLE_CONTENTS: u16 = 3; // B09
 pub const B_VEHICLE_LINKS: u16 = 3; // B09
 pub const B_VEHICLE_PARTS: u16 = 3; // B09
 pub const B_WORLD_OPTIONS: u16 = 3; // B14
+pub const BIONIC_ENCHANTMENTS: u16 = OPEN; // #230 installed bionic enchantments
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
@@ -246,6 +248,7 @@ pub const LUA_OPTION_EFFECTS: u16 = 3; // L05
 pub const LUA_PERKS: u16 = 3; // L02
 pub const LUA_WORLD_HOOKS: u16 = 3; // L01
 pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
+pub const MAGIC_STARTING_SPELLS: u16 = OPEN; // #214 profession spells and trait spells_learned granted at start
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const MISC_INSTRUMENTS_CAMERA: u16 = 3; // X02
@@ -259,6 +262,9 @@ pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
+pub const MUTATION_NO_CBM_ON_BP: u16 = OPEN; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
+pub const MUTATION_WATER_WEAKNESS: u16 = OPEN; // #275 mutation weakness_to_water damages wet body parts per minute
+pub const MONSTER_SHIPBOARD: u16 = OPEN; // onboard creature hull acoustics, dormancy, and anti-scuttling
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05
 pub const NPC_CLASS_LESSON: u16 = 3; // N05
@@ -336,6 +342,7 @@ pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
 pub const SM_RADIATION_STRENGTH: u16 = 7; // Radiation weakens in worlds without surgery too
+pub const SKILL_BOOST_MOD: u16 = OPEN; // #223 StatsThroughSkills skill_boost records
 pub const SM_READING_LIGHT: u16 = 13; // avatar::get_book_reader and time_to_read ask for light
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
@@ -375,6 +382,7 @@ pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above 
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
+pub const VEH_ANIMAL_ENGINE: u16 = OPEN; // animal-only wagons/harnesses start, move, and steer with reins
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
@@ -397,6 +405,7 @@ pub const VEH_TURRET_AUTO: u16 = 3; // V03
 pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WATER_START: u16 = 28; // starting.rs: require is_in_water for water spawns
+pub const VEH_WATER_START_DEEP: u16 = OPEN; // starting.rs: prefer deep, fully submerged hulls over marsh puddles
 pub const VEH_WIND_ENGINE: u16 = 28; // WIND_POWERED sails operate without liquid fuel
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
@@ -412,6 +421,7 @@ pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes alo
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
 pub const W_CONSOLE_CORE_HACKING: u16 = 3; // W13
+pub const W_CRATER_HIGHWAY_MAPGEN: u16 = OPEN; // crater, hiway_ns, hiway_ew builtin mapgens (#272)
 pub const W_COOKOFF: u16 = 3; // W12
 pub const W_DIG: u16 = 3; // W04
 pub const W_EMIT: u16 = 3; // W19

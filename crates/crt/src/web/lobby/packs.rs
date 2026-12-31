@@ -335,6 +335,7 @@ impl Shop {
     pub fn load<'a>(&self, plan: Option<&ModPlan>) -> Result<Pack<'a>> {
         let (mut data, maps) = compat::start_maps(&self.data_dir, plan)?;
         data.enable_implant_rules();
+        crate::mission::PowerOptions::prepare_mod_magic(&mut data, plan)?;
         let active = |id: &&String| plan.is_some_and(|p| p.ids().any(|other| other == *id));
         let scripts: Vec<_> = self.approved.iter().filter(active).cloned().collect();
         let options = compat::Options {

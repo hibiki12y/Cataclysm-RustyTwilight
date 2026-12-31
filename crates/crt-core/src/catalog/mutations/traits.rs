@@ -216,6 +216,8 @@ pub struct MutationTraits {
     pub can_only_eat: BTreeSet<String>,
     pub can_only_heal_with: BTreeSet<String>,
     pub can_heal_with: BTreeSet<String>,
+    /// Body parts where mutations forbid installing bionics (`no_cbm_on_bp`).
+    pub no_cbm_on_bp: BTreeSet<String>,
     /// Kinds of `enchantment_vision` that work all the time, such as INFRARED.
     pub special_vision: BTreeSet<String>,
     pub flags: BTreeSet<String>,
@@ -472,6 +474,7 @@ impl Draft {
             (&mut t.can_only_eat, "can_only_eat"),
             (&mut t.can_only_heal_with, "can_only_heal_with"),
             (&mut t.can_heal_with, "can_heal_with"),
+            (&mut t.no_cbm_on_bp, "no_cbm_on_bp"),
             (&mut self.enchantments, "enchantments"),
         ] {
             if let Some(value) = row.get(key) {

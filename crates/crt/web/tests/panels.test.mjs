@@ -687,3 +687,51 @@ test('sidebar HUD and character sheet display and color effective vs base stats'
     ['Perception:', '8 (8)', 'bn-fg-white'],
   ]);
 });
+
+// What: when STATS_THROUGH_KILLS grants free points, the STATS box title shows
+// (+N) and clicking [Enter] Upgrade stat sends key '1'..'4' matching the
+// selected stat row. Why: #257 left players unable to spend points in web UI.
+// How: render a sheet with stat_points: 2 and click the upgrade button.
+test('character sheet exposes STATS_THROUGH_KILLS upgrade button and sends key 1..4', (t) => {
+  const { element } = withDocument(t);
+  const sent = [];
+  const modal = element();
+  const stats = { strength: 8, dexterity: 8, intelligence: 8, perception: 8 };
+  renderScreenModal(
+    modal,
+    {
+      mode: 'character',
+      overmap_mini: { kind: 'scenario' },
+      hud: { stats },
+      character_sheet: {
+        can_train: true,
+        name: 'Hunter',
+        profession: 'Survivor',
+        scenario: 'Evacuee',
+        location: 'Evac Shelter',
+        sex: 'Male',
+        age: 25,
+        total_xp: 0,
+        stat_points: 2,
+        stats,
+        encumbrance: [],
+        speed: { current_speed: 100, move_cost: 100 },
+        skills: [],
+        traits: [],
+        bionics: [],
+        effects: [],
+        notes: { stats: [] },
+      },
+    },
+    'player',
+    'en',
+    { onCommand: (cmd) => sent.push(cmd) },
+  );
+  const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+  const statsBox = flatten(modal).find((n) => n.attributes?.['data-box'] === 'stats');
+  assert.match(statsBox.children[0].textContent, /STATS \(\+2\)/);
+  const upgrade = flatten(modal).find((n) => n.className === 'legend-btn' && /Upgrade stat/.test(n.textContent));
+  assert(upgrade && !upgrade.hidden);
+  upgrade.click();
+  assert.deepEqual(sent, [{ cmd: 'key', key: '1' }]);
+});

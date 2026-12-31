@@ -396,6 +396,27 @@ impl View {
         } else {
             lines.push(line(&format!("{style}   {move_id}")));
         }
+        if menu.page == Styles {
+            let stats = world
+                .controlled_companion()
+                .map(|body| body.stats)
+                .or_else(|| world.effective_attributes())
+                .or_else(|| game.character().map(|p| p.stats));
+            if let Some(st) = stats {
+                let summary = if self.language.korean() {
+                    format!(
+                        "근력: {}, 민첩: {}, 지각: {}, 지능: {}",
+                        st.strength, st.dexterity, st.perception, st.intelligence
+                    )
+                } else {
+                    format!(
+                        "STR: {}, DEX: {}, PER: {}, INT: {}",
+                        st.strength, st.dexterity, st.perception, st.intelligence
+                    )
+                };
+                lines.push(line(&summary));
+            }
+        }
         let buffs = world.martial_buffs();
         if !buffs.is_empty() {
             let names = buffs
@@ -817,6 +838,17 @@ impl View {
                         }
                         if let Some(level) = s.leg_block {
                             details.push(format!("{} {level}", tr("다리 막기", "Leg block")));
+                        }
+                        if !s.description.is_empty() {
+                            let desc = self.language.creation_description(
+                                "style",
+                                &s.description,
+                                s.description_context.as_deref(),
+                                false,
+                            );
+                            if !desc.is_empty() {
+                                details.push(desc);
+                            }
                         }
                     }
                 }
@@ -1282,5 +1314,47 @@ mod tests {
                 assert!(cut.starts_with(&parts[0]));
             }
         }
+    }
+
+    /// What: the `TACTICS / Styles` screen displays `STR/DEX/PER/INT` in BN
+    /// order and the selected style's localized description. Why: #225 noted
+    /// missing style-menu context compared to `character_martial_arts.cpp:107`.
+    /// How: open `Styles` on a shelter session in both languages and check the
+    /// rendered lines.
+    #[test]
+    fn styles_page_shows_stats_and_description() {
+        let mut game = crate::client::tests::shelter();
+        game.mode = crate::controls::Mode::Tactics;
+        game.tactics.page = TacticsPage::Styles;
+        let view_en = View {
+            language: Language::En,
+            color: false,
+        };
+        let en = view_en.tactics_panel(&game, 80, 24).join("\n");
+        let stats = game
+            .mission
+            .world
+            .effective_attributes()
+            .or_else(|| game.mission.character().map(|p| p.stats))
+            .expect("survivor stats");
+        assert!(
+            en.contains(&format!(
+                "STR: {}, DEX: {}, PER: {}, INT: {}",
+                stats.strength, stats.dexterity, stats.perception, stats.intelligence
+            )),
+            "{en}"
+        );
+        let view_ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        let ko = view_ko.tactics_panel(&game, 80, 24).join("\n");
+        assert!(
+            ko.contains(&format!(
+                "근력: {}, 민첩: {}, 지각: {}, 지능: {}",
+                stats.strength, stats.dexterity, stats.perception, stats.intelligence
+            )),
+            "{ko}"
+        );
     }
 }

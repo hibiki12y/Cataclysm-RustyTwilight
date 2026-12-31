@@ -172,7 +172,10 @@ impl Catalog {
 
     /// Whether a surgical game of `wave` supports the device at all.
     pub fn bionic_support(&self, b: &Bionic, wave: Option<Wave>) -> bool {
-        self.surgical_bionic(b) || self.added_bionic(b, wave).is_some()
+        self.surgical_bionic(b)
+            || self.added_bionic(b, wave).is_some()
+            || (!self.bionic_passives(&b.id).is_empty()
+                && wave.is_some_and(|w| w.reaches(gates::BIONIC_ENCHANTMENTS)))
     }
 
     /// The modules of `ids` with everything that comes with them.

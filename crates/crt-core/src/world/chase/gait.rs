@@ -1307,7 +1307,7 @@ impl<'a> World<'a> {
 
     /// An idle monster pays 100 moves and stumbles, again and again.
     pub(super) fn idle_step(&mut self, index: usize, now: u64) {
-        if !self.may_stumble(index) {
+        if !self.may_stumble(index) || self.dormant_in_compartment(index, now, None) {
             self.zombies[index].credit = 0;
             return;
         }

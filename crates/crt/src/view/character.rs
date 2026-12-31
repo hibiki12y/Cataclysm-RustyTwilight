@@ -590,6 +590,15 @@ impl View {
                 causes,
                 width,
             ));
+            if session.can_upgrade_stat_slot() {
+                let pts = game.world.free_stat_points();
+                let hint = if self.language.korean() {
+                    format!("능력치 강화 {pts}점: 1 근력  2 민첩성  3 지능  4 지각")
+                } else {
+                    format!("Upgrade points {pts}: 1 STR  2 DEX  3 INT  4 PER")
+                };
+                lines.push(self.paint(MINT, line(&hint)));
+            }
         } else {
             let trait_list: Vec<&str> = match &controlled {
                 Some(body) => body.traits.iter().map(String::as_str).collect(),

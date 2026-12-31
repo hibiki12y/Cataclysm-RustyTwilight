@@ -52,8 +52,11 @@ impl World<'_> {
         data: &VehicleCatalog,
         mount: [i16; 2],
     ) -> bool {
-        self.helm()
-            .map_or_else(|| v.steers(data, mount), |(v, at)| v.steers(data, at))
+        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+        self.helm().map_or_else(
+            || v.steers_with_animal(data, mount, animal),
+            |(v, at)| v.steers_with_animal(data, at, animal),
+        )
     }
 
     /// Whether the driver upstairs wears a seat belt, for a drive from there.

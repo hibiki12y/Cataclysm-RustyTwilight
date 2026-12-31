@@ -11,9 +11,9 @@
  *   -> hover/focus reticle.
  */
 
-import { connection, variant, vehicleRotation } from './atlas.js?v=cg25';
-import { hpBar } from './sidebar.js?v=cg25';
-import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg25';
+import { connection, variant, vehicleRotation } from './atlas.js?v=cg26';
+import { hpBar } from './sidebar.js?v=cg26';
+import { BN_COLORS, packTileKey, xtermColor, zoomPixels, zoomScale } from './protocol.js?v=cg26';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
@@ -1358,14 +1358,15 @@ export class MapRenderer {
         mem.set(key, { terrain, ...this.rememberedTop(scene, cell, furniture) });
       } else if (cell.vehicle) {
         mem.set(key, { terrain, furniture, marks: null, vehicle: this.vehicleLook(scene, cell.vehicle), told: true });
-      } else if (past?.terrain.name === terrain.name &&
-          (past.vehicle || past.furniture?.name === furniture?.name)) {
+      } else if (past?.terrain.name === terrain.name && !past.vehicle &&
+          past.furniture?.name === furniture?.name) {
         // In view it joined only the neighbors in view. Now it joins all that
         // the survivor remembers.
-        mem.set(key, { ...past, terrain, furniture: past.vehicle ? past.furniture : furniture });
+        mem.set(key, { ...past, terrain, furniture });
       } else {
-        // This page never saw the square as the survivor remembers it. A car
-        // or a trap may stand there, so steps ahead do not cross it.
+        // This page never saw the square as the survivor remembers it, or the
+        // server cleared a remembered vehicle here. A car or a trap may stand
+        // there, so steps ahead do not cross it.
         mem.set(key, { terrain, furniture, marks: null, vehicle: null, told: true });
       }
     }

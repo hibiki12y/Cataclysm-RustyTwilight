@@ -308,6 +308,8 @@ pub(crate) struct CharacterSheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height_cm: Option<u8>,
     pub total_xp: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stat_points: Option<i32>,
     pub stats: StatBlock,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub encumbrance: Vec<EncumbPart>,
@@ -2163,7 +2165,9 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
             .name_of(&game.mission, world.weapon_instance(), gun.weapon)
             .to_string();
         let ammo_text = view.ammo_text(world, &gun, false);
-        let mode = world.wielded_fire_mode().map(str::to_owned);
+        let mode = world
+            .wielded_fire_mode()
+            .map(|m| fire_mode_label(view.language, m).to_owned());
         (Some(wname), Some(ammo_text), mode)
     } else {
         (None, None, None)
@@ -2174,7 +2178,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
     } else {
         cursor.thrown.is_none().then(|| world.shot_preview(target))
     };
-    let blocked = preview.as_ref().is_some_and(|p| p.is_err());
+    let blocked = aim_line_blocked(preview.as_ref());
     let (target_name, target_hp) = if let Some(monster) = world
         .monsters()
         .iter()
@@ -2575,6 +2579,10 @@ fn build_character_sheet(
             .filter(|_| controlled.is_none())
             .and_then(|o| o.height_cm),
         total_xp: training.experience,
+        stat_points: world
+            .stat_growth()
+            .filter(|g| g.enabled)
+            .map(|_| world.free_stat_points()),
         stats,
         encumbrance,
         speed,
@@ -3342,4 +3350,62 @@ pub(crate) struct CachedWorldView {
     guide: Option<String>,
     visuals: bool,
     log_now: Option<u64>,
+}
+
+fn fire_mode_label(language: Language, mode: &str) -> &str {
+    if language.korean() && mode == "DEFAULT" {
+        "단발"
+    } else {
+        mode
+    }
+}
+
+fn aim_line_blocked(preview: Option<&Result<crt_core::RangedPreview, crt_core::Outcome>>) -> bool {
+    matches!(
+        preview,
+        Some(
+            Err(crt_core::Outcome::Blocked)
+                | Ok(crt_core::RangedPreview {
+                    blocked_at: Some(_),
+                    ..
+                })
+        )
+    )
+}
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    /// What: `Line blocked` triggers only for real obstructions (`Outcome::Blocked`
+    /// or `blocked_at`), not missing magazine/ammo errors, and KO localizes
+    /// `DEFAULT` fire mode as `단발`. Why: #287 reported `Line blocked` on an
+    /// unloaded Glock 19 over an open lane and untranslated `DEFAULT` in KO.
+    /// How: call `aim_line_blocked` and `fire_mode_label` directly across variants.
+    #[test]
+    fn aim_blocked_only_for_obstructions_and_localizes_default_mode() {
+        assert!(!aim_line_blocked(None));
+        assert!(!aim_line_blocked(Some(&Err(crt_core::Outcome::NoMagazine))));
+        assert!(!aim_line_blocked(Some(&Err(crt_core::Outcome::NoAmmo))));
+        assert!(aim_line_blocked(Some(&Err(crt_core::Outcome::Blocked))));
+        let clear = crt_core::RangedPreview {
+            range: 10,
+            distance: 5,
+            dispersion: 0,
+            move_cost: 100,
+            aim_cost: 0,
+            blocked_at: None,
+            cover_at: None,
+            shots: 1,
+            burst_penalty: 0,
+        };
+        assert!(!aim_line_blocked(Some(&Ok(clear))));
+        let hit = crt_core::RangedPreview {
+            blocked_at: Some(crt_core::Point { x: 3, y: 3 }),
+            ..clear
+        };
+        assert!(aim_line_blocked(Some(&Ok(hit))));
+        assert_eq!(fire_mode_label(Language::Ko, "DEFAULT"), "단발");
+        assert_eq!(fire_mode_label(Language::En, "DEFAULT"), "DEFAULT");
+    }
 }

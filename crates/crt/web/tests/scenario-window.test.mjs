@@ -307,8 +307,9 @@ test('steps ahead cross squares that were seen before', () => {
 
 /// A page that opens later never saw the squares that the survivor remembers.
 /// Only their letters came, so a brick wall became a plain one. Send a kind
-/// with one square and with a group, and expect these pictures. A page that did
-/// see the square keeps its own picture, with the car, until the kind changes.
+/// with one square and with a group, and expect these pictures. Memory entries
+/// carrying a vehicle keep it; one omitting a vehicle clears any stale ghost
+/// once the server forgets it behind a bulkhead (#291).
 test('remembered squares bring their ground and furniture', () => {
   const renderer = new MapRenderer({ getContext: () => ({}) });
   const reader = new SceneReconstructor();
@@ -323,11 +324,17 @@ test('remembered squares bring their ground and furniture', () => {
   assert.equal(at(4), undefined);
   const step = (action, change) => renderer.rememberShownCells(
     reader.apply({ ...base, delta: true, ids: undefined, cells: [], ...change }), action);
-  const car = { seen: 'shown', at: { x: 5, y: 0 }, terrain: floor, contents: { vehicle: { id: 2, glyph: 'o' } } };
+  const veh = { facing: 'west', part: 2, looks: [], glyph: 'o', color: 8, seed: 3 };
+  const car = { seen: 'shown', at: { x: 5, y: 0 }, terrain: floor, contents: { vehicle: veh } };
   step(2, { cells: [car] });
-  step(3, { mem: [[5, 0, '.', floor]] });
+  step(3, { mem: [[5, 0, 'o', floor, null, veh]] });
   assert.ok(at(5).vehicle);
-  step(4, { mem: [[5, 0, '#', wall]] });
+  step(4, { mem: [[5, 0, '.', floor]] });
+  assert.equal(at(5).terrain.name, 't_floor');
+  assert.equal(at(5).vehicle, null);
+  step(5, { mem: [[5, 0, 'o', floor, null, veh]] });
+  assert.ok(at(5).vehicle);
+  step(6, { mem: [[5, 0, '#', wall]] });
   assert.equal(at(5).terrain.name, 't_brick_wall');
   assert.equal(at(5).vehicle, null);
 });

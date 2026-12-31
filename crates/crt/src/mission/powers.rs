@@ -75,6 +75,9 @@ pub struct PowerOptions {
     #[serde(skip_serializing_if = "StartingPowers::is_empty")]
     pub(crate) active_mutations: StartingPowers,
     pub magical_nights: bool,
+    /// Enabled automatically when a web/mod campaign loads spell mods without `--magical-nights`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mod_magic: bool,
     /// Saves from the introductory spell implementation omit this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spell_progression: bool,
@@ -87,6 +90,20 @@ pub struct PowerOptions {
 }
 
 impl PowerOptions {
+    /// Enable expanded spells and teachers when a browser/lobby world selects `MagicalNights`.
+    pub(crate) fn prepare_mod_magic(
+        catalog: &mut Catalog,
+        plan: Option<&crt_core::mods::ModPlan>,
+    ) -> Result<()> {
+        if !catalog.spell_progression() {
+            if let Some(root) = plan.and_then(|p| p.root("MagicalNights")) {
+                catalog.enable_spell_effects(root)?;
+                catalog.enable_spell_teachers(root)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Teacher spellbooks affect the immutable import as well as play. Load
     /// the class definitions from the same pack before parsing any actors.
     pub(crate) fn load_teachers(
@@ -95,7 +112,7 @@ impl PowerOptions {
         data_dir: &Path,
         selected: Option<&Path>,
     ) -> Result<()> {
-        if self.spell_effects {
+        if self.spell_effects && (!self.mod_magic || selected.is_some()) {
             let fallback;
             let root = if let Some(root) = selected {
                 root
@@ -124,13 +141,25 @@ impl PowerOptions {
         selected_magic: Option<&Path>,
     ) -> Result<()> {
         ensure!(
-            (!self.spell_progression || self.magical_nights)
+            (!self.spell_progression || self.magical_nights || self.mod_magic)
                 && (!self.arcana || self.spell_progression)
                 && (!self.spell_effects || self.arcana),
             "progression requires magic"
         );
         if self.implants {
             catalog.enable_implant_rules();
+        }
+        if self.mod_magic && !self.magical_nights {
+            if let Some(root) = selected_magic.filter(|_| !catalog.spell_progression()) {
+                if self.spell_effects {
+                    catalog.enable_spell_effects(root)?;
+                } else if self.arcana {
+                    catalog.enable_arcana(root)?;
+                } else if self.spell_progression {
+                    catalog.enable_spell_progression(root)?;
+                }
+            }
+            return Ok(());
         }
         if self.magical_nights {
             // The overlay already supplied the pack's spells and items.
@@ -298,7 +327,7 @@ impl PowerOptions {
                 world.place_liquid(jug, kind("water_clean")?, 8)?;
             }
         }
-        if self.magical_nights {
+        if self.magical_nights || self.mod_magic {
             ensure!(
                 self.spell_progression == data.spell_progression()
                     && self.arcana == data.arcana_enabled()
@@ -308,8 +337,43 @@ impl PowerOptions {
             if imported {
                 ensure!(world.magic_enabled(), "missing imported spell book");
             } else {
-                world.enable_magic(character.stats.intelligence, &[])?;
-                world.give_starting_item(kind("wizard_beginner")?)?;
+                let mut starters = std::collections::BTreeMap::<String, u8>::new();
+                if world.in_wave(crt_core::gates::MAGIC_STARTING_SPELLS) {
+                    if let Ok(chars) = data.character_catalog() {
+                        if let Some(job) = chars.professions.get(&character.profession) {
+                            for entry in &job.spells {
+                                if let Some(spell) = world.playable_spell(&entry.id) {
+                                    let level = entry.level.min(spell.level_cap);
+                                    starters
+                                        .entry(entry.id.clone())
+                                        .and_modify(|v| *v = (*v).max(level))
+                                        .or_insert(level);
+                                }
+                            }
+                        }
+                        for trait_id in &character.traits {
+                            if let Some(tr) = chars.traits.get(trait_id) {
+                                for (spell_id, raw_level) in &tr.spells_learned {
+                                    if let Some(spell) = world.playable_spell(spell_id) {
+                                        let level = (*raw_level).min(spell.level_cap);
+                                        starters
+                                            .entry(spell_id.clone())
+                                            .and_modify(|v| *v = (*v).max(level))
+                                            .or_insert(level);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let known: Vec<(&str, u8)> = starters
+                    .iter()
+                    .map(|(id, &lvl)| (id.as_str(), lvl))
+                    .collect();
+                world.enable_magic(character.stats.intelligence, &known)?;
+                if self.magical_nights {
+                    world.give_starting_item(kind("wizard_beginner")?)?;
+                }
             }
         }
         Ok(())

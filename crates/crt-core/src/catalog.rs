@@ -412,6 +412,8 @@ pub struct CatalogData {
     clothing_mods: ClothingMods,
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
+    bionic_enchantments: BTreeMap<String, Vec<enchantments::Passive>>,
+    skill_boosts: BTreeMap<String, SkillBoost>,
     recharges: BTreeMap<Item, Vec<Recharge>>,
     /// The artifacts that a BN save brought, by item and as their records.
     artifacts: artifacts::Artifacts,
@@ -470,6 +472,42 @@ struct Definitions {
     aliases: BTreeMap<String, String>,
 }
 
+/// BN `skill_boost` record (`src/game/skill_boost.cpp:12-41`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SkillBoost {
+    pub(crate) stat: String,
+    pub(crate) skills: Vec<String>,
+    pub(crate) skill_offset: i32,
+    pub(crate) scaling_power: f64,
+}
+
+impl SkillBoost {
+    fn from_json(row: &serde_json::Value) -> Option<Self> {
+        let stat = row["stat"].as_str().filter(|s| !s.is_empty())?.to_owned();
+        let skills = row["skills"]
+            .as_array()?
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let skill_offset = row["skill_offset"].as_i64()? as i32;
+        let scaling_power = row["scaling_power"].as_f64().filter(|n| n.is_finite())?;
+        Some(Self {
+            stat,
+            skills,
+            skill_offset,
+            scaling_power,
+        })
+    }
+
+    pub(crate) fn calc_bonus(&self, skill_total: i32) -> i32 {
+        let shifted = skill_total.saturating_add(self.skill_offset);
+        if shifted <= 0 {
+            return 0;
+        }
+        f64::from(shifted).powf(self.scaling_power).floor().max(0.0) as i32
+    }
+}
+
 impl Definitions {
     fn get(&self, id: &str) -> Option<&Definition> {
         self.entries
@@ -478,6 +516,14 @@ impl Definitions {
 }
 
 impl Catalog {
+    pub(crate) fn has_skill_boosts(&self) -> bool {
+        !self.skill_boosts.is_empty()
+    }
+
+    pub(crate) fn skill_boost(&self, stat: &str) -> Option<&SkillBoost> {
+        self.skill_boosts.get(stat)
+    }
+
     /// BN `speech` lines for a speaker monster id (`(text, volume)`).
     pub(crate) fn speech_for(&self, speaker: &str) -> &[(String, u8)] {
         self.speech.get(speaker).map_or(&[], Vec::as_slice)
@@ -1228,6 +1274,7 @@ struct Sources {
     npc_class_gear: BTreeMap<String, npc_classes::NpcClassGear>,
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
+    skill_boosts: BTreeMap<String, SkillBoost>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
@@ -1344,6 +1391,13 @@ impl Sources {
                 let record: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = record["id"].as_str() {
                     self.enchantments.insert(id.into(), record);
+                }
+                return Ok(());
+            }
+            "skill_boost" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let Some(boost) = SkillBoost::from_json(&row) {
+                    self.skill_boosts.insert(boost.stat.clone(), boost);
                 }
                 return Ok(());
             }
@@ -1809,6 +1863,11 @@ impl Sources {
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             relics: enchantments::resolve(&items.passives, &self.enchantments),
+            bionic_enchantments: enchantments::resolve_bionics(
+                &self.implants.enchantments_raw,
+                &self.enchantments,
+            ),
+            skill_boosts: self.skill_boosts,
             artifacts: Default::default(),
             recharges: items
                 .recharges

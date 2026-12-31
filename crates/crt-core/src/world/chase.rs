@@ -44,6 +44,7 @@ impl World<'_> {
             }
             return;
         }
+        self.refresh_stale_sounds();
         // An armed actor chooses a shot on a world turn, independently
         // of how many short player actions crossed that turn boundary.
         let gunners = self.monster_guns_enabled()
@@ -317,7 +318,7 @@ impl World<'_> {
                 return;
             }
             self.lapse_paid_bot(index, now);
-            if self.rides_idly(index) || self.harnessed_in_place(slot) {
+            if self.rides_idly(index, now) || self.harnessed_in_place(slot) {
                 self.zombies[index].credit = 0;
                 return;
             }
@@ -492,14 +493,24 @@ impl World<'_> {
                     .iter()
                     .any(|flag| self.gait_flag(&self.zombies[index], flag));
             let attention = self.has_attention();
-            let zombie = &mut self.zombies[index];
-            let pos = zombie.position;
-            let distance = range(pos, self.player);
             let attitude = if aim_mount {
                 MonsterAttitude::Attack
             } else {
-                zombie.attitude_with_attention(self.player, attention)
+                self.zombies[index].attitude_with_attention(self.player, attention)
             };
+            if !aim_mount
+                && attitude == MonsterAttitude::Attack
+                && self.dormant_in_compartment(index, now, cached_sees)
+            {
+                let zombie = &mut self.zombies[index];
+                zombie.last_seen = None;
+                zombie.timers.state.wander = None;
+                zombie.credit = 0;
+                return;
+            }
+            let zombie = &mut self.zombies[index];
+            let pos = zombie.position;
+            let distance = range(pos, self.player);
             // A rattlesnake can warn a nearby survivor without becoming hostile.
             if let Some((kind @ crate::SpecialAttack::Rattle, cost)) = special {
                 if attitude != MonsterAttitude::Friend || distance == 1 {

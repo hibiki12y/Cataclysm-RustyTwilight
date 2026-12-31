@@ -2352,6 +2352,9 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             compatibility.add_artifacts(&mut data, saved.as_ref())?;
             if create_in_browser {
                 data.enable_implant_rules();
+                if saved.is_none() && !powers.magical_nights {
+                    mission::PowerOptions::prepare_mod_magic(&mut data, plan.as_ref())?;
+                }
             }
             saved.as_ref().map_or(powers, |s| s.powers).load(
                 &mut data,

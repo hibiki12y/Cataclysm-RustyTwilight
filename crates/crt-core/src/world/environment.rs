@@ -339,6 +339,7 @@ impl World<'_> {
                 }
                 if self.hp > 0 {
                     self.thermal_tick(tick);
+                    self.suffer_water_damage();
                 }
             }
             self.vent_furniture(&vents, tick);
@@ -553,6 +554,61 @@ impl World<'_> {
             return ambient + offset as f32 / 1.8;
         }
         ambient
+    }
+
+    /// Match BN `Character::suffer_water_damage` (`src/suffer.cpp:188-206`) on
+    /// the 1-minute tick (`src/suffer.cpp:1722-1723`).
+    fn suffer_water_damage(&mut self) {
+        if !self.in_wave(gates::MUTATION_WATER_WEAKNESS)
+            || !self.mutations_enabled()
+            || self.injuries.is_none()
+            || self.hp == 0
+        {
+            return;
+        }
+        let weaknesses: Vec<i32> = self
+            .mutations()
+            .map(|m| m.traits.values.weakness_to_water)
+            .filter(|&w| w > 0)
+            .collect();
+        if weaknesses.is_empty() {
+            return;
+        }
+        let hits: Vec<(crate::BodyPart, i32)> = {
+            let Some(exposure) = self.environment.as_ref().map(|e| &e.exposure) else {
+                return;
+            };
+            let damage_for = |wetness: u8| -> i32 {
+                let ratio = f32::from(wetness) / 100.0;
+                weaknesses
+                    .iter()
+                    .map(|&w| (w as f32 * ratio) as i32)
+                    .filter(|&d| d > 0)
+                    .sum()
+            };
+            if let Some(parts) = &exposure.parts {
+                parts
+                    .iter()
+                    .filter_map(|p| {
+                        let dmg = damage_for(p.wetness);
+                        (dmg > 0).then_some((p.part.main(), dmg))
+                    })
+                    .collect()
+            } else {
+                let dmg = damage_for(exposure.wetness);
+                if dmg > 0 {
+                    crate::BodyPart::MAIN
+                        .into_iter()
+                        .map(|p| (p, dmg))
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        for (part, dmg) in hits {
+            self.effect_damage(part, dmg, true);
+        }
     }
 
     pub fn local_temperature_c(&self) -> Option<f32> {

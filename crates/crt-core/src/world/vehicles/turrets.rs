@@ -442,6 +442,7 @@ impl<'a> World<'a> {
             .any(|p| p.offset == part.offset && data.parts()[&p.part].flags.contains("MANUAL"));
         let aboard = self.boarded_vehicle().is_some_and(|b| b.id == v.id);
         let fleet = self.fleet.as_ref().expect("turrets");
+        // Animal reins do not operate electronic turret consoles (`CONTROLS` only).
         let driving = aboard && !fleet.state.passenger_only && v.seat(data) == Some(self.player);
         let here = self.player == square;
         if driving && !manual {

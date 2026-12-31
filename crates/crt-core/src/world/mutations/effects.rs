@@ -82,14 +82,29 @@ impl World<'_> {
             .as_ref()
             .filter(|_| self.trait_modifiers())
             .map_or_else(Default::default, |s| s.modifiers);
+        let hp_boost = self
+            .skill_boost_bonus(crate::character::GrowableStat::Strength)
+            .saturating_mul(3);
+        let with_boost = |m: MutationModifiers| {
+            if hp_boost == 0 {
+                m
+            } else {
+                MutationModifiers {
+                    hp_adjustment: m.hp_adjustment.saturating_add(
+                        hp_boost.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    ),
+                    ..m
+                }
+            }
+        };
         #[cfg(feature = "lua")]
         if let Some(m) = self.extra_class() {
-            return MutationModifiers {
+            return with_boost(MutationModifiers {
                 hearing_modifier: mods.hearing_modifier * m.modifiers.hearing_modifier,
                 ..mods
-            };
+            });
         }
-        mods
+        with_boost(mods)
     }
     /// Natural healing in HP per second. Negative is rot. Older games heal
     /// only with the progress of mutations, and every sleep is the best one.

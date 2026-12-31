@@ -16,6 +16,10 @@ pub(super) struct Implants {
     expanded: bool,
     slots: BTreeMap<String, u16>,
     definitions: BTreeMap<String, Bionic>,
+    /// Raw `"enchantments"` entries keyed by bionic id; kept out of `Bionic`
+    /// so released-wave `surgery_hash` fingerprints stay unchanged.
+    #[serde(skip)]
+    pub(super) enchantments_raw: BTreeMap<String, Vec<Value>>,
 }
 
 /// Earlier releases ignored this field. An entry that BN cannot read must not
@@ -341,6 +345,11 @@ impl Implants {
             }
         }
         b.extras = Extras::read(&row);
+        if let Some(entries) = row.get("enchantments").and_then(Value::as_array) {
+            self.enchantments_raw.insert(b.id.clone(), entries.clone());
+        } else {
+            self.enchantments_raw.remove(&b.id);
+        }
         self.definitions.insert(b.id.clone(), b);
         Ok(())
     }

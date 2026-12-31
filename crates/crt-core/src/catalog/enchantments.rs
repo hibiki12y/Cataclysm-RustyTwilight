@@ -286,7 +286,11 @@ fn one(effect: &Value) -> Passive {
 fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
     let mut list: Vec<Passive> = Vec::new();
     for effect in effects {
-        let next = match effect["id"].as_str().filter(|id| !id.is_empty()) {
+        let ench_id = effect
+            .as_str()
+            .or_else(|| effect["id"].as_str())
+            .filter(|id| !id.is_empty());
+        let next = match ench_id {
             Some(id) => named.get(id).map_or_else(
                 || Passive {
                     conditions: BTreeSet::from([Condition::Never]),
@@ -331,6 +335,16 @@ pub(super) fn resolve(
         .collect()
 }
 
+pub(super) fn resolve_bionics(
+    raw: &BTreeMap<String, Vec<Value>>,
+    named: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Vec<Passive>> {
+    raw.iter()
+        .map(|(id, effects)| (id.clone(), read(effects, named)))
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
 impl Catalog {
     pub(crate) fn relic_passives(&self, item: Item) -> &[Passive] {
         self.relics.get(&item).map_or(&[], Vec::as_slice)
@@ -338,6 +352,14 @@ impl Catalog {
 
     pub(crate) fn has_relics(&self) -> bool {
         !self.relics.is_empty()
+    }
+
+    pub(crate) fn bionic_passives(&self, id: &str) -> &[Passive] {
+        self.bionic_enchantments.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has_bionic_enchantments(&self) -> bool {
+        !self.bionic_enchantments.is_empty()
     }
 }
 

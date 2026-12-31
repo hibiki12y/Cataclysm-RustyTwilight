@@ -741,3 +741,36 @@ fn vehicle_network_blast_checks_the_supply_after_all_mounts_take_damage() {
     assert!(!w.cargo_holds(2)[0].enabled);
     reload(initial, &w);
 }
+
+/// What: floating watercraft report speed limit `4` (matching `drive.rs`)
+/// instead of `0` (`No wheel support`), while dry-land boats and pre-gate
+/// worlds keep `rolling_limit`.
+/// Why: `pirate_ship` displayed `$ 바퀴 지지 불가` on the HUD because
+/// `vehicle_speed_limit` skipped `is_watercraft_ready` (`#288`).
+/// How: spawn `jetski` on `t_water_dp` (`Wave::CURRENT`), `t_water_sh`
+/// (`Wave::CURRENT` vs `0.209.0`), and `t_pavement`, checking
+/// `vehicle_speed_limit(1)`.
+#[test]
+fn floating_boat_reports_full_speed_limit_without_wheels() {
+    let data = &source().0;
+    let on_terrain = |terrain: &str, wave: crate::Wave| {
+        let cell = Cell {
+            terrain: data.terrain(terrain).unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data, 16, 16, vec![cell; 256]);
+        let mut w = World::new(map, p(4, 4)).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        enable(&mut w, 42, true);
+        w.spawn_vehicle("jetski", p(8, 8), East, 0).unwrap();
+        w.vehicle_speed_limit(1)
+    };
+    assert_eq!(on_terrain("t_water_dp", crate::Wave::CURRENT), Some(4));
+    assert_eq!(on_terrain("t_water_sh", crate::Wave::CURRENT), Some(4));
+    assert_eq!(on_terrain("t_pavement", crate::Wave::CURRENT), Some(0));
+    assert_eq!(
+        on_terrain("t_water_sh", crate::Wave::of_release("0.209.0").unwrap()),
+        Some(0)
+    );
+}

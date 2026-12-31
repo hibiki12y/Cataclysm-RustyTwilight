@@ -141,6 +141,11 @@ fn finish<'a>(
 ) -> Result<GeneratedMap<'a>> {
     let cells = canvas.tiles.iter().copied().map(Tile::cell);
     let mut map = Map::from_cells(data, SIZE.0, SIZE.1, cells.collect::<Result<_>>()?);
+    for (p, tile) in points(SIZE).zip(&canvas.tiles) {
+        if tile.radiation != 0 {
+            map.radiation.set(p, tile.radiation);
+        }
+    }
     map.resolve_region(&mut rng);
     rolls.spawns.retain(|s| data.spawn_enabled(s.kind, &s.id));
     Ok(GeneratedMap {
