@@ -38,6 +38,7 @@ pub(crate) fn scenario_section<'a>(
             shore(&mut canvas, around, seed, id == "lake_underwater_shore")?;
         }
         "river_center" => fill(&mut canvas, "t_water_moving_dp")?,
+        "hive" => hive(&mut canvas, around, &mut rng, &mut rolls)?,
         id if id == "river"
             || id.starts_with("river_")
             || matches!(
@@ -223,6 +224,175 @@ fn trail(
         "item": "forest_trail", "chance": 75, "x": [cx-2, cx+2], "y": [cy-2, cy+2]
     }))?;
     litter.roll(None, canvas.catalog, rng, rolls)
+}
+
+/// BN `mapgen_hive` (`src/mapgen/mapgen_functions.cpp:249-396`): forest base
+/// overlaid with hexagonal wax cells, giant bees, beekeepers, and hive loot.
+/// Center tiles (surrounded on all four cardinal sides by `hive`) draw
+/// `hive_center` at 90% instead of `hive` at 80%. (`apis` NPC placement is
+/// handled separately outside `GeneratedMap`.)
+fn hive(
+    canvas: &mut Canvas,
+    around: &Neighbors,
+    rng: &mut Random,
+    rolls: &mut SpawnRolls,
+) -> Result<()> {
+    for p in points(SIZE) {
+        let roll = rng.below(15);
+        let ter = if roll > 13 {
+            "t_tree"
+        } else if roll > 11 {
+            "t_tree_young"
+        } else if roll > 10 {
+            "t_underbrush"
+        } else {
+            "t_region_groundcover"
+        };
+        paint(canvas, p, ter)?;
+    }
+    let is_center = (0..4).all(|dir| {
+        around.toward(dir).is_some_and(|n| {
+            matches!(
+                n,
+                "hive" | "hive_north" | "hive_east" | "hive_south" | "hive_west"
+            )
+        })
+    });
+    // BN's exact wall table (including the repeated west-side indices).
+    for j in [5u16, 11, 17] {
+        let xs: &[u16] = if j == 5 || j == 17 {
+            &[3, 9, 15]
+        } else {
+            &[6, 12, 18]
+        };
+        for &i in xs {
+            if rng.below(8) == 0 {
+                continue;
+            }
+            paint(canvas, Point { x: i, y: j - 5 }, "t_wax")?;
+            paint(canvas, Point { x: i, y: j + 5 }, "t_wax")?;
+            for k in -2i16..=2 {
+                for l in -1i16..=1 {
+                    paint(
+                        canvas,
+                        Point {
+                            x: (i as i16 + k) as u16,
+                            y: (j as i16 + l) as u16,
+                        },
+                        "t_floor_wax",
+                    )?;
+                }
+            }
+            rolls.spawns.push(crate::mapgen::Spawn::new(
+                crate::mapgen::SpawnKind::Monster,
+                "mon_bee",
+                Point { x: i, y: j },
+                2,
+            ));
+            rolls.spawns.push(crate::mapgen::Spawn::new(
+                crate::mapgen::SpawnKind::Monster,
+                "mon_beekeeper",
+                Point { x: i, y: j },
+                1,
+            ));
+            for (dx, dy) in [
+                (0i16, -3i16),
+                (0, 3),
+                (-1, -2),
+                (0, -2),
+                (1, -2),
+                (-1, 2),
+                (0, 2),
+                (1, 2),
+            ] {
+                paint(
+                    canvas,
+                    Point {
+                        x: (i as i16 + dx) as u16,
+                        y: (j as i16 + dy) as u16,
+                    },
+                    "t_floor_wax",
+                )?;
+            }
+            let skip1 = rng.below(u64::from(SIZE.0)) as usize;
+            let skip2 = rng.below(u64::from(SIZE.1)) as usize;
+            paint_hive_walls(canvas, i, j, skip1, skip2)?;
+            let (group, chance) = if is_center {
+                ("hive_center", 90)
+            } else {
+                ("hive", 80)
+            };
+            let loot: ItemPlacement = serde_json::from_value(json!({
+                "item": group,
+                "chance": chance,
+                "x": [i - 2, i + 2],
+                "y": [j - 2, j + 2]
+            }))?;
+            loot.roll(None, canvas.catalog, rng, rolls)?;
+        }
+    }
+    Ok(())
+}
+
+/// Paint all 24 BN `mapgen_hive` wall squares first, then carve `t_floor_wax`
+/// entrances at `skip1` and `skip2` so repeated west-side indices (13/15/16)
+/// never re-seal an opening at 11/12/14 (`src/mapgen/mapgen_functions.cpp:299-385`).
+fn paint_hive_walls(
+    canvas: &mut Canvas,
+    cx: u16,
+    cy: u16,
+    skip1: usize,
+    skip2: usize,
+) -> Result<()> {
+    const WALLS: [(i16, i16); 24] = [
+        (-1, -4),
+        (0, -4),
+        (1, -4),
+        (-2, -3),
+        (-1, -3),
+        (1, -3),
+        (2, -3),
+        (-3, -2),
+        (-2, -2),
+        (2, -2),
+        (3, -2),
+        (-3, -1),
+        (-3, 0),
+        (-3, -1),
+        (-3, 1),
+        (-3, 0),
+        (-3, 1),
+        (-2, 3),
+        (-1, 3),
+        (1, 3),
+        (2, 3),
+        (-1, 4),
+        (0, 4),
+        (1, 4),
+    ];
+    for &(dx, dy) in &WALLS {
+        paint(
+            canvas,
+            Point {
+                x: (cx as i16 + dx) as u16,
+                y: (cy as i16 + dy) as u16,
+            },
+            "t_wax",
+        )?;
+    }
+    for skip in [skip1, skip2] {
+        if let Some(&(dx, dy)) = WALLS.get(skip) {
+            paint(
+                canvas,
+                Point {
+                    x: (cx as i16 + dx) as u16,
+                    y: (cy as i16 + dy) as u16,
+                },
+                "t_floor_wax",
+            )?;
+        }
+    }
+    Ok(())
 }
 
 impl Neighbors {
@@ -789,5 +959,50 @@ mod tests {
         assert_eq!(tile(&finale, Point { x: 12, y: 0 }), "t_rock");
         assert_ne!(tile(&finale, Point { x: LAST, y: 12 }), "t_rock");
         assert!(finale.spawns.iter().filter(|s| s.id == "corpse").count() >= 4);
+    }
+
+    /// What: `hive` tiles draw wax cells, giant bees, beekeepers, and hive
+    /// loot (`hive_center` when surrounded on all four cardinal sides). Why:
+    /// previously CRT logged `그릴 수 없는 지형 hive: 트인 땅입니다.` and
+    /// rendered bare open ground (`#270`). How: generate an edge tile and a
+    /// surrounded center tile with fixed seed `42` and assert terrain, spawns,
+    /// and items appear.
+    #[test]
+    fn hive_draws_wax_cells_bees_and_loot() {
+        let edge = draw("hive", &Neighbors::default());
+        assert!(points(SIZE).any(|p| tile(&edge, p) == "t_wax"));
+        assert!(points(SIZE).any(|p| tile(&edge, p) == "t_floor_wax"));
+        assert!(edge.spawns.iter().any(|s| s.id == "mon_bee"));
+        assert!(edge.spawns.iter().any(|s| s.id == "mon_beekeeper"));
+
+        let surrounded = Neighbors::default()
+            .with("north", "hive")
+            .with("east", "hive")
+            .with("south", "hive")
+            .with("west", "hive");
+        let center = draw("hive", &surrounded);
+        assert!(points(SIZE).any(|p| tile(&center, p) == "t_wax"));
+        assert!(center.spawns.iter().any(|s| s.id == "mon_bee"));
+        assert!(center
+            .spawns
+            .iter()
+            .any(|s| s.kind == crate::mapgen::SpawnKind::Item));
+
+        // Repeated west-side entries (13/15/16) must never re-seal an entrance
+        // carved at indices 11/12/14 before any overlapping neighbor draws.
+        for (skip1, skip2, open) in [
+            (11, 12, vec![Point { x: 3, y: 10 }, Point { x: 3, y: 11 }]),
+            (14, 14, vec![Point { x: 3, y: 12 }]),
+        ] {
+            let mut canvas = blank(data());
+            paint_hive_walls(&mut canvas, 6, 11, skip1, skip2).unwrap();
+            for p in open {
+                assert_eq!(
+                    canvas.tiles[index(p, SIZE.0)].terrain.unwrap().id,
+                    "t_floor_wax",
+                    "skip=({skip1},{skip2}) closed {p:?}"
+                );
+            }
+        }
     }
 }
