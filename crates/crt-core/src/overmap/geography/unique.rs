@@ -149,6 +149,7 @@ mod tests {
         city_spacing: 4,
         special_spacing: 6,
         special_density: 1.0,
+        region_rules: true,
     };
 
     /// What: worlds with other cities do not share overmaps. Why: rooms of a
@@ -318,7 +319,7 @@ mod tests {
         let characters = data.character_catalog()?;
         let location = characters.start_location("sloc_lmoe_empty").unwrap();
         let source = data.geography()?;
-        let mut world = ScenarioMap::find(data, 42, location, false)?;
+        let mut world = ScenarioMap::find(data, 42, location, false, true)?;
         let home = overmap(world.start);
         let original = source.grid(data, 42, home);
         let safe = "LMOE Shelter Safe";
@@ -331,7 +332,7 @@ mod tests {
             .tiles
             .values()
             .any(|id| id.starts_with("lmoe_under_safe_")));
-        let restored = ScenarioMap::find(data, 42, location, false)?;
+        let restored = ScenarioMap::find(data, 42, location, false, true)?;
         assert_eq!(restored.start, world.start);
         assert_eq!(restored.fingerprint, world.fingerprint);
         Ok(())

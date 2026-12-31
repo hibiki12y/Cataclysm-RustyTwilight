@@ -327,9 +327,11 @@ impl<'a> Builder<'a> {
         plan.requirements().iter().all(|cell| {
             vacant(cell)
                 && (cell.at[2] != 0
-                    || self
-                        .sites
-                        .matches(&cell.locations, self.grid.get(cell.pos(at, turns))))
+                    || self.sites.matches_for(
+                        &cell.locations,
+                        self.grid.get(cell.pos(at, turns)),
+                        self.grid.legacy_region,
+                    ))
         }) && plan.cells.iter().all(vacant)
     }
 }

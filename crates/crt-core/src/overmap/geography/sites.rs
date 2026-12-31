@@ -1,12 +1,13 @@
 //! BN's city lots and special sites share one coordinate system. A plan's
 //! origin may be outside its footprint. Rotate every floor about that origin.
 mod load;
+pub(super) use load::LandscapeRules;
 
 use super::{add, rng::Rng, Grid, Land, Pos};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Debug, Default)]
@@ -24,6 +25,8 @@ struct Resolved {
     starts: BTreeSet<String>,
     pools: BTreeMap<String, Pool>,
     locations: BTreeMap<String, Vec<Land>>,
+    legacy_locations: Option<BTreeMap<String, Vec<Land>>>,
+    landscape: Arc<LandscapeRules>,
 }
 
 /// The keys of a BN building bin are ordered by ID. Each entry holds the
@@ -114,10 +117,32 @@ impl Sites {
         self.source.city_param(key)
     }
 
+    pub(super) fn landscape(&self) -> Arc<LandscapeRules> {
+        self.catalog().landscape.clone()
+    }
+
     /// A placement can name several alternatives, each an overmap_location
     /// defined by terrain IDs, terrain flags, or both.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn matches(&self, locations: &[String], land: Land) -> bool {
-        let allowed = &self.catalog().locations;
+        self.matches_for(locations, land, false)
+    }
+
+    pub(super) fn matches_for(
+        &self,
+        locations: &[String],
+        land: Land,
+        legacy_region: bool,
+    ) -> bool {
+        let catalog = self.catalog();
+        let allowed = if legacy_region {
+            catalog
+                .legacy_locations
+                .as_ref()
+                .unwrap_or(&catalog.locations)
+        } else {
+            &catalog.locations
+        };
         locations
             .iter()
             .any(|id| allowed.get(id).is_some_and(|list| list.contains(&land)))
