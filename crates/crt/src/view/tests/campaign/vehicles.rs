@@ -380,11 +380,17 @@ fn refrigeration_switches_and_selected_hold_replay_in_both_languages() {
             screen.contains(lang.text("< > 적재칸", "< > Hold")),
             "{screen}"
         );
-        assert!(screen.contains("minifreezer"), "{screen}");
+        assert!(
+            screen.contains(lang.text("소형 냉동고", "minifreezer")),
+            "{screen}"
+        );
     });
     game.replay(".$t").unwrap();
-    screens(&game, |_, screen| {
-        assert!(screen.contains("minifreezer"), "{screen}")
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("소형 냉동고", "minifreezer")),
+            "{screen}"
+        )
     });
     let mut copied = Session::new(initial);
     copied.replay(game.commands()).unwrap();
@@ -767,9 +773,12 @@ fn stocked_cargo_shows_its_liquids() {
     game.world = world;
     let mut session = Session::new(game);
     session.replay("$t").unwrap();
-    screens(&session, |_, screen| {
+    screens(&session, |lang, screen| {
         assert!(
-            screen.contains("aluminum can dark cola ×1  #1 trunk"),
+            screen.contains(lang.text(
+                "aluminum can dark cola ×1  #1 강철 프레임",
+                "aluminum can dark cola ×1  #1 steel frame"
+            )),
             "{screen}"
         );
     });
@@ -806,4 +815,93 @@ fn a_tank_is_listed_with_the_translated_name_of_its_vehicle() {
         let list = language.work_rows(&game, vec![offer.clone()], None);
         assert_eq!(list.rows[0].cells[0], title);
     }
+}
+
+/// What: `$ -> T` formats perishable cargo using `Language::freshness` instead
+/// of raw `age_seconds`, and shows a carrying-capacity refusal when inventory
+/// volume is full (`#537`, `#538`). Why: raw `976088s` obscured spoiled food
+/// and `menu.blocked` fell back to a generic supplies message. How: stow an
+/// `apple` and a `weldtank` into a `food_truck`, wield a `pockknife` under
+/// manual pickup with empty pockets, open `$ -> T`, inspect freshness text,
+/// then try taking `weldtank` and check both languages.
+#[test]
+fn cargo_take_shows_freshness_and_capacity_errors_in_both_languages() {
+    let mut initial = empty_garage();
+    let time = initial.calendar().unwrap();
+    let (data, _) = populated_catalog();
+    let world = &mut initial.world;
+    world.enable_needs().unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_environment(time, 42).unwrap();
+    world.enable_food_temperature().unwrap();
+    world.enable_vehicle_refrigeration().unwrap();
+    world
+        .spawn_vehicle("food_truck", Point { x: 14, y: 10 }, Direction::East, 50)
+        .unwrap();
+    let apple = world
+        .give_starting_item(data.item_kind("apple").unwrap())
+        .unwrap();
+    let tank = world
+        .give_starting_item(data.item_kind("weldtank").unwrap())
+        .unwrap();
+    let knife = world
+        .give_starting_item(data.item_kind("pockknife").unwrap())
+        .unwrap();
+    assert_eq!(
+        world.apply(crt_core::Action::ToggleInstance(knife)),
+        crt_core::Outcome::Wielded(data.item_kind("pockknife").unwrap())
+    );
+    world.set_manual_pickup(true);
+    let mut game = Session::new(initial);
+    // Stow apple and welding tank into the truck cargo hold.
+    for id in [apple, tank] {
+        game.replay("$o").unwrap();
+        let idx = game
+            .vehicle
+            .items(&game.mission.world, game.mission.world.vehicle(1).unwrap())
+            .iter()
+            .position(|it| it.id == id)
+            .unwrap();
+        game.vehicle.index = idx;
+        game.key('.').unwrap();
+    }
+    game.replay("$t").unwrap();
+    let v = game.mission.world.vehicle(1).unwrap();
+    let items = game.vehicle.items(&game.mission.world, v);
+    assert_eq!(items.len(), 2);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("신선", "Fresh")),
+            "expected freshness label in {screen}"
+        );
+        assert!(
+            !screen.contains(" 0s"),
+            "expected no raw age_seconds suffix in {screen}"
+        );
+    });
+    let tank_idx = items.iter().position(|it| it.id == tank).unwrap();
+    game.vehicle.index = tank_idx;
+    assert_eq!(
+        game.mission.world.cargo_pickup_outcome(tank),
+        Some(Outcome::NoStorage)
+    );
+    assert!(game.key('.').is_err());
+    assert!(game.vehicle.blocked);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "가방 용량이 부족하여 꺼낼 수 없습니다.",
+                "Not enough storage space to carry that."
+            )),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(lang.text(
+                "위치·차량 상태·필요 물품을 확인하세요.",
+                "Check position, vehicle state and supplies."
+            )),
+            "{screen}"
+        );
+    });
 }
