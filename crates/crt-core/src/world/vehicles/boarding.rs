@@ -45,6 +45,7 @@ impl Vehicle {
             && !has("SEAT")
             && self.tread(data, offset).is_some()
     }
+    /// BN import controls (`CONTROLS` only; `CONTROL_ANIMAL` is gated separately).
     pub(in crate::world) fn native_controls(&self, data: &VehicleCatalog, at: Point) -> bool {
         self.seat(data) == Some(at)
     }

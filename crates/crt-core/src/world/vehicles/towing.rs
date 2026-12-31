@@ -164,16 +164,17 @@ impl Vehicle {
 
 impl Vehicle {
     /// Whether BN `steering_effectiveness` lets `selfdrive` turn the vehicle.
-    /// Steerable and tracked parts steer. A lone animal hitch without its
-    /// animal does not, and CRT has no harnessed animals.
-    fn tow_steers(&self, data: &VehicleCatalog) -> bool {
+    /// Steerable and tracked parts steer. Under `VEH_ANIMAL_ENGINE`, a lone
+    /// animal hitch steers while an animal is harnessed to it.
+    pub(super) fn tow_steers(&self, data: &VehicleCatalog, animal: bool) -> bool {
         let steering: Vec<_> = self
             .parts
             .iter()
             .map(|p| (p.hp > 0, &data.parts()[&p.part]))
             .filter(|(working, d)| d.has_flag("TRACKED") || *working && d.has_flag("STEERABLE"))
             .collect();
-        let lone_hitch = matches!(&steering[..], [(_, d)] if d.fuels.iter().any(|f| f == "animal"));
+        let lone_hitch = matches!(&steering[..], [(_, d)] if d.fuels.iter().any(|f| f == "animal"))
+            && !(animal && self.has_harnessed_animal(data));
         !lone_hitch && steering.iter().any(|&(working, _)| working)
     }
 }
@@ -199,11 +200,14 @@ impl World<'_> {
         let mut power = 0_i64;
         let mut decaying = 0_i64;
         let wind = self.in_wave(gates::VEH_WIND_ENGINE);
+        let animal = self.in_wave(gates::VEH_ANIMAL_ENGINE);
+        let hitched = animal && v.has_harnessed_animal(data);
         let fueled = |def: &super::PartDefinition| {
             !gauge.fueled
                 || def.fuels.iter().any(|fuel| match fuel.as_str() {
                     "muscle" => true,
                     "wind" if wind => true,
+                    "animal" if hitched => true,
                     "battery" => v.battery_j > 0,
                     _ => v.fuel(fuel) > 0,
                 })
@@ -252,6 +256,9 @@ impl World<'_> {
                 * share
                 / 100;
             decaying += i64::from(!def.has_flag("E_NO_POWER_DECAY"));
+        }
+        if hitched {
+            power = power.saturating_add(self.animal_pull_watts(v, data));
         }
         power = power.max(0);
         if decaying > 1 {
@@ -440,10 +447,9 @@ impl World<'_> {
         };
         // BN `selfdrive` cannot turn a vehicle without working steering, which
         // then rolls straight on.
-        let steers = self
-            .fleet
-            .as_ref()
-            .is_some_and(|fleet| towed.tow_steers(&fleet.data));
+        let steers = self.fleet.as_ref().is_some_and(|fleet| {
+            towed.tow_steers(&fleet.data, self.in_wave(gates::VEH_ANIMAL_ENGINE))
+        });
         let turn = |to| {
             if steers {
                 turn_towards(facing, to)

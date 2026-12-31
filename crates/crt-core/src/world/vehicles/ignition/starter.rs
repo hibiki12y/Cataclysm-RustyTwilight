@@ -74,7 +74,7 @@ impl Starter {
             combustion: !def
                 .fuels
                 .iter()
-                .any(|f| f == "battery" || f == "muscle" || f == "wind"),
+                .any(|f| f == "battery" || f == "muscle" || f == "wind" || f == "animal"),
         })
     }
 

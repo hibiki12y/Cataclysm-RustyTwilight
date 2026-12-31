@@ -704,4 +704,146 @@ mod tests {
         // Unhitching an empty slot returns Ok(None).
         assert_eq!(w.unharness_animal(vid, part_idx).unwrap(), None);
     }
+
+    /// What: a real `uncovered_wagon` (`reins_tackle` + `yoke_harness`, no
+    /// `foot_pedals` or `CONTROLS`) boards, starts, drives, stays running
+    /// across idle ticks, tow-steers, and reloads (both as driver and as
+    /// `passenger_only`) once a tame horse is harnessed, while waves before
+    /// `VEH_ANIMAL_ENGINE` refuse it.
+    /// Why: `ignition.rs`, `noise/acoustics.rs`, `power.rs`, `towing.rs`, and
+    /// `CONTROL_ANIMAL` checks omitted animal-only vehicles (`#269`).
+    /// How: spawn `wagon` on a `16x12` dirt map with a tame `mon_horse` on
+    /// `Wave::CURRENT` and on `0.232.0`.
+    #[test]
+    fn animal_only_wagon_starts_moves_and_steers_with_harnessed_animal() {
+        use crate::world::vehicles::VehicleAction;
+
+        let make = |wave: Wave| {
+            let data = crate::catalog::checkout::data();
+            let vehicles = VehicleCatalog::load(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+            )
+            .unwrap();
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec![".".repeat(16); 12],
+                "fill_ter": "t_dirt"
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 8, y: 4 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            let calendar = Calendar::new(0, 12, 30).unwrap();
+            w.enable_senses(calendar).unwrap();
+            w.enable_mobility(0).unwrap();
+            w.enable_environment(calendar, 42).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_web_fields().unwrap();
+            w.enable_animal_mounts(175).unwrap();
+            w.enable_animal_care().unwrap();
+            w.enable_vehicles(&vehicles, calendar).unwrap();
+            w.elapsed_moves = 100;
+            let vid = w
+                .spawn_vehicle("uncovered_wagon", Point { x: 6, y: 6 }, Direction::East, 0)
+                .unwrap();
+            let yoke_idx = {
+                let fleet = w.fleet.as_ref().unwrap();
+                let v = fleet.state.vehicles.iter().find(|v| v.id == vid).unwrap();
+                v.parts
+                    .iter()
+                    .position(|p| p.part == "yoke_harness")
+                    .unwrap()
+            };
+            let yoke_pos = {
+                let fleet = w.fleet.as_ref().unwrap();
+                let v = fleet.state.vehicles.iter().find(|v| v.id == vid).unwrap();
+                v.position(v.parts[yoke_idx].offset).unwrap()
+            };
+            w.player = Point {
+                x: yoke_pos.x,
+                y: yoke_pos.y - 1,
+            };
+            w.spawn_monster(
+                Point {
+                    x: yoke_pos.x + 1,
+                    y: yoke_pos.y,
+                },
+                "mon_horse",
+            )
+            .unwrap();
+            let animal = w.zombies.last_mut().unwrap();
+            let spawn = animal.spawn_index;
+            animal.timers.care = Some(
+                serde_json::from_value(
+                    json!({"fed_until": 8_640_000, "tack": null, "tack_removed": false}),
+                )
+                .unwrap(),
+            );
+            (w, vid, yoke_idx, spawn)
+        };
+
+        let (mut old, old_vid, old_yoke, old_spawn) = make(Wave::of_release("0.232.0").unwrap());
+        old.harness_animal(old_vid, old_yoke, old_spawn).unwrap();
+        assert!(old.vehicle_action(old_vid, VehicleAction::Board).is_err());
+
+        let (mut w, vid, yoke_idx, spawn) = make(Wave::CURRENT);
+        assert!(w.vehicle_action(vid, VehicleAction::Board).is_err());
+        w.harness_animal(vid, yoke_idx, spawn).unwrap();
+        {
+            let data = &w.fleet.as_ref().unwrap().data;
+            let v = w.vehicle(vid).unwrap();
+            assert!(w.animal_pull_watts(v, data) > 0);
+            // A lone animal hitch steers only while hitched under VEH_ANIMAL_ENGINE.
+            let mut single = v.clone();
+            single.parts.retain(|p| p.part != "yoke_harness");
+            single.parts.push(v.parts[yoke_idx].clone());
+            assert!(single.tow_steers(data, true));
+            assert!(!single.tow_steers(data, false));
+        }
+        w.vehicle_action(vid, VehicleAction::Board).unwrap();
+        assert!(w.can_start_engine(vid));
+        w.start_engine(vid).unwrap();
+        assert!(w.vehicle(vid).unwrap().engine_on);
+        w.vehicle_action(
+            vid,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.vehicle(vid).unwrap().speed, 1);
+        let data = w.fleet.as_ref().unwrap().data.clone();
+        w.idle_second(vid, 2, &data);
+        assert!(w.vehicle(vid).unwrap().engine_on);
+        assert_eq!(w.vehicle(vid).unwrap().speed, 1);
+        let snap = w.snapshot().unwrap();
+        let (mut restored, _, _, _) = make(Wave::CURRENT);
+        restored.elapsed_moves = 0;
+        restored
+            .restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert!(restored.vehicle(vid).unwrap().engine_on);
+        assert_eq!(restored.vehicle(vid).unwrap().speed, 1);
+
+        // Rider (`passenger_only`) keeps `has_wheel` and round-trips through snapshot restore.
+        {
+            let data = &w.fleet.as_ref().unwrap().data;
+            let v = w.vehicle(vid).unwrap();
+            assert!(w.has_wheel(v, data));
+        }
+        w.set_vehicle_speed(vid, 0);
+        w.fleet.as_mut().unwrap().state.passenger_only = true;
+        let rider_snap = w.snapshot().unwrap();
+        let (mut rider_restored, _, _, _) = make(Wave::CURRENT);
+        rider_restored.elapsed_moves = 0;
+        rider_restored
+            .restore_snapshot(&rider_snap, |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert!(rider_restored.vehicle(vid).unwrap().engine_on);
+        assert!(rider_restored.passenger_only());
+    }
 }

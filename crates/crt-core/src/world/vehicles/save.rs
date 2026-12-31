@@ -287,7 +287,12 @@ impl World<'_> {
                     .autopilot
                     .as_ref()
                     .is_some_and(|a| a.controls_unattended());
-            let wheel = || saved.decks(v.id).any(|deck| deck.seat(data).is_some());
+            let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+            let wheel = || {
+                saved
+                    .decks(v.id)
+                    .any(|deck| deck.seat_with_animal(data, animal).is_some())
+            };
             ensure!(
                 aboard || !v.engine_on || unattended_ok || held && wheel(),
                 "unattended engine"
@@ -382,13 +387,17 @@ impl World<'_> {
                         );
                         // Only a seat or the controls make somebody aboard:
                         // a door alone does not.
+                        let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
+                        let hitched = animal && v.has_harnessed_animal(data);
                         driver |= aboard
                             && d.flags.contains("BOARDABLE")
                             && (!doors
                                 || saved.passenger_only
                                 || v.parts.iter().any(|q| {
+                                    let qd = &data.parts()[&q.part];
                                     q.offset == p.offset
-                                        && data.parts()[&q.part].flags.contains("CONTROLS")
+                                        && (qd.flags.contains("CONTROLS")
+                                            || hitched && qd.flags.contains("CONTROL_ANIMAL"))
                                 }));
                     }
                 }
@@ -426,10 +435,11 @@ impl World<'_> {
                         || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
                         && saved
                             .whole(v)
-                            .source_with_wind(
+                            .source_with_flags(
                                 data,
                                 2,
                                 self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
+                                self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
                             )
                             .is_some(),
                     "invalid wheel support or drive power"
@@ -444,16 +454,29 @@ impl World<'_> {
                                 if saved.passenger_only {
                                     v.carries(data, m)
                                 } else {
-                                    v.steers(data, m)
+                                    v.steers_with_animal(
+                                        data,
+                                        m,
+                                        self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+                                    )
                                 }
                             }))
                         && !self.running
                         && !self.grabbed()
                         && (!v.engine_on
                             || if rides {
-                                v.holds(data, player, saved.passenger_only.then(wheel))
+                                v.holds_with_animal(
+                                    data,
+                                    player,
+                                    saved.passenger_only.then(wheel),
+                                    self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+                                )
                             } else {
-                                !saved.passenger_only && v.seat(data) == Some(player)
+                                !saved.passenger_only
+                                    && v.seat_with_animal(
+                                        data,
+                                        self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
+                                    ) == Some(player)
                             }),
                     "invalid vehicle driver"
                 );

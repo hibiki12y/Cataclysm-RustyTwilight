@@ -240,12 +240,15 @@ impl World<'_> {
                     "cannot operate a boat on deep water"
                 );
                 // Who stands on controls takes those, not the first ones.
+                let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
                 let stays = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS)
                     && v.occupies(self.player)
                     && v.mount_at(self.player)
-                        .is_some_and(|mount| v.steers(&data, mount));
+                        .is_some_and(|mount| v.steers_with_animal(&data, mount, animal));
                 if !stays {
-                    next.player = v.seat(&data).context("no working driver's seat")?;
+                    next.player = v
+                        .seat_with_animal(&data, animal)
+                        .context("no working driver's seat")?;
                 }
                 ensure!(
                     !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)

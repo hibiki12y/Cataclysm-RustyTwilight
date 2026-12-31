@@ -63,6 +63,7 @@ fn fuel_of<'a>(v: &Vehicle, def: &'a PartDefinition, data: &VehicleCatalog) -> O
         .find(|&fuel| match fuel {
             "battery" => v.battery_j > 0,
             "muscle" | "wind" => true,
+            "animal" => v.has_harnessed_animal(data),
             _ => data.0.fuel_j.contains_key(fuel) && v.fuel(fuel) > 0,
         })
 }
@@ -111,7 +112,8 @@ pub(super) fn alternators<'a>(
 pub(super) fn charging(v: &Vehicle, data: &VehicleCatalog) -> bool {
     engines(v, data).any(|(_, d)| {
         d.flags.contains("E_ALTERNATOR")
-            && fuel_of(v, d, data).is_some_and(|f| f != "battery" && f != "muscle" && f != "wind")
+            && fuel_of(v, d, data)
+                .is_some_and(|f| f != "battery" && f != "muscle" && f != "wind" && f != "animal")
     })
 }
 
@@ -145,7 +147,15 @@ pub(super) fn drag(v: &Vehicle, data: &VehicleCatalog) -> u64 {
 /// BN `alternator_load`, at least 10. `None` when the engines give no power
 /// any more, so that BN lets the engine die.
 pub(super) fn idle_load(v: &Vehicle, data: &VehicleCatalog) -> Option<u32> {
-    let total: i64 = engines(v, data).map(|(p, d)| power(p, d)).sum();
+    idle_load_with_animal(v, data, 0)
+}
+
+pub(super) fn idle_load_with_animal(
+    v: &Vehicle,
+    data: &VehicleCatalog,
+    animal_watts: i64,
+) -> Option<u32> {
+    let total: i64 = engines(v, data).map(|(p, d)| power(p, d)).sum::<i64>() + animal_watts;
     let turned: i64 = alternators(v, data).map(|(p, d)| power(p, d)).sum();
     if total + turned <= 0 {
         return None;
@@ -173,7 +183,7 @@ pub(in crate::world::vehicles) fn appetite(
     let mut burnt = BTreeMap::new();
     for (part, def) in engines(v, data) {
         match fuel_of(v, def, data) {
-            None | Some("battery" | "muscle" | "wind") => {}
+            None | Some("battery" | "muscle" | "wind" | "animal") => {}
             Some(fuel) => {
                 *burnt.entry(fuel.to_owned()).or_insert(0) += u64::from(def.consumption)
                     * u64::from(crate::world::vehicles::faults::fuel_factor(part))

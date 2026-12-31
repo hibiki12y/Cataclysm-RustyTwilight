@@ -405,9 +405,11 @@ impl World<'_> {
     }
 
     /// One second of a running engine: idle fuel, smoke and sound.
-    fn idle_second(&mut self, id: u32, second: u64, data: &VehicleCatalog) {
+    pub(super) fn idle_second(&mut self, id: u32, second: u64, data: &VehicleCatalog) {
         let Some(v) = self.vehicle(id) else { return };
-        let Some(load) = acoustics::idle_load(&self.whole(v), data) else {
+        let whole = self.whole(v);
+        let animal_watts = self.animal_pull_watts(&whole, data);
+        let Some(load) = acoustics::idle_load_with_animal(&whole, data, animal_watts) else {
             return self.stall(id);
         };
         let load = self.hover_second(id, data, load);
@@ -434,8 +436,13 @@ impl World<'_> {
         }
         // A moving vehicle needs the fuel of its next turn.
         if v.speed != 0
-            && v.source_with_wind(data, 2, self.in_wave(gates::VEH_WIND_ENGINE))
-                .is_none()
+            && v.source_with_flags(
+                data,
+                2,
+                self.in_wave(gates::VEH_WIND_ENGINE),
+                self.in_wave(gates::VEH_ANIMAL_ENGINE),
+            )
+            .is_none()
         {
             self.stall(id);
         }
