@@ -175,7 +175,7 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
             return None;
         }
         let objective = world.scenario_mission_at(at);
-        let charted = at[2] == 0 && world.charts().any(|chart| chart.shows([at[0], at[1]], id));
+        let charted = world.chart_shows(at, id);
         if at != self.here
             && !initially_known(world.scenario_origin(), at, self.radius, self.circular)
             && !charted
@@ -1203,7 +1203,9 @@ impl View {
                             })
                     });
                     let tile = game.world.atlas_tile(at);
-                    let mapped = game.world.charts().any(|chart| chart.shows(tile, label));
+                    let mapped = game
+                        .world
+                        .chart_shows([tile[0], tile[1], i32::from(game.world.elevation())], label);
                     let marker = match (selected, target) {
                         (true, true) => "@*",
                         (true, false) => "@",

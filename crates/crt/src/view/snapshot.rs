@@ -1707,8 +1707,12 @@ fn build_overmap_mini(
                     .terrain_on_map(at, world.map())
                     .or_else(|| world.drawn_terrain(at));
                 let chart_tile = world.atlas_tile(at);
-                let charted = raw_id
-                    .is_some_and(|id| world.charts().any(|chart| chart.shows(chart_tile, id)));
+                let charted = raw_id.is_some_and(|id| {
+                    world.chart_shows(
+                        [chart_tile[0], chart_tile[1], i32::from(world.elevation())],
+                        id,
+                    )
+                });
                 let known = here
                     || charted
                     || save.terrain_on_map(at, world.map()).is_some()

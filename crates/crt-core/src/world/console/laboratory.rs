@@ -186,7 +186,7 @@ impl<'a> World<'a> {
                     target("sewer", OterMatch::Type),
                     target("sewage", OterMatch::Prefix),
                 ];
-                self.reveal_terrain(self.atlas_position(), 60, &sewers);
+                self.reveal_terrain_at(self.atlas_position(), self.elevation(), 60, &sewers);
                 say(
                     &mut lines,
                     "하수도 지도를 내려받았습니다.",
@@ -199,7 +199,7 @@ impl<'a> World<'a> {
                     target("subway", OterMatch::Type),
                     target("lab_train_depot", OterMatch::Contains),
                 ];
-                self.reveal_terrain(self.atlas_position(), 60, &subways);
+                self.reveal_terrain_at(self.atlas_position(), self.elevation(), 60, &subways);
                 say(
                     &mut lines,
                     "지하철 지도를 내려받았습니다.",
