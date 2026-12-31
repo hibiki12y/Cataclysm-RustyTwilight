@@ -510,6 +510,7 @@ pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrapp
 pub const W_CHART_DEPTH: u16 = OPEN; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
+pub const W_PORTAL_SPENT_FUSE: u16 = OPEN; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
