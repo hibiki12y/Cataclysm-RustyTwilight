@@ -426,6 +426,7 @@ pub const W_MAPGEN_RULES: u16 = 3; // W09
 pub const W_MAPGEN_VEHICLES: u16 = 3; // W09
 pub const W_NANOFAB_LIQUID: u16 = OPEN; // iexamine::nanofab liquid_handler container selection
 pub const W_OPEN_VIEW: u16 = 3; // W10
+pub const W_OPENINGS_LIGHT: u16 = OPEN; // float LightMap for floor openings
 pub const W_VEHICLE_OPENINGS: u16 = OPEN; // map::supports_above veh_at(p) in floor openings
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
