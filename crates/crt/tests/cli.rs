@@ -1679,3 +1679,82 @@ fn non_tty_play_does_not_overwrite_save_or_autosave() {
     assert_eq!(std::fs::read(&auto).unwrap(), auto_bytes);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What: launching `--tutorial` with an existing campaign save via `--save`
+/// fails cleanly in EN and KO without modifying the campaign or its backup,
+/// while resuming an existing tutorial save still succeeds.
+/// Why: issue `#299` let `--tutorial --save campaign.json` resume and advance
+/// the campaign silently.
+/// How: create a campaign save with a backup and a tutorial save via the real
+/// binary, invoke `--tutorial` against both, and compare file bytes verbatim.
+#[test]
+fn tutorial_rejects_campaign_save_and_resumes_tutorial_save() {
+    let dir = std::env::temp_dir().join(format!("crt-cli-tutorial-kind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let campaign = dir.join("campaign.json");
+    let campaign_bak = dir.join("campaign.json.bak");
+    let lesson = dir.join("lesson.json");
+    let campaign_arg = campaign.to_str().unwrap();
+    let lesson_arg = lesson.to_str().unwrap();
+
+    // Create campaign save and a distinct backup.
+    let _ = success(&[
+        "--campaign",
+        "--seed",
+        "42",
+        "--replay",
+        ".",
+        "--save",
+        campaign_arg,
+    ]);
+    let _ = success(&[
+        "--load",
+        campaign_arg,
+        "--replay",
+        ".",
+        "--save",
+        campaign_arg,
+    ]);
+    let camp_bytes = std::fs::read(&campaign).unwrap();
+    let bak_bytes = std::fs::read(&campaign_bak).unwrap();
+    assert_ne!(camp_bytes, bak_bytes);
+
+    for (args, expected) in [
+        (
+            vec!["--tutorial", "--lang", "en", "--save", campaign_arg],
+            "holds a game that is not the tutorial",
+        ),
+        (
+            vec!["--tutorial", "--lang", "ko", "--save", campaign_arg],
+            "튜토리얼이 아닌 저장 게임",
+        ),
+        (
+            vec![
+                "--tutorial",
+                "--lang",
+                "en",
+                "--save",
+                campaign_arg,
+                "--replay",
+                "",
+            ],
+            "holds a game that is not the tutorial",
+        ),
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        assert_eq!(std::fs::read(&campaign).unwrap(), camp_bytes);
+        assert_eq!(std::fs::read(&campaign_bak).unwrap(), bak_bytes);
+    }
+
+    // Control: valid tutorial save still resumes cleanly without modifying it.
+    let _ = success(&["--tutorial", "--replay", "", "--save", lesson_arg]);
+    let lesson_bytes = std::fs::read(&lesson).unwrap();
+    let screen = success(&["--tutorial", "--lang", "en", "--save", lesson_arg]);
+    assert!(screen.contains("Tutorial"), "{screen}");
+    assert_eq!(std::fs::read(&lesson).unwrap(), lesson_bytes);
+    let _ = std::fs::remove_dir_all(&dir);
+}

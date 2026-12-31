@@ -438,7 +438,7 @@ impl World<'_> {
                     && saved.factions.contains_key(&camp.faction)
                     && self
                         .zone_map(zone)
-                        .and_then(|m| m.standing_cost(camp.position))
+                        .and_then(|m| m.at(camp.position))
                         .is_some(),
                 "invalid camp"
             );

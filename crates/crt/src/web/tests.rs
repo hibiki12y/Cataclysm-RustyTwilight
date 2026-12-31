@@ -4479,3 +4479,222 @@ fn recipe_fresh_cache_matches_uncached_sheet_after_read_and_hide() {
     let cached_3 = view.recipe_sheet_cached(&game, Some(&mut cache));
     assert_eq!(cached_3, uncached_3);
 }
+
+/// What: standalone web `save_quit` (`S -> Y`) after resuming `--autosave`
+/// leaves all manual slots and `.bak` untouched until a manual slot is chosen;
+/// choosing slot 2 directs `save_quit` to slot 2 plus autosave; resuming from
+/// slot 2 sets `status.slots.active == 1` on welcome and exits into slot 2.
+/// Why: covers `#296` (P1) and the web session side of `#320`.
+/// How: run `serve_on_with_timeouts` over loopback WebSocket in three rounds
+/// with distinct `hero.json`, `hero.json.bak`, `hero.json.slot2`, and `auto.json`.
+#[test]
+fn web_save_quit_after_autosave_resume_preserves_manual_slots() {
+    let dir = TempDir::new("web-save-quit-auto");
+    let hero = dir.path().join("hero.json");
+    let hero_bak = dir.path().join("hero.json.bak");
+    let slot2 = dir.path().join("hero.json.slot2");
+    let auto = dir.path().join("auto.json");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, _) = new_campaign();
+    let actions_of = |path: &Path| -> String {
+        serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["game"]["actions"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // Build exact #296 starting files: hero="..", hero.bak=".", slot2="..11.1.", auto="..11.1.".
+    let mut setup = crate::client::tests::shelter_of(42);
+    let manual = Slot {
+        path: &hero,
+        data_dir: &data_dir,
+        data,
+    };
+    setup.replay(".").unwrap();
+    manual.save(&setup).unwrap();
+    setup.replay(".").unwrap();
+    manual.save(&setup).unwrap();
+    setup.replay("11.1.").unwrap();
+    let slot2_handle = Slot {
+        path: &slot2,
+        data_dir: &data_dir,
+        data,
+    };
+    slot2_handle.save(&setup).unwrap();
+    let auto_handle = Slot {
+        path: &auto,
+        data_dir: &data_dir,
+        data,
+    };
+    auto_handle.save(&setup).unwrap();
+    let hero_bytes = fs::read(&hero).unwrap();
+    let hero_bak_bytes = fs::read(&hero_bak).unwrap();
+    let slot2_bytes = fs::read(&slot2).unwrap();
+    assert_eq!(actions_of(&hero), "..");
+    assert_eq!(actions_of(&hero_bak), ".");
+    assert_eq!(actions_of(&slot2), "..11.1.");
+    assert_eq!(actions_of(&auto), "..11.1.");
+
+    fn run_server<'a>(
+        game: &mut Session<'a>,
+        world_data: (&'a crt_core::Catalog, &'a crt_core::MapLibrary),
+        data_dir: &'a Path,
+        hero: &'a Path,
+        auto: &'a Path,
+        load: Option<&Path>,
+        round: u8,
+    ) -> Value {
+        let (data, maps) = world_data;
+        let manual = Slot {
+            path: hero,
+            data_dir,
+            data,
+        };
+        let mut autosave = Autosave::new(&manual, Some(auto), load, game).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: Some(maps),
+            load,
+        };
+        let config = WebConfig {
+            roots: StaticRoots::new(None, None, None),
+            allowed_hosts: AllowedHosts::default(),
+            languages: Languages::new(data_dir, None),
+            locale: None,
+            save_on_exit: true,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let mut welcome_slots = Value::Null;
+        thread::scope(|scope| {
+            let server_shutdown = Arc::clone(&shutdown);
+            let server = scope.spawn(move || {
+                super::serve_on_with_timeouts(
+                    listener,
+                    game,
+                    config,
+                    &mut storage,
+                    server_shutdown,
+                    super::ServerTimeouts::default(),
+                    None,
+                )
+                .unwrap();
+            });
+            let _stop = DropShutdown(Arc::clone(&shutdown));
+            let mut ws = WsClient::connect(addr, "/ws?role=player").unwrap();
+            let welcome = ws.recv_json();
+            welcome_slots = welcome["snapshot"]["status"]["slots"].clone();
+            match round {
+                1 => {
+                    // Round 1: wait twice with NO manual slot selection, then S -> Y.
+                    for _ in 0..2 {
+                        ws.send_json(
+                            &json!({"type": "command", "command": {"cmd": "key", "key": "."}}),
+                        );
+                        let _ = ws.recv_json();
+                    }
+                }
+                2 => {
+                    // Round 2: explicitly choose and save slot 2 (F3 -> 2 -> p -> Enter), wait, S -> Y.
+                    ws.send_json(
+                        &json!({"type": "command", "command": {"cmd": "slot", "index": 1}}),
+                    );
+                    let _ = ws.recv_json();
+                    ws.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+                    let confirm = ws.recv_json();
+                    assert_eq!(confirm["reply"], "confirm");
+                    ws.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+                    let saved = ws.recv_json();
+                    assert_eq!(saved["reply"], "done");
+                    ws.send_json(
+                        &json!({"type": "command", "command": {"cmd": "key", "key": "."}}),
+                    );
+                    let _ = ws.recv_json();
+                }
+                _ => {
+                    // Round 3: resumed from slot 2; wait once and S -> Y.
+                    ws.send_json(
+                        &json!({"type": "command", "command": {"cmd": "key", "key": "."}}),
+                    );
+                    let _ = ws.recv_json();
+                }
+            }
+            ws.send_json(&json!({"type": "command", "command": {"cmd": "save_quit"}}));
+            let bye = ws.recv_json();
+            assert_eq!(bye["reply"], "quit");
+            server.join().unwrap();
+        });
+        welcome_slots
+    }
+
+    // Round 1: resumed from autosave, no manual choice.
+    let mut r1 = crate::checkpoint::restore_authorized(
+        crate::checkpoint::load(&auto).unwrap(),
+        data,
+        Some(maps),
+        &[],
+    )
+    .unwrap();
+    let w1 = run_server(
+        &mut r1,
+        (data, maps),
+        &data_dir,
+        &hero,
+        &auto,
+        Some(&auto),
+        1,
+    );
+    assert_eq!(w1["active"], 0);
+    assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
+    assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
+    assert_eq!(fs::read(&slot2).unwrap(), slot2_bytes);
+    assert_eq!(actions_of(&auto), "..11.1...");
+
+    // Round 2: resumed from autosave, explicit F3 -> 2 -> p -> Enter redirects save_quit to slot 2.
+    let mut r2 = crate::checkpoint::restore_authorized(
+        crate::checkpoint::load(&auto).unwrap(),
+        data,
+        Some(maps),
+        &[],
+    )
+    .unwrap();
+    let w2 = run_server(
+        &mut r2,
+        (data, maps),
+        &data_dir,
+        &hero,
+        &auto,
+        Some(&auto),
+        2,
+    );
+    assert_eq!(w2["active"], 0);
+    assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
+    assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
+    assert_eq!(actions_of(&slot2), "..11.1....");
+    assert_eq!(actions_of(&auto), "..11.1....");
+
+    // Round 3: resumed from slot 2 (#320); active slot starts at 1 and save_quit updates slot 2.
+    let mut r3 = crate::checkpoint::restore_authorized(
+        crate::checkpoint::load(&slot2).unwrap(),
+        data,
+        Some(maps),
+        &[],
+    )
+    .unwrap();
+    let w3 = run_server(
+        &mut r3,
+        (data, maps),
+        &data_dir,
+        &hero,
+        &auto,
+        Some(&slot2),
+        3,
+    );
+    assert_eq!(w3["active"], 1);
+    assert_eq!(fs::read(&hero).unwrap(), hero_bytes);
+    assert_eq!(fs::read(&hero_bak).unwrap(), hero_bak_bytes);
+    assert_eq!(actions_of(&slot2), "..11.1.....");
+    assert_eq!(actions_of(&auto), "..11.1.....");
+}

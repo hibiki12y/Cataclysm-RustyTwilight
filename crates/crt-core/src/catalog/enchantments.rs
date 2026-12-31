@@ -71,6 +71,18 @@ impl Values {
     }
 }
 
+/// One `hit_you_effect` or `hit_me_effect` fake spell trigger (`BN fake_spell`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HitSpell {
+    pub(crate) id: String,
+    pub(crate) hit_self: bool,
+    pub(crate) once_in: u32,
+    pub(crate) min_level: u8,
+    pub(crate) max_level: u8,
+    pub(crate) message: String,
+    pub(crate) npc_message: String,
+}
+
 /// The effects of one relic that share their conditions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passive {
@@ -90,6 +102,12 @@ pub(crate) struct Passive {
     /// BN `mutations` granted while this passive applies.
     #[serde(skip)]
     pub(crate) mutations: BTreeSet<String>,
+    /// BN `hit_you_effect` fake spells triggered on landing a melee hit.
+    #[serde(skip)]
+    pub(crate) hit_you: Vec<HitSpell>,
+    /// BN `hit_me_effect` fake spells triggered on taking a melee hit.
+    #[serde(skip)]
+    pub(crate) hit_me: Vec<HitSpell>,
     /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
     #[serde(skip)]
     pub(crate) effects: BTreeMap<String, i32>,
@@ -177,6 +195,39 @@ const OTHER: [&str; 9] = [
     "emitter",
     "flags",
 ];
+
+fn read_hit_spells(value: &Value) -> Vec<HitSpell> {
+    let mut out = Vec::new();
+    for row in value.as_array().into_iter().flatten() {
+        let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let once_in = row["once_in"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(1);
+        let min_level = row["min_level"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .unwrap_or(0);
+        let max_level = row["max_level"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .unwrap_or(min_level)
+            .max(min_level);
+        out.push(HitSpell {
+            id: id.to_owned(),
+            hit_self: row["hit_self"].as_bool().unwrap_or(false),
+            once_in,
+            min_level,
+            max_level,
+            message: row["message"].as_str().unwrap_or("").to_owned(),
+            npc_message: row["npc_message"].as_str().unwrap_or("").to_owned(),
+        });
+    }
+    out
+}
 
 fn one(effect: &Value) -> Passive {
     let mut passive = Passive::default();
@@ -289,6 +340,8 @@ fn one(effect: &Value) -> Passive {
             .and_modify(|v| *v = (*v).max(intensity))
             .or_insert(intensity);
     }
+    passive.hit_you = read_hit_spells(&effect["hit_you_effect"]);
+    passive.hit_me = read_hit_spells(&effect["hit_me_effect"]);
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -331,6 +384,8 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.infrared |= next.infrared;
                 same.drone_cam |= next.drone_cam;
                 same.mutations.extend(next.mutations);
+                same.hit_you.extend(next.hit_you);
+                same.hit_me.extend(next.hit_me);
                 for (id, intensity) in next.effects {
                     same.effects
                         .entry(id)
@@ -383,6 +438,20 @@ impl Catalog {
     pub(crate) fn has_bionic_enchantments(&self) -> bool {
         !self.bionic_enchantments.is_empty()
     }
+
+    pub(crate) fn is_hit_effect_spell(&self, id: &str, level: u8) -> bool {
+        let matches_entry = |p: &Passive| {
+            p.hit_you
+                .iter()
+                .chain(p.hit_me.iter())
+                .any(|h| h.id == id && (h.min_level..=h.max_level).contains(&level))
+        };
+        self.relics
+            .values()
+            .chain(self.bionic_enchantments.values())
+            .flatten()
+            .any(matches_entry)
+    }
 }
 
 #[cfg(test)]
@@ -434,5 +503,33 @@ mod tests {
         assert_eq!(values(&list[0], "ARMOR_CUT", 10.), -1.);
         assert_eq!(values(&list[0], "ITEM_ARMOR_CUT", 10.), 0.);
         assert_eq!(values(&list[0], "ITEM_ARMOR_PENETRATION_CUT", 1.), 3.);
+    }
+
+    /// Checks: `hit_you_effect` and `hit_me_effect` parse defaults, clamp
+    /// `max_level >= min_level`, merge under matching conditions, and stay
+    /// out of `values`. Why: `#322`. How: parse two inline passive effects.
+    #[test]
+    fn hit_effects_parse_defaults_and_merge_without_altering_values() {
+        let list = read(
+            &[
+                json!({"conditions":["WIELD"],"hit_you_effect":[
+                    {"id":"poison","once_in":10,"message":"stung"},
+                    {"id":"drain","hit_self":true,"min_level":3,"max_level":1}]}),
+                json!({"condition":"WIELD","hit_me_effect":[
+                    {"id":"light_healing","hit_self":true}]}),
+            ],
+            &BTreeMap::new(),
+        );
+        assert_eq!(list.len(), 1);
+        assert!(list[0].values.is_empty());
+        assert_eq!(list[0].hit_you.len(), 2);
+        assert_eq!(list[0].hit_you[0].id, "poison");
+        assert_eq!(list[0].hit_you[0].once_in, 10);
+        assert!(!list[0].hit_you[0].hit_self);
+        assert_eq!(list[0].hit_you[1].min_level, 3);
+        assert_eq!(list[0].hit_you[1].max_level, 3);
+        assert_eq!(list[0].hit_me.len(), 1);
+        assert_eq!(list[0].hit_me[0].once_in, 1);
+        assert!(list[0].hit_me[0].hit_self);
     }
 }

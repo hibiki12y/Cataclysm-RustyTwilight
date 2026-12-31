@@ -523,7 +523,7 @@ fn trigger_by_keys(player: &mut Player) {
     player.game.follow_course();
     player.met("reload");
     for _ in 0..8 {
-        if player.scene().world().survivor_kills() >= 1 || player.scene().any_monster_hurt() {
+        if player.scene().shot_hit() {
             break;
         }
         if player.game.mode != crate::controls::Mode::Aim {
@@ -556,7 +556,7 @@ fn trigger_by_mouse(player: &mut Player) {
     player.game.follow_course();
     player.met("reload");
     for _ in 0..8 {
-        if player.scene().world().survivor_kills() >= 1 || player.scene().any_monster_hurt() {
+        if player.scene().shot_hit() {
             break;
         }
         if player.game.mode != crate::controls::Mode::Aim {
@@ -1090,5 +1090,266 @@ fn drive_chapter_explains_coasting_and_labels_exit_when_seated() {
             .expect("b action")
             .1;
         assert_eq!(label, expected);
+    }
+}
+
+/// What: walking on foot to the mailbox in Ch 8 (`drive`) leaves `reach` and
+/// `park` open while the car sits at the start, and driving the car to
+/// `x >= 52` before braking, turning off the engine, and exiting completes the
+/// chapter. Why: checking `here()[0]` previously credited both goals on foot
+/// (#305). How: board, start, shut off, exit at `[10, 12]`, walk to `[52, 10]`,
+/// assert both goals stay open, then return and drive the car through the goal.
+#[test]
+fn drive_walking_to_mailbox_leaves_reach_and_park_open() {
+    let mut player = Player::new("drive");
+    let close_vehicle = |p: &mut Player| {
+        if p.game.mode == crate::controls::Mode::Vehicle {
+            p.keys("\u{1b}");
+        }
+    };
+    player.keys("vvv$b");
+    close_vehicle(&mut player);
+    player.met("board");
+    player.keys("$e");
+    close_vehicle(&mut player);
+    player.met("start");
+    player.keys("$e");
+    close_vehicle(&mut player);
+    player.keys("$b");
+    close_vehicle(&mut player);
+    assert_eq!(player.scene().here()[0], 10);
+    for _ in 0..42 {
+        player.keys(">");
+    }
+    assert_eq!(player.scene().here()[0], 52);
+    assert_eq!(player.scene().here()[1], 10);
+    assert!(player.scene().world().boarded_vehicle().is_none());
+    let car_spot = player
+        .scene()
+        .spot(player.scene().world().vehicles().next().unwrap().origin);
+    assert_eq!(car_spot, Some([10, 12, 0]));
+    let course = player.game.course.as_ref().unwrap();
+    assert!(!course.met.contains("reach"));
+    assert!(!course.met.contains("park"));
+    assert!(!course.done.contains("drive"));
+
+    player.walk([10, 12, 0]);
+    player.keys("$b");
+    close_vehicle(&mut player);
+    player.keys("$e");
+    close_vehicle(&mut player);
+    for _ in 0..3 {
+        player.keys("$w");
+        close_vehicle(&mut player);
+    }
+    for _ in 0..80 {
+        if player.scene().boarded_vehicle_beyond(52) {
+            break;
+        }
+        player.keys(".");
+    }
+    player.met("reach");
+    assert!(!player.game.course.as_ref().unwrap().met.contains("park"));
+    for _ in 0..30 {
+        if player.scene().all_vehicles_stopped() {
+            break;
+        }
+        player.keys("$5");
+        close_vehicle(&mut player);
+    }
+    player.keys("$e");
+    close_vehicle(&mut player);
+    player.keys("$b");
+    close_vehicle(&mut player);
+    player.met("park");
+    assert!(player.game.course.as_ref().unwrap().done.contains("drive"));
+}
+
+/// What: Ch 5 (`trigger`) rejects a melee hit on the target zombie and a rock
+/// dropped underfoot at `x = 9`, requiring an actual firearm hit for `shoot`
+/// and a thrown rock landing at `x >= 9` for `throw`. Why: injury/kill and
+/// ground-position checks previously let melee and dropping finish the lesson
+/// (#316). How: reload the Glock, punch the crawler in melee (and verify even a
+/// subsequent missed shot leaves `shoot` open), then shoot until a real hit,
+/// drop a rock at `[9, 5]`, verify `throw` stays open, and throw past the pits.
+#[test]
+fn trigger_rejects_melee_hit_and_dropped_rock() {
+    let mut player = Player::new("trigger");
+    player.with("wield", "glock_19");
+    let mag = player.scene().find("glockmag", false).unwrap();
+    let ammo = player.scene().find("9mm", false).unwrap();
+    let gun = player.scene().find("glock_19", false).unwrap();
+    reload_pair(&mut player, mag, ammo);
+    reload_pair(&mut player, gun, mag);
+    player.game.follow_course();
+    player.met("reload");
+    if player.game.safe_mode_warns() {
+        player.menu("ignore_enemy");
+    }
+    let crawler_before = player.scene().world().monsters()[0].hp;
+    let mut melee_hit = false;
+    for _ in 0..20 {
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        let p = player.scene().world().player();
+        let z = player.scene().world().monsters()[0].position;
+        let dx = i32::from(z.x) - i32::from(p.x);
+        let dy = i32::from(z.y) - i32::from(p.y);
+        let key = if dx.abs() <= 1 && dy.abs() <= 1 {
+            match (dx, dy) {
+                (1, 0) => Input::Right,
+                (-1, 0) => Input::Left,
+                (0, 1) => Input::Down,
+                (0, -1) => Input::Up,
+                (1, 1) => Input::Char('3'),
+                (1, -1) => Input::Char('9'),
+                (-1, 1) => Input::Char('1'),
+                (-1, -1) => Input::Char('7'),
+                _ => Input::Char('.'),
+            }
+        } else if dx > 0 {
+            Input::Right
+        } else if dx < 0 {
+            Input::Left
+        } else if dy > 0 {
+            Input::Down
+        } else {
+            Input::Up
+        };
+        player.done(Command::Press { key });
+        if player.scene().world().monsters()[0].hp < crawler_before {
+            melee_hit = true;
+            break;
+        }
+    }
+    assert!(
+        melee_hit,
+        "melee should hit crawler (p={:?}, z={:?}, hp={}/{}, warn={}, combat={:?})",
+        player.scene().world().player(),
+        player.scene().world().monsters()[0].position,
+        player.scene().world().monsters()[0].hp,
+        crawler_before,
+        player.game.safe_mode_warns(),
+        player.scene().world().combat_report()
+    );
+    assert!(player.scene().world().ranged_report().is_none());
+    assert!(!player.game.course.as_ref().unwrap().met.contains("shoot"));
+    assert_eq!(player.scene().loaded_rounds(), 15);
+
+    for _ in 0..8 {
+        if player.game.course.as_ref().unwrap().met.contains("shoot") {
+            break;
+        }
+        if player.game.mode != crate::controls::Mode::Aim {
+            player.keys("*");
+        }
+        player.keys("c");
+        if !player.scene().shot_hit() {
+            assert!(
+                !player.game.course.as_ref().unwrap().met.contains("shoot"),
+                "a missed shot after melee damage must not complete shoot"
+            );
+        }
+    }
+    player.met("shoot");
+    if player.game.mode == crate::controls::Mode::Aim {
+        player.keys("\u{1b}");
+    }
+    if player.game.safe_mode_warns() {
+        player.menu("ignore_enemy");
+    }
+
+    let go = |p: &mut Player, to: Spot| {
+        for _ in 0..6 {
+            if p.scene().here() == to {
+                return;
+            }
+            if p.game.safe_mode_warns() {
+                p.menu("ignore_enemy");
+            }
+            p.walk(to);
+        }
+        assert_eq!(p.scene().here(), to, "could not reach {to:?}");
+    };
+    go(&mut player, [4, 12, 0]);
+    go(&mut player, [4, 8, 0]);
+    go(&mut player, [5, 5, 0]);
+    player.take("rock");
+    go(&mut player, [5, 4, 0]);
+    go(&mut player, [9, 4, 0]);
+    go(&mut player, [9, 5, 0]);
+    player.with("drop", "rock");
+    assert!(!player.game.course.as_ref().unwrap().met.contains("throw"));
+    assert!(!player
+        .game
+        .course
+        .as_ref()
+        .unwrap()
+        .done
+        .contains("trigger"));
+
+    player.take("rock");
+    player.with("throw", "rock");
+    player.click([12, 5, 0]);
+    player.keys("\n");
+    player.met("throw");
+    assert!(player
+        .game
+        .course
+        .as_ref()
+        .unwrap()
+        .done
+        .contains("trigger"));
+}
+
+/// What: Ch 6 (`dark`) terminal advice and hint 2 tell the player to press `^`
+/// (not `; !`) to turn on the flashlight, and following `^` switches on the
+/// light and advances goal 1 -> 2 in both EN and KO; web keeps `<press_apply>`.
+/// Why: `; !` is the eat command and fails on the flashlight (#317). How: wait
+/// 30 turns to reach hint 2, inspect `GoalPanel::new` for terminal and web in
+/// KO and EN, send `Input::Char('^')`, and verify `body` still maps `apply`
+/// to `; !`.
+#[test]
+fn dark_terminal_hint_teaches_caret_and_turns_on_flashlight() {
+    for language in [Language::En, Language::Ko] {
+        let mut player = Player::new("dark");
+        for wait in 0..=30 {
+            let terminal = GoalPanel::new(&player.game, language, false).unwrap();
+            let advice = terminal.advice();
+            if terminal.level != 1 {
+                assert!(advice.contains('^'), "wait {wait} {language:?}: {advice}");
+            }
+            assert!(
+                !advice.contains("; !") && !advice.contains("press_") && !advice.contains("F1"),
+                "wait {wait} {language:?}: {advice}"
+            );
+            let web = GoalPanel::new(&player.game, language, true).unwrap();
+            assert_eq!(web.action, Some("apply"));
+            let web_text = if wait == 30 { &web.hints[1] } else { &web.text };
+            assert!(web_text.contains("<press_apply>"), "{web_text}");
+            if wait == 30 {
+                assert_eq!(terminal.level, 2);
+                break;
+            }
+            player.keys(".");
+        }
+        assert!(!player.scene().world().carries_light());
+        player.done(Command::Press {
+            key: Input::Char('^'),
+        });
+        assert!(player.scene().world().carries_light());
+        player.met("light");
+        let after = GoalPanel::new(&player.game, language, false).unwrap();
+        assert_eq!(after.goals[1].id, "down");
+        assert!(after.goals[1].now);
+        assert!(after.headline().contains("[2/4]"), "{}", after.headline());
+    }
+    let body = Player::new("body");
+    for language in [Language::En, Language::Ko] {
+        let advice = GoalPanel::new(&body.game, language, false)
+            .unwrap()
+            .advice();
+        assert!(advice.contains("; !"), "{language:?}: {advice}");
     }
 }

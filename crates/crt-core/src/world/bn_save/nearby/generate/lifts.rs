@@ -23,6 +23,20 @@ pub struct LiftFloor {
     pub here: bool,
 }
 
+/// Whether a generated sector map contains a sarcophagus elevator control tile.
+fn sector_has_elevator_control(map: &Map<'_>) -> bool {
+    (0..map.height()).any(|y| {
+        (0..map.width()).any(|x| {
+            map.at(Point { x, y }).is_some_and(|c| {
+                matches!(
+                    c.terrain.id.as_str(),
+                    "t_elevator_control_off" | "t_elevator_control"
+                )
+            })
+        })
+    })
+}
+
 /// The shaft square nearest to `p`, by rows and then columns among equals.
 fn shaft(map: &Map<'_>, p: Point) -> Option<Point> {
     (p.y.saturating_sub(MISALIGNED)..=p.y.saturating_add(MISALIGNED))
@@ -104,6 +118,55 @@ impl World<'_> {
             && !self.hub_clearance()
     }
 
+    /// Draw the surface or `z = -2` floor of the current column before
+    /// running `srcf_elevator` when that floor holds an elevator control panel
+    /// (matching BN `action_srcf_elevator` seeing `z = -2` without a prior visit).
+    pub fn prepare_srcf_elevator(&mut self, maps: &MapLibrary) -> Result<()> {
+        if !self.in_wave(crate::world::gates::W_SRCF_ELEVATOR_UNVISITED) {
+            return Ok(());
+        }
+        let Some([ox, oy, _]) = self.map.native.as_ref().map(|n| n.origin) else {
+            return Ok(());
+        };
+        if self.unsaved.is_none() {
+            return Ok(());
+        }
+        let sectors = i32::from(SIDE / SECTOR_SIZE);
+        for z in [0_i8, -2_i8] {
+            if self.has_elevator_control(z) {
+                continue;
+            }
+            let Some((_, target)) = self.lift_floor_at(z) else {
+                continue;
+            };
+            let Some((id, origin)) = self.undrawn_area(target) else {
+                continue;
+            };
+            let has_control = {
+                let unsaved = self.unsaved.as_ref().expect("checked");
+                (0..sectors).any(|sy| {
+                    (0..sectors).any(|sx| {
+                        let place = [ox.div_euclid(24) + sx, oy.div_euclid(24) + sy, i32::from(z)];
+                        !SOLID.contains(&unsaved.atlas.label(place))
+                            && section(
+                                self.map.catalog(),
+                                maps,
+                                &unsaved.atlas,
+                                place,
+                                unsaved.seed,
+                                self.wave,
+                            )
+                            .is_ok_and(|(drawn, _)| sector_has_elevator_control(&drawn.map))
+                    })
+                })
+            };
+            if has_control {
+                self.draw_neighbor(maps, id, origin, false)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ride the lift under the survivor to the height `z`. A refusal changes
     /// nothing.
     pub fn ride_lift(&mut self, maps: &MapLibrary, z: i8) -> Result<()> {
@@ -113,7 +176,10 @@ impl World<'_> {
         ensure!(z != now, "already on this floor");
         ensure!(!self.lift_locked(self.player), "no clearance");
         let mut next = self.clone();
-        // The floors between are part of the way for the travel graph.
+        // The floors between are part of the way for the travel graph, except
+        // solid rock levels bridged directly by an elevator shaft (`haz_sar`).
+        let skip_solid = next.in_wave(crate::world::gates::W_SRCF_ELEVATOR_UNVISITED);
+        let sectors = i32::from(SIDE / SECTOR_SIZE);
         let mut level = now;
         while level != z {
             level += (z - level).signum();
@@ -125,7 +191,24 @@ impl World<'_> {
                     next.draw_area(maps, &id, origin, true, false)?
                 }
                 // Nobody enters this floor now, but a save needs its clocks.
-                Some((id, origin)) => next.draw_neighbor(maps, id, origin, false)?,
+                Some((id, origin)) => {
+                    let all_solid = skip_solid
+                        && next.unsaved.as_ref().is_some_and(|u| {
+                            (0..sectors).all(|sy| {
+                                (0..sectors).all(|sx| {
+                                    let place = [
+                                        origin[0].div_euclid(24) + sx,
+                                        origin[1].div_euclid(24) + sy,
+                                        origin[2],
+                                    ];
+                                    SOLID.contains(&u.atlas.label(place))
+                                })
+                            })
+                        });
+                    if !all_solid {
+                        next.draw_neighbor(maps, id, origin, false)?;
+                    }
+                }
                 None => {}
             }
         }
@@ -185,5 +268,111 @@ mod tests {
             std::collections::BTreeSet::from([(8, 0)])
         );
         assert!(lift_tiles(&map, Point { x: 7, y: 0 }).is_empty());
+    }
+
+    /// What: activating `srcf_elevator` from the surface before visiting
+    /// `z = -2` draws the unvisited basement across solid `z = -1`, powers
+    /// both control panels with one access code, rides down via `ride_lift`,
+    /// and passes `connected_areas_with_shafts` / `validate_native_floors`.
+    /// Why: `hazardous_waste_sarcophagus` has no stairs or ladders between
+    /// `z = 0` and `z = -2` (`#337`), unlike BN `action_srcf_elevator`.
+    /// How: build a 3-floor `PracticeGround` (`z = 0`, solid `z = -1`,
+    /// `z = -2`) over the real BN catalog, run `prepare_srcf_elevator`,
+    /// `power_elevator`, `ride_lift(-2)`, and assert state invariants.
+    #[test]
+    fn srcf_elevator_prepares_and_rides_across_solid_intermediate_floor() {
+        use crate::{overmap::PracticeGround, Survivor, Wave};
+        use serde_json::json;
+
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let mut rows = vec![vec!['.'; 24]; 24];
+        rows[12][12] = 'E';
+        rows[13][12] = 'e';
+        let text =
+            |r: Vec<Vec<char>>| -> Vec<String> { r.into_iter().map(String::from_iter).collect() };
+        let ground = PracticeGround::read(
+            &json!({
+                "start": { "x": 12, "y": 12 },
+                "tiles": [
+                    {
+                        "at": [0, 0, 0],
+                        "terrain": "haz_sar_1_4",
+                        "map": {
+                            "fill_ter": "t_floor",
+                            "rows": text(rows.clone()),
+                            "terrain": { "E": "t_elevator", "e": "t_elevator_control_off" }
+                        }
+                    },
+                    {
+                        "at": [0, 0, -1],
+                        "terrain": "empty_rock",
+                        "map": {
+                            "fill_ter": "t_rock",
+                            "rows": text(vec![vec!['#'; 24]; 24]),
+                            "terrain": { "#": "t_rock" }
+                        }
+                    },
+                    {
+                        "at": [0, 0, -2],
+                        "terrain": "haz_sar_b_4",
+                        "map": {
+                            "fill_ter": "t_floor",
+                            "rows": text(rows),
+                            "terrain": { "E": "t_elevator", "e": "t_elevator_control_off" }
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (mut world, _) =
+            World::new_practice(data, maps, ground, (42, Survivor::new(data), Wave::CURRENT))
+                .unwrap();
+        world.enable_settlement(crate::Calendar::default()).unwrap();
+        world.enable_lifecycle(42).unwrap();
+        let code = data.item_kind("sarcophagus_access_code").unwrap();
+        world.give_starting_item(code).unwrap();
+
+        let off = 2 * SECTOR_SIZE;
+        let control = Point {
+            x: off + 12,
+            y: off + 13,
+        };
+        assert!(!world.has_elevator_control(-2));
+        world.prepare_srcf_elevator(maps).unwrap();
+        assert!(world.has_elevator_control(-2));
+
+        let mut lines = Vec::new();
+        world.power_elevator(&mut lines).unwrap();
+        assert!(
+            lines.iter().any(|(_, en)| en.contains("Overridden")),
+            "{lines:?}"
+        );
+        assert_eq!(world.count(code), 0);
+        assert_eq!(
+            world.map().at(control).unwrap().terrain.id,
+            "t_elevator_control"
+        );
+
+        world.ride_lift(maps, -2).unwrap();
+        assert_eq!(world.elevation(), -2);
+        assert_eq!(
+            world.map().at(control).unwrap().terrain.id,
+            "t_elevator_control"
+        );
+        world.validate_native_floors().unwrap();
+        let start = world
+            .zone_map(world.initial_zone_id())
+            .unwrap()
+            .native
+            .as_ref()
+            .unwrap()
+            .origin;
+        assert!(super::super::scenario::connected_areas_with_shafts(
+            start,
+            &[start, [start[0], start[1], -2]]
+        ));
     }
 }

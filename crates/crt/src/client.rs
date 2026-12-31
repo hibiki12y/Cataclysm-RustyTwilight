@@ -1081,6 +1081,25 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
         Command::SaveQuit {} => {
             slots.select(None);
+            if !slots.manual_chosen
+                && storage
+                    .autosave
+                    .loaded_from_auto(storage.load)
+                    .map_err(|error| Refused::Slot.with(error))?
+            {
+                let saved = storage.autosave.flush().and_then(|()| {
+                    storage
+                        .autosave
+                        .save_for_resume(game, Some(storage.manual.path))
+                });
+                return match saved {
+                    Ok(()) => Ok(Reply::Quit),
+                    Err(error) => {
+                        game.notice = Some(Notice::SaveFailed);
+                        Err(Refused::Slot.with(error))
+                    }
+                };
+            }
             let written = slots.apply(Action::Write, game, storage);
             debug_assert!(!matches!(written, Ok(false)), "the active slot is free");
             return match written {
@@ -2217,5 +2236,67 @@ pub(crate) mod tests {
         });
         assert!(matches!(refused, Reply::Refused(_)));
         assert!(game.refused.is_none());
+    }
+
+    /// What: `Command::SaveQuit` after resuming from `--autosave` without
+    /// choosing a manual slot updates only the autosave and leaves manual slot
+    /// 1 and its backup intact.
+    /// Why: covers `#296` directly in `client::apply` in addition to web.
+    /// How: configure `Autosave` with `load = Some(&auto_path)`, create distinct
+    /// slot 1 and backup files, advance one turn, send `Command::SaveQuit`,
+    /// and compare all three files byte-for-byte.
+    #[test]
+    fn save_quit_after_autosave_resume_writes_only_autosave() {
+        let dir = std::env::temp_dir().join(format!("crt-save-quit-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data_dir = dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let hero_path = dir.join("hero.json");
+        let bak_path = dir.join("hero.json.bak");
+        let auto_path = dir.join("auto.json");
+        let (data, maps) = checkout();
+        let mut game = shelter_of(42);
+        let manual = Slot {
+            path: &hero_path,
+            data_dir: &data_dir,
+            data,
+        };
+        game.replay(".").unwrap();
+        manual.save(&game).unwrap();
+        let bak_bytes = std::fs::read(&hero_path).unwrap();
+        game.replay(".").unwrap();
+        manual.save(&game).unwrap();
+        let hero_bytes = std::fs::read(&hero_path).unwrap();
+        assert_eq!(std::fs::read(&bak_path).unwrap(), bak_bytes);
+        game.replay(".").unwrap();
+        let mut autosave =
+            Autosave::new(&manual, Some(&auto_path), Some(&auto_path), &game).unwrap();
+        autosave.save(&game).unwrap();
+        game.replay(".").unwrap();
+        let expected_auto = encode(&game);
+
+        let mut slots = Slots::for_load(&hero_path, Some(&auto_path));
+        let mut walk = None;
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: Some(maps),
+            load: Some(&auto_path),
+        };
+        let reply = apply(
+            Command::SaveQuit {},
+            &mut game,
+            Desk {
+                slots: &mut slots,
+                walk: &mut walk,
+                storage: &mut storage,
+            },
+        );
+        assert!(matches!(reply, Reply::Quit));
+        assert_eq!(std::fs::read(&hero_path).unwrap(), hero_bytes);
+        assert_eq!(std::fs::read(&bak_path).unwrap(), bak_bytes);
+        assert_eq!(std::fs::read(&auto_path).unwrap(), expected_auto);
+        drop(autosave);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

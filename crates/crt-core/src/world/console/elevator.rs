@@ -66,7 +66,11 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(super) fn power_elevator(&mut self, lines: &mut Lines) -> Result<()> {
+    pub(in crate::world) fn has_elevator_control(&self, z: i8) -> bool {
+        self.elevator_control(z).is_some()
+    }
+
+    pub(in crate::world) fn power_elevator(&mut self, lines: &mut Lines) -> Result<()> {
         let mut say = |ko: &str, en: &str| lines.push((ko.to_owned(), en.to_owned()));
         let (Some(surface), Some(below)) = (self.elevator_control(0), self.elevator_control(-2))
         else {

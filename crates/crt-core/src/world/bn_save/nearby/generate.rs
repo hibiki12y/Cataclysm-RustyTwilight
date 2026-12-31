@@ -969,10 +969,12 @@ impl<'a> World<'a> {
         // intermediate areas before generating any distant overmaps. An
         // imported world may have additional roots in its original save.
         if unsaved.atlas.scenario.is_some() {
-            ensure!(
-                scenario::connected_areas(start, &areas),
-                "disconnected scenario areas"
-            );
+            let connected = if self.in_wave(gates::W_SRCF_ELEVATOR_UNVISITED) {
+                scenario::connected_areas_with_shafts(start, &areas)
+            } else {
+                scenario::connected_areas(start, &areas)
+            };
+            ensure!(connected, "disconnected scenario areas");
         }
         // A save can name a floor that is there only for a deck.
         let for_deck = self.in_wave(gates::VEH_DECKS);

@@ -242,20 +242,21 @@ impl World<'_> {
     }
 
     /// Whether the square itself lets one be in a vehicle there. A deck
-    /// carries whoever stands on it over open air, and a floating hull carries
-    /// whoever stands on it over deep water under `W_FLOATING_CARGO_SHIP`.
+    /// carries whoever stands on it over open air, and a floating boat carries
+    /// walkers over deep water.
     pub(super) fn vehicle_ground(&self, map: &crate::Map<'_>, v: &Vehicle, at: Point) -> bool {
         if v.is_upper_deck() {
             self.open_for_deck(map, at)
-        } else if self.in_wave(gates::W_FLOATING_CARGO_SHIP) {
-            super::road(map, at)
-                || self.can_lie(map, at)
-                    && self
-                        .fleet
-                        .as_ref()
-                        .is_some_and(|f| v.working(&f.data).any(|(_, d)| d.has_flag("FLOATS")))
+        } else if super::road(map, at) {
+            true
         } else {
-            super::road(map, at)
+            self.in_wave(gates::VEH_BOAT_DECK_WALK)
+                && super::afloat(map, at)
+                && v.is_in_deep_water(map)
+                && v.can_float(
+                    self.parts_data(),
+                    self.propulsion_mass_kg(v, self.parts_data()),
+                )
         }
     }
 

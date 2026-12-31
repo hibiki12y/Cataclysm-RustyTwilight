@@ -272,7 +272,7 @@ pub(super) const TRIGGER: Chapter = Chapter {
             action: Some(|_| "fire"),
             mark: Some(|_| Some(RANGE_TARGET)),
             after: &["reload"],
-            done: |s| s.world().survivor_kills() >= 1 || s.any_monster_hurt(),
+            done: |s| s.shot_hit(),
         },
         Goal {
             id: "throw",
@@ -611,7 +611,7 @@ pub(super) const DRIVE: Chapter = Chapter {
             action: None,
             mark: Some(|_| Some(DRIVE_GOAL)),
             after: &["start"],
-            done: |s| s.here()[0] >= 52,
+            done: |s| s.boarded_vehicle_beyond(52),
         },
         Goal {
             id: "park",

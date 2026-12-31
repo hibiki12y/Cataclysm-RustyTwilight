@@ -1061,7 +1061,7 @@ fn serve_on_with_timeouts<'a>(
         .collect();
     game.set_export_language(default_lang);
 
-    let mut slots = Slots::new(storage.manual.path);
+    let mut slots = Slots::for_load(storage.manual.path, storage.load);
     let mut walk: Option<Walk> = None;
     let mut last_reply: Option<Reply> = None;
     let mut player_id: Option<u64> = None;
@@ -1642,17 +1642,45 @@ fn serve_on_with_timeouts<'a>(
                                 }
                                 continue;
                             }
+                            let save_quit = matches!(command, client::Command::SaveQuit {});
                             let resets_world =
                                 SnapshotCache::command_resets_world(&command, game, &slots);
-                            let reply = window::apply(
-                                command,
-                                game,
-                                Desk {
-                                    slots: &mut slots,
-                                    walk: &mut walk,
-                                    storage,
-                                },
-                            );
+                            // Save and quit obeys the same slot policy as a
+                            // disconnect. A resumed autosave has no manual
+                            // slot until the player explicitly chooses one.
+                            let reply = if save_quit {
+                                match flush_saves(game, &slots, storage, config.save_on_exit) {
+                                    Ok(()) => {
+                                        needs_flush = false;
+                                        window::apply(
+                                            client::Command::Quit {},
+                                            game,
+                                            Desk {
+                                                slots: &mut slots,
+                                                walk: &mut walk,
+                                                storage,
+                                            },
+                                        )
+                                    }
+                                    Err(detail) => {
+                                        game.notice = Some(crate::controls::Notice::SaveFailed);
+                                        Reply::Refused(client::Refusal {
+                                            kind: Refused::Slot,
+                                            detail,
+                                        })
+                                    }
+                                }
+                            } else {
+                                window::apply(
+                                    command,
+                                    game,
+                                    Desk {
+                                        slots: &mut slots,
+                                        walk: &mut walk,
+                                        storage,
+                                    },
+                                )
+                            };
                             match reply {
                                 Reply::Refused(refusal) => {
                                     let code = refusal.kind;

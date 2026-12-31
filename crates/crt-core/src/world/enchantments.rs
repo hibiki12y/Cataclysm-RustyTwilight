@@ -2,6 +2,7 @@
 //! sums every active enchantment, then each rule asks for its own value.
 
 mod grants;
+mod hit_effects;
 
 use std::collections::BTreeSet;
 
@@ -580,6 +581,7 @@ impl World<'_> {
         };
         let passives = self.map.catalog().relic_passives(item.kind);
         let mana_ok = self.in_wave(gates::MAGIC_MANA_BONUSES);
+        let hit_ok = self.in_wave(gates::RELIC_HIT_EFFECTS);
         let names: BTreeSet<&str> = passives
             .iter()
             .flat_map(|passive| {
@@ -587,6 +589,9 @@ impl World<'_> {
                     !(mana_ok
                         && matches!(name.as_str(), "MANA_CAP" | "MANA_REGEN")
                         && passive.mana.has(name))
+                        && !(hit_ok
+                            && ((*name == "hit_you_effect" && !passive.hit_you.is_empty())
+                                || (*name == "hit_me_effect" && !passive.hit_me.is_empty())))
                 })
             })
             .map(String::as_str)

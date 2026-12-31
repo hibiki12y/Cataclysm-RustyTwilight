@@ -53,9 +53,16 @@ fn engine_kinds(world: &World, v: &Vehicle) -> (bool, bool) {
     let Ok(data) = world.map().catalog().vehicle_catalog() else {
         return (false, false);
     };
+    let animal_wave = crt_core::Wave::of_release("0.237.0")
+        .is_some_and(|min| world.wave().is_some_and(|w| w >= min));
     let mut any = false;
     let mut motor = false;
     let mut scan = |deck: &Vehicle| {
+        let hitched = animal_wave
+            && world
+                .vehicle_fittings(deck.id)
+                .iter()
+                .any(|f| f.kind == crt_core::vehicles::FittingKind::Harness && f.holds.is_some());
         for part in &deck.parts {
             if part.hp == 0 {
                 continue;
@@ -63,7 +70,8 @@ fn engine_kinds(world: &World, v: &Vehicle) -> (bool, bool) {
             let Some(def) = data.parts().get(&part.part) else {
                 continue;
             };
-            if def.flags.contains("ENGINE") && def.power > 0 {
+            let animal_engine = hitched && def.fuels.iter().any(|f| f == "animal");
+            if def.flags.contains("ENGINE") && (def.power > 0 || animal_engine) {
                 any = true;
                 if !FREE_ENGINE_FLAGS.iter().any(|f| def.flags.contains(*f)) {
                     motor = true;
@@ -890,5 +898,139 @@ mod tests {
         assert_eq!(label(&ko, 'e').trim(), "[e] 시동 끄기");
         assert_eq!(label(&ko, 'l').trim(), "[l] 전조등 켜기");
         assert_eq!(label(&ko, 'c').trim(), "[c] 순항 제어 켜기");
+    }
+
+    /// What: a hitched `covered_wagon` (`yoke_harness`, `power: 0`,
+    /// `fuel_type: "animal"`) is recognized by `engine_kinds`, started via
+    /// 1-key `^` without motor-engine text, driven immediately with `w`, and
+    /// shows `[e]` engine toggle inside `vehicle-controls`; an unhitched wagon
+    /// stays `(false, false)`.
+    /// Why: `#333` — `engine_kinds` required `def.power > 0`, leaving hitched
+    /// animal wagons unstartable and undriveable via `^` on `0.237.0`+.
+    /// How: import a tame `mon_horse` via a temp BN save (cleaned up at once),
+    /// spawn `covered_wagon`, test unhitched vs hitched `engine_kinds`, harness
+    /// the horse, invoke `control_vehicle`, drive with `w`, and open `CONTROLS`.
+    #[test]
+    fn control_vehicle_starts_hitched_covered_wagon_without_motor_message() {
+        use crt_core::vehicles::FittingKind::Harness;
+        use std::{
+            fs,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let (data, maps) = checkout();
+        let dir = std::env::temp_dir().join(format!(
+            "crt-wagon-ctrl-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+        let pet = json!({"12":{"bp":"num_bp","eff_type":"pet","duration":1,"intensity":1}});
+        let player = json!({"turn":43200,"player":{
+            "name":"Kai","abs_pos":[5,5,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "skills":{"mechanics":4,"electronics":4},"stamina":8000,
+            "worn":[{"typeid":"backpack"}]},
+            "active_monsters":[{"typeid":"mon_horse","pos_abs":[6,5,0],"hp":41,"friendly":-1,
+                "effects":{"pet":pet}}]});
+        let path = dir.join("test.sav");
+        fs::write(&path, format!("# version 30\n{player}")).unwrap();
+        let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_dirt",144]]}]);
+        fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&path, data);
+        fs::remove_dir_all(dir).unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save.unwrap()),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        mission.campaign.as_mut().unwrap().scenario_world = true;
+        let player_pos = mission.world.player();
+        let horse_slot = mission.world.monsters()[0].spawn_index();
+        let (id, yoke, at) = (-5i32..=5)
+            .flat_map(|dx| (-5i32..=5).map(move |dy| (dx, dy)))
+            .find_map(|(dx, dy)| {
+                let at = Point {
+                    x: (i32::from(player_pos.x) + dx).max(0) as u16,
+                    y: (i32::from(player_pos.y) + dy).max(0) as u16,
+                };
+                let mut next = mission.clone();
+                let id = next
+                    .world
+                    .spawn_vehicle("covered_wagon", at, Direction::East, 0)
+                    .ok()?;
+                let yoke = next
+                    .world
+                    .vehicle_fittings(id)
+                    .into_iter()
+                    .find(|f| {
+                        f.kind == Harness
+                            && next
+                                .world
+                                .clone()
+                                .harness_animal(id, f.part, horse_slot)
+                                .is_ok()
+                    })?
+                    .part;
+                Some((id, yoke, at))
+            })
+            .expect("open dirt spot beside tame horse");
+        let id2 = mission
+            .world
+            .spawn_vehicle("covered_wagon", at, Direction::East, 0)
+            .unwrap();
+        assert_eq!(id, id2);
+        let unhitched = mission.world.vehicle(id).unwrap();
+        assert_eq!(engine_kinds(&mission.world, unhitched), (false, false));
+
+        mission
+            .world
+            .harness_animal(id, yoke, horse_slot)
+            .expect("harness horse");
+        let seat = {
+            let v = mission.world.vehicle(id).unwrap();
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .find(|&p| controls_at(&mission.world, v, p))
+                .expect("reins seat")
+        };
+        assert_eq!(
+            engine_kinds(&mission.world, mission.world.vehicle(id).unwrap()),
+            (true, false)
+        );
+        let mut game = Session::new(mission);
+        walk_to(&mut game, seat);
+        game.scenario_action("control_vehicle").unwrap();
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.boarded_vehicle().map(|v| v.id), Some(id));
+        assert!(game.mission.world.vehicle(id).unwrap().engine_on);
+        let ko = crate::view::View {
+            language: Language::Ko,
+            color: false,
+        }
+        .frame(&game, 80, 24);
+        assert!(!ko.contains("시동을 걸고"), "{ko}");
+        game.mission
+            .world
+            .vehicle_action(
+                id,
+                crt_core::vehicles::VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )
+            .unwrap();
+        assert!(game.mission.world.vehicle(id).unwrap().speed > 0);
+        game.scenario_action("control_vehicle").unwrap();
+        let en = panels::current(&game, Language::En).unwrap();
+        let row = en
+            .rows
+            .iter()
+            .find(|r| r.shortcut == Some('e'))
+            .expect("[e] toggle row");
+        assert_eq!(row.cells.join(" ").trim(), "[e] Turn off the engine");
     }
 }

@@ -69,11 +69,26 @@ impl GoalPanel {
             done: course.met.contains(goal.id),
             now: now.is_some_and(|now| now.id == goal.id),
         });
+        // In the terminal, `^` toggles the flashlight directly (controls.rs)
+        // because `; !` only consumes food/medicine/remedies. Web keeps
+        // `<press_apply>` (`a`), which opens the full Apply selector.
+        let dark_light = !web && chapter.id == "dark" && now.is_some_and(|goal| goal.id == "light");
         let text = match now {
-            Some(goal) if course.met.is_empty() => {
-                format!("{}\n{}", tr(chapter.intro), tr(goal.how))
+            Some(goal) => {
+                let how = if dark_light {
+                    tr([
+                        "^ 키를 눌러 손전등을 켭니다.",
+                        "Press ^ to turn on the flashlight.",
+                    ])
+                } else {
+                    tr(goal.how)
+                };
+                if course.met.is_empty() {
+                    format!("{}\n{how}", tr(chapter.intro))
+                } else {
+                    how
+                }
             }
-            Some(goal) => tr(goal.how),
             None => tr(chapter.outro),
         };
         let scene = Scene::new(game);
@@ -92,7 +107,14 @@ impl GoalPanel {
             goals: goals.collect(),
             text,
             hints: now.map_or_else(Vec::new, |goal| {
-                goal.hints
+                let mut hints = goal.hints;
+                if dark_light {
+                    hints[1] = [
+                        "^ 키로 소지품의 손전등을 켜세요.",
+                        "Press ^ to switch on the flashlight in your bag.",
+                    ];
+                }
+                hints
                     .map(tr)
                     .into_iter()
                     .filter(|hint| !hint.is_empty())

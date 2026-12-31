@@ -39,9 +39,10 @@
 // Release 0.236.0 ended at f0dcc707551b3b9b2e7c4fa3c17d9da87a26e88a.
 // Release 0.237.0 ended at cdfbb9457be8d1a2eacc4ab98b131771e24c5648.
 // Release 0.238.0 ended at b42c6f7d8e05695b20ec47e09043c2f5bce1b393.
+// Release 0.239.0 ended at 1e87b52fb477abfd18e964a1ba6a4880e628c8c4.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 32;
+pub const OPEN: u16 = 33;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -87,9 +88,9 @@ pub const B_VEHICLE_LINKS: u16 = 3; // B09
 pub const B_VEHICLE_PARTS: u16 = 3; // B09
 pub const B_WORLD_OPTIONS: u16 = 3; // B14
 pub const BIONIC_ENCHANTMENTS: u16 = 30; // #230 installed bionic enchantments
-pub const BIONIC_LEARNED_SPELLS: u16 = OPEN; // #282 bionic learned_spells teach/forget on install/removal
-pub const ENCHANTMENT_BONUS_DODGE: u16 = OPEN; // #283 BONUS_DODGE enchantment on dodge attempts
-pub const ENCHANTMENT_CLIMATE_CONTROL: u16 = OPEN; // #284 CLIMATE_CONTROL* enchantments in thermal tick
+pub const BIONIC_LEARNED_SPELLS: u16 = 32; // #282 bionic learned_spells teach/forget on install/removal
+pub const ENCHANTMENT_BONUS_DODGE: u16 = 32; // #283 BONUS_DODGE enchantment on dodge attempts
+pub const ENCHANTMENT_CLIMATE_CONTROL: u16 = 32; // #284 CLIMATE_CONTROL* enchantments in thermal tick
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
@@ -304,6 +305,7 @@ pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
+pub const RELIC_HIT_EFFECTS: u16 = OPEN; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
@@ -369,6 +371,7 @@ pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
+pub const SPELL_LEARN_SPELLS: u16 = OPEN; // #319 SPELL learn_spells unlocks linked spells on level-up
 pub const SURVIVOR_FACING: u16 = 18; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
@@ -394,6 +397,7 @@ pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to 
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
+pub const VEH_BOAT_DECK_WALK: u16 = OPEN; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
@@ -436,7 +440,7 @@ pub const W_EXTRAS_CORE: u16 = 3; // W11
 pub const W_EXTRAS_NATURE: u16 = 3; // W11
 pub const W_EXTRAS_WRECKS: u16 = 3; // W11
 pub const W_FIRE_FUEL: u16 = 3; // W12
-pub const W_FLOATING_CARGO_SHIP: u16 = OPEN; // 3x1 multi-deck floating cargo ship vehicle and lake special
+pub const W_FLOATING_CARGO_SHIP: u16 = 32; // 3x1 multi-deck floating cargo ship vehicle and lake special
 pub const W_FLUID_FIXTURES: u16 = 3; // W15
 pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
@@ -454,8 +458,9 @@ pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler contai
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads
-pub const W_VEHICLE_TRANSFER_MEM: u16 = OPEN; // clear departed vehicle ghost memory across zone/Z transfers (#290)
+pub const W_VEHICLE_TRANSFER_MEM: u16 = 32; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
+pub const W_SRCF_ELEVATOR_UNVISITED: u16 = OPEN; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
