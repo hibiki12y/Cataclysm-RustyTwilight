@@ -397,6 +397,7 @@ pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to 
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
+pub const VEH_BOAT_DECK_WALK: u16 = OPEN; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
