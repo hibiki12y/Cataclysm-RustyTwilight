@@ -4281,13 +4281,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .recipe-list .screen-row { padding: 1px 6px; line-height: 16px; }
   /* `uilist`: a magenta frame around the choices, in the middle of the screen. */
   .viewport-modal[data-uilist="true"] {
-    inset: 50% auto auto calc((100vw) / 2);
-    position: fixed;
+    inset: 50% auto auto 50%;
+    position: absolute;
     transform: translate(-50%, -50%);
     width: max-content;
     min-width: 32ch;
-    max-width: min(100ch, calc(100vw - 16px));
-    max-height: calc(100vh - 32px);
+    max-width: min(100ch, calc(100% - 16px));
+    max-height: calc(100% - 32px);
     padding: 16px calc(1ch + 5px);
     border: 0;
     outline: 1px solid var(--bn-magenta);
@@ -4385,12 +4385,13 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .examine-rest, .examine-dialog .rest-only { display: block; }
 
   .viewport-modal:is([data-frame="columns"], [data-frame="scores"], [data-frame="morale"], [data-frame="powers"], [data-frame="armor"], [data-frame="rules"], [data-frame="help"], [data-frame="mods"]) {
-    position: fixed;
-    inset: 50% auto auto 50vw;
+    position: absolute;
+    inset: 50% auto auto 50%;
     transform: translate(-50%, -50%);
     width: 80ch;
+    max-width: calc(100% - 16px);
     height: 384px;
-    max-height: calc(100vh - 32px);
+    max-height: calc(100% - 32px);
     padding: 0;
     border: 0;
     gap: 0;
@@ -4399,7 +4400,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal[data-frame="scores"] { height: calc(100vh - 32px); }
   .viewport-modal:is([data-frame="rules"], [data-frame="help"]) { outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 calc(.5ch + 1px) 8px; }
   /* `worldfactory::show_active_world_mods`: left of the middle, groups above their mods. */
-  .viewport-modal[data-frame="mods"] { inset: 64px auto auto max(1ch, 25vw); transform: none; width: 47ch; height: calc(100vh - 176px); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 .5ch 8px; }
+  .viewport-modal[data-frame="mods"] { inset: 64px auto auto max(1ch, 25%); transform: none; width: 47ch; height: calc(100% - 176px); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 0 .5ch 8px; }
   [data-frame="mods"] .frame-title { align-self: center; padding: 0 1ch; background: var(--bn-black); color: var(--bn-lred); z-index: 1; }
   [data-frame="mods"] .frame-body { border: 0; }
   /* It takes the place of the sidebar, so the map and the marked squares stay in view. */
@@ -4463,7 +4464,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .recipe-product-name { display: block; margin-bottom: 16px; color: var(--bn-gray); }
   :is(.recipe-needs, .recipe-product, .construction-detail) > * { font-size: inherit; line-height: 16px; }
   .construction-detail { gap: 0; }
-  .viewport-modal[data-frame="armor"] { width: calc(20ch + 75vw); height: min(calc(100vh - 32px), 800px); }
+  .viewport-modal[data-frame="armor"] { width: min(calc(20ch + 75vw), calc(100% - 16px)); height: min(calc(100% - 32px), 800px); }
   [data-frame="armor"] :is(.frame-rows, .frame-notes) { flex: 1 1 0; min-width: 0; overflow: auto; }
   [data-frame="armor"] .frame-notes { border-left: 1px solid var(--bn-gray); }
   [data-frame="armor"] .frame-notes:not(.armor-parts) { display: flex; flex-direction: column; }
@@ -4484,7 +4485,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .log-card .help-filter { padding: 0; border: 0; }
   .log-card .dialog-btn { align-self: flex-end; min-height: 16px; margin-bottom: -16px; padding: 0 1ch; border: 0; background: var(--bn-black); color: var(--bn-gray); }
   .overlay-log:has(> .log-card) { background: transparent; }
-  .viewport-modal[data-frame="powers"] { width: calc(40ch + 50vw); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 8px 4px; }
+  .viewport-modal[data-frame="powers"] { width: min(calc(40ch + 50vw), calc(100% - 16px)); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 8px 4px; }
   [data-frame="powers"] .power-title { align-self: center; margin-top: -8px; padding: 0 1ch; background: var(--bn-black); z-index: 1; }
   [data-frame="powers"] .power-head { min-height: 48px; margin: 0 4px; padding: 0; }
   [data-frame="powers"] .power-help { padding: 0 1ch; }
@@ -4684,7 +4685,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   /* `choose_direction` and the popup of an empty item list. */
   .cursor-banner:has(.direction-popup) { top: 0; padding: 8px 1ch; border-color: var(--bn-white); color: var(--bn-white); }
   .viewport-modal[data-frame="popup"] {
-    position: fixed; inset: auto; top: 50%; left: 50vw; width: max-content; height: auto; padding: 0;
+    position: absolute; inset: auto; top: 50%; left: 50%; width: max-content; height: auto; padding: 0;
     transform: translate(-50%, -50%); border: 0; background: none;
   }
   .bn-popup { min-height: 0; padding: 8px 1ch; line-height: 16px; border: 1px solid var(--bn-white); background: var(--bn-black); color: var(--bn-white); }
