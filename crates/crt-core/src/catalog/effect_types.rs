@@ -4,7 +4,7 @@
 
 use super::status::seconds;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub(crate) struct EffectType {
@@ -21,6 +21,8 @@ pub(crate) struct EffectType {
     pub(crate) decay_step: i16,
     /// Raw `base_enchantments` entries kept out of legacy hashes (`#397`).
     pub(crate) base_enchantments_raw: Vec<Value>,
+    /// Effect flags (`EFFECT_COLD_IMMUNE`, `EFFECT_HEAT_IMMUNE`, `EFFECT_FEATHER_FALL`, ...).
+    pub(crate) flags: BTreeSet<String>,
     /// Full raw JSON row for `magic_sign_exertion` so `later` spell resolution
     /// can read its `base_mods` from mod overlays (`#519`).
     pub(crate) spell_mods: Option<Value>,
@@ -40,6 +42,7 @@ impl Default for EffectType {
             decay_tick: 0,
             decay_step: -1,
             base_enchantments_raw: Vec::new(),
+            flags: BTreeSet::new(),
             spell_mods: None,
         }
     }
@@ -95,6 +98,13 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
     }
     if let Some(entries) = row.get("base_enchantments").and_then(Value::as_array) {
         kind.base_enchantments_raw = entries.clone();
+    }
+    if let Some(flags) = row.get("flags").and_then(Value::as_array) {
+        kind.flags = flags
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
     }
     if id == "magic_sign_exertion" {
         kind.spell_mods = Some(row.clone());
