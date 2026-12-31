@@ -189,6 +189,44 @@ impl World<'_> {
             }
         }
         self.practice(&rules.skill, earned, rules.difficulty);
+        self.learn_linked_spells(spell);
+    }
+
+    /// Match BN `spell_events::notify` (`src/magic/magic.cpp:2593-2610`):
+    /// teach any `learn_spells` target once `spell` reaches its required level.
+    pub(super) fn learn_linked_spells(&mut self, spell: &Spell) {
+        if !self.in_wave(super::super::gates::SPELL_LEARN_SPELLS) {
+            return;
+        }
+        let Some(entries) = spell.row()["learn_spells"].as_object() else {
+            return;
+        };
+        let Some(new_level) = self
+            .magic
+            .as_ref()
+            .and_then(|m| m.known.get(&spell.id).copied())
+        else {
+            return;
+        };
+        let unlock: Vec<String> = entries
+            .iter()
+            .filter_map(|(id, req)| {
+                let req = u8::try_from(req.as_u64()?).ok()?;
+                (new_level >= req && self.spell(id).is_some()).then(|| id.clone())
+            })
+            .collect();
+        let Some(magic) = self.magic.as_mut() else {
+            return;
+        };
+        for id in unlock {
+            if magic.known.contains_key(&id) {
+                continue;
+            }
+            magic.known.insert(id.clone(), 0);
+            if let Some(progress) = magic.progression.as_mut() {
+                progress.xp.entry(id).or_insert(0);
+            }
+        }
     }
 
     pub(super) fn validate_progress(
@@ -242,6 +280,67 @@ impl World<'_> {
                 ensure!(self.elapsed_moves > 0, "spell experience before play")
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Point, Survivor};
+    use serde_json::json;
+
+    /// Checks: `SPELL.learn_spells` unlocks linked spells at level 0 once the
+    /// prerequisite spell reaches the required level, survives snapshot
+    /// save/reload, and stays inactive on pre-gate `0.236.0`. Why: `#319`.
+    /// How: award XP to `prereq_spell` (`learn_spells: { linked_spell: 2 }`)
+    /// at level 1 and level 2, then round-trip through `snapshot()`.
+    #[test]
+    fn spell_learn_spells_unlocks_linked_spell_at_required_level() -> Result<()> {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"SPELL","id":"linked_spell","name":"Linked","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft"},
+                {"type":"SPELL","id":"prereq_spell","name":"Prereq","description":"x","effect":"target_attack","energy_source":"MANA","damage_type":"bash","valid_targets":["hostile"],"max_level":5,"min_damage":1,"max_damage":5,"min_range":1,"max_range":3,"base_energy_cost":10,"final_energy_cost":10,"base_casting_time":100,"final_casting_time":100,"difficulty":1,"skill":"spellcraft","learn_spells":{"linked_spell":2}}
+            ])
+            .to_string(),
+        )?;
+        let make = |wave| -> Result<World<'_>> {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+            let mut w = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_combat()?;
+            w.enable_magic(8, &[("prereq_spell", 0)])?;
+            w.magic.as_mut().unwrap().initialize_progression();
+            Ok(w)
+        };
+        let prereq = data.spell("prereq_spell").unwrap();
+        let mut w = make(crate::Wave::CURRENT)?;
+        w.magic.as_mut().unwrap().award(prereq, threshold(1), false);
+        w.learn_linked_spells(prereq);
+        assert_eq!(w.learned_spell_level("linked_spell"), None);
+
+        let need = threshold(2) - threshold(1);
+        w.magic.as_mut().unwrap().award(prereq, need, false);
+        w.learn_linked_spells(prereq);
+        assert_eq!(w.learned_spell_level("linked_spell"), Some(0));
+
+        w.advance_time(100)?;
+        let snap = w.snapshot()?;
+        let mut reloaded = make(crate::Wave::CURRENT)?;
+        reloaded.restore_snapshot(&snap, |_| unreachable!())?;
+        assert_eq!(reloaded.learned_spell_level("linked_spell"), Some(0));
+
+        let mut old = make(crate::Wave::of_release("0.236.0").unwrap())?;
+        old.magic
+            .as_mut()
+            .unwrap()
+            .award(prereq, threshold(2), false);
+        old.learn_linked_spells(prereq);
+        assert_eq!(old.learned_spell_level("linked_spell"), None);
         Ok(())
     }
 }

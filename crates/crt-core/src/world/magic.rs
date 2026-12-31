@@ -728,6 +728,7 @@ impl<'a> World<'a> {
         let state = next.magic.as_mut().expect("enabled");
         if spell.rules.is_some() && state.rolls.uniform() < chance {
             let experience = state.award(spell, xp / 5, false);
+            next.learn_linked_spells(spell);
             next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
             *self = next;
             return Ok(SpellReport {
@@ -765,6 +766,7 @@ impl<'a> World<'a> {
             experience: state.award(spell, xp, true),
             self_damage: 0,
         };
+        next.learn_linked_spells(spell);
         if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
             let spent = next.plan_requirements(&RecipeCatalog::default(), req, 1, true)?;
             next.apply_consumption(&spent);
@@ -1056,6 +1058,40 @@ impl<'a> World<'a> {
                 s.progression.as_ref().map(|p| &p.xp),
                 self.elapsed_moves,
             )?;
+        }
+        if self.in_wave(super::gates::SPELL_LEARN_SPELLS) {
+            loop {
+                let mut added = false;
+                let unlocked: Vec<String> = known
+                    .keys()
+                    .filter_map(|parent| {
+                        let req_level = s.known.get(parent).copied()?;
+                        let entries = data.spell(parent)?.row()["learn_spells"].as_object()?;
+                        Some(
+                            entries
+                                .iter()
+                                .filter_map(|(id, req)| {
+                                    let req = u8::try_from(req.as_u64()?).ok()?;
+                                    (req_level >= req
+                                        && s.known.contains_key(id)
+                                        && data.spell(id).is_some())
+                                    .then(|| id.clone())
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .flatten()
+                    .collect();
+                for id in unlocked {
+                    if let std::collections::btree_map::Entry::Vacant(e) = known.entry(id) {
+                        e.insert(0);
+                        added = true;
+                    }
+                }
+                if !added {
+                    break;
+                }
+            }
         }
         self.validate_progress(s, &known, community.and_then(|c| c.taught_experience()))?;
         ensure!(
