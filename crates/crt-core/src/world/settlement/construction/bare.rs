@@ -174,6 +174,9 @@ impl<'a> World<'a> {
         self.register_bare_community(id);
         self.register_bare_vehicles(id);
         self.zones.parked.insert(id.to_owned(), Arc::new(zone));
+        if let Some(origin) = origin {
+            self.promote_scouted(id, origin);
+        }
         self.settlement
             .as_mut()
             .context("no settlement")?
