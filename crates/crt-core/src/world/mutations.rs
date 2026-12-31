@@ -37,6 +37,9 @@ pub(super) struct Mutations {
     // their prerequisites were replaced. Keep them apart from CRT rolls.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     imported: BTreeSet<String>,
+    /// The starting traits among `imported`, in worlds where these can change.
+    #[serde(skip)]
+    born: BTreeSet<String>,
     // A standalone spell class has no branch to roll, replace or purify.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     spell_classes: BTreeSet<String>,
@@ -122,6 +125,7 @@ impl Mutations {
         let mut next = self.clone();
         next.base = base;
         next.imported.clear();
+        next.born.clear();
         next.spell_classes.clear();
         next.acquired.clear();
         next.marloss.clear();
@@ -138,9 +142,12 @@ impl Mutations {
 
     /// The traits that the body shows now, and whether it was born with each.
     pub(in crate::world) fn held(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.active
-            .iter()
-            .map(|id| (id.as_str(), self.base.contains(id)))
+        self.active.iter().map(|id| {
+            (
+                id.as_str(),
+                self.base.contains(id) || self.born.contains(id),
+            )
+        })
     }
 
     /// Restore what a save leaves out.
@@ -392,11 +399,25 @@ impl<'a> World<'a> {
         } else {
             None
         };
+        // canmutprofmut: a starting trait changes like one of an old save.
+        let born: BTreeSet<_> = if self.asked_bool("canmutprofmut") == Some(true) {
+            base.iter()
+                .filter(|id| {
+                    data.mutation(id)
+                        .is_some_and(|m| m.purifiable && !m.debug && !m.profession && !m.threshold)
+                })
+                .cloned()
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        base.retain(|id| !born.contains(id));
         let mut state = Mutations {
             rules: data.mutation_hash()?,
             body,
             base,
-            imported: BTreeSet::new(),
+            imported: born.clone(),
+            born,
             spell_classes: BTreeSet::new(),
             acquired: Vec::new(),
             marloss: Vec::new(),
@@ -435,7 +456,7 @@ impl<'a> World<'a> {
             "invalid imported spell class"
         );
         let state = self.mutations.as_mut().context("mutations disabled")?;
-        state.imported.clone_from(imported);
+        state.imported = state.born.union(imported).cloned().collect();
         state.spell_classes.clone_from(spell_classes);
         state.rebuild(data)?;
         self.recalc_health();
@@ -604,6 +625,10 @@ impl<'a> World<'a> {
             .mutations
             .as_ref()
             .context("unexpected mutation state")?;
+        let saved = &Mutations {
+            born: initial.born.clone(),
+            ..saved.clone()
+        };
         ensure!(
             saved.base == initial.base
                 && saved.spell_classes == initial.spell_classes
@@ -720,6 +745,7 @@ mod leaf_tests {
             body: None,
             base: base.iter().map(|s| (*s).to_owned()).collect(),
             imported: imported.iter().map(|s| (*s).to_owned()).collect(),
+            born: BTreeSet::new(),
             spell_classes: BTreeSet::new(),
             acquired: acquired.iter().map(|s| (*s).to_owned()).collect(),
             marloss: Vec::new(),

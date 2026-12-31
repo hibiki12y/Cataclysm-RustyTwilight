@@ -52,6 +52,26 @@ impl Subsystem for Settings {
     }
 }
 
+/// Options that a new world has had since its start. `None` keeps the rule
+/// that CRT has without the option.
+impl World<'_> {
+    pub(in crate::world) fn asked_int(&self, name: &str) -> Option<i64> {
+        self.start_options().asked_int(name, self.asks_mods())
+    }
+
+    pub(in crate::world) fn asked_bool(&self, name: &str) -> Option<bool> {
+        self.start_options().asked_bool(name, self.asks_mods())
+    }
+
+    fn start_options(&self) -> &crate::GameOptions {
+        self.map.catalog().options()
+    }
+
+    fn asks_mods(&self) -> bool {
+        self.in_wave(gates::UI_WORLD_SETUP)
+    }
+}
+
 impl World<'_> {
     /// The options of the world now: those that it began with and the
     /// changes of the player.

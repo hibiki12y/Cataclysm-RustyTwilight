@@ -34,7 +34,7 @@ impl Mutations {
             let mut seen = BTreeSet::new();
             let mut queue = VecDeque::from([(root, 8_u64)]);
             while let Some((id, weight)) = queue.pop_front() {
-                if self.base.contains(id) || !seen.insert(id) {
+                if self.base.contains(id) || self.born.contains(id) || !seen.insert(id) {
                     continue;
                 }
                 let Some(m) = data.mutation(id) else { continue };

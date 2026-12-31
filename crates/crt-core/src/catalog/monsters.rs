@@ -546,7 +546,7 @@ fn identifier(value: &Value) -> Result<&str> {
         .context("expected a nonempty id")
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct MonsterCatalog {
     pub(super) preview_only: BTreeSet<String>,
     pub(super) definitions: BTreeMap<String, MonsterDefinition>,
@@ -555,6 +555,20 @@ pub(super) struct MonsterCatalog {
     pub(super) later: BTreeMap<String, MonsterDefinition>,
     /// What the factions of all monsters think of each other.
     pub(super) relations: Relations,
+}
+
+impl MonsterCatalog {
+    /// MONSTER_RESILIENCE as in `mtype::finalize`. Nobody starts without
+    /// health, and CRT counts no more of it than a `u16` holds.
+    pub(super) fn scaled(&self, percent: u32) -> Self {
+        let mut all = self.clone();
+        let every = (all.definitions.values_mut()).chain(all.later.values_mut());
+        for def in every.filter(|def| def.hp > 0 && !def.has_flag("RIDEABLE_MECH")) {
+            let hp = u32::from(def.hp) * percent / 100;
+            def.hp = hp.clamp(1, u32::from(u16::MAX)) as u16;
+        }
+        all
+    }
 }
 
 impl crate::Catalog {
@@ -880,7 +894,9 @@ impl super::Catalog {
             def.sync_flag_bits();
             def.tactics.resolve_declared(&BTreeMap::new());
             id.clone_into(&mut def.id);
-            self.monsters.later.insert(id.to_owned(), def);
+            Arc::make_mut(&mut self.monsters)
+                .later
+                .insert(id.to_owned(), def);
         }
         Ok(())
     }
@@ -947,7 +963,9 @@ impl super::Catalog {
                 if !self.has_monster(id) {
                     self.late.monsters.insert(id.to_owned());
                 }
-                self.monsters.definitions.insert(id.to_owned(), def);
+                Arc::make_mut(&mut self.monsters)
+                    .definitions
+                    .insert(id.to_owned(), def);
             }
         }
         Ok(())

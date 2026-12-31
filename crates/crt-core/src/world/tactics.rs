@@ -510,6 +510,9 @@ pub(super) struct TacticsState {
     pub(super) last_attacker: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) notices: Vec<named::SavedNotice>,
+    /// The breath that a crowd left, in worlds with CROWD_CRUSH.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) breath: Option<u8>,
 }
 
 impl TacticsState {
@@ -594,6 +597,7 @@ impl<'a> World<'a> {
             last: None,
             last_attacker: None,
             notices: Vec::new(),
+            breath: None,
         });
         Ok(())
     }
@@ -1088,6 +1092,13 @@ impl<'a> World<'a> {
                 "invalid special attack source"
             );
             self.check_notices(&t.notices)?;
+            ensure!(
+                t.breath.is_none()
+                    || (self.in_wave(gates::UI_WORLD_SETUP)
+                        && self.asked_bool("CROWD_CRUSH") == Some(true)
+                        && t.breath.is_some_and(|b| b <= self.max_oxygen())),
+                "breath without the rule of crowds"
+            );
         }
         self.tactics = s.cloned();
         Ok(())

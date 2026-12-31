@@ -1,38 +1,38 @@
 /** Keyboard and pointer UI for a BN survivor. A draft never mutates a game. */
 import {
   STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
-  indexCatalog, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
+  indexCatalog, keepValid, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
   purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, validName, validSeed,
 } from './creation-model.js';
 import { horizon } from './horizon.js';
 import { NEW_GAME_ITEMS } from './lobby-protocol.js';
 import { resolveGameplayKey } from './protocol.js';
 
-const make = (tag, css, text) => {
+export const make = (tag, css, text) => {
   const element = document.createElement(tag);
   if (css) element.className = css;
   if (text !== undefined) element.textContent = text;
   return element;
 };
-const box = (css, ...children) => {
+export const box = (css, ...children) => {
   const container = make('div', css);
   container.append(...children);
   return container;
 };
-const span = (text, css) => make('span', css, text);
-const button = (text, action, css = '', id) => {
+export const span = (text, css) => make('span', css, text);
+export const button = (text, action, css = '', id) => {
   const el = make('button', css, text);
   el.type = 'button';
   if (id) el.id = id;
   el.addEventListener('click', action);
   return el;
 };
-const field = (label, control, ...others) => {
+export const field = (label, control, ...others) => {
   const title = make('label', 'cg-field-name', label);
   title.htmlFor = control.id;
   return box('cg-field', title, box('cg-field-controls', control, ...others));
 };
-const input = (id, value, placeholder) => {
+export const input = (id, value, placeholder) => {
   const el = make('input', 'cg-input');
   el.id = id;
   el.autocomplete = 'off';
@@ -47,13 +47,32 @@ const price = (cost) => span(cost > 0 ? '−' + cost : cost < 0 ? '+' + -cost : 
 
 const SEARCHABLE = new Set(['scenario', 'profession', 'traits', 'bionics', 'skills']);
 const catalogs = new Map();
-async function loadCatalog(lang) {
-  if (!catalogs.has(lang)) {
-    const response = await fetch('/api/creation?lang=' + lang, { credentials: 'same-origin', redirect: 'error' });
+const MAX_CATALOGS = 6;
+
+/** The language, the mods of the world, which the server has loaded, and the
+ * options of the world that change what a character can choose. */
+const address = (lang, world) => '?lang=' + lang + (world?.key ? '&mods=' + world.key : '') + (world?.rules ? '&rules=' + world.rules : '');
+
+/** Mods that nobody used for a while are gone from the server. Load them once
+ * more, since the player still works on a character for them. */
+export async function creationFetch(path, lang, world, init) {
+  const options = { credentials: 'same-origin', redirect: 'error', ...init };
+  const response = await fetch(path + address(lang, world), options);
+  if (response.status !== 409 || !world?.reload) return response;
+  await world.reload(init?.signal);
+  return fetch(path + address(lang, world), options);
+}
+
+async function loadCatalog(lang, world) {
+  const id = address(lang, world);
+  if (!catalogs.has(id)) {
+    const response = await creationFetch('/api/creation', lang, world);
     if (!response.ok) throw new Error('catalog');
-    catalogs.set(lang, indexCatalog(await response.json()));
+    catalogs.set(id, indexCatalog(await response.json()));
+    // A player who tries out mods must not fill the memory of the browser.
+    if (catalogs.size > MAX_CATALOGS) catalogs.delete(catalogs.keys().next().value);
   }
-  return catalogs.get(lang);
+  return catalogs.get(id);
 }
 
 /** Both single-player and lobby starts use the same menu and keyboard hints. */
@@ -80,8 +99,12 @@ export function renderCreationMenu(list, lang, selected, open, hover, choices = 
 }
 
 export class CharacterCreator {
-  constructor({ onPlay, onLanguage, onClose }) {
+  /** `onWorld` goes back to the setup of the world. `explain` words the
+   * refusals that belong to it. */
+  constructor({ onPlay, onLanguage, onClose, onWorld, explain }) {
     this.onPlay = onPlay;
+    this.onWorld = onWorld;
+    this.explain = explain;
     this.onLanguage = onLanguage;
     this.onClose = onClose;
     this.dialog = make('dialog', 'cg');
@@ -120,7 +143,7 @@ export class CharacterCreator {
   name(row) { return displayName(row, this.o.female); }
   label(row) { return row[this.lang === 'ko' ? 1 : 2]; }
 
-  async open({ lang, account = 'local', method = 'custom', draft = null, replaceSave = false }) {
+  async open({ lang, account = 'local', method = 'custom', draft = null, world = null, replaceSave = false }) {
     if (this.busy) return;
     this.lang = lang;
     const guest = this.account === 'guest' && method === 'resume' && draft && account.startsWith('account.');
@@ -128,14 +151,17 @@ export class CharacterCreator {
     const roll = playNow || method === 'random';
     // Play Now never authorizes replacing an existing single-player save.
     const direct = playNow && !replaceSave;
+    const before = this.catalog;
     this.account = account;
+    this.world = world;
     this.replaceSave = replaceSave;
     this.busy = false;
     this.pending = false;
     this.launchError = '';
     this.result = null;
     this.error = '';
-    this.notice = '';
+    this.refusal = null;
+    this.notice = this.lost = '';
     this.confirming = false;
     this.step = roll || method === 'resume' ? 'overview' : 'points';
     this.sortByName = { scenario: false, profession: false };
@@ -146,10 +172,14 @@ export class CharacterCreator {
     if (!this.isOpen) this.dialog.showModal();
     const version = ++this.loading;
     try {
-      const catalog = await loadCatalog(lang);
+      const catalog = await loadCatalog(lang, world);
       if (!this.isOpen || this.loading !== version) return;
       this.catalog = catalog;
       this.draft = draft ?? newDraft(catalog, randomName(lang));
+      const lost = draft ? keepValid(catalog, this.o, before) : [];
+      if (lost.length) {
+        this.notice = this.lost = this.tr('이 월드에 없어서 뺀 항목: ', 'Removed, because this world lacks it: ') + inlineList(lost);
+      }
       if (guest) this.copyGuestPreset();
       if (roll) rollCharacter(catalog, this.draft, method === 'default');
       if (!direct) this.shell();
@@ -160,7 +190,7 @@ export class CharacterCreator {
       error.id = 'cg-title';
       error.setAttribute('role', 'alert');
       this.dialog.replaceChildren(box('cg-loading', error,
-        button(this.tr('다시 시도', 'Retry'), () => this.open({ lang, account, method, draft, replaceSave }), 'cg-primary'),
+        button(this.tr('다시 시도', 'Retry'), () => this.open({ lang, account, method, draft, world, replaceSave }), 'cg-primary'),
         button(this.tr('닫기', 'Close'), () => this.close())));
       this.dialog.querySelector('button').focus();
     }
@@ -238,7 +268,7 @@ export class CharacterCreator {
     const lang = this.lang === 'ko' ? 'en' : 'ko';
     const version = ++this.loading;
     try {
-      const catalog = await loadCatalog(lang);
+      const catalog = await loadCatalog(lang, this.world);
       if (!this.isOpen || this.busy || this.loading !== version) return;
       this.lang = lang;
       this.catalog = catalog;
@@ -372,7 +402,8 @@ export class CharacterCreator {
       this.confirming = false;
       this.render();
     } else if (this.tab === 0 || this.pickingPreset) {
-      this.requestClose();
+      if (this.world && this.onWorld) this.onWorld();
+      else this.requestClose();
     } else this.go(this.tab - 1);
   }
 
@@ -407,6 +438,7 @@ export class CharacterCreator {
       await this.onPlay(draft);
     } catch (error) {
       this.launchError = error.message || 'offline';
+      this.refusal = error.answer;
       this.confirming = false;
     } finally {
       this.busy = false;
@@ -454,14 +486,17 @@ export class CharacterCreator {
     this.confirming = false;
     this.error = '';
     this.launchError = '';
+    this.refusal = null;
     this.pending = true;
     if (!direct) this.status();
     this.timer = setTimeout(async () => {
       this.controller = new AbortController();
       const draft = this.previewDraft();
+      // They decide on the first day.
+      if (this.world?.setup) draft.options = this.world.setup.options;
       try {
-        const response = await fetch('/api/creation/preview?lang=' + this.lang, {
-          method: 'POST', credentials: 'same-origin', redirect: 'error', signal: this.controller.signal,
+        const response = await creationFetch('/api/creation/preview', this.lang, this.world, {
+          method: 'POST', signal: this.controller.signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft),
         });
         const preview = await response.json();
@@ -475,15 +510,17 @@ export class CharacterCreator {
           return this.refresh(0, false, direct);
         }
         const removed = this.o.traits.filter((id) => !preview.traits.includes(id));
-        if (removed.length) {
-          this.notice = this.tr('선택 조건이 바뀌어 해제된 특성 ', 'Removed incompatible traits ') +
-            inlineList(removed.map((id) => this.name(this.catalog.traits.get(id))));
-        }
         const removedBionics = this.o.bionics.filter((id) => !preview.bionics.includes(id));
-        if (removedBionics.length) {
-          const removedLabels = removedBionics.map((id) => this.name(this.catalog.bionics.get(id)));
-          this.notice = this.tr('선택 조건이 바뀌어 해제된 바이오닉 ', 'Removed incompatible bionics ') + inlineList(removedLabels);
+        if (removed.length || removedBionics.length) {
+          const names = (ids, type) => inlineList(ids.map((id) => this.name(this.catalog[type].get(id))));
+          this.notice = [
+            this.lost,
+            removed.length && this.tr('선택 조건이 바뀌어 해제된 특성 ', 'Removed incompatible traits ') + names(removed, 'traits'),
+            removedBionics.length && this.tr('선택 조건이 바뀌어 해제된 바이오닉 ', 'Removed incompatible bionics ') +
+              names(removedBionics, 'bionics'),
+          ].filter(Boolean).join('  ');
         }
+        this.lost = '';
         Object.assign(this.o, {
           traits: preview.traits,
           bionics: preview.bionics,
@@ -507,6 +544,7 @@ export class CharacterCreator {
         if (request !== this.request || err.name === 'AbortError') return;
         this.pending = false;
         this.error = err.message || 'offline';
+        this.refusal = err.answer;
         if (direct) return this.shell();
         this.status();
       }
@@ -517,7 +555,9 @@ export class CharacterCreator {
     const t = (ko, en) => this.tr(ko, en);
     const p = this.result;
     const problem = this.problem();
-    this.identity.replaceChildren(span(this.name(this.scene)), span(' / ', 'cg-dim'), span(this.name(this.job)));
+    const { count: mods, name: world } = this.world ?? {};
+    this.identity.replaceChildren(...(world ? [span(world), span(' / ', 'cg-dim')] : []), ...(mods ? [span(t('모드 ' + mods + '개', mods + (mods === 1 ? ' mod' : ' mods'))), span(' / ', 'cg-dim')] : []),
+      span(this.name(this.scene)), span(' / ', 'cg-dim'), span(this.name(this.job)));
     this.budget.replaceChildren(span(t('남은 포인트', 'Points left'), 'cg-dim'));
     const add = (label, value) => this.budget.append(box('cg-balance', span(label), span(
       String(value ?? '…'), value < 0 ? 'cg-bad' : 'cg-gain',
@@ -539,7 +579,11 @@ export class CharacterCreator {
       ? t(`장점과 단점은 각각 최대 ${limit}포인트입니다.`, `Advantages and disadvantages each have a ${limit}-point limit.`)
       : t('포인트가 부족합니다. 빨간색으로 표시된 항목의 배분을 조정하세요.', 'Not enough points. Adjust the pools shown in red.');
     const failure = problem || this.error || this.launchError;
-    if (failure) message = creationError(failure, this.lang);
+    if (failure === 'start_failed' && this.world?.rules?.includes('c')) {
+      // Shelters and most buildings stand beside a city, as in BN.
+      message = t('도시가 없는 월드에는 이 장소가 없을 수 있습니다. 다른 시작 위치나 시나리오를 고르세요.',
+        'A world without cities may lack this place. Choose another location or scenario.');
+    } else if (failure) message = (!problem && this.refusal && this.explain?.(this.refusal, this.lang)) || creationError(failure, this.lang);
     if (this.confirming && p) {
       const unspent = !this.o.freeform && p.points.skills > 0 ?
         t('사용하지 않은 포인트가 ' + p.points.skills + '점 있습니다. ', 'You have ' + p.points.skills + ' unspent points. ') : '';
@@ -558,7 +602,8 @@ export class CharacterCreator {
       }, 'cg-link'));
     }
     const last = this.step === 'overview';
-    this.previous.textContent = this.confirming ? t('취소', 'Cancel') : this.tab === 0 ? t('‹ 돌아가기', '‹ Back') : t('‹ 이전', '‹ Previous');
+    this.previous.textContent = this.confirming ? t('취소', 'Cancel') : this.tab === 0 || this.pickingPreset
+      ? (this.world && this.onWorld ? t('‹ 월드', '‹ World') : t('‹ 돌아가기', '‹ Back')) : t('‹ 이전', '‹ Previous');
     this.next.textContent = this.busy ? t('시작 중…', 'Starting…') : this.pickingPreset ? t('직접 만들기 ›', 'Customize ›') :
       this.confirming && this.replaceSave ? t('덮어쓰기', 'Replace save') :
       this.confirming ? t('그대로 시작', 'Start anyway') : last ? t('게임 시작', 'Start game') : this.label(this.steps[this.tab + 1]) + ' ›';

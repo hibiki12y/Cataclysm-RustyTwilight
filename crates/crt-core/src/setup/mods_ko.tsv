@@ -1,0 +1,146 @@
+(Formerly Classic Zombies): Only spawn classic zombies (normal zombies and zombie animals) and natural wildlife.  Zombies do not revive and do not need pulping.  This disables certain buildings and map extras.  The long term plan is to make this a classic zombie movie simulator set in the present day.  If you have this mod enabled in experimental, some items may disappear.	오직 고전적인 좀비들(일반 좀비와 좀비 동물들)과 자연의 야생 동물들만 스폰합니다. 좀비가 부활하는 것을 막기 위해 으깨버려야 할 필요가 없어집니다. 이 모드는 몇 가지 건물들과 추가 지역들을 비활성화 합니다. 이 모드의 장기적인 계획은 오늘날을 배경으로 한 클래식 좀비 영화 시뮬레이터가 되는 것입니다. 실험 빌드에서 이 모드를 활성화한다면, 몇가지 물품들이 사라질 수도 있습니다.
+9x18mm and similar ammo types, but now easily contained in a mod so that people can turn them off if they consider them bloat.  Should be a dependency of any mod that uses the ammo types.	9x18mm 및 기타 특이한 탄약 종류를 한데 모은 모드입니다. 플레이어가 보기에 쓸데없는 탄종이 너무 많다면, 이 모드를 비활성화해 게임에서 간단히 제거할 수 있습니다. 해당하는 탄종을 사용하는 모든 모드의 선결로 작동할 수 있습니다.
+<color_cyan>Arcana and Magic Items</color>	<color_cyan>아르카나와 마법 물품</color>
+<color_red>C.R.I.T. Expansion</color>	<color_red>C.R.I.T. 확장팩</color>
+<color_red>Lethal Zombies</color>	<color_red>치명적인 좀비</color>
+<color_red>P</color><color_pink>r</color><color_yellow>i</color><color_green>d</color><color_blue>e</color> <color_magenta>F</color><color_red>l</color><color_pink>a</color><color_yellow>g</color><color_green>s</color> <color_blue>f</color><color_magenta>o</color><color_red>r</color> <color_pink>B</color><color_yellow>N</color>	<color_red>자</color><color_pink>긍</color><color_yellow>심</color> <color_green>깃</color><color_blue>발</color> <color_magenta>-</color> <color_red>밝</color><color_pink>은</color><color_yellow>밤</color><color_green>용</color>
+A collection of fictional, mythologically inspired or otherwise unrealistic martial arts.	가상이나 신화에서 영감을 얻었거나 비현실적인 무술들의 모음집입니다.
+A testbed/WIP mod to showcase regional_map_settings JSON changes.	지역 지도 설정 (regional_map_settings) JSON 변경 예시로 만든 실험용/작업중 모드입니다.
+Add craftable and buildable teleporters.	제작 및 설치할 수 있는 공간이동 장치를 추가합니다.
+Add remotes for controlling garage doors and window curtains.	차고 문과 창문 커튼을 조작할 수 있는 제어판을 추가합니다.
+Adding e-book system on tablet PC	태블릿 PC에 e북 기능을 추가합니다
+Additional weathers ported from the Japanese CDDA variant and modified to fit BN.\n\nEnables acid rain and adds the following weather: Rainbows, Sundogs (renamed from Diamond Dust), Northern Lights, Geomagnetic Storms, Acid Flurries, Acid Snow, and Acid Snowstorms.	일본 CDDA 판본에서 포팅되어 밝은밤에 맞게 조정된 날씨들입니다.\n\n산성비를 허용하며, 이하 날씨를 추가합니다: 무지개, 환일 (다이아몬드 더스트에서 변경됨), 북극광, 지자기 폭풍, 산성 진눈깨비, 산성눈, 강산 눈폭풍
+Adds a few civilian monsters & a faction that simulates the collapse of civilization and the resulting riots.	문명의 붕괴와 폭동을 묘사하기 위한 팩션과 시민 계열 몬스터를 추가합니다.
+Adds a greatly extended color list for painting, and expands vehicle palettes	칠할 수 있는 색상 목록을 대폭 추가하고, 차량 팔레트를 확장합니다.
+Adds a host of craftable magic items and spells, centered around the use of Arcana skill to research and exploit otherworldly monsters and anomalies.	제작 가능한 마법물품 및 주문을 추가합니다. 아르카나 기술을 통해 이계의 괴물과 이상현상들을 연구하고 이를 활용할 수 있습니다.
+Adds an RPG [System] with [Classes], [Traits] and [Levels]. Gain experience from killing monsters, level up, choose a class, and gain powerful traits.	[클래스], [특성], [레벨]과 같은 RPG 시스템을 추가합니다. 괴물을 처치하여 경험치를 얻고, 레벨업하고, 클래스를 선택하여 강력한 특성을 얻을 수 있습니다.
+Adds an item for generating jump pads (temporary ladders)	점프 패드 (임시 사다리) 를 생성하는 물품을 추가합니다.
+Adds dinosaurs. Some rideable, others less friendly. Life will find a way.	공룡들을 추가합니다. 일부는 탈 수 있지만, 일부는 적대적입니다. 생명은 방법을 찾아내기 마련이죠.
+Adds flower pots to grow plants on the go.	식물을 심고 휴대할 수 있는 화분을 추가합니다.
+Adds multiple wacky appearance colors to choose from.	기묘한 색상의 외모를 선택할 수 있도록 추가합니다.
+Adds resurrection anchors.	부활 닻을 추가합니다.
+Adds the Catastrophe Response and Investigation Team (C.R.I.T.), which includes additional professions, guns/mods, WIP enemies, mutations, martial arts, melee weapons, and some QOL changes.	대재앙 대응 및 조사 팀 (C.R.I.T.) 및 이와 관련된 직업, 총기 및 개조부품, 적 (현재 작업 중), 돌연변이, 무술, 근접무기, 기타 편의사항을 추가합니다.
+Aftershock	애프터쇼크
+Allows CBMs to be installed by hand.  Pairs well with Safe Autodoc.	CBM을 수동으로 설치할 수 있습니다. Safe Autodoc 모드와 같이 사용하면 좋습니다.
+Allows infestation of non-dirt tiles. Allows fungal breed through fungal stalk.	진균이 흙이 아닌 타일도 감염시킬 수 있으며, 진균 줄기를 통해 진균이 번식합니다.
+Allows stats to rise via skill progression.	기술 성장에 따라 능력치 또한 함께 높아지게 합니다.
+Alternative Map Key	지도 기호 수정
+Bionic Slots	바이오닉 슬롯
+Bright Nights	밝은 밤
+Bright Nights, but with magic!  From the ashes of Magiclysm rises a new mod, and a new head at the controls.  	밝은밤인데 이제 마법이 있습니다! 매지클리즘의 재로부터 태어난 새로운 모드로, 새로운 개발자들이 주도합니다.
+Callback Lua Test	Lua 콜백 테스트
+Change Hairstyle	머리모양 변경
+Changes the overmap to be more readable.  Buildings are color coded by type and use initial letter of their names instead of ^v<>.	오버맵의 가시성을 향상시킵니다. 건물들은 유형에 따라 색상이 정해지며 ^v<> 같은 기호 대신 건물의 첫 이니셜을 사용합니다.
+Changes the skill experience system from "learn by doing" to "spend experience from kills on skills".	기술 숙련 시스템을 "행동을 통한 경험치 획득"에서 "처치를 통한 경험치 획득 및 소모"로 변경합니다.
+CheesyInnaWoodFixes	편리한 이너우드 픽스
+CheesyInnaWoodFixes ports CDDA innawoods content and makes industrial age possible.	편리한 이너우드 픽스는 어둠밤의 이너우드 컨텐츠를 가져오면서도, 산업시대로 진입할 수 있도록 합니다.
+Civilians	무너지는 세계의 시민들
+Closable tear in reality	찢겨진 현실의 구멍 봉인
+Color Expansion	색상 확장
+Core content for Cataclysm-BN	카타클리즘 BN의 중심 컨텐츠
+Covers outdoor tiles with fake snow graphics.	야외 타일을 가짜 눈 그래픽으로 덮습니다.
+Crazy Cataclysm	크레이지 카타클리즘
+Dangerous Fungi	공격적 진균 번식
+Dark Days of the Dead	어두운 미래의 저주
+Desert Region	사막 지역
+DinoMod	공룡 모드
+Disable NPC Needs	NPC 욕구 제거
+Disables vitamin requirements.	비타민 요구사항 관련 요소를 끕니다.
+Disables zombie revival.	좀비가 부활하지 않습니다.
+Disables zombification for monsters.	괴물이 좀비화되는 것을 방지합니다.
+Drifts the game away from realism and more towards sci-fi.  Long term goal of being a significantly different experience that remains compatible with other mods.	현실적인 분위기보다 SF적인 분위기를 추구하는 방향으로 게임을 변형합니다. 뚜렷하게 달라진 게임 경험을 제공하면서도 다른 모드들과 호환성을 유지하는 것이 장기적 목표입니다.
+Dynamic Characters	다이나믹 캐릭터
+Enables the bionic slots system, which limits the number of CBMs you can install in each bodypart.	각 신체 부위에 설치할 수 있는 CBM의 수를 제한하는 바이오닉 슬롯 시스템을 활성화합니다.
+Enables underground dynamic temperature that is influenced by surface weather conditions. Underground temperatures will gradually transition from surface temperature (z=-1: 50% influence, z=-2: 25%, z<=-3: 0% - annual average only).	지표 기상 환경에 영향받는 유동적 지하 기온을 활성화합니다. 지하 기온이 지표 기온에 지속적으로 영향받을 것입니다. (z=1: 50% 영향, z=-2: 25% 영향, z<=-3: 연평균 기온 유지)
+Ever thought that base-game mutations are way too body-horror and ugly for you?  Ever wished your character could become an anime catgirl?  This is the mod for you!  This mod replaces the vanilla mutation categories with anime-inspired ones that ought to be far cuter.  Note: currently not 1:1 on new to old mutation categories.	기본 게임의 돌연변이가 너무 징그럽고 추하다고 생각해본 적 있나요? 당신의 캐릭터가 만화에 나오는 고양이소녀였으면 하고 생각한 적 있나요? 이 모드가 바로 당신을 위한 물건입니다! 이 모드는 바닐라 돌연변이 카테고리를 훨씬 귀여운 애니풍 돌연변이로 대체합니다. 메모: 현재 기존 돌연변이를 일대일로 완전히 대체하지는 않습니다.
+Exotic ammo types	특이한 탄약 종류
+FlowerPots++	화분++
+For an uncompromising and brutal experience.	위험하고 난폭한 경험을 바라는 사람을 위해 만들어졌습니다.
+Fuji's Military Profession Pack	Fuji의 군사 직업 팩
+Greatly limits the exponential growth ability of fungaloids.	진균체의 기하급수적인 성장능력을 크게 제한합니다.
+GunChair™	건체어™
+Hairdressing tools can now actually change your hairstyle! Change your hairstyle and your mood in the Cataclysm!	이제 미용 도구로 실제로 헤어스타일을 바꿀 수 있습니다! 대재앙 속에서 헤어스타일도 바꾸고 기분도 전환하세요!
+Higher dex increases your speed.	민첩 능력치가 높아질수록 행동 속도도 함께 증가합니다.
+If you don't want to bother backpacks every fight because it's annoying, this is the mod for you.	싸울 때 배낭이 거치적거리는게 지겨운 당신을 위해 바로 이 모드가 있습니다.
+In the wake of the Cataclysm sweets and snacks are coming to life.  You could be one of them and walk through the Cataclysm as a human shaped piece of sugar with your pet necco wafer, or you could just hunt them for some sweet treats.	대재앙이 시작되며 달콤한 간식들이 살아 움직이기 시작했습니다. 저들과 하나되면 네코 웨이퍼를 애완동물로 데리고 다니는 인간형 설탕 덩어리가 될 수 있고, 달달한게 먹고 싶다면 놈들을 사냥할 수도 있습니다.
+Jump Pad	점프 패드
+Limit Fungal Growth	진균 성장 제한
+Limits vehicle colors to standard Cataclysm Red and Green	차량 색상을 카타클리즘 표준 빨간색 및 초록색으로 제한합니다.
+Lua AI Examples	Lua 인공지능 예시
+Lua Special Attack Demo	Lua 특수 공격 데모
+Lua hook testing	루아 훅 테스트
+MSX Fake Snow	MSX 가짜 눈
+Magical Nights	매지컬 나이트
+Makes NPCs not require food, water or rest.	NPC가 음식이나, 물 또는 수면을 요구하지 않습니다.
+Makes all special locations no longer globally unique!!	모든 특수 지점의 GLOBALLY_UNIQUE 플래그를 비활성화하여 이 중복해서 등장할 수 있게 만듭니다!!
+Makes certain states like crouching and sleeping affect your character. Move them pixels! Currently compatible with: UDP	웅크리기나 수면 효과 등 특정 상태가 당신의 캐릭터에게 영향을 주도록 만듭니다. 픽셀이 움직여요! 현재 언데드피플 타일셋과 호환됩니다.
+Makes mutations work like before, without balancing changes and mutagen accumulation.	돌연변이 밸런싱 및 뮤타젠 누적이 적용되지 않도록 변경합니다.
+Manual Bionic Installation	바이오닉 수동 설치
+Mod for testing Lua save/load API.	Lua 저장/불러오기 API 테스트용 모드입니다.
+Mod for testing callbacks for items, bionics, and mutations.	물품, 바이오닉, 돌연변이 콜백 테스트용 모드입니다.
+Monster Girls Mutations	괴물 소녀 돌연변이
+My Sweet Cataclysm: BN Edition	마이 스위트 카타클리즘: 밝은밤 에디션
+Mythical Martial Arts	신화 속의 무술
+NPC lua hook testing	NPC 루아 훅 테스트
+New default tileset for BN. Work in progress, uses UDP as a base.	밝은밤용 새 기본 타일셋입니다. 현재 언데드피플 타일셋을 기반으로 작업 중입니다.
+No Acid Zombies	산성 좀비 제거
+No Ants	개미 제거
+No Blobs	블럽 제거
+No Cockroaches	바퀴벌레 제거
+No Explosive Zombies	폭발 좀비 제거
+No Feral Humans	이성을 잃은 자 제거
+No Fungal Monsters	진균 괴물 제거
+No Global Uniques	특수 지점 중복 등장
+No Lifting Reqs	들어올리기 제한 해제
+No Monsters	괴물 제거
+No Rail Stations	철도역 금지
+No Vehicle Colors	차량 색상 없음
+No Wasps	말벌 제거
+No encumbrance backpacks	배낭 방해도 제거
+Numerous military themed professions	다양한 군사 테마의 직업들
+Obsolete compatibility stub. High-damage explosions now seal or destabilize tears in reality in the BN core content pack.	호환성을 위해 남겨둔 구식화된 모드입니다. 고위력 폭발이 현실의 구멍을 봉인하거나 불안정화시키는 것은 이제 밝은밤 기본 컨텐츠에 포함되었습니다.
+Old Mutations	예전 돌연변이
+Own a minigun-propelled armchair for home defense, Just as the founding fathers intended	자기 방어를 위한 미니건추진식 팔걸이 의자를 지금 구매하세요! 이게 바로 건국의 아버지들이 꿈꾸던 물건 아니겠어요?
+Pathfinding: Stockfish AI	길찾기: 스톡피쉬 AI
+Prevent Zombie Revivification	좀비 부활 방지
+Prevent Zombification	좀비화 방지
+Pride flags for Bright Nights, for all your roleplaying needs.	밝은밤에 자긍심 깃발을 추가합니다. 롤플레이에 사용하세요.
+RPG System	RPG 시스템
+Removes above-ground rail stations from the game.  They are supposed to connect to the railroad, but railroads haven't been implemented yet.	게임에서 모든 지상 철도역을 제거합니다. 지상 철도와 연결되도록 만들어졌지만, 지상 철도가 아직 만들어지지 않았습니다.
+Removes all acid-based zombies from the game.	산성 공격을 하는 좀비를 게임에서 제거합니다.
+Removes all cockroach type enemies from the game.	게임에서 모든 바퀴벌레류 적을 제거합니다.
+Removes all explosion-based zombies from the game.	폭발 기반의 좀비들을 게임에서 모두 제거합니다.
+Removes all feral humans from the game.	게임에서 이성을 잃은 자들을 제거합니다.
+Removes all monsters from the game, save for those in the WILDLIFE category.	게임에서 야생동물을 제외한 모든 괴물을 제거합니다.
+Removes all slime blobs from the game.	게임에서 모든 블럽을 제거합니다.
+Removes ants and anthills from the game	개미와 개미집을 제거합니다.
+Removes fungal monsters and regions from the game.	게임에서 진균 괴물과 진균 지역을 제거합니다.
+Removes wasps, dermatiks, and their associated maps from the game	말벌과 더마틱 및 이들과 관련된 지형을 게임에서 제거합니다.
+Resurrection	부활
+Rocky Zombies	돌 던지는 좀비
+SaveLoad Lua Test	Lua 저장/불러오기 테스트
+Simplified Nutrition	영양수치 단순화
+Skills Through Kills	살해 수 반영 기술 성장
+Smart House Remotes	스마트 홈 시스템
+Spawn hook testing	생성 훅 테스트
+SpeedyDex	민첩할수록 빠르게
+Stats Through Kills	살해 수 반영 능력 성장 
+Stats Through Skills	기술 성장 비례 능력 성장
+Stockfish-level AI pathfinding: allow complete and unlimited pathfinding for AI regardless of intended enemy intelligence. Additionally, enables pathing around mobs	스톡피쉬급 AI 길찾기: 본래 의도된 적 지능에 상관없이 인공지능에게 완전하고 무한한 길찾기를 허용합니다. 또한, 괴물 주변을 따라 길을 찾는 것을 허용합니다.
+Strength checks and lifting qualities are no longer required for installing or removing vehicle parts.	차량 부품의 제거나 설치 시에 요구하던 근력 및 들어올리기 제한이 해제됩니다.
+Tablet e-book	태블릿 e북
+Teleportation	공간이동
+Test Lua Require	실험적 루아 필요
+Test mod for Lua relative and absolute imports	루아 관련사항 및 완벽한 들여오기를 위한 실험적 모드입니다.
+Testing lua hooks. It should be obsolete after testing!	테스트용 루아 훅입니다. 테스트가 끝난 뒤에는 구식화되어야 합니다!
+Testing npc hooks. It should be obsolete after testing!	테스트용 NPC 훅입니다. 테스트가 끝난 뒤에는 구식화되어야 합니다!
+Testing spawn hooks. It should be obsolete after testing!	테스트용 생성 훅입니다. 테스트가 끝난 뒤에는 구식화되어야 합니다!
+This mod removes all urban locations and lets you live in the woods.  Remember to set `CITY_SIZE` = 0	모든 도시 지형을 제거하고, 숲속 생활을 즐길 수 있도록 합니다. 도시 크기를 0으로 설정하는걸 잊지 마세요.
+UDP Redux	UDP 리덕스
+Underground Dynamic Temperature	유동적 지하 기온
+Vehicle Color Expansion	차량 색상 확장
+Want a little crazy in your Cataclysm?  Try this one.	살짝 제정신이 아닌 컨텐츠를 원한다면 이 모드를 적용시켜보세요.
+Weather Variants	날씨 변형
+You gain XP from kills that you can spend on increasing your stats.	적을 죽일 때마다 경험치를 얻어, 능력치를 높이는데 사용할 수 있습니다.
+innawoods	숲속생활
+zombies now throw rocks at you. they really hate kites for some reason	이제 좀비가 돌을 던집니다. 왜인지 모르겠지만 남과 떨어져있는 것을 정말 싫어하는 것 같습니다.

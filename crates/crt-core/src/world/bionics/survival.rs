@@ -53,6 +53,9 @@ pub enum SignKind {
     Discharged,
     Glowing,
     PoweredDown,
+    /// The holders press the breath out of the survivor.
+    Breathless,
+    Crushed,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

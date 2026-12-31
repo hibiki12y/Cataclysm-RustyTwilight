@@ -2,13 +2,15 @@
 //!
 //! Serves up to 32 concurrent WebSocket users (players across isolated game
 //! rooms, live spectators, and lobby viewers) from a single pure-Rust process
-//! sharing one immutable `Catalog` and `MapLibrary`.
+//! sharing one immutable `Catalog` and `MapLibrary` for each list of mods.
 
 mod auth;
+mod packs;
 mod room;
 mod state;
 #[cfg(test)]
 mod tests;
+mod worlds;
 
 use std::{
     io,
@@ -17,17 +19,23 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc,
     },
     thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
-use crt_core::{Catalog, MapLibrary};
+use crt_core::{
+    mods::{ModIndex, ModPlan},
+    setup::WorldSetup,
+    Catalog, MapLibrary,
+};
 use serde::Deserialize;
 
 use auth::{validate_username, AuthStore};
+use packs::{Limits, Pack, Packs, Shop};
+pub(crate) use packs::{DEFAULT_PACKS, MAX_PACKS};
 use room::{run_room, RoomEvent, RoomParams};
 use state::{
     valid_save_id, LobbyState, RoomHandle, RoomSummary, UserSlotGuard, MAX_HTTP_CONNS,
@@ -35,8 +43,10 @@ use state::{
 };
 pub(crate) use state::{DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
+use worlds::{Problem, WorldLabel};
+
 use super::{
-    creation::{check_same_origin, json_error, Creator, Draft},
+    creation::{check_same_origin, json_error, Draft},
     elapsed_ms, http, non_loopback_warning, read_request, read_ws_into, reject_busy, reject_status,
     write_ws_loop, ws, AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, RequestParts, Role,
     ScopeShutdown, ServerTimeouts, StaticRoots, WebBind, WsFrameEvent, MAX_POST_BODY,
@@ -59,8 +69,14 @@ const LOBBY_OUTBOUND_QUEUE_CAP: usize = 64;
 
 /// Configuration passed into [`serve_lobby`].
 pub(crate) struct LobbyConfig {
-    /// Only the server operator chooses mods and authorizes scripts.
+    /// The mods of the operator, which a player gets who chooses none. Only
+    /// the operator authorizes scripts.
     pub compatibility: Option<crate::compat::Compatibility>,
+    pub plan: Option<ModPlan>,
+    /// The mods that players can choose from. Without them all play the same.
+    pub mods: Option<ModIndex>,
+    /// How many lists of players stay loaded at once.
+    pub mod_sets: usize,
     pub roots: StaticRoots,
     pub allowed_hosts: AllowedHosts,
     pub languages: Languages,
@@ -83,6 +99,10 @@ struct AuthBody {
 enum PlayBody {
     New {
         draft: Box<Draft>,
+        /// The mods, the options and the name of the new world. What is not
+        /// here is as the operator has it.
+        #[serde(default)]
+        world: Box<WorldSetup>,
         expected_user: Option<String>,
     },
     Resume {
@@ -175,8 +195,21 @@ pub(super) fn serve_lobby_on<'a>(
     for notice in notices {
         eprintln!("{}", notice.text(default_lang));
     }
-    let creator = Creator::new(data, &mut languages)?;
-    let languages = Arc::new(Mutex::new(languages));
+    let approved = config
+        .compatibility
+        .as_ref()
+        .map_or(&[][..], |c| c.approved_scripts());
+    let shop = Shop::new(data_dir, approved);
+    let own = Pack::shared(
+        config.plan.as_ref(),
+        (data, maps),
+        config.compatibility.clone(),
+        languages,
+    )?;
+    let sets = config.mods.as_ref().map_or(0, |_| config.mod_sets);
+    let choosable = config.mods.as_ref().filter(|_| sets > 0);
+    let offers = worlds::offers(choosable, &own);
+    let packs = Packs::new(own, Limits::new(sets), Box::new(|plan| shop.load(plan)));
 
     let auth = Arc::new(AuthStore::open_with_iters(
         &config.lobby_dir,
@@ -195,6 +228,10 @@ pub(super) fn serve_lobby_on<'a>(
 
     let result = thread::scope(|scope| {
         let _scope_shutdown = ScopeShutdown(&shutdown);
+        thread::Builder::new()
+            .stack_size(ROOM_STACK_BYTES)
+            .spawn_scoped(scope, || packs.run(&shutdown))
+            .context("could not start the loader")?;
         let mut last_flush = Instant::now();
         while !shutdown.load(Ordering::Acquire) {
             if last_flush.elapsed() >= Duration::from_millis(100) {
@@ -212,12 +249,12 @@ pub(super) fn serve_lobby_on<'a>(
                     let guard = ConnGuard(Arc::clone(&active_conns));
                     let auth = Arc::clone(&auth);
                     let lobby = Arc::clone(&lobby);
-                    let languages = Arc::clone(&languages);
                     let shutdown = Arc::clone(&shutdown);
                     let data_dir = data_dir.to_path_buf();
                     let ctx = RequestCtx {
-                        creator: &creator,
-                        compatibility: config.compatibility.as_ref(),
+                        packs: &packs,
+                        mods: config.mods.as_ref(),
+                        offers: &offers,
                         local_addr,
                         roots,
                         allowed_hosts,
@@ -231,10 +268,7 @@ pub(super) fn serve_lobby_on<'a>(
                         .stack_size(ROOM_STACK_BYTES)
                         .spawn_scoped(scope, move || {
                             let _ = catch_unwind(AssertUnwindSafe(move || {
-                                handle_request(
-                                    stream, ctx, data, maps, data_dir, languages, auth, lobby,
-                                    shutdown, guard,
-                                );
+                                handle_request(stream, ctx, data_dir, auth, lobby, shutdown, guard);
                             }));
                         })
                         .context("could not start lobby worker")?;
@@ -256,9 +290,12 @@ pub(super) fn serve_lobby_on<'a>(
 }
 
 #[derive(Clone, Copy)]
-struct RequestCtx<'a> {
-    creator: &'a Creator<'a>,
-    compatibility: Option<&'a crate::compat::Compatibility>,
+struct RequestCtx<'a, 'd> {
+    /// The registry of the game data, which itself borrows the own set.
+    packs: &'a Packs<'d>,
+    mods: Option<&'a ModIndex>,
+    /// What the page of a new world shows of them.
+    offers: &'a str,
     local_addr: SocketAddr,
     roots: &'a StaticRoots,
     allowed_hosts: &'a AllowedHosts,
@@ -305,13 +342,10 @@ fn room_player<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_request<'env>(
+fn handle_request(
     mut stream: TcpStream,
-    ctx: RequestCtx<'env>,
-    data: &'env Catalog,
-    maps: &'env MapLibrary,
+    ctx: RequestCtx<'_, '_>,
     data_dir: PathBuf,
-    languages: Arc<Mutex<Languages>>,
     auth: Arc<AuthStore>,
     lobby: Arc<LobbyState>,
     shutdown: Arc<AtomicBool>,
@@ -340,8 +374,34 @@ fn handle_request<'env>(
             let _ = http::serve_web_file(&mut stream, &req.method, "index.html", ctx.roots);
         }
         "/api/creation" | "/api/creation/preview" => {
-            ctx.creator
-                .serve(&req, &body, &mut stream, ctx.local_addr, ctx.allowed_hosts);
+            let account = auth.authenticate(&req).map(|(_, user)| user.user);
+            let Some((query, pack, rules)) = ctx.creation(&req.query, account.as_deref()) else {
+                return json_error(&mut stream, &req.method, 409, "Conflict", "mods_unloaded");
+            };
+            let world = pack.world(&rules.setup());
+            let world = world.expect("the rules are options of every world");
+            let Ok(creator) = world.creator() else {
+                let error = "mods_broken";
+                return json_error(
+                    &mut stream,
+                    &req.method,
+                    422,
+                    "Unprocessable Content",
+                    error,
+                );
+            };
+            creator.serve(
+                &req,
+                query,
+                &body,
+                &mut stream,
+                ctx.local_addr,
+                ctx.allowed_hosts,
+            );
+        }
+        "/api/lobby/world-name" => ctx.serve_name(&req, &mut stream),
+        "/api/lobby/mods" => {
+            ctx.serve_mods(&req, &body, &mut stream, &auth);
         }
         "/api/lobby/status" => {
             if !matches!(req.method.as_str(), "GET" | "HEAD") {
@@ -598,7 +658,78 @@ fn handle_request<'env>(
                 }
             };
             let user_dir = lobby.user_saves(&user.user);
-            let approved = ctx.compatibility.map_or(&[][..], |s| s.approved_scripts());
+            // The mods come first, because the room borrows its game data
+            // from their set. A save brings its own.
+            let mut restored = None;
+            let found = match &form {
+                PlayBody::New { world, .. } => ctx.pack(&user.user, &world.mods),
+                PlayBody::Resume { save_id, .. } => {
+                    if !valid_save_id(save_id) {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            400,
+                            "Bad Request",
+                            "invalid_save",
+                        );
+                    }
+                    let dir = user_dir.join(save_id);
+                    let real = dir.symlink_metadata().is_ok_and(|m| m.is_dir());
+                    let (true, Ok(survivor), Some((path, _))) =
+                        (real, room::read_survivor(&dir), room::latest_save(&dir))
+                    else {
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            404,
+                            "Not Found",
+                            "save_missing",
+                        );
+                    };
+                    let saved = match crate::checkpoint::load(&path) {
+                        Ok(saved) => saved,
+                        Err(err) => {
+                            eprintln!("crt --lobby could not read a save: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "load_failed",
+                            );
+                        }
+                    };
+                    let ids = saved.compatibility.as_ref().and_then(|c| c.mod_ids());
+                    let found = ctx.saved_pack(&user.user, ids);
+                    restored = Some((saved, survivor, path));
+                    found
+                }
+            };
+            let pack = match found {
+                Ok(pack) => pack,
+                Err(problem) => return problem.send(&mut stream, &req.method),
+            };
+            let world = match (&form, &restored) {
+                (PlayBody::New { world, .. }, _) => {
+                    // The mods are checked, and the set has them.
+                    let options = WorldSetup {
+                        mods: vec![],
+                        ..WorldSetup::clone(world)
+                    };
+                    pack.world(&options)
+                }
+                (_, Some((saved, ..))) => pack.world(&saved.world),
+                (_, None) => unreachable!("the save was read above"),
+            };
+            let world = match world {
+                Ok(world) => world,
+                Err(text) => {
+                    return Problem::World(text).send(&mut stream, &req.method);
+                }
+            };
+            let (data, maps) = (world.data(), pack.maps());
+            let approved = pack.approved();
+            let languages = Arc::clone(&pack.languages);
             #[cfg(feature = "lua")]
             let _room_scripts = maps.isolated_scripts();
             // Restoring multiple regions must see the same room's approved
@@ -606,9 +737,19 @@ fn handle_request<'env>(
             #[cfg(feature = "lua")]
             let _batch =
                 (!approved.is_empty()).then(|| crt_core::parallel::scoped_batch_threads(1));
-            let (session, survivor, save_id, load_path) = match form {
-                PlayBody::New { draft, .. } => {
-                    let Ok((seed, options)) = ctx.creator.validate(*draft) else {
+            let (session, survivor, save_id, load_path) = match (form, restored) {
+                (PlayBody::New { draft, .. }, _) => {
+                    let Ok(creator) = world.creator() else {
+                        let error = "mods_broken";
+                        return json_error(
+                            &mut stream,
+                            &req.method,
+                            422,
+                            "Unprocessable Content",
+                            error,
+                        );
+                    };
+                    let Ok((seed, options)) = creator.validate(*draft) else {
                         return json_error(
                             &mut stream,
                             &req.method,
@@ -617,12 +758,12 @@ fn handle_request<'env>(
                             "invalid_character",
                         );
                     };
-                    let session = match ctx.creator.session(
+                    let session = match creator.session(
                         maps,
                         seed,
                         &options,
                         ctx.default_lang,
-                        ctx.compatibility,
+                        pack.compatibility.as_ref(),
                     ) {
                         Ok(game) => game,
                         Err(err) => {
@@ -636,7 +777,7 @@ fn handle_request<'env>(
                             );
                         }
                     };
-                    let survivor = ctx.creator.survivor(&options);
+                    let survivor = creator.survivor(&options);
                     let Ok(save_id) = room::new_save(&user_dir, &survivor) else {
                         return json_error(
                             &mut stream,
@@ -648,56 +789,26 @@ fn handle_request<'env>(
                     };
                     (session, survivor, save_id, None)
                 }
-                PlayBody::Resume { save_id, .. } => {
-                    if !valid_save_id(&save_id) {
-                        return json_error(
-                            &mut stream,
-                            &req.method,
-                            400,
-                            "Bad Request",
-                            "invalid_save",
-                        );
+                (PlayBody::Resume { save_id, .. }, Some((saved, survivor, path))) => {
+                    match room::load_session(data, maps, saved, ctx.default_lang, approved) {
+                        Ok(session) => (session, survivor, save_id, Some(path)),
+                        Err(err) => {
+                            eprintln!("crt --lobby could not restore save: {err:#}");
+                            return json_error(
+                                &mut stream,
+                                &req.method,
+                                500,
+                                "Internal Server Error",
+                                "load_failed",
+                            );
+                        }
                     }
-                    let dir = user_dir.join(&save_id);
-                    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                        return json_error(
-                            &mut stream,
-                            &req.method,
-                            404,
-                            "Not Found",
-                            "save_missing",
-                        );
-                    }
-                    let (Ok(survivor), Some((path, _))) =
-                        (room::read_survivor(&dir), room::latest_save(&dir))
-                    else {
-                        return json_error(
-                            &mut stream,
-                            &req.method,
-                            404,
-                            "Not Found",
-                            "save_missing",
-                        );
-                    };
-                    let session =
-                        match room::load_session(data, maps, &path, ctx.default_lang, approved) {
-                            Ok(game) => game,
-                            Err(err) => {
-                                eprintln!("crt --lobby could not restore save: {err:#}");
-                                return json_error(
-                                    &mut stream,
-                                    &req.method,
-                                    500,
-                                    "Internal Server Error",
-                                    "load_failed",
-                                );
-                            }
-                        };
-                    (session, survivor, save_id, Some(path))
                 }
+                (PlayBody::Resume { .. }, None) => unreachable!("the save was read above"),
             };
             let resumed = load_path.is_some();
             let save_dir = user_dir.join(&save_id);
+            WorldLabel::new(pack.mod_ids(), data.world_setup()).keep(&save_dir);
             let manual_path = save_dir.join("character.json");
             let autosave_path = save_dir.join("autosave.json");
             let (room_tx, room_rx) = mpsc::sync_channel::<RoomEvent>(ROOM_EXTERNAL_CAP);
@@ -890,8 +1001,8 @@ fn handle_request<'env>(
             }
         }
         _ => {
-            let _ =
-                http::serve_static(&mut stream, &req.method, (&req.path, &req.query), ctx.roots);
+            let roots = ctx.roots.with_mods_of(&req.query);
+            let _ = http::serve_static(&mut stream, &req.method, (&req.path, &req.query), &roots);
         }
     }
 }
@@ -904,7 +1015,7 @@ fn run_lobby_socket(
     authenticate: impl Fn() -> Option<auth::UserSession>,
     lobby: Arc<LobbyState>,
     shutdown: Arc<AtomicBool>,
-    ctx: RequestCtx<'_>,
+    ctx: RequestCtx<'_, '_>,
     conn_guard: ConnGuard,
     user_guard: UserSlotGuard,
 ) {

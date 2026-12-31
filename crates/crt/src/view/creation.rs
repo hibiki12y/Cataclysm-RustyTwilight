@@ -497,8 +497,23 @@ pub(crate) fn preview(
         .into_iter()
         .map(|q| lang.opening_goal(data, q))
         .collect::<Vec<_>>();
-    let clock = profile.calendar().at(0);
-    let date = lang.calendar_date(clock);
+    let begin = crt_core::setup::Asked {
+        scenario_day: Some(profile.start_day),
+        wave: Some(crt_core::Wave::CURRENT),
+        ..Default::default()
+    };
+    let begin = data.beginning(begin).expect("a checked world setup");
+    let clock = begin.calendar.at(0);
+    let date = if begin.random {
+        let date = if lang.korean() {
+            "무작위 날짜"
+        } else {
+            "a random day"
+        };
+        date.to_owned()
+    } else {
+        lang.calendar_date(clock)
+    };
     let year = if lang.korean() {
         format!("{}년차", clock.year)
     } else {

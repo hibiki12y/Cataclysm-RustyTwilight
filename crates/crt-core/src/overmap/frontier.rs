@@ -555,7 +555,12 @@ impl Frontier {
         };
         // Without the tables a restore would build other maps than the game did.
         ensure!(maps.has_extras(), "map extras need the start maps");
-        let Some(mut extra) = maps.choose_extra(&region.map_id, region.seed) else {
+        let density = catalog
+            .options()
+            .asked_number("EXTRAS_DENSITY", wave.reaches(gates::UI_WORLD_SETUP));
+        let density = density.map_or(1.0, |density| density as f32);
+        let extra = maps.choose_dense_extra(&region.map_id, region.seed, density);
+        let Some(mut extra) = extra else {
             return Ok(region);
         };
         let around = self.surroundings(region.coord);

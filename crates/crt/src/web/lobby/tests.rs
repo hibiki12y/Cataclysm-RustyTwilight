@@ -15,12 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crt_core::{Action, Catalog, Direction, MapLibrary, Outcome};
+use crt_core::{mods::ModIndex, Action, Catalog, Direction, MapLibrary, Outcome};
 use serde_json::Value;
 
 use super::{
     auth::{hex_encode, pbkdf2_hmac_sha256, set_mode, sha256, validate_username, AuthStore},
-    serve_lobby_on, LobbyConfig, DEFAULT_MAX_USERS,
+    serve_lobby_on, LobbyConfig, DEFAULT_MAX_USERS, DEFAULT_PACKS,
 };
 use crate::{
     checkpoint,
@@ -52,7 +52,7 @@ pub(super) fn temp_dir(label: &str) -> PathBuf {
     dir
 }
 
-fn http_req(
+pub(super) fn http_req(
     addr: std::net::SocketAddr,
     method: &str,
     path: &str,
@@ -77,7 +77,10 @@ fn http_req(
     // Wait for that single response without resubmitting the POST. Keep all
     // other HTTP requests on the short budget, even with a partial response.
     let budget = match (method, path) {
-        ("POST", "/api/lobby/register" | "/api/lobby/play") => Duration::from_secs(20),
+        ("POST", "/api/lobby/register") => Duration::from_secs(20),
+        // A save can bring mods, whose data loads first.
+        ("POST", "/api/lobby/play") => Duration::from_secs(60),
+        ("GET", path) if path.starts_with("/api/creation") => Duration::from_secs(20),
         // A read of the rooms waits for its turn on a busy test machine.
         ("GET", "/api/lobby/status") => Duration::from_secs(20),
         _ => Duration::from_secs(5),
@@ -115,7 +118,7 @@ fn http_req(
     (status, headers, body_part.to_owned())
 }
 
-fn cookie_pair(headers: &[(String, String)]) -> String {
+pub(super) fn cookie_pair(headers: &[(String, String)]) -> String {
     let set = headers
         .iter()
         .find(|(k, _)| k == "set-cookie")
@@ -124,13 +127,17 @@ fn cookie_pair(headers: &[(String, String)]) -> String {
     set.split(';').next().unwrap().to_owned()
 }
 
-struct WsClient {
+pub(super) struct WsClient {
     stream: TcpStream,
     buf: Vec<u8>,
 }
 
 impl WsClient {
-    fn connect(addr: std::net::SocketAddr, path: &str, cookie: Option<&str>) -> Result<Self, u16> {
+    pub(super) fn connect(
+        addr: std::net::SocketAddr,
+        path: &str,
+        cookie: Option<&str>,
+    ) -> Result<Self, u16> {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -223,7 +230,7 @@ impl WsClient {
         Some(())
     }
 
-    fn send_text(&mut self, text: &str) {
+    pub(super) fn send_text(&mut self, text: &str) {
         let payload = text.as_bytes();
         let mask = [0x12u8, 0x34, 0x56, 0x78];
         let mut frame = Vec::with_capacity(payload.len() + 14);
@@ -242,7 +249,7 @@ impl WsClient {
     }
 
     #[track_caller]
-    fn recv_json(&mut self) -> Value {
+    pub(super) fn recv_json(&mut self) -> Value {
         loop {
             let (op, payload) = self.read_frame().expect("expected WS frame");
             if op == 1 {
@@ -328,7 +335,7 @@ fn auth_store_register_login_logout_and_persistence() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn start_lobby(
+pub(super) fn start_lobby(
     dir: &Path,
     motd: &'static str,
     timeouts: ServerTimeouts,
@@ -365,6 +372,9 @@ fn start_lobby_with_idle_limit(
             &data_dir(),
             LobbyConfig {
                 compatibility: None,
+                plan: None,
+                mods: ModIndex::discover(&data_dir().join("../mods")).ok(),
+                mod_sets: DEFAULT_PACKS,
                 roots: StaticRoots::from_data_dir(&data_dir()),
                 allowed_hosts: AllowedHosts::default(),
                 languages: Languages::new(&data_dir(), None),
@@ -1165,7 +1175,14 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
 
     let alice_path = dir.join("saves/alice").join(alice_id).join("autosave.json");
     let bob_path = dir.join("saves/bob").join(bob_id).join("autosave.json");
-    let alice = super::room::load_session(data, maps, &alice_path, Language::Ko, &[]).unwrap();
+    let alice = super::room::load_session(
+        data,
+        maps,
+        checkpoint::load(&alice_path).unwrap(),
+        Language::Ko,
+        &[],
+    )
+    .unwrap();
     assert_eq!(alice.mission.survivor_name(), Some("서윤"));
     let profile = alice.mission.character().unwrap();
     assert!(profile.female && profile.traits.contains("MYOPIC"));
@@ -1182,7 +1199,14 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
         .unwrap();
     assert!(!start.site.fallback, "{:?}", start.site);
     assert!(start.site.map.starts_with("shelter"));
-    let bob = super::room::load_session(data, maps, &bob_path, Language::En, &[]).unwrap();
+    let bob = super::room::load_session(
+        data,
+        maps,
+        checkpoint::load(&bob_path).unwrap(),
+        Language::En,
+        &[],
+    )
+    .unwrap();
     assert_eq!(bob.mission.survivor_name(), Some("Pilot"));
     assert_eq!(bob.mission.character().unwrap().profession, "medic_pilot");
     assert_eq!(bob.mission.character().unwrap().location, "sloc_field");

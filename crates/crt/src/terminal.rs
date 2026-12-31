@@ -1,9 +1,10 @@
 mod chart;
+mod new_world;
 mod travel;
 
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -14,6 +15,8 @@ use crossterm::terminal::{
     LeaveAlternateScreen,
 };
 use crossterm::{execute, queue};
+
+pub(crate) use new_world::create;
 
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
@@ -250,6 +253,11 @@ fn input(code: KeyCode) -> Option<Input> {
 
 fn too_small((cols, rows): (u16, u16)) -> bool {
     cols < MIN_COLS || rows < MIN_ROWS
+}
+
+fn size_hint(language: Language) -> String {
+    let text = language.text("터미널 최소 크기", "Minimum size");
+    format!("{text} {MIN_COLS}x{MIN_ROWS}   Q")
 }
 
 /// What a key asks of the game. None means that it changed the overlay
@@ -532,28 +540,50 @@ fn idle_for(busy: &AtomicBool, limit: Duration) {
     }
 }
 
+/// The watcher of the terminal. The pages of a new world and the game after
+/// them have the same one.
+struct Watch {
+    lost: HangUp,
+    /// Set while a command runs, which may take any time.
+    busy: Arc<AtomicBool>,
+}
+
+/// Each opened screen calls this, because closing one resets the terminal.
+fn watch_terminal() -> io::Result<&'static Watch> {
+    static WATCH: OnceLock<Watch> = OnceLock::new();
+    #[cfg(unix)]
+    end_each_read()?;
+    if let Some(watch) = WATCH.get() {
+        return Ok(watch);
+    }
+    let watch = start_watch()?;
+    Ok(WATCH.get_or_init(|| watch))
+}
+
 /// A terminal can go away without a hang-up signal, when the game has no
 /// controlling terminal. The reader of crossterm then repeats an empty read
 /// for ever. If that holds the game, give it an idle socket to read instead,
-/// so that it gets back to its loop and saves. `busy` is set while a command
-/// runs, which may take any time.
+/// so that it gets back to its loop and saves.
 #[cfg(unix)]
-fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
+fn start_watch() -> io::Result<Watch> {
     use std::os::unix::net::UnixStream;
     use std::thread;
 
     let lost = HangUp::default();
+    let busy = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&lost))?;
-    end_each_read()?;
     let (idle, open) = UnixStream::pair()?;
     idle.set_nonblocking(true)?;
-    let seen = Arc::clone(&lost);
+    let watch = Watch {
+        lost: Arc::clone(&lost),
+        busy: Arc::clone(&busy),
+    };
     thread::spawn(move || {
         // A terminal that was hung up does not answer as one any more.
-        while !seen.load(Ordering::Relaxed) && io::stdin().is_terminal() {
+        while !lost.load(Ordering::Relaxed) && io::stdin().is_terminal() {
             thread::sleep(TICK);
         }
-        seen.store(true, Ordering::Relaxed);
+        lost.store(true, Ordering::Relaxed);
         // The game usually sees the loss itself and puts the terminal back.
         thread::sleep(Duration::from_millis(500));
         let _ = rustix::stdio::dup2_stdin(&idle);
@@ -562,12 +592,15 @@ fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
         drop(open);
         std::process::exit(1);
     });
-    Ok(lost)
+    Ok(watch)
 }
 
 #[cfg(not(unix))]
-fn watch_terminal(_busy: Arc<AtomicBool>) -> io::Result<HangUp> {
-    Ok(HangUp::default())
+fn start_watch() -> io::Result<Watch> {
+    Ok(Watch {
+        lost: HangUp::default(),
+        busy: Arc::default(),
+    })
 }
 
 /// The next event, or none when the terminal is lost. Never wait for long in
@@ -672,8 +705,7 @@ fn interact<'a>(
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
     let _screen = Screen::open()?;
-    let busy = Arc::new(AtomicBool::new(false));
-    let lost = watch_terminal(Arc::clone(&busy))?;
+    let Watch { lost, busy } = watch_terminal()?;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
@@ -682,10 +714,7 @@ fn interact<'a>(
     loop {
         let size @ (cols, rows) = terminal::size()?;
         let frame = if too_small(size) {
-            format!(
-                "{} {MIN_COLS}x{MIN_ROWS}   Q",
-                view.language.text("터미널 최소 크기", "Minimum size")
-            )
+            size_hint(view.language)
         } else if let Some(menu) = &keyboard.actions {
             menu.frame(view.language, size)
         } else {
@@ -709,7 +738,7 @@ fn interact<'a>(
             (event, _) => {
                 let event = match event {
                     Some(event) => event,
-                    None => match next_event(&lost)? {
+                    None => match next_event(lost)? {
                         Some(event) => event,
                         None => break,
                     },

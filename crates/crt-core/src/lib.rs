@@ -16,6 +16,7 @@ mod random;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub mod save_formats;
+pub mod setup;
 mod world;
 
 pub use exports::*;

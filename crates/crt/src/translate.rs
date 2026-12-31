@@ -189,6 +189,14 @@ impl Languages {
         Self::at(root, folders(plan))
     }
 
+    /// The mods of the plan that bring translations. Two plans with the same
+    /// ones read the same files.
+    pub fn translated(plan: Option<&ModPlan>) -> Vec<PathBuf> {
+        let mut folders = folders(plan);
+        folders.retain(|folder| folder.join("lang").is_dir());
+        folders
+    }
+
     fn at(root: Option<PathBuf>, mods: Vec<PathBuf>) -> Self {
         Self {
             root,

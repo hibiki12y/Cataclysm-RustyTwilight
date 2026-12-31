@@ -58,13 +58,52 @@ pub struct ModInfo {
     #[serde(default)]
     pub conflicts: Vec<String>,
     pub lua_api_version: Option<u16>,
+    /// What a player reads about the mod. The fingerprint leaves it out, as
+    /// it does the category.
+    #[serde(default, skip_serializing)]
+    pub description: String,
+    #[serde(default, skip_serializing, deserialize_with = "names")]
+    pub authors: Vec<String>,
+    #[serde(default, skip_serializing, deserialize_with = "names")]
+    pub maintainers: Vec<String>,
+    #[serde(default, skip_serializing)]
+    pub license: String,
+    #[serde(default, skip_serializing)]
+    pub version: String,
     #[serde(skip)]
     root: PathBuf,
+}
+
+/// BN reads one name in the place of a list, and keeps a set.
+fn names<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        One(String),
+        Many(BTreeSet<String>),
+    }
+    Ok(match Names::deserialize(de)? {
+        Names::One(name) => vec![name],
+        Names::Many(names) => names.into_iter().collect(),
+    })
+}
+
+impl ModInfo {
+    /// Whether BN runs Lua code for this mod.
+    pub fn has_scripts(&self) -> bool {
+        self.lua_api_version.is_some()
+    }
+
+    /// The directory with the data of the mod.
+    pub fn root_dir(&self) -> &Path {
+        &self.root
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct ModIndex {
     entries: BTreeMap<String, ModInfo>,
+    preselected: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -130,7 +169,25 @@ impl ModIndex {
                 );
             }
         }
-        Ok(Self { entries })
+        let preselected = match mods.join("default.json") {
+            path if path.is_file() => {
+                let ids: Vec<String> = serde_json::from_str(&read_data_file(&path)?)
+                    .with_context(|| path.display().to_string())?;
+                ids.into_iter()
+                    .filter(|id| entries.contains_key(id))
+                    .collect()
+            }
+            _ => vec![],
+        };
+        Ok(Self {
+            entries,
+            preselected,
+        })
+    }
+    /// The mods that BN puts in the list of a new world, in this order. As in
+    /// mod_manager::remove_invalid_mods, one that is not installed drops out.
+    pub fn preselected(&self) -> &[String] {
+        &self.preselected
     }
     pub fn entries(&self) -> &BTreeMap<String, ModInfo> {
         &self.entries

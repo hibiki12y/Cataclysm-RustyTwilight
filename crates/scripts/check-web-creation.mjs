@@ -71,6 +71,11 @@ async function opening(page, language) {
   assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
 }
 
+// In the lobby the world comes before its survivor. Take it as it is.
+async function passWorld(page) {
+  if (await page.locator('#world-maker').count()) await page.locator('#wd-next').click();
+}
+
 // A highlighted choice and the element that reacts to Enter must agree,
 // even if the last focused button was the language toggle.
 async function checkMenuFocus(page, lang) {
@@ -78,6 +83,7 @@ async function checkMenuFocus(page, lang) {
   await page.keyboard.press('ArrowDown');
   await page.locator('[data-creation=preset].is-selected:focus').waitFor();
   await page.keyboard.press('Enter');
+  await passWorld(page);
   await page.locator('#character-creator[data-step=preset][open]').waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), lang);
   await page.keyboard.press('Escape');
@@ -94,7 +100,10 @@ async function checkDiscardDraft(page, lang) {
   const strength = page.locator('[data-id=strength] .cg-value');
   const no = page.locator('#cg-discard-no:focus');
   const viewport = page.viewportSize();
+  // The first step of the lobby leads back to the world instead of the menu.
+  const leave = await page.locator('#world-maker').count() ? '#cg-close' : '#cg-back';
   await page.keyboard.press('u');
+  await passWorld(page);
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   await page.keyboard.press('Escape');
   await no.waitFor();
@@ -102,17 +111,18 @@ async function checkDiscardDraft(page, lang) {
     lang === 'ko' ? '메인 메뉴로 돌아갑니까?' : 'Return to main menu?');
   await page.keyboard.press('N');
   assert(await creator.isVisible());
-  await page.locator('#cg-back').click();
+  await page.locator(leave).click();
   await no.waitFor();
   await page.keyboard.press('Y');
   await creator.waitFor({ state: 'hidden' });
   await page.keyboard.press('u');
+  await passWorld(page);
   await page.locator('#cg-tab-points[aria-current]').waitFor();
   for (const key of ['4', '+', '3', '4', '8']) await page.keyboard.press(key);
   await page.locator('#cg-next:enabled').click();
   await page.locator('.cg-feedback').filter({ hasText: /unspent points|사용하지 않은 포인트/ }).waitFor();
   await page.keyboard.press('Escape');
-  assert(!await page.locator('.cg-feedback').isVisible());
+  assert(!await page.locator('.cg-feedback:visible').count());
   await page.keyboard.press('4');
   await page.setViewportSize(lang === 'ko' ? { width: 320, height: 568 } : { width: 568, height: 300 });
   for (const cancel of ['N', 'Enter', 'Escape']) {
@@ -129,7 +139,7 @@ async function checkDiscardDraft(page, lang) {
   await no.click();
   assert.equal(await strength.innerText(), '9');
   await page.keyboard.press('1');
-  await page.locator('#cg-back').click();
+  await page.locator(leave).click();
   await no.waitFor();
   await page.keyboard.press('y');
   assert(await no.isVisible(), 'Discard requires an explicit uppercase Y');
@@ -137,6 +147,7 @@ async function checkDiscardDraft(page, lang) {
   await creator.waitFor({ state: 'hidden' });
   await page.setViewportSize(viewport);
   await page.keyboard.press('u');
+  await passWorld(page);
   await page.locator('#cg-tab-stats').click();
   assert.equal(await strength.innerText(), '8');
   await page.keyboard.press('+');
@@ -157,6 +168,7 @@ async function translateFocused(page, selector, lang) {
 // typed number must neither become an automatic value nor start a new game.
 async function checkDraftFocus(page) {
   await page.keyboard.press('u');
+  await passWorld(page);
   await page.locator('#cg-tab-scenario').click();
   await page.locator('#cg-filter').fill('infected');
   await page.keyboard.press('Enter');
@@ -301,6 +313,7 @@ async function lobby(browser, dir) {
     await checkMenuFocus(page, 'ko');
     await checkDiscardDraft(page, 'ko');
     await page.keyboard.press('u');
+    await passWorld(page);
     await page.locator('#cg-tab-points[aria-current]').waitFor();
     assert.equal(await page.locator('.cg-tab').count(), 8);
     for (const key of ['2', 'ArrowDown', 'Enter', 'ArrowRight', '4', '+']) await page.keyboard.press(key);
@@ -383,6 +396,7 @@ async function lobby(browser, dir) {
     await page.locator('#cg-close').click();
     await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=preset]').click();
+    await passWorld(page);
     const presets = '#character-creator[data-step=preset] .cg-row';
     const remove = presets + ':first-child .cg-link';
     await translateFocused(page, remove, 'en');
@@ -471,16 +485,19 @@ async function lobby(browser, dir) {
     messages.length = 0;
     await page.locator('[data-menu=play]').click();
     await page.locator('[data-creation=preset]').click();
+    await passWorld(page);
     await page.locator('.cg-pick').filter({ hasText: '서윤' }).click();
     await checkJudo(page);
     await page.locator('#cg-close').click();
     await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=random]').click();
+    await passWorld(page);
     await page.locator('#cg-next:enabled').waitFor();
     assert.equal(await page.inputValue('#cg-name') === '', false);
     await page.locator('#cg-close').click();
     await page.locator('#cg-discard-yes').click();
     await page.locator('[data-creation=custom]').click();
+    await passWorld(page);
     await page.locator('#cg-tab-overview').click();
     await page.locator('#cg-name').fill('서윤');
     await page.locator('#cg-seed').fill('43');
@@ -1581,15 +1598,14 @@ async function modSettings(browser, dir) {
     await page.locator('.cg-page').filter({ hasText: /\d+ \/ \d+/ }).waitFor();
     const rows = page.locator('.cg-list .cg-row');
     assert.deepEqual(await rows.evaluateAll(list => list.map(row => row.dataset.id)), ['multiple', 'single']);
-    // With no cities, Pond Scum and its cheapest profession cost two points.
+    // With no cities there are no evacuees. The free Wilderness takes over.
     const balances = page.locator('.cg-balance span:last-child');
-    assert.deepEqual(await balances.allTextContents(), ['3', '4', '4']);
+    assert.deepEqual(await balances.allTextContents(), ['3', '5', '6']);
 
     await page.locator('#cg-tab-scenario').click();
     assert.equal(await rows.count(), 15);
     assert.equal(await page.locator('[data-id=evacuee]').count(), 0);
-    assert.equal(await page.locator('.cg-list .is-picked').getAttribute('data-id'), 'lakesurface');
-    await page.locator('[data-id=wilderness] .cg-pick').click();
+    assert.equal(await page.locator('.cg-list .is-picked').getAttribute('data-id'), 'wilderness');
     await page.selectOption('#cg-location', 'sloc_field');
     await page.locator('.cg-page').filter({ hasText: /2 \/ \d+/ }).waitFor();
     assert.deepEqual(await balances.allTextContents(), ['3', '5', '6']);

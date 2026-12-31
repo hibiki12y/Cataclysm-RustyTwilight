@@ -289,6 +289,7 @@ impl World<'_> {
                                 rules,
                                 self.elapsed_moves,
                                 plain_rate,
+                                self.revival_wait(),
                                 &super::zombify::ZOMBIFY,
                             )
                             .is_ok()

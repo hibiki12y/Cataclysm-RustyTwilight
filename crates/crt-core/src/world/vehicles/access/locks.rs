@@ -84,10 +84,31 @@ pub struct MotorReport {
 
 /// Whether the vehicle prototype forbids automatically locking doors.
 pub(super) fn prototype_forbids_locks(v: &Vehicle, data: &VehicleCatalog) -> bool {
+    prototype_has(v, data, "VEHICLE_NO_LOCKS")
+}
+
+fn prototype_has(v: &Vehicle, data: &VehicleCatalog, flag: &str) -> bool {
     data.prototypes()
         .get(&v.prototype)
         .and_then(|proto| proto.extra.get::<Vec<String>>("flags").ok().flatten())
-        .is_some_and(|flags| flags.iter().any(|f| f == "VEHICLE_NO_LOCKS"))
+        .is_some_and(|flags| flags.iter().any(|f| f == flag))
+}
+
+impl World<'_> {
+    /// Whether a new vehicle locks its doors after its condition `rolled` it.
+    /// Without VEHICLE_LOCKS only some prototypes do.
+    pub(in crate::world::vehicles) fn door_locks(
+        &self,
+        id: u32,
+        rolled: bool,
+        data: &VehicleCatalog,
+    ) -> bool {
+        if self.asked_bool("VEHICLE_LOCKS") != Some(false) {
+            return rolled;
+        }
+        self.vehicle(id)
+            .is_some_and(|v| prototype_has(v, data, "VEHICLE_LOCKED"))
+    }
 }
 
 /// BN `vehicle.cpp:816-818`: `OPENABLE && BOARDABLE && !CURTAIN && !VEHICLEPART_NO_LOCKS`.

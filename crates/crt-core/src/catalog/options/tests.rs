@@ -174,6 +174,35 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
         .restore_snapshot(&saved, |_| unreachable!())
         .unwrap_err();
     assert!(error.to_string().contains("changed BN mod"), "{error:#}");
+
+    // Wave 14+: same mods in the same order survive a changed content hash
+    // without scripts, while a reversed mod order is still rejected.
+    fn wave_world(data: &Catalog, wave: crate::Wave) -> World<'_> {
+        let mut w = world(data);
+        w.enable_wave(wave).unwrap();
+        w
+    }
+    let mut wave14 = wave_world(&ab, crate::Wave::CURRENT);
+    wave14.apply(Action::Wait);
+    let snap14 = wave14.snapshot().unwrap();
+    let mut edited = serde_json::to_value(&snap14).unwrap();
+    edited["mods"] = json!(ab.mod_hash().unwrap() ^ 1);
+    let edited: crate::WorldSnapshot = serde_json::from_value(edited).unwrap();
+    wave_world(&ab, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap();
+    let order_err = wave_world(&ba, crate::Wave::CURRENT)
+        .restore_snapshot(&edited, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        order_err.to_string().contains("changed BN mod"),
+        "{order_err:#}"
+    );
+    let mut wave13 = wave_world(&ab, crate::Wave::of_release("0.220.0").unwrap());
+    wave13.apply(Action::Wait);
+    let snap13 = wave13.snapshot().unwrap();
+    let json13 = serde_json::to_value(&snap13).unwrap();
+    assert!(json13.get("mod_order").is_none(), "{json13}");
 }
 
 /// The type that the reader of an option in `ONCE` expects.
@@ -364,7 +393,8 @@ fn a_mod_that_repeats_a_built_in_default_is_not_reported() {
         ("other", rows(false, 100.0)),
     ]);
     assert!(names(&pack.load(&["same"]).unwrap(), &[]).is_empty());
-    let changed = ["VEHICLE_GUN_RECOIL_FACTOR", "VEHICLE_LOCKS"];
+    // CRT follows the locks, so only the recoil is without effect.
+    let changed = ["VEHICLE_GUN_RECOIL_FACTOR"];
     let other = pack.load(&["same", "other"]).unwrap();
     assert_eq!(names(&other, &[]), changed);
 }
@@ -456,7 +486,7 @@ fn only_changed_options_without_a_rule_are_reported() {
             "a",
             json!([
                 row("NO_FAULTS", "bool", json!(true)),
-                row("VEHICLE_LOCKS", "bool", json!(false)),
+                row("VEHICLE_GUN_RECOIL_FACTOR", "float", json!(2)),
                 row("CRAZY", "bool", json!(true)),
                 row("PLAYER_HUNGER_RATE", "float", json!(2)),
             ]),
@@ -472,14 +502,17 @@ fn only_changed_options_without_a_rule_are_reported() {
     ]);
     assert!(names(&pack.load(&["core"]).unwrap(), &[]).is_empty());
     let data = pack.load(&["a", "b"]).unwrap();
-    assert_eq!(names(&data, &[]), ["NO_FAULTS", "VEHICLE_LOCKS"]);
+    assert_eq!(
+        names(&data, &[]),
+        ["NO_FAULTS", "VEHICLE_GUN_RECOIL_FACTOR"]
+    );
     let option = data.options().get("NO_FAULTS").unwrap();
     assert_eq!(option.mod_id.as_deref(), Some("b"));
     assert_eq!(option.default, Some(OptionValue::Bool(false)));
     // The last mod restores the core value, so nothing is left to report.
     assert_eq!(
         names(&pack.load(&["a", "c"]).unwrap(), &[]),
-        ["VEHICLE_LOCKS"]
+        ["VEHICLE_GUN_RECOIL_FACTOR"]
     );
 }
 
@@ -579,7 +612,6 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
             "PATHFINDING_MAX_F_COEFF_DEFAULT",
             "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
             "VEHICLE_GUN_RECOIL_FACTOR",
-            "VEHICLE_LOCKS",
         ]
     );
 }
