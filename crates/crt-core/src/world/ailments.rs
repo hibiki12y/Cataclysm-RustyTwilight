@@ -376,7 +376,7 @@ impl World<'_> {
     }
 
     /// The same for a contact in the course of a longer action.
-    pub(super) fn dose_at(&mut self, dose: Dose<'_>, second: u64) -> Result<DoseOutcome> {
+    pub(in crate::world) fn dose_at(&mut self, dose: Dose<'_>, second: u64) -> Result<DoseOutcome> {
         let data = self.map.catalog();
         ensure!(
             self.ailments_enabled() && self.hp > 0,

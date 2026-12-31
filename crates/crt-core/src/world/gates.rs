@@ -344,6 +344,7 @@ pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = 40; // #407 remaining 4 pathfindi
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
+pub const RELIC_INTERMITTENT_ACTIVATION: u16 = OPEN; // BN enchantment intermittent_activation periodic spells
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
