@@ -319,6 +319,7 @@ pub use super::senses::EdgeObjects;
 pub use super::senses::EdgeOpening;
 pub use super::senses::EdgeSquare;
 pub use super::senses::EdgeSubject;
+pub use super::senses::EdgeVehicleIndex;
 pub use super::senses::HearingProtection;
 pub use super::senses::Opening;
 pub use super::senses::OpeningResident;

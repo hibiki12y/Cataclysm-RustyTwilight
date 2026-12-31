@@ -17,13 +17,13 @@ impl Scene {
             ids.id(id);
         }
         let mut past = seen.past();
+        let edge_vehicles = seen.world().edge_vehicle_index(floor);
         seen.world().remembered_plane(floor, |pos, glyph, kind| {
             if let Some(at) = window.project(pos) {
                 let mut cell = past.cell(at, glyph, kind, &mut ids);
                 if let Cell::Memory { vehicle, .. } = &mut cell {
-                    *vehicle = seen
-                        .world()
-                        .remembered_edge_vehicle(pos, floor)
+                    *vehicle = edge_vehicles
+                        .get(pos)
                         .and_then(|v| seen.remembered_vehicle_tile(v, &mut ids));
                 }
                 cells.insert((at.y, at.x), cell);
