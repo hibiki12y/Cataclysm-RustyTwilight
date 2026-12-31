@@ -349,6 +349,7 @@ fn mission_standing_barry_leaves_with_a_fresh_independent_faction() {
     let mut w = restore(&w, &site, &initial);
     let n = w.npc(1).unwrap();
     assert_eq!(n.faction, solo);
+    assert_eq!(w.faction_name(solo), "Barry Isherwood");
     assert_eq!(n.duty, Duty::Guard);
     assert_eq!(w.npc_topic(1).unwrap(), "TALK_STRANGER_FRIENDLY");
     let earned = w.reputation(family).unwrap();
