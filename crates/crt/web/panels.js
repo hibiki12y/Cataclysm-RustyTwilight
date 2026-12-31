@@ -629,7 +629,7 @@ export function renderUtilityBar(els, state, handlers = {}) {
   } else if (state.tilesetLoading) {
     statusText = tr(lang, '타일셋 로딩 중…', 'Loading tileset…');
   } else if (refusedCode) {
-    statusText = refusalText(refusedCode, lang);
+    statusText = noticeLine || refusalText(refusedCode, lang);
   } else if (snapshot.map && hud?.survivor && isDead(snapshot)) {
     // On a phone the sidebar's objective is below the fold.
     statusText = snapshot.screen?.objective?.find(span => span.text?.trim())?.text.trim()
