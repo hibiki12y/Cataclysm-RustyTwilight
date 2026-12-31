@@ -356,6 +356,35 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
     if action.action == "ARTIFACT" {
         return super::artifacts::activate(game, item, slot, deed);
     }
+    if action.action == "pocket_dimension" {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        match game.mission.world.use_pocket_dimension(item)? {
+            crt_core::PocketOutcome::Entered { name, .. } => {
+                game.tell(Message::new(
+                    Tone::Good,
+                    &format!("{name} 차원으로 들어갑니다."),
+                    &format!("You enter the pocket dimension ({name})."),
+                ));
+                return Ok(Step::Changed);
+            }
+            crt_core::PocketOutcome::Exited { .. } => {
+                game.tell(Message::new(
+                    Tone::Good,
+                    "주머니 차원에서 나옵니다.",
+                    "You exit the pocket dimension.",
+                ));
+                return Ok(Step::Changed);
+            }
+            crt_core::PocketOutcome::WrongOrigin => {
+                game.tell(Message::new(
+                    Tone::Plain,
+                    "이 열쇠는 원래 들어갔던 곳에서만 다시 쓸 수 있습니다.",
+                    "You can only use this to return from or re-enter this pocket.",
+                ));
+                return Ok(Step::Free);
+            }
+        }
+    }
     if care::handles(&action.action) {
         return care::choose(game, item, &action.action, deed);
     }

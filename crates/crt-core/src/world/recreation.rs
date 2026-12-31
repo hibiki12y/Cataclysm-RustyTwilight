@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub(in crate::world) mod jobs;
+pub mod minigames;
 
 /// BN `MORALE_MUSIC` duration and decay.
 const MUSIC_MORALE_LASTS: i32 = 5 * 60;

@@ -25,9 +25,10 @@
 // Release 0.222.0 ended at cad79c04fc235412542bc8c4368a5a294c8ae0b6.
 // Release 0.223.0 ended at 3aaba26ac94d00c82949eb05c8a5c2b3d4b4277e.
 // Release 0.224.0 ended at d20d0ae026ae81f9bcb10b005fbe887841f000e7.
+// Release 0.225.0 ended at 8ab716c4c75d6cd1ec5fecd06a96230b2822589b.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 18;
+pub const OPEN: u16 = 19;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const ANIMAL_CARRIER: u16 = 3; // A05
@@ -188,6 +189,7 @@ pub const ITEMS_NESTED_STORAGE_MOVES: u16 = 3; // I09
 pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
+pub const ITEMS_POCKET_DIMENSION: u16 = OPEN; // BN iuse_pocket_dimension / pocket_dimension_key
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28
@@ -284,7 +286,7 @@ pub const ROBOT_NURSE: u16 = 3; // A01
 pub const ROBOT_SOCIAL: u16 = 3; // A01
 pub const SENSES_KINDS: u16 = 10; // avatar::memorize_tile
 pub const SENSES_LIGHT: u16 = 10; // map::generate_lightmap, shadowcasting.cpp
-pub const SENSES_VEHICLES: u16 = OPEN; // cata_tiles::draw_vpart map memory
+pub const SENSES_VEHICLES: u16 = 18; // cata_tiles::draw_vpart map memory
 pub const SM_ABLAZE: u16 = 3; // S21
 pub const SM_ADDICTION: u16 = 3; // S01
 pub const SM_BIONIC_COMBAT: u16 = 3; // M05
@@ -318,6 +320,7 @@ pub const SM_READING_LIGHT: u16 = 13; // avatar::get_book_reader and time_to_rea
 pub const SM_READING_SPEED: u16 = 4; // Character::read_speed outside the RPG rules
 pub const SM_REBREATHER: u16 = 8; // REBREATHER of Character::suffer_while_underwater
 pub const SM_RECREATION: u16 = 3; // S06
+pub const SM_PORTABLE_MINIGAMES: u16 = OPEN; // BN portable_game 6-game menu and minigame scoring
 pub const SM_SENSES: u16 = 3; // S15, S20
 pub const SM_SLEEP: u16 = 3; // S11, S18
 pub const SM_SPELL_BODY: u16 = 3; // M01
@@ -330,7 +333,7 @@ pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
-pub const SURVIVOR_FACING: u16 = OPEN; // persist survivor facing across reload and refresh
+pub const SURVIVOR_FACING: u16 = 18; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
 pub const UI_LOOK: u16 = 3; // U05
@@ -338,7 +341,7 @@ pub const UI_LOOT_SORTING: u16 = 3; // U01
 pub const UI_MULTI_WORK_BUILD: u16 = 3; // U01
 pub const UI_MULTI_WORK_FARM: u16 = 3; // U01
 pub const UI_MULTI_WORK_GATHER: u16 = 3; // U01
-pub const UI_OVERMAP_OVERLAYS: u16 = OPEN; // TOGGLE_HORDES (H) and TOGGLE_OVERMAP_WEATHER (w)
+pub const UI_OVERMAP_OVERLAYS: u16 = 18; // TOGGLE_HORDES (H) and TOGGLE_OVERMAP_WEATHER (w)
 pub const UI_OVERMAP_TRAVEL: u16 = 3; // U02
 pub const UI_PICKUP_RULES: u16 = 3; // U02
 pub const UI_SAFE_MODE: u16 = 3; // U02
@@ -355,12 +358,15 @@ pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
 pub const VEH_FARM: u16 = 3; // V10
+pub const VEH_FLUID_PUMP: u16 = OPEN; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
 pub const VEH_GENERATORS: u16 = 3; // V18
 pub const VEH_HARNESS: u16 = 3; // V12
 pub const VEH_IGNITION: u16 = 3; // V05, V06
 pub const VEH_LOOT: u16 = 3; // V14
 pub const VEH_NOISE: u16 = 3; // V08, V16
+pub const VEH_PATROL: u16 = OPEN; // vehicle patrol autodrive UI and start_vehicle_patrol
+pub const VEH_REVERSE_STEER: u16 = OPEN; // BN vehicle::turn reverses steering when velocity < 0
 pub const VEH_RACK: u16 = 3; // V10
 pub const VEH_SHOVE: u16 = 3; // V08, V13
 pub const VEH_TOW: u16 = 3; // V04
