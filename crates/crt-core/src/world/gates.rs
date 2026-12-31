@@ -60,9 +60,10 @@
 // Release 0.257.0 ended at 3f37cda2b12678cad0d3dd18817769f14383fb41.
 // Release 0.258.0 ended at acc5ec423ea1d8e1bf4d4f6111b1ee76e919742d.
 // Release 0.259.0 ended at a3bea34da055c79ff877b78acfe6f4edaddbb6f4.
+// Release 0.260.0 ended at ad139e7d530a16f93056c8cac120b512e02e5f22.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 53;
+pub const OPEN: u16 = 54;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -138,7 +139,7 @@ pub const COMBAT_CROWDS: u16 = 5; // births of special attacks
 pub const COMBAT_DEPLOYERS: u16 = 3; // C09
 pub const COMBAT_DISABLING_AMMO: u16 = 3; // C21
 pub const COMBAT_EDGE_MELEE: u16 = 3; // Scenario borders
-pub const COMBAT_EDGE_REACH: u16 = OPEN; // reach.rs, edges.rs: cross-border reach weapon attacks (#234)
+pub const COMBAT_EDGE_REACH: u16 = 53; // reach.rs, edges.rs: cross-border reach weapon attacks (#234)
 pub const COMBAT_EMP_MACHINES: u16 = 3; // C02
 pub const COMBAT_FLAMING_WEAPONS: u16 = 3; // C15
 pub const COMBAT_FLASH_AND_GAS: u16 = 3; // C02
