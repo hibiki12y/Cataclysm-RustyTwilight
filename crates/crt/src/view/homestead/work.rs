@@ -205,10 +205,67 @@ impl Language {
 
     pub(crate) fn said(self, words: &Words) -> String {
         if self.korean() {
-            Self::korean_names(&words.ko)
+            let text = self.localize_skill_words(&words.ko);
+            Self::korean_names(&text)
         } else {
-            words.en.clone()
+            self.localize_skill_words(&words.en)
         }
+    }
+
+    /// Replace raw skill IDs emitted by `world::exercise::jobs` with
+    /// localized skill names in both Korean and English (#456).
+    fn localize_skill_words(self, text: &str) -> String {
+        if let Some(id) = text.strip_prefix("기술: ") {
+            return format!("기술: {}", self.skill(id));
+        }
+        if let Some(id) = text.strip_prefix("Skill: ") {
+            return format!("Skill: {}", self.skill(id));
+        }
+        if let Some(rest) = text
+            .strip_prefix("이 도구로 훈련하려면 ")
+            .and_then(|s| s.strip_suffix("이(가) 필요합니다."))
+        {
+            if let Some((id, need)) = rest.rsplit_once(' ') {
+                return format!(
+                    "이 도구로 훈련하려면 {} {need}이(가) 필요합니다.",
+                    self.skill(id)
+                );
+            }
+        }
+        if let Some(rest) = text
+            .strip_prefix("Your skill isn't high enough yet (requires ")
+            .and_then(|s| s.strip_suffix(")."))
+        {
+            if let Some((need, id)) = rest.split_once(' ') {
+                return format!(
+                    "Your skill isn't high enough yet (requires {need} {}).",
+                    self.skill(id)
+                );
+            }
+        }
+        if let Some(rest) = text
+            .strip_prefix("이 도구로는 ")
+            .and_then(|s| s.strip_suffix("보다 높일 수 없습니다."))
+        {
+            if let Some((id, most)) = rest.split_once("을(를) ") {
+                return format!(
+                    "이 도구로는 {}을(를) {most}보다 높일 수 없습니다.",
+                    self.skill(id)
+                );
+            }
+        }
+        if let Some(rest) = text
+            .strip_prefix("You can't train your ")
+            .and_then(|s| s.strip_suffix(" using that."))
+        {
+            if let Some((id, most)) = rest.split_once(" beyond ") {
+                return format!(
+                    "You can't train your {} beyond {most} using that.",
+                    self.skill(id)
+                );
+            }
+        }
+        text.to_owned()
     }
 
     fn work_title(self, world: &World, offer: &Offer) -> String {
@@ -348,5 +405,47 @@ impl Message {
         };
         let text = |language| line(language, world, job, report);
         Self::new(tone, &text(Language::Ko), &text(Language::En))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: `Language::said` replaces raw exercise skill IDs like `speech`
+    /// with localized skill names in both Korean and English across plan and
+    /// level-bound messages. Why: #456 displayed `기술: speech` on `f_bigmirror`.
+    /// How: pass the exact `world::exercise::jobs` `Words` through `said`.
+    #[test]
+    fn exercise_skill_words_are_localized() {
+        let note = Words::new("기술: speech", "Skill: speech");
+        assert_eq!(Language::Ko.said(&note), "기술: 대화술");
+        assert_eq!(Language::En.said(&note), "Skill: Speaking");
+
+        let low = Words::new(
+            "이 도구로 훈련하려면 speech 2이(가) 필요합니다.",
+            "Your skill isn't high enough yet (requires 2 speech).",
+        );
+        assert_eq!(
+            Language::Ko.said(&low),
+            "이 도구로 훈련하려면 대화술 2이(가) 필요합니다."
+        );
+        assert_eq!(
+            Language::En.said(&low),
+            "Your skill isn't high enough yet (requires 2 Speaking)."
+        );
+
+        let high = Words::new(
+            "이 도구로는 speech을(를) 4보다 높일 수 없습니다.",
+            "You can't train your speech beyond 4 using that.",
+        );
+        assert_eq!(
+            Language::Ko.said(&high),
+            "이 도구로는 대화술을(를) 4보다 높일 수 없습니다."
+        );
+        assert_eq!(
+            Language::En.said(&high),
+            "You can't train your Speaking beyond 4 using that."
+        );
     }
 }

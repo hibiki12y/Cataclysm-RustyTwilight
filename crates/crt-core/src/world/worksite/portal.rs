@@ -69,7 +69,7 @@ pub(super) const CLOSE: Job = Job {
             if choices.iter().all(|c| c.pick != id) {
                 choices.push(Choice {
                     pick: id.to_owned(),
-                    label: Some(Words::new(name, name)),
+                    label: Some(bomb_choice_label(id, name)),
                     ..Choice::default()
                 });
             }
@@ -91,15 +91,12 @@ pub(super) const CLOSE: Job = Job {
     },
     finish: |world, work| {
         let at = site(world, work.order.worker, &work.order.target).context("no portal")?;
-        let (id, _, name) = world
+        let (id, kind, name) = world
             .portal_bombs()
             .into_iter()
             .find(|(_, id, _)| *id == work.order.pick)
             .context("no bomb for the portal")?;
-        let said = Words::new(
-            format!("활성화된 {name}(을)를 포탈에 던져넣습니다!"),
-            format!("You throw the armed {name} into the portal!"),
-        );
+        let said = bomb_throw_words(kind, name);
         world.dismiss_item(id);
         world.close_portal(at, false)?;
         Ok(Finish {
@@ -109,6 +106,30 @@ pub(super) const CLOSE: Job = Job {
     },
     ..Job::PLAIN
 };
+
+fn bomb_choice_label(id: &str, name: &str) -> Words {
+    if id == "mininuke_act" {
+        return Words::new("소형 핵폭탄 (작동 중)", name);
+    }
+    match name.strip_suffix(" (armed)") {
+        Some(base) => Words::new(format!("{base} (작동 중)"), name),
+        None => Words::new(name, name),
+    }
+}
+
+fn bomb_throw_words(id: &str, name: &str) -> Words {
+    if id == "mininuke_act" {
+        return Words::new(
+            "작동 중인 소형 핵폭탄(을)를 포탈에 던져넣습니다!",
+            "You throw the armed mininuke into the portal!",
+        );
+    }
+    let base = name.strip_suffix(" (armed)").unwrap_or(name);
+    Words::new(
+        format!("작동 중인 {base}(을)를 포탈에 던져넣습니다!"),
+        format!("You throw the armed {base} into the portal!"),
+    )
+}
 
 pub(super) const SACRIFICE: Job = Job {
     id: "portal_sacrifice",
@@ -181,5 +202,40 @@ impl World<'_> {
             sacrificed,
         }));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: armed portal bombs localize `mininuke_act` and strip duplicate
+    /// `(armed)` suffixes from the choice label and throw message. Why: #372
+    /// showed `소형핵 (armed)` and `armed mininuke (armed)`. How: assert
+    /// `bomb_choice_label` and `bomb_throw_words` for `mininuke_act`, a custom
+    /// armed bomb, and an unarmed item.
+    #[test]
+    fn portal_bomb_text_localizes_and_mentions_armed_once() {
+        let choice = bomb_choice_label("mininuke_act", "mininuke (armed)");
+        assert_eq!(choice.ko, "소형 핵폭탄 (작동 중)");
+        assert_eq!(choice.en, "mininuke (armed)");
+
+        let throw = bomb_throw_words("mininuke_act", "mininuke (armed)");
+        assert_eq!(throw.ko, "작동 중인 소형 핵폭탄(을)를 포탈에 던져넣습니다!");
+        assert_eq!(throw.en, "You throw the armed mininuke into the portal!");
+
+        let custom = bomb_throw_words("custom_nuke_act", "plasma nuke (armed)");
+        assert_eq!(
+            custom.ko,
+            "작동 중인 plasma nuke(을)를 포탈에 던져넣습니다!"
+        );
+        assert_eq!(
+            custom.en,
+            "You throw the armed plasma nuke into the portal!"
+        );
+
+        let plain = bomb_choice_label("custom_device", "portal key");
+        assert_eq!(plain.ko, "portal key");
+        assert_eq!(plain.en, "portal key");
     }
 }

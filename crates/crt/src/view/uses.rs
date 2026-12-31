@@ -1171,6 +1171,11 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let english = format!("You put the {en_before} in your eyes.");
         return Message::new(Tone::Good, &korean, &english);
     }
+    if matches!(action.rule, UseRule::Unpack(_)) {
+        let korean = format!("{ko_before}(을)를 풀어 내용물을 발밑에 내려놓았습니다.");
+        let english = format!("You unpack the {en_before} and drop its contents on the ground.");
+        return Message::new(Tone::Good, &korean, &english);
+    }
     // Both languages say what BN prints for this change.
     let text = change(&action.rule).and_then(|rule| rule.message.as_deref());
     let english = text.map(|text| filled(text, en_before));
@@ -1442,5 +1447,55 @@ mod tests {
                 "{note:?}"
             );
         }
+    }
+
+    /// What: unpacking a package item (`UseRule::Unpack`) logs that its
+    /// contents were unpacked onto the ground instead of `<item> → <item>`.
+    /// Why: #453 reported `소형 구급상자 → 소형 구급상자`. How: call `done` on
+    /// `1st_aid` and check both Korean and English messages.
+    #[test]
+    fn unpack_action_logs_contents_dropped_instead_of_arrow() {
+        let data = crt_core::Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let world = World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 }).unwrap();
+        let kind = data.item_kind("1st_aid").unwrap();
+        let action = data
+            .item_definition("1st_aid")
+            .unwrap()
+            .uses
+            .values()
+            .find(|a| matches!(a.rule, UseRule::Unpack(_)))
+            .unwrap();
+        let report = UseReport {
+            before: kind,
+            after: kind,
+            moves: 0,
+            care: None,
+        };
+        let msg = done(&world, report, action);
+        assert!(
+            !msg.text(Language::En).contains('→'),
+            "{}",
+            msg.text(Language::En)
+        );
+        assert!(
+            msg.text(Language::En).contains("unpack"),
+            "{}",
+            msg.text(Language::En)
+        );
+        assert!(
+            !msg.text(Language::Ko).contains('→'),
+            "{}",
+            msg.text(Language::Ko)
+        );
+        assert!(
+            msg.text(Language::Ko).contains("풀어 내용물을 발밑에"),
+            "{}",
+            msg.text(Language::Ko)
+        );
     }
 }
