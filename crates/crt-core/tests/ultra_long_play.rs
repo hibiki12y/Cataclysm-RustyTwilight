@@ -1209,7 +1209,7 @@ fn two_year_soak_91_day_seasons_reaches_day_730_with_determinism() {
 }
 
 /// What: Benchmark an 8-hour (`28,800` 1-second tick) sleep and multi-day advance with 16 parked
-/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.253.0`
+/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.254.0`
 /// save-byte parity between uninterrupted vs split/reloaded advances.
 /// Why: `LPB-03` must eliminate per-second full scans of unchanged/non-aging parked-zone batches
 /// while remaining 100% behavior-, RNG-, and save-byte-identical on both waves.
@@ -1223,7 +1223,7 @@ fn parked_food_temperature_benchmark_and_parity_across_16_zones() {
 
     for (label, wave) in [
         ("0.209.0", Wave::of_release("0.209.0").unwrap()),
-        ("0.253.0", Wave::CURRENT),
+        ("0.254.0", Wave::CURRENT),
     ] {
         let mut whole = make_campaign_world(calendar, seed, wave);
         let canteen = whole.place_single_by_id(p(3, 4), "canteen").unwrap();
