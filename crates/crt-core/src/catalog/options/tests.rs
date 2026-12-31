@@ -357,6 +357,7 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
         "DISABLE_ROBOT_RESPONSE",
         "MANUAL_BIONIC_INSTALLATION",
         "NO_NPC_FOOD",
+        "NO_VITAMINS",
         "NPC_HEALING_RATE",
         "PATHFINDING_H_COEFF_DEFAULT",
         "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
@@ -606,7 +607,6 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
     assert_eq!(
         names(&modded, &[]),
         [
-            "NO_VITAMINS",
             "PATHFINDING_ALPHA_DEFAULT",
             "PATHFINDING_DEFAULT_IS_OVERRIDE",
             "PATHFINDING_MAX_F_COEFF_DEFAULT",
