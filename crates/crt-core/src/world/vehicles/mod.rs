@@ -750,6 +750,33 @@ impl World<'_> {
     pub fn vehicle_charge(&self, id: u32) -> u64 {
         self.vehicle(id).map_or(0, |v| self.whole(v).charge())
     }
+    /// Whether every engine across all decks is muscle-powered with no battery
+    /// capacity or fuel tanks (`#513`).
+    pub fn vehicle_is_pedal_only(&self, id: u32) -> bool {
+        let Some(fleet) = self.fleet.as_ref() else {
+            return false;
+        };
+        let Some(v) = self.vehicle(id) else {
+            return false;
+        };
+        let data = &fleet.data;
+        let mut saw_engine = false;
+        for deck in fleet.state.decks(v.base()) {
+            for p in &deck.parts {
+                if p.fuel.is_some() {
+                    return false;
+                }
+                let def = data.part_def(p);
+                if def.has_flag("ENGINE") {
+                    if !def.has_flag("MUSCLE_LEGS") && !def.has_flag("MUSCLE_ARMS") {
+                        return false;
+                    }
+                    saw_engine = true;
+                }
+            }
+        }
+        saw_engine && self.vehicle_capacity(id).unwrap_or_default() == 0
+    }
     pub fn vehicle_storage(&self, id: u32) -> Option<(u64, u64)> {
         let v = self.vehicle(id)?;
         Some((self.cargo_volume(v)?, v.storage(&self.fleet.as_ref()?.data)))

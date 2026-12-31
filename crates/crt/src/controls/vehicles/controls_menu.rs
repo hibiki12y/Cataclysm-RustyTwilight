@@ -1155,4 +1155,64 @@ mod tests {
             "6 km/h"
         );
     }
+
+    /// What: a pedal-only `bicycle` omits `0/0 kJ` and uses pedaling wording
+    /// instead of engine wording when idle, active, or refusing exit (`#513`).
+    /// Why: `MUSCLE_LEGS` bicycles have no engine, battery, or fuel tank, yet
+    /// displayed `시동 켬`, `0/0 kJ`, and `시동을 끄기 전에는 내릴 수 없습니다.`.
+    /// How: open `scenario_lot("bicycle", false)` and `scenario_lot("car", false)`,
+    /// assert `vehicle_is_pedal_only`, inspect `$` frames idle, pedaling, and
+    /// after refusing exit (`b`) in both KO and EN.
+    #[test]
+    fn pedal_only_bicycle_uses_pedaling_copy_and_omits_zero_kj() {
+        let (mut game, bike) = scenario_lot("bicycle", true);
+        let (car_game, car) = scenario_lot("car", true);
+        assert!(game.mission.world.vehicle_is_pedal_only(bike));
+        assert!(!car_game.mission.world.vehicle_is_pedal_only(car));
+
+        game.key('$').unwrap();
+        for (i, screen) in crate::controls::panels::tests::frames(&game)
+            .iter()
+            .enumerate()
+        {
+            let want = if i < 2 { "정지" } else { "Stopped" };
+            assert!(screen.contains(want), "{screen}");
+            assert!(!screen.contains("0/0 kJ"), "{screen}");
+        }
+        game.key('b').unwrap();
+        game.key('$').unwrap();
+        game.key('e').unwrap();
+        for (i, screen) in crate::controls::panels::tests::frames(&game)
+            .iter()
+            .enumerate()
+        {
+            let want = if i < 2 {
+                "페달 시작"
+            } else {
+                "Started pedaling"
+            };
+            assert!(screen.contains(want), "{screen}");
+            assert!(!screen.contains("0 kJ"), "{screen}");
+        }
+        game.key('$').unwrap();
+        for (i, screen) in crate::controls::panels::tests::frames(&game)
+            .iter()
+            .enumerate()
+        {
+            let want = if i < 2 {
+                "페달 밟는 중"
+            } else {
+                "Pedaling"
+            };
+            assert!(screen.contains(want), "{screen}");
+            assert!(!screen.contains("0/0 kJ"), "{screen}");
+        }
+        let err = game.key('b').unwrap_err();
+        let said = &err
+            .downcast_ref::<crate::controls::panels::Said>()
+            .unwrap()
+            .0;
+        assert_eq!(said.text(Language::Ko), "내리기 전에 먼저 페달을 멈추세요.");
+        assert_eq!(said.text(Language::En), "Stop pedaling before leaving.");
+    }
 }

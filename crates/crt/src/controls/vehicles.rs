@@ -1326,7 +1326,15 @@ impl Session<'_> {
                             menu.blocked = true;
                             menu.refused = Some(key);
                         }
-                        return Err(crate::controls::panels::Said(drive_refusal(why)).into());
+                        let pedal_only = self
+                            .mission
+                            .world
+                            .boarded_vehicle()
+                            .is_some_and(|v| self.mission.world.vehicle_is_pedal_only(v.id));
+                        return Err(crate::controls::panels::Said(drive_refusal_for(
+                            why, pedal_only,
+                        ))
+                        .into());
                     }
                     if self.mode == Mode::Vehicle {
                         menu.blocked = true;
@@ -1441,6 +1449,28 @@ pub(super) fn drive_refusal(why: &crt_core::vehicles::DriveRefusal) -> crate::me
         ),
     };
     crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en)
+}
+
+fn drive_refusal_for(
+    why: &crt_core::vehicles::DriveRefusal,
+    pedal_only: bool,
+) -> crate::messages::Message {
+    use crt_core::vehicles::DriveRefusal::*;
+    if pedal_only {
+        let pair = match why {
+            EngineRunning => Some((
+                "내리기 전에 먼저 페달을 멈추세요.",
+                "Stop pedaling before leaving.",
+            )),
+            EngineStopped => Some(("이미 멈춰 있습니다.", "Already stopped.")),
+            EngineOff => Some(("먼저 페달을 밟아야 합니다.", "Start pedaling first.")),
+            _ => None,
+        };
+        if let Some((ko, en)) = pair {
+            return crate::messages::Message::new(crate::view::marks::Tone::Warn, ko, en);
+        }
+    }
+    drive_refusal(why)
 }
 
 impl Session<'_> {
