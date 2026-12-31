@@ -22,6 +22,9 @@ use std::{
     collections::{BTreeMap, BinaryHeap},
 };
 
+/// BN flies its autopilot at 120 mph, in squares in a turn.
+const AIR_CRUISE: u8 = 30;
+
 /// Hard cap on A* node expansions so pathfinding always terminates quickly.
 pub const AUTODRIVE_MAX_NODES: usize = 2048;
 
@@ -428,8 +431,17 @@ impl World<'_> {
         let hazards = self.vehicle_hazards_enabled();
         let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
             && self.is_watercraft_ready(&v, &data);
+        let flight = self.aloft(&v, &data);
         ensure!(
-            !hazards || watercraft || v.rolling_limit(&data, self.map.catalog()) > 0,
+            // Every stop of the autopilot is a full stop.
+            !flight.is_some_and(|f| !f.flies_at(0)) && (flight.is_none() || zone == v.zone),
+            "no valid autodrive path"
+        );
+        ensure!(
+            !hazards
+                || watercraft
+                || flight.is_some()
+                || v.rolling_limit(&data, self.map.catalog()) > 0,
             "vehicle has insufficient wheel support"
         );
         self.tow_limited_speed(v.id, v.speed, 1)?;
@@ -504,21 +516,42 @@ impl World<'_> {
         None
     }
 
+    /// The squares that one turn takes of a path. An aircraft gathers speed on
+    /// the straight parts, and all others go one at a time.
+    fn autodrive_run(&self, v: &Vehicle, path: &[AutodriveAction]) -> u8 {
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let Some(craft) = self.aloft(v, data) else {
+            return 1;
+        };
+        let ahead = path
+            .iter()
+            .take(usize::from(AIR_CRUISE))
+            .take_while(|step| matches!(step, AutodriveAction::Forward));
+        let quick = craft.next_speed(1, true).max(1) as u8;
+        (ahead.count().max(1) as u8).min(quick)
+    }
+
     fn apply_autodrive_step(
         &mut self,
         id: u32,
         mut v: Vehicle,
-        action: AutodriveAction,
+        (action, squares): (AutodriveAction, u8),
     ) -> Result<Option<AutodriveStop>> {
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let hazards = self.vehicle_hazards_enabled();
         let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
             && self.is_watercraft_ready(&v, &data);
-        if hazards && !watercraft && v.rolling_limit(&data, self.map.catalog()) == 0 {
+        let flight = self.aloft(&v, &data);
+        if hazards
+            && !watercraft
+            && flight.is_none()
+            && v.rolling_limit(&data, self.map.catalog()) == 0
+        {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
         }
         if !matches!(action, AutodriveAction::Forward)
             && !watercraft
+            && flight.is_none()
             && !v.working(&data).any(|(_, d)| d.flags.contains("STEERABLE"))
         {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
@@ -584,11 +617,25 @@ impl World<'_> {
             },
             step,
         )?;
+        for _ in 1..squares {
+            v.origin = v.origin.neighbor(v.facing).context("path left map")?;
+            let ride = &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            };
+            systems.step(&mut next, &mut v, ride, super::systems::Step::Square)?;
+        }
+        if squares > 1 {
+            v.speed = squares as i8;
+        }
         let source = v.source(&data, cost);
         if source.is_none() && !exploded {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
         }
-        if let Some(source) = source {
+        if let Some(craft) = flight {
+            let load = craft.throttle(before.speed, v.speed);
+            next.burn_aloft(&mut v, &data, load)?;
+        } else if let Some(source) = source {
             if !(exploded && !v.engine_on) {
                 v.run_engine(&mut next, &data, source)?;
             }
@@ -657,7 +704,8 @@ impl World<'_> {
         let Some(&step) = path.first() else {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
         };
-        if let Some(stop) = self.apply_autodrive_step(id, v, step)? {
+        let run = self.autodrive_run(&v, &path);
+        if let Some(stop) = self.apply_autodrive_step(id, v, (step, run))? {
             return Ok(Some(stop));
         }
         if self.hp < auto.start_hp.unwrap_or(self.hp) {
@@ -753,7 +801,7 @@ impl World<'_> {
             } else {
                 AutodriveAction::TurnLeft
             };
-            if let Some(stop) = self.apply_autodrive_step(id, v, turn)? {
+            if let Some(stop) = self.apply_autodrive_step(id, v, (turn, 1))? {
                 return Ok(Some(stop));
             }
             return Ok(None);
@@ -762,7 +810,7 @@ impl World<'_> {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
         };
         if let Some(&step) = path.first() {
-            if let Some(stop) = self.apply_autodrive_step(id, v, step)? {
+            if let Some(stop) = self.apply_autodrive_step(id, v, (step, 1))? {
                 return Ok(Some(stop));
             }
         }

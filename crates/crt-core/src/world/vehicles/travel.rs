@@ -3,6 +3,7 @@
 use super::{hazards::Sweep, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
 use crate::{
     overmap::{Building, Frontier, RegionCoord},
+    world::settlement::construction::aloft::FloorSource,
     Direction, MapLibrary, Point, WorldSnapshot,
 };
 use anyhow::{ensure, Context, Result};
@@ -29,7 +30,12 @@ pub(super) enum Route<'a> {
     Native(Option<&'a MapLibrary>),
 }
 
-impl Roads<'_> {
+impl<'a> Roads<'a> {
+    /// Where the floors over a region come from.
+    pub fn floors(self) -> FloorSource<'a> {
+        FloorSource::Campaign(self.plan, self.maps)
+    }
+
     fn gate(&self, at: RegionCoord, map: &crate::Map, dir: Direction) -> Option<Point> {
         if let Some(gates) = (self.gates)(at) {
             return gates[SIDES.iter().position(|&d| d == dir)?];
@@ -77,7 +83,10 @@ impl Frontier {
         gates: impl Fn(RegionCoord) -> Option<[Option<Point>; 4]>,
     ) -> Result<VehicleReport> {
         ensure!(
-            matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
+            matches!(
+                action,
+                VehicleAction::Drive { .. } | VehicleAction::Brake | VehicleAction::Climb { .. }
+            ),
             "expected driving input"
         );
         let id = world.boarded_vehicle().context("no driver")?.id;
@@ -114,7 +123,12 @@ impl World<'_> {
     ) -> Result<VehicleReport> {
         ensure!(
             self.map.native.is_some()
-                && matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
+                && matches!(
+                    action,
+                    VehicleAction::Drive { .. }
+                        | VehicleAction::Brake
+                        | VehicleAction::Climb { .. }
+                ),
             "expected driving input on a saved BN map"
         );
         let vehicle = self.boarded_vehicle().context("no driver")?;
@@ -465,6 +479,21 @@ impl World<'_> {
                 *cost = square.map_or(*cost, |sq| sq.max(*cost));
             }
         }
+        self.board_floor(v, data, (next, towed_next), report)?;
+        Ok(true)
+    }
+
+    /// Put a driven vehicle, and the one it tows, on the floor that the two
+    /// copies name, with everybody on board.
+    pub(super) fn board_floor(
+        &mut self,
+        v: &mut Vehicle,
+        data: &VehicleCatalog,
+        (mut next, towed_next): (Vehicle, Option<Vehicle>),
+        report: &mut VehicleReport,
+    ) -> Result<()> {
+        let dest_zone = next.zone.clone();
+        let dest_zone = dest_zone.as_str();
         let old_zone = self.active_zone().to_owned();
         let old_origin = v.origin;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;
@@ -496,6 +525,6 @@ impl World<'_> {
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
         *v = next;
-        Ok(true)
+        Ok(())
     }
 }

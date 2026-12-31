@@ -268,6 +268,14 @@ impl World<'_> {
             } else {
                 Vertical::Up
             };
+            // An aircraft needs no stairs to come here, only the floor between.
+            if coord.z > 0
+                && self.is_bare_floor(&coord.zone_id())
+                && self.in_wave(crate::world::gates::V_FLIGHT)
+                && self.zone_map(&next.zone_id()).is_some()
+            {
+                continue;
+            }
             let half_ramp = coord.z > 0
                 && self.is_bare_floor(&coord.zone_id())
                 && self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)

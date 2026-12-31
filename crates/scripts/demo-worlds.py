@@ -273,6 +273,56 @@ def occupied_bike(world, *, driving):
     submap(world, vehicles=[bike])
 
 
+def airborne(world):
+    """An electric helicopter flies east two floors above a meadow."""
+
+    def part(name, base, dx=0, **extra):
+        return dict(id=name, base=item(base), mount_dx=dx, mount_dy=0, **extra)
+
+    character(
+        world / "test.sav",
+        (2405, 2406, 2),
+        turn=43200,
+        in_vehicle=True,
+        controlling_vehicle=True,
+    )
+    overmap(world)
+    battery = part("storage_battery", "storage_battery", -1)
+    battery["base"]["charges"] = 50_000
+    craft = dict(
+        type="SmallFlier1",
+        name="Wasp",
+        owner="your_followers",
+        posx=5,
+        posy=6,
+        faceDir=0,
+        velocity=358,
+        engine_on=True,
+        flying=True,
+        parts=[
+            part("frame_cross", "frame"),
+            part("seat", "seat", flags=1, passenger_id=1),
+            part("controls", "vehicle_controls"),
+            part("frame_cross", "frame", -1),
+            part("engine_electric_large", "motor_large", -1),
+            part("small_civilian_rotors", "small_helicopter_rotor", -1),
+            battery,
+        ],
+    )
+    for z in range(3):
+        terrain = [["t_open_air" if z else "t_grass", 144]]
+        for tile_x in range(99, 103):
+            for tile_y in range(99, 103):
+                chunks = [
+                    dict(version=30, coordinates=[x, y, z], terrain=terrain)
+                    for x in (2 * tile_x, 2 * tile_x + 1)
+                    for y in (2 * tile_y, 2 * tile_y + 1)
+                ]
+                if (tile_x, tile_y, z) == (100, 100, 2):
+                    chunks[0]["vehicles"] = [craft]
+                map_tile(world, tile_x, tile_y, z, chunks)
+
+
 def cable_bikes(world):
     """The player can reach both bikes. The southern one alone has only 30 kJ."""
     character(
@@ -2865,6 +2915,7 @@ def main():
         tank_water(dest / "tank_water")
         occupied_bike(dest / "driver", driving=True)
         occupied_bike(dest / "passenger", driving=False)
+        airborne(dest / "airborne")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

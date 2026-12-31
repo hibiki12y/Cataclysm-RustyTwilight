@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 const PER_TILE: u32 = 178_816;
 /// The speed of four squares per turn in cm/s.
 const TOP_VELOCITY: u32 = 715;
+/// The same for the thirty squares of an aircraft.
+const AIR_VELOCITY: u32 = 5364;
 /// Below this BN stops the vehicle.
 const STOP_VELOCITY: u32 = 9;
 
@@ -52,10 +54,14 @@ impl Coast {
 
     /// One turn: the squares to roll, or `None` when it stops.
     pub(super) fn roll(&mut self, wheels: f64) -> Option<u8> {
-        let now = self.velocity.unsigned_abs();
-        let mps = f64::from(now) / 100.0;
+        let mps = f64::from(self.velocity.unsigned_abs()) / 100.0;
         let loss = 9.81 * 0.000225 * wheels * (33.33 + mps) * 100.0;
-        let loss = loss.round().max(1.0) as u32;
+        self.slow_by(loss.round().max(1.0) as u32)
+    }
+
+    /// One turn that takes `loss` cm/s.
+    fn slow_by(&mut self, loss: u32) -> Option<u8> {
+        let now = self.velocity.unsigned_abs();
         let left = now.checked_sub(loss).filter(|&v| v >= STOP_VELOCITY)?;
         self.velocity = self.velocity.signum() * left as i32;
         self.carry = self.carry.saturating_add(left.saturating_mul(1000));
@@ -70,14 +76,14 @@ impl Coast {
     /// Rounded to whole squares per turn, and never 0.
     pub(super) fn speed(self) -> i8 {
         let squares = (self.thousandths() + u64::from(PER_TILE / 2)) / u64::from(PER_TILE);
-        self.velocity.signum() as i8 * squares.clamp(1, 4) as i8
+        self.velocity.signum() as i8 * squares.clamp(1, 30) as i8
     }
 
     /// Whole squares per turn for a driver who takes over. The rest is cut
     /// off, so that letting go and taking over again never gains speed.
     pub(super) fn pedals(self) -> i8 {
         let squares = (self.thousandths() + 500) / u64::from(PER_TILE);
-        self.velocity.signum() as i8 * squares.min(4) as i8
+        self.velocity.signum() as i8 * squares.min(30) as i8
     }
 
     /// The speed in 1/1000 cm/s, also of a value of a forged save.
@@ -87,10 +93,11 @@ impl Coast {
 
     /// Whether this can be the coasting of a vehicle that shows `speed`, on
     /// wheels that carry at most `limit` squares per turn.
-    fn fits(self, speed: i8, limit: i8) -> bool {
+    fn fits(self, speed: i8, limit: i8, flies: bool) -> bool {
         let shown = self.speed();
         speed.signum() == shown.signum()
-            && (STOP_VELOCITY..=TOP_VELOCITY).contains(&self.velocity.unsigned_abs())
+            && (STOP_VELOCITY..=if flies { AIR_VELOCITY } else { TOP_VELOCITY })
+                .contains(&self.velocity.unsigned_abs())
             && self.carry <= PER_TILE
             && (speed == shown
                 || speed.unsigned_abs() < shown.unsigned_abs()
@@ -120,6 +127,8 @@ pub(super) fn rolling_factor(v: &Vehicle, data: &VehicleCatalog) -> f64 {
 pub enum SeatRefusal {
     Moving,
     EngineOn,
+    /// There is no floor beside a vehicle in the air.
+    InTheAir,
     OtherVehicle,
     Unsafe,
     Wall,
@@ -293,12 +302,15 @@ impl World<'_> {
             return Refused(None);
         }
         let own = v.occupies(target).then(|| v.mount_at(target)).flatten();
-        let powered = v.speed != 0 || v.engine_on;
+        // Nobody steps out of a vehicle that hangs in the air.
+        let powered = v.speed != 0 || v.engine_on || self.aloft(v, data).is_some();
         if own.is_none() && powered {
             return Refused(Some(if self.vehicle_at(target).is_some() {
                 OtherVehicle
             } else if v.speed != 0 {
                 Moving
+            } else if self.aloft(v, data).is_some() {
+                InTheAir
             } else {
                 EngineOn
             }));
@@ -489,12 +501,19 @@ impl World<'_> {
             return false;
         };
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        let limit = if self.vehicle_hazards_enabled() {
+        let craft = self.aloft(&v, &data);
+        let limit = if craft.is_some() {
+            30
+        } else if self.vehicle_hazards_enabled() {
             v.rolling_limit(&data, self.map.catalog())
         } else {
             4
         };
-        let squares = coast.roll(rolling_factor(&v, &data)).filter(|_| limit > 0);
+        let squares = match craft {
+            Some(craft) => coast.slow_by(craft.slowdown(coast.velocity.unsigned_abs())),
+            None => coast.roll(rolling_factor(&v, &data)),
+        };
+        let squares = squares.filter(|_| limit > 0);
         let Some(squares) = squares else {
             v.speed = 0;
             v.systems.coast = None;
@@ -594,8 +613,12 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         return Ok(());
     };
     let limit = v.rolling_limit(case.data, case.world.map.catalog());
+    let flies = case.world.in_wave(gates::V_FLIGHT)
+        && v.parts
+            .iter()
+            .any(|p| super::flight::lifts(case.data.part_def(p)));
     ensure!(
-        riding && coast.fits(v.speed, limit),
+        riding && coast.fits(v.speed, limit, flies),
         "invalid coasting vehicle"
     );
     Ok(())

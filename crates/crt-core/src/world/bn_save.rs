@@ -647,6 +647,7 @@ impl BnSave {
             keep_resident_gear: native_world && wave.reaches(super::gates::NPC_STARTING_GEAR),
             vehicle_contents_enabled: native_world
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
+            flight_enabled: native_world && wave.reaches(super::gates::V_FLIGHT),
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
             suits_enabled: native_world && wave.reaches(super::gates::ITEMS_POWER_ARMOR),

@@ -62,6 +62,10 @@ impl Radiation {
             self.origins.insert(id.into(), hash);
         }
     }
+    pub(super) fn untouched(&self, id: &str) -> bool {
+        !self.origins.contains_key(id) && !self.deposits.contains_key(id)
+    }
+
     pub(super) fn deposit(&mut self, id: &str, cell: u32, amount: u32) {
         if amount == 0 {
             return;

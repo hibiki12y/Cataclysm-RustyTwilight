@@ -788,6 +788,9 @@ impl BnSave {
             vehicle_contents_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_CONTENTS)),
+            flight_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::V_FLIGHT)),
             active_tools_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_ACTIVE_TOOLS)),
@@ -856,11 +859,19 @@ impl BnSave {
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_UNSAVED_AREAS))
             .then(Atlas::default);
+        // The pilot of an aircraft lands on ground that no stair joins.
+        let aloft = save
+            .wave
+            .is_some_and(|w| w.reaches(crate::world::gates::V_FLIGHT))
+            && player[2] > 0
+            && body["player"]["in_vehicle"] == true
+            && area.fleet.iter().any(|car| car.motion.flying);
         let mut floors = area.connected_floors(
             &mut source,
             &mut inventory,
             terminals_enabled,
             atlas.as_mut(),
+            aloft,
             opts,
         )?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
@@ -1177,6 +1188,7 @@ impl BnSave {
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next, drawing, unsupported)?;
+        next.drop_native_overflow();
         if let Some(fluids) = &self.fluids {
             next.install_native_fluids(fluids)?;
         }

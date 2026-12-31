@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg18';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg19';
 
 export { DEFAULT_TILESET, TILESETS };
 
@@ -3445,6 +3445,19 @@ function* eachCell(cells, width, height) {
   }
 }
 
+/** Every square of `below`, one by one. */
+function* eachLower(below, width, height) {
+  if (!Array.isArray(below)) return;
+  for (const square of below) {
+    if (!Array.isArray(square?.squares)) {
+      if (square && typeof square === 'object' && square.at) yield square;
+      continue;
+    }
+    const { squares, ...look } = square;
+    for (const at of alikeSquares(squares, width, height)) yield { at, ...look };
+  }
+}
+
 /**
  * Every remembered square of `mem`, one by one: `[x, y, glyph]` or
  * `[glyph, squares]`, then the ground and the furniture where they are known.
@@ -3476,6 +3489,10 @@ export class SceneReconstructor {
     this.ids = [];
     /** @type {Map<number, any>} */
     this.cellMap = new Map();
+    /** Lower floors in sight. @type {Map<number, any>} */
+    this.belowMap = new Map();
+    /** The same squares, a new list only when one changes. @type {any[]} */
+    this.below = [];
     this.initialized = false;
   }
 
@@ -3486,6 +3503,8 @@ export class SceneReconstructor {
     this.height = 0;
     this.ids = [];
     this.cellMap = new Map();
+    this.belowMap = new Map();
+    this.below = [];
     this.initialized = false;
   }
 
@@ -3500,6 +3519,23 @@ export class SceneReconstructor {
       this.cellMap.set(key, memory);
       cells.push(memory);
     }
+  }
+
+  // From the air the ground is most of the frame, and a move changes little.
+  readBelow(entries, removed, width, height) {
+    let changed = false;
+    for (const { x, y } of alikeSquares(removed, this.width, this.height)) {
+      const key = packTileKey(x, y, width, height);
+      if (key !== null && this.belowMap.delete(key)) changed = true;
+    }
+    for (const square of eachLower(entries, this.width, this.height)) {
+      const key = packTileKey(square.at.x, square.at.y, width, height);
+      if (key === null) continue;
+      if (!this.belowMap.has(key) && this.belowMap.size >= MAX_SCENE_CELLS) continue;
+      this.belowMap.set(key, square);
+      changed = true;
+    }
+    if (changed) this.below = Array.from(this.belowMap.values());
   }
 
   /**
@@ -3549,6 +3585,9 @@ export class SceneReconstructor {
         cells.push(cell);
       }
       this.readMemory(incoming.mem, limitW, limitH, cells, true);
+      this.belowMap = new Map();
+      this.below = [];
+      this.readBelow(incoming.below, null, limitW, limitH);
       this.initialized = true;
       const result = {
         ...incoming,
@@ -3557,6 +3596,7 @@ export class SceneReconstructor {
         width: this.width,
         height: this.height,
         ids: this.ids,
+        below: this.below,
         cells,
         cellMap: this.cellMap,
         changedCells: cells,
@@ -3580,6 +3620,8 @@ export class SceneReconstructor {
       this.height = nextHeight;
       this.ids = [];
       this.cellMap = new Map();
+      this.belowMap = new Map();
+      this.below = [];
       this.initialized = true;
     }
 
@@ -3614,6 +3656,7 @@ export class SceneReconstructor {
       }
     }
 
+    this.readBelow(incoming.below, incoming.below_removed, limitW, limitH);
     const changedCells = [];
     this.readMemory(incoming.mem, limitW, limitH, changedCells, false);
     for (const cell of eachCell(incoming.cells, this.width, this.height)) {
@@ -3631,6 +3674,7 @@ export class SceneReconstructor {
       width: this.width,
       height: this.height,
       ids: this.ids,
+      below: this.below,
       cellMap: this.cellMap,
       changedCells,
       removedKeys,
@@ -3640,6 +3684,7 @@ export class SceneReconstructor {
     delete out.ids_append;
     delete out.mem;
     delete out.removed;
+    delete out.below_removed;
     /** @type {Array<any> | null} */
     let cachedCells = null;
     const cellMapRef = this.cellMap;

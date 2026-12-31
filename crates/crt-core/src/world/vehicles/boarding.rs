@@ -1,8 +1,14 @@
 //! Preserve the BN seat assignment without simulating board, start or
 //! movement actions. The ordinary fleet validator checks the complete result.
-use super::{NativePassenger, State, Vehicle, VehicleCatalog, World};
+use super::{NativePassenger, State, Vehicle, VehicleCatalog, World, AIR_SPEEDS};
 use crate::{world::bn_save::Boarding, Catalog, Point};
 use anyhow::{ensure, Context, Result};
+
+fn squares(velocity: i32) -> i64 {
+    const PER_TILE: i64 = 178_816;
+    let scaled = i64::from(velocity) * 1000;
+    (scaled + scaled.signum() * (PER_TILE / 2)) / PER_TILE
+}
 
 impl Vehicle {
     pub(in crate::world) fn native_seat(
@@ -53,11 +59,19 @@ impl Vehicle {
         catalog: &Catalog,
         velocity: i32,
     ) -> i8 {
-        const PER_TILE: i64 = 178_816;
         let limit = i64::from(self.rolling_limit(data, catalog));
-        let scaled = i64::from(velocity) * 1000;
-        let squares = (scaled + scaled.signum() * (PER_TILE / 2)) / PER_TILE;
-        squares.clamp(-limit.min(2), limit) as i8
+        squares(velocity).clamp(-limit.min(2), limit) as i8
+    }
+    /// The same above the ground, for a vehicle that has something to fly
+    /// with. Whether that is enough shows in its first turn.
+    pub(in crate::world) fn native_airspeed(
+        &self,
+        data: &VehicleCatalog,
+        velocity: i32,
+    ) -> Option<i8> {
+        let [back, ahead] = [*AIR_SPEEDS.start(), *AIR_SPEEDS.end()].map(i64::from);
+        self.has_lift(data)
+            .then(|| squares(velocity).clamp(back, ahead) as i8)
     }
 }
 
@@ -73,13 +87,15 @@ impl World<'_> {
             .and_then(|i| state.vehicles.get_mut(i as usize))
             .context("unknown native vehicle")?;
         let data = &self.fleet.as_ref().context("vehicle rules disabled")?.data;
+        let aloft = self.map.elevation() > 0 && car.has_lift(data);
         ensure!(
             car.zone == self.active_zone()
                 && car.parts.iter().all(|p| data.parts().contains_key(&p.part))
                 && car.native_seat(data, record.seat, self.player, false)
                 && (!record.controlling || car.native_controls(data, self.player))
-                && (!record.engine_on || record.controlling && car.native_powered(data))
+                && (!record.engine_on || (record.controlling || aloft) && car.native_powered(data))
                 && (record.speed == 0
+                    || aloft && AIR_SPEEDS.contains(&record.speed)
                     || record.engine_on
                         && record.speed.unsigned_abs()
                             <= car.rolling_limit(data, self.map.catalog()) as u8),
@@ -87,6 +103,9 @@ impl World<'_> {
         );
         car.engine_on = record.engine_on;
         car.speed = record.speed;
+        // Nobody steers: the craft goes on as after letting go of the controls.
+        let coasts = !record.controlling && record.speed != 0;
+        car.systems.coast = coasts.then(|| super::seats::Coast::new(record.speed));
         state.boarded = Some(car.id);
         state.passenger_only = !record.controlling;
         for (&id, &index) in &record.passengers {

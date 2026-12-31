@@ -158,6 +158,44 @@ fn change_text(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
 }
 
+/// The mass, the lift and the speeds of an aircraft, as BN's vehicle window
+/// has them. Nothing for other vehicles.
+pub(super) fn flight_lines(world: &World<'_>, id: u32, lang: Language) -> Vec<String> {
+    let tr = |ko, en| lang.text(ko, en);
+    let Some(craft) = world.flight_sheet(id) else {
+        return Vec::new();
+    };
+    let kmh = |cms: u32| (f64::from(cms) * 0.036).round();
+    let kg = |newton: u32| (f64::from(newton) / 9.806_65).round();
+    let mut lines = Vec::new();
+    if craft.flying {
+        lines.push(format!(
+            "{} {}/{} km/h",
+            tr("공중 안전/최고 속도", "Air Safe/Top Speed"),
+            kmh(craft.safe_speed),
+            kmh(craft.max_speed)
+        ));
+    }
+    lines.push(format!("{} {} kg", tr("질량", "Mass"), kg(craft.weight)));
+    lines.push(format!(
+        "{} {}/{} kg",
+        tr(
+            "비행 가능한 최대 질량 (작동/정지)",
+            "Maximum Lift (act/idle)"
+        ),
+        kg(craft.lift),
+        kg(craft.idle_lift)
+    ));
+    if craft.takeoff > 0 {
+        lines.push(format!(
+            "{} {:.0} km/h",
+            tr("이륙 속도", "Liftoff Speed"),
+            f64::from(craft.takeoff) * 4.0 * 1.609
+        ));
+    }
+    lines
+}
+
 fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
     let world = &game.mission.world;
     let tr = |ko, en| lang.text(ko, en);
@@ -276,6 +314,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             total as f64 / 1000.0
         ));
     }
+    summary.extend(flight_lines(world, v.id, lang));
     let remote = menu.edge_vehicle_page().is_some();
     if remote {
         summary.insert(

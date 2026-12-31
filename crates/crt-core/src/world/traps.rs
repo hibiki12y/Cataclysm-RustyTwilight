@@ -382,6 +382,25 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Whether nobody has found, sprung or set a trap in this zone.
+    pub(in crate::world) fn traps_untouched(&self, id: &str) -> bool {
+        let area = self.traps.as_ref().and_then(|t| t.areas.get(id));
+        area.map_or(true, |a| {
+            a.known.is_empty()
+                && a.removed.is_empty()
+                && a.replaced.is_empty()
+                && a.installed.is_empty()
+                && a.defenders.is_empty()
+                && a.markers.is_empty()
+        })
+    }
+
+    pub(in crate::world) fn forget_traps(&mut self, id: &str) {
+        if let Some(state) = &mut self.traps {
+            state.areas.remove(id);
+        }
+    }
+
     pub(super) fn enter_traps(&mut self) {
         let Some(state) = &mut self.traps else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crt_core::Point;
 use serde::Serialize;
 
-use super::{WireCell, WireContents, WireSprite};
+use super::{WireBelow, WireCell, WireContents, WireSprite};
 
 /// One entry of `cells`: a square of its own, or all squares of one look.
 #[derive(Serialize)]
@@ -20,11 +20,25 @@ pub(super) enum Shown {
         terrain: WireSprite,
         #[serde(skip_serializing_if = "Option::is_none")]
         furniture: Option<WireSprite>,
-        /// Empty, for squares whose contents are in sight.
+        /// Empty or with a trap, for squares whose contents are in sight.
         #[serde(skip_serializing_if = "Option::is_none")]
         contents: Option<Box<WireContents>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         dim: bool,
+        squares: Vec<i64>,
+    },
+}
+
+/// One entry of `below`: a square of its own, or all bare squares of one look.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Lower {
+    One(WireBelow),
+    Alike {
+        depth: u8,
+        terrain: WireSprite,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<WireSprite>,
         squares: Vec<i64>,
     },
 }
@@ -54,7 +68,7 @@ pub(super) enum Remembered {
 /// Squares are counted along the rows of the map. A number from zero up goes
 /// that many squares on from the last one and names the square there. A
 /// negative number names that many squares next to it too.
-fn squares(at: &mut [Point], width: u16) -> Vec<i64> {
+pub(super) fn squares(at: &mut [Point], width: u16) -> Vec<i64> {
     at.sort_unstable_by_key(|p| (p.y, p.x));
     let mut out = Vec::new();
     let mut last = 0;
@@ -70,11 +84,19 @@ fn squares(at: &mut [Point], width: u16) -> Vec<i64> {
     out
 }
 
-fn is_empty(contents: &WireContents) -> bool {
-    *contents == WireContents::default()
+/// Nothing, or only a trap: above the ground all of the air is a ledge.
+fn is_plain(contents: &WireContents) -> bool {
+    let WireContents {
+        vehicle,
+        item,
+        more_items,
+        trap: _,
+        field,
+    } = contents;
+    vehicle.is_none() && item.is_none() && !more_items && field.is_none()
 }
 
-/// Squares with something on them stay on their own.
+/// Squares with something other than a trap on them stay on their own.
 pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
     let mut alike: BTreeMap<_, Vec<Point>> = BTreeMap::new();
     let mut out = Vec::new();
@@ -86,8 +108,8 @@ pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
                 furniture,
                 contents,
                 dim,
-            } if contents.as_deref().map_or(true, is_empty) => alike
-                .entry((terrain, furniture, contents.is_some(), dim))
+            } if contents.as_deref().map_or(true, is_plain) => alike
+                .entry((terrain, furniture, contents.map(|c| c.trap), dim))
                 .or_default()
                 .push(at),
             other => out.push(Shown::One(other)),
@@ -97,7 +119,12 @@ pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
         alike
             .into_iter()
             .map(|((terrain, furniture, in_sight, dim), mut at)| {
-                let contents = in_sight.then(Box::default);
+                let contents = in_sight.map(|trap| {
+                    Box::new(WireContents {
+                        trap,
+                        ..WireContents::default()
+                    })
+                });
                 if let [at] = at[..] {
                     Shown::One(WireCell::Shown {
                         at,
@@ -115,6 +142,37 @@ pub(super) fn group_shown(cells: Vec<WireCell>, width: u16) -> Vec<Shown> {
                         squares: squares(&mut at, width),
                     }
                 }
+            }),
+    );
+    out
+}
+
+pub(super) fn group_lower(below: Vec<WireBelow>, width: u16) -> Vec<Lower> {
+    let mut alike: BTreeMap<_, Vec<Point>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for square in below {
+        let bare = square.vehicle.is_none()
+            && square.item.is_none()
+            && square.body.is_none()
+            && square.npc.is_none()
+            && square.monster.is_none();
+        if bare {
+            alike
+                .entry((square.depth, square.terrain, square.furniture))
+                .or_default()
+                .push(square.at);
+        } else {
+            out.push(Lower::One(square));
+        }
+    }
+    out.extend(
+        alike
+            .into_iter()
+            .map(|((depth, terrain, furniture), mut at)| Lower::Alike {
+                depth,
+                terrain,
+                furniture,
+                squares: squares(&mut at, width),
             }),
     );
     out
@@ -169,6 +227,7 @@ pub(super) fn group_memory(mem: Vec<(WireCell, bool)>, width: u16, group: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// The browser counts the squares back from these numbers, so their
     /// meaning must not change. Name a run that wraps into the next row, a
@@ -182,9 +241,9 @@ mod tests {
         assert_eq!(squares(&mut [at(0, 0), at(3, 0)], 10), [0, 3]);
     }
 
-    /// Only squares that look the same may share an entry. Mix a plain
-    /// square, a dim one, an unlit one without contents and one with a field
-    /// among equal floor, and expect each of them on its own.
+    /// Only squares that look the same may share an entry. Mix two squares
+    /// with one trap, one with an item, a dim one and an unlit one without
+    /// contents among equal floor. Only the equal ones go together.
     #[test]
     fn only_equal_looks_share_an_entry() {
         let floor = WireSprite {
@@ -209,13 +268,19 @@ mod tests {
             trap,
             ..WireContents::default()
         };
+        let laden = WireContents {
+            item: Some(5),
+            ..trapped.clone()
+        };
         let out = serde_json::to_value(group_shown(
             vec![
                 cell(0, empty(), false),
-                cell(1, Some(trapped), false),
+                cell(1, Some(trapped.clone()), false),
                 cell(2, empty(), false),
                 cell(3, empty(), true),
                 cell(4, None, false),
+                cell(5, Some(trapped), false),
+                cell(6, Some(laden), false),
             ],
             10,
         ))
@@ -226,10 +291,55 @@ mod tests {
             .iter()
             .map(|c| &c["at"]["x"])
             .collect();
-        assert_eq!(serde_json::json!(at), serde_json::json!([1, 4, null, 3]));
+        assert_eq!(
+            at,
+            [&json!(6), &json!(4), &json!(null), &json!(3), &json!(null)]
+        );
         assert_eq!(
             out[2],
-            serde_json::json!({"terrain": {"id": 3, "glyph": "."}, "contents": {}, "squares": [0, 2]})
+            json!({"terrain": {"id": 3, "glyph": "."}, "contents": {}, "squares": [0, 2]})
         );
+        assert_eq!(
+            out[4],
+            json!({"terrain": {"id": 3, "glyph": "."}, "squares": [1, 4],
+                "contents": {"trap": {"id": 4, "glyph": "^", "dangerous": true}}})
+        );
+    }
+
+    /// Bare ground of one look and one depth shares an entry. Mix in ground
+    /// one floor higher and a square with an item, and expect three entries.
+    #[test]
+    fn bare_ground_below_shares_an_entry() {
+        let square = |x, depth, item| WireBelow {
+            at: Point { x, y: 0 },
+            depth,
+            terrain: WireSprite {
+                id: 3,
+                glyph: '.',
+                links: 0,
+            },
+            furniture: None,
+            vehicle: None,
+            item,
+            more_items: false,
+            body: None,
+            npc: None,
+            monster: None,
+        };
+        let out = serde_json::to_value(group_lower(
+            vec![
+                square(0, 2, None),
+                square(1, 2, None),
+                square(2, 1, None),
+                square(3, 2, Some(7)),
+                square(4, 2, None),
+            ],
+            10,
+        ))
+        .unwrap();
+        assert_eq!(out[0]["item"], 7);
+        assert_eq!(out[1]["squares"], json!([2]));
+        assert_eq!(out[2]["squares"], json!([0, -1, 3]));
+        assert_eq!(out.as_array().unwrap().len(), 3);
     }
 }
