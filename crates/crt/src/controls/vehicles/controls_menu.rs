@@ -240,16 +240,11 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
     }
     if driving && has_eng {
         let label = if engine_on {
-            tr("시동 끄기", "Turn off engine")
+            tr("시동 끄기", "Turn off the engine")
         } else {
-            tr("시동 켜기", "Turn on engine")
+            tr("시동 켜기", "Turn on the engine")
         };
-        let state = if engine_on {
-            tr("켜짐", "on")
-        } else {
-            tr("꺼짐", "off")
-        };
-        push('e', label, state.to_owned(), "", true);
+        push('e', label, String::new(), "", true);
     }
     if driving && !stopped {
         push(
@@ -261,31 +256,22 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
         );
     }
     if (driving || has_lights(world, v)) && has_lights(world, v) {
-        let state = if v.lights_on {
-            tr("켜짐", "on")
+        let label = if v.lights_on {
+            tr("전조등 끄기", "Turn off headlights")
         } else {
-            tr("꺼짐", "off")
+            tr("전조등 켜기", "Turn on headlights")
         };
-        push(
-            'l',
-            tr("전조등 켜기 / 끄기", "Toggle headlights"),
-            state.to_owned(),
-            "",
-            true,
-        );
+        push('l', label, String::new(), "", true);
     }
     if driving && world.cruise_enabled() {
-        let state = match world.vehicle_cruise(v.id) {
-            Some(speed) => format!("{speed:+}"),
-            None => tr("끔", "off").to_owned(),
+        let (label, state) = match world.vehicle_cruise(v.id) {
+            Some(speed) => (
+                tr("순항 제어 끄기", "Disable cruise control"),
+                format!("{speed:+}"),
+            ),
+            None => (tr("순항 제어 켜기", "Enable cruise control"), String::new()),
         };
-        push(
-            'c',
-            tr("순항 제어 전환", "Cycle cruise control"),
-            state,
-            "",
-            true,
-        );
+        push('c', label, state, "", true);
     }
     if aboard_driving && world.autodrive_enabled() && engine_on {
         push(
@@ -875,5 +861,34 @@ mod tests {
             after.facing
         );
         assert_eq!(again.mission.world.vehicle(id).unwrap().speed, after.speed);
+    }
+
+    /// What: the `vehicle-controls` popup phrases engine, headlights, and
+    /// cruise control actions cleanly without trailing raw `on`/`off` states.
+    /// Why: #286 caught awkward `[e] Turn off engine on`, `[l] Toggle headlights
+    /// off`, and `[c] Cycle cruise control off` labels in both EN and KO.
+    /// How: board & start a `car`, open `CONTROLS`, and inspect `[e]`/`[l]`/`[c]`.
+    #[test]
+    fn vehicle_controls_popup_labels_engine_lights_and_cruise_cleanly() {
+        let (mut game, _) = scenario_lot("car", true);
+        game.scenario_action("control_vehicle").unwrap();
+        game.scenario_action("control_vehicle").unwrap();
+        let en = panels::current(&game, Language::En).unwrap();
+        let label = |panel: &panels::ListPanel, key| {
+            panel
+                .rows
+                .iter()
+                .find(|r| r.shortcut == Some(key))
+                .expect("row")
+                .cells
+                .join(" ")
+        };
+        assert_eq!(label(&en, 'e').trim(), "[e] Turn off the engine");
+        assert_eq!(label(&en, 'l').trim(), "[l] Turn on headlights");
+        assert_eq!(label(&en, 'c').trim(), "[c] Enable cruise control");
+        let ko = panels::current(&game, Language::Ko).unwrap();
+        assert_eq!(label(&ko, 'e').trim(), "[e] 시동 끄기");
+        assert_eq!(label(&ko, 'l').trim(), "[l] 전조등 켜기");
+        assert_eq!(label(&ko, 'c').trim(), "[c] 순항 제어 켜기");
     }
 }

@@ -354,3 +354,16 @@ test('framed desktop modals anchor inside viewport-pane without covering the sid
   assert.match(css, /\.viewport-modal\[data-frame="powers"\] \{ width: min\(calc\(40ch \+ 50vw\), calc\(100% - 16px\)\);/);
   assert.match(css, /\.viewport-modal\[data-frame="popup"\] \{\s*position: absolute; inset: auto; top: 50%; left: 50%;/);
 });
+
+// What: Construction tabs fit Digging and Mining inside #viewport-pane with a
+// thin scrollbar, Message log and Keybindings stop overlapping the sidebar, and
+// phones hide the desktop `} 키:` prefix. Why: #281, Pass 4/5/8 polish (#399).
+// How: assert the style.css rules.
+test('construction tabs, log/keybindings overlays, and mobile sidebar hint stay clean', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.viewport-modal:has\(> \.construction-tabs\) \{\s*position: absolute; inset: 0 auto 0 50%; transform: translateX\(-50%\);\s*width: min\(max\(80ch, 66\.7vw\), calc\(100% - 16px\)\);/);
+  assert.match(css, /\.viewport-modal > \.construction-tabs \{\s*gap: 1ch; padding: 0 1ch; scrollbar-width: thin;/);
+  assert.match(css, /\.overlay-log, \.overlay-help \{ right: var\(--sidebar-w\); \}/);
+  assert.match(css, /\.overlay-log > \.log-card, \.overlay-help > \.help-card \{ max-width: calc\(100% - 16px\); \}/);
+  assert.match(css, /#hint-layout \.bn-fg-lgreen \{ display: none; \}/);
+});

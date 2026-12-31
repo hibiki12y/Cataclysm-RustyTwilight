@@ -1169,6 +1169,7 @@ body {
 }
 /* A narrow list keeps the whole name. What stands beside it goes below. */
 @media (max-width: 680px) {
+  #hint-layout .bn-fg-lgreen { display: none; }
   .viewport-modal:not([data-nearby="true"], [data-panel="diary"]) > .list-split-body .list-row { flex-wrap: wrap; justify-content: flex-end; row-gap: 0; }
   .viewport-modal:not([data-nearby="true"], [data-panel="diary"], [data-panel="wait"], [data-panel="sleep"], [data-panel="sleep-question"], [data-panel="interrupted"]) > .list-split-body {
     .list-cell-first { flex: 1 0 auto; max-width: calc(100% - 1.2ch - 6px); white-space: normal; overflow-wrap: anywhere; }
@@ -4250,7 +4251,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     padding: 0;
     background: var(--bn-select);
   }
-  .is-scenario > .char-sheet-grid .cs-box-body { flex: 0 1 auto; padding: 0 1ch; font-size: var(--t); }
+  .is-scenario > .char-sheet-grid .cs-box-body { flex: 0 1 auto; padding: 0 1ch; font-size: var(--t); scrollbar-width: thin; }
   .is-scenario > .char-sheet-grid .cs-box-body > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; min-height: 16px; }
   .cs-notes {
     display: block;
@@ -4427,9 +4428,15 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .viewport-modal:is(:has(> .recipe-tabs), :has(> .construction-tabs)) {
     position: fixed; inset: 0 auto 0 50vw; width: calc(26.7ch + 66.7vw); transform: translateX(-50%); padding: 8px 4px; border: 0;
   }
-  .viewport-modal:has(> .construction-tabs) { width: max(80ch, 66.7vw); }
+  .viewport-modal:has(> .construction-tabs) {
+    position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%);
+    width: min(max(80ch, 66.7vw), calc(100% - 16px));
+  }
   .viewport-modal > .recipe-categories, .viewport-modal > .construction-tabs {
     gap: 2ch; padding: 0 2ch; border-bottom: 1px solid var(--bn-gray); scrollbar-width: none;
+  }
+  .viewport-modal > .construction-tabs {
+    gap: 1ch; padding: 0 1ch; scrollbar-width: thin;
   }
   .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
     position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
@@ -4485,6 +4492,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   .log-card .help-filter { padding: 0; border: 0; }
   .log-card .dialog-btn { align-self: flex-end; min-height: 16px; margin-bottom: -16px; padding: 0 1ch; border: 0; background: var(--bn-black); color: var(--bn-gray); }
   .overlay-log:has(> .log-card) { background: transparent; }
+  .overlay-log, .overlay-help { right: var(--sidebar-w); }
+  .overlay-log > .log-card, .overlay-help > .help-card { max-width: calc(100% - 16px); }
   .viewport-modal[data-frame="powers"] { width: min(calc(40ch + 50vw), calc(100% - 16px)); outline: 1px solid var(--bn-gray); outline-offset: -8px; padding: 8px 4px; }
   [data-frame="powers"] .power-title { align-self: center; margin-top: -8px; padding: 0 1ch; background: var(--bn-black); z-index: 1; }
   [data-frame="powers"] .power-head { min-height: 48px; margin: 0 4px; padding: 0; }
