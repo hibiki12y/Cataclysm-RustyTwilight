@@ -1,8 +1,8 @@
 //! BN `item::info`: the sections of the item window in their order, with the
 //! words and the colour marks of BN. A line without data is left out.
 use crt_core::{
-    ArmorLayer, ArmorStats, BodyPart, CoverPart, Figure, FigureKind, Item, ItemDefinition,
-    ItemInstance, Named, Side, World,
+    ArmorLayer, ArmorStats, BodyPart, CoverPart, DamageType, DamageUnit, Figure, FigureKind, Item,
+    ItemDefinition, ItemInstance, Named, Side, World,
 };
 
 use super::View;
@@ -105,6 +105,7 @@ impl View {
         all.extend(self.content_sections(game, it));
         all.extend(melee_sections(lang, &figures));
         all.push(technique_lines(world, lang, def));
+        all.push(throw_lines(world, lang, it, def));
         all.push(self.magazine_lines(world, it.kind));
         all.push(self.round_lines(game, it, &figures));
         all.push(self.gun_lines(game, it, &figures));
@@ -604,6 +605,74 @@ fn technique_lines(world: &World<'_>, lang: Language, def: &ItemDefinition) -> S
         "<bold>Techniques when wielded</bold>: ",
     );
     out.line(format!("{label}{}", names.join(", ")));
+    out
+}
+
+/// Format non-zero throw damage components in BN `item::throw_info` order.
+fn format_throw_damage(lang: Language, units: &[DamageUnit]) -> Option<String> {
+    let mut parts = Vec::new();
+    for kind in [DamageType::Bash, DamageType::Cut, DamageType::Stab] {
+        let amount: u32 = units
+            .iter()
+            .filter(|u| u.kind == kind)
+            .map(|u| u.amount as u32)
+            .sum();
+        if amount == 0 {
+            continue;
+        }
+        let label = match kind {
+            DamageType::Bash => lang.text("타격 피해: ", "Bash: "),
+            DamageType::Cut => lang.text("절단 피해: ", "Cut: "),
+            DamageType::Stab => lang.text("관통 피해: ", "Pierce: "),
+            _ => continue,
+        };
+        parts.push(format!("{label}{}", number(f64::from(amount))));
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
+}
+
+/// `item::throw_info`: base damage, kinetic throw damage, and throw range.
+fn throw_lines(
+    world: &World<'_>,
+    lang: Language,
+    it: ItemInstance,
+    def: &ItemDefinition,
+) -> Section {
+    let mut out = Section::default();
+    let Some(range) = world.throw_range(it.id).filter(|&r| r > 0) else {
+        return out;
+    };
+    let data = world.map().catalog();
+    let strength = world
+        .controlled_companion()
+        .map(|b| b.stats.strength)
+        .or_else(|| world.effective_attributes().map(|s| s.strength))
+        .unwrap_or(8);
+    let base: Vec<DamageUnit> = data.thrown_damage(it.kind).map_or_else(
+        || {
+            let bash = i64::from(def.bashing).saturating_add(def.weight_mg / 1_000_000);
+            vec![DamageUnit {
+                kind: DamageType::Bash,
+                amount: bash.clamp(0, i64::from(u16::MAX)) as u16,
+                penetration: 0,
+            }]
+        },
+        <[_]>::to_vec,
+    );
+    if let Some(dmg) = format_throw_damage(lang, &base) {
+        let label = lang.text(
+            "<bold>기본 투척 피해</bold>: ",
+            "<bold>Base throw damage</bold>: ",
+        );
+        out.line(format!("{label}{dmg}"));
+    }
+    let projected = data.throw_damage(it.kind, strength);
+    if let Some(dmg) = format_throw_damage(lang, &projected) {
+        let label = lang.text("<bold>투척 피해</bold>: ", "<bold>Throw damage</bold>: ");
+        out.line(format!("{label}{dmg}"));
+    }
+    let label = lang.text("투척 사거리: ", "Throw range: ");
+    out.line(format!("{label}{}", number(f64::from(range))));
     out
 }
 
