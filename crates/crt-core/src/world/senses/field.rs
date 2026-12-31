@@ -40,6 +40,67 @@ impl Field {
     }
 }
 
+/// Per-tile extra sound attenuation (e.g. closed vehicle bulkheads and doors)
+/// stored over the tight bounding box of tiles with non-zero loss.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct SoundOverlay {
+    x0: u16,
+    y0: u16,
+    width: u16,
+    height: u16,
+    loss: Vec<u8>,
+}
+
+impl SoundOverlay {
+    pub(super) fn from_tiles(tiles: impl IntoIterator<Item = (Point, u8)>) -> Option<Self> {
+        let mut min_x = u16::MAX;
+        let mut min_y = u16::MAX;
+        let mut max_x = 0u16;
+        let mut max_y = 0u16;
+        let mut items = Vec::new();
+        for (p, v) in tiles {
+            if v == 0 {
+                continue;
+            }
+            min_x = min_x.min(p.x);
+            min_y = min_y.min(p.y);
+            max_x = max_x.max(p.x);
+            max_y = max_y.max(p.y);
+            items.push((p, v));
+        }
+        if items.is_empty() {
+            return None;
+        }
+        let width = max_x - min_x + 1;
+        let height = max_y - min_y + 1;
+        let mut loss = vec![0u8; usize::from(width) * usize::from(height)];
+        for (p, v) in items {
+            let idx = usize::from(p.y - min_y) * usize::from(width) + usize::from(p.x - min_x);
+            loss[idx] = loss[idx].max(v);
+        }
+        Some(Self {
+            x0: min_x,
+            y0: min_y,
+            width,
+            height,
+            loss,
+        })
+    }
+
+    #[inline]
+    pub(super) fn get(&self, p: Point) -> u8 {
+        if p.x < self.x0 || p.y < self.y0 {
+            return 0;
+        }
+        let lx = p.x - self.x0;
+        let ly = p.y - self.y0;
+        if lx >= self.width || ly >= self.height {
+            return 0;
+        }
+        self.loss[usize::from(ly) * usize::from(self.width) + usize::from(lx)]
+    }
+}
+
 /// Loss of a sound entering a square, including a step across a map edge.
 pub(super) fn sound_obstacle(cell: crate::Cell<'_>) -> u8 {
     if cell.move_cost().is_some() {
@@ -99,6 +160,17 @@ impl Signal {
         self,
         map: &Map<'_>,
         sources: impl IntoIterator<Item = (Point, u8)>,
+    ) -> Field {
+        self.spread_with_loss(map, sources, None)
+    }
+
+    /// Like [`Self::spread`], adding an optional per-tile obstacle overlay
+    /// (used for closed vehicle bulkheads and doors from `MONSTER_SHIPBOARD`).
+    pub(super) fn spread_with_loss(
+        self,
+        map: &Map<'_>,
+        sources: impl IntoIterator<Item = (Point, u8)>,
+        overlay: Option<&SoundOverlay>,
     ) -> Field {
         let map_w = map.width();
         let map_h = map.height();
@@ -188,7 +260,11 @@ impl Signal {
                 };
                 match self {
                     Self::Sound => {
-                        let obstacle = sound_obstacle(cell);
+                        let terrain = sound_obstacle(cell);
+                        let obstacle = match overlay {
+                            Some(extra) => terrain.max(extra.get(Point { x, y })),
+                            None => terrain,
+                        };
                         costs.card_loss[idx] = obstacle + 3;
                         costs.diag_loss[idx] = obstacle + 4;
                         costs.pass[idx] = 0xFF;

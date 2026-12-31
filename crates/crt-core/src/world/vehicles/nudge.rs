@@ -1,7 +1,21 @@
 //! What a vehicle is for a monster: which mount blocks, who rides on it, how
 //! heavy it is and how it moves one square without an engine.
-use super::{damage::Blow, turned, Vehicle, World};
-use crate::{random::Random, DamageType, Direction, Point};
+use super::{damage::Blow, turned, PartDefinition, Vehicle, VehiclePart, World};
+use crate::{
+    catalog::flags::PartFlags, random::Random, world::gates, DamageType, Direction, Point,
+};
+
+fn is_hull_or_floor(def: &PartDefinition) -> bool {
+    def.location == "under"
+        || def.flag_bits.has(PartFlags::FLOATS)
+        || def.flag_bits.has(PartFlags::AISLE)
+}
+
+fn is_blocking_superstructure(part: &VehiclePart, def: &PartDefinition) -> bool {
+    !is_hull_or_floor(def)
+        && def.flag_bits.has(PartFlags::OBSTACLE)
+        && !(part.systems.is_open() && def.flag_bits.has(PartFlags::OPENABLE))
+}
 
 /// Why a held vehicle does not fit into a pose.
 #[derive(Clone, Copy, Debug)]
@@ -115,6 +129,210 @@ impl World<'_> {
             .collect()
     }
 
+    /// Working parts on `(id, at)` eligible for a horizontal bash blow.
+    /// Excludes underbody, flotation, and floor/aisle parts whenever a working
+    /// blocking superstructure part exists (or any non-hull/floor part when
+    /// `!allow_hull`). An exterior `AQUATIC` attacker in `DEEP_WATER` may hit
+    /// the hull directly once no blocking superstructure remains above it.
+    pub(in crate::world) fn vehicle_bash_parts(
+        &self,
+        id: u32,
+        at: Point,
+        allow_hull: bool,
+    ) -> Vec<usize> {
+        let Some(fleet) = &self.fleet else {
+            return Vec::new();
+        };
+        let all: Vec<(usize, &VehiclePart, &PartDefinition)> = self
+            .parts_on(at)
+            .filter(|(v, _, p)| *v == id && p.hp > 0)
+            .map(|(_, i, p)| (i, p, fleet.data.part_def(p)))
+            .collect();
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let blocking: Vec<usize> = all
+            .iter()
+            .filter(|(_, p, d)| is_blocking_superstructure(p, d))
+            .map(|(i, _, _)| *i)
+            .collect();
+        if !blocking.is_empty() {
+            return blocking;
+        }
+        if !allow_hull {
+            let non_hull: Vec<usize> = all
+                .iter()
+                .filter(|(_, _, d)| !is_hull_or_floor(d))
+                .map(|(i, _, _)| *i)
+                .collect();
+            if !non_hull.is_empty() {
+                return non_hull;
+            }
+        }
+        all.into_iter().map(|(i, _, _)| i).collect()
+    }
+
+    /// Minimum bash force threshold of one vehicle part, matching `Blow::against`.
+    pub(in crate::world) fn vehicle_part_bash_threshold(&self, id: u32, part: usize) -> u16 {
+        let Some(fleet) = &self.fleet else {
+            return 0;
+        };
+        self.vehicle(id)
+            .and_then(|v| v.parts.get(part))
+            .map_or(0, |p| (fleet.data.part_def(p).durability / 10).min(20))
+    }
+
+    /// True if a bash blow of `force` can deal at least 1 damage to any
+    /// eligible working part on `(id, at)` (or its working armor shield),
+    /// matching `pierce_mount` (`vehicles/damage.rs:594-602`) and
+    /// `Blow::against` (`vehicles/damage.rs:41-49`): `armor` receives
+    /// `Blow::new(Bash, force, 0)`, and the hit part receives
+    /// `Blow::new(Bash, rest, 0)` where `rest` subtracts `armor.resist(Bash)`
+    /// before checking the part's durability threshold when `!exposed`.
+    pub(in crate::world) fn vehicle_bash_can_damage(
+        &self,
+        id: u32,
+        at: Point,
+        force: u16,
+        allow_hull: bool,
+    ) -> bool {
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        let Some(v) = self.vehicle(id) else {
+            return false;
+        };
+        let Some(offset) = v.mount_at(at) else {
+            return false;
+        };
+        let armor = v.parts.iter().find_map(|p| {
+            let def = fleet.data.part_def(p);
+            (p.hp > 0 && p.offset == offset && def.flag_bits.has(PartFlags::ARMOR)).then_some(def)
+        });
+        let hits = |amount: u16, target: &PartDefinition| {
+            amount >= (target.durability / 10).min(20) && amount > target.resist(DamageType::Bash)
+        };
+        self.vehicle_bash_parts(id, at, allow_hull)
+            .into_iter()
+            .any(|i| {
+                let def = fleet.data.part_def(&v.parts[i]);
+                let exposed = def.flag_bits.has(PartFlags::ROOF) || def.location == "on_roof";
+                let rest = match armor {
+                    Some(a) if !exposed => force.saturating_sub(a.resist(DamageType::Bash)),
+                    _ => force,
+                };
+                armor.is_some_and(|a| hits(force, a)) || hits(rest, def)
+            })
+    }
+
+    /// True when `at` lies on a vehicle mount covered by a working `ROOF` part
+    /// on its deck or by an upper deck above it.
+    pub(in crate::world) fn vehicle_roofed_interior(&self, at: Point) -> bool {
+        self.vehicle_at(at).is_some_and(|v| self.roofed_at(v, at))
+    }
+
+    /// Active-zone vehicle mounts imposing extra sound loss (`MONSTER_SHIPBOARD`):
+    /// closed opaque blocking mounts add `24`, transparent blocking mounts add
+    /// `10`, and open doors or walkable interior mounts add `0`.
+    pub(in crate::world) fn vehicle_sound_tiles(&self) -> Vec<(Point, u8)> {
+        let Some(fleet) = &self.fleet else {
+            return Vec::new();
+        };
+        let active = self.active_zone();
+        let mut out = Vec::new();
+        if !fleet.sight.has_overlap {
+            let mut seen = std::collections::HashSet::new();
+            for v in self.vehicles().filter(|v| v.zone == active) {
+                for part in &v.parts {
+                    let Some(at) = v.position(part.offset) else {
+                        continue;
+                    };
+                    if !seen.insert(at) {
+                        continue;
+                    }
+                    if let Some(tile) = fleet.sight.tile_at(at) {
+                        let loss = if tile.mask & super::vision::TILE_BARRIER == 0 {
+                            0
+                        } else if tile.mask & super::vision::TILE_OPAQUE != 0 {
+                            24
+                        } else {
+                            10
+                        };
+                        if loss > 0 {
+                            out.push((at, loss));
+                        }
+                    }
+                }
+            }
+            return out;
+        }
+        // Single O(parts) pass per vehicle when vehicles overlap: group mount
+        // barrier/opacity state directly instead of calling v.barrier/v.hides.
+        struct MountSound {
+            at: Point,
+            best_obs: Option<((u8, usize), bool)>,
+            last_obs: Option<bool>,
+            opaque_openable_closed: bool,
+            opaque_solid: bool,
+            first_openable: Option<((u8, usize), bool)>,
+        }
+        let mut mounts: std::collections::HashMap<[i16; 2], MountSound> =
+            std::collections::HashMap::new();
+        for v in self.vehicles().filter(|v| v.zone == active) {
+            mounts.clear();
+            for (i, part) in v.parts.iter().enumerate() {
+                let Some(at) = v.position(part.offset) else {
+                    continue;
+                };
+                let entry = mounts.entry(part.offset).or_insert(MountSound {
+                    at,
+                    best_obs: None,
+                    last_obs: None,
+                    opaque_openable_closed: false,
+                    opaque_solid: false,
+                    first_openable: None,
+                });
+                let def = fleet.data.part_def(part);
+                let working = part.hp > 0;
+                let bits = def.flag_bits;
+                let is_obs = bits.has(PartFlags::OBSTACLE);
+                let is_openable = bits.has(PartFlags::OPENABLE);
+                let is_open_door = is_openable && part.systems.is_open();
+                let is_opaque = bits.has(PartFlags::OPAQUE);
+                let key = (def.location_rank, usize::MAX - i);
+                entry.last_obs = (working && is_obs).then_some(is_open_door);
+                if working {
+                    if is_obs && entry.best_obs.map_or(true, |(best, _)| key < best) {
+                        entry.best_obs = Some((key, is_open_door));
+                    }
+                    if is_openable && entry.first_openable.map_or(true, |(best, _)| key < best) {
+                        entry.first_openable = Some((key, part.systems.is_open()));
+                    }
+                    if is_opaque {
+                        if is_openable {
+                            if !part.systems.is_open() {
+                                entry.opaque_openable_closed = true;
+                            }
+                        } else {
+                            entry.opaque_solid = true;
+                        }
+                    }
+                }
+            }
+            for m in mounts.values() {
+                let is_open_door = m.last_obs.or_else(|| m.best_obs.map(|(_, open)| open));
+                let Some(false) = is_open_door else {
+                    continue;
+                };
+                let solid_hidden =
+                    m.opaque_solid && !m.first_openable.is_some_and(|(_, open)| open);
+                let opaque = m.opaque_openable_closed || solid_hidden;
+                out.push((m.at, if opaque { 24 } else { 10 }));
+            }
+        }
+        out
+    }
+
     pub(in crate::world) fn mount_health(&self, id: u32, at: Point) -> u64 {
         self.parts_on(at)
             .filter(|(v, _, _)| *v == id)
@@ -141,12 +359,15 @@ impl World<'_> {
     }
 
     /// `mount_at` converts any nearby square to an offset. A rider must
-    /// stand on a boardable part of this particular vehicle.
+    /// stand on a boardable part of this particular vehicle (or, from
+    /// `MONSTER_SHIPBOARD`, any interior walkable mount of `v`).
     fn rider_mount(&self, v: &Vehicle, at: Point) -> Option<[i16; 2]> {
-        if self.vehicle_at(at)?.id != v.id || !self.mount_has(at, "BOARDABLE") {
+        if self.vehicle_at(at)?.id != v.id {
             return None;
         }
-        v.mount_at(at)
+        let rides = self.mount_has(at, "BOARDABLE")
+            || self.in_wave(gates::MONSTER_SHIPBOARD) && self.blocking_vehicle(at).is_none();
+        rides.then(|| v.mount_at(at)).flatten()
     }
 
     /// Who stands on a `BOARDABLE` mount of `v` rides with it.
@@ -354,5 +575,89 @@ impl World<'_> {
         if let Some(fleet) = &mut self.fleet {
             fleet.shoves.clear();
         }
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn rotate_for_test(&mut self, id: u32, facing: Direction, held: Point) {
+        let dest = self.player;
+        self.drag_to(id, 0, facing, held, dest)
+            .expect("test boat rotates freely on deep water");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, vehicles::VehicleCatalog, Calendar, Cell, Map, Wave};
+    use serde_json::json;
+
+    /// Verifies the single-pass `O(parts)` overlap branch of
+    /// `vehicle_sound_tiles` matches `v.barrier` + `v.hides` for opaque walls
+    /// (24), windshields (10), and closed/open doors (24 -> 0) when two
+    /// vehicles overlap the same coordinates.
+    #[test]
+    fn overlap_sound_tiles_match_rules() {
+        let rows = json!([
+            {"type":"vehicle_part","id":"ov_frame","item":"frame","location":"structure",
+                "symbol":"h","durability":400,"flags":["INITIAL_PART","MOUNTABLE"]},
+            {"type":"vehicle_part","id":"ov_wall","item":"sheet_metal","location":"center",
+                "symbol":"#","durability":120,"flags":["OPAQUE","OBSTACLE"]},
+            {"type":"vehicle_part","id":"ov_glass","item":"sheet_metal","location":"center",
+                "symbol":"\"","durability":120,"flags":["OBSTACLE","WINDOW"]},
+            {"type":"vehicle_part","id":"ov_door","item":"frame","location":"center",
+                "symbol":"+","durability":240,"flags":["OBSTACLE","OPAQUE","OPENABLE","BOARDABLE"]},
+            {"type":"vehicle","id":"ov_box","name":"ov box","parts":[
+                {"x":0,"y":0,"parts":["ov_frame","ov_wall"]},
+                {"x":1,"y":0,"parts":["ov_frame","ov_glass"]},
+                {"x":2,"y":0,"parts":["ov_frame","ov_door"]}
+            ]}
+        ]);
+        let vcat = VehicleCatalog::from_json(&rows.to_string()).unwrap();
+        let d = data();
+        let floor = Cell {
+            terrain: d.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(d, 20, 20, vec![floor; 400]),
+            Point { x: 1, y: 1 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_vehicles(&vcat, Calendar::new(15, 12, 30).unwrap())
+            .unwrap();
+        let id_a = w
+            .spawn_vehicle("ov_box", Point { x: 8, y: 8 }, Direction::East, 0)
+            .unwrap();
+        let mut dup = w.vehicle(id_a).unwrap().clone();
+        dup.id = id_a + 100;
+        let door_idx = dup.parts.iter().position(|p| p.part == "ov_door").unwrap();
+        dup.parts[door_idx].systems.set_open(true);
+        w.fleet.as_mut().unwrap().state.vehicles.push(dup);
+        w.refresh_vehicle_sight();
+        assert!(w.fleet.as_ref().unwrap().sight.has_overlap);
+        let max_at = |tiles: &[(Point, u8)], p: Point| {
+            tiles
+                .iter()
+                .filter(|&&(at, _)| at == p)
+                .map(|&(_, v)| v)
+                .max()
+                .unwrap_or(0)
+        };
+        let tiles = w.vehicle_sound_tiles();
+        assert_eq!(max_at(&tiles, Point { x: 8, y: 8 }), 24);
+        assert_eq!(max_at(&tiles, Point { x: 9, y: 8 }), 10);
+        // Closed door on id_a still blocks sound even though dup's door is open.
+        assert_eq!(max_at(&tiles, Point { x: 10, y: 8 }), 24);
+        let door_a = w
+            .vehicle(id_a)
+            .unwrap()
+            .parts
+            .iter()
+            .position(|p| p.part == "ov_door")
+            .unwrap();
+        w.vehicle_mut(id_a).parts[door_a].systems.set_open(true);
+        w.refresh_vehicle_sight();
+        assert_eq!(max_at(&w.vehicle_sound_tiles(), Point { x: 10, y: 8 }), 0);
     }
 }

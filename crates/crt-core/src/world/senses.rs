@@ -178,6 +178,9 @@ pub(super) struct Senses {
     /// long steps (such as crawling prone) do not lose their own sound to
     /// `ACOUSTIC_WINDOW` pruning before the sidebar reads `sound_level`.
     action_sound: Option<(u64, u8)>,
+    /// Map topology epoch at which `here.sounds` fields were last built with
+    /// vehicle bulkhead attenuation (`MONSTER_SHIPBOARD`).
+    sound_topology: Option<u64>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -251,6 +254,7 @@ impl Senses {
             light_cache: Arc::default(),
             observed: None,
             action_sound: None,
+            sound_topology: None,
         }
     }
 
@@ -277,6 +281,17 @@ impl Senses {
     }
 
     fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
+        self.rebuild_with_overlay(map, player, now, None, None);
+    }
+
+    fn rebuild_with_overlay(
+        &mut self,
+        map: &Map<'_>,
+        player: Point,
+        now: u64,
+        overlay: Option<&field::SoundOverlay>,
+        topology: Option<u64>,
+    ) {
         self.observed = None;
         self.fov_unrecorded = None;
         self.spill_at = None;
@@ -307,8 +322,10 @@ impl Senses {
             .sounds
             .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
         for n in &mut self.here.sounds {
-            n.field = Arc::new(Signal::Sound.spread(map, [(n.position, n.volume)]));
+            n.field =
+                Arc::new(Signal::Sound.spread_with_loss(map, [(n.position, n.volume)], overlay));
         }
+        self.sound_topology = topology;
     }
 
     fn emitter_changed(&self, map: &Map<'_>, p: Point) -> bool {
@@ -325,11 +342,24 @@ impl Senses {
         power != old
     }
 
+    #[cfg(test)]
     fn update_door(&mut self, map: &Map<'_>, door: Point, player: Point, now: u64) {
+        self.update_door_with_overlay(map, door, player, now, None, None);
+    }
+
+    fn update_door_with_overlay(
+        &mut self,
+        map: &Map<'_>,
+        door: Point,
+        player: Point,
+        now: u64,
+        overlay: Option<&field::SoundOverlay>,
+        topology: Option<u64>,
+    ) {
         if self.lights.len() != usize::from(map.width()) * usize::from(map.height())
             || self.emitter_changed(map, door)
         {
-            self.rebuild(map, player, now);
+            self.rebuild_with_overlay(map, player, now, overlay, topology);
             return;
         }
         self.observed = None;
@@ -355,8 +385,10 @@ impl Senses {
             .sounds
             .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
         for n in &mut self.here.sounds {
-            n.field = Arc::new(Signal::Sound.spread(map, [(n.position, n.volume)]));
+            n.field =
+                Arc::new(Signal::Sound.spread_with_loss(map, [(n.position, n.volume)], overlay));
         }
+        self.sound_topology = topology;
     }
 
     fn heard(&self, p: Point, now: u64) -> Option<(u8, Point)> {
@@ -681,9 +713,18 @@ impl World<'_> {
     /// map has to follow them.
     pub(in crate::world) fn fit_sight_shape(&mut self) {
         let optics = self.optics();
-        if let Some(s) = self.senses.as_mut().filter(|s| s.optics != optics) {
-            s.optics = optics;
-            s.rebuild(&self.map, self.player, self.elapsed_moves);
+        if self.senses.as_ref().is_some_and(|s| s.optics != optics) {
+            let (overlay, topo) = self.sound_overlay_and_epoch();
+            if let Some(s) = self.senses.as_mut() {
+                s.optics = optics;
+                s.rebuild_with_overlay(
+                    &self.map,
+                    self.player,
+                    self.elapsed_moves,
+                    overlay.as_ref(),
+                    topo,
+                );
+            }
             self.bump_sight_epoch();
             // The headlights keep the metric that they were made with.
             self.refresh_vehicle_sight();
@@ -1280,6 +1321,52 @@ impl World<'_> {
         self.record_noise(position, volume, at, 1, maker);
     }
 
+    fn sound_overlay_and_epoch(&self) -> (Option<field::SoundOverlay>, Option<u64>) {
+        if !self.in_wave(super::gates::MONSTER_SHIPBOARD) {
+            return (None, None);
+        }
+        let overlay = field::SoundOverlay::from_tiles(self.vehicle_sound_tiles());
+        (overlay, Some(self.map_topology_epoch()))
+    }
+
+    pub(in crate::world) fn hears_loud_sound(&self, p: Point, now: u64, threshold: u8) -> bool {
+        self.senses
+            .as_ref()
+            .and_then(|s| s.heard(p, now))
+            .is_some_and(|(v, _)| v >= threshold)
+    }
+
+    pub(in crate::world) fn refresh_stale_sounds(&mut self) {
+        if !self.in_wave(super::gates::MONSTER_SHIPBOARD) {
+            return;
+        }
+        let topo = self.map_topology_epoch();
+        if self
+            .senses
+            .as_ref()
+            .is_some_and(|s| !s.here.sounds.is_empty() && s.sound_topology != Some(topo))
+        {
+            self.rebuild_sounds();
+        }
+    }
+
+    fn rebuild_sounds(&mut self) {
+        let now = self.elapsed_moves;
+        let (overlay, topo) = self.sound_overlay_and_epoch();
+        let Some(s) = &mut self.senses else { return };
+        s.sound_topology = topo;
+        s.here
+            .sounds
+            .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        for n in &mut s.here.sounds {
+            n.field = Arc::new(Signal::Sound.spread_with_loss(
+                &self.map,
+                [(n.position, n.volume)],
+                overlay.as_ref(),
+            ));
+        }
+    }
+
     fn record_noise(
         &mut self,
         position: Point,
@@ -1296,7 +1383,13 @@ impl World<'_> {
         if volume == 0 || self.senses.is_none() {
             return;
         }
-        let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
+        self.refresh_stale_sounds();
+        let (overlay, _) = self.sound_overlay_and_epoch();
+        let field = Arc::new(Signal::Sound.spread_with_loss(
+            &self.map,
+            [(position, volume)],
+            overlay.as_ref(),
+        ));
         let noise = Noise {
             position,
             volume,
@@ -1355,7 +1448,12 @@ impl World<'_> {
                 + if dx != 0 && dy != 0 { 4 } else { 3 };
             let volume = field.get(&exit).copied().unwrap_or(0).saturating_sub(cost);
             if volume > 0 {
-                let field = Arc::new(Signal::Sound.spread(&world.map, [(entry, volume)]));
+                let (overlay, _) = world.sound_overlay_and_epoch();
+                let field = Arc::new(Signal::Sound.spread_with_loss(
+                    &world.map,
+                    [(entry, volume)],
+                    overlay.as_ref(),
+                ));
                 let crossing = Noise {
                     position: entry,
                     volume,
@@ -1446,6 +1544,11 @@ impl World<'_> {
         let mut source = self.player;
         let mut shots = 1;
         let shot = (result == Outcome::Fired && self.keen_senses()).then(|| self.shot_volume());
+        let (overlay, topo) = if matches!(result, Outcome::Opened | Outcome::Closed) {
+            self.sound_overlay_and_epoch()
+        } else {
+            (None, None)
+        };
         let Some(s) = &mut self.senses else { return };
         let volume = match result {
             Outcome::Moved => {
@@ -1475,7 +1578,7 @@ impl World<'_> {
                     }
                 }
                 if emitter_changed {
-                    s.rebuild(&self.map, self.player, now);
+                    s.rebuild_with_overlay(&self.map, self.player, now, overlay.as_ref(), topo);
                 } else if changed.is_empty() {
                     s.observed = None;
                     s.fov_unrecorded = None;
@@ -1486,12 +1589,23 @@ impl World<'_> {
                         .sounds
                         .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
                     for n in &mut s.here.sounds {
-                        n.field =
-                            Arc::new(Signal::Sound.spread(&self.map, [(n.position, n.volume)]));
+                        n.field = Arc::new(Signal::Sound.spread_with_loss(
+                            &self.map,
+                            [(n.position, n.volume)],
+                            overlay.as_ref(),
+                        ));
                     }
+                    s.sound_topology = topo;
                 } else {
                     for door in changed {
-                        s.update_door(&self.map, door, self.player, now);
+                        s.update_door_with_overlay(
+                            &self.map,
+                            door,
+                            self.player,
+                            now,
+                            overlay.as_ref(),
+                            topo,
+                        );
                     }
                 }
                 65
@@ -1572,8 +1686,15 @@ impl World<'_> {
     /// another square.
     pub(in crate::world) fn rebuild_senses(&mut self) {
         self.invalidate_visibility();
+        let (overlay, topo) = self.sound_overlay_and_epoch();
         if let Some(s) = &mut self.senses {
-            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            s.rebuild_with_overlay(
+                &self.map,
+                self.player,
+                self.elapsed_moves,
+                overlay.as_ref(),
+                topo,
+            );
             self.bump_sight_epoch();
         }
     }
@@ -1585,8 +1706,15 @@ impl World<'_> {
             self.invalidate_visibility();
             return;
         }
+        let (overlay, topo) = self.sound_overlay_and_epoch();
         if let Some(s) = &mut self.senses {
-            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            s.rebuild_with_overlay(
+                &self.map,
+                self.player,
+                self.elapsed_moves,
+                overlay.as_ref(),
+                topo,
+            );
             self.bump_sight_epoch();
             self.observe();
         }
@@ -1597,8 +1725,16 @@ impl World<'_> {
             self.invalidate_visibility();
             return;
         }
+        let (overlay, topo) = self.sound_overlay_and_epoch();
         if let Some(s) = &mut self.senses {
-            s.update_door(&self.map, door, self.player, self.elapsed_moves);
+            s.update_door_with_overlay(
+                &self.map,
+                door,
+                self.player,
+                self.elapsed_moves,
+                overlay.as_ref(),
+                topo,
+            );
             self.bump_sight_epoch();
             self.observe();
         }
@@ -1631,6 +1767,7 @@ impl World<'_> {
     }
 
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
+        let (overlay, topo) = self.sound_overlay_and_epoch();
         let Some(s) = &mut self.senses else { return };
         let mut past = std::mem::take(&mut s.here);
         for n in &mut past.sounds {
@@ -1640,7 +1777,13 @@ impl World<'_> {
         if let Some(previous) = s.parked.remove(new) {
             s.here = Arc::try_unwrap(previous).unwrap_or_else(|shared| (*shared).clone());
         }
-        s.rebuild(&self.map, self.player, self.elapsed_moves);
+        s.rebuild_with_overlay(
+            &self.map,
+            self.player,
+            self.elapsed_moves,
+            overlay.as_ref(),
+            topo,
+        );
         self.bump_sight_epoch();
         self.observe();
     }
@@ -1747,6 +1890,7 @@ impl World<'_> {
             return;
         }
         self.fit_sight_shape();
+        self.refresh_stale_sounds();
         self.update_passage_light();
         self.update_edge_light();
         self.refresh_scent();

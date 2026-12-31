@@ -959,10 +959,13 @@ impl<'a> World<'a> {
             return false;
         };
         if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
-            return self
-                .monster_definition(self.zombies[index].kind)
-                .is_some_and(|def| def.bashing_strength() > 0)
-                && self.bash_vehicle(index, p, now);
+            let allowed = if self.in_wave(gates::MONSTER_SHIPBOARD) {
+                self.monster_bash_force(index, p).is_some()
+            } else {
+                self.monster_definition(self.zombies[index].kind)
+                    .is_some_and(|def| def.bashing_strength() > 0)
+            };
+            return allowed && self.bash_vehicle(index, p, now);
         }
         self.monster_bash_at(index, p, now)
     }
@@ -972,9 +975,23 @@ impl<'a> World<'a> {
     pub(super) fn monster_bash_force(&self, index: usize, p: Point) -> Option<(u16, u16, u16)> {
         let actor = &self.zombies[index];
         let def = self.monster_definition(actor.kind)?;
-        if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
-            // BN `map::bash_rating` always returns 2 for a blocking vehicle.
-            return (def.bashing_strength() > 0).then_some((2, 0, 10));
+        if self.monsters_meet_vehicles() {
+            if let Some(id) = self.blocking_vehicle(p) {
+                if def.bashing_strength() == 0 {
+                    return None;
+                }
+                if self.in_wave(gates::MONSTER_SHIPBOARD) {
+                    let force = self.wading_force(index, self.bashing_force(index, p));
+                    let allow_hull = self.aquatic_hull_attack(actor, id);
+                    if !self.vehicle_bash_can_damage(id, p, force, allow_hull)
+                        && !self.sees_survivor(actor, self.elapsed_moves)
+                    {
+                        return None;
+                    }
+                }
+                // BN `map::bash_rating` always returns 2 for a blocking vehicle.
+                return Some((2, 0, 10));
+            }
         }
         if self.tactics.is_none() || !self.settlement_enabled() {
             return None;
@@ -1021,10 +1038,13 @@ impl<'a> World<'a> {
 
     pub(super) fn monster_bash_at(&mut self, index: usize, p: Point, now: u64) -> bool {
         if self.monsters_meet_vehicles() && self.blocking_vehicle(p).is_some() {
-            return self
-                .monster_definition(self.zombies[index].kind)
-                .is_some_and(|def| def.bashing_strength() > 0)
-                && self.bash_vehicle(index, p, now);
+            let allowed = if self.in_wave(gates::MONSTER_SHIPBOARD) {
+                self.monster_bash_force(index, p).is_some()
+            } else {
+                self.monster_definition(self.zombies[index].kind)
+                    .is_some_and(|def| def.bashing_strength() > 0)
+            };
+            return allowed && self.bash_vehicle(index, p, now);
         }
         let Some((force, min, _)) = self.monster_bash_force(index, p) else {
             return false;
