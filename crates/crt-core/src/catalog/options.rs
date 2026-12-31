@@ -32,7 +32,7 @@ pub fn world_default(name: &str) -> Option<OptionValue> {
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
-const APPLIED: [&str; 34] = [
+const APPLIED: [&str; 38] = [
     "BALANCED_MUTATIONS",
     "CBM_SLOTS_ENABLED",
     "DISABLE_ROBOT_RESPONSE",
@@ -54,7 +54,11 @@ const APPLIED: [&str; 34] = [
     "NO_NPC_FOOD",
     "NO_VITAMINS",
     "NPC_HEALING_RATE",
+    "PATHFINDING_ALPHA_DEFAULT",
+    "PATHFINDING_DEFAULT_IS_OVERRIDE",
     "PATHFINDING_H_COEFF_DEFAULT",
+    "PATHFINDING_MAX_F_COEFF_DEFAULT",
+    "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
     "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
     "PATHFINDING_RANGE_MULT",
     "PLAYER_BASE_STAMINA_BURN_RATE",

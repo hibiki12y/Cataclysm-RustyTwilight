@@ -366,7 +366,11 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
         "NO_NPC_FOOD",
         "NO_VITAMINS",
         "NPC_HEALING_RATE",
+        "PATHFINDING_ALPHA_DEFAULT",
+        "PATHFINDING_DEFAULT_IS_OVERRIDE",
         "PATHFINDING_H_COEFF_DEFAULT",
+        "PATHFINDING_MAX_F_COEFF_DEFAULT",
+        "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
         "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
         "PATHFINDING_RANGE_MULT",
         "RESTOCK_DELAY_MULT",
@@ -613,16 +617,7 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
         modded.magic_hash(|_| true).unwrap()
     );
     assert!(names(&core, &[]).is_empty());
-    assert_eq!(
-        names(&modded, &[]),
-        [
-            "PATHFINDING_ALPHA_DEFAULT",
-            "PATHFINDING_DEFAULT_IS_OVERRIDE",
-            "PATHFINDING_MAX_F_COEFF_DEFAULT",
-            "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
-            "VEHICLE_GUN_RECOIL_FACTOR",
-        ]
-    );
+    assert_eq!(names(&modded, &[]), ["VEHICLE_GUN_RECOIL_FACTOR"]);
 }
 
 /// The amounts of map items read the global rate and one rate for each item

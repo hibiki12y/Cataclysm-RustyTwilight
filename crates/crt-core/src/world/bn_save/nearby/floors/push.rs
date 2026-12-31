@@ -1,6 +1,6 @@
 //! game::find_stairs returns aligned stairs before its occupancy prompt.
 //! Only an offset stair needs the rider's consent to pass a hostile.
-use super::{Vertical, World};
+use super::{gates, Vertical, World, MOVES_PER_TURN};
 use crate::{world::items::has_flag, MonsterAttitude, Point};
 use anyhow::{ensure, Context, Result};
 
@@ -31,7 +31,7 @@ pub struct NativeStairPush {
     #[serde(skip)]
     occupant: Occupant,
     #[serde(skip)]
-    mount: (String, usize, String),
+    mount: Option<(String, usize, String)>,
     #[serde(skip)]
     clock: u64,
 }
@@ -46,7 +46,7 @@ impl World<'_> {
     fn safe_stair_push(&self, id: &str, p: Point) -> bool {
         let map = &self.zones.parked[id].map;
         map.at(p).is_some_and(|cell| {
-            self.can_ride_on(cell)
+            (self.ridden_animal().is_none() || self.can_ride_on(cell))
                 && ![
                     "NO_FLOOR",
                     "DEEP_WATER",
@@ -63,7 +63,10 @@ impl World<'_> {
     }
 
     fn stair_push_plan(&self, dir: Vertical) -> Option<(NativeStairPush, String, Point)> {
-        let mount = self.ridden_animal()?;
+        let mount = self.ridden_animal();
+        if mount.is_none() && !self.in_wave(gates::W_HOSTILE_STAIRS_ON_FOOT) {
+            return None;
+        }
         let (id, at) = self.native_passage(dir)?;
         let zone = self.zones.parked.get(&id)?;
         let (blocker, occupant) = if let Some(n) = self.npc_in_zone(&id, at) {
@@ -98,8 +101,15 @@ impl World<'_> {
         let to = self
             .stair_neighbors(&id, at)
             .find(|&p| self.safe_stair_push(&id, p))?;
-        let (home, slot) = self.monster_origin(mount);
-        let moves = 20;
+        let mount = mount.map(|m| {
+            let (home, slot) = self.monster_origin(m);
+            (home.to_owned(), slot, m.kind.id().to_owned())
+        });
+        let moves = if mount.is_some() {
+            20
+        } else {
+            MOVES_PER_TURN + 20
+        };
         let preview = NativeStairPush {
             blocker,
             from: self.map.absolute_position(self.player)?,
@@ -108,7 +118,7 @@ impl World<'_> {
             moves,
             elapsed_moves: self.elapsed_cost(moves),
             occupant,
-            mount: (home.to_owned(), slot, mount.kind.id().to_owned()),
+            mount,
             clock: self.elapsed_moves,
         };
         Some((preview, id, to))
@@ -152,8 +162,14 @@ impl World<'_> {
             );
         }
         let mut next = self.clone();
-        next.transfer_mount(&id, None, to)?;
-        next.advance_travel(current.elapsed_moves)?;
+        if current.mount.is_some() {
+            next.transfer_mount(&id, None, to)?;
+            next.advance_travel(current.elapsed_moves)?;
+        } else {
+            next.enter_zone_at(&id, None, to)?;
+            next.advance_time(current.elapsed_moves)?;
+            next.follow_trail();
+        }
         *self = next;
         Ok(())
     }

@@ -12,6 +12,10 @@ pub(in crate::world) struct PathfindingTuning {
     pub h_coeff: f64,
     pub mob_penalty: f64,
     pub range_mult: f64,
+    pub alpha: f64,
+    pub override_default: bool,
+    pub max_f_coeff: f64,
+    pub max_f_uses_max_dist: bool,
 }
 
 impl World<'_> {
@@ -110,9 +114,37 @@ impl World<'_> {
             .number("PATHFINDING_RANGE_MULT")
             .unwrap_or(1.0)
             .clamp(0.25, 2.0);
+        let extra = self.in_wave(gates::PATHFINDING_STOCKFISH_OPTIONS);
+        let alpha = if extra {
+            opts.number("PATHFINDING_ALPHA_DEFAULT")
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let override_default = extra
+            && opts
+                .bool("PATHFINDING_DEFAULT_IS_OVERRIDE")
+                .unwrap_or(false);
+        let max_f_coeff = if extra {
+            opts.number("PATHFINDING_MAX_F_COEFF_DEFAULT")
+                .unwrap_or(2.5)
+        } else {
+            2.5
+        };
+        let max_f_uses_max_dist = if extra {
+            opts.bool("PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST")
+                .unwrap_or(true)
+        } else {
+            true
+        };
         if (h_coeff - 1.0).abs() < f64::EPSILON
             && mob_penalty.abs() < f64::EPSILON
             && (range_mult - 1.0).abs() < f64::EPSILON
+            && (alpha - 1.0).abs() < f64::EPSILON
+            && !override_default
+            && (max_f_coeff - 2.5).abs() < f64::EPSILON
+            && max_f_uses_max_dist
         {
             return None;
         }
@@ -120,6 +152,10 @@ impl World<'_> {
             h_coeff,
             mob_penalty,
             range_mult,
+            alpha,
+            override_default,
+            max_f_coeff,
+            max_f_uses_max_dist,
         })
     }
 }
@@ -164,6 +200,10 @@ mod tests {
             h_coeff: 1.0,
             mob_penalty: 4.0,
             range_mult: 1.0,
+            alpha: 1.0,
+            override_default: false,
+            max_f_coeff: 2.5,
+            max_f_uses_max_dist: true,
         };
         w.spawn_enemy(Point { x: 6, y: 3 }, crate::ZombieKind::Basic)
             .unwrap();
@@ -175,5 +215,79 @@ mod tests {
             .unwrap();
         let terrain = w.monster_step_cost(&chaser, chaser.position, next).unwrap();
         assert_eq!(cost, terrain);
+    }
+
+    /// Checks: the 4 remaining `pathfinding_stockfish` options activate
+    /// `pathfinding_tuning` in-wave, enforce `max_f_coeff` (with or without
+    /// `max_dist`), and stay inert on pre-gate `0.241.0`. Why: `#407`.
+    /// How: build a custom-option catalog and test both `pathfinding_tuning`
+    /// and a tight `PATHFINDING_MAX_F_COEFF_DEFAULT` on `pursuit_step_tuned`.
+    #[test]
+    fn remaining_pathfinding_stockfish_options_apply_in_wave() {
+        use crate::Catalog;
+        use serde_json::json;
+        let base = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"EXTERNAL_OPTION","name":"PATHFINDING_DEFAULT_IS_OVERRIDE","stype":"bool","value":true},
+            {"type":"EXTERNAL_OPTION","name":"PATHFINDING_ALPHA_DEFAULT","stype":"float","value":0.8},
+            {"type":"EXTERNAL_OPTION","name":"PATHFINDING_MAX_F_COEFF_DEFAULT","stype":"float","value":-1.0},
+            {"type":"EXTERNAL_OPTION","name":"PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST","stype":"bool","value":false}
+        ]);
+        let cat = Catalog::from_json(&base.to_string()).unwrap();
+        assert!(cat.options().without_effect(&[]).next().is_none());
+
+        let floor = Cell {
+            terrain: cat.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(&cat, 12, 8, vec![floor; 96]),
+            Point { x: 1, y: 3 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&cat)).unwrap();
+        let tuning = w.pathfinding_tuning().expect("stockfish options active");
+        assert!(tuning.override_default);
+        assert!((tuning.alpha - 0.8).abs() < f64::EPSILON);
+        assert!((tuning.max_f_coeff + 1.0).abs() < f64::EPSILON);
+        assert!(!tuning.max_f_uses_max_dist);
+
+        // On pre-gate 0.241.0, the 4 new options remain inert.
+        let mut old = World::new(
+            Map::from_cells(&cat, 12, 8, vec![floor; 96]),
+            Point { x: 1, y: 3 },
+        )
+        .unwrap();
+        old.enable_wave(Wave::of_release("0.241.0").unwrap())
+            .unwrap();
+        old.set_survivor(Survivor::new(&cat)).unwrap();
+        assert_eq!(old.pathfinding_tuning(), None);
+
+        // Tight max_f_coeff with max_f_uses_max_dist = false caps exploration.
+        let mut tight = floor_world(Wave::CURRENT);
+        tight
+            .spawn_enemy(Point { x: 6, y: 3 }, crate::ZombieKind::Basic)
+            .unwrap();
+        let chaser = tight.zombies[0].clone();
+        let blocked = PathfindingTuning {
+            h_coeff: 1.0,
+            mob_penalty: 0.0,
+            range_mult: 1.0,
+            alpha: 1.0,
+            override_default: false,
+            max_f_coeff: 0.5,
+            max_f_uses_max_dist: false,
+        };
+        assert!(tight
+            .pursuit_step_tuned(&chaser, Point { x: 1, y: 3 }, blocked)
+            .is_none());
+        let unlimited = PathfindingTuning {
+            max_f_coeff: -1.0,
+            ..blocked
+        };
+        assert!(tight
+            .pursuit_step_tuned(&chaser, Point { x: 1, y: 3 }, unlimited)
+            .is_some());
     }
 }

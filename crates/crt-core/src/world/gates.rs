@@ -46,9 +46,10 @@
 // Release 0.243.0 ended at da1708a3c6ce74b54843d01338a216bca98d445d.
 // Release 0.244.0 ended at 699f181d4aede2ac2cc5cec5c47c74133455093c.
 // Release 0.245.0 ended at 5520d53f3c4c4da0177d4c12b6d502ed1becb5df.
+// Release 0.246.0 ended at 2b4aad3538724189784f518685bf9782be1158e0.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 39;
+pub const OPEN: u16 = 40;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -313,6 +314,7 @@ pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
 pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
 pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
+pub const PATHFINDING_STOCKFISH_OPTIONS: u16 = OPEN; // #407 remaining 4 pathfinding_stockfish options
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
@@ -458,6 +460,7 @@ pub const W_FLUID_FIXTURES: u16 = 3; // W15
 pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
+pub const W_HOSTILE_STAIRS_ON_FOOT: u16 = OPEN; // push past hostile NPC/monster blocking stairs on foot (#386)
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill
