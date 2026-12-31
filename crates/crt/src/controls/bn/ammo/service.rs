@@ -77,6 +77,7 @@ enum Task {
     Store,
     FillBandolier,
     InsertCell,
+    ReloadTool,
     RemoveCell,
     Refill,
     Pour,
@@ -96,6 +97,7 @@ impl Task {
             Self::Store => ("넣기", "Holster"),
             Self::FillBandolier => ("채우기", "Store rounds"),
             Self::InsertCell => ("전원 또는 연료 장착", "Insert battery or tank"),
+            Self::ReloadTool => ("재장전", "Reload"),
             Self::RemoveCell => ("전원 또는 연료 분리", "Remove battery or tank"),
             Self::Refill => ("한 단위 채우기", "Refill one portion"),
             Self::Pour => ("한 단위 따르기", "Pour one portion"),
@@ -163,6 +165,11 @@ fn targets(world: &World, reload: bool) -> Vec<Target> {
         };
         if reload && world.can_load_tool_cell(it.id) {
             target.task = Task::InsertCell;
+        } else if reload && world.can_reload_embedded_tool(it.id) {
+            let charges = world.tool_charges(it.id).unwrap_or(0);
+            let capacity = world.tool_capacity(it.id);
+            target.capacity = format!("{charges}/{capacity}");
+            target.task = Task::ReloadTool;
         } else if let Some((_, cell, moves)) = removable {
             target.task = Task::RemoveCell;
             target.contents = Some(cell);
@@ -304,6 +311,13 @@ fn sources(world: &World, target: &Target) -> Vec<Source> {
                     source.moves = Some(moves);
                     source.insert = true;
                 }
+                Task::ReloadTool => {
+                    let (available, qty, moves) = world.embedded_tool_offer(target.id, it.id)?;
+                    source.contents = world.contents(it.id).map(|stack| stack.kind);
+                    source.rounds = Some(u32::from(available));
+                    source.quantity = qty;
+                    source.moves = Some(moves);
+                }
                 Task::Refill | Task::Pour => {
                     let (from, to) = if target.task == Task::Refill {
                         (it.id, target.id)
@@ -437,7 +451,7 @@ fn source_page(
     list.empty = Some(
         match target.task {
             Task::Select => lang.text("호환되는 탄약이 없습니다.", "No compatible ammunition."),
-            Task::Load => lang.text(
+            Task::Load | Task::ReloadTool => lang.text(
                 "맞는 탄약이나 탄창이 없습니다.",
                 "No compatible ammunition or magazines.",
             ),
@@ -592,6 +606,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
         Task::InsertCell => {
             world.load_tool_cell(id, other.context("choose a cell")?)?;
         }
+        Task::ReloadTool => {
+            world.reload_embedded_tool(id, other.context("choose ammo or fuel")?, quantity)?;
+        }
         Task::RemoveCell => {
             world.unload_tool_cell(id)?;
         }
@@ -620,7 +637,11 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
             return Ok(Step::Then(After::Map));
         }
     }
-    if matches!(target.task, Task::Load | Task::InsertCell) && !selected {
+    if matches!(
+        target.task,
+        Task::Load | Task::InsertCell | Task::ReloadTool
+    ) && !selected
+    {
         let message = reloaded(world, target.kind, single, false);
         game.tell(message);
         return Ok(Step::Then(After::Map));
@@ -641,7 +662,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Ste
             format!("{ko}에 넣었습니다 ({elapsed}초)."),
             format!("You stow the item in your {en} ({elapsed}s)."),
         ),
-        Task::Load | Task::FillBandolier | Task::InsertCell => (
+        Task::Load | Task::FillBandolier | Task::InsertCell | Task::ReloadTool => (
             format!("{ko} 장전 완료 ({elapsed}초)."),
             format!("You reload your {en} ({elapsed}s)."),
         ),
