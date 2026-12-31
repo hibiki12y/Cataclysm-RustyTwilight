@@ -409,6 +409,84 @@ fn makeshift_bandage_works_in_treatment_menu_and_consumes_one_charge() {
     assert_eq!(session.mission.world.bandage_count(), 2);
 }
 
+/// Checks: a wielded `bandages_makeshift` pack is counted in `bandage_count()`
+/// and `f` (`TREAT WOUNDS`) before and after reload, omits the empty warning,
+/// decrements from 3 to 2 on treatment, and excludes ground packs.
+/// Why: #351 showed `Bandages × 0` / `No bandages left.` while wielding a pack
+/// that still treated bleeding via `in_bag_or_hand`.
+/// How: place a ground pack (excluded), give and wield a carried pack via the
+/// carried list, reload with `f` open, check KO/EN frames, and treat `LegL`.
+#[test]
+fn held_makeshift_bandage_counts_in_treatment_menu() {
+    let (data, maps) = populated_catalog();
+    let game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let mut session = Session::new(game);
+    session
+        .mission
+        .world
+        .injure_with(BodyPart::LegL, 18, InjuryKind::Cut)
+        .unwrap();
+    let tile = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| session.mission.world.player().neighbor(d))
+        .find(|&p| session.mission.world.can_drop_at(p))
+        .unwrap();
+    session
+        .mission
+        .world
+        .place_single_by_id(tile, "bandages_makeshift")
+        .unwrap();
+    assert_eq!(session.mission.world.bandage_count(), 0);
+
+    let makeshift = session
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_kind("bandages_makeshift")
+        .unwrap();
+    let id = session.mission.world.give_starting_item(makeshift).unwrap();
+    session.replay(&format!(";{id}xf")).unwrap();
+    assert_eq!(session.mission.world.weapon_instance(), Some(id));
+    assert_eq!(session.mode, Mode::Treat);
+    assert_eq!(session.mission.world.bandage_count(), 3);
+
+    let bytes = crate::checkpoint::encode(data, &session).unwrap();
+    let mut reloaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(reloaded.mode, Mode::Treat);
+    assert_eq!(reloaded.mission.world.bandage_count(), 3);
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&reloaded, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("붕대 × 3", "Bandages × 3")),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(lang.text("붕대가 없습니다.", "No bandages left.")),
+            "{screen}"
+        );
+    }
+
+    reloaded.key('5').unwrap();
+    assert_eq!(reloaded.mission.world.pack_charges(id), Some(2));
+    assert_eq!(reloaded.mission.world.bandage_count(), 2);
+    reloaded.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&reloaded, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("붕대 × 2", "Bandages × 2")),
+            "{screen}"
+        );
+    }
+}
+
 /// Checks: plain crafting rags are never counted or used as bandages in `f`,
 /// and closed-wave `0.209.0` campaigns keep selecting only `Item::Bandage`.
 /// Why: guards against `rag` (`bandage_power == 0, bleed == 0.5`) hijacking
