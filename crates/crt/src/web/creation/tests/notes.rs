@@ -265,3 +265,29 @@ fn the_switches_of_the_map_change_both_screens() {
     assert_ne!(glyphs(&before), glyphs(&after));
     assert_eq!(tiles(&reload(&game), Language::En), after);
 }
+
+/// What: opening `auto_notes` (`Esc -> 4`) and toggling auto notes works in
+/// both English and Korean without tripping `action_letter`. Why: #292
+/// panicked the server on uppercase `S`/`E`/`D` action keys. How: open the
+/// `auto_notes` panel, inspect its action keys, and press `t` twice.
+#[test]
+fn auto_notes_manager_opens_and_switches_without_panicking() {
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Panel {
+            id: "auto_notes".into(),
+        },
+        &mut game,
+    );
+    for language in [Language::En, Language::Ko] {
+        let list = crate::view::panels::current(&game, language).unwrap();
+        let keys: Vec<_> = list.actions.iter().filter_map(|a| a.key).collect();
+        assert_eq!(keys, vec!['e', 'd', 't']);
+    }
+    assert!(!game.scenario_controls.auto_notes.off);
+    table.press(Input::Char('t'), &mut game);
+    assert!(game.scenario_controls.auto_notes.off);
+    table.press(Input::Char('t'), &mut game);
+    assert!(!game.scenario_controls.auto_notes.off);
+}
