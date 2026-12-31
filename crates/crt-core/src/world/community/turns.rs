@@ -168,7 +168,10 @@ impl World<'_> {
         cost: &mut u32,
         reach: bool,
     ) -> Outcome {
-        let from_afar = reach.then(|| distance(self.player, target));
+        let from_afar = reach.then(|| {
+            let (dx, dy) = self.melee_delta(target);
+            dx.abs().max(dy.abs()) as u16
+        });
         if self
             .martial_weapon(self.weapon())
             .and_then(|kind| self.attack_on_a_person(kind, from_afar))

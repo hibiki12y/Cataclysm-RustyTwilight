@@ -996,6 +996,7 @@ fn aim_at(game: &mut Session, x: u16, y: u16) {
         target: Point { x, y },
         thrown: None,
         reach: false,
+        offset: None,
     });
 }
 

@@ -113,6 +113,7 @@ fn pets_are_manual_targets_only() {
                     target: enemy,
                     thrown,
                     reach: false,
+                    offset: None,
                 }
             );
         }
@@ -547,6 +548,7 @@ fn a_neutral_throw_requires_consent_outside_scenarios() {
         target,
         thrown: Some(rock),
         reach: false,
+        offset: None,
     };
     game.aim = Some(cursor);
     let moves = game.mission.world.elapsed_moves();
@@ -739,6 +741,7 @@ fn a_long_weapon_aims_at_any_square() {
             target: at,
             thrown: None,
             reach: true,
+            offset: None,
         };
         assert_eq!(game.aim, Some(cursor));
         assert!(game.commands().is_empty());

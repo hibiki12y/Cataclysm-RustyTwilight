@@ -1195,6 +1195,7 @@ fn aim_info_hides_unseen_monster_and_watcher_redacts_seed_with_new_fields() {
         target: hidden_at,
         thrown: None,
         reach: false,
+        offset: None,
     });
     let mut snap = crate::view::snapshot::Snapshot::new(
         &game,

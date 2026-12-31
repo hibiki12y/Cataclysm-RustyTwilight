@@ -834,6 +834,7 @@ impl<'a> Session<'a> {
                     target,
                     thrown: None,
                     reach: false,
+                    offset: None,
                 }
                 .write_selection(&self.mission.world, &mut self.commands);
                 // A blocked shot may be the last command in an older save.
@@ -846,12 +847,21 @@ impl<'a> Session<'a> {
                 target,
                 thrown: Some(id),
                 reach: false,
+                offset: None,
             }
             .write_selection(&self.mission.world, &mut self.commands),
             Action::ReachAt { target, .. } => AimCursor {
                 target,
                 thrown: None,
                 reach: true,
+                offset: None,
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
+            Action::ReachOffset { offset, .. } => AimCursor {
+                target: self.mission.world.player(),
+                thrown: None,
+                reach: true,
+                offset: Some(offset),
             }
             .write_selection(&self.mission.world, &mut self.commands),
             Action::Pickup(id) | Action::EquipPickup(id, _) => {
@@ -1070,6 +1080,7 @@ impl<'a> Session<'a> {
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
                 | Action::ReachAt { .. }
+                | Action::ReachOffset { .. }
                 | Action::EquipPickup(..)
                 | Action::Wield(_)
                 | Action::Wear(_)

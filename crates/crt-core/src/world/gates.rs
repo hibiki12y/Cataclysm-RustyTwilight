@@ -134,6 +134,7 @@ pub const COMBAT_CROWDS: u16 = 5; // births of special attacks
 pub const COMBAT_DEPLOYERS: u16 = 3; // C09
 pub const COMBAT_DISABLING_AMMO: u16 = 3; // C21
 pub const COMBAT_EDGE_MELEE: u16 = 3; // Scenario borders
+pub const COMBAT_EDGE_REACH: u16 = OPEN; // reach.rs, edges.rs: cross-border reach weapon attacks (#234)
 pub const COMBAT_EMP_MACHINES: u16 = 3; // C02
 pub const COMBAT_FLAMING_WEAPONS: u16 = 3; // C15
 pub const COMBAT_FLASH_AND_GAS: u16 = 3; // C02

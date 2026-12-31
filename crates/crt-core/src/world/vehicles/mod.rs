@@ -625,6 +625,35 @@ impl World<'_> {
                 .is_some_and(|t| t.mask & vision::TILE_BARRIER != 0)
         })
     }
+    /// Check vehicle barriers on either the active map or a parked neighbor zone.
+    pub(in crate::world) fn vehicle_obstacle_in(&self, zone: &str, p: Point) -> bool {
+        if zone == self.active_zone() {
+            return self.vehicle_obstacle(p);
+        }
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        self.vehicles().any(|v| {
+            v.zone == zone
+                && v.mount_at(p)
+                    .is_some_and(|mount| v.barrier(&fleet.data, mount).is_some())
+        })
+    }
+    /// Check diagonal vehicle-wall closure on either the active map or a parked neighbor zone.
+    pub(in crate::world) fn vehicle_closes_in(
+        &self,
+        zone: &str,
+        walls: [Point; 2],
+        step: [Point; 2],
+    ) -> bool {
+        if zone == self.active_zone() {
+            return self.vehicle_closes(walls, step);
+        }
+        self.fleet.as_ref().is_some_and(|f| {
+            self.vehicles()
+                .any(|v| v.zone == zone && v.closes(&f.data, walls, step))
+        })
+    }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         if flag == "BOARDABLE" {
             return self.fleet.as_ref().is_some_and(|f| {

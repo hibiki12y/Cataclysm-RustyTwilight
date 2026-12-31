@@ -22,6 +22,8 @@ mod practice;
 mod projectile;
 pub(in crate::world) use projectile::ResidentShot;
 mod reach;
+#[cfg(test)]
+pub(in crate::world) use reach::signed_line;
 mod reactions;
 mod strikes;
 mod targets;

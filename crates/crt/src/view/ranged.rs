@@ -26,6 +26,8 @@ pub(super) struct Sight {
     turret: Option<TurretSight>,
     /// The long weapon in the hands takes the place of a gun.
     reach: bool,
+    /// Signed offset from the survivor when a reach cursor extends across a border.
+    offset: Option<[i16; 2]>,
 }
 
 /// What the map cursor of the turret list is aiming.
@@ -155,15 +157,23 @@ impl Sight {
             target,
             thrown,
             reach,
+            offset,
         } = cursor;
         // The core names only what the survivor can see on the way.
         let line = if reach {
-            world.reach_line(target)
+            if let Some(off) = offset {
+                world.reach_line_offset(off)
+            } else {
+                world.reach_line(target)
+            }
         } else {
             world.shot_line(target)
         };
         let preview = match thrown {
-            _ if reach => reach_preview(world, target, &line),
+            _ if reach => match offset {
+                Some(off) => world.reach_preview_offset(off, &line),
+                None => reach_preview(world, target, &line),
+            },
             Some(id) => world.throw_preview(id, target),
             None => world.shot_preview(target),
         };
@@ -175,6 +185,7 @@ impl Sight {
             thrown,
             turret: None,
             reach,
+            offset,
         }
     }
 
@@ -220,6 +231,7 @@ impl Sight {
             preview: preview.map_err(|_| Outcome::OutOfRange),
             thrown: None,
             reach: false,
+            offset: None,
         }
     }
 
@@ -984,7 +996,17 @@ impl View {
                     tr("조준 · 일시 정지", "AIM · PAUSED")
                 },
             ),
-            format!("X  ({},{})", target.x, target.y),
+            format!(
+                "X  ({},{})",
+                match sight.offset {
+                    Some(off) => i32::from(world.player().x) + i32::from(off[0]),
+                    None => i32::from(target.x),
+                },
+                match sight.offset {
+                    Some(off) => i32::from(world.player().y) + i32::from(off[1]),
+                    None => i32::from(target.y),
+                },
+            ),
         ];
         if sight.reach {
             if let Some(kind) = world.weapon() {
@@ -1214,7 +1236,32 @@ impl View {
             }
         }
         // Never reveal a creature behind an opaque tile through the sight.
-        if let Some(monster) = world
+        if let Some(off) = sight.offset {
+            match world.reach_target_offset(off) {
+                Some(crt_core::EdgeSubject::Monster { monster, .. }) => {
+                    let (symbol, tint, name) = self.live_monster(game, monster);
+                    rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));
+                    rows.push(format!("HP {}", monster.hp));
+                }
+                Some(crt_core::EdgeSubject::Resident(npc)) => {
+                    let name = self.language.resident_name(world, &npc.name);
+                    let (tint, name) = if npc.hostile {
+                        (DANGER, name.to_owned())
+                    } else {
+                        (AMBER, format!("! {name}"))
+                    };
+                    rows.push(self.paint(tint, label(&name)));
+                    rows.push(format!("HP {}", npc.hp));
+                }
+                None if world
+                    .reach_neighbor_at(off)
+                    .is_some_and(|(id, at)| !world.parked_square_seen(&id, at)) =>
+                {
+                    rows.push(self.paint(DIM, tr("보이지 않음", "Out of sight")));
+                }
+                None => {}
+            }
+        } else if let Some(monster) = world
             .monsters()
             .iter()
             .find(|monster| monster.position == target && world.can_see_monster(monster))

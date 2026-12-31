@@ -21,6 +21,62 @@ pub struct AimCursor {
     /// The square is for the long weapon in the hands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reach: bool,
+    /// Signed `[dx, dy]` offset from the survivor when a reach cursor extends
+    /// across a scenario border onto a parked neighbor. `target` stays clamped
+    /// to the active map edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[i16; 2]>,
+}
+
+fn clamped_edge(world: &World, offset: [i16; 2]) -> Point {
+    let here = world.player();
+    let w = i32::from(world.map().width()).saturating_sub(1);
+    let h = i32::from(world.map().height()).saturating_sub(1);
+    let ax = (i32::from(here.x) + i32::from(offset[0])).clamp(0, w);
+    let ay = (i32::from(here.y) + i32::from(offset[1])).clamp(0, h);
+    Point {
+        x: ax as u16,
+        y: ay as u16,
+    }
+}
+
+fn direction_delta(dir: Direction) -> (i32, i32) {
+    use Direction::*;
+    match dir {
+        North => (0, -1),
+        NorthEast => (1, -1),
+        East => (1, 0),
+        SouthEast => (1, 1),
+        South => (0, 1),
+        SouthWest => (-1, 1),
+        West => (-1, 0),
+        NorthWest => (-1, -1),
+    }
+}
+
+fn signed_steps(from: [i32; 2], to: [i32; 2]) -> impl Iterator<Item = Direction> {
+    let (mut x, mut y) = (from[0], from[1]);
+    let (dx, dy) = (to[0] - x, to[1] - y);
+    let (sx, sy) = (dx.signum(), dy.signum());
+    let (dx, dy) = (dx.abs(), dy.abs());
+    let mut error = 0;
+    let steps = if from == to { 0 } else { dx.max(dy) };
+    (0..steps).map(move |_| {
+        let advance_both = dx == dy || error > 0;
+        let step_x = if dx > dy || advance_both { sx } else { 0 };
+        let step_y = if dy > dx || advance_both { sy } else { 0 };
+        x += step_x;
+        y += step_y;
+        if advance_both {
+            error -= dx.max(dy);
+        }
+        error += dx.min(dy);
+        let _ = (x, y);
+        Direction::ALL
+            .into_iter()
+            .find(|&dir| direction_delta(dir) == (step_x, step_y))
+            .expect("adjacent cursor steps")
+    })
 }
 
 fn attitude(monster: &Monster<'_>, here: Point) -> MonsterAttitude {
@@ -122,13 +178,70 @@ fn targets(world: &World, cursor: AimCursor) -> Vec<Point> {
     targets.into_iter().map(|(at, _)| at).collect()
 }
 
+fn reach_targets(world: &World, cursor: AimCursor) -> Vec<(Point, Option<[i16; 2]>)> {
+    let here = world.player();
+    let scenario = world.scenario_origin().is_some();
+    let mut ranked: Vec<_> = targets(world, cursor)
+        .into_iter()
+        .map(|at| {
+            let hostile = if scenario {
+                match subject(world, at) {
+                    Some(Subject::Monster { .. }) => world
+                        .monsters()
+                        .iter()
+                        .any(|m| m.position == at && attitude(m, here) == MonsterAttitude::Attack),
+                    Some(Subject::Resident { hostile, .. }) => hostile,
+                    None => false,
+                }
+            } else {
+                false
+            };
+            let dx = i64::from(at.x) - i64::from(here.x);
+            let dy = i64::from(at.y) - i64::from(here.y);
+            (
+                !hostile,
+                dx * dx + dy * dy,
+                i32::from(at.y),
+                i32::from(at.x),
+                at,
+                None,
+            )
+        })
+        .collect();
+    for (off, hostile) in world.edge_reach_targets() {
+        let dx = i64::from(off[0]);
+        let dy = i64::from(off[1]);
+        ranked.push((
+            !hostile,
+            dx * dx + dy * dy,
+            i32::from(here.y) + i32::from(off[1]),
+            i32::from(here.x) + i32::from(off[0]),
+            clamped_edge(world, off),
+            Some(off),
+        ));
+    }
+    ranked.sort_unstable_by_key(|&(nh, d2, y, x, _, _)| (nh, d2, y, x));
+    ranked
+        .into_iter()
+        .map(|(_, _, _, _, at, off)| (at, off))
+        .collect()
+}
+
 impl AimCursor {
     fn initial(world: &World, thrown: Option<u64>, reach: bool) -> Self {
         let mut cursor = Self {
             target: world.player(),
             thrown,
             reach,
+            offset: None,
         };
+        if reach && thrown.is_none() {
+            if let Some((at, off)) = reach_targets(world, cursor).first().copied() {
+                cursor.target = at;
+                cursor.offset = off;
+            }
+            return cursor;
+        }
         let visible = targets(world, cursor);
         let previous = world.aim_target().filter(|at| {
             thrown.is_none()
@@ -148,6 +261,9 @@ impl AimCursor {
             && world.map().at(self.target).is_some()
             && self.thrown.map_or(true, |id| world.can_throw(id))
             && (!self.reach || self.thrown.is_none() && world.reaches_squares())
+            && self.offset.map_or(true, |off| {
+                self.reach && self.thrown.is_none() && world.reach_neighbor_at(off).is_some()
+            })
     }
 
     /// The BN browser sends 'z' for regular aim because old replays use
@@ -171,6 +287,15 @@ impl AimCursor {
 
     /// A visible enemy stands on the square.
     pub(super) fn at_enemy(self, world: &World) -> bool {
+        if let Some(off) = self.offset {
+            return match world.reach_target_offset(off) {
+                Some(crt_core::EdgeSubject::Monster { attitude, .. }) => {
+                    attitude == MonsterAttitude::Attack
+                }
+                Some(crt_core::EdgeSubject::Resident(npc)) => npc.hostile,
+                None => false,
+            };
+        }
         match subject(world, self.target) {
             Some(Subject::Monster { .. }) => world.monsters().iter().any(|m| {
                 m.position == self.target && attitude(m, world.player()) == MonsterAttitude::Attack
@@ -181,6 +306,22 @@ impl AimCursor {
     }
 
     fn cycle(&mut self, world: &World, previous: bool) {
+        if self.reach && self.thrown.is_none() {
+            let visible = reach_targets(world, *self);
+            if visible.is_empty() {
+                return;
+            }
+            let current = (self.target, self.offset);
+            let index = visible.iter().position(|&item| item == current);
+            let next = match (index, previous) {
+                (None | Some(0), true) => visible.len() - 1,
+                (Some(index), true) => index - 1,
+                (None, false) => 0,
+                (Some(index), false) => (index + 1) % visible.len(),
+            };
+            (self.target, self.offset) = visible[next];
+            return;
+        }
         let visible = targets(world, *self);
         if visible.is_empty() {
             return;
@@ -193,6 +334,7 @@ impl AimCursor {
             (Some(index), false) => (index + 1) % visible.len(),
         };
         self.target = visible[next];
+        self.offset = None;
     }
 
     /// Encode the final destination using the same eight directions accepted
@@ -203,7 +345,24 @@ impl AimCursor {
         } else {
             commands.push(if self.reach { '/' } else { '*' });
         }
-        let mut from = Self::initial(world, self.thrown, self.reach).target;
+        let initial = Self::initial(world, self.thrown, self.reach);
+        if self.offset.is_some() || initial.offset.is_some() {
+            let here = world.player();
+            let to_abs = |c: &Self| match c.offset {
+                Some(off) => [
+                    i32::from(here.x) + i32::from(off[0]),
+                    i32::from(here.y) + i32::from(off[1]),
+                ],
+                None => [i32::from(c.target.x), i32::from(c.target.y)],
+            };
+            let from = to_abs(&initial);
+            let to = to_abs(self);
+            for direction in signed_steps(from, to) {
+                commands.push(step_key(direction));
+            }
+            return;
+        }
+        let mut from = initial.target;
         if from == self.target {
             return;
         }
@@ -298,6 +457,14 @@ impl Session<'_> {
                     }
                 }
                 if cursor.reach {
+                    if let Some(off) = cursor.offset {
+                        world.weapon_reaches_offset(off).then_some(())?;
+                        return Some(Attack {
+                            key,
+                            resident: world.non_enemy_target_offset(off)?,
+                            target: cursor.target,
+                        });
+                    }
                     world.weapon_reaches(cursor.target).then_some(())?;
                 } else {
                     match cursor.thrown {
@@ -378,7 +545,10 @@ impl Session<'_> {
                 return Ok(());
             }
             '[' | ']' => cursor.cycle(world, key == '['),
-            '0' if self.mission.scenario_world() => cursor.target = world.player(),
+            '0' if self.mission.scenario_world() => {
+                cursor.target = world.player();
+                cursor.offset = None;
+            }
             'm' if cursor.shoots() => {
                 self.mission.world.cycle_fire_mode()?;
                 // Selection is free. Record it independently of the live
@@ -442,9 +612,16 @@ impl Session<'_> {
             '.' => {
                 let action = if cursor.reach {
                     // The client has asked before this key.
-                    Action::ReachAt {
-                        target: cursor.target,
-                        resident: world.non_enemy_target(cursor.target),
+                    if let Some(offset) = cursor.offset {
+                        Action::ReachOffset {
+                            offset,
+                            resident: world.non_enemy_target_offset(offset),
+                        }
+                    } else {
+                        Action::ReachAt {
+                            target: cursor.target,
+                            resident: world.non_enemy_target(cursor.target),
+                        }
                     }
                 } else if let Some(id) = cursor.thrown {
                     Action::Throw {
@@ -461,12 +638,45 @@ impl Session<'_> {
                 let Some(direction) = direction_for_key(key) else {
                     bail!("move the cursor, use [ or ], confirm with . or cancel with *");
                 };
-                let next = cursor
-                    .target
-                    .neighbor(direction)
-                    .filter(|&next| world.map().at(next).is_some())
-                    .context("target outside the map")?;
-                cursor.target = next;
+                if cursor.reach {
+                    let (dx, dy) = direction_delta(direction);
+                    let here = world.player();
+                    let cur_off = cursor.offset.unwrap_or([
+                        (i32::from(cursor.target.x) - i32::from(here.x)) as i16,
+                        (i32::from(cursor.target.y) - i32::from(here.y)) as i16,
+                    ]);
+                    let next_off = [
+                        cur_off[0]
+                            .checked_add(dx as i16)
+                            .context("target outside the map")?,
+                        cur_off[1]
+                            .checked_add(dy as i16)
+                            .context("target outside the map")?,
+                    ];
+                    let ax = i32::from(here.x) + i32::from(next_off[0]);
+                    let ay = i32::from(here.y) + i32::from(next_off[1]);
+                    if (0..i32::from(world.map().width())).contains(&ax)
+                        && (0..i32::from(world.map().height())).contains(&ay)
+                    {
+                        cursor.target = Point {
+                            x: ax as u16,
+                            y: ay as u16,
+                        };
+                        cursor.offset = None;
+                    } else if world.reach_neighbor_at(next_off).is_some() {
+                        cursor.offset = Some(next_off);
+                        cursor.target = clamped_edge(world, next_off);
+                    } else {
+                        bail!("target outside the map");
+                    }
+                } else {
+                    let next = cursor
+                        .target
+                        .neighbor(direction)
+                        .filter(|&next| world.map().at(next).is_some())
+                        .context("target outside the map")?;
+                    cursor.target = next;
+                }
             }
         }
         self.aim = Some(cursor);
