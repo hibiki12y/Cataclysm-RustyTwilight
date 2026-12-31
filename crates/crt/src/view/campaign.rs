@@ -1480,8 +1480,8 @@ impl View {
             );
             lines.push(
                 tr(
-                    " 지도 닫고  G 출구 순환   > 선택한 출구로 자동 이동",
-                    " After closing map   G cycle exits   > auto-walk",
+                    " M/Esc 닫기   G 출구 순환   > 선택한 출구로 자동 이동",
+                    " M/Esc close   G cycle exits   > auto-walk",
                 )
                 .into(),
             );

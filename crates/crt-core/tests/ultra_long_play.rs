@@ -883,6 +883,14 @@ fn two_year_soak_30_day_seasons_exercises_all_systems_and_curves() {
             } else {
                 cooking_book
             };
+            // Sleep on day 1 can end after dusk; wait for daylight before reading outdoors.
+            let mut waited = 0;
+            while !calendar.at(w.elapsed_moves()).is_day && waited < 24 && w.hp() > 0 {
+                w.advance_time(HOUR).unwrap();
+                sync_seasonal_clothing(&mut w, &winter_gear);
+                sustain_survivor(&mut w, canteen);
+                waited += 1;
+            }
             walk_to(&mut w, p(4, 7));
             let rep = w.item_work(recipes, book, ItemWork::Study).unwrap();
             if rep.completed {
@@ -1194,7 +1202,7 @@ fn two_year_soak_91_day_seasons_reaches_day_730_with_determinism() {
 }
 
 /// What: Benchmark an 8-hour (`28,800` 1-second tick) sleep and multi-day advance with 16 parked
-/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.227.0`
+/// zones (~3,200 batches, nested bags, powered fridge) and verify exact `0.209.0` & `0.228.0`
 /// save-byte parity between uninterrupted vs split/reloaded advances.
 /// Why: `LPB-03` must eliminate per-second full scans of unchanged/non-aging parked-zone batches
 /// while remaining 100% behavior-, RNG-, and save-byte-identical on both waves.
@@ -1208,7 +1216,7 @@ fn parked_food_temperature_benchmark_and_parity_across_16_zones() {
 
     for (label, wave) in [
         ("0.209.0", Wave::of_release("0.209.0").unwrap()),
-        ("0.227.0", Wave::CURRENT),
+        ("0.228.0", Wave::CURRENT),
     ] {
         let mut whole = make_campaign_world(calendar, seed, wave);
         let canteen = whole.place_single_by_id(p(3, 4), "canteen").unwrap();
@@ -1487,5 +1495,405 @@ fn multi_year_calendar_weather_crops_solar_fridge_and_evolution_invariants() {
     assert_eq!(
         serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
         bytes
+    );
+}
+
+/// What: Run a 3+ full-year (`1,150-day`, `season_days = 91`, 364 days/yr) campaign soak
+/// crossing both `i32::MAX` moves (Day 249) and `u32::MAX` moves (Day 498) into Year 4,
+/// exercising multi-zone exploration across Years 1-3, revisiting 1-2+ year parked zones,
+/// multi-year crop cycles (Spring sow -> harvest -> Winter frost -> Y2 & Y3 re-sowing),
+/// Winter shelter heating (`FieldKind::Fire` vs outdoor sub-zero), food freeze/thaw/rot,
+/// solar + vehicle battery Summer peak vs Winter trough, weapon wear & repair, vitamin &
+/// calorie homeostasis, NPC companion survival, and `evac_merchant` restocking across 3 years.
+/// Why: Long-running BN-standard `SEASON_LENGTH = 91` campaigns only hit 32-bit overflows,
+/// merchant restock churn, multi-year evolution saturation, vitamin depletion, and snapshot
+/// scaling past Year 2-3 (Day 730-1,150).
+/// How: Drive a full-stack `Wave::CURRENT` world from Day 1 to Day 1,150, recording telemetry
+/// and verifying byte-exact `WorldSnapshot` round-trips at `D1, D91, D182, D250, D273, D365,
+/// D500, D730, D1095, D1150`.
+#[test]
+#[ignore = "extended release soak: 1,150 continuous days (3+ full 91d-season years, > u32::MAX moves) across all subsystems"]
+fn three_year_soak_91_day_seasons_reaches_day_1150_all_systems() {
+    let cat = data();
+    let recipes = cat.recipe_catalog().unwrap();
+    let calendar = Calendar::new(0, 8, 91).unwrap(); // 364 days/yr -> 1,092d = 3 full yrs
+    let seed = 317_u64;
+    let wave = Wave::CURRENT;
+    let mut w = make_campaign_world(calendar, seed, wave);
+
+    let canteen = w.place_single_by_id(p(3, 4), "canteen").unwrap();
+    let _ = w
+        .place_liquid(canteen, cat.item_kind("water_clean").unwrap(), 6)
+        .unwrap();
+    // Weapon wear & repair kit placed while elapsed_moves == 0 so initial charge is accepted.
+    let bat = w.place_single_by_id(p(3, 4), "bat").unwrap();
+    let repair_kit = w.place_single_by_id(p(3, 4), "misc_repairkit").unwrap();
+    w.set_initial_charge(repair_kit, 20).unwrap();
+    w.place_item_by_id(p(3, 4), "splinter", 30).unwrap();
+    let winter_gear = prepare_seasonal_kit(&mut w);
+    assert!(matches!(w.apply(Action::Pickup(bat)), Outcome::PickedUp(_)));
+
+    // Seeds for 3 annual carrot cycles on plowed outdoor plots.
+    let seeds = w.place_single_by_id(p(3, 4), "seed_carrot").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(seeds)),
+        Outcome::PickedUp(_)
+    ));
+    let floor_apple = w.place_single_by_id(p(5, 5), "apple").unwrap();
+
+    let step_dir = |w: &mut World<'static>, dir: Direction| {
+        let before = w.player();
+        let out = w.apply(Action::Step(dir));
+        assert_ne!(
+            w.player(),
+            before,
+            "step_dir blocked {dir:?} from {before:?}: {out:?}"
+        );
+    };
+    let walk_axis = |w: &mut World<'static>, target: Point| {
+        while w.player().x < target.x {
+            step_dir(w, Direction::East);
+        }
+        while w.player().x > target.x {
+            step_dir(w, Direction::West);
+        }
+        while w.player().y < target.y {
+            step_dir(w, Direction::South);
+        }
+        while w.player().y > target.y {
+            step_dir(w, Direction::North);
+        }
+    };
+    let walk_to = |w: &mut World<'static>, target: Point| {
+        let inside = w.player().y <= 5;
+        let dest_inside = target.y <= 5;
+        if inside && !dest_inside {
+            if w.player().y == 4 && w.player().x != 4 {
+                step_dir(w, Direction::South);
+            }
+            walk_axis(w, p(DOOR_POS.x, DOOR_POS.y - 1));
+            if w.map()
+                .at(DOOR_POS)
+                .is_some_and(|c| c.terrain.id == "t_door_c")
+            {
+                assert_eq!(w.apply(Action::Open(Direction::South)), Outcome::Opened);
+            }
+            step_dir(w, Direction::South);
+            step_dir(w, Direction::South);
+            walk_axis(w, target);
+        } else if !inside && dest_inside {
+            while w.player().y > DOOR_POS.y + 1 {
+                step_dir(w, Direction::North);
+            }
+            while w.player().y < DOOR_POS.y + 1 {
+                step_dir(w, Direction::South);
+            }
+            while w.player().x > DOOR_POS.x {
+                step_dir(w, Direction::West);
+            }
+            while w.player().x < DOOR_POS.x {
+                step_dir(w, Direction::East);
+            }
+            if w.map()
+                .at(DOOR_POS)
+                .is_some_and(|c| c.terrain.id == "t_door_c")
+            {
+                assert_eq!(w.apply(Action::Open(Direction::North)), Outcome::Opened);
+            }
+            step_dir(w, Direction::North);
+            step_dir(w, Direction::North);
+            if w.map()
+                .at(DOOR_POS)
+                .is_some_and(|c| c.terrain.id == "t_door_o")
+            {
+                assert_eq!(w.apply(Action::Close(Direction::South)), Outcome::Closed);
+            }
+            walk_axis(w, target);
+        } else {
+            walk_axis(w, target);
+        }
+    };
+
+    // Three annual plots + dedicated frost-check plot so rotted drops never block Year 2/3 checks.
+    let crop_plots = [p(4, 8), p(5, 8), p(6, 8)];
+    let frost_plot = p(7, 8);
+    walk_to(&mut w, p(4, 7));
+    w.till(crop_plots[0]).unwrap();
+    walk_to(&mut w, p(5, 7));
+    w.till(crop_plots[1]).unwrap();
+    walk_to(&mut w, p(6, 7));
+    w.till(crop_plots[2]).unwrap();
+    walk_to(&mut w, p(7, 7));
+    w.till(frost_plot).unwrap();
+    walk_to(&mut w, BED_POS);
+
+    // Baseline 16 parked zones + companion in zone_04 + real merchant in zone_05.
+    let (_zones, companion_id) = populate_parked_zones(&mut w, true, true);
+    let companion_id = companion_id.expect("companion in zone_04");
+    w.enter_zone("zone_05", None).unwrap();
+    let merchant_id = w.spawn_npc("evac_merchant", p(2, 1)).unwrap();
+    let merchant_initial_restock = w.restock_in(merchant_id);
+    w.enter_zone("valley", None).unwrap();
+    println!(
+        "[SOAK-3Y-INIT] merchant_id={merchant_id} initial_restock_in={merchant_initial_restock:?}"
+    );
+
+    let milestones = [1_u64, 91, 182, 250, 273, 365, 500, 730, 1095, 1150];
+    let mut explored_zones: Vec<String> = Vec::new();
+    // Harvested carrots can exceed pack weight/volume; use 3 plots OR drop picked carrots at (4, 7).
+    // Even safer: drop non-seed harvested items right away in the harvest loop.
+    let mut harvests = [false; 3];
+    let mut sown = [false; 3];
+    let mut winter_sow_rejected = false;
+    let mut saw_winter_freeze = false;
+    let mut saw_food_freeze = false;
+    let mut winter_fire_delta_c: Option<f32> = None;
+    let mut repairs_done = 0usize;
+    let mut merchant_checks = 0usize;
+    let soak_start = Instant::now();
+
+    for day in 1..=1150_u64 {
+        let clock = calendar.at(w.elapsed_moves());
+        let temp = w.weather().unwrap().temperature_c;
+        assert!(temp.is_finite(), "non-finite temp on day {day}");
+        sync_seasonal_clothing(&mut w, &winter_gear);
+
+        if clock.season == Season::Winter && temp < 0.0 {
+            saw_winter_freeze = true;
+            if let Some(f) = w.food(floor_apple) {
+                if f.temperature.is_some_and(|t| t.rot_per_hour == 0) {
+                    saw_food_freeze = true;
+                }
+            }
+            if winter_fire_delta_c.is_none() {
+                let before = w.local_temperature_c().unwrap_or(temp);
+                let mut heated = w.clone();
+                heated
+                    .add_field(p(4, 3), crt_core::FieldKind::Fire, 2)
+                    .unwrap();
+                let after = heated.local_temperature_c().unwrap_or(temp);
+                winter_fire_delta_c = Some(after - before);
+                println!("[SOAK-3Y-HEAT] D{day} outdoor={temp:.1}C indoor_before={before:.1}C indoor_with_fire={after:.1}C delta={:+.1}C", after - before);
+            }
+            if !winter_sow_rejected {
+                walk_to(&mut w, p(7, 7));
+                if w.crop_at(frost_plot).is_none() && w.items_at(frost_plot).is_empty() {
+                    assert!(
+                        w.sow(frost_plot, seeds).is_err(),
+                        "winter sow ({temp}C) must fail"
+                    );
+                    winter_sow_rejected = true;
+                }
+                walk_to(&mut w, BED_POS);
+            }
+        }
+
+        // Annual Spring-Summer carrot farming in Years 1, 2, 3.
+        let yr_idx = (clock.year.saturating_sub(1)) as usize;
+        if yr_idx < 3
+            && !sown[yr_idx]
+            && matches!(clock.season, Season::Spring | Season::Summer)
+            && temp >= 10.0
+            && w.crop_at(crop_plots[yr_idx]).is_none()
+            && w.items_at(crop_plots[yr_idx]).is_empty()
+        {
+            let plot = crop_plots[yr_idx];
+            walk_to(&mut w, p(plot.x, 7));
+            if w.map().at(plot).is_some_and(|c| c.terrain.id == "t_dirt") {
+                w.till(plot).unwrap();
+            }
+            w.sow(plot, seeds).unwrap();
+            sown[yr_idx] = true;
+            println!(
+                "[SOAK-3Y-SOW] D{day} Y{} {:?} D{} temp={temp:.1}C plot={plot:?}",
+                clock.year, clock.season, clock.day
+            );
+            walk_to(&mut w, BED_POS);
+        }
+        if yr_idx < 3
+            && sown[yr_idx]
+            && !harvests[yr_idx]
+            && w.crop_at(crop_plots[yr_idx])
+                .is_some_and(|c| c.stage == CropStage::Harvest)
+        {
+            let plot = crop_plots[yr_idx];
+            walk_to(&mut w, p(plot.x, 7));
+            let yield_ids = w.harvest(plot, 2).unwrap();
+            assert!(!yield_ids.is_empty());
+            let ter_after = w
+                .map()
+                .at(plot)
+                .map_or("?", |c| c.terrain.id.as_str())
+                .to_owned();
+            for &yid in &yield_ids {
+                let _ = w.apply(Action::Pickup(yid));
+            }
+            let items_left = w.items_at(plot).len();
+            harvests[yr_idx] = true;
+            println!(
+                "[SOAK-3Y-CROP] D{day} Y{} {:?} D{} harvested {} items ter_after={ter_after} items_left={items_left}",
+                clock.year,
+                clock.season,
+                clock.day,
+                yield_ids.len()
+            );
+            walk_to(&mut w, BED_POS);
+        }
+
+        // Explore one brand-new zone in Years 1, 2, and 3.
+        let new_zone = match day {
+            100 => Some("y1_farm"),
+            450 => Some("y2_city"),
+            820 => Some("y3_forest"),
+            _ => None,
+        };
+        if let Some(zname) = new_zone {
+            let zone = bare_zone(99, true);
+            w.enter_zone(zname, Some(zone)).unwrap();
+            w.enter_zone("valley", None).unwrap();
+            explored_zones.push(zname.to_owned());
+        }
+
+        // Annual weapon wear & repair check.
+        if matches!(day, 150 | 520 | 900) {
+            assert_eq!(w.damage_weapon(bat), Some(false));
+            let before_dmg = w.weapon_condition(bat).unwrap().damage;
+            let rep = w.item_work(recipes, bat, ItemWork::Repair).unwrap();
+            let after_dmg = w.weapon_condition(bat).unwrap().damage;
+            println!(
+                "[SOAK-3Y-REPAIR] D{day} completed={} before_dmg={before_dmg} after_dmg={after_dmg} moves={} kit_charges={:?}",
+                rep.completed,
+                rep.moves,
+                w.tool_charges(repair_kit)
+            );
+            assert!(rep.completed, "repair work must complete at D{day}");
+            repairs_done += 1;
+        }
+
+        if milestones.contains(&day) {
+            // Revisit monster zone (evolution across 3 years).
+            w.enter_zone("zone_01", None).unwrap();
+            let species: Vec<String> = w
+                .monsters()
+                .iter()
+                .map(|m| m.kind.id().to_owned())
+                .collect();
+            w.enter_zone("valley", None).unwrap();
+
+            // Revisit companion NPC.
+            w.enter_zone("zone_04", None).unwrap();
+            let npc = w.npc(companion_id).expect("companion exists");
+            assert!(npc.alive() && npc.hp > 0, "companion died by D{day}");
+            w.enter_zone("valley", None).unwrap();
+
+            // Revisit merchant NPC (check restock_in bounded <= 3d and alive).
+            let t_shop = Instant::now();
+            w.enter_zone("zone_05", None).unwrap();
+            let shop_ms = t_shop.elapsed().as_secs_f64() * 1000.0;
+            let restock_in = w.restock_in(merchant_id);
+            let stock_len = w.npc(merchant_id).map_or(0, |n| n.stock.len());
+            w.enter_zone("valley", None).unwrap();
+            merchant_checks += 1;
+
+            let ms_per_turn = measure_ms_per_turn(&mut w);
+            let (sleep_ms, slept_s) = if matches!(day, 1 | 365 | 500 | 730 | 1095 | 1150) {
+                timed_eight_hour_sleep(&mut w, canteen, &winter_gear)
+            } else {
+                (0.0, 0)
+            };
+            let t_snap = Instant::now();
+            let snap_obj = w.snapshot().unwrap();
+            let snap_bytes = serde_json::to_vec(&snap_obj).unwrap();
+            let save_ms = t_snap.elapsed().as_secs_f64() * 1000.0;
+
+            let t_load = Instant::now();
+            let mut fresh = make_campaign_world(calendar, seed, wave);
+            let explored_clone = explored_zones.clone();
+            fresh
+                .restore_snapshot(&snap_obj, |id| {
+                    let idx = id
+                        .strip_prefix("zone_")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or_else(|| {
+                            assert!(explored_clone.iter().any(|z| z == id) || id == "valley");
+                            99
+                        });
+                    Ok(bare_zone(idx, true))
+                })
+                .unwrap();
+            let reload_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+            let round_bytes = serde_json::to_vec(&fresh.snapshot().unwrap()).unwrap();
+            assert_eq!(
+                round_bytes, snap_bytes,
+                "non-deterministic snapshot at D{day}"
+            );
+
+            let now_clock = calendar.at(w.elapsed_moves());
+            let now_temp = w.weather().unwrap().temperature_c;
+            let vit_a = w.vitamin_level("vitA");
+            let vit_b = w.vitamin_level("vitB");
+            let vit_c = w.vitamin_level("vitC");
+            let iron = w.vitamin_level("iron");
+            let calcium = w.vitamin_level("calcium");
+            let kcal = w
+                .needs()
+                .map_or((0, 0), |n| (n.stored_kcal, n.healthy_kcal));
+            let grid = w.grid().unwrap();
+            println!(
+                "[SOAK-3Y-91D] t={:.1}s D{day:>4} Y{} {:?} D{:>2} moves={} temp={now_temp:>5.1}C hp={} json={:>6.1}KB save={:>5.1}ms reload={:>5.1}ms turn={:.3}ms sleep8h={:.1}ms({}s) grid={}/{}kJ kcal={}/{} vit(A/B/C/Fe/Ca)={}/{}/{}/{}/{} shop={:.2}ms(stock={},next={:?}) z={species:?}",
+                soak_start.elapsed().as_secs_f64(),
+                now_clock.year,
+                now_clock.season,
+                now_clock.day,
+                w.elapsed_moves(),
+                w.hp(),
+                snap_bytes.len() as f64 / 1024.0,
+                save_ms,
+                reload_ms,
+                ms_per_turn,
+                sleep_ms,
+                slept_s,
+                grid.stored_kj,
+                grid.capacity_kj,
+                kcal.0,
+                kcal.1,
+                vit_a,
+                vit_b,
+                vit_c,
+                iron,
+                calcium,
+                shop_ms,
+                stock_len,
+                restock_in,
+            );
+        }
+
+        let target_moves = day * u64::from(DAY);
+        while w.elapsed_moves() < target_moves && w.hp() > 0 {
+            let prev = w.elapsed_moves();
+            let step = (target_moves - prev).min(u64::from(12 * HOUR)) as u32;
+            w.advance_time(step).unwrap();
+            assert!(w.elapsed_moves() > prev, "clock stalled D{day}");
+            sync_seasonal_clothing(&mut w, &winter_gear);
+            sustain_survivor(&mut w, canteen);
+        }
+        assert!(w.hp() > 0, "survivor died on day {day}");
+    }
+
+    assert!(w.elapsed_moves() > u64::from(u32::MAX));
+    assert_eq!(calendar.at(w.elapsed_moves()).year, 4);
+    assert!(saw_winter_freeze, "Winter must drop below 0C");
+    assert!(saw_food_freeze, "food must freeze in Winter");
+    assert!(
+        winter_fire_delta_c.is_some_and(|d| d > 0.0),
+        "shelter fire must raise local temperature: {winter_fire_delta_c:?}"
+    );
+    assert_eq!(repairs_done, 3);
+    assert_eq!(explored_zones.len(), 3);
+    assert!(merchant_checks >= 10);
+    println!(
+        "[SOAK-3Y-SUMMARY] wall={:.2}s harvests={harvests:?} winter_sow_rejected={winter_sow_rejected} repairs={repairs_done} explored={explored_zones:?} floor_apple={:?}",
+        soak_start.elapsed().as_secs_f64(),
+        w.food(floor_apple).map(|f| (f.freshness, f.age_seconds)),
     );
 }

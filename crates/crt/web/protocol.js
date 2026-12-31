@@ -5,7 +5,7 @@
  * Kept DOM-free so Node tests exercise the exact production logic.
  */
 
-import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg21';
+import { DEFAULT_TILESET, TILESETS } from './atlas.js?v=cg22';
 
 export { DEFAULT_TILESET, TILESETS };
 

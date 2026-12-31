@@ -1,6 +1,6 @@
 /** The panel of the tutorial: the goal of now, how to do it, and the hints. */
-import { gameAction, markedText } from './panels.js?v=cg21';
-import { isKorean } from './protocol.js?v=cg21';
+import { gameAction, markedText } from './panels.js?v=cg22';
+import { isKorean } from './protocol.js?v=cg22';
 
 /** Milliseconds without progress before each hint. The last one lights up the
  * square on the map and the button of the action. */

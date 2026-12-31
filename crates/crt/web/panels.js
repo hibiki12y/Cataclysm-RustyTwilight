@@ -61,11 +61,11 @@ import {
   overmapTravel,
   overmapTravelCommand,
   overmapSelection,
-} from './protocol.js?v=cg21';
+} from './protocol.js?v=cg22';
 import {
   barNode, bnColorClass, clockText, focusClass, hpBar, limbLabelClass, mendingBar, moodFace, nearbyOvermap,
   azimuth, painLabel, panelShown, renderCompass, renderSidebarOptions, reserveClass, roundUp, vehicleSpeed, weatherClass,
-} from './sidebar.js?v=cg21';
+} from './sidebar.js?v=cg22';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;
@@ -852,8 +852,14 @@ export function renderSidebar(els, state, handlers = {}) {
     const dateRow = el('div', 'bn-loc-row');
     dateRow.appendChild(el('span', 'bn-lbl', tr(lang, '날짜:', 'Date : ')));
     const dayNum = env?.day ?? hud?.clock?.day ?? hud?.approx_clock?.day ?? 1;
-    const dateText = env?.season
+    const yearNum = env?.year ?? hud?.clock?.year ?? hud?.approx_clock?.year ?? null;
+    const seasonDate = env?.season
       ? `${seasonLabel(env.season, lang)}, ${tr(lang, `${dayNum}일`, `day ${dayNum}`)}`
+      : null;
+    const dateText = seasonDate
+      ? yearNum != null
+        ? tr(lang, `${yearNum}년차 ${seasonDate}`, `Year ${yearNum}, ${seasonDate}`)
+        : seasonDate
       : tr(lang, `${dayNum}일차`, `day ${dayNum}`);
     dateRow.appendChild(el('span', 'bn-fg-gray', dateText));
     els.bnEnv.appendChild(dateRow);
@@ -3329,7 +3335,12 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
 
   const shell = el('div', 'char-sheet' + (scenario ? ' is-scenario' : ''));
   const top = el('div', 'char-sheet-top');
-  top.appendChild(el('span', 'bn-fg-white', scenario ? `${cs.name} | ${cs.sex} | ${cs.profession}` : `${cs.name} (${cs.profession})`));
+  const charTitle = scenario
+    ? `${cs.name} | ${cs.sex} | ${cs.profession}`
+    : cs.profession && cs.profession !== cs.name && !cs.profession.startsWith(`${cs.name} (`)
+      ? `${cs.name} (${cs.profession})`
+      : cs.profession || cs.name;
+  top.appendChild(el('span', 'bn-fg-white', charTitle));
   const height = cs.height_cm ? ' · ' + cs.height_cm + ' cm' : '';
   top.appendChild(el('span', 'cs-extra bn-fg-gray', `${cs.sex} · ${tr(lang, '나이', 'Age')} ${cs.age}${height} · ${cs.scenario} / ${cs.location}`));
   top.appendChild(el('span', 'cs-extra bn-fg-lcyan', `XP ${cs.total_xp}`));
