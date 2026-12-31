@@ -514,6 +514,70 @@ fn direct_batch_input_waits_for_a_quantity_and_accepts_corrections() {
     assert!(game.commands().ends_with("*2."));
 }
 
+/// What: `craft_feedback` prints the localized item name instead of the raw
+/// internal slot ID (`#N`) for finished, paused, and maintained item work.
+/// Why: BN never exposes item slot indices in player log lines (`#393`).
+/// How: read and dismantle real items in `shelter()`, then check both `Place`
+/// variants on a paused `WorkReport` and a finished `Maintain` report.
+#[test]
+fn work_feedback_shows_item_name_instead_of_slot_id() {
+    use crt_core::crafting::{GunMaintenance, ItemWork, WorkReport};
+    let mut game = shelter();
+    game.replay(",56b").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    let raw_id = format!("#{}", report.item);
+    screens(&game, |lang, screen| {
+        let name = lang.item_name_by_id(game.mission.world.map().catalog(), &report.kind);
+        assert!(
+            screen.contains(lang.text("읽기", "Read"))
+                && screen.contains(name)
+                && !screen.contains(&raw_id),
+            "{screen}"
+        );
+    });
+    let paused = WorkReport {
+        completed: false,
+        remaining: Some(1200),
+        ..report.clone()
+    };
+    game.mission.campaign.as_mut().unwrap().work_report = Some(paused);
+    for lang in [Language::Ko, Language::En] {
+        let view = View {
+            language: lang,
+            color: false,
+        };
+        let name = lang.item_name_by_id(game.mission.world.map().catalog(), &report.kind);
+        let line = view
+            .craft_feedback(&game.mission, crate::view::Place::Log)
+            .unwrap();
+        assert!(
+            line.contains(name) && !line.contains(&raw_id),
+            "paused ({lang:?}): {line}"
+        );
+    }
+    let maintained = WorkReport {
+        action: ItemWork::Maintain(GunMaintenance::Clean),
+        completed: true,
+        remaining: None,
+        ..report
+    };
+    game.mission.campaign.as_mut().unwrap().work_report = Some(maintained.clone());
+    for lang in [Language::Ko, Language::En] {
+        let view = View {
+            language: lang,
+            color: false,
+        };
+        let name = lang.item_name_by_id(game.mission.world.map().catalog(), &maintained.kind);
+        let line = view
+            .craft_feedback(&game.mission, crate::view::Place::Log)
+            .unwrap();
+        assert!(
+            line.contains(name) && !line.contains(&raw_id),
+            "maintained ({lang:?}): {line}"
+        );
+    }
+}
+
 /// Select different real objects and check the context keys in both
 /// languages, then ensure that the paid action replaces the old feedback.
 #[test]

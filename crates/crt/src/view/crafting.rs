@@ -309,6 +309,45 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(work) = game.work_report() {
             use crt_core::crafting::ItemWork;
+            let data = game.world.map().catalog();
+            let item = match data.item_kind(&work.kind) {
+                Some(kind) => self.language.item_name_of(&game.world, kind),
+                None => self.language.item_name_by_id(data, &work.kind),
+            };
+            // Keep action, duration, and outcome intact on narrow screens by
+            // trimming the item name first.
+            let join_work = |head: &str, name: &str, time: &str, tail: &str| {
+                let mut out = String::from(head);
+                if !name.is_empty() {
+                    out.push_str("  ");
+                    out.push_str(name);
+                }
+                out.push_str(&format!("  {time}s"));
+                if !tail.is_empty() {
+                    out.push_str("  ");
+                    out.push_str(tail);
+                }
+                out
+            };
+            let fit_work = |head: &str, name: &str, time: &str, tail: &str| {
+                let full = join_work(head, name, time, tail);
+                if full.width() <= width {
+                    return full;
+                }
+                let base = join_work(head, "", time, tail);
+                let room = width.saturating_sub(base.width().saturating_add(2));
+                if !name.is_empty() && room >= 2 {
+                    let shrunk = join_work(head, &fit_name(name, room), time, tail);
+                    if shrunk.width() <= width {
+                        return shrunk;
+                    }
+                }
+                if base.width() <= width {
+                    base
+                } else {
+                    fit_name(&base, width)
+                }
+            };
             if let Some(n) = work.remaining {
                 let key = match work.action {
                     ItemWork::Study => "B",
@@ -321,14 +360,11 @@ impl View {
                     Place::Screen(_) => hint.as_str(),
                     Place::Log => tr("남음", "left"),
                 };
-                return Some(fit_name(
-                    &format!(
-                        "{} #{}  {}s  {next}",
-                        tr("작업 중단", "Paused"),
-                        work.item,
-                        seconds(u64::from(n)),
-                    ),
-                    width,
+                return Some(fit_work(
+                    tr("작업 중단", "Paused"),
+                    item,
+                    &seconds(u64::from(n)),
+                    next,
                 ));
             }
             let label = if !work.completed {
@@ -336,18 +372,11 @@ impl View {
             } else {
                 match work.action {
                     ItemWork::Maintain(ref method) => {
-                        let kind = game.world.map().catalog().item_kind(&work.kind);
-                        let item = kind.map_or("", |kind| self.item(game, kind).1);
-                        return Some(fit_name(
-                            &format!(
-                                "{}  #{}  {}s",
-                                self.language
-                                    .maintenance_label(game.recipes(), method, true, item),
-                                work.item,
-                                seconds(u64::from(work.moves)),
-                            ),
-                            width,
-                        ));
+                        let label =
+                            self.language
+                                .maintenance_label(game.recipes(), method, true, item);
+                        let shown = if label.contains(item) { "" } else { item };
+                        return Some(fit_work(&label, shown, &seconds(u64::from(work.moves)), ""));
                     }
                     ItemWork::Study => tr("읽기", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
@@ -416,13 +445,11 @@ impl View {
                     result
                 }
             };
-            return Some(fit_name(
-                &format!(
-                    "{label}  #{}  {}s  {extra}",
-                    work.item,
-                    seconds(u64::from(work.moves))
-                ),
-                width,
+            return Some(fit_work(
+                label,
+                item,
+                &seconds(u64::from(work.moves)),
+                &extra,
             ));
         }
         let report = game.craft_report()?;
