@@ -80,6 +80,8 @@ impl World<'_> {
         initial: &mut World<'_>,
         now: u64,
         live: impl Iterator<Item = usize>,
+        caught: &BTreeSet<usize>,
+        map_slots: &BTreeSet<usize>,
     ) -> Result<u64> {
         let Some(s) = &self.lifecycle else {
             return Ok(0);
@@ -109,8 +111,16 @@ impl World<'_> {
         let present: BTreeSet<_> = live.collect();
         let mut total_bursts = 0u64;
         for actor in &mut initial.zombies {
-            let bursts =
-                self.restore_actor_fate(s, z, id, &initial.map, now, &present, actor, false)?;
+            let bursts = self.restore_actor_fate(
+                s,
+                z,
+                id,
+                &initial.map,
+                now,
+                (&present, caught, map_slots),
+                actor,
+                false,
+            )?;
             total_bursts = total_bursts.saturating_add(bursts);
         }
         for &slot in z.changed.keys() {
@@ -125,8 +135,16 @@ impl World<'_> {
                 .debug_spawned_slot(id, slot)
                 .context("unknown dead monster slot")?;
             let mut actor = self.restore_debug_monster(spec)?;
-            let bursts =
-                self.restore_actor_fate(s, z, id, &initial.map, now, &present, &mut actor, true)?;
+            let bursts = self.restore_actor_fate(
+                s,
+                z,
+                id,
+                &initial.map,
+                now,
+                (&present, caught, map_slots),
+                &mut actor,
+                true,
+            )?;
             total_bursts = total_bursts.saturating_add(bursts);
         }
         z.validate_parents(initial, now, self.in_wave(gates::COMBAT_SWARM_ATTACKS))?;
@@ -141,7 +159,7 @@ impl World<'_> {
         id: &str,
         map: &crate::Map<'a>,
         now: u64,
-        present: &BTreeSet<usize>,
+        (present, caught, map_slots): (&BTreeSet<usize>, &BTreeSet<usize>, &BTreeSet<usize>),
         actor: &mut crate::world::Monster<'a>,
         debug_spawned: bool,
     ) -> Result<u64> {
@@ -181,8 +199,13 @@ impl World<'_> {
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
+                let in_rescue_carrier = self.rescued_slot(id) == Some(slot)
+                    && self.in_wave(crate::world::gates::W_RESCUE_CARRIER)
+                    && caught.contains(&slot)
+                    && !map_slots.contains(&slot);
                 ensure!(
-                    !present.contains(&slot) && !z.changed.contains_key(&slot),
+                    (in_rescue_carrier || !present.contains(&slot))
+                        && !z.changed.contains_key(&slot),
                     "invalid history for an evacuated creature or deactivated turret"
                 );
                 return Ok(0);

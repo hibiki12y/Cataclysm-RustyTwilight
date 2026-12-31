@@ -518,6 +518,21 @@ impl Area {
                 && world.debug_spawned_slot(&self.id, a.slot).is_none()
         };
         let caught = self.contained.iter().map(|c| &c.actor);
+        let mut caught_slots = std::collections::BTreeSet::new();
+        for a in caught.clone() {
+            if a.summon.is_none() && a.hallucination.is_none() {
+                ensure!(
+                    caught_slots.insert(a.slot),
+                    "duplicate contained monster slot"
+                );
+            }
+        }
+        let map_slots: std::collections::BTreeSet<_> = self
+            .monsters
+            .iter()
+            .filter(|a| a.summon.is_none() && a.hallucination.is_none())
+            .map(|a| a.slot)
+            .collect();
         ensure!(
             self.monsters
                 .iter()
@@ -531,11 +546,9 @@ impl Area {
             &self.id,
             &mut initial,
             self.paused_at,
-            self.monsters
-                .iter()
-                .chain(caught)
-                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
-                .map(|a| a.slot),
+            map_slots.iter().chain(caught_slots.iter()).copied(),
+            &caught_slots,
+            &map_slots,
         )?;
         let mut previous = None;
         let mut occupied = HashSet::new();

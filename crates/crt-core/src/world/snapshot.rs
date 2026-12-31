@@ -849,7 +849,12 @@ impl<'a> World<'a> {
             }
         }
         next.check_shifted_bodies()?;
-        alive += next.carriers.len();
+        let rescued_carried = next
+            .carriers
+            .keys()
+            .filter(|&&id| next.is_rescued_carrier(id))
+            .count();
+        alive += next.carriers.len().saturating_sub(rescued_carried);
         // A delayed creature can have followed the survivor to another map.
         let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
         for m in next
