@@ -105,7 +105,22 @@ impl Player {
     fn pick_from_list(&mut self, open: char, id: &str, then: char) {
         self.keys(&open.to_string());
         let scene = self.scene();
-        let item = scene.find(id, open == ',').unwrap_or_else(|| {
+        let item = if open == ',' {
+            let p = scene.world().player();
+            scene
+                .world()
+                .instances()
+                .find(|it| {
+                    it.position.is_some_and(|at| {
+                        (i32::from(at.x) - i32::from(p.x)).abs() <= 1
+                            && (i32::from(at.y) - i32::from(p.y)).abs() <= 1
+                    }) && scene.is(it, id)
+                })
+                .map(|it| it.id)
+        } else {
+            scene.find(id, false)
+        }
+        .unwrap_or_else(|| {
             panic!("no {id}\n{}", self.screen(Language::En));
         });
         for _ in 0..40 {
@@ -359,7 +374,512 @@ const PLAYS: &[(&str, Play, Play)] = &[
     ("door", door_by_keys, door_by_mouse),
     ("pack", pack_by_keys, pack_by_mouse),
     ("body", body_by_keys, body_by_mouse),
+    ("fight", fight_by_keys, fight_by_mouse),
+    ("trigger", trigger_by_keys, trigger_by_mouse),
+    ("dark", dark_by_keys, dark_by_mouse),
+    ("craft", craft_by_keys, craft_by_mouse),
+    ("drive", drive_by_keys, drive_by_mouse),
+    ("alone", alone_by_keys, alone_by_mouse),
 ];
+
+/// Chapter 4: pick up bat, wield, fight zombie across shrubs, recover stamina,
+/// retreat into safe room and shut the door.
+fn fight_by_keys(player: &mut Player) {
+    player.take("bat");
+    player.with("wield", "bat");
+    player.met("wield");
+    player.keys(">");
+    player.menu("ignore_enemy");
+    player.keys(">>>");
+    for _ in 0..80 {
+        if player.scene().world().survivor_kills() >= 1 {
+            break;
+        }
+        let z = player
+            .scene()
+            .world()
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_zombie");
+        if let Some(z) = z {
+            let p = player.scene().world().player();
+            if (z.position.x as i32 - p.x as i32).abs() <= 1
+                && (z.position.y as i32 - p.y as i32).abs() <= 1
+            {
+                let dx = z.position.x as i32 - p.x as i32;
+                let dy = z.position.y as i32 - p.y as i32;
+                let key = match (dx, dy) {
+                    (1, 0) => Input::Right,
+                    (-1, 0) => Input::Left,
+                    (0, 1) => Input::Down,
+                    (0, -1) => Input::Up,
+                    _ => Input::Char('.'),
+                };
+                player.done(Command::Press { key });
+                continue;
+            }
+        }
+        player.keys(".");
+    }
+    player.met("kill");
+    for _ in 0..200 {
+        if player.scene().stamina_full() {
+            break;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        player.keys(".");
+    }
+    player.met("breathe");
+    player.walk([6, 12, 0]);
+    player.keys("c>");
+    player.met("escape");
+}
+
+fn fight_by_mouse(player: &mut Player) {
+    player.grab("bat");
+    player.using("wield", "bat");
+    player.met("wield");
+    player.keys(">");
+    player.menu("ignore_enemy");
+    player.walk([9, 12, 0]);
+    for _ in 0..80 {
+        if player.scene().world().survivor_kills() >= 1 {
+            break;
+        }
+        let z = player
+            .scene()
+            .world()
+            .monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_zombie");
+        if let Some(z) = z {
+            let p = player.scene().world().player();
+            if (z.position.x as i32 - p.x as i32).abs() <= 1
+                && (z.position.y as i32 - p.y as i32).abs() <= 1
+            {
+                player.done(Command::Click {
+                    x: z.position.x,
+                    y: z.position.y,
+                    button: Button::Primary,
+                });
+                continue;
+            }
+        }
+        player.keys(".");
+    }
+    player.met("kill");
+    for _ in 0..200 {
+        if player.scene().stamina_full() {
+            break;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        player.keys(".");
+    }
+    player.met("breathe");
+    player.walk([6, 12, 0]);
+    player.menu("close");
+    player.click([7, 12, 0]);
+    player.met("escape");
+}
+
+/// Helper to pick a pair in the `reload-item` panel (e.g., mag + ammo, or gun + mag).
+fn reload_pair(player: &mut Player, target_id: u64, source_id: u64) {
+    let panel = "reload-item";
+    player.game.open_panel(panel).unwrap();
+    player.game.pick(panel, target_id, '.').unwrap();
+    let choice = crate::view::panels::current(&player.game, Language::En)
+        .unwrap()
+        .rows
+        .iter()
+        .find(|row| {
+            row.id == source_id
+                || row
+                    .cells
+                    .iter()
+                    .any(|c| c.contains(&format!("#{source_id}")))
+        })
+        .map(|row| row.id)
+        .unwrap_or_else(|| {
+            let rows = crate::view::panels::current(&player.game, Language::En)
+                .unwrap()
+                .rows;
+            panic!("source {source_id} not in reload choices for {target_id}: {rows:?}");
+        });
+    player.game.pick(panel, choice, '.').unwrap();
+}
+
+/// Chapter 5: wield pistol, load mag, shoot crawler, throw rock across lane.
+fn trigger_by_keys(player: &mut Player) {
+    player.with("wield", "glock_19");
+    let mag = player.scene().find("glockmag", false).unwrap();
+    let ammo = player.scene().find("9mm", false).unwrap();
+    let gun = player.scene().find("glock_19", false).unwrap();
+    reload_pair(player, mag, ammo);
+    reload_pair(player, gun, mag);
+    player.game.follow_course();
+    player.met("reload");
+    for _ in 0..8 {
+        if player.scene().world().survivor_kills() >= 1 || player.scene().any_monster_hurt() {
+            break;
+        }
+        if player.game.mode != crate::controls::Mode::Aim {
+            player.keys("*");
+        }
+        player.keys("c");
+    }
+    player.met("shoot");
+    if player.game.mode == crate::controls::Mode::Aim {
+        player.keys("\u{1b}");
+    }
+    if player.game.safe_mode_warns() {
+        player.menu("ignore_enemy");
+    }
+    player.keys("<^^^^^^^>");
+    player.take("rock");
+    player.with("throw", "rock");
+    player.click([12, 5, 0]);
+    player.keys("\n");
+    player.met("throw");
+}
+
+fn trigger_by_mouse(player: &mut Player) {
+    player.using("wield", "glock_19");
+    let mag = player.scene().find("glockmag", false).unwrap();
+    let ammo = player.scene().find("9mm", false).unwrap();
+    let gun = player.scene().find("glock_19", false).unwrap();
+    reload_pair(player, mag, ammo);
+    reload_pair(player, gun, mag);
+    player.game.follow_course();
+    player.met("reload");
+    for _ in 0..8 {
+        if player.scene().world().survivor_kills() >= 1 || player.scene().any_monster_hurt() {
+            break;
+        }
+        if player.game.mode != crate::controls::Mode::Aim {
+            player.keys("*");
+        }
+        player.keys("c");
+    }
+    player.met("shoot");
+    if player.game.mode == crate::controls::Mode::Aim {
+        player.keys("\u{1b}");
+    }
+    if player.game.safe_mode_warns() {
+        player.menu("ignore_enemy");
+    }
+    player.keys("<^^^^^^^>");
+    player.grab("rock");
+    player.using("throw", "rock");
+    player.click([12, 5, 0]);
+    player.keys("\n");
+    player.met("throw");
+}
+
+/// Chapter 6: turn on flashlight, descend to basement, grab science ID card, climb back up.
+fn dark_by_keys(player: &mut Player) {
+    // Terminal uses `use-item` (F1 -> Use item) for tools; `; !` only handles consumables.
+    player.using("apply", "flashlight");
+    player.met("light");
+    player.walk([15, 7, 0]);
+    player.keys("[");
+    player.met("down");
+    player.walk([9, 11, -1]);
+    player.take("id_science");
+    player.met("key");
+    player.walk([15, 7, -1]);
+    player.keys("]");
+    player.met("up");
+}
+
+fn dark_by_mouse(player: &mut Player) {
+    player.using("apply", "flashlight");
+    player.met("light");
+    player.walk([15, 7, 0]);
+    player.keys("[");
+    player.met("down");
+    player.walk([9, 11, -1]);
+    player.grab("id_science");
+    player.met("key");
+    player.walk([15, 7, -1]);
+    player.keys("]");
+    player.met("up");
+}
+
+/// Chapter 7: read carpentry mag, disassemble sheet, craft cudgel, board south window.
+fn craft_by_keys(player: &mut Player) {
+    player.walk([10, 11, 0]);
+    player.take("mag_carpentry");
+    player.take("sheet");
+    player.with("read", "mag_carpentry");
+    for _ in 0..4 {
+        if player.scene().world().skill("fabrication") >= 1 {
+            break;
+        }
+        player.with("read", "mag_carpentry");
+    }
+    player.met("read");
+    player.pick_from_list(';', "sheet", 'z');
+    player.met("disassemble");
+    player.walk([14, 11, 0]);
+    player.take("pockknife");
+    player.take("stick");
+    player.keys("+/cudgel\n\n");
+    player.met("craft");
+    player.walk([13, 9, 0]);
+    player.take("hammer");
+    player.take("nail");
+    player.walk([12, 13, 0]);
+    player.keys("|v/constr_window_boarded_curtains\n\n");
+    if player.scene().terrain([12, 14, 0]) != Some("t_window_boarded") {
+        player.keys("|v");
+        player.done(Command::Press {
+            key: Input::Char('>'),
+        });
+    }
+    player.met("board");
+}
+
+fn craft_by_mouse(player: &mut Player) {
+    player.walk([10, 11, 0]);
+    player.grab("mag_carpentry");
+    player.grab("sheet");
+    for _ in 0..4 {
+        if player.scene().world().skill("fabrication") >= 1 {
+            break;
+        }
+        player.using("read", "mag_carpentry");
+    }
+    player.met("read");
+    player.using("disassemble", "sheet");
+    player.met("disassemble");
+    player.walk([14, 11, 0]);
+    player.grab("pockknife");
+    player.grab("stick");
+    player.menu("craft");
+    player.keys("/cudgel\n\n");
+    player.met("craft");
+    player.walk([13, 9, 0]);
+    player.grab("hammer");
+    player.grab("nail");
+    player.walk([12, 13, 0]);
+    player.menu("construct");
+    player.keys("/constr_window_boarded_curtains\n\n2");
+    if player.scene().terrain([12, 14, 0]) != Some("t_window_boarded") {
+        player.keys("|v");
+        player.done(Command::Press {
+            key: Input::Char('>'),
+        });
+    }
+    player.met("board");
+}
+
+/// Chapter 8: board car, start engine, drive past x >= 52, stop and step out.
+fn drive_by_keys(player: &mut Player) {
+    let close_vehicle = |p: &mut Player| {
+        if p.game.mode == crate::controls::Mode::Vehicle {
+            p.keys("\u{1b}");
+        }
+    };
+    player.walk([10, 12, 0]);
+    player.keys("$b");
+    close_vehicle(player);
+    player.met("board");
+    player.keys("$e");
+    close_vehicle(player);
+    player.met("start");
+    for _ in 0..3 {
+        player.keys("$w");
+        close_vehicle(player);
+    }
+    for _ in 0..80 {
+        if player.scene().here()[0] >= 52 {
+            break;
+        }
+        player.keys(".");
+    }
+    player.met("reach");
+    for _ in 0..30 {
+        if player.scene().all_vehicles_stopped() {
+            break;
+        }
+        player.keys("$5");
+        close_vehicle(player);
+    }
+    player.keys("$e");
+    close_vehicle(player);
+    player.keys("$b");
+    close_vehicle(player);
+    player.met("park");
+}
+
+fn drive_by_mouse(player: &mut Player) {
+    drive_by_keys(player);
+}
+
+/// Chapter 9: no hints, gather 4 supplies and return before nightfall.
+fn alone_by_keys(player: &mut Player) {
+    let go = |p: &mut Player, to: Spot| {
+        for _ in 0..4 {
+            if p.scene().here() == to {
+                return;
+            }
+            if p.game.safe_mode_warns() {
+                p.menu("ignore_enemy");
+            }
+            p.walk(to);
+        }
+        assert_eq!(p.scene().here(), to, "could not reach {to:?}");
+    };
+    let open = |p: &mut Player, door: Spot| {
+        p.menu("open");
+        p.click(door);
+    };
+    go(player, [8, 12, 0]);
+    open(player, [8, 11, 0]);
+    go(player, [8, 11, 0]);
+    player.take("bandages");
+    player.met("bandage");
+    go(player, [15, 11, 0]);
+    open(player, [15, 10, 0]);
+    go(player, [15, 10, 0]);
+    go(player, [15, 9, 0]);
+    player.take("bat");
+    player.with("wield", "bat");
+    player.met("weapon");
+    for _ in 0..80 {
+        let Some(z) = player.scene().world().monsters().first() else {
+            break;
+        };
+        let p = player.scene().world().player();
+        let dx = i32::from(z.position.x) - i32::from(p.x);
+        let dy = i32::from(z.position.y) - i32::from(p.y);
+        if dx.abs() <= 1 && dy.abs() <= 1 {
+            player.done(Command::Click {
+                x: z.position.x,
+                y: z.position.y,
+                button: Button::Primary,
+            });
+            continue;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        player.keys(".");
+    }
+    assert!(
+        player.scene().world().monsters().is_empty(),
+        "zombie should be defeated before looting"
+    );
+    go(player, [15, 4, 0]);
+    player.take("can_beans");
+    player.met("food");
+    go(player, [12, 5, 0]);
+    open(player, [11, 5, 0]);
+    go(player, [11, 5, 0]);
+    go(player, [6, 6, 0]);
+    player.take("flashlight");
+    player.met("light");
+    go(player, [11, 5, 0]);
+    go(player, [12, 5, 0]);
+    go(player, [15, 10, 0]);
+    player.walk([12, 20, 0]);
+    player.met("return");
+}
+
+fn alone_by_mouse(player: &mut Player) {
+    let go = |p: &mut Player, to: Spot| {
+        for _ in 0..4 {
+            if p.scene().here() == to {
+                return;
+            }
+            if p.game.safe_mode_warns() {
+                p.menu("ignore_enemy");
+            }
+            p.walk(to);
+        }
+        assert_eq!(p.scene().here(), to, "could not reach {to:?}");
+    };
+    let open = |p: &mut Player, door: Spot| {
+        p.menu("open");
+        p.click(door);
+    };
+    go(player, [8, 12, 0]);
+    open(player, [8, 11, 0]);
+    go(player, [8, 11, 0]);
+    player.grab("bandages");
+    player.met("bandage");
+    go(player, [15, 11, 0]);
+    open(player, [15, 10, 0]);
+    go(player, [15, 10, 0]);
+    go(player, [15, 9, 0]);
+    player.grab("bat");
+    player.using("wield", "bat");
+    player.met("weapon");
+    for _ in 0..80 {
+        let Some(z) = player.scene().world().monsters().first() else {
+            break;
+        };
+        let p = player.scene().world().player();
+        let dx = i32::from(z.position.x) - i32::from(p.x);
+        let dy = i32::from(z.position.y) - i32::from(p.y);
+        if dx.abs() <= 1 && dy.abs() <= 1 {
+            player.done(Command::Click {
+                x: z.position.x,
+                y: z.position.y,
+                button: Button::Primary,
+            });
+            continue;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        player.keys(".");
+    }
+    assert!(player.scene().world().monsters().is_empty());
+    go(player, [15, 4, 0]);
+    player.grab("can_beans");
+    player.met("food");
+    go(player, [12, 5, 0]);
+    open(player, [11, 5, 0]);
+    go(player, [11, 5, 0]);
+    go(player, [6, 6, 0]);
+    player.grab("flashlight");
+    player.met("light");
+    go(player, [11, 5, 0]);
+    go(player, [12, 5, 0]);
+    go(player, [15, 10, 0]);
+    player.walk([12, 20, 0]);
+    player.met("return");
+}
+
+/// What: chapter 9 (`alone`) fails with a localized nightfall message once
+/// three game hours (17:00 -> 20:00) elapse without returning. Why: players
+/// must feel the dusk deadline and be offered an immediate lossless restart.
+/// How: start `alone`, advance the world clock past 3 hours, and check `course_lost`.
+#[test]
+fn alone_fails_when_night_falls() {
+    let mut player = Player::new("alone");
+    assert!(player.game.course_lost().is_none());
+    player
+        .game
+        .mission
+        .world
+        .advance_time(3 * 3600 * 100)
+        .unwrap();
+    let msg = player.game.course_lost().unwrap_or_else(|| {
+        panic!(
+            "nightfall must fail alone (elapsed={} hp={})",
+            player.game.mission.world.elapsed_moves(),
+            player.game.mission.world.hp()
+        )
+    });
+    assert!(msg[0].contains("해가 졌습니다"));
+    assert!(msg[1].contains("Night fell"));
+}
 
 /// What: every chapter can be played to its end with the keyboard, and Enter
 /// leads on (next chapter for earlier chapters, character creation for the
@@ -396,6 +916,63 @@ fn every_goal_can_be_done_with_the_mouse_and_the_menu() {
         let mut player = Player::new(id);
         play(&mut player);
         assert!(player.game.course.as_ref().unwrap().finished(), "{id}");
+    }
+}
+
+/// What: every chapter in `CHAPTERS` builds cleanly with fixed seed, has valid
+/// KO and EN goal texts/hints with no unresolved `<press_...>` or `F1` keys,
+/// and prepares expected starting entities (monsters, charged flashlight,
+/// empty gun/mag, fueled car). Why: catch bad mapgen IDs, missing items, or
+/// broken key tokens immediately. How: open each chapter, inspect `GoalPanel`
+/// in both languages at every hint level, and assert chapter-specific setups.
+#[test]
+fn every_chapter_loads_with_valid_ko_and_en_texts() {
+    for chapter in CHAPTERS {
+        let player = Player::new(chapter.id);
+        let world = &player.game.mission.world;
+        for language in [Language::Ko, Language::En] {
+            let panel = GoalPanel::new(&player.game, language, false).unwrap();
+            assert!(!panel.title.is_empty(), "{}", chapter.id);
+            let advice = panel.advice();
+            assert!(
+                !advice.contains("press_") && !advice.contains("F1"),
+                "{}: {advice}",
+                chapter.id
+            );
+            for hint in &panel.hints {
+                let rendered = crate::view::tutorial::keyed(hint);
+                assert!(
+                    !rendered.contains("press_") && !rendered.contains("F1"),
+                    "{}: {rendered}",
+                    chapter.id
+                );
+            }
+            if chapter.id == "alone" {
+                assert!(panel.hints.is_empty(), "alone chapter must omit hints");
+            }
+        }
+        match chapter.id {
+            "fight" => assert_eq!(world.monsters().len(), 2, "fight needs zombie + hulk"),
+            "trigger" => {
+                assert_eq!(world.monsters().len(), 1, "trigger needs target");
+                assert!(player.scene().carried("glock_19") > 0);
+                assert!(player.scene().carried("glockmag") > 0);
+                assert!(player.scene().carried("9mm") > 0);
+            }
+            "dark" => {
+                assert!(player.scene().carried("flashlight") > 0);
+                assert!(
+                    world.ambient_light() <= 2,
+                    "dark chapter must start at night"
+                );
+            }
+            "drive" => {
+                let veh = world.vehicles().next().expect("drive needs a car");
+                assert_eq!(veh.facing, crt_core::Direction::East);
+                assert!(!veh.engine_on);
+            }
+            _ => {}
+        }
     }
 }
 

@@ -26,7 +26,7 @@ impl<'s, 'a> Scene<'s, 'a> {
         &self.game.mission.world
     }
 
-    fn spot(&self, at: Point) -> Option<Spot> {
+    pub(crate) fn spot(&self, at: Point) -> Option<Spot> {
         let [x, y, z] = self.world().map().absolute_position(at)?;
         let [cx, cy, cz] = self.corner;
         Some([x - cx, y - cy, z - cz])
@@ -105,6 +105,47 @@ impl<'s, 'a> Scene<'s, 'a> {
     pub(crate) fn wields(&self, id: &str) -> bool {
         let world = self.world();
         world.weapon().is_some_and(|kind| world.item_id(kind) == id)
+    }
+
+    pub(crate) fn wields_any(&self) -> bool {
+        self.world().weapon().is_some()
+    }
+
+    pub(crate) fn stamina_full(&self) -> bool {
+        let world = self.world();
+        world
+            .survivor()
+            .is_some_and(|s| s.stamina >= world.stamina_max())
+    }
+
+    pub(crate) fn any_monster_hurt(&self) -> bool {
+        self.world().monsters().iter().any(|m| m.hp < m.max_hp())
+    }
+
+    pub(crate) fn loaded_rounds(&self) -> u32 {
+        self.world().wielded_ranged().map_or(0, |r| r.rounds.into())
+    }
+
+    pub(crate) fn thrown_beyond(&self, id: &str, min_x: i32) -> bool {
+        self.world().instances().any(|it| {
+            self.is(&it, id)
+                && it
+                    .position
+                    .and_then(|p| self.spot(p))
+                    .is_some_and(|[x, _, _]| x >= min_x)
+        })
+    }
+
+    pub(crate) fn carried_or_lying(&self, id: &str) -> bool {
+        self.carried(id) > 0 || self.lying(id).is_some()
+    }
+
+    pub(crate) fn boarded_engine_on(&self) -> bool {
+        self.world().boarded_vehicle().is_some_and(|v| v.engine_on)
+    }
+
+    pub(crate) fn all_vehicles_stopped(&self) -> bool {
+        self.world().vehicles().all(|v| v.speed == 0)
     }
 
     pub(crate) fn needs(&self) -> Option<&'s Needs> {
