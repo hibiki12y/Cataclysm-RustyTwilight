@@ -30,6 +30,7 @@ impl World<'_> {
             + self.relic_stat("STRENGTH", base)
             + self.addiction_stat_penalties()[0]
             + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Strength))
+            + self.skill_boost_bonus(crate::character::GrowableStat::Strength)
             - self.fungal_strength_penalty();
         if !self.surgery_enabled() {
             return if bonus == 0 {

@@ -361,6 +361,8 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
                     || (id == "bio_fingerhack"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
+                    || (!data.bionic_passives(&b.id).is_empty()
+                        && wave.is_some_and(|w| w.reaches(gates::BIONIC_ENCHANTMENTS)))
                     || if rules.surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -711,7 +713,15 @@ impl<'a> World<'a> {
                     || interface_in_wave(&b.id, self.wave())
                     || (b.drone_cam_active
                         && b.flags.contains("BIONIC_TOGGLED")
-                        && self.in_wave(gates::ROBOT_SOCIAL))))
+                        && self.in_wave(gates::ROBOT_SOCIAL))
+                    || (self.bionic_enchantments_enabled()
+                        && b.flags.contains("BIONIC_TOGGLED")
+                        && self.map.catalog().bionic_passives(&b.id).iter().any(|p| {
+                            p.conditions
+                                .contains(&crate::catalog::enchantments::Condition::Active)
+                                || p.conditions
+                                    .contains(&crate::catalog::enchantments::Condition::Inactive)
+                        }))))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
