@@ -298,6 +298,19 @@ test('the overmap and missions have their own directional and tab controls', () 
   assert.equal(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), null);
 });
 
+/// Pressing Space, q or Q in Trade (`mode: 'community'`) must not silently
+/// send `esc` and discard the open draft (BN only exits on CONFIRM/QUIT).
+test('trade ignores Space, q and Q instead of exiting silently', () => {
+  const trade = {
+    mode: 'community', map: false, scrollable: true,
+    navigation: ['[', ']', '/', '!', '<', '>'].map(key => ({ key })),
+  };
+  for (const key of [' ', 'q', 'Q']) {
+    assert.equal(input(key, trade), null, key);
+  }
+  assert.deepEqual(input('Escape', trade), press('esc'));
+});
+
 /// Both presses of BN's destination shortcut request the inspected square.
 /// No held key, legacy client or background shortcut can accept a trip.
 test('OVERMAP W uses a server preview and yields all keys to its travel question', () => {

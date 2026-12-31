@@ -1006,8 +1006,11 @@ export function renderSidebar(els, state, handlers = {}) {
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
     const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
-    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [placeLabel, zoneLabel, ...(hud?.status_words ?? [])]) ? '' : cleanedObjective;
+    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, [
+      placeLabel, zoneLabel, ...(hud?.status_words ?? []), ...(hud?.oxygen ? [hud.oxygen] : []),
+    ]) ? '' : cleanedObjective;
     const pills = [
+      [hud?.oxygen, ''],
       [snapshot?.grabbed, ''],
       [snapshot?.flames, ''],
       [snapshot?.trap, ''],

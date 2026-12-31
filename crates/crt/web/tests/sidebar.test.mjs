@@ -220,6 +220,15 @@ test('the status line does not repeat as a warning', t => {
   }
   assert.equal(alerts('evac shelter (169,267) Z+0  O₂ 30s', ['Walking']).length, 1);
   assert.equal(alerts('Find the lab', ['Walking']).length, 1);
+  const bnAlerts = create();
+  renderSidebar({ bnAlerts }, {
+    prefs: { language: 'ko' },
+    snapshot: {
+      hud: { place: { label: '선착장', z: 0 }, status_words: ['걷기'], oxygen: 'O₂ 46s' },
+      screen: { objective: [{ text: '선착장 (10,515) Z+0  O₂ 46s' }] },
+    },
+  });
+  assert.deepEqual(bnAlerts.children.map(node => node.textContent), ['O₂ 46s']);
 });
 
 /// BN has no description box while the survivor simply stands there. Pointing

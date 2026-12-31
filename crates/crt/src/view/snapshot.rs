@@ -202,6 +202,8 @@ pub(crate) struct Hud {
     pub power: Option<Gauge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mana: Option<Gauge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oxygen: Option<String>,
     pub pace: Pace,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<Needs>,
@@ -958,11 +960,17 @@ impl Hud {
             max: world.max_mana(),
         });
         Self {
-            survivor: mission.survivor_name().and_then(|name| {
-                let profile = mission.character()?;
-                let job = language.profession_title(&profile.title, profile.female);
-                Some(format!("{name} · {job}"))
-            }),
+            survivor: if let Some(body) = world.controlled_companion() {
+                let name = language.resident_name(world, &body.name);
+                let role = language.text("동료", "Companion");
+                Some(format!("{name} · {role}"))
+            } else {
+                mission.survivor_name().and_then(|name| {
+                    let profile = mission.character()?;
+                    let job = language.profession_title(&profile.title, profile.female);
+                    Some(format!("{name} · {job}"))
+                })
+            },
             clock: now.filter(|_| exact).map(|now| Clock {
                 year: now.year,
                 season: now.season,
@@ -991,6 +999,7 @@ impl Hud {
             }),
             power,
             mana,
+            oxygen: world.oxygen().map(|air| format!("O₂ {air}s")),
             pace,
             needs: needs_opt.map(|n| Needs {
                 hunger: n.hunger,
@@ -2264,7 +2273,7 @@ fn build_character_sheet(
     let (name, profession, sex, trait_ids): (String, String, String, Vec<&str>) =
         if let Some(body) = &controlled {
             (
-                body.name.clone(),
+                language.resident_name(world, &body.name).to_owned(),
                 language.text("동료", "Companion").to_owned(),
                 language
                     .text("동료 몸 조종 중", "Controlling companion")
