@@ -22,6 +22,10 @@ use super::{
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Scene {
+    /// Monotonic generation assigned by the snapshot cache when a scene is built.
+    /// Zero indicates an uncached scene (never eligible for the O(1) delta fast path).
+    #[serde(skip)]
+    pub gen: u64,
     pub zone: String,
     pub floor: i8,
     pub width: u16,
@@ -289,6 +293,8 @@ pub(crate) struct Resident {
 pub(crate) struct Creature {
     pub at: Point,
     pub id: Id,
+    /// Deterministic per-monster visual seed for stable sprites and facing.
+    pub seed: u32,
     pub glyph: char,
     pub burning: bool,
 }
@@ -330,6 +336,7 @@ impl Scene {
         let guided = marks.len();
         marks.extend(seen.marks());
         Self {
+            gen: 0,
             looks: seen.tile_styles(&ids.list),
             zone: seen.zone().into(),
             floor: seen.floor(),

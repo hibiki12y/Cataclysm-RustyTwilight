@@ -849,6 +849,7 @@ struct WireBody {
 struct WireCreature {
     at: Point,
     id: u16,
+    seed: u32,
     glyph: char,
     burning: bool,
 }
@@ -969,6 +970,7 @@ fn map_creature(c: &Creature, remap: &[u16]) -> WireCreature {
     WireCreature {
         at: c.at,
         id: remap_id(c.id, remap),
+        seed: c.seed,
         glyph: c.glyph,
         burning: c.burning,
     }
@@ -1171,6 +1173,11 @@ pub(super) struct SceneEncoder {
     /// The squares of lower floors, by row and column.
     below: BTreeMap<(u16, u16), WireBelow>,
     has_state: bool,
+    /// Generation of the last encoded `Scene` for the O(1) unchanged-scene fast path.
+    last_scene_gen: Option<u64>,
+    last_remap: Vec<u16>,
+    last_focus: Option<Point>,
+    last_marks: Vec<Mark>,
     /// The bulky parts that rarely change, as this connection last got them.
     actions: Vec<ActionItem>,
     overmap: Option<OvermapMini>,
@@ -1189,6 +1196,10 @@ impl SceneEncoder {
             cells: Vec::new(),
             below: BTreeMap::new(),
             has_state: false,
+            last_scene_gen: None,
+            last_remap: Vec::new(),
+            last_focus: None,
+            last_marks: Vec::new(),
             actions: Vec::new(),
             overmap: None,
         }
@@ -1268,6 +1279,45 @@ impl SceneEncoder {
     ) -> Option<WireScene<'a>> {
         if self.cells.len() != total {
             return None;
+        }
+        if scene.gen != 0
+            && self.last_scene_gen == Some(scene.gen)
+            && self.last_remap.len() == scene.ids.len()
+        {
+            self.last_action = action;
+            self.last_focus = scene.focus;
+            if self.last_marks != scene.marks {
+                self.last_marks = scene.marks.clone();
+            }
+            let remap = &self.last_remap;
+            return Some(WireScene {
+                delta: true,
+                zone: &scene.zone,
+                floor: scene.floor,
+                width: scene.width,
+                height: scene.height,
+                window: scene.window,
+                ids: None,
+                looks: BTreeMap::new(),
+                ids_append: Vec::new(),
+                cells: Vec::new(),
+                mem: Vec::new(),
+                removed: Vec::new(),
+                bodies: scene.bodies.iter().map(|b| map_body(b, remap)).collect(),
+                npcs: scene.npcs.iter().map(|n| map_npc(n, remap)).collect(),
+                below: Vec::new(),
+                below_removed: Vec::new(),
+                monsters: scene
+                    .monsters
+                    .iter()
+                    .map(|m| map_creature(m, remap))
+                    .collect(),
+                player: map_avatar(&scene.player, remap),
+                marks: &scene.marks,
+                guided: scene.guided,
+                focus: scene.focus,
+                flashes: scene.flashes.as_ref(),
+            });
         }
         let mut remap = Vec::with_capacity(scene.ids.len());
         let mut ids_append = Vec::new();
@@ -1377,6 +1427,10 @@ impl SceneEncoder {
             .map(|(_, b)| b.clone())
             .collect();
         self.below = below;
+        self.last_scene_gen = (scene.gen != 0).then_some(scene.gen);
+        self.last_remap = remap.clone();
+        self.last_focus = scene.focus;
+        self.last_marks = scene.marks.clone();
 
         Some(WireScene {
             delta: true,
@@ -1457,6 +1511,10 @@ impl SceneEncoder {
             .iter()
             .map(|b| ((b.at.y, b.at.x), b.clone()))
             .collect();
+        self.last_scene_gen = (self.has_state && scene.gen != 0).then_some(scene.gen);
+        self.last_remap = remap.clone();
+        self.last_focus = scene.focus;
+        self.last_marks = scene.marks.clone();
 
         // Build the baseline from every cell before compacting the wire
         // copy, so the next step can hide, reveal or remove any memory.

@@ -458,6 +458,83 @@ pub struct Monster<'a> {
     last_seen: Option<(Point, u64)>,
 }
 
+impl Monster<'_> {
+    /// Deterministic per-actor visual seed derived solely from stable identity
+    /// fields without mutating PRNG state or reading position, HP, or world seed.
+    pub fn visual_seed(&self) -> u32 {
+        let mut h: u32 = 0x811c_9dc5;
+        let mix = |h: &mut u32, bytes: &[u8]| {
+            for &b in bytes {
+                *h ^= u32::from(b);
+                *h = h.wrapping_mul(0x0100_0193);
+            }
+        };
+        mix(&mut h, b"mon");
+        mix(&mut h, self.kind.id().as_bytes());
+        mix(&mut h, &[0]);
+        mix(&mut h, &(self.spawn_index as u64).to_le_bytes());
+        if let Some(native) = &self.native {
+            mix(&mut h, b"N");
+            if let Some(name) = &native.name {
+                mix(&mut h, name.as_bytes());
+            }
+            mix(&mut h, &[u8::from(native.hallucination)]);
+            if let Some((mid, pos)) = native.mission {
+                mix(&mut h, &mid.to_le_bytes());
+                for c in pos {
+                    mix(&mut h, &c.to_le_bytes());
+                }
+            }
+            if native.pet.is_some() {
+                mix(&mut h, b"P");
+            }
+        }
+        if let Some(offspring) = &self.offspring {
+            mix(&mut h, b"O");
+            mix(&mut h, &offspring.born_at.to_le_bytes());
+            mix(&mut h, &[u8::from(offspring.pet)]);
+        }
+        if let Some(deployed) = &self.deployed {
+            mix(&mut h, b"D");
+            mix(&mut h, &[u8::from(deployed.allegiance.friendly)]);
+        }
+        if let Some(summon) = &self.summon {
+            mix(&mut h, b"S");
+            mix(&mut h, &[u8::from(summon.friendly)]);
+            mix(&mut h, &[u8::from(summon.fungus.is_some())]);
+        }
+        if let Some(hallu) = &self.hallucination {
+            mix(&mut h, b"H");
+            mix(&mut h, hallu.kind.as_bytes());
+            mix(&mut h, &hallu.born_at.to_le_bytes());
+        }
+        if let Some(pet) = &self.mission_pet {
+            mix(&mut h, b"M");
+            mix(&mut h, &pet.at.to_le_bytes());
+            mix(&mut h, &pet.giver.to_le_bytes());
+            mix(&mut h, pet.mission.as_bytes());
+            mix(&mut h, pet.zone.as_bytes());
+            mix(&mut h, pet.name.as_bytes());
+            mix(&mut h, pet.kind.as_bytes());
+        }
+        mix(
+            &mut h,
+            &[
+                u8::from(self.starting_pet),
+                u8::from(self.hub_turret),
+                u8::from(self.rescue_dog),
+            ],
+        );
+        // Murmur3 fmix32 finalizer for avalanche across adjacent spawn indices.
+        h ^= h >> 16;
+        h = h.wrapping_mul(0x85eb_ca6b);
+        h ^= h >> 13;
+        h = h.wrapping_mul(0xc2b2_ae35);
+        h ^= h >> 16;
+        h
+    }
+}
+
 /// Original name retained for clients of the valley simulation.
 pub use Monster as Zombie;
 
@@ -1129,7 +1206,7 @@ impl<'a> World<'a> {
         self.sound_epoch
     }
 
-    pub(in crate::world) fn sight_epoch(&self) -> u64 {
+    pub fn sight_epoch(&self) -> u64 {
         self.sight_epoch
     }
 

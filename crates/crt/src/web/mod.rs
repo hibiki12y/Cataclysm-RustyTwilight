@@ -299,6 +299,9 @@ impl Drop for ScopeShutdown<'_> {
 /// and malformed JSON do not trigger redundant `Snapshot::new` passes.
 pub(super) struct SnapshotCache {
     entries: Vec<(Language, Snapshot)>,
+    world_views: Vec<crate::view::snapshot::CachedWorldView>,
+    recipe_fresh: crate::view::snapshot::RecipeFreshCache,
+    next_scene_gen: u64,
     #[cfg(test)]
     builds: Arc<AtomicUsize>,
 }
@@ -307,6 +310,9 @@ impl SnapshotCache {
     pub(super) fn new(#[cfg(test)] builds: Arc<AtomicUsize>) -> Self {
         Self {
             entries: Vec::new(),
+            world_views: Vec::new(),
+            recipe_fresh: Default::default(),
+            next_scene_gen: 0,
             #[cfg(test)]
             builds,
         }
@@ -314,6 +320,29 @@ impl SnapshotCache {
 
     pub(super) fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Returns whether applying `command` can swap or reset the active world.
+    pub(super) fn command_resets_world(
+        command: &client::Command,
+        game: &Session<'_>,
+        slots: &Slots,
+    ) -> bool {
+        slots.selected.is_some()
+            || game.question.is_some()
+            || matches!(
+                command,
+                client::Command::Load {}
+                    | client::Command::Restart {}
+                    | client::Command::Slot { .. }
+                    | client::Command::Answer { .. }
+            )
+    }
+
+    pub(super) fn clear_all(&mut self) {
+        self.entries.clear();
+        self.world_views.clear();
+        self.recipe_fresh.clear();
     }
 
     /// Inspect only the projected squares sent to the requesting viewer.
@@ -357,8 +386,17 @@ impl SnapshotCache {
         #[cfg(test)]
         self.builds.fetch_add(1, Ordering::Relaxed);
         let st = status(slots, walk, last);
-        self.entries
-            .push((language, Snapshot::for_web(game, st, language)));
+        self.entries.push((
+            language,
+            Snapshot::for_web_cached(
+                game,
+                st,
+                language,
+                &mut self.world_views,
+                &mut self.recipe_fresh,
+                &mut self.next_scene_gen,
+            ),
+        ));
         let idx = self.entries.len() - 1;
         &self.entries[idx].1
     }
@@ -1092,7 +1130,7 @@ fn serve_on_with_timeouts<'a>(
                         Err(err) => eprintln!("crt --web save failed: {err:#}"),
                     }
                 }
-                snapshot_cache.clear();
+                snapshot_cache.clear_all();
             }
         };
 
@@ -1570,6 +1608,8 @@ fn serve_on_with_timeouts<'a>(
                                 }
                                 continue;
                             }
+                            let resets_world =
+                                SnapshotCache::command_resets_world(&command, game, &slots);
                             let reply = window::apply(
                                 command,
                                 game,
@@ -1684,7 +1724,11 @@ fn serve_on_with_timeouts<'a>(
                                         needs_flush = true;
                                     }
                                     last_reply = Some(other);
-                                    snapshot_cache.clear();
+                                    if resets_world {
+                                        snapshot_cache.clear_all();
+                                    } else {
+                                        snapshot_cache.clear();
+                                    }
                                     let dead = broadcast(
                                         &mut viewers,
                                         &mut snapshot_cache,
