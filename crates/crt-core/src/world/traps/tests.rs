@@ -586,3 +586,52 @@ fn check_empty_refuses_every_trap_until_it_is_removed() {
     let w = ready(level("t_floor", "tr_rollmat"));
     assert_ne!(asked(&w, "constr_fence_post"), trap);
 }
+
+/// Checks: `search_traps()` records every trap spotted during one scan in
+/// `spotted_traps()` while keeping `trap_event()` as the final event.
+/// Why: #388 overwrote `state.last` so simultaneous discoveries lost all but
+/// the last warning from the message log. How: place `tr_landmine_buried` and
+/// `tr_tripwire` adjacent to a high-perception survivor and call `search_traps`.
+#[test]
+fn search_traps_keeps_all_simultaneously_spotted_traps() {
+    let data = catalog();
+    let floor = Cell {
+        terrain: data.terrain("t_pavement").unwrap(),
+        furniture: None,
+    };
+    let mut map = Map::from_cells(data, 7, 3, vec![floor; 21]);
+    map.initial_traps.push(TrapPlacement {
+        position: Point { x: 2, y: 0 },
+        id: "tr_landmine_buried",
+    });
+    map.initial_traps.push(TrapPlacement {
+        position: Point { x: 2, y: 2 },
+        id: "tr_tripwire",
+    });
+    let mut w = World::new(map, START).unwrap();
+    w.set_survivor(Survivor::new(catalog())).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
+    let mut profile = crate::character::CharacterProfile::valley(w.survivor.unwrap(), 0);
+    profile.stats.perception = 20;
+    w.enable_training(&profile).unwrap();
+    w.prepare_traps(42).unwrap();
+    let pass = w.sight_pass();
+    assert!(w.can_see_with(&pass, Point { x: 2, y: 0 }));
+    assert!(w.can_see_with(&pass, Point { x: 2, y: 2 }));
+    w.search_traps();
+    let spotted: Vec<&str> = w.spotted_traps().iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(spotted.len(), 2, "{spotted:?}");
+    assert!(spotted.contains(&"tr_landmine_buried"), "{spotted:?}");
+    assert!(spotted.contains(&"tr_tripwire"), "{spotted:?}");
+    assert_eq!(
+        w.trap_event().map(|e| e.id.as_str()),
+        spotted.last().copied()
+    );
+    // A subsequent scan with no new traps clears the previous scan's list.
+    w.search_traps();
+    assert!(w.spotted_traps().is_empty());
+}

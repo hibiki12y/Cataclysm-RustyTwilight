@@ -2011,3 +2011,69 @@ fn split_armor_refit_report_restores_when_refitted_or_destroyed() {
         report(id, RepairOutcome::Refitted, Some(0), 91)
     ));
 }
+
+/// Checks: choosing Ignore on an interrupted craft accumulates crafting moves
+/// across all resumed stretches instead of keeping only the last interval.
+/// Why: #368 reported `Crafted  1.00s` for a 10s `hairpin_picklock` after
+/// ignoring the distraction at 1s. How: start the exact Surrounded/Cemetery
+/// seed 10 `jdelinquent` game, craft `hairpin_picklock`, verify pause at 1s,
+/// press `'i'` on the interrupt panel, check `report.moves == 1000`, KO/EN
+/// craft feedback, and checkpoint reload.
+#[test]
+fn craft_ignore_accumulates_total_elapsed_moves() {
+    let (data, maps) = populated_catalog();
+    let options = crt_core::character::CharacterOptions {
+        scenario: "surrounded".into(),
+        location: Some("sloc_cemetery".into()),
+        profession: "jdelinquent".into(),
+        age: Some(18),
+        name: Some("Case".into()),
+        freeform: true,
+        map_start: true,
+        ..Default::default()
+    };
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(10),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.mission.craft("hairpin_picklock", 1).unwrap();
+    let paused = game.mission.craft_report().unwrap().clone();
+    assert!(!paused.completed);
+    game.scenario_controls.interrupted = Some(crate::controls::interrupt::Interruption {
+        at: game.mission.world.elapsed_moves(),
+        task: crate::controls::interrupt::Task::Craft,
+        kind: crate::controls::interrupt::Distraction::HostileNear,
+        ignored: std::collections::BTreeSet::new(),
+        reason: crate::messages::Message::new(crate::view::marks::Tone::Warn, "좀비", "zombie"),
+        rest: None,
+    });
+    game.open_panel("interrupted").unwrap();
+    game.pick("interrupted", 4, '.').unwrap();
+    let done = game.mission.craft_report().unwrap();
+    assert!(done.completed);
+    assert_eq!(done.moves, 1000);
+    assert_eq!(game.mission.world.elapsed_moves(), 1000);
+    let en = View {
+        language: Language::En,
+        color: false,
+    }
+    .craft_feedback(&game.mission, 80)
+    .unwrap();
+    assert!(en.contains("10.00s"), "{en}");
+    let ko = View {
+        language: Language::Ko,
+        color: false,
+    }
+    .craft_feedback(&game.mission, 80)
+    .unwrap();
+    assert!(ko.contains("10.00s"), "{ko}");
+    let reloaded = reload(&game);
+    assert_eq!(reloaded.mission.craft_report(), Some(done));
+}
