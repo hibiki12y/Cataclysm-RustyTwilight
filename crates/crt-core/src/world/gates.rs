@@ -371,6 +371,7 @@ pub const SM_TRAIT_SYMPTOMS: u16 = 3; // S15
 pub const SM_TRANSLOCATOR: u16 = 3; // M04
 pub const SM_TREATMENT: u16 = 3; // S04, S05
 pub const SM_VITAMINS: u16 = 3; // S08
+pub const SPELL_LEARN_SPELLS: u16 = OPEN; // #319 SPELL learn_spells unlocks linked spells on level-up
 pub const SURVIVOR_FACING: u16 = 18; // persist survivor facing across reload and refresh
 pub const UI_ADVANCED_INVENTORY: u16 = 3; // U05
 pub const UI_CLOCK_ALARM: u16 = 3; // U06
