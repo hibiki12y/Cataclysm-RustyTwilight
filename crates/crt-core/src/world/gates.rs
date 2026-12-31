@@ -490,6 +490,7 @@ pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
+pub const W_SPAWN_NO_FLOOR: u16 = OPEN; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
 pub const W_WORKSITE_LOGGING: u16 = 3; // W05
 pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06

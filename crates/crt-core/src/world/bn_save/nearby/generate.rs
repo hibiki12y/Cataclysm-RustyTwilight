@@ -457,21 +457,78 @@ impl Nearby {
         }
         for group in spawns.iter().filter(|s| s.kind == SpawnKind::Monster) {
             let [mx, my] = [group.position.x, group.position.y];
-            let near = |p: &Point| p.x.abs_diff(mx).max(p.y.abs_diff(my)) <= PACK_REACH;
-            let mut squares: Vec<_> = (my.saturating_sub(PACK_REACH)..=my + PACK_REACH)
-                .flat_map(|y| {
-                    (mx.saturating_sub(PACK_REACH)..=mx + PACK_REACH).map(move |x| Point { x, y })
-                })
-                .filter(near)
-                .filter(|&p| {
-                    p.x < SIDE
-                        && p.y < SIDE
-                        && !self.saved(p)
-                        && p != world.player
-                        && !self.fleet.iter().any(|v| v.within(p, VEHICLE_REACH))
-                        && world.map.standing_cost(p).is_some()
-                })
-                .collect();
+            let respect = world.in_wave(gates::W_SPAWN_NO_FLOOR);
+            let flies = world
+                .map
+                .catalog()
+                .monster_definition(&group.id)
+                .is_some_and(|d| d.flags.contains("FLIES"));
+            let can_stand = |p: Point| {
+                p.x < SIDE
+                    && p.y < SIDE
+                    && world.map.standing_cost(p).is_some()
+                    && (!respect
+                        || flies
+                        || world
+                            .map
+                            .at(p)
+                            .is_some_and(|c| !c.terrain.has_flag("NO_FLOOR")))
+            };
+            let mut squares: Vec<_> = if respect {
+                let mut seen = BTreeSet::new();
+                let mut queue = std::collections::VecDeque::new();
+                queue.push_back(group.position);
+                while let Some(cur) = queue.pop_front() {
+                    let near = cur.x.abs_diff(mx).max(cur.y.abs_diff(my)) <= PACK_REACH;
+                    if !near {
+                        continue;
+                    }
+                    let seed_anchor = cur == group.position
+                        && world.map.at(cur).is_some_and(|c| c.terrain.cost > 0);
+                    if seed_anchor || can_stand(cur) {
+                        // Seed neighbors from a passable-terrain anchor even if furniture sits on it,
+                        // but never expand past walls or NO_FLOOR for non-fliers.
+                        for y in cur.y.saturating_sub(1)..=(cur.y + 1).min(SIDE - 1) {
+                            for x in cur.x.saturating_sub(1)..=(cur.x + 1).min(SIDE - 1) {
+                                let p = Point { x, y };
+                                if p.x.abs_diff(mx).max(p.y.abs_diff(my)) <= PACK_REACH
+                                    && can_stand(p)
+                                    && seen.insert(p)
+                                {
+                                    queue.push_back(p);
+                                }
+                            }
+                        }
+                    }
+                }
+                if can_stand(group.position) {
+                    seen.insert(group.position);
+                }
+                seen.into_iter()
+                    .filter(|&p| {
+                        !self.saved(p)
+                            && p != world.player
+                            && !self.fleet.iter().any(|v| v.within(p, VEHICLE_REACH))
+                    })
+                    .collect()
+            } else {
+                let near = |p: &Point| p.x.abs_diff(mx).max(p.y.abs_diff(my)) <= PACK_REACH;
+                (my.saturating_sub(PACK_REACH)..=my + PACK_REACH)
+                    .flat_map(|y| {
+                        (mx.saturating_sub(PACK_REACH)..=mx + PACK_REACH)
+                            .map(move |x| Point { x, y })
+                    })
+                    .filter(near)
+                    .filter(|&p| {
+                        p.x < SIDE
+                            && p.y < SIDE
+                            && !self.saved(p)
+                            && p != world.player
+                            && !self.fleet.iter().any(|v| v.within(p, VEHICLE_REACH))
+                            && can_stand(p)
+                    })
+                    .collect()
+            };
             squares.sort_by_key(|p| (p.x.abs_diff(mx).max(p.y.abs_diff(my)), p.y, p.x));
             let mut left = group.count;
             for p in squares {
@@ -1231,6 +1288,138 @@ mod tests {
             .collect();
         let snap_over = with_areas(&fresh_flight.snapshot()?, over_areas)?;
         assert!(fresh_flight.redraw_native_areas(&snap_over, maps).is_err());
+        Ok(())
+    }
+
+    /// Generated non-flying monsters must stay off NO_FLOOR tiles and inside
+    /// enclosing walls when `W_SPAWN_NO_FLOOR` is active (#396), while flying
+    /// monsters and pre-gate saves keep the prior open-air spread.
+    #[test]
+    fn settle_keeps_non_flying_monsters_on_floor_and_inside_walls() -> Result<()> {
+        let data = crate::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_open_air","name":"open air","symbol":" ","move_cost":2,"flags":["TRANSPARENT","NO_FLOOR"]},
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["FLAT"]},
+                {"type":"terrain","id":"t_rock_wall","name":"rock wall","symbol":"#","move_cost":0,"flags":["NOITEM"]},
+                {"type":"MONSTER","id":"mon_walker","name":"walker","hp":10,"speed":100,"flags":["SEES"]},
+                {"type":"MONSTER","id":"mon_flier","name":"flier","hp":10,"speed":100,"flags":["SEES","FLIES"]}
+            ])
+            .to_string(),
+        )?;
+        let data: &'static Catalog = Box::leak(Box::new(data));
+        let air = data.terrain("t_open_air").context("air")?;
+        let floor = data.terrain("t_floor").context("floor")?;
+        let wall = data.terrain("t_rock_wall").context("wall")?;
+        let make_world =
+            |wave: Wave, z: i8, outer: &'static crate::Definition| -> Result<World<'static>> {
+                let mut cells = vec![
+                    crate::Cell {
+                        terrain: air,
+                        furniture: None,
+                    };
+                    usize::from(SIDE) * usize::from(SIDE)
+                ];
+                for y in 9..=15u16 {
+                    for x in 9..=15u16 {
+                        let is_outer = x == 9 || x == 15 || y == 9 || y == 15;
+                        let is_wall = !is_outer && (x == 10 || x == 14 || y == 10 || y == 14);
+                        cells[usize::from(y) * usize::from(SIDE) + usize::from(x)].terrain =
+                            if is_outer {
+                                outer
+                            } else if is_wall {
+                                wall
+                            } else {
+                                floor
+                            };
+                    }
+                }
+                cells[20 * usize::from(SIDE) + 20].terrain = floor;
+                let mut map = Map::from_cells(data, SIDE, SIDE, cells);
+                map.set_elevation(z);
+                let mut w = World::new(map, Point { x: 20, y: 20 })?;
+                w.enable_wave(wave)?;
+                w.set_survivor(crate::Survivor::new(data))?;
+                Ok(w)
+            };
+        let area = Nearby::blank([0, 0, 3]);
+        let anchor = Point { x: 12, y: 12 };
+
+        // Gated: non-flying walker stays strictly inside the 3x3 floor room (9 tiles max),
+        // never spilling across walls onto the outer balcony (`floor`).
+        let mut w = make_world(Wave::CURRENT, 3, floor)?;
+        area.settle(
+            &mut w,
+            &[Spawn::new(SpawnKind::Monster, "mon_walker", anchor, 25)],
+            false,
+        )?;
+        assert_eq!(w.zombies.len(), 9);
+        assert!(w.zombies.iter().all(|m| {
+            (11..=13).contains(&m.position.x)
+                && (11..=13).contains(&m.position.y)
+                && w.map
+                    .at(m.position)
+                    .is_some_and(|c| !c.terrain.has_flag("NO_FLOOR"))
+        }));
+
+        // Gated: flying monster inside walls also stays behind walls (no wall-clip).
+        let mut wf = make_world(Wave::CURRENT, 3, floor)?;
+        area.settle(
+            &mut wf,
+            &[Spawn::new(SpawnKind::Monster, "mon_flier", anchor, 25)],
+            false,
+        )?;
+        assert_eq!(wf.zombies.len(), 9);
+
+        // Gated: flying monster spawned directly over NO_FLOOR at z=0 CAN use it.
+        // (`insert_monster` requires `standing_cost`, which rejects NO_FLOOR above z=0.)
+        let mut wo = make_world(Wave::CURRENT, 0, air)?;
+        area.settle(
+            &mut wo,
+            &[Spawn::new(
+                SpawnKind::Monster,
+                "mon_flier",
+                Point { x: 30, y: 30 },
+                5,
+            )],
+            false,
+        )?;
+        assert_eq!(wo.zombies.len(), 5);
+
+        // Gated: non-flying walker at z=0 never spawns onto NO_FLOOR terrain.
+        let mut wz0 = make_world(Wave::CURRENT, 0, air)?;
+        area.settle(
+            &mut wz0,
+            &[Spawn::new(
+                SpawnKind::Monster,
+                "mon_walker",
+                Point { x: 30, y: 30 },
+                5,
+            )],
+            false,
+        )?;
+        assert_eq!(wz0.zombies.len(), 0);
+
+        // Pre-gate 0.243.0 preserves legacy spread across walls onto the outer balcony
+        // and onto NO_FLOOR at z=0.
+        let mut old = make_world(Wave::of_release("0.243.0").context("0.243.0")?, 3, floor)?;
+        area.settle(
+            &mut old,
+            &[Spawn::new(SpawnKind::Monster, "mon_walker", anchor, 25)],
+            false,
+        )?;
+        assert!(old.zombies.len() > 9);
+        let mut old_z0 = make_world(Wave::of_release("0.243.0").context("0.243.0")?, 0, air)?;
+        area.settle(
+            &mut old_z0,
+            &[Spawn::new(
+                SpawnKind::Monster,
+                "mon_walker",
+                Point { x: 30, y: 30 },
+                5,
+            )],
+            false,
+        )?;
+        assert_eq!(old_z0.zombies.len(), 5);
         Ok(())
     }
 }
