@@ -130,14 +130,17 @@ const black = (r, g, b) => r === 0 && g === 0 && b === 0;
 export const PIXEL_FILTERS = Object.freeze({
   shadow(r, g, b) {
     if (black(r, g, b)) return [r, g, b];
-    const v = Math.max((average(r, g, b) * 5) >> 3, 1);
+    // Lift non-black low-light pixels above lighting_hidden (~rgb(25,25,25))
+    // while keeping smooth monotonic contrast and staying dimmer/desaturated
+    // relative to full-lit sprites (avg 1..254 -> 38..177).
+    const v = 38 + Math.round((average(r, g, b) / 255) ** 1.2 * 140);
     return [v, v, v];
   },
   memory(r, g, b) {
     if (black(r, g, b)) return [r, g, b];
     const light = Math.min(Math.round((average(r, g, b) / 255) ** 1.6 * 150), 100);
     const mix = (from, to) => Math.trunc((from * (100 - light) + to * light) / 100);
-    return [mix(39, 241), mix(23, 220), mix(19, 163)];
+    return [mix(48, 241), mix(31, 220), mix(25, 163)];
   },
   veil: () => [128, 255, 255],
 });

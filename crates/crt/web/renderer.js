@@ -53,7 +53,9 @@ export class Facing {
     const old = place === this.place ? this.seen : [];
     const now = [];
     for (const npc of scene.npcs ?? []) now.push({ who: npc, key: npc.seed, at: npc.at });
-    for (const m of scene.monsters ?? []) now.push({ who: m, key: name(m.id), at: m.at });
+    for (const m of scene.monsters ?? []) {
+      now.push({ who: m, key: Number.isInteger(m.seed) ? `m:${m.seed}` : name(m.id), at: m.at });
+    }
     for (const one of now) {
       one.x = one.at.x + ox;
       one.y = one.at.y + oy;
@@ -102,10 +104,12 @@ function playerFloor(scene) {
 const FONT_MONO = '"JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace';
 const PALETTE = Object.freeze({
   bg: BN_COLORS.BLACK,
+  unseenBg: '#191919',
   openAirBg: '#0d1926',
   openAirEdge: 'rgba(0, 240, 255, 0.14)',
-  memoryFill: '#0e0e0e',
-  memoryGlyph: BN_COLORS.DGRAY,
+  memoryFill: '#1f1713',
+  memoryGlyph: '#9c8468',
+  memoryBg: '#211915',
   fallbackGround: '#242424',
   white: BN_COLORS.WHITE,
   amber: BN_COLORS.YELLOW,
@@ -2129,15 +2133,25 @@ export class MapRenderer {
    * `cata_tiles::apply_vision_effects` does. Squares outside the map count too.
    */
   drawUnseen(cellMap, scene, view) {
-    if (this.atlas?.projection !== 'square') return;
     const { rect } = view;
+    if (this.atlas?.projection !== 'square') {
+      // Non-square projections (e.g. isometric or missing atlas) still tint
+      // unseen space consistently rather than leaving indistinguishable #000.
+      this.ctx.fillStyle = PALETTE.unseenBg;
+      this.ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      return;
+    }
     const [minX, minY] = view.local(rect.x, rect.y);
     const [maxX, maxY] = view.local(rect.x + rect.w, rect.y + rect.h);
     for (let y = minY; y <= maxY; y += 1) {
       for (let x = minX; x <= maxX; x += 1) {
         const inside = x >= 0 && y >= 0 && x < scene.width && y < scene.height;
         if (inside && cellMap.has(packTileKey(x, y))) continue;
-        if (!this.atlas.draw(this.ctx, 'lighting_hidden', view.square({ x, y }))) return;
+        const pos = { x, y };
+        const dst = view.square(pos);
+        if (!this.atlas.draw(this.ctx, 'lighting_hidden', dst, this.tileVariant(pos), 0)) {
+          this.fillGround(dst, PALETTE.unseenBg);
+        }
       }
     }
   }
@@ -2168,6 +2182,43 @@ export class MapRenderer {
   }
 
   /**
+   * Returns true when a square-projection terrain sprite lacks a `bg` layer
+   * so transparent pixels would otherwise expose pitch-black `#000000`.
+   * @param {string} id
+   * @param {number} links
+   * @param {{ x: number, y: number }} pos
+   * @param {Record<string, string[]> | null} [aliasTable=TERRAIN_LOOKS_LIKE]
+   * @returns {boolean}
+   */
+  terrainNeedsUndercoat(id, links, pos, aliasTable = TERRAIN_LOOKS_LIKE) {
+    if (
+      !this.atlas ||
+      this.atlas.projection !== 'square' ||
+      this.atlas.name === 'ASCIITileset' ||
+      typeof this.atlas.resolve !== 'function' ||
+      !id
+    ) {
+      return false;
+    }
+    const seed = this.tileVariant(pos);
+    const candidates = [
+      id,
+      ...(this.looks.get(id)?.tiles ?? []),
+      ...(aliasTable && Object.hasOwn(aliasTable, id) ? aliasTable[id] : []),
+    ];
+    for (const candidate of candidates) {
+      const art = this.atlas.resolve(candidate, seed, links);
+      if (!art || (art.bg === null && art.fg === null)) continue;
+      const hasBg =
+        art.bg !== null &&
+        art.bg !== undefined &&
+        !(typeof this.atlas.isUnknownSprite === 'function' && this.atlas.isUnknownSprite(art.bg));
+      return !hasBg;
+    }
+    return false;
+  }
+
+  /**
    * @param {any} scene
    * @param {any} cell
    * @param {{ x: number, y: number }} pos
@@ -2188,17 +2239,22 @@ export class MapRenderer {
       if (resolved?.terrain && this.atlas) {
         if (OPEN_AIR_TERRAINS.has(resolved.terrain.name)) {
           this.drawOpenAir(dst, hasBelow);
-        } else if (
-          !this.drawNamedSprite(
-            resolved.terrain.name,
-            resolved.terrain.links,
-            resolved.terrain.glyph,
-            dst,
-            pos,
-          )
-        ) {
-          this.fillGround(dst, PALETTE.fallbackGround);
-          this.drawSymbol(resolved.terrain.glyph || cell.glyph, dst, PALETTE.muted);
+        } else {
+          if (this.terrainNeedsUndercoat(resolved.terrain.name, resolved.terrain.links, pos)) {
+            this.fillGround(dst, PALETTE.memoryBg);
+          }
+          if (
+            !this.drawNamedSprite(
+              resolved.terrain.name,
+              resolved.terrain.links,
+              resolved.terrain.glyph,
+              dst,
+              pos,
+            )
+          ) {
+            this.fillGround(dst, PALETTE.fallbackGround);
+            this.drawSymbol(resolved.terrain.glyph || cell.glyph, dst, PALETTE.muted);
+          }
         }
         const marked = resolved.marks?.names.some((name) =>
           this.drawWithAliases(name, dst, this.tileVariant(pos), resolved.marks.links));
@@ -2221,7 +2277,7 @@ export class MapRenderer {
       }
       this.fillGround(dst, PALETTE.memoryFill);
       if (cell.vehicle) this.drawVehiclePart(this.vehicleLook(scene, cell.vehicle), dst);
-      else this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.5);
+      else this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.68);
       return;
     }
     const terrainName = this.idName(scene, cell.terrain.id);
@@ -2234,6 +2290,9 @@ export class MapRenderer {
       const col = asciiColorForTerrain(terrainName, cell.terrain.glyph);
       this.drawSymbol(cell.terrain.glyph, dst, asciiCssColor(col), col, false);
       return;
+    }
+    if (this.terrainNeedsUndercoat(terrainName, cell.terrain.links ?? 0, pos)) {
+      this.fillGround(dst, PALETTE.fallbackGround);
     }
     if (!this.drawSpriteObj(scene, cell.terrain, dst, pos, TERRAIN_LOOKS_LIKE)) {
       this.fillGround(dst, PALETTE.fallbackGround);
@@ -2685,15 +2744,20 @@ export class MapRenderer {
    * @param {any} scene
    * @param {any} body
    * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {{ x: number, y: number } | null} [pos=body?.at]
    */
-  drawBody(scene, body, dst) {
+  drawBody(scene, body, dst, pos = body?.at) {
     const id = `corpse_${this.idName(scene, body.id)}`;
+    const where = body?.at ?? pos;
+    const seed = where && Number.isInteger(where.x) && Number.isInteger(where.y)
+      ? this.tileVariant(where)
+      : 0;
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol('%', dst, PALETTE.magenta, 'MAGENTA', true);
     } else if (
       !this.atlas ||
-      (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
-        !this.atlas.draw(this.ctx, 'corpse', dst, 0, 0))
+      (!this.atlas.draw(this.ctx, id, dst, seed, 0) &&
+        !this.atlas.draw(this.ctx, 'corpse', dst, seed, 0))
     ) {
       this.drawCenteredText(dst, '%', PALETTE.amber, 0.58);
     }
@@ -2751,7 +2815,8 @@ export class MapRenderer {
       this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
     } else {
       if (this.atlas) this.atlas.mirrored = this.facing.left.has(monster);
-      const drawn = this.drawWithAliases(id, dst, this.tileVariant(pos));
+      const seed = (Number.isInteger(monster.seed) ? monster.seed : this.tileVariant(pos)) >>> 0;
+      const drawn = this.drawWithAliases(id, dst, seed);
       if (this.atlas) this.atlas.mirrored = false;
       if (!drawn) this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
@@ -2792,7 +2857,7 @@ export class MapRenderer {
       );
     }
     if (below.body) {
-      this.drawBody(scene, below.body, dst);
+      this.drawBody(scene, below.body, dst, pos);
     }
     if (below.vehicle) {
       this.drawVehicle(scene, below.vehicle, dst);
@@ -3022,7 +3087,7 @@ export class MapRenderer {
           this.drawBlast(pos, data, dst);
           break;
         case 'body':
-          this.drawBody(scene, data, dst);
+          this.drawBody(scene, data, dst, pos);
           break;
         case 'vehicle':
           this.drawVehicle(scene, data, dst);
