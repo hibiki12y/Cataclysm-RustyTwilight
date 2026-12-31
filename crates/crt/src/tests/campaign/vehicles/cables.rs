@@ -63,7 +63,7 @@ fn vehicle_cables_ui_recovers_the_selected_item_from_either_end() {
     panel(
         &run,
         &[
-            ("전력망 250000 J", "Network 250000 J"),
+            ("전력망 250 kJ", "Network 250 kJ"),
             ("연결 #2", "Connect #2"),
             ("2/3", "2/3"),
             ("2/20", "2/20"),
@@ -90,7 +90,7 @@ fn vehicle_cables_ui_recovers_the_selected_item_from_either_end() {
     panel(
         &run,
         &[
-            ("전력망 280000 J", "Network 280000 J"),
+            ("전력망 280 kJ", "Network 280 kJ"),
             ("회수 #1", "Recover #1"),
         ],
     );

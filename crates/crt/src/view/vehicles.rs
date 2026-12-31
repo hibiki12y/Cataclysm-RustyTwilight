@@ -675,9 +675,9 @@ impl View {
                 lines.push(line(&format!("< > {}  {target}", tr("적재칸", "Hold"))));
             }
             if menu.input == Cables {
-                let total = world.vehicle_network_charge_j(v.id).unwrap_or_default();
+                let total = world.vehicle_network_charge_j(v.id).unwrap_or_default() / 1000;
                 lines.push(line(&format!(
-                    "{} {total} J   {}",
+                    "{} {total} kJ   {}",
                     tr("전력망", "Network"),
                     tr("거리/한계 (칸)", "distance/range (tiles)")
                 )));
