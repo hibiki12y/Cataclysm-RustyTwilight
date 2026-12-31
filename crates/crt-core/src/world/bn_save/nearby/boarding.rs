@@ -20,6 +20,9 @@ pub(super) struct Motion {
     pub floating: bool,
     pub vertical_velocity: i32,
     pub is_locked: bool,
+    /// The driver sits on an upper deck and takes the wheel there later.
+    #[serde(skip)]
+    pub steered_above: bool,
     #[serde(skip)]
     pub claims: Vec<(usize, Option<i32>, i32)>,
 }
@@ -224,6 +227,7 @@ impl Nearby {
             else {
                 continue;
             };
+            let controls = controls && !motion.steered_above;
             let car = source.chassis(i as u32 + 1);
             // Who does not steer and has no seat stands there like anybody.
             if !controls && source.parked() && car.native_floor(data, here) {

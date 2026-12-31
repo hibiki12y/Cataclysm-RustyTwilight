@@ -132,7 +132,14 @@ impl<'a> World<'a> {
     fn floors_below(&self) -> Vec<String> {
         let mut floors = vec![self.active_zone().to_owned()];
         while floors.len() <= MAX_DEPTH {
-            let Some(next) = self.floor_beside(&floors[floors.len() - 1], Vertical::Down) else {
+            let zone = &floors[floors.len() - 1];
+            // The street under a deck can be one with buildings.
+            let next = if self.in_wave(gates::VEH_DECKS) {
+                self.floor_past_ledge(zone, Vertical::Down)
+            } else {
+                self.floor_beside(zone, Vertical::Down)
+            };
+            let Some(next) = next else {
                 break;
             };
             floors.push(next);
@@ -173,17 +180,18 @@ impl<'a> World<'a> {
         let top = maps[0];
         for (level, &map) in maps.iter().enumerate() {
             let mut last = None;
-            let all_air = square(top, from, range).all(|p| {
-                map.at(p).is_some_and(|c| {
-                    let same = last.is_some_and(|t| std::ptr::eq(t, c.terrain));
-                    let air = c.furniture.is_none()
-                        && (same
-                            || c.terrain.flag_bits.has(TileFlags::TRANSPARENT)
-                                && c.terrain.flag_bits.has(TileFlags::NO_FLOOR));
-                    last = Some(c.terrain);
-                    air
-                })
-            });
+            let all_air = !self.zone_has_upper_deck(&floors[level])
+                && square(top, from, range).all(|p| {
+                    map.at(p).is_some_and(|c| {
+                        let same = last.is_some_and(|t| std::ptr::eq(t, c.terrain));
+                        let air = c.furniture.is_none()
+                            && (same
+                                || c.terrain.flag_bits.has(TileFlags::TRANSPARENT)
+                                    && c.terrain.flag_bits.has(TileFlags::NO_FLOOR));
+                        last = Some(c.terrain);
+                        air
+                    })
+                });
             // Only needed when the floor right above is all air, to skip `open()`.
             let no_sun_roof = all_air
                 || level == 0
@@ -255,7 +263,8 @@ impl<'a> World<'a> {
             let mut depth = 0;
             while depth + 1 < maps.len()
                 && (air[depth].all_air && air[depth + 1].no_sun_roof
-                    || open(maps[depth], maps.get(depth + 1).copied(), p))
+                    || open(maps[depth], maps.get(depth + 1).copied(), p)
+                        && !self.deck_floor_at(&floors[depth], p))
             {
                 depth += 1;
             }
@@ -265,7 +274,7 @@ impl<'a> World<'a> {
             if depth == 0 || floorless || p == from || maps[depth].at(p).is_none() {
                 continue;
             }
-            if !self.clear_down(from, &maps, &air, p, depth) {
+            if !self.clear_down(from, &floors, &maps, &air, p, depth) {
                 continue;
             }
             let (id, map) = (floors[depth].as_str(), maps[depth]);
@@ -309,6 +318,7 @@ impl<'a> World<'a> {
     fn clear_down(
         &self,
         from: Point,
+        floors: &[String],
         maps: &[&Map<'a>],
         air: &[FloorAir],
         to: Point,
@@ -328,7 +338,9 @@ impl<'a> World<'a> {
                 continue;
             }
             let p = point(2 * level + 1, 2 * k);
-            if !open(maps[level_idx], maps.get(level_idx + 1).copied(), p) {
+            if !open(maps[level_idx], maps.get(level_idx + 1).copied(), p)
+                || self.deck_floor_at(&floors[level_idx], p)
+            {
                 return false;
             }
         }

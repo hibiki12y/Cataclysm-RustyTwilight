@@ -21,6 +21,7 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        state.join_decks();
         // BN can save a switched-on lamp on an empty battery. It goes out at
         // once, as on the next turn of BN.
         let systems = self.systems();
@@ -92,7 +93,25 @@ impl World<'_> {
             );
             return Ok(());
         };
+        let joined;
+        let saved = if saved.vehicles.iter().any(super::Vehicle::has_decks) {
+            let mut state = saved.clone();
+            state.join_decks();
+            joined = state;
+            &joined
+        } else {
+            saved
+        };
         let rides = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS);
+        // Who came from BN on an upper deck went back up before time passed.
+        let went_up = |lowest: u32| {
+            saved.vehicles.iter().any(|v| {
+                v.is_upper_deck()
+                    && v.base() == lowest
+                    && v.zone == self.active_zone()
+                    && v.occupies(self.player)
+            })
+        };
         ensure!(
             (if saved.passenger_only {
                 // With walking on board anybody can have let go of the wheel.
@@ -103,11 +122,12 @@ impl World<'_> {
                         saved.boarded == Some(p.vehicle)
                             && p.position == self.player
                             && self.active_zone() == self.initial_zone_id()
-                            || rides && self.elapsed_moves() > 0
+                            || rides && (self.elapsed_moves() > 0 || went_up(p.vehicle))
                     })
             } else {
                 fleet.native_passenger.as_ref().map_or(true, |p| {
-                    self.elapsed_moves() > 0 && (!p.locked || saved.boarded != Some(p.vehicle))
+                    (self.elapsed_moves() > 0 || went_up(p.vehicle))
+                        && (!p.locked || saved.boarded != Some(p.vehicle))
                 })
             }) && saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
@@ -142,7 +162,16 @@ impl World<'_> {
         let flight = self.in_wave(crate::world::gates::V_FLIGHT);
         let speeds = if flight { AIR_SPEEDS } else { -2..=4 };
         for (i, v) in saved.vehicles.iter().enumerate() {
-            let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
+            // Nobody may have been on the floor of an upper deck yet. The
+            // squares of the lowest one are its bounds then.
+            let aloft = v.is_upper_deck() && self.zone_map(&v.zone).is_none();
+            let ground = saved
+                .vehicles
+                .get((v.base() as usize).wrapping_sub(1))
+                .context("missing lowest deck")?;
+            let map = self
+                .zone_map(if aloft { &ground.zone } else { &v.zone })
+                .context("unknown vehicle zone")?;
             let custom = v.prototype == "none" && saved.assembly.is_some();
             let template = data.prototypes().get(&v.prototype);
             let src_identity = fleet
@@ -172,7 +201,7 @@ impl World<'_> {
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()
                     && speeds.contains(&v.speed)
-                    && (v.speed == 0 || v.engine_on),
+                    && (v.speed == 0 || ground.engine_on),
                 "invalid vehicle identity or motion"
             );
             let contents_ok = self.in_wave(crate::world::gates::B_VEHICLE_CONTENTS);
@@ -210,11 +239,11 @@ impl World<'_> {
                     }
                 }
                 ensure!(
-                    frames.contains(&[0, 0])
+                    (v.is_upper_deck() || frames.contains(&[0, 0]))
                         && v.parts
                             .iter()
                             .all(|p| frames.contains(&p.offset) && v.supports(data, p, false))
-                        && v.connected(),
+                        && saved.frames_joined(v),
                     "invalid custom chassis"
                 );
             }
@@ -232,6 +261,7 @@ impl World<'_> {
                         && v.cargo.is_empty()
                         && !v.lights_on
                         && !v.engine_on
+                        && !v.has_decks()
                         && v.speed == 0,
                     "invalid folded vehicle"
                 );
@@ -239,17 +269,29 @@ impl World<'_> {
             let active = v.zone == self.active_zone();
             let (actors, player) = if active {
                 (self.monsters(), self.player)
+            } else if aloft {
+                (&[][..], self.player)
             } else {
                 let zone = &self.zones.parked[&v.zone];
                 (zone.monsters.as_slice(), zone.player)
             };
             let aboard = saved.boarded == Some(v.id);
+            // On any deck of the vehicle.
+            let held = aboard
+                || saved
+                    .boarded
+                    .and_then(|id| saved.get(id))
+                    .is_some_and(|own| own.base() == v.base());
             let unattended_ok = self.in_wave(crate::world::gates::VEH_CRUISE)
                 && v.systems
                     .autopilot
                     .as_ref()
                     .is_some_and(|a| a.controls_unattended());
-            ensure!(aboard || !v.engine_on || unattended_ok, "unattended engine");
+            let wheel = || saved.decks(v.id).any(|deck| deck.seat(data).is_some());
+            ensure!(
+                aboard || !v.engine_on || unattended_ok || held && wheel(),
+                "unattended engine"
+            );
             let mut driver = false;
             // BN leaves boats on lakes and rivers, and zombies in the aisles
             // of parked trucks. Such a vehicle is valid only where BN saved it.
@@ -260,7 +302,7 @@ impl World<'_> {
             let moored = parked && !aboard && v.speed == 0;
             // With vehicle doors one walks into a parked vehicle.
             let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
-            let still = v.speed == 0 && !v.engine_on;
+            let still = v.speed == 0 && !ground.engine_on;
             // The checks below look at all parts of a mount at once.
             ensure!(
                 v.parts.iter().all(|p| data.parts().contains_key(&p.part)),
@@ -281,7 +323,7 @@ impl World<'_> {
                             && map.at(at).is_some(),
                         "invalid packed part"
                     );
-                } else if racked {
+                } else if racked || aloft {
                     ensure!(map.at(at).is_some(), "invalid racked mount");
                 } else {
                     // A free square, or one on which a broken door has
@@ -293,10 +335,12 @@ impl World<'_> {
                                 || v.left_behind_a_door(data, p.offset))
                     };
                     ensure!(
-                        (self.can_lie(map, at) || moored && afloat(map, at))
-                            && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
+                        (self.can_lie(map, at)
+                            || moored && afloat(map, at)
+                            || v.is_upper_deck() && map.at(at).is_some())
+                            && self.npc_in_zone(&v.zone, at).map_or(true, |n| held
                                 && saved.passengers.get(&n.id) == Some(&p.offset)
-                                || still && stands())
+                                || (still || v.is_upper_deck()) && stands())
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
                         "invalid or obstructed mount on vehicle {} at {at:?} in {}",
                         v.id,
@@ -327,10 +371,13 @@ impl World<'_> {
                         ensure!(
                             // Nobody rides into a vehicle, but one that
                             // folds can have unfolded under the survivor.
-                            active
-                                && (aboard
-                                    || still && !self.is_riding() && stands()
-                                    || unfolds && !self.is_riding()),
+                            // On a parked floor it is the square to which one
+                            // returns, and vehicle stairs leave it inside.
+                            !active && v.has_decks()
+                                || active
+                                    && (aboard
+                                        || still && !self.is_riding() && stands()
+                                        || unfolds && !self.is_riding()),
                             "vehicle overlaps player"
                         );
                         // Only a seat or the controls make somebody aboard:
@@ -368,14 +415,16 @@ impl World<'_> {
                     ensure!(p.charges == 0, "fuel without tank");
                 }
             }
-            if self.vehicle_hazards_enabled() && v.speed != 0 {
+            if self.vehicle_hazards_enabled() && v.speed != 0 && !v.is_upper_deck() {
                 ensure!(
                     (flight
-                        && v.parts
-                            .iter()
-                            .any(|p| super::flight::lifts(data.part_def(p)))
+                        && saved.decks(v.id).any(|d| {
+                            d.parts
+                                .iter()
+                                .any(|p| super::flight::lifts(data.part_def(p)))
+                        })
                         || v.speed.abs() <= v.rolling_limit(data, map.catalog()))
-                        && v.source(data, 2).is_some(),
+                        && saved.whole(v).source(data, 2).is_some(),
                     "invalid wheel support or drive power"
                 );
             }
@@ -383,11 +432,19 @@ impl World<'_> {
                 ensure!(
                     active
                         && driver
+                        && (!v.is_upper_deck()
+                            || v.mount_at(player).is_some_and(|m| {
+                                if saved.passenger_only {
+                                    v.carries(data, m)
+                                } else {
+                                    v.steers(data, m)
+                                }
+                            }))
                         && !self.running
                         && !self.grabbed()
                         && (!v.engine_on
                             || if rides {
-                                v.holds(data, player, saved.passenger_only)
+                                v.holds(data, player, saved.passenger_only.then(wheel))
                             } else {
                                 !saved.passenger_only && v.seat(data) == Some(player)
                             }),
@@ -451,7 +508,7 @@ impl World<'_> {
         for (&id, &offset) in &saved.passengers {
             let n = self.npc(id).context("unknown passenger")?;
             let v = boarded
-                .and_then(|driver| saved.vehicles.get((driver - 1) as usize))
+                .and_then(|driver| saved.get(saved.get(driver)?.base()))
                 .context("passenger without driver")?;
             ensure!(
                 n.alive()
@@ -489,6 +546,13 @@ impl World<'_> {
             );
         }
         self.refresh_vehicle_sight();
+        ensure!(
+            self.npcs()
+                .filter(|n| n.alive() && n.duty == crate::community::Duty::Follow)
+                .all(|n| n.zone == self.active_zone() || self.follows_on_deck(n)),
+            "stranded follower"
+        );
+        self.validate_deck_riders()?;
         Ok(())
     }
 }

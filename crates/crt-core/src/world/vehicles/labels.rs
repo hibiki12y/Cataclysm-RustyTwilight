@@ -107,7 +107,9 @@ impl World<'_> {
         let Some(name) = edited(text) else {
             return Ok(false);
         };
-        let vehicle = self.vehicle_mut(id);
+        // All decks have the name of the lowest one.
+        let base = self.vehicle(id).map_or(id, Vehicle::base);
+        let vehicle = self.vehicle_mut(base);
         if vehicle.custom_name() == Some(&name) {
             return Ok(false);
         }

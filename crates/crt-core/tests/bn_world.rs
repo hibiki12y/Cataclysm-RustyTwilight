@@ -154,6 +154,8 @@ mod tuition;
 mod vehicle_cables;
 #[path = "bn_world/vehicle_contents.rs"]
 mod vehicle_contents;
+#[path = "bn_world/vehicle_decks.rs"]
+mod vehicle_decks;
 #[path = "bn_world/vehicle_grab.rs"]
 mod vehicle_grab;
 #[path = "bn_world/vehicle_links.rs"]

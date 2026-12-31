@@ -852,6 +852,11 @@ impl Mission<'_> {
         let Some(c) = &self.campaign else {
             return false;
         };
+        if let Some(stairs) = self.world.vehicle_stairs(dir) {
+            return stairs.is_ok()
+                && !self.phase.finished()
+                && self.world.active_explosives().is_empty();
+        }
         if c.imported {
             return c.rules >= CampaignRules::NativeFloors
                 && !self.phase.finished()
@@ -956,7 +961,8 @@ impl Mission<'_> {
     pub(crate) fn fuse_holds_stairs(&self, dir: Vertical) -> bool {
         let world = &self.world;
         let here = world.map().at(world.player());
-        !world.active_explosives().is_empty() && here.is_some_and(|cell| dir.available(cell))
+        !world.active_explosives().is_empty()
+            && (here.is_some_and(|cell| dir.available(cell)) || world.vehicle_stairs(dir).is_some())
     }
 
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
@@ -990,7 +996,9 @@ impl Mission<'_> {
                 || self.world.is_bare_floor(self.world.active_zone())
                 || !self.authored_stairs(dir)
         });
-        if c.imported {
+        if let Some(_stairs) = self.world.vehicle_stairs(dir) {
+            self.climb_vehicle(dir)?;
+        } else if c.imported {
             self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
         } else if made {
@@ -1006,6 +1014,30 @@ impl Mission<'_> {
             self.name_surface()?;
         }
         self.finish_floor_change(before)
+    }
+
+    /// Go to the next deck of the vehicle. A map can describe the floor on
+    /// which that deck lies.
+    fn climb_vehicle(&mut self, dir: Vertical) -> Result<()> {
+        let c = self.campaign.as_ref().context("no campaign")?;
+        let described = self
+            .world
+            .described_deck_floor()
+            .filter(|_| dir == Vertical::Up);
+        let fresh = match described {
+            None => None,
+            Some(at) if at.region == RegionCoord::VALLEY => {
+                anyhow::bail!("the floor of the upper deck cannot be visited")
+            }
+            Some(at) => Some(match c.building_at(at.region) {
+                Some(building) => building.unvisited(&mut self.world, at.z)?,
+                None => {
+                    let data = self.world.map().catalog();
+                    c.plan.generate_level(data, c.maps, at)?.world
+                }
+            }),
+        };
+        self.world.climb_vehicle(dir, Some(c.maps), fresh)
     }
 
     /// The floors on the panel of the lift whose controls are at `at`.
@@ -1251,12 +1283,12 @@ impl Mission<'_> {
         if campaign.imported {
             return self.world.step_autodrive(id);
         }
-        let zone = self.world.active_zone().to_owned();
+        let zone = self.world.wheels_zone().to_owned();
         let stop = self
             .world
             .step_autodrive_with_frontier(id, &campaign.plan, campaign.maps)?;
-        if self.world.active_zone() != zone {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+        if self.world.wheels_zone() != zone {
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             if !campaign.names.contains_key(&coord) {
                 let data = self.world.map().catalog();
@@ -1272,7 +1304,8 @@ impl Mission<'_> {
     pub(crate) fn road_beyond(&self, at: Point) -> Option<(String, Point)> {
         let campaign = self.campaign.as_ref().filter(|c| !c.imported)?;
         let coord = self.region_coord();
-        let map = self.world.map();
+        let world = &self.world;
+        let map = world.zone_map(world.wheels_zone()).unwrap_or(world.map());
         SIDES.into_iter().find_map(|dir| {
             let next = coord.neighbor(dir)?;
             let gate = campaign.plan.exit(coord, map, dir)?;
@@ -1306,7 +1339,7 @@ impl Mission<'_> {
                     campaign.building_at(at).map(|b| SIDES.map(|d| b.gate(d)))
                 })?;
         if let Some(name) = &report.new_region {
-            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+            let coord = RegionCoord::from_zone_id(self.world.wheels_zone())
                 .context("missing surface destination")?;
             campaign.names.insert(coord, name.clone());
         }

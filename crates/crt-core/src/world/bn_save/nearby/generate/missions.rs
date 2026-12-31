@@ -225,7 +225,7 @@ mod tests {
             let zone = initial.native_zone_name(origin, start);
             let draw = |fresh| -> Result<_> {
                 let mut world = initial.clone();
-                world.draw_area(maps, &zone, origin, fresh)?;
+                world.draw_area(maps, &zone, origin, fresh, false)?;
                 let area = &world.zones.parked[&zone];
                 let task = area.map.assignment.as_ref().context("missing field site")?;
                 assert_eq!(task.id, id);

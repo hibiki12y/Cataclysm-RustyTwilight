@@ -610,12 +610,14 @@ impl<'a> World<'a> {
     }
 
     /// Draw the area and keep it as one that the survivor has not entered.
+    /// Open air is enough for the deck of a vehicle.
     fn draw_area(
         &mut self,
         maps: &MapLibrary,
         id: &str,
         origin: Abs,
         place_distant: bool,
+        for_deck: bool,
     ) -> Result<()> {
         let data = self.map.catalog();
         let unsaved = self.unsaved.as_mut().context("no drawn ground")?;
@@ -633,8 +635,9 @@ impl<'a> World<'a> {
         let at = (0..SIDE)
             .flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
             .find(|&p| map.standing_cost(p).is_some())
+            .or_else(|| for_deck.then(|| super::floors::air(&map))?)
             .context("the ground beyond is solid")?;
-        let mut new = World::new(map, at)?;
+        let mut new = World::above_ground(map, at)?;
         new.wave = self.wave;
         new.items.native_inventory = self.items.native_inventory;
         let [x, y, z] = origin.map(|n| u64::from(n as u32));
@@ -682,8 +685,14 @@ impl<'a> World<'a> {
     /// would have on entry, without crossing, searching or advancing time.
     /// Stage the entire change so an inaccessible floor or failed spawn
     /// leaves neither entities nor item identities behind.
-    fn draw_neighbor(&mut self, maps: &MapLibrary, id: String, origin: Abs) -> Result<()> {
-        self.draw_beside(maps, id, origin, Some(origin))
+    fn draw_neighbor(
+        &mut self,
+        maps: &MapLibrary,
+        id: String,
+        origin: Abs,
+        for_deck: bool,
+    ) -> Result<()> {
+        self.draw_beside(maps, id, origin, (Some(origin), for_deck))
     }
 
     /// `walked` is the area itself, unless somebody comes through the air.
@@ -692,16 +701,16 @@ impl<'a> World<'a> {
         maps: &MapLibrary,
         id: String,
         origin: Abs,
-        walked: Option<Abs>,
+        (walked, for_deck): (Option<Abs>, bool),
     ) -> Result<()> {
         let Some(seed) = self
             .scenario_seed()
             .filter(|_| self.in_wave(gates::B_SCENARIO_NEIGHBORS))
         else {
-            return self.draw_area(maps, &id, origin, true);
+            return self.draw_area(maps, &id, origin, true, for_deck);
         };
         let mut next = self.clone();
-        next.draw_area(maps, &id, origin, true)?;
+        next.draw_area(maps, &id, origin, true, for_deck)?;
         next.join_native_floors(walked)?;
         let area = next
             .zones
@@ -747,7 +756,7 @@ impl<'a> World<'a> {
         let Some((id, origin)) = self.undrawn_area(origin) else {
             return false;
         };
-        self.draw_neighbor(maps, id, origin).is_ok()
+        self.draw_neighbor(maps, id, origin, false).is_ok()
     }
 
     /// Draw the area beyond a border of this one, if BN never saved it.
@@ -759,7 +768,19 @@ impl<'a> World<'a> {
                 .and_then(|(target, _)| self.undrawn_area(target)),
         };
         match next {
-            Some((id, origin)) => self.draw_neighbor(maps, id, origin),
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin, false),
+            None => Ok(()),
+        }
+    }
+
+    /// Draw an area that BN never saved, whatever leads there.
+    pub(in crate::world) fn draw_native_area(
+        &mut self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> Result<()> {
+        match self.undrawn_area(origin) {
+            Some((id, origin)) => self.draw_neighbor(maps, id, origin, true),
             None => Ok(()),
         }
     }
@@ -767,7 +788,7 @@ impl<'a> World<'a> {
     /// Draw the floor that the stairs under the survivor lead to, if BN never saved it.
     pub fn draw_native_floor(&mut self, maps: &MapLibrary, dir: Vertical) -> Result<()> {
         match self.undrawn_floor(dir) {
-            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
+            Some((id, origin)) => self.draw_area(maps, &id, origin, true, false),
             None => Ok(()),
         }
     }
@@ -855,7 +876,7 @@ impl<'a> World<'a> {
         let Some((id, origin)) = self.undrawn_area(next) else {
             return Ok(None);
         };
-        self.draw_beside(maps, id.clone(), origin, None)?;
+        self.draw_beside(maps, id.clone(), origin, (None, false))?;
         Ok(Some(id))
     }
 
@@ -887,7 +908,7 @@ impl<'a> World<'a> {
             let (Some(maps), Some((id, ground))) = (maps, self.undrawn_area(ground)) else {
                 return Ok(None);
             };
-            self.draw_beside(maps, id, ground, None)?;
+            self.draw_beside(maps, id, ground, (None, false))?;
         }
         Ok(Some(id))
     }
@@ -930,6 +951,8 @@ impl<'a> World<'a> {
                 "disconnected scenario areas"
             );
         }
+        // A save can name a floor that is there only for a deck.
+        let for_deck = self.in_wave(gates::VEH_DECKS);
         for origin in areas {
             let [x, y, z] = origin;
             ensure!(
@@ -943,7 +966,7 @@ impl<'a> World<'a> {
             );
             let id = self.native_zone_name(origin, start);
             ensure!(self.zone_map(&id).is_none(), "duplicate drawn BN area");
-            self.draw_area(maps, &id, origin, false)?;
+            self.draw_area(maps, &id, origin, false, for_deck)?;
         }
         Ok(())
     }

@@ -485,6 +485,40 @@ impl VehicleMenu {
             .collect()
     }
 
+    /// What the console lists: the vehicles in reach, and then the decks right
+    /// above and below them, on which one can only work.
+    pub fn listed<'a>(world: &'a World) -> Vec<&'a Vehicle> {
+        let mut found = Self::nearby(world);
+        if world
+            .boarded_vehicle()
+            .is_some_and(|on| !on.is_upper_deck())
+        {
+            return found;
+        }
+        let decks: Vec<_> = found
+            .iter()
+            .filter(|v| v.has_decks())
+            .flat_map(|v| {
+                let beside = v.level();
+                world
+                    .decks(v.id)
+                    .filter(move |deck| deck.level().abs_diff(beside) == 1)
+            })
+            .collect();
+        found.extend(decks);
+        found
+    }
+
+    /// Nobody can step off an upper deck to stand beside the vehicle.
+    fn hands_free(world: &World) -> bool {
+        world.boarded_vehicle().map_or(true, Vehicle::is_upper_deck)
+    }
+
+    /// Whether the new frame goes on top of the chosen part.
+    pub fn upward(&self) -> bool {
+        self.direction == Some('^')
+    }
+
     pub fn coolers<'a>(world: &'a World, id: u32) -> impl Iterator<Item = CoolingUnit<'a>> {
         world.vehicle_coolers(id).into_iter()
     }
@@ -581,10 +615,9 @@ impl VehicleMenu {
         if game.phase.finished() || !world.vehicles_enabled() || game.campaign.is_none() {
             return false;
         }
-        let vehicles = Self::nearby(world);
+        let vehicles = Self::listed(world);
         let v = vehicles.get(self.vehicle).copied();
-        if self.input.assembly()
-            && (!world.vehicle_assembly_enabled() || world.boarded_vehicle().is_some())
+        if self.input.assembly() && (!world.vehicle_assembly_enabled() || !Self::hands_free(world))
         {
             return false;
         }
@@ -621,9 +654,10 @@ impl VehicleMenu {
                 || self.amount.unwrap_or_default() <= u32::from(u16::MAX))
             && (matches!(self.input, VehicleInput::Install | VehicleInput::Extend)
                 || (self.part.is_empty() && !self.editing))
-            && self
-                .direction
-                .map_or(true, |d| self.input.targeted() && "wasd".contains(d))
+            && self.direction.map_or(true, |d| match d {
+                '^' => self.input == VehicleInput::Extend && world.vehicle_decks_enabled(),
+                d => self.input.targeted() && "wasd".contains(d),
+            })
             && self.part.len() <= 80
             && self.part.chars().all(part_char)
     }
@@ -694,7 +728,7 @@ pub(crate) fn install_suffix(command: &str) -> Option<&str> {
     let work = command.trim_start_matches(']');
     let (row, input) = work.strip_prefix(['i', 'h'])?.split_once('/')?;
     let row = if work.starts_with('h') {
-        row.strip_suffix(['w', 'a', 's', 'd']).unwrap_or(row)
+        row.strip_suffix(['w', 'a', 's', 'd', '^']).unwrap_or(row)
     } else {
         row
     };
@@ -732,6 +766,7 @@ impl Mission<'_> {
             .filter(|input| input.work());
         let input = input.unwrap_or(match job.work() {
             VehicleWork::Install { .. } => VehicleInput::Install,
+            VehicleWork::Raise { .. } => VehicleInput::Extend,
             VehicleWork::Remove(_) => VehicleInput::Remove,
             VehicleWork::Repair(_) => VehicleInput::Repair,
         });
@@ -798,10 +833,15 @@ impl Mission<'_> {
                 (id, self.world.unfold_vehicle(id, at)?)
             }
         } else {
-            let v = *VehicleMenu::nearby(&self.world)
+            let v = *VehicleMenu::listed(&self.world)
                 .get(menu.vehicle)
                 .context("no vehicle nearby")?;
             let id = v.id;
+            ensure!(
+                menu.input.work() || v.zone == self.world.active_zone(),
+                "that deck is out of reach"
+            );
+            let mut worked = id;
             let report = if menu.input == Fold {
                 self.world.fold_vehicle(id)?
             } else if menu.input == Tanks {
@@ -847,7 +887,9 @@ impl Mission<'_> {
                             &menu.part
                         };
                         let [x, y] = anchor.offset;
+                        let above = self.world.decks(id).find(|d| d.level() == v.level() + 1);
                         let (dx, dy) = match menu.heading() {
+                            _ if menu.upward() => (0, 0),
                             Direction::North => (0, -1),
                             Direction::West => (-1, 0),
                             Direction::South => (0, 1),
@@ -857,13 +899,18 @@ impl Mission<'_> {
                             x.checked_add(dx).context("invalid mount")?,
                             y.checked_add(dy).context("invalid mount")?,
                         ];
+                        let part = part.clone();
+                        let deck = if menu.upward() { above } else { Some(v) };
                         ensure!(
-                            !v.parts.iter().any(|p| p.offset == offset),
+                            !deck.is_some_and(|v| v.parts.iter().any(|p| p.offset == offset)),
                             "choose an empty mount"
                         );
-                        VehicleWork::Install {
-                            part: part.clone(),
-                            offset,
+                        match deck {
+                            Some(deck) => {
+                                worked = deck.id;
+                                VehicleWork::Install { part, offset }
+                            }
+                            None => VehicleWork::Raise { part, offset },
                         }
                     }
                     _ => {
@@ -876,7 +923,7 @@ impl Mission<'_> {
                 };
                 let mut next = self.world.clone();
                 let result = next.start_vehicle_work(
-                    id,
+                    worked,
                     work,
                     self.recipes().context("missing recipes")?,
                     &self.training().context("missing skills")?.skills,
@@ -898,7 +945,7 @@ impl Mission<'_> {
                             }
                         }
                         'e' => {
-                            if v.engine_on {
+                            if self.world.lead_deck(v).engine_on {
                                 Stop
                             } else {
                                 Start
@@ -995,7 +1042,7 @@ impl Session<'_> {
             return false;
         }
         let world = &self.mission.world;
-        let nearby = VehicleMenu::nearby(world);
+        let nearby = VehicleMenu::listed(world);
         menu.len(world, nearby.get(menu.vehicle).copied()) == 0
     }
 
@@ -1003,7 +1050,7 @@ impl Session<'_> {
         use serde_json::json;
         let world = &self.mission.world;
         let menu = &self.vehicle;
-        let nearby = VehicleMenu::nearby(world);
+        let nearby = VehicleMenu::listed(world);
         let mut info = json!(menu);
         info["nearby"] = json!(nearby.iter().map(|v| v.id).collect::<Vec<_>>());
         if menu.input.independent() {
@@ -1106,7 +1153,7 @@ impl Session<'_> {
         }
         ensure!(!self.mission.phase.finished(), "cannot drive after death");
         let world = &self.mission.world;
-        let vehicles = VehicleMenu::nearby(world);
+        let vehicles = VehicleMenu::listed(world);
         let v = vehicles.get(menu.vehicle).copied();
         if let Some(tab) = [Build, Extend, Fold, Unfold]
             .into_iter()
@@ -1114,7 +1161,7 @@ impl Session<'_> {
         {
             ensure!(
                 world.vehicle_assembly_enabled()
-                    && world.boarded_vehicle().is_none()
+                    && VehicleMenu::hands_free(world)
                     && (tab.independent() || v.is_some()),
                 "assembly unavailable"
             );
@@ -1124,6 +1171,9 @@ impl Session<'_> {
         ensure!(menu.input.independent() || v.is_some(), "no vehicle nearby");
         match key {
             'w' | 'a' | 's' | 'd' if menu.input.targeted() => menu.direction = Some(key),
+            '^' if menu.input == Extend && world.vehicle_decks_enabled() => {
+                menu.direction = Some(key);
+            }
             'g' if menu.input.independent() => menu.select(Drive),
             '[' | ']' if !vehicles.is_empty() => {
                 let len = vehicles.len();
@@ -1385,8 +1435,7 @@ pub(super) const CRUISE: Device = Device {
     number: 190,
     moving: true,
     mounts: |game, v| {
-        let at_wheel = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id)
-            && !game.world.passenger_only()
+        let at_wheel = game.world.is_aboard(v.id) && !game.world.passenger_only()
             || game.world.vehicle_remote_controlled(v.id);
         (game.world.cruise_enabled() && at_wheel)
             .then_some(None)

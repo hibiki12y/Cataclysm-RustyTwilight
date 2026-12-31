@@ -293,7 +293,10 @@ impl World<'_> {
                             })
                         })
                     });
-            if half_ramp {
+            let deck = self.floor_for_decks(i32::from(coord.z))
+                && self.is_bare_floor(&coord.zone_id())
+                && self.zone_map(&next.zone_id()).is_some();
+            if half_ramp || deck {
                 continue;
             }
             for (floor, dir) in [(*coord, toward_ground), (next, toward_ground.opposite())] {

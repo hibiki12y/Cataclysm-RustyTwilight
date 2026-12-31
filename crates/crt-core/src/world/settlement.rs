@@ -404,7 +404,7 @@ impl<'a> World<'a> {
             rules = data.plant_hash(rules)?;
         }
         if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
-            rules = data.blast_hash(rules)?;
+            rules = data.blast_hash(rules, self.wave)?;
         }
         if self.in_wave(gates::COMBAT_BURNING_AMMO) {
             rules = data.ammo_effect_hash(rules)?;

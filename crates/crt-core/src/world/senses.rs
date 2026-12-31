@@ -1602,6 +1602,21 @@ impl World<'_> {
         self.observe();
     }
 
+    /// Swap the live sense trace with a parked floor's trace without rebuilding
+    /// visibility yet. Used when driving from an upper deck crosses a floor or
+    /// region border.
+    pub(in crate::world) fn swap_parked_senses(&mut self, next: &str, home: &str) {
+        let Some(s) = &mut self.senses else { return };
+        let mut past = std::mem::take(&mut s.here);
+        for n in &mut past.sounds {
+            n.field = Arc::default();
+        }
+        s.parked.insert(home.to_owned(), Arc::new(past));
+        if let Some(previous) = s.parked.remove(next) {
+            s.here = Arc::try_unwrap(previous).unwrap_or_else(|shared| (*shared).clone());
+        }
+    }
+
     /// A day-long wait should see the same daylight as shorter waits. Hour
     /// boundaries include full daylight even on the shortest winter day.
     pub(super) fn until_light_tick(&self, moves: u32) -> u32 {

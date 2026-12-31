@@ -30,8 +30,8 @@ fn stop_text(stop: AutodriveStop) -> (&'static str, &'static str) {
 
 /// The row of the driver's vehicle. Its state says why the last run stopped.
 pub(super) fn rows(game: &Mission, v: &Vehicle, lang: Language) -> Vec<Row> {
-    let driving = game.world.boarded_vehicle().map(|b| b.id) == Some(v.id);
-    if !(game.world.autodrive_enabled() && driving && v.engine_on) {
+    let driving = game.world.is_aboard(v.id) && game.world.lead_deck(v).engine_on;
+    if !(game.world.autodrive_enabled() && driving) {
         return Vec::new();
     }
     let last = game.world.vehicle_autodrive_stop_reason(v.id);

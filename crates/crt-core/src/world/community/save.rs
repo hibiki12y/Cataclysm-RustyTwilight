@@ -202,7 +202,7 @@ impl World<'_> {
                         && n.hp <= n.max_hp()
                         && map.at(n.position).is_some()
                         && (!n.alive()
-                            || map.standing_cost(n.position).is_some()
+                            || self.stands_or_rides(map, n.position)
                             || self.may_hover(map, n.position)),
                     "invalid hallucination resident"
                 );
@@ -306,8 +306,7 @@ impl World<'_> {
             ensure!(
                 map.at(n.position).is_some()
                     && (!n.alive()
-                        || map.standing_cost(n.position).is_some()
-                        // The fleet comes later: World::check_footing.
+                        || self.stands_or_rides(map, n.position)
                         || self.may_hover(map, n.position)),
                 "invalid NPC position"
             );

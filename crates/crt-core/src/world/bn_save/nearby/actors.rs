@@ -195,7 +195,9 @@ impl Nearby {
         mut fluids: Option<&mut super::fluids::Grids>,
         mut atlas: Option<&mut super::Atlas>,
         distant: bool,
+        people: &mut super::vehicles::Downstairs,
     ) -> Result<crate::world::settlement::Wiring> {
+        let fleet = inventory.data.vehicle_catalog()?;
         let start = self.origin;
         let mut areas = std::iter::once(self)
             .chain(floors.iter_mut())
@@ -280,9 +282,19 @@ impl Nearby {
                 }
                 ensure!(index == 32400, "incomplete BN overmap");
             }
+            if areas.iter().any(|a| a.deck_floors() > 0) {
+                for n in &region.npcs {
+                    people.take(field(n, "abs_pos")?);
+                }
+            }
             for n in region.npcs {
-                let abs = field(&n, "abs_pos")?;
                 let id: i32 = field(&n, "id")?;
+                let abs = people.place(
+                    areas.iter_mut().map(|area| &mut **area),
+                    field(&n, "abs_pos")?,
+                    Some(id),
+                    fleet,
+                );
                 let Some((area, position)) = areas
                     .iter_mut()
                     .find_map(|area| area.saved_actor_position(abs).map(|pos| (area, pos)))
@@ -424,7 +436,15 @@ impl Nearby {
         let mut kept = Budget::new(ImportLimit::Monsters);
         let monsters = rows.iter().map(Monster::deserialize);
         for (index, m) in monsters.chain(archived.into_iter().map(Ok)).enumerate() {
-            let m = m?;
+            let mut m = m?;
+            if rider != Some(index) {
+                m.pos_abs = people.place(
+                    areas.iter_mut().map(|area| &mut **area),
+                    m.pos_abs,
+                    None,
+                    fleet,
+                );
+            }
             let Some((area, pos)) = areas
                 .iter_mut()
                 .find_map(|area| area.saved_actor_position(m.pos_abs).map(|pos| (area, pos)))

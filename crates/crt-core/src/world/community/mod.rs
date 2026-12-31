@@ -155,6 +155,7 @@ const FEATURES: &[features::Feature] = &[
     kit::KIT,
     layers::LAYERS,
     combat::COMBAT,
+    turns::DECKS,
     turns::BRAWL,
     survival::SURVIVAL,
     work::LABOR,
@@ -537,7 +538,8 @@ impl World<'_> {
             .collect();
         let mut fingerprint = crate::fingerprint::Fingerprint::new();
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
-        for item in self.map.catalog().item_definitions() {
+        let items = self.map.catalog().item_definitions();
+        for item in items.filter(|d| !crate::catalog::additions::is_newer(&d.id, self.wave)) {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
         // What a resident dodges with is not part of the class record. A
@@ -708,6 +710,15 @@ impl World<'_> {
                 .map
                 .at(p)
                 .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
+    /// The nearest free square of the deck on which somebody arrives.
+    pub(in crate::world) fn near_on_deck(&self, at: Point) -> Option<Point> {
+        let own = self.vehicle_at(at).filter(|v| v.has_decks())?;
+        own.parts
+            .iter()
+            .filter_map(|p| own.position(p.offset))
+            .filter(|&p| distance(p, at) <= 3 && self.npc_can_enter(p))
+            .min_by_key(|&p| (distance(p, at), p.y, p.x))
     }
     fn near_free(&self, at: Point, radius: u16) -> Option<Point> {
         (at.y.saturating_sub(radius)..=at.y.saturating_add(radius))

@@ -9,9 +9,9 @@ const BIKE: &str = "aeddvawssssssssssssss1aaa";
 fn part_queries_match_a_real_bicycle_and_spawn_group() {
     let crt = Sandbox::pinned("");
     for (mode, expected) in [
-        ("--list-vehicles", 266),
-        ("--list-vehicle-parts", 823),
-        ("--list-vehicle-groups", 78),
+        ("--list-vehicles", 267),
+        ("--list-vehicle-parts", 827),
+        ("--list-vehicle-groups", 79),
     ] {
         assert_eq!(crt.success(&[mode]).lines().count(), expected);
         crt.reject(&[mode, "--seed", "1"]);

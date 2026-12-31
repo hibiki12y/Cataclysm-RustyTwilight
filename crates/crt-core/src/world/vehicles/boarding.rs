@@ -59,8 +59,7 @@ impl Vehicle {
         catalog: &Catalog,
         velocity: i32,
     ) -> i8 {
-        let limit = i64::from(self.rolling_limit(data, catalog));
-        squares(velocity).clamp(-limit.min(2), limit) as i8
+        squares_per_second(velocity, self.rolling_limit(data, catalog))
     }
     /// The same above the ground, for a vehicle that has something to fly
     /// with. Whether that is enough shows in its first turn.
@@ -73,6 +72,12 @@ impl Vehicle {
         self.has_lift(data)
             .then(|| squares(velocity).clamp(back, ahead) as i8)
     }
+}
+
+/// The speed of BN in squares, within what the wheels bear.
+pub(super) fn squares_per_second(velocity: i32, limit: i8) -> i8 {
+    let limit = i64::from(limit);
+    squares(velocity).clamp(-limit.min(2), limit) as i8
 }
 
 impl World<'_> {

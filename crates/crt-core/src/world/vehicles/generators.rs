@@ -175,7 +175,10 @@ fn rain_rate(rain: bool, acidic: bool, precipitation: u8) -> u32 {
 }
 
 fn level(world: &World<'_>, v: &Vehicle) -> Option<i8> {
-    let map = world.zone_map(&v.zone)?;
+    let Some(map) = world.zone_map(&v.zone) else {
+        let base = world.vehicle(v.base()).filter(|b| b.id != v.id)?;
+        return level(world, base)?.checked_add(i8::try_from(v.level()).ok()?);
+    };
     let level = LevelCoord::from_zone_id(&v.zone).map_or(map.elevation(), |c| c.z);
     Some(if map.elevation() < 0 {
         map.elevation()
@@ -211,7 +214,7 @@ fn in_forest(map: &Map<'_>, at: Point) -> bool {
 /// Working turbines under the open sky, above ground.
 fn wind_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64) -> u64 {
     let (Some(map), Some(z), Some(weather)) = (
-        world.zone_map(&v.zone),
+        world.zone_map(world.sky_zone(v)),
         level(world, v),
         weather_at(world, second),
     ) else {
@@ -356,6 +359,12 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
     if minutes.is_empty() {
         return;
     }
+    let Some((sky, buried)) = world.vehicle(id).map(|v| {
+        let buried = level(world, v).is_some_and(|z| z < 0);
+        (world.sky_zone(v).to_owned(), buried)
+    }) else {
+        return;
+    };
     let Some(mut fleet) = world.fleet.take() else {
         return;
     };
@@ -369,16 +378,12 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
         .filter_map(|(i, p)| {
             let def = &data.parts()[&p.part];
             let at = v.position(p.offset)?;
-            let open = world.zone_map(&v.zone)?.outdoors(at);
+            let open = world.zone_map(&sky)?.outdoors(at);
             (p.hp > 0 && open && def.has_flag("FUNNEL")).then_some((i, p.offset, def.size_ml))
         })
         .collect::<Vec<_>>();
     let weight = items.item_definition("water").map(|d| d.weight_for(1));
-    if let (false, Some(weight), false) = (
-        funnels.is_empty(),
-        weight,
-        level(world, v).is_some_and(|z| z < 0),
-    ) {
+    if let (false, Some(weight), false) = (funnels.is_empty(), weight, buried) {
         for minute in minutes {
             // The weather of the minute that has just ended.
             let Some(w) = weather_at(world, (minute - 1) * 60) else {

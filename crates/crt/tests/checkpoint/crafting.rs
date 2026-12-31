@@ -211,7 +211,7 @@ fn mend_a_weapon_damaged_by_real_combat() {
 #[test]
 fn queries_and_previous_skill_sheet_use_the_right_revision() {
     let crt = Sandbox::pinned("");
-    assert_eq!(crt.success(&["--list-recipes"]).lines().count(), 3235);
+    assert_eq!(crt.success(&["--list-recipes"]).lines().count(), 3238);
     let recipe = crt.replay(&["--recipe-info", "water_clean"]);
     assert_eq!(recipe["time_moves"], 30_000);
     assert_eq!(recipe["requirements"]["qualities"][0][0]["id"], "BOIL");

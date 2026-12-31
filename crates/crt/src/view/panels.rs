@@ -281,7 +281,7 @@ impl ListPanel {
             action_letter(key)
                 || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
                     && self.id == crate::controls::look::LIST_ITEMS.id
-                || matches!(key, 'r' | 's') && self.id == "vehicle-inspection"
+                || matches!(key, 'r' | 's' | '<' | '>') && self.id == "vehicle-inspection"
                 || matches!(key, 'p' | 'w' | 'T' | 'G')
                     && self.id == crate::controls::look::EXAMINE.id,
             "{key:?} cannot name an action"

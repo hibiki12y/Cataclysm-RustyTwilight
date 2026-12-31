@@ -209,7 +209,7 @@ impl World<'_> {
         let mut moved = old.clone();
         moved.origin = Point { x, y };
         if carried.is_none() && moved.occupies(self.player)
-            || self.obstruction(&old, &moved, &mut 0).is_some()
+            || self.bump(&old, &moved, &mut 0).is_some()
         {
             self.forget_stowaways();
             return false;
@@ -249,6 +249,7 @@ impl World<'_> {
         }
         let mut squares = moved.parts.iter().map(|p| moved.position(p.offset));
         let hit = squares.find(|at| !at.is_some_and(|at| self.open_square(&moved, at).is_some()));
+        let hit = hit.or_else(|| self.high_obstacle(&moved));
         if let Some(hit) = hit {
             self.forget_stowaways();
             return Err(Misfit::Obstacle(hit));
@@ -284,6 +285,7 @@ impl World<'_> {
         v.facing = moved.facing;
         self.carry_stowaways(&v);
         self.forget_stowaways();
+        self.carry_decks(&v);
         let departure = self.player;
         if let Some(at) = carried.and_then(|offset| v.position(offset)) {
             self.player = at;
@@ -324,7 +326,7 @@ impl World<'_> {
         }
         let items = self.map.catalog();
         v.battery_j = v.battery_j.min(v.capacity(&data, items));
-        if v.engine_on && v.source(&data, 2).is_none() {
+        if v.engine_on && self.drive_source(&v, &data, 2).is_none() {
             v.halt(&data, items);
         }
         *self.vehicle_mut(id) = v;

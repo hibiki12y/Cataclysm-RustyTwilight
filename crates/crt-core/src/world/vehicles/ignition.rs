@@ -229,11 +229,14 @@ impl World<'_> {
     /// Failed starts still return `Ok` so time, battery drain and noises stick.
     /// `pauses`: a disturbance stops the starter.
     pub(super) fn ignite(&mut self, id: u32, pauses: bool) -> Result<VehicleReport> {
-        let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        // The controls can be on any deck. The switch is on the lowest one.
+        let own = id;
+        let base = self.lowest_deck(id).context("unknown vehicle")?.clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
-        ensure!(!v.locked(), "no key: hotwire the vehicle first");
-        ensure!(self.can_start_engine(id), "engine unavailable");
-        self.ensure_nobody_stands_in(&v)?;
+        ensure!(!base.locked(), "no key: hotwire the vehicle first");
+        ensure!(self.can_start_engine(own), "engine unavailable");
+        self.ensure_nobody_stands_in(&base)?;
+        let v = self.whole(&base).into_owned();
         let temp = self.ignition_temp_f();
         let mut moves = MIN_START_MOVES;
         for (part, def) in v
@@ -244,7 +247,7 @@ impl World<'_> {
             let starter = Starter::of(part, def, fuelled, faults(part))?;
             moves = moves.max(starter.moves(temp));
         }
-        self.turn_starter(id, WorkSpan::new(self.elapsed_moves, moves), pauses)
+        self.turn_starter(own, WorkSpan::new(self.elapsed_moves, moves), pauses)
     }
 
     /// Whether the survivor is at the wheel of a vehicle that can start.
@@ -253,17 +256,19 @@ impl World<'_> {
             return false;
         };
         self.boarded_vehicle().is_some_and(|v| {
+            let base = self.lead_deck(v);
             v.id == id
-                && !v.locked()
-                && !v.engine_on
+                && !base.locked()
+                && !base.engine_on
                 && self.berth(v, &fleet.data) == Some(self.player)
-                && v.source(&fleet.data, 2).is_some()
+                && self.drive_source(base, &fleet.data, 2).is_some()
         })
     }
 
     /// [`VehicleAction::Start`] until something disturbs it, as BN's activity.
     /// [`World::take_disturbed`] then has what is left.
     pub fn start_engine(&mut self, id: u32) -> Result<VehicleReport> {
+        let id = self.handled_deck(id, &VehicleAction::Start);
         let v = self.vehicle(id).context("unknown vehicle")?;
         let remote = self.ensure_in_hand(v, &VehicleAction::Start)?;
         if remote || !self.ignition_enabled() || !self.in_wave(gates::LOST_WORK_ASKS) {
@@ -281,7 +286,12 @@ impl World<'_> {
         }
     }
 
-    fn turn_starter(&mut self, id: u32, mut span: WorkSpan, pauses: bool) -> Result<VehicleReport> {
+    fn turn_starter(
+        &mut self,
+        own: u32,
+        mut span: WorkSpan,
+        pauses: bool,
+    ) -> Result<VehicleReport> {
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let mut next = self.clone();
         next.clear_action_feedback();
@@ -297,10 +307,9 @@ impl World<'_> {
         let elapsed = next.elapsed_moves - self.elapsed_moves;
         let still_at_wheel = next.hp > 0
             && !next.passed_out()
-            && next.boarded_vehicle().map(|v| v.id) == Some(id)
             && next
-                .vehicle(id)
-                .is_some_and(|cur| next.berth(cur, &data) == Some(next.player));
+                .boarded_vehicle()
+                .is_some_and(|v| v.id == own && next.berth(v, &data) == Some(next.player));
         if !still_at_wheel || !done {
             let report = VehicleReport {
                 elapsed,
@@ -313,12 +322,13 @@ impl World<'_> {
                 ..VehicleReport::default()
             };
             if pauses {
-                next.pause_work(Disturbed::Engine { vehicle: id, span });
+                next.pause_work(Disturbed::Engine { vehicle: own, span });
             }
             *self = next;
             return Ok(report);
         }
 
+        let id = next.lowest_deck(own).context("unknown vehicle")?.id;
         let after_temp = next.ignition_temp_f();
         let now = next.elapsed_moves;
         let tries = next
@@ -331,8 +341,7 @@ impl World<'_> {
         let mut rolls = ignition_dice(next.ignition_seed(), KIND_START, id, u64::from(tries));
 
         let engine_parts: Vec<usize> = next
-            .vehicle(id)
-            .expect("checked")
+            .whole(next.vehicle(id).expect("checked"))
             .parts
             .iter()
             .enumerate()
@@ -351,7 +360,8 @@ impl World<'_> {
         let mut banged = false;
 
         for part_idx in engine_parts {
-            let cur = next.vehicle(id).expect("checked").clone();
+            let cur = next.vehicle(id).expect("checked");
+            let cur = next.whole(cur).into_owned();
             let part = &cur.parts[part_idx];
             let def = &data.parts()[&part.part];
             let fuelled = engine_fuelled(&cur, def);
@@ -361,11 +371,10 @@ impl World<'_> {
             }
             fuelled_total += 1;
             let starter = Starter::of(part, def, true, faults(part))?;
-            let pos = cur.position(part.offset);
             let noise_vol = def.extra.get::<u8>("noise_factor")?.unwrap_or(0).min(165);
             if let Some(vol) = starter.backfires(&mut rolls) {
                 banged = true;
-                if let Some(at) = pos.filter(|&p| next.map.at(p).is_some()) {
+                if let Some(at) = next.mount_square(&cur, part.offset) {
                     next.backfire(at, vol, now);
                 }
                 next.vehicle_mut(id).systems.noise =

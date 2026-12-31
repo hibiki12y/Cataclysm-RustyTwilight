@@ -8,8 +8,8 @@
 mod acoustics;
 
 use super::{
-    systems::{Case, Ride, System},
-    BrokenPart, PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World,
+    systems::{Case, Ride, System, Systems},
+    BrokenPart, PartDefinition, State, Vehicle, VehicleCatalog, VehiclePart, World,
 };
 use crate::{random::Random, world::gates, FieldKind, Point, MOVES_PER_TURN};
 pub(super) use acoustics::{appetite, electric_watts, sip, skilled};
@@ -170,10 +170,10 @@ impl World<'_> {
     }
 
     fn sound_mount(&mut self, v: &Vehicle, offset: [i16; 2], volume: u8, at: u64) {
-        if volume < AUDIBLE || v.zone != self.active_zone() {
+        if volume < AUDIBLE || !self.is_heard(v) {
             return;
         }
-        if let Some(p) = v.position(offset).filter(|&p| self.map.at(p).is_some()) {
+        if let Some(p) = self.mount_square(v, offset) {
             self.noise(p, volume, at);
         }
     }
@@ -190,17 +190,21 @@ impl World<'_> {
         let mut banged = false;
         for (offset, volume) in run.bangs {
             banged = true;
-            if v.zone == self.active_zone() {
-                if let Some(p) = v.position(offset).filter(|&p| self.map.at(p).is_some()) {
+            if self.is_heard(v) {
+                if let Some(p) = self.mount_square(v, offset) {
                     self.backfire(p, volume, at);
                 }
             }
         }
         for (offset, intensity) in run.smoke {
-            if v.zone != self.active_zone() || self.hp == 0 {
+            if self.hp == 0 {
                 break;
             }
-            if let Some(p) = v.position(offset).filter(|&p| self.map.at(p).is_some()) {
+            // The smoke of another deck leaves on its own floor.
+            if !self.is_on_floor(v, offset) {
+                continue;
+            }
+            if let Some(p) = self.mount_square(v, offset) {
                 // Without an environment there is no seed, and so no smoke.
                 let _ = self.thicken_field(p, FieldKind::Smoke, intensity);
             }
@@ -211,6 +215,7 @@ impl World<'_> {
     }
 
     fn controls_reached(&self, v: &Vehicle, data: &VehicleCatalog, flags: &[&str]) -> bool {
+        let v = self.deck_here(v);
         v.zone == self.active_zone()
             && acoustics::active(v, data)
                 .filter(|(_, d)| flags.iter().any(|&f| d.flags.contains(f)))
@@ -222,7 +227,9 @@ impl World<'_> {
         self.fleet
             .as_ref()
             .and_then(|f| f.native_passenger.as_ref())
-            .is_some_and(|p| p.locked && p.vehicle == v.id)
+            .is_some_and(|p| {
+                p.locked && (p.vehicle == v.id || self.decks(v.id).any(|d| d.id == p.vehicle))
+            })
     }
 
     pub(super) fn controls(&self, v: &Vehicle, data: &VehicleCatalog, flags: &[&str]) -> Ready {
@@ -239,9 +246,10 @@ impl World<'_> {
     fn device_vehicle(&self, id: u32) -> Result<(Vehicle, VehicleCatalog)> {
         let data = self.noise_data().context("vehicle devices unavailable")?;
         let v = self.vehicle(id).context("unknown vehicle")?;
-        let aboard = self.boarded_vehicle().map(|v| v.id);
         ensure!(
-            self.hp > 0 && self.nearby(v) && aboard.map_or(true, |active| active == id),
+            self.hp > 0
+                && self.nearby(self.deck_here(v))
+                && (self.boarded_vehicle().is_none() || self.is_aboard(id)),
             "vehicle out of reach"
         );
         ensure!(!self.grabbed(), "break the grab first");
@@ -260,7 +268,7 @@ impl World<'_> {
     pub fn vehicle_horn(&self, id: u32) -> Option<HornState> {
         let data = self.noise_data()?;
         let v = self.vehicle(id).filter(|v| v.folded_item.is_none())?;
-        let horns = Self::horns(v, data);
+        let horns = Self::horns(&self.whole(v), data);
         let charged = self.charged(id);
         let loudest = |any: bool| {
             horns
@@ -289,7 +297,7 @@ impl World<'_> {
             "no horn button in reach"
         );
         let charged = self.charged(id);
-        let horns: Vec<_> = Self::horns(&v, &data)
+        let horns: Vec<_> = Self::horns(&self.whole(&v), &data)
             .into_iter()
             .filter(|&(_, _, bell)| bell || charged)
             .collect();
@@ -305,7 +313,8 @@ impl World<'_> {
     pub fn vehicle_speaker(&self, id: u32, kind: Speaker) -> Option<SpeakerState> {
         let data = self.noise_data()?;
         let v = self.vehicle(id).filter(|v| v.folded_item.is_none())?;
-        let speakers: Vec<_> = acoustics::active(v, data)
+        let whole = self.whole(v);
+        let speakers: Vec<_> = acoustics::active(&whole, data)
             .filter(|(_, d)| d.flags.contains(kind.flag()))
             .collect();
         if speakers.is_empty() {
@@ -334,19 +343,22 @@ impl World<'_> {
             self.controls(&v, &data, &["CTRL_ELECTRONIC"]) == Ready::Yes,
             "no electronics control in reach"
         );
-        let on = playing(&v, &data, kind).next().is_some();
+        let whole = self.whole(&v);
+        let on = playing(&whole, &data, kind).next().is_some();
         ensure!(
-            on || acoustics::active(&v, &data).any(|(_, d)| d.flags.contains(kind.flag())),
+            on || acoustics::active(&whole, &data).any(|(_, d)| d.flags.contains(kind.flag())),
             "no such loudspeaker"
         );
         ensure!(on || self.charged(id), "no power");
-        for part in &mut self.vehicle_mut(id).parts {
-            let def = &data.parts()[&part.part];
-            if def.flags.contains(kind.flag()) {
-                if on {
-                    part.systems.noise = None;
-                } else {
-                    play(part, def);
+        for deck in self.deck_ids(id) {
+            for part in &mut self.vehicle_mut(deck).parts {
+                let def = &data.parts()[&part.part];
+                if def.flags.contains(kind.flag()) {
+                    if on {
+                        part.systems.noise = None;
+                    } else {
+                        play(part, def);
+                    }
                 }
             }
         }
@@ -356,7 +368,8 @@ impl World<'_> {
     /// The volume of the idling engine, for a display. It rolls nothing.
     pub fn vehicle_loudness(&self, id: u32) -> Option<u8> {
         let data = self.noise_data()?;
-        let v = self.vehicle(id).filter(|v| v.engine_on)?;
+        let v = self.lowest_deck(id).filter(|v| v.engine_on)?;
+        let v = &*self.whole(v);
         let load = acoustics::idle_load(v, data)?;
         let throttle = acoustics::Throttle {
             load,
@@ -368,7 +381,7 @@ impl World<'_> {
     /// The second of the game of the last backfire.
     pub fn vehicle_backfire(&self, id: u32) -> Option<u64> {
         self.noise_data()?;
-        Some(self.vehicle(id)?.systems.noise?.second)
+        Some(self.lowest_deck(id)?.systems.noise?.second)
     }
 
     /// Whether an engine or a loudspeaker of the active map needs a look each
@@ -378,7 +391,7 @@ impl World<'_> {
         let alarm = self.in_wave(gates::VEH_IGNITION);
         (noise || alarm)
             && self.vehicles().any(|v| {
-                v.zone == self.active_zone()
+                self.is_heard(v)
                     && (noise && (v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some()))
                         || alarm && v.alarm())
             })
@@ -394,12 +407,20 @@ impl World<'_> {
     /// One second of a running engine: idle fuel, smoke and sound.
     fn idle_second(&mut self, id: u32, second: u64, data: &VehicleCatalog) {
         let Some(v) = self.vehicle(id) else { return };
-        let Some(load) = acoustics::idle_load(v, data) else {
+        let Some(load) = acoustics::idle_load(&self.whole(v), data) else {
             return self.stall(id);
         };
         let load = self.hover_second(id, data, load);
-        self.vehicle_mut(id).idle_fuel(data, load, second);
+        let Some(v) = self.vehicle(id) else { return };
+        if v.has_decks() {
+            let mut v = v.clone();
+            self.on_whole(&mut v, |_, whole| whole.idle_fuel(data, load, second));
+            *self.vehicle_mut(id) = v;
+        } else {
+            self.vehicle_mut(id).idle_fuel(data, load, second);
+        }
         let v = self.vehicle(id).expect("checked").clone();
+        let v = self.whole(&v);
         let mut rolls = self.noise_seed().map(|s| stream(s, id, second, IDLE));
         let throttle = acoustics::Throttle {
             load,
@@ -425,6 +446,7 @@ fn depart(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>) -> Result
     let Some(old) = world.vehicle(v.id).cloned() else {
         return Ok(());
     };
+    let old = world.whole(&old);
     let at = world.elapsed_moves;
     let electric = acoustics::electric(&old, data);
     if let Some(load) = acoustics::load(old.speed, v.speed, electric).filter(|_| old.engine_on) {
@@ -462,7 +484,7 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
     for now in start / second + 1..=world.elapsed_moves / second {
         let Some(v) = world.vehicle(id) else { return };
         let sounding = v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some());
-        if !sounding || v.zone != world.active_zone() || world.hp == 0 {
+        if !sounding || !world.is_heard(v) || world.hp == 0 {
             return;
         }
         let Some(data) = world.noise_data().cloned() else {
@@ -506,19 +528,48 @@ fn alternator_watts(v: &Vehicle, data: &VehicleCatalog) -> Option<u64> {
 
 /// What the alternators give while the vehicle stands. A drive is charged for
 /// its turns where it pays for them, and a brake by [`coast`].
+///
+/// The engine of one deck can turn on the fuel of another, so
+/// [`State::supply`] asks for all decks at once.
 fn supply(_: &World<'_>, v: &Vehicle, data: &VehicleCatalog, _: u64) -> Option<u64> {
+    standing_watts(v, data).filter(|_| !v.has_decks())
+}
+
+fn standing_watts(v: &Vehicle, data: &VehicleCatalog) -> Option<u64> {
     alternator_watts(v, data).filter(|_| v.speed == 0)
+}
+
+impl State {
+    /// What the systems of one deck give to the cables. All alternators of a
+    /// vehicle with decks count for the lowest one.
+    pub(super) fn supply(
+        &self,
+        systems: Systems,
+        world: &World<'_>,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+        second: u64,
+    ) -> Option<u64> {
+        let own = systems.supply(world, v, data, second);
+        if !v.has_decks() || v.is_upper_deck() || !world.in_wave(gates::VEH_NOISE) {
+            return own;
+        }
+        let turned = standing_watts(&self.whole(v), data);
+        own.into_iter().chain(turned).reduce(u64::saturating_add)
+    }
 }
 
 /// The turn of a brake that leaves the vehicle rolling. It pays for no engine
 /// work, but BN charges from the alternators in every turn.
-pub(super) fn coast(world: &World<'_>, v: &mut Vehicle, data: &VehicleCatalog) {
+pub(super) fn coast(world: &mut World<'_>, v: &mut Vehicle, data: &VehicleCatalog) {
     if !world.in_wave(gates::VEH_NOISE) || v.speed == 0 {
         return;
     }
-    if let Some(watts) = alternator_watts(v, data) {
-        let capacity = v.capacity(data, world.map.catalog());
-        v.battery_j = v.battery_j.saturating_add(watts).min(capacity);
+    if let Some(watts) = alternator_watts(&world.whole(v), data) {
+        world.on_whole(v, |world, whole| {
+            let capacity = whole.capacity(data, world.map.catalog());
+            whole.battery_j = whole.battery_j.saturating_add(watts).min(capacity);
+        });
     }
 }
 

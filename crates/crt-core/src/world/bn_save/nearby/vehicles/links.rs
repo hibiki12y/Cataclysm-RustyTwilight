@@ -70,7 +70,7 @@ impl RawPart {
 /// become absolute ones in `join_vehicle_links`.
 pub(super) fn read(
     raw: Raw,
-    [px, py]: [i16; 2],
+    [px, py, lowest]: [i16; 3],
     locked: bool,
     engine_on: bool,
     parked: &mut Parked,
@@ -107,8 +107,13 @@ pub(super) fn read(
             .and_then(|x| x.checked_sub(px))
             .zip(at(1).and_then(|y| y.checked_sub(py)));
         let zone = LootZone::from_vehicle(&row["zone"], known, inventory.warnings);
-        if let (Some((x, y)), Some(zone)) = (mount, zone) {
-            parked.links.zones.push(([x, y], zone));
+        let deck = match usize::try_from(i32::from(at(2).unwrap_or(0)) - i32::from(lowest)) {
+            Ok(0) => Some(&mut *parked),
+            Ok(level) => parked.decks.get_mut(level - 1),
+            Err(_) => None,
+        };
+        if let (Some((x, y)), Some(zone), Some(deck)) = (mount, zone, deck) {
+            deck.links.zones.push(([x, y], zone));
         }
     }
     Ok(())

@@ -140,8 +140,9 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
                 .find(|item| item.key == Some(action))
                 .map(|item| item.pick);
         }
-        // Vehicle repair and siphon must never restart or scroll the game.
-        Input::Char(action @ ('r' | 's'))
+        // Vehicle repair and siphon must never restart or scroll the game, and
+        // the keys of stairs change the deck.
+        Input::Char(action @ ('r' | 's' | '<' | '>'))
             if game
                 .panel()
                 .is_some_and(|menu| menu.id == crate::controls::INSPECTION.id) =>

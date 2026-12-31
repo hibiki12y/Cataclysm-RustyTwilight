@@ -207,6 +207,9 @@ fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
     let (data, maps) = populated_catalog();
     let start = Start {
         campaign: true,
+        // Pin pre-Wave-14 legacy evolution: under 0.221.0's BN 2.0x default a
+        // zombie reaches the window before fatal dehydration interrupts ~7.
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.220.0").unwrap()),
         seed: Some(1),
         survivor: Some(Survivor::new(data)),
         ..Default::default()

@@ -1316,17 +1316,13 @@ fn why(d: &Data, w: &World<'_>, note: &crt_core::annotations::VehicleNote, at: P
 /// - res_backyard_kayaks: `place_loot` at y=3 of a 3x3 chunk, which BN allows.
 ///
 /// CRT refuses a part past the edge of its map. BN looks at the wrapped square and places.
-const UNPLACED: [(&str, i32); 18] = [
+const UNPLACED: [(&str, i32); 14] = [
     (
         r#"bridges bridge: not built: unknown or unsupported start map "ID""#,
         1,
     ),
     (
-        r#"bridges bridge_road: highway | 38 of 76 models reach past the map"#,
-        1,
-    ),
-    (
-        r#"bridges bridge_road: highway | 48 of 76 models reach past the map"#,
+        r#"bridges bridge_road: highway | 38 of 77 models reach past the map"#,
         1,
     ),
     (
@@ -1338,11 +1334,7 @@ const UNPLACED: [(&str, i32); 18] = [
         1,
     ),
     (
-        r#"dams dam_road: highway | 38 of 76 models reach past the map"#,
-        1,
-    ),
-    (
-        r#"dams dam_road: highway | 48 of 76 models reach past the map"#,
+        r#"dams dam_road: highway | 38 of 77 models reach past the map"#,
         1,
     ),
     (
@@ -1358,15 +1350,7 @@ const UNPLACED: [(&str, i32); 18] = [
         1,
     ),
     (
-        r#"megastore megastore_parking: city_vehicles | 14 of 81 models reach past the map"#,
-        1,
-    ),
-    (
-        r#"megastore megastore_parking: city_vehicles | 20 of 81 models reach past the map"#,
-        1,
-    ),
-    (
-        r#"megastore megastore_parking: city_vehicles | 67 of 81 models reach past the map"#,
+        r#"megastore megastore_parking: city_vehicles | 68 of 82 models reach past the map"#,
         1,
     ),
     (

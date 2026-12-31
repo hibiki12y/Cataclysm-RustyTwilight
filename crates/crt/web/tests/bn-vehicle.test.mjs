@@ -305,3 +305,31 @@ test('vehicle inspection guards unavailable actions, malformed coordinates and s
   assert(modal.all('td').length < 32);
   assert.deepEqual(sent, []);
 });
+
+/// BN 10803 changes the deck with LEVEL_UP and LEVEL_DOWN and scrolls the
+/// parts with ^ and V. The outline of the deck below cannot be chosen, and a
+/// vehicle of an older game keeps < and > for the parts.
+test('deck keys and buttons follow the server and the outline is only a picture', t => {
+  const { modal, get, sent, show } = fixture(t);
+  const state = vehicle();
+  assert.equal(input(state, '<').action, 'vehicle_parts_up');
+  const { mounts } = state.list.vehicle_plan;
+  state.list.vehicle_plan.deck = {
+    name: '갑판 +1', below: '아래 +0: 참고용',
+    outline: [[2, 0], [2, 0], [mounts[0].x, mounts[0].y], ['x', 1], null],
+  };
+  state.list.actions.push({ key: '>', label: '아래층', pick: pick(selected, '>') });
+  for (const key of ['>', 'PageDown']) assert.deepEqual(input(state, key).command, pick(selected, '>'));
+  for (const key of ['<', 'PageUp']) assert.equal(input(state, key), null);
+  assert.equal(input(state, '>', { repeat: true }), null);
+  assert.equal(input(state, '^').action, 'vehicle_parts_up');
+  assert.equal(input(state, 'V').action, 'vehicle_parts_down');
+  show(state, 'ko');
+  assert.equal(modal.all('vehicle-mount').length, 9);
+  assert.deepEqual(modal.all('vehicle-below').map(cell => cell.textContent), [':']);
+  const [up, down] = get('vehicle-decks').all('button');
+  assert.match(get('vehicle-decks').textContent, /갑판 \+1.*아래 \+0: 참고용/);
+  assert(up.disabled);
+  down.handlers.click();
+  assert.deepEqual(sent, [pick(selected, '>')]);
+});

@@ -14,7 +14,7 @@ pub(super) struct Label {
     x: i32,
     y: i32,
     #[serde(default)]
-    z: i32,
+    pub(super) z: i32,
     #[serde(default)]
     text: String,
 }
@@ -37,7 +37,7 @@ pub(super) fn read(
     enabled && !arrive(part, def)
 }
 
-/// Put each label on its mount, on the frame if there is one. BN keeps the
+/// Put each label of one deck on its mount, on the frame if there is one. BN keeps the
 /// first of two labels of a mount and stores empty ones. `true` if a text has
 /// no part to stay on.
 pub(super) fn attach(
@@ -49,7 +49,7 @@ pub(super) fn attach(
     let mut seen = std::collections::BTreeSet::new();
     let mut lost = false;
     for label in labels {
-        if !seen.insert((label.x, label.y, label.z)) {
+        if !seen.insert((label.x, label.y)) {
             continue;
         }
         let Some(text) = readable(&label.text) else {
@@ -59,8 +59,7 @@ pub(super) fn attach(
             .x
             .checked_sub(i32::from(px))
             .zip(label.y.checked_sub(i32::from(py)))
-            .and_then(|(x, y)| Some([i16::try_from(x).ok()?, i16::try_from(y).ok()?]))
-            .filter(|_| label.z == 0);
+            .and_then(|(x, y)| Some([i16::try_from(x).ok()?, i16::try_from(y).ok()?]));
         let structure = |p: &VehiclePart| data.parts()[&p.part].location == "structure";
         let on = |p: &VehiclePart| Some(p.offset) == offset;
         let at = parts

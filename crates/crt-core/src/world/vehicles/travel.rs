@@ -30,6 +30,16 @@ pub(super) enum Route<'a> {
     Native(Option<&'a MapLibrary>),
 }
 
+impl<'a> Route<'a> {
+    /// The maps from which a floor beyond the vehicle can be drawn.
+    pub(super) fn maps(self) -> Option<&'a MapLibrary> {
+        match self {
+            Self::Native(maps) => maps,
+            Self::Roads(roads) => Some(roads.maps),
+        }
+    }
+}
+
 impl<'a> Roads<'a> {
     /// Where the floors over a region come from.
     pub fn floors(self) -> FloorSource<'a> {
@@ -146,6 +156,7 @@ impl World<'_> {
     pub(super) fn crosses_edge(&self, v: &Vehicle, direction: Direction) -> bool {
         std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|p| v.position(p.offset)))
+            .chain(self.high_squares(v))
             .any(|at| {
                 at.neighbor(direction)
                     .and_then(|p| self.map.at(p))
@@ -182,6 +193,7 @@ impl World<'_> {
         let towed_mounts = towed.as_ref().map(mounts).unwrap_or_default();
         let mut fresh = None;
         let mut population = None;
+        let maps = route.maps();
         let (id, gate, entrance) = match route {
             Route::Native(maps) => {
                 if let Some(maps) = maps {
@@ -251,6 +263,7 @@ impl World<'_> {
         };
         let extent = std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|part| v.position(part.offset)))
+            .chain(self.high_squares(v))
             .chain(towed_mounts.iter().copied())
             .chain(towed.as_ref().map(|towed| towed.origin))
             .map(|p| along(p).abs_diff(along(gate)))
@@ -333,6 +346,10 @@ impl World<'_> {
                 }
             }
         }
+        next.zone.clone_from(&id);
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            self.ensure_decks_fit(arriving, false)?;
+        }
         // Sweep the source half too. A narrow trailer must not drag an
         // offset load through a wall just because its nose is at the gate.
         for leaving in std::iter::once(&*v).chain(&towed) {
@@ -373,11 +390,12 @@ impl World<'_> {
             .crew_square(&next, data)
             .context("missing arrival seat")?;
         self.player = self.crew_square(v, data).context("lost driver's seat")?;
-        next.zone.clone_from(&id);
+        let mut decks = vec![(None, self.upstairs(v.id))];
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
         self.move_racked_with(v.id, &id, next.origin);
         if let Some(towed) = towed_next {
+            decks.push((Some(towed.clone()), self.upstairs(towed.id)));
             // UNMOUNT_ON_MOVE cables stay behind with the departing map.
             report.produced.extend(self.shed_vehicle_cables(towed.id));
             let towed_id = towed.id;
@@ -392,11 +410,18 @@ impl World<'_> {
             Some(arrival),
             Some(crate::world::zones::Crossing {
                 driver: Some(v.id),
+                deck: None,
                 from: gate,
                 to: entrance,
             }),
         )?;
         self.carry_harnessed_crossing(&old_zone, &mut next)?;
+        // The place is known now, and so are its upper floors.
+        for (towed, upstairs) in decks {
+            let base = towed.as_ref().unwrap_or(&next);
+            self.ensure_decks_fit(base, false)?;
+            self.bring_decks(base, upstairs, maps)?;
+        }
         *self.vehicle_mut(v.id) = next.clone();
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
@@ -431,6 +456,7 @@ impl World<'_> {
         v: &mut Vehicle,
         data: &VehicleCatalog,
         dest_zone: &str,
+        maps: Option<&MapLibrary>,
         cost: &mut u16,
         report: &mut VehicleReport,
     ) -> Result<bool> {
@@ -462,9 +488,14 @@ impl World<'_> {
                     .position(part.offset)
                     .context("vehicle outside destination floor")?;
                 let square = self.rolling_cost(arriving, map, p);
+                // Its own next deck makes room.
+                let other = self.vehicle_in_zone(dest_zone, p);
+                let own = other.is_some_and(|o| o.base() == arriving.id);
                 let taken = if square.is_none() {
                     Some("terrain")
-                } else if self.vehicle_in_zone(dest_zone, p).is_some() {
+                } else if own {
+                    None
+                } else if other.is_some() {
                     Some("vehicle")
                 } else if self.npc_in_zone(dest_zone, p).is_some() {
                     Some("NPC")
@@ -479,12 +510,18 @@ impl World<'_> {
                 *cost = square.map_or(*cost, |sq| sq.max(*cost));
             }
         }
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            self.ensure_decks_fit(arriving, true)?;
+            let upstairs = self.upstairs(arriving.id);
+            self.bring_decks(arriving, upstairs, maps)?;
+        }
         self.board_floor(v, data, (next, towed_next), report)?;
         Ok(true)
     }
 
     /// Put a driven vehicle, and the one it tows, on the floor that the two
-    /// copies name, with everybody on board.
+    /// copies name, with everybody on their lowest decks. The upper decks have
+    /// gone ahead.
     pub(super) fn board_floor(
         &mut self,
         v: &mut Vehicle,
@@ -516,6 +553,7 @@ impl World<'_> {
             Some(arrival),
             Some(crate::world::zones::Crossing {
                 driver: Some(v.id),
+                deck: None,
                 from: old_origin,
                 to: next.origin,
             }),

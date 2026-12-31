@@ -564,7 +564,9 @@ impl World<'_> {
         if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW) || ids.is_empty() {
             return false;
         }
-        if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR")) {
+        if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR"))
+            || self.deck_floor_at(self.active_zone(), origin)
+        {
             return false;
         }
         let Some(below_id) =

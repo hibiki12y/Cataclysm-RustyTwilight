@@ -16,7 +16,7 @@ use std::collections::HashSet;
 mod push;
 pub use push::NativeStairPush;
 
-fn squares() -> impl Iterator<Item = Point> {
+pub(super) fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
 
@@ -38,10 +38,14 @@ impl Nearby {
         zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
-        // The seat of an aircraft, or a parked floor with nothing but air.
-        let hangs = self.boarding.is_some() || save.in_wave(gates::V_FLIGHT) && zone_index > 0;
-        let mut world = if self.origin[2] > 0 && hangs {
+        let above =
+            zone_index > 0 && (save.in_wave(gates::VEH_DECKS) || save.in_wave(gates::V_FLIGHT));
+        let mut world = if self.boarding.is_some() && self.origin[2] > 0 {
+            // The seat of an aircraft.
             World::new_aboard(map, at)?
+        } else if above {
+            // A floor with nothing but air, or with the deck of a vehicle.
+            World::above_ground(map, at)?
         } else {
             World::new(map, at)?
         };
@@ -200,13 +204,22 @@ impl Nearby {
                 // Below an aircraft there can be nothing but air.
                 let sky = save.in_wave(gates::V_FLIGHT) && self.origin[2] > 0;
                 let open = |p: &Point| map.at(*p).is_some_and(|c| c.move_cost().is_some());
-                squares().find(|p| sky && !occupied.contains(p) && open(p))
+                squares()
+                    .find(|p| sky && !occupied.contains(p) && open(p))
+                    .or_else(|| save.in_wave(gates::VEH_DECKS).then(|| air(&map)).flatten())
             })
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
         self.world(map, at, save, 0, zone_index, zone_name)
     }
+}
+/// A square of open air, where only the deck of a vehicle holds somebody.
+pub(super) fn air(map: &Map<'_>) -> Option<Point> {
+    squares().find(|&p| {
+        map.resident(p)
+            .is_some_and(|cell| cell.terrain.has_flag("NO_FLOOR"))
+    })
 }
 impl BnSave {
     pub fn includes_floors(&self) -> bool {
@@ -320,7 +333,7 @@ impl BnSave {
                 area.held.is_none() || i == 0 && self.in_wave(gates::FURNITURE_GRAB),
                 "unexpected BN furniture grab"
             );
-            for car in &area.fleet {
+            for car in area.fleet.iter().flat_map(|car| car.all_decks()) {
                 car.validate_tanks(self.turn, self.in_wave(crate::world::gates::B_TAINTED_FOOD))?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
@@ -360,7 +373,11 @@ impl BnSave {
                     "duplicate absent BN resident"
                 );
             }
-            vehicles += area.fleet.len();
+            vehicles += area
+                .fleet
+                .iter()
+                .map(|car| car.all_decks().count())
+                .sum::<usize>();
             monsters += area.actors.monsters.len();
             for (count, max, limit) in [
                 (vehicles, MAX_VEHICLES, ImportLimit::Vehicles),
@@ -432,7 +449,8 @@ impl BnSave {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
             for record in &area.fleet {
-                let mut vehicle = record.materialize(w, fleet.len() as u32 + 1)?;
+                let mut vehicle =
+                    record.materialize(w, fleet.len() as u32 + 1, record.stored_j() > 0)?;
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
@@ -476,6 +494,14 @@ impl BnSave {
                 .map(|(idx, area)| (name(area.origin, start.origin), area.origin, idx == 0))
                 .collect();
             w.place_distant_on_import(&zones)?;
+        }
+        // Vehicles keep the numbers of the save. Their upper decks follow.
+        let cars = self.native_areas().flat_map(|area| &area.fleet);
+        for (i, car) in cars.enumerate().filter(|(_, car)| car.has_decks()) {
+            let next = fleet.len() as u32 + 1;
+            let decks = car.raise(w, &mut fleet[i], next)?;
+            links.extend(car.deck_links().map(|own| (0, own)));
+            fleet.extend(decks);
         }
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
@@ -551,11 +577,7 @@ impl<'a> World<'a> {
             return Ok(start);
         }
         let z = self.zones.parked.get(id).context("unknown native floor")?;
-        let mut initial = if self.may_hover(&z.map, z.player) {
-            Self::new_aboard(z.map.clone(), z.player)?
-        } else {
-            Self::new(z.map.clone(), z.player)?
-        };
+        let mut initial = Self::above_ground(z.map.clone(), z.player)?;
         initial.zombies = z.monsters.clone();
         initial.unplaced_monsters = z.unplaced;
         initial.charger = z.charger;

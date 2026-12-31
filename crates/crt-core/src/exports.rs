@@ -425,6 +425,7 @@ pub use crate::world::SpellReach;
 pub use crate::world::SpellReport;
 pub use crate::world::SpellStatus;
 pub use crate::world::SquareTraits;
+pub use crate::world::StairBlock;
 pub use crate::world::StartSite;
 pub use crate::world::StatisticValue;
 pub use crate::world::Statistics;

@@ -16,15 +16,30 @@ use anyhow::{ensure, Context, Result};
 pub(in crate::world) use condition::{Condition, Draft};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(super) struct Variant {
     origin: [u16; 2],
     weight: u32,
     /// All sections of one map share this list.
     #[serde(serialize_with = "serialize_entries")]
     entries: Arc<[Placement]>,
+}
+
+impl Variant {
+    /// Put other names in the place of the given ones.
+    pub fn rename(&mut self, names: &BTreeMap<String, String>) {
+        if self.entries.iter().any(|e| names.contains_key(&e.id)) {
+            let mut entries = self.entries.to_vec();
+            for entry in &mut entries {
+                if let Some(name) = names.get(&entry.id) {
+                    entry.id.clone_from(name);
+                }
+            }
+            self.entries = entries.into();
+        }
+    }
 }
 
 fn serialize_entries<S: Serializer>(
@@ -131,8 +146,10 @@ impl World<'_> {
         wear: u16,
     ) -> Result<u32> {
         let id = self.spawn_vehicle(model, origin, facing, fuel)?;
-        for part in &mut self.vehicle_mut(id).parts {
-            part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+        for deck in self.deck_ids(id) {
+            for part in &mut self.vehicle_mut(deck).parts {
+                part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+            }
         }
         Ok(id)
     }
@@ -306,15 +323,7 @@ impl World<'_> {
                         let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
                         let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
                         let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
-                        let model = if let Some(group) = data.groups().get(&entry.id) {
-                            let choices = Weighted::from_counts(
-                                group.iter().map(|(name, n)| (name.as_str(), *n)),
-                            )
-                            .expect("validated group");
-                            *choices.pick(&mut rng)
-                        } else {
-                            &entry.id
-                        };
+                        let model = data.choose(&entry.id, &mut rng).expect("validated group");
                         let wear = match entry.status {
                             0 => 100,
                             1 => 20,
@@ -348,8 +357,9 @@ impl World<'_> {
             }
             requests.push((tile.clone(), wanted));
         }
+        let mut tall = vec![];
         if collide {
-            self.place_noted_vehicles(&requests, seed, &mut ids)?;
+            tall = self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
         self.lock_vehicles(&pending_locks, seed);
         if self.door_fittings_enabled() && !pending_locks.is_empty() {
@@ -374,7 +384,8 @@ impl World<'_> {
             self.furnish_stocked_vehicles(&ids, seed)
         } else {
             self.furnish_vehicles(&ids, seed)
-        };
+        }
+        .and_then(|()| self.finish_decks(&tall, seed));
         if let Err(error) = furnished {
             if let Some(before) = before {
                 *self = before;

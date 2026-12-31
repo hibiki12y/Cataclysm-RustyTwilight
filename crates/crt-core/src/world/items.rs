@@ -1107,10 +1107,12 @@ impl World<'_> {
         let catalog = self.map.catalog();
         let liquid = catalog.definition_for_item(item).is_some_and(|d| d.liquid);
         ensure!(
-            self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
-                && (cell.terrain.cost > 0
-                    || has_flag(cell, "PLACE_ITEM")
-                    || liquid && stores_fuel(&cell.terrain.id))),
+            self.map
+                .at(pos)
+                .is_some_and(|cell| self.has_floor(cell, pos)
+                    && (cell.terrain.cost > 0
+                        || has_flag(cell, "PLACE_ITEM")
+                        || liquid && stores_fuel(&cell.terrain.id))),
             "invalid item position {pos:?}"
         );
         match item {
@@ -1314,7 +1316,7 @@ impl World<'_> {
             && self
                 .map
                 .at(pos)
-                .is_some_and(|cell| self.map.supported(cell) && !has_flag(cell, "NOITEM"))
+                .is_some_and(|cell| self.has_floor(cell, pos) && !has_flag(cell, "NOITEM"))
     }
 
     /// What monster::to_item wrote on this inactive robot item, if anything.

@@ -536,7 +536,11 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn ambient_temperature_at(&self, zone: &str, at: Point) -> f32 {
-        let map = self.zone_map(zone).expect("loaded map");
+        let Some(map) = self.zone_map(zone) else {
+            // Only the upper deck of a vehicle is on a floor that nobody
+            // visited, and that floor is open air.
+            return self.weather().expect("enabled weather").temperature_c;
+        };
         let ambient = self.terrain_temperature_at(map, at).unwrap_or_else(|| {
             if map.elevation() < 0 {
                 6.

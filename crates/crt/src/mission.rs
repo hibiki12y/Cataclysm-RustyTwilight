@@ -928,7 +928,7 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Crafting {
-                campaign.recipes = Some(data.recipe_catalog()?);
+                campaign.recipes = Some(data.recipe_catalog()?.of_wave(game.world.wave()));
                 if self.campaign_rules < CampaignRules::GarmentSizing {
                     if self.campaign_rules >= CampaignRules::RepairOutcomes {
                         game.world.enable_repair_outcomes(seed)?;
