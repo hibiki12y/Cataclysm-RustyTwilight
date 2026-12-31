@@ -328,6 +328,17 @@ impl<'a> World<'a> {
 /// Check only the saved addresses here. The rebuilt maps validate the
 /// matching staircases and passable borders before admitting the survivor.
 pub(super) fn connected_areas(start: Abs, areas: &[Abs]) -> bool {
+    connected_areas_inner(start, areas, false)
+}
+
+/// Same check, also allowing vertical jumps within one `[x, y]` column so
+/// elevators across undrawn solid levels (`W_SRCF_ELEVATOR_UNVISITED`) pass
+/// pre-generation checks; `join_native_floors` then verifies matching shafts.
+pub(super) fn connected_areas_with_shafts(start: Abs, areas: &[Abs]) -> bool {
+    connected_areas_inner(start, areas, true)
+}
+
+fn connected_areas_inner(start: Abs, areas: &[Abs], shafts: bool) -> bool {
     let mut unseen = areas.iter().copied().collect::<BTreeSet<_>>();
     let mut pending = vec![start];
     while let Some(area) = pending.pop() {
@@ -335,6 +346,17 @@ pub(super) fn connected_areas(start: Abs, areas: &[Abs]) -> bool {
         let corners = super::super::travel::corners(area).map(|(to, _, _)| to);
         for next in sides.chain(corners) {
             if unseen.remove(&next) {
+                pending.push(next);
+            }
+        }
+        if shafts {
+            let column: Vec<Abs> = unseen
+                .iter()
+                .copied()
+                .filter(|next| next[0] == area[0] && next[1] == area[1])
+                .collect();
+            for next in column {
+                unseen.remove(&next);
                 pending.push(next);
             }
         }
@@ -356,5 +378,13 @@ mod tests {
         assert!(connected_areas(home, &[lower, west]));
         assert!(!connected_areas(home, &[lower]));
         assert!(!connected_areas(home, &[[i32::MAX, i32::MIN, 1]]));
+        assert!(connected_areas_with_shafts(
+            home,
+            &[home, [home[0], home[1], -2]]
+        ));
+        assert!(!connected_areas_with_shafts(
+            home,
+            &[home, [lower[0], lower[1], -2]]
+        ));
     }
 }

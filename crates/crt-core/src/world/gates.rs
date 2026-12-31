@@ -447,6 +447,7 @@ pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
+pub const W_SRCF_ELEVATOR_UNVISITED: u16 = OPEN; // draw unvisited z=-2 floor and bridge solid shaft levels for srcf_elevator (#337)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal

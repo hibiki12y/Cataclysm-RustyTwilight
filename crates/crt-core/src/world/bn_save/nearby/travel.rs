@@ -441,6 +441,9 @@ impl World<'_> {
             .origin;
         let mut maps = BTreeMap::new();
         let mut flown = BTreeSet::new();
+        let mut elevator_masks = BTreeMap::new();
+        let scenario = self.scenario_origin().is_some();
+        let skip_shaft = scenario && self.in_wave(crate::world::gates::W_SRCF_ELEVATOR_UNVISITED);
         for id in self.visited_zones() {
             let map = self.zone_map(id).context("missing BN floor")?;
             let area = map.native.as_ref().context("missing BN origin")?;
@@ -450,6 +453,22 @@ impl World<'_> {
                     && maps.insert(area.origin, area.connections).is_none(),
                 "invalid BN area"
             );
+            if skip_shaft {
+                let mut elev = 0_u128;
+                for y in 0..SIDE {
+                    for x in 0..SIDE {
+                        if map
+                            .at(Point { x, y })
+                            .is_some_and(|cell| cell.terrain.flags.contains("ELEVATOR"))
+                        {
+                            elev |= 1 << (y / 24 * 5 + x / 24);
+                        }
+                    }
+                }
+                if elev != 0 {
+                    elevator_masks.insert(area.origin, elev);
+                }
+            }
             if self.reached_by_air(id, area.origin) {
                 flown.insert(area.origin);
             }
@@ -460,7 +479,6 @@ impl World<'_> {
             seen.extend(Self::column_below(start).filter(|at| maps.contains_key(at)));
         }
         let mut pending: Vec<_> = seen.iter().copied().collect();
-        let scenario = self.scenario_origin().is_some();
         while let Some(origin) = pending.pop() {
             for (side, &mask) in maps[&origin].iter().enumerate() {
                 let to = adjacent(origin, side);
@@ -481,6 +499,23 @@ impl World<'_> {
                     && seen.insert(to)
                 {
                     pending.push(to);
+                }
+            }
+            if skip_shaft {
+                if let Some(&elev) = elevator_masks.get(&origin) {
+                    for dz in [-1, 1] {
+                        let mut z = origin[2] + dz;
+                        while (-10..=10).contains(&z) {
+                            let to = [origin[0], origin[1], z];
+                            if let Some(&other) = elevator_masks.get(&to) {
+                                if elev & other != 0 && seen.insert(to) {
+                                    pending.push(to);
+                                }
+                                break;
+                            }
+                            z += dz;
+                        }
+                    }
                 }
             }
             if scenario {
