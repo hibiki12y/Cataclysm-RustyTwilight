@@ -391,3 +391,132 @@ fn leave_vehicle_on_teleport_cancels_autodrive_and_aborts_stranded_passenger() {
         .passengers
         .contains_key(&old_npc));
 }
+
+/// What: exiting a parked car with a hostile zombie blocking the north door
+/// never teleports past the zombie or drops the player beside a hostile when
+/// a clear exit exists, and fails cleanly when every door is blocked or
+/// locked. Why: fixes `#414` where `exit_square` ignored reachability and
+/// hostile adjacency, breaking distance ties toward north (`p.y` ascending).
+/// Setup: east-facing `car` at `(10, 10)` on a 24x24 pavement map with a
+/// `mon_zombie` on `door_front_left` `(10, 9)`.
+#[test]
+fn vehicle_exit_avoids_vaulting_over_zombies_and_prefers_safe_door() {
+    let data = &crate::catalog::checkout::checkout().0;
+    let pavement = crate::Cell {
+        terrain: data.terrain("t_pavement").unwrap(),
+        furniture: None,
+    };
+    let make = || {
+        let map = crate::Map::from_cells(data, 24, 24, vec![pavement; 24 * 24]);
+        let mut w = World::new(map, Point { x: 8, y: 8 }).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_senses(crate::Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        w.spawn_vehicle("car", Point { x: 10, y: 10 }, East, 0)
+            .unwrap();
+        let v = w.vehicle_mut(1);
+        for p in &mut v.parts {
+            if p.part.contains("door_") && p.offset[0] != -3 {
+                p.systems.set_open(true);
+            }
+        }
+        w.vehicle_action(1, Board).unwrap();
+        w
+    };
+
+    // Case 1: zombie on open north door (10, 9) must not be vaulted to (10, 8),
+    // nor should the player exit next to it via rear-left door.
+    let mut w = make();
+    let zombie = Point { x: 10, y: 9 };
+    w.spawn_monster(Point { x: 2, y: 2 }, "mon_zombie").unwrap();
+    w.zombies.last_mut().unwrap().position = zombie;
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Exit)
+        .unwrap();
+    let out = w.player();
+    assert!(
+        out.x.abs_diff(zombie.x).max(out.y.abs_diff(zombie.y)) > 1,
+        "exited beside/over zombie at {zombie:?}: landed on {out:?}"
+    );
+    assert_ne!(out, Point { x: 10, y: 8 });
+
+    // Case 1b: zombies on both north doors (10, 9) and (9, 9) force a clear
+    // south exit (y >= 13).
+    let mut north_blocked = make();
+    for (k, pos) in [Point { x: 10, y: 9 }, Point { x: 9, y: 9 }]
+        .into_iter()
+        .enumerate()
+    {
+        north_blocked
+            .spawn_monster(
+                Point {
+                    x: 2 + k as u16,
+                    y: 2,
+                },
+                "mon_zombie",
+            )
+            .unwrap();
+        north_blocked.zombies.last_mut().unwrap().position = pos;
+    }
+    north_blocked
+        .vehicle_action(1, crate::vehicles::VehicleAction::Exit)
+        .unwrap();
+    assert!(
+        north_blocked.player().y >= 13,
+        "expected clear south exit, got {:?}",
+        north_blocked.player()
+    );
+
+    // Case 2: all side doors occupied by zombies and trunk locked -> Err.
+    let mut trapped = make();
+    for (k, pos) in [
+        Point { x: 10, y: 9 },
+        Point { x: 9, y: 9 },
+        Point { x: 10, y: 12 },
+        Point { x: 9, y: 12 },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        trapped
+            .spawn_monster(
+                Point {
+                    x: 2 + k as u16,
+                    y: 2,
+                },
+                "mon_zombie",
+            )
+            .unwrap();
+        trapped.zombies.last_mut().unwrap().position = pos;
+    }
+    let v = trapped.vehicle_mut(1);
+    for p in &mut v.parts {
+        if p.offset[0] == -3 {
+            p.systems.set_locked(true);
+        }
+    }
+    assert!(
+        trapped
+            .vehicle_action(1, crate::vehicles::VehicleAction::Exit)
+            .is_err(),
+        "must not teleport over zombies or through locked doors"
+    );
+    assert!(trapped.boarded_vehicle().is_some());
+
+    // Case 3: pre-VEH_SAFE_EXIT wave preserves legacy exit_square behavior.
+    // On 0.245.0 `gates::OPEN` is 38, so rewind to 0.244.0 (wave 37).
+    let mut legacy = make();
+    legacy.wave = Some(crate::Wave::of_release("0.244.0").expect("0.244.0 wave"));
+    legacy
+        .spawn_monster(Point { x: 2, y: 2 }, "mon_zombie")
+        .unwrap();
+    legacy.zombies.last_mut().unwrap().position = Point { x: 10, y: 9 };
+    legacy
+        .vehicle_action(1, crate::vehicles::VehicleAction::Exit)
+        .unwrap();
+    assert_eq!(legacy.player(), Point { x: 10, y: 8 });
+}
