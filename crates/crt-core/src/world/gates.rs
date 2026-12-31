@@ -38,9 +38,10 @@
 // Release 0.235.0 ended at f998c60ca1d23b7fb0b4a4d0ed87418f0e43e963.
 // Release 0.236.0 ended at f0dcc707551b3b9b2e7c4fa3c17d9da87a26e88a.
 // Release 0.237.0 ended at cdfbb9457be8d1a2eacc4ab98b131771e24c5648.
+// Release 0.238.0 ended at b42c6f7d8e05695b20ec47e09043c2f5bce1b393.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 31;
+pub const OPEN: u16 = 32;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -297,7 +298,7 @@ pub const NPC_TRADE_RESTOCK: u16 = 3; // N02
 pub const NPC_TRAIT_HEALTH: u16 = 5; // recalc_hp counts the traits of the class
 pub const NPC_WORK: u16 = 3; // N09
 pub const NPC_WORN_BLADES: u16 = 4; // starting_clothes, can_wear
-pub const OM_REGION_SETTINGS: u16 = OPEN; // regional_settings default_oter, river_scale, lake and forest settings
+pub const OM_REGION_SETTINGS: u16 = 31; // regional_settings default_oter, river_scale, lake and forest settings
 pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
@@ -386,7 +387,7 @@ pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_ANIMAL_ENGINE: u16 = 30; // animal-only wagons/harnesses start, move, and steer with reins
 pub const VEH_AUTODRIVE: u16 = 3; // V02
-pub const VEH_BOAT_UNBEACH: u16 = OPEN; // drive.rs: allow half-grounded boats to slide off dry shore into water
+pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
