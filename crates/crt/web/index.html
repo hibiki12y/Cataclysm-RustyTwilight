@@ -11,6 +11,7 @@
     <title>Cataclysm: Rusty Twilight</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="mobile.css" />
   </head>
   <body>
     <div id="app" class="app-shell" data-sidebar-style="labels">
@@ -33,6 +34,7 @@
               <span id="volume-icon" aria-hidden="true">♪</span>
               <input id="volume-slider" type="range" min="0" max="100" step="5" value="50" />
             </label>
+            <button id="btn-strip-mobile-pad" class="control-btn" type="button" hidden>패드</button>
             <button id="btn-strip-help" class="control-btn" type="button">?</button>
             <button id="btn-strip-menu" class="control-btn" type="button">Esc</button>
           </div>
@@ -56,6 +58,8 @@
             </div>
           </div>
 
+          <div id="mobile-dpad" class="mobile-dpad" role="group" aria-label="Touch direction pad" hidden></div>
+          <button id="mobile-dpad-min" class="mobile-dpad-min" type="button" hidden>🎮</button>
           <div id="screen-modal" class="viewport-modal" hidden></div>
           <div id="list-modal" class="viewport-modal" hidden></div>
           <div id="status-banner" class="status-banner" hidden></div>
@@ -69,6 +73,7 @@
               <button id="hint-layout" class="hint-btn" type="button">} 키: 사이드바 설정 열기</button>
             </div>
             <div class="bn-hint-meta">
+              <button id="btn-mobile-pad" class="hint-btn" type="button" hidden>패드</button>
               <button id="hint-help" class="hint-btn" type="button">?</button>
               <button id="hint-menu" class="hint-btn" type="button">Esc</button>
               <button id="btn-lobby" class="hint-btn" type="button" hidden>로비</button>
@@ -118,6 +123,23 @@
           <canvas id="bn-map" class="bn-map" width="336" height="336" aria-hidden="true"></canvas>
         </aside>
       </main>
+      <div id="mobile-dock" class="mobile-dock" hidden>
+        <div id="mobile-action-bar" class="mobile-action-bar" role="toolbar" aria-label="Quick actions"></div>
+        <div id="mobile-kb-bar" class="mobile-kb-bar">
+          <input
+            id="mobile-kb-input"
+            class="mobile-kb-input"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="done"
+            placeholder="탭하여 키보드 입력"
+          />
+        </div>
+      </div>
     </div>
 
     <div id="slot-modal" class="overlay-backdrop" hidden></div>

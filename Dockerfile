@@ -70,6 +70,8 @@ COPY --chmod=a+rX lang /opt/crt/lang
 COPY --chmod=a+rX \
     crates/crt/web/index.html \
     crates/crt/web/style.css \
+    crates/crt/web/mobile.css \
+    crates/crt/web/mobile.js \
     crates/crt/web/app.js \
     crates/crt/web/atlas.js \
     crates/crt/web/panels.js \
