@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     catalog::checkout::{data as catalog, data_root},
-    Calendar, Direction, MapSpec, Point, Wave,
+    Calendar, Cell, Direction, Map, MapSpec, Point, Wave,
 };
 use anyhow::Result;
 use serde_json::json;
@@ -192,5 +192,77 @@ fn a_fall_breaks_as_much_as_in_bn() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// What: impassable ground furniture (`f_boulder_large` on `t_grass` or
+/// `t_floor`) on `z-1` does not hold up an aircraft on `t_open_air` above it,
+/// while solid terrain (`t_wall`) still does and pre-`VEH_FLIGHT_TERRAIN_SUPPORT`
+/// (`0.237.0`) preserves the old `move_cost().is_none()` behavior.
+/// Why: `#340` — a `64 km/h` `blimp` turning over a single `f_boulder_large` at
+/// `Z=0` dropped to `0 km/h` and froze at `Z=1`.
+/// How: build a `z=0` map with `f_boulder_large` on grass/floor, `t_wall`, and
+/// empty grass, build an `elevation=1` `t_open_air` map, and assert `holds_up`
+/// for each square under `Wave::CURRENT` and `0.237.0`.
+#[test]
+fn boulder_below_does_not_support_aircraft_while_wall_does() -> Result<()> {
+    let data = catalog();
+    let grass = data.terrain("t_grass").unwrap();
+    let floor = data.terrain("t_floor").unwrap();
+    let wall = data.terrain("t_wall").unwrap();
+    let boulder = data.furniture("f_boulder_large").unwrap();
+    let air = data.terrain("t_open_air").unwrap();
+
+    let mut cells = vec![
+        Cell {
+            terrain: grass,
+            furniture: None,
+        };
+        20 * 20
+    ];
+    let p_boulder_grass = Point { x: 10, y: 10 };
+    let p_wall = Point { x: 12, y: 10 };
+    let p_grass = Point { x: 14, y: 10 };
+    let p_boulder_floor = Point { x: 16, y: 10 };
+    cells[10 * 20 + 10].furniture = Some(boulder);
+    cells[10 * 20 + 12].terrain = wall;
+    cells[10 * 20 + 16] = Cell {
+        terrain: floor,
+        furniture: Some(boulder),
+    };
+
+    let mut sky = Map::from_cells(
+        data,
+        20,
+        20,
+        vec![
+            Cell {
+                terrain: air,
+                furniture: None,
+            };
+            20 * 20
+        ],
+    );
+    sky.set_elevation(1);
+    let make = |wave| -> Result<World<'static>> {
+        let mut w = World::new(
+            Map::from_cells(data, 20, 20, cells.clone()),
+            Point { x: 1, y: 1 },
+        )?;
+        w.enable_wave(wave)?;
+        Ok(w)
+    };
+
+    let cur = make(Wave::CURRENT)?;
+    let below = Some(cur.active_zone());
+    assert!(!cur.holds_up(&sky, below, p_boulder_grass));
+    assert!(!cur.holds_up(&sky, below, p_boulder_floor));
+    assert!(!cur.holds_up(&sky, below, p_grass));
+    assert!(cur.holds_up(&sky, below, p_wall));
+
+    let old = make(Wave::of_release("0.237.0").unwrap())?;
+    let old_below = Some(old.active_zone());
+    assert!(old.holds_up(&sky, old_below, p_boulder_grass));
+    assert!(old.holds_up(&sky, old_below, p_wall));
     Ok(())
 }

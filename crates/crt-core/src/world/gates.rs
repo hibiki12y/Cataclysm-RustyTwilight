@@ -389,6 +389,7 @@ pub const UI_SOUNDPACK: u16 = 3; // U07
 pub const UI_TRANSLATION_LOADER: u16 = 3; // U03
 pub const UI_WORLD_SETUP: u16 = 14; // World options of a mod and BN evolution defaults in a new game
 pub const V_FLIGHT: u16 = 15; // rotors, wings, balloons and the open air above every place
+pub const VEH_FLIGHT_TERRAIN_SUPPORT: u16 = OPEN; // flight/climb.rs: ignore impassable ground furniture when checking z-1 support (#340)
 pub const UI_WORLD_OPTIONS: u16 = 5; // the page of the current world
 pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
