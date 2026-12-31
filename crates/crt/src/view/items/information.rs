@@ -104,6 +104,7 @@ impl View {
         all.push(container_lines(lang, def));
         all.extend(self.content_sections(game, it));
         all.extend(melee_sections(lang, &figures));
+        all.push(technique_lines(world, lang, def));
         all.push(self.magazine_lines(world, it.kind));
         all.push(self.round_lines(game, it, &figures));
         all.push(self.gun_lines(game, it, &figures));
@@ -168,6 +169,15 @@ impl View {
             let label = lang.text("분류: ", "Category: ");
             let name = lang.inventory_category_label(id, name);
             out.line(format!("{label}<header>{name}</header>"));
+        }
+        if !def.weapon_categories.is_empty() {
+            let categories: Vec<_> = def
+                .weapon_categories
+                .iter()
+                .map(|id| lang.named(data, Named::WeaponCategory, id))
+                .collect();
+            let label = lang.text("무기 분류: ", "Weapon Category: ");
+            out.line(format!("{label}<header>{}</header>", categories.join(", ")));
         }
         out
     }
@@ -562,6 +572,39 @@ fn melee_sections(lang: Language, figures: &[Figure]) -> Vec<Section> {
     }
     all.push(out);
     all
+}
+
+/// `item::combat_info` technique lines (`Techniques when worn/wielded`).
+fn technique_lines(world: &World<'_>, lang: Language, def: &ItemDefinition) -> Section {
+    let mut out = Section::default();
+    if def.techniques.is_empty() {
+        return out;
+    }
+    let data = world.map().catalog();
+    if def.flags.contains("BLOCK_WHILE_WORN") {
+        let block = ["WBLOCK_3", "WBLOCK_2", "WBLOCK_1"]
+            .into_iter()
+            .find(|id| def.techniques.contains(*id));
+        if let Some(id) = block {
+            let name = lang.technique_name(data, id);
+            let label = lang.text(
+                "<bold>착용 시 기술</bold>: ",
+                "<bold>Techniques when worn</bold>: ",
+            );
+            out.line(format!("{label}<stat>{name}</stat>"));
+        }
+    }
+    let names: Vec<_> = def
+        .techniques
+        .iter()
+        .map(|id| format!("<stat>{}</stat>", lang.technique_name(data, id)))
+        .collect();
+    let label = lang.text(
+        "<bold>장비 시 기술</bold>: ",
+        "<bold>Techniques when wielded</bold>: ",
+    );
+    out.line(format!("{label}{}", names.join(", ")));
+    out
 }
 
 /// The sentences behind "Covers:".
