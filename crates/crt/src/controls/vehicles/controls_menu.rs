@@ -727,6 +727,76 @@ mod tests {
         (session, id)
     }
 
+    /// What: pressing BN's smash key (`'s'` -> `'X'`) while driving pulls the
+    /// handbrake (#391), and `Notice::Kept` warnings appear in web `screen.notice`
+    /// while `Mode::Panel` or `Mode::Vehicle` is open (#395). Why: BN routes
+    /// `ACTION_SMASH` to `handbrake()` while driving, and `snapshot.rs` dropped
+    /// `Said` refusals outside `Mode::Move`. How: board & accelerate the
+    /// Tutorial Ch 8 car, send `Input::Char('X')`, check brake speed drop, then
+    /// open `CONTROLS` (`Mode::Panel`) and `Mode::Vehicle` and check snapshots.
+    #[test]
+    fn smash_key_pulls_handbrake_and_panel_snapshots_keep_warn_notices() {
+        let (mut game, id) = drive_chapter();
+        let mut table = Table::new(&game);
+        table.done(
+            Command::Action {
+                id: "control_vehicle".into(),
+            },
+            &mut game,
+        );
+        table.press(Input::Char('w'), &mut game);
+        let moving = game.mission.world.vehicle(id).unwrap().speed;
+        assert!(moving > 0, "expected car to accelerate");
+        table.press(Input::Char('X'), &mut game);
+        assert!(
+            game.mission.world.vehicle(id).unwrap().speed < moving,
+            "expected X (BN s) to pull handbrake"
+        );
+
+        table.done(
+            Command::Action {
+                id: "control_vehicle".into(),
+            },
+            &mut game,
+        );
+        assert_eq!(game.mode, Mode::Panel);
+        let warn = crate::controls::Notice::Kept(Message::new(
+            crate::view::marks::Tone::Warn,
+            "경고 테스트",
+            "Warn test",
+        ));
+        game.notice = Some(warn.clone());
+        game.refused = Some(None);
+        for (lang, expected) in [(Language::Ko, "경고 테스트"), (Language::En, "Warn test")] {
+            let snap = crate::view::snapshot::Snapshot::for_web(
+                &game,
+                crate::client::status::Status::default(),
+                lang,
+            );
+            let notice = snap
+                .screen
+                .notice
+                .as_ref()
+                .map(|line| crate::view::screen::plain(line));
+            assert_eq!(notice.as_deref(), Some(expected));
+        }
+
+        game.mode = Mode::Vehicle;
+        game.notice = Some(warn);
+        game.refused = Some(None);
+        let snap = crate::view::snapshot::Snapshot::for_web(
+            &game,
+            crate::client::status::Status::default(),
+            Language::En,
+        );
+        let notice = snap
+            .screen
+            .notice
+            .as_ref()
+            .map(|line| crate::view::screen::plain(line));
+        assert_eq!(notice.as_deref(), Some("Warn test"));
+    }
+
     /// What: pressing `^` (`control_vehicle`) on a car seat takes the wheel
     /// and starts the engine in one command on the live map, recording `$b$e`
     /// canonically for replay; pressing `^` again opens `vehicle-controls`.
