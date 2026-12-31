@@ -293,9 +293,10 @@ pub struct SetTransformed {
 }
 
 /// The effects of a running tool that no `use_action` or flag names: BN
-/// `drop_action`, `emits` and enchantments that work only while active. None
-/// if the record says nothing about them.
-pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>> {
+/// `drop_action`, `emits` and enchantments that work only while active.
+/// Returns `(effect, from_active_relic)` or `None` if the record says nothing
+/// about them.
+pub(super) fn hidden_effect(record: &Value) -> Option<(Option<crate::ToolEffect>, bool)> {
     use crate::ToolEffect;
     let relic = record.get("relic_data");
     // Whether an effect that needs the running item changes what it sees.
@@ -322,17 +323,19 @@ pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>>
     });
     let emits = record["emits"].as_array().is_some_and(|a| !a.is_empty());
     let dropped = record.get("drop_action").is_some();
-    let effect = if emits {
-        Some(ToolEffect::Heat)
+    let (effect, from_active_relic) = if emits {
+        (Some(ToolEffect::Heat), false)
     } else if dropped {
-        Some(ToolEffect::Explosion)
+        (Some(ToolEffect::Explosion), false)
     } else {
-        sight.map(|sight| match sight {
-            true => ToolEffect::NightSight,
-            false => ToolEffect::Other,
-        })
+        match sight {
+            Some(true) => (Some(ToolEffect::NightSight), false),
+            Some(false) => (Some(ToolEffect::Other), true),
+            None => (None, false),
+        }
     };
-    (effect.is_some() || relic.is_some() || record.get("emits").is_some()).then_some(effect)
+    (effect.is_some() || relic.is_some() || record.get("emits").is_some())
+        .then_some((effect, from_active_relic))
 }
 
 /// Apply one record to the inherited actions like set_use_methods_from_json.
