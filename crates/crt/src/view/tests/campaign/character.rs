@@ -874,3 +874,64 @@ fn bionic_and_mutation_boosts_show_effective_stats_vs_base() {
     let screen = sized_frame(&game, Language::En, 80, 24);
     assert!(screen.contains("STR 9 "), "{screen}");
 }
+
+/// What: earned `STATS_THROUGH_KILLS` points appear on the character sheet and
+/// can be spent with keys `1..=4` (STR/DEX/INT/PER) without spending time, and
+/// the choice replays deterministically. Why: `World::upgrade_stat` previously
+/// had zero UI callers (#257). How: enable stat growth on a shelter session,
+/// grant 400 kill XP, open `%`, assert snapshot/action/screen cues, press `1`,
+/// and replay into a fresh session.
+#[test]
+fn stats_through_kills_points_can_be_spent_and_replayed() {
+    let mut game = crate::client::tests::shelter();
+    game.mission.world.enable_stat_growth(None).unwrap();
+    game.mission.world.add_stat_growth_xp(400);
+    let initial = game.mission.clone();
+    let before = game.mission.world.elapsed_moves();
+    game.key('%').unwrap();
+    assert!(game.can_upgrade_stat_slot());
+    let snap = crate::view::snapshot::Snapshot::new(
+        &game,
+        crate::client::status::Status::default(),
+        Language::En,
+    );
+    assert_eq!(snap.character_sheet.as_ref().unwrap().stat_points, Some(1));
+    let keys: Vec<_> = Language::En
+        .choices(&game)
+        .into_iter()
+        .filter_map(|item| item.key)
+        .collect();
+    for k in ['1', '2', '3', '4'] {
+        assert!(keys.contains(&k), "missing {k} in {keys:?}");
+    }
+    let en = sized_frame(&game, Language::En, 80, 24);
+    assert!(
+        en.contains("Upgrade points 1: 1 STR  2 DEX  3 INT  4 PER"),
+        "{en}"
+    );
+    let ko = sized_frame(&game, Language::Ko, 80, 24);
+    assert!(
+        ko.contains("능력치 강화 1점: 1 근력  2 민첩성  3 지능  4 지각"),
+        "{ko}"
+    );
+    game.key('1').unwrap();
+    game.key('%').unwrap();
+    assert_eq!(game.mission.world.free_stat_points(), 0);
+    assert_eq!(
+        game.mission
+            .world
+            .stat_growth_bonus(crt_core::character::GrowableStat::Strength),
+        1
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        replay
+            .mission
+            .world
+            .stat_growth_bonus(crt_core::character::GrowableStat::Strength),
+        1
+    );
+    assert_eq!(replay.mission.world.free_stat_points(), 0);
+}

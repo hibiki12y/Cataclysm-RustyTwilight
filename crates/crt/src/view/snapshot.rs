@@ -308,6 +308,8 @@ pub(crate) struct CharacterSheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height_cm: Option<u8>,
     pub total_xp: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stat_points: Option<i32>,
     pub stats: StatBlock,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub encumbrance: Vec<EncumbPart>,
@@ -2575,6 +2577,10 @@ fn build_character_sheet(
             .filter(|_| controlled.is_none())
             .and_then(|o| o.height_cm),
         total_xp: training.experience,
+        stat_points: world
+            .stat_growth()
+            .filter(|g| g.enabled)
+            .map(|_| world.free_stat_points()),
         stats,
         encumbrance,
         speed,

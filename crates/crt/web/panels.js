@@ -3220,6 +3220,7 @@ function attachCharacterFocus(modal, boxes, snapshot, lang, handlers, foot, stri
         if (selected) row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
       });
     }
+    if (statBtn) statBtn.hidden = !(state.tab === 0 && state.row < 4);
     paintSheetNote(strip, boxes[state.tab].notes[state.row]);
   };
   const select = (i, index = 0) => {
@@ -3257,6 +3258,18 @@ function attachCharacterFocus(modal, boxes, snapshot, lang, handlers, foot, stri
   const hint = el('span', 'bn-fg-gray', tr(lang, 'Tab / Shift+Tab 항목 전환 · ↑↓ 선택', 'Tab / Shift+Tab switch section · ↑↓ select'));
   foot.appendChild(hint);
   let confirm;
+  let upgradeStat;
+  let statBtn;
+  if (page === 0 && cs.stat_points > 0 && !snapshot.hud?.finished && cs.can_train !== false) {
+    statBtn = el('button', 'legend-btn', '[Enter] ' + tr(lang, '능력치 강화', 'Upgrade stat'));
+    statBtn.type = 'button';
+    upgradeStat = () => {
+      if (state.pending || sheetNav.get(modal) !== state || state.tab !== 0 || state.row >= 4) return;
+      send({ cmd: 'key', key: String(state.row + 1) });
+    };
+    statBtn.addEventListener('click', upgradeStat);
+    foot.appendChild(statBtn);
+  }
   if (page === 1 && cs.skills?.[cs.offset] && !snapshot.hud?.finished && cs.can_train !== false) {
     const offer = cs.skill_prompt;
     if (offer) {
@@ -3293,7 +3306,10 @@ function attachCharacterFocus(modal, boxes, snapshot, lang, handlers, foot, stri
       case 'sheet_end': setRow(count - 1); break;
       case 'sheet_pgup': setRow(Math.max(0, state.row - 8)); break;
       case 'sheet_pgdn': setRow(Math.min(count - 1, state.row + 8)); break;
-      case 'sheet_confirm': if (state.tab === 2) confirm?.(); break;
+      case 'sheet_confirm':
+        if (state.tab === 2) confirm?.();
+        else if (state.tab === 0) upgradeStat?.();
+        break;
     }
   }
   mark();
@@ -3383,7 +3399,9 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   const colon = scenario ? ':' : '';
 
   // 1) STATS
-  const bStats = mkBox('stats', tr(lang, '능력치', 'STATS'));
+  const bStats = mkBox('stats', cs.stat_points > 0
+    ? tr(lang, `능력치 (+${cs.stat_points})`, `STATS (+${cs.stat_points})`)
+    : tr(lang, '능력치', 'STATS'));
   const s = cs.stats ?? {};
   for (const [i, [label, cur, base]] of [
     [tr(lang, '근력', 'Strength'), s.strength, s.strength_base ?? s.strength],
