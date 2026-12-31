@@ -1691,9 +1691,9 @@ impl<'a> Session<'a> {
             return self.begin_homestead();
         }
         if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
-            // Only `U` has a meaning of its own beside its small letter.
+            // Preserve uppercase while typing (e.g. `Q:` vs `q:`) and for `U`.
             let menu = &self.crafting;
-            let key = if original == 'U' && menu.browsing() && !menu.editing {
+            let key = if menu.browsing() && (menu.editing || original == 'U') {
                 original
             } else {
                 key

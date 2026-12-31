@@ -615,8 +615,9 @@ mod tests {
         assert_eq!(sheet["details"]["pace"], pace);
         // The text of the first project follows BN's order and colours.
         let lines = sheet["details"]["requirements"].as_array().unwrap();
-        assert_eq!(lines[0][0][0], "Stage/Variant #1: ");
-        assert_eq!(lines[0][1][1], 9);
+        assert_eq!(lines[0][0][0], "Origin: 'Bright Nights'");
+        assert_eq!(lines[1][0][0], "Stage/Variant #1: ");
+        assert_eq!(lines[1][1][1], 9);
         assert!(lines.contains(&serde_json::json!([["Tools required:", 7]])));
         assert!(lines.contains(&serde_json::json!([["> ", 7], ["NONE", 2]])));
         let favorites = serde_json::from_value(sheet["tabs"][0]["pick"].clone()).unwrap();

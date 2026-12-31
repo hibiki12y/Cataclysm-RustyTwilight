@@ -2379,7 +2379,7 @@ fn build_character_sheet(
                 mission.survivor_name().unwrap_or(title_text).to_owned(),
                 prof_label,
                 sex_label.to_owned(),
-                profile.traits.iter().map(|id| id.as_ref()).collect(),
+                super::character::survivor_trait_ids(world, profile),
             )
         };
     let scenario = language
