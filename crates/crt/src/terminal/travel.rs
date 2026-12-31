@@ -162,7 +162,7 @@ impl Keyboard {
             ));
             return lines.join("\n");
         }
-        if self.walk.as_ref().is_some_and(Walk::is_chart_walk) {
+        if Walk::shown(self.walk.as_ref()).is_some_and(Walk::is_chart_walk) {
             let mut screen = view.screen(game, cols, rows);
             // Keep the clock, health and notices visible. During the trip
             // the bottom row explains the available stop and save keys.
@@ -455,6 +455,29 @@ pub(super) mod tests {
         assert_eq!(after_step, spent(&play.game));
         let told = play.game.visible_messages().next().unwrap().1;
         assert_eq!(told.message.text(Language::En), "Auto-move canceled.");
+    }
+
+    /// What: the terminal goes on with a trip once the messages or the help are
+    /// closed. Why: both are windows of the game here and used to end it. How:
+    /// open them on the way. The timer stops, the footer of the trip makes way
+    /// for the window, and Esc closes the window without a question.
+    #[test]
+    fn the_timer_goes_on_after_the_messages_and_the_help() {
+        let mut play = Play::new();
+        play.keys(&[KeyCode::Char('m'), KeyCode::Down, W, W, Y]);
+        assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        for id in ["messages", "help"] {
+            assert!(play.frame(Language::En, SIZE).contains("Auto-move"));
+            let open = Command::Panel { id: id.into() };
+            assert!(matches!(play.apply(open), Reply::Done));
+            assert_eq!(play.game.panel().unwrap().id, id);
+            assert_eq!(play.wait(Instant::now()), None);
+            assert!(!play.frame(Language::En, SIZE).contains("Auto-move"));
+            play.press(KeyCode::Esc);
+            assert_eq!(play.game.mode, Mode::Move);
+            assert_eq!(play.wait(Instant::now()), Some(Duration::ZERO));
+            assert!(matches!(play.apply(Command::Stride {}), Reply::Done));
+        }
     }
 
     /// BN's pause keys ask as Esc does. Meet a zombie on the way with safe
