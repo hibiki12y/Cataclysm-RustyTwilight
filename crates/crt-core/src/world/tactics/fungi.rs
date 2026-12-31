@@ -128,6 +128,50 @@ fn has_mycus_truce(world: &World<'_>) -> bool {
     world.has_mutation("THRESH_MYCUS") || world.has_mutation("THRESH_MARLOSS")
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DangerousFungiOptions {
+    young_allowed: bool,
+    young_base_rate: u64,
+    young_bubble_divider: u64,
+    spore_chance: f64,
+    advanced_creatures_threshold: u64,
+    spore_creatures_threshold: u64,
+}
+
+fn live_creatures(world: &World<'_>) -> u64 {
+    world.zombies.iter().filter(|m| m.hp > 0).count() as u64
+}
+
+fn dangerous_fungi_options(world: &World<'_>) -> Option<DangerousFungiOptions> {
+    if !world.in_wave(gates::FUNGUS_ADVANCED_OPTIONS) || !world.option_effects_enabled() {
+        return None;
+    }
+    let opts = world.map.catalog().options();
+    let young_allowed = opts.bool("MON_FUNGALOID_YOUNG_ALLOWED");
+    let young_base_rate = opts.int("MON_FUNGALOID_YOUNG_SPAWN_BASE_RATE");
+    let young_bubble_divider = opts.int("MON_FUNGALOID_YOUNG_SPAWN_BUBBLE_CREATURES_DIVIDER");
+    let spore_chance = opts.number("FUNGUS_SPORE_CHANCE");
+    let advanced_threshold = opts.int("FUNGUS_ADVANCED_CREATURES_THRESHOLD");
+    let spore_threshold = opts.int("FUNGUS_SPORE_CREATURES_THRESHOLD");
+    if young_allowed.is_none()
+        && young_base_rate.is_none()
+        && young_bubble_divider.is_none()
+        && spore_chance.is_none()
+        && advanced_threshold.is_none()
+        && spore_threshold.is_none()
+    {
+        return None;
+    }
+    Some(DangerousFungiOptions {
+        young_allowed: young_allowed.unwrap_or(false),
+        young_base_rate: young_base_rate.unwrap_or(10).max(1) as u64,
+        young_bubble_divider: young_bubble_divider.unwrap_or(5).max(1) as u64,
+        spore_chance: spore_chance.unwrap_or(0.25).clamp(0.0, 1.0),
+        advanced_creatures_threshold: advanced_threshold.unwrap_or(25).max(1) as u64,
+        spore_creatures_threshold: spore_threshold.unwrap_or(250).max(0) as u64,
+    })
+}
+
 /// BN `fungal_effects::fungalize`: tries to spawn a spore on an empty passable
 /// square or fungalize terrain. Respects fungal immunity/resistance rules.
 pub(in crate::world) fn fungalize_spot(
@@ -139,6 +183,10 @@ pub(in crate::world) fn fungalize_spot(
     if !world.in_wave(gates::COMBAT_FUNGAL_ATTACKS) || world.map.at(pos).is_none() {
         return false;
     }
+    let effective_chance = match dangerous_fungi_options(world) {
+        Some(opts) if live_creatures(world) > opts.spore_creatures_threshold => 0,
+        _ => spore_chance_pct,
+    };
     let occupied = pos == world.player
         || world.zombies.iter().any(|m| m.hp > 0 && m.position == pos)
         || world.npc_at(pos).is_some();
@@ -152,8 +200,8 @@ pub(in crate::world) fn fungalize_spot(
     }
     if !occupied
         && passable
-        && spore_chance_pct > 0
-        && rolls.below(100) < spore_chance_pct
+        && effective_chance > 0
+        && rolls.below(100) < effective_chance
         && world.lifecycle_enabled()
     {
         let _ = world.give_birth(
@@ -187,6 +235,39 @@ fn perform_fungus(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed
         }
         let d = distance(pos, p).max(1) as u64;
         if rolls.below(d) == 0 && world.map.standing_cost(p).is_some() {
+            fungalize_spot(world, p, chance, &mut rolls);
+        }
+    }
+    world.combat_state().rolls = rolls;
+    Performed::Yes
+}
+
+fn perform_fungus_advanced(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed {
+    if !world.in_wave(gates::FUNGUS_ADVANCED_OPTIONS) {
+        return Performed::No;
+    }
+    let Some(idx) = world.monster_index(turn.slot) else {
+        return Performed::No;
+    };
+    let pos = world.zombies[idx].position;
+    world.noise(pos, 60, world.elapsed_moves);
+    let opts = dangerous_fungi_options(world);
+    let base_pct = opts.map_or(20.0, |o| o.spore_chance * 100.0);
+    let adv_cap = opts.map_or(20, |o| o.advanced_creatures_threshold);
+    let creatures = live_creatures(world);
+    let scaled = if creatures > adv_cap {
+        base_pct * (adv_cap as f64 / creatures as f64)
+    } else {
+        base_pct
+    };
+    let chance = scaled.round().clamp(0.0, 100.0) as u64;
+    let mut rolls = world.combat_state().rolls;
+    let radius = if rolls.below(2) == 0 { 1 } else { 2 };
+    for p in points_in_radius(world, pos, radius) {
+        if p == pos {
+            continue;
+        }
+        if world.map.standing_cost(p).is_some() {
             fungalize_spot(world, p, chance, &mut rolls);
         }
     }
@@ -508,7 +589,18 @@ fn perform_plant(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed 
     };
     let pos = world.zombies[idx].position;
     let mut rolls = world.combat_state().rolls;
-    if world.is_fungal_terrain(pos) && rolls.below(100) == 0 {
+    let opts = dangerous_fungi_options(world);
+    let (allow_young, young_denom) = match opts {
+        Some(o) => {
+            let denom = o
+                .young_base_rate
+                .saturating_add(live_creatures(world) / o.young_bubble_divider)
+                .max(1);
+            (o.young_allowed, denom)
+        }
+        None => (true, 100),
+    };
+    if allow_young && world.is_fungal_terrain(pos) && rolls.below(young_denom) == 0 {
         let wave = world.wave();
         let data = world.map.catalog();
         if let Some(young_def) = data.monster_definition(YOUNG_ID) {
@@ -655,6 +747,17 @@ fungal_attack!(
     any_turn,
     perform_fungal_trail
 );
+pub(in crate::world) static FUNGUS_ADVANCED: NamedAttack = NamedAttack {
+    handles: Handles::Id("FUNGUS_ADVANCED"),
+    wave: gates::FUNGUS_ADVANCED_OPTIONS,
+    name: AttackText::new("진화된 포자 살포", "Advanced fungal spread"),
+    accepts: always,
+    cooldown: declared,
+    prepare: any_turn,
+    perform: perform_fungus_advanced,
+    switches_off: false,
+    memory: None,
+};
 fungal_attack!(PLANT, "PLANT", "착근", "Plant", any_turn, perform_plant);
 
 #[cfg(test)]
@@ -1103,7 +1206,9 @@ mod tests {
             "fill_ter": "t_fungus"
         });
         let plant_world = |seed: u64| {
-            let mut w = arena(Wave::CURRENT, fungal_layout.clone());
+            // Vanilla `game_balance.jsonc` sets MON_FUNGALOID_YOUNG_ALLOWED=false;
+            // keep testing the pre-#376 1/100 PLANT transform snapshot round-trip here.
+            let mut w = arena(Wave::of_release("0.239.0").unwrap(), fungal_layout.clone());
             w.seed_combat(seed);
             spawn(&mut w, "mon_spore", pos);
             w
@@ -1195,5 +1300,179 @@ mod tests {
         assert_eq!(blossom.field_at(trigger_pos, FieldKind::FungalHaze), 3);
         assert_eq!(blossom.field_at(after_pos, FieldKind::Smoke), 0);
         assert_eq!(blossom.field_at(after_pos, FieldKind::FungalHaze), 3);
+    }
+
+    /// Checks: `FUNGUS_ADVANCED` registers and spawns spores in-wave,
+    /// `FUNGUS_SPORE_CREATURES_THRESHOLD = 0` suppresses spawns,
+    /// `MON_FUNGALOID_YOUNG_ALLOWED = false` prevents `PLANT` maturation,
+    /// `FUNGUS_SPREAD_ON_FLAT_TILES_ALLOWED = false` blocks `FLAT` conversion,
+    /// and pre-gate `0.241.0` excludes `FUNGUS_ADVANCED` from rule lookup,
+    /// import validation, and execution. Why: `#376`.
+    /// How: build custom-option catalogs over minimal terrain/monster records.
+    #[test]
+    fn dangerous_fungi_advanced_attack_and_options_apply_in_wave() {
+        let base_records = json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2,"flags":["TRANSPARENT","DIGGABLE"]},
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+            {"type":"terrain","id":"t_fungus","name":"fungus","symbol":".","move_cost":2,"flags":["TRANSPARENT","FUNGUS"]},
+            {"type":"terrain","id":"t_fungus_floor_in","name":"fungus floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FUNGUS"]},
+            {"type":"MONSTER","id":"mon_spore","name":"spore","hp":5,"speed":100,"symbol":"o","color":"white","death_function":["DISINTEGRATE"]},
+            {"type":"MONSTER","id":"mon_fungaloid","name":"fungaloid","hp":80,"speed":100,"symbol":"F","color":"white","death_function":["FUNGUS"]},
+            {"type":"MONSTER","id":"mon_fungaloid_young","name":"young","hp":40,"speed":100,"symbol":"f","color":"white"},
+            {"type":"EXTERNAL_OPTION","name":"MON_FUNGALOID_YOUNG_ALLOWED","stype":"bool","value":false},
+            {"type":"EXTERNAL_OPTION","name":"FUNGUS_SPREAD_ON_FLAT_TILES_ALLOWED","stype":"bool","value":false},
+            {"type":"EXTERNAL_OPTION","name":"MON_FUNGALOID_YOUNG_SPAWN_BASE_RATE","stype":"int","value":1},
+            {"type":"EXTERNAL_OPTION","name":"MON_FUNGALOID_YOUNG_SPAWN_BUBBLE_CREATURES_DIVIDER","stype":"int","value":1},
+            {"type":"EXTERNAL_OPTION","name":"FUNGUS_SPORE_CHANCE","stype":"float","value":1.0},
+            {"type":"EXTERNAL_OPTION","name":"FUNGUS_ADVANCED_CREATURES_THRESHOLD","stype":"int","value":20},
+            {"type":"EXTERNAL_OPTION","name":"FUNGUS_SPORE_CREATURES_THRESHOLD","stype":"int","value":200}
+        ]);
+        let custom = Catalog::from_json(&base_records.to_string()).unwrap();
+        assert!(custom.options().without_effect(&[]).next().is_none());
+
+        fn make<'a>(cat: &'a Catalog, wave: Wave, ter: &str) -> World<'a> {
+            let spec: MapSpec = serde_json::from_value(
+                json!({"rows":[".....",".....",".....",".....","....."],"fill_ter":ter}),
+            )
+            .unwrap();
+            let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.seed_combat(42);
+            w.set_survivor(Survivor::new(cat)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_hazard_fields().unwrap();
+            w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+                .unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
+            w.enable_mutations(&[]).unwrap();
+            let def = cat.monster_definition("mon_fungaloid").unwrap();
+            w.zombies
+                .push(Monster::from_definition(0, Point { x: 2, y: 2 }, def));
+            w
+        }
+        let decl = AttackDeclaration {
+            id: "FUNGUS_ADVANCED".into(),
+            actor: None,
+            cooldown: 10,
+            settings: serde_json::Value::Null,
+        };
+
+        // FUNGUS_ADVANCED spawns spores at spore_chance=1.0 in-wave.
+        let mut w = make(&custom, Wave::CURRENT, "t_dirt");
+        let turn = Turn {
+            slot: w.zombies[0].spawn_index,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = (FUNGUS_ADVANCED.prepare)(&w, &turn).unwrap();
+        assert_eq!(
+            (FUNGUS_ADVANCED.perform)(&mut w, &turn, &plan),
+            Performed::Yes
+        );
+        assert!(w.zombies.iter().any(|m| m.kind.id() == SPORE_ID));
+
+        // FUNGUS_ADVANCED is gated out of rule lookup and import validation on 0.241.0.
+        let fungal_def = custom.monster_definition("mon_fungaloid").unwrap();
+        let pre_gate = Wave::of_release("0.241.0").unwrap();
+        assert!(
+            super::super::named::rule_in_wave(&custom, fungal_def, &decl, Some(pre_gate)).is_none(),
+            "FUNGUS_ADVANCED must not match before gates::FUNGUS_ADVANCED_OPTIONS"
+        );
+        assert!(
+            super::super::named::import_limit(&custom, fungal_def, &decl, Some(pre_gate)).is_none(),
+            "FUNGUS_ADVANCED must not impose an import_limit before gates::FUNGUS_ADVANCED_OPTIONS"
+        );
+        assert!(
+            super::super::named::rule_in_wave(&custom, fungal_def, &decl, Some(Wave::CURRENT))
+                .is_some(),
+            "FUNGUS_ADVANCED must match on Wave::CURRENT"
+        );
+
+        // Pre-gate 0.241.0 leaves FUNGUS_ADVANCED inert even if invoked directly.
+        let mut old = make(&custom, pre_gate, "t_dirt");
+        let oturn = Turn {
+            slot: old.zombies[0].spawn_index,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let oplan = (FUNGUS_ADVANCED.prepare)(&old, &oturn).unwrap();
+        assert_eq!(
+            (FUNGUS_ADVANCED.perform)(&mut old, &oturn, &oplan),
+            Performed::No
+        );
+
+        // FLAT spread blocked when FUNGUS_SPREAD_ON_FLAT_TILES_ALLOWED = false.
+        let mut flat = make(&custom, Wave::CURRENT, "t_floor");
+        let mut rng = Random(7);
+        for _ in 0..50 {
+            assert!(!flat.fungalize_tile(Point { x: 2, y: 2 }, 10, &mut rng));
+        }
+        assert_eq!(
+            flat.map.at(Point { x: 2, y: 2 }).unwrap().terrain.id,
+            "t_floor"
+        );
+
+        // MON_FUNGALOID_YOUNG_ALLOWED = false blocks PLANT maturation.
+        let mut no_young = make(&custom, Wave::CURRENT, "t_fungus");
+        let ydef = custom.monster_definition("mon_spore").unwrap();
+        no_young.zombies[0] = Monster::from_definition(0, Point { x: 2, y: 2 }, ydef);
+        let pdecl = AttackDeclaration {
+            id: "PLANT".into(),
+            actor: None,
+            cooldown: 10,
+            settings: serde_json::Value::Null,
+        };
+        let pturn = Turn {
+            slot: no_young.zombies[0].spawn_index,
+            now: 0,
+            foe: None,
+            attack: &pdecl,
+        };
+        let pplan = (PLANT.prepare)(&no_young, &pturn).unwrap();
+        let _ = (PLANT.perform)(&mut no_young, &pturn, &pplan);
+        assert!(!no_young.zombies.iter().any(|m| m.kind.id() == YOUNG_ID));
+
+        // MON_FUNGALOID_YOUNG_ALLOWED = true enables PLANT maturation in-wave.
+        let mut yes_young_records = base_records.clone();
+        for row in yes_young_records.as_array_mut().unwrap() {
+            if row["name"] == "MON_FUNGALOID_YOUNG_ALLOWED" {
+                row["value"] = json!(true);
+            }
+            if row["name"] == "MON_FUNGALOID_YOUNG_SPAWN_BUBBLE_CREATURES_DIVIDER" {
+                row["value"] = json!(2);
+            }
+        }
+        let yes_young = Catalog::from_json(&yes_young_records.to_string()).unwrap();
+        let mut matured = make(&yes_young, Wave::CURRENT, "t_fungus");
+        let ydef2 = yes_young.monster_definition("mon_spore").unwrap();
+        matured.zombies[0] = Monster::from_definition(0, Point { x: 2, y: 2 }, ydef2);
+        let mturn = Turn {
+            slot: matured.zombies[0].spawn_index,
+            now: 0,
+            foe: None,
+            attack: &pdecl,
+        };
+        let mplan = (PLANT.prepare)(&matured, &mturn).unwrap();
+        let _ = (PLANT.perform)(&mut matured, &mturn, &mplan);
+        assert!(matured.zombies.iter().any(|m| m.kind.id() == YOUNG_ID));
+
+        // FUNGUS_SPORE_CREATURES_THRESHOLD = 0 blocks spore spawns.
+        let mut zero_cap_records = base_records;
+        zero_cap_records.as_array_mut().unwrap().push(json!({"type":"EXTERNAL_OPTION","name":"FUNGUS_SPORE_CREATURES_THRESHOLD","stype":"int","value":0}));
+        let zero_cap = Catalog::from_json(&zero_cap_records.to_string()).unwrap();
+        let mut capped = make(&zero_cap, Wave::CURRENT, "t_dirt");
+        let mut rng = Random(1);
+        assert!(
+            !fungalize_spot(&mut capped, Point { x: 3, y: 2 }, 100, &mut rng)
+                || !capped.zombies.iter().any(|m| m.kind.id() == SPORE_ID)
+        );
     }
 }

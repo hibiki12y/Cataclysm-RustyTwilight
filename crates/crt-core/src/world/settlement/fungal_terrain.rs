@@ -42,7 +42,17 @@ impl World<'_> {
             {
                 roll(100, rolls).then_some("t_fungus")
             } else if cell.terrain.flags.contains("FLAT") {
-                if cell.terrain.flags.contains("SUPPORTS_ROOF") {
+                let flat_allowed = !(self.in_wave(gates::FUNGUS_ADVANCED_OPTIONS)
+                    && self.option_effects_enabled()
+                    && self
+                        .map
+                        .catalog()
+                        .options()
+                        .bool("FUNGUS_SPREAD_ON_FLAT_TILES_ALLOWED")
+                        == Some(false));
+                if !flat_allowed {
+                    None
+                } else if cell.terrain.flags.contains("SUPPORTS_ROOF") {
                     roll(1000, rolls).then_some("t_fungus_floor_sup")
                 } else {
                     roll(500, rolls).then_some("t_fungus_floor_in")
