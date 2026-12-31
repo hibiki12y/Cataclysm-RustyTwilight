@@ -1,9 +1,8 @@
 //! Natural terrain for the default BN region, before towns, roads and specials.
 
-use super::{add, index, inside, noise::Noise, points, rng::Rng, Grid, Land, Pos, DIRS, SIZE};
-
-const LAKE_THRESHOLD: f32 = 0.25;
-const LAKE_MIN: i32 = 20;
+use super::{
+    add, index, inside, noise::Noise, points, rng::Rng, Grid, Land, LandscapeRules, Pos, DIRS, SIZE,
+};
 
 /// The four kinds of neighbor used by BN's shore generator. A river center
 /// is open water. A bridge still carries water underneath its roadway.
@@ -59,10 +58,11 @@ pub(super) fn lake_column(grid: &Grid, [x, y]: Pos, z: i32) -> &'static str {
             .map_or(Water::Dry, |id| Water::surface(super::sites::base(id))),
         _ => Water::Dry,
     };
-    match (water, z) {
-        (Water::Lake, -5) => "lake_bed",
-        (Water::Lake, -4..=-1) => "lake_water_cube",
-        (Water::Shore, -5..=-1) => "lake_underwater_shore",
+    let depth = grid.landscape.lake_depth;
+    match water {
+        Water::Lake if z == depth => "lake_bed",
+        Water::Lake if z < 0 && z > depth => "lake_water_cube",
+        Water::Shore if z < 0 && z >= depth => "lake_underwater_shore",
         _ => "empty_rock",
     }
 }
@@ -105,32 +105,39 @@ pub(super) fn river_id(grid: &Grid, p: Pos) -> &'static str {
 }
 
 pub(super) fn generate(grid: &mut Grid, rng: &mut Rng) {
+    let rules = grid.landscape.clone();
     let noise = Noise::new(grid.seed);
-    let [start, end] = river_crossings(grid.seed, grid.om, rng);
-    for crossing in [start, end] {
-        for p in around(crossing) {
-            if inside(p) {
-                grid.set(p, Land::River);
+    if rules.river_scale > 0.0 {
+        let [start, end] = river_crossings(grid.seed, grid.om, rng);
+        for crossing in [start, end] {
+            for p in around(crossing) {
+                if inside(p) {
+                    grid.set(p, Land::River);
+                }
             }
         }
+        river(grid, rng, start, end);
     }
-    river(grid, rng, start, end);
-    let [x, y] = grid.abs([0, 0]);
-    lakes(grid, rng, |[i, j]| {
-        noise.lake(x + i, y + j) > LAKE_THRESHOLD
-    });
-    for p in points() {
-        if grid.get(p) == Land::Field {
-            let [x, y] = grid.abs(p);
-            let cover = noise.forest(x, y);
-            if cover > 0.25 {
-                grid.set(p, Land::Thick);
-            } else if cover > 0.2 {
-                grid.set(p, Land::Forest);
+    if rules.noise_threshold_lake > 0.0 {
+        let [x, y] = grid.abs([0, 0]);
+        lakes(grid, rng, rules.lake_size_min, |[i, j]| {
+            noise.lake(x + i, y + j) > rules.noise_threshold_lake
+        });
+    }
+    if rules.noise_threshold_forest > 0.0 {
+        for p in points() {
+            if grid.get(p) == Land::Field {
+                let [x, y] = grid.abs(p);
+                let cover = noise.forest(x, y);
+                if cover > rules.noise_threshold_forest_thick {
+                    grid.set(p, Land::Thick);
+                } else if cover > rules.noise_threshold_forest {
+                    grid.set(p, Land::Forest);
+                }
             }
         }
+        swamps(grid, rng, &noise, &rules);
     }
-    swamps(grid, rng, &noise);
 }
 
 fn around([x, y]: Pos) -> impl Iterator<Item = Pos> {
@@ -184,12 +191,18 @@ fn river_crossings(seed: u64, om: Pos, rng: &mut Rng) -> [Pos; 2] {
 
 /// Road exits avoid the exact three-tile river mouth and any possible lake
 /// on either side of the edge, including noise patches too small to survive.
-pub(super) fn water_at_border(seed: u64, om: Pos, [x, y]: Pos) -> bool {
-    let mut rng = Rng::overmap(seed, om[0], om[1]);
-    river_crossings(seed, om, &mut rng)
-        .into_iter()
-        .any(|p| distance(p, [x, y]) <= 1)
-        || Noise::new(seed).lake(om[0] * SIZE + x, om[1] * SIZE + y) > LAKE_THRESHOLD
+pub(super) fn water_at_border(seed: u64, om: Pos, [x, y]: Pos, rules: &LandscapeRules) -> bool {
+    if rules.river_scale > 0.0 {
+        let mut rng = Rng::overmap(seed, om[0], om[1]);
+        if river_crossings(seed, om, &mut rng)
+            .into_iter()
+            .any(|p| distance(p, [x, y]) <= 1)
+        {
+            return true;
+        }
+    }
+    rules.noise_threshold_lake > 0.0
+        && Noise::new(seed).lake(om[0] * SIZE + x, om[1] * SIZE + y) > rules.noise_threshold_lake
 }
 
 /// Only the shared crossings can touch the border. Even a channel to a
@@ -243,12 +256,13 @@ fn river(grid: &mut Grid, rng: &mut Rng, mut at: Pos, end: Pos) {
 
 /// A component containing a local tile must reach the size cutoff before
 /// it can leave this margin. Sample the margin only where a lake crosses it.
-fn lakes(grid: &mut Grid, rng: &mut Rng, wet: impl Fn(Pos) -> bool) {
-    const WIDTH: i32 = SIZE + 2 * LAKE_MIN;
-    let slot = |[x, y]: Pos| ((y + LAKE_MIN) * WIDTH + x + LAKE_MIN) as usize;
+fn lakes(grid: &mut Grid, rng: &mut Rng, lake_min: i32, wet: impl Fn(Pos) -> bool) {
+    let margin = lake_min.clamp(0, SIZE);
+    let width = SIZE + 2 * margin;
+    let slot = |[x, y]: Pos| ((y + margin) * width + x + margin) as usize;
     // Zero is unsampled, one is dry. A separate number for each lake keeps
     // diagonally touching patches distinct during the eight-neighbor test.
-    let mut labels = vec![0u32; (WIDTH * WIDTH) as usize];
+    let mut labels = vec![0u32; (width * width) as usize];
     let mut id = 1;
     let mut lake = Vec::new();
     for seed in x_major() {
@@ -269,7 +283,7 @@ fn lakes(grid: &mut Grid, rng: &mut Rng, wet: impl Fn(Pos) -> bool) {
             head += 1;
             for d in DIRS {
                 let p = add(at, d);
-                if !p.iter().all(|v| (-LAKE_MIN..SIZE + LAKE_MIN).contains(v)) {
+                if !p.iter().all(|v| (-margin..SIZE + margin).contains(v)) {
                     continue;
                 }
                 let label = &mut labels[slot(p)];
@@ -283,7 +297,7 @@ fn lakes(grid: &mut Grid, rng: &mut Rng, wet: impl Fn(Pos) -> bool) {
                 }
             }
         }
-        if lake.len() < LAKE_MIN as usize {
+        if lake.len() < lake_min.max(0) as usize {
             continue;
         }
         let mut north = seed;
@@ -317,10 +331,12 @@ fn x_major() -> impl Iterator<Item = Pos> {
 
 /// Add each square floodplain with four corner updates. Two prefix sums
 /// then give the same overlap counts as visiting every buffered tile.
-fn floodplain(grid: &Grid, rng: &mut Rng) -> Vec<i32> {
+fn floodplain(grid: &Grid, rng: &mut Rng, min_radius: i32, max_radius: i32) -> Vec<i32> {
+    let lo = min_radius.min(max_radius);
+    let hi = max_radius.max(lo);
     let mut counts = vec![0; (SIZE * SIZE) as usize];
     for [x, y] in x_major().filter(|&p| grid.get(p) == Land::River) {
-        let radius = rng.int(3, 15);
+        let radius = rng.int(lo, hi);
         let left = (x - radius).max(0);
         let top = (y - radius).max(0);
         let right = x + radius + 1;
@@ -347,15 +363,17 @@ fn floodplain(grid: &Grid, rng: &mut Rng) -> Vec<i32> {
     counts
 }
 
-fn swamps(grid: &mut Grid, rng: &mut Rng, noise: &Noise) {
-    let counts = floodplain(grid, rng);
+fn swamps(grid: &mut Grid, rng: &mut Rng, noise: &Noise, rules: &LandscapeRules) {
+    let counts = floodplain(grid, rng, rules.floodplain_min, rules.floodplain_max);
     for p in x_major() {
         if grid.get(p).forest() {
             let count = counts[index(p)];
             let flooded = count > 0 && !rng.one_in(count);
             let [x, y] = grid.abs(p);
             let moisture = noise.floodplain(x, y);
-            if moisture > 0.6 || (flooded && moisture > 0.3) {
+            if moisture > rules.noise_threshold_swamp_isolated
+                || (flooded && moisture > rules.noise_threshold_swamp_adjacent_water)
+            {
                 grid.set(p, Land::Swamp);
             }
         }
@@ -447,7 +465,12 @@ mod tests {
                     next[axis] += if i == 0 { -1 } else { 1 };
                     opposite[axis] = SIZE - 1 - p[axis];
                     assert_eq!(ends(next)[1 - i], opposite);
-                    assert!(water_at_border(42, next, opposite));
+                    assert!(water_at_border(
+                        42,
+                        next,
+                        opposite,
+                        &LandscapeRules::default()
+                    ));
                 }
             }
         }
@@ -458,7 +481,7 @@ mod tests {
     #[test]
     fn shared_lakes_and_small_ponds() {
         let mut grid = Grid::new(42, [0, 0]);
-        lakes(&mut grid, &mut Rng::new(1), |[x, y]| {
+        lakes(&mut grid, &mut Rng::new(1), 20, |[x, y]| {
             ((-2..3).contains(&x) && (0..4).contains(&y))
                 || ((3..22).contains(&x) && y == 4)
                 || ((-19..=0).contains(&x) && y == 90)
@@ -521,7 +544,7 @@ mod tests {
         for p in rivers {
             grid.set(p, Land::River);
         }
-        let counts = floodplain(&grid, &mut Rng::new(654));
+        let counts = floodplain(&grid, &mut Rng::new(654), 3, 15);
         let mut rng = Rng::new(654);
         let radii = rivers.map(|p| (p, rng.int(3, 15)));
         for p in points() {
@@ -557,8 +580,101 @@ mod tests {
                 }
             }
             if kind.water() && p.iter().any(|v| *v == 0 || *v == SIZE - 1) {
-                assert!(water_at_border(42, grid.om, p));
+                assert!(water_at_border(42, grid.om, p, &grid.landscape));
             }
         }
+    }
+
+    /// Desert region settings replace New England fields with desert, suppress
+    /// rivers, raise lake and forest thresholds, and keep legacy saves unchanged.
+    #[test]
+    fn desert_region_settings_and_overlays_control_landscape_and_default_oter() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut sites = super::super::sites::Sites::default();
+        for file in [
+            "json/regional_map_settings.json",
+            "mods/desert_region/desert_overmap_terrain.json",
+            "mods/desert_region/desert_special_locations.json",
+            "mods/desert_region/desert_regional_map_settings.json",
+        ] {
+            let bytes = std::fs::read(root.join(file)).unwrap();
+            for row in serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).unwrap() {
+                sites.add(&row);
+            }
+        }
+        sites.add(&serde_json::json!({
+            "type": "overmap_location",
+            "id": "field",
+            "terrains": ["field"]
+        }));
+        let rules = sites.landscape();
+        assert_eq!(rules.default_oter, "desert");
+        assert_eq!(rules.river_scale, 0.0);
+        assert_eq!(rules.noise_threshold_lake, 0.5);
+        assert_eq!(rules.lake_size_min, 10);
+        assert_eq!(rules.lake_depth, -5);
+        assert_eq!(rules.noise_threshold_forest, 0.5);
+        assert_eq!(rules.noise_threshold_forest_thick, 0.55);
+        assert!(!sites.matches_for(&["field".into()], Land::Field, false));
+        assert!(sites.matches_for(&["field".into()], Land::Field, true));
+        assert!(sites.matches_for(&["desert".into()], Land::Field, false));
+        assert!(sites.matches_for(&["wilderness".into()], Land::Field, false));
+        assert!(sites.matches_for(&["land".into()], Land::Field, false));
+
+        let mut grid = Grid::with_landscape(42, [0, 0], rules.clone(), false);
+        generate(&mut grid, &mut Rng::overmap(42, 0, 0));
+        let noise = Noise::new(42);
+        assert!(!grid.land.contains(&Land::River));
+        assert!(!water_at_border(42, [0, 0], [130, 0], &rules));
+        let mut deserts = 0usize;
+        for p @ [x, y] in points() {
+            match grid.get(p) {
+                Land::Field => {
+                    assert_eq!(grid.label([x, y, 0]), "desert");
+                    deserts += 1;
+                }
+                Land::Forest => assert!(noise.forest(x, y) > 0.5),
+                Land::Thick => assert!(noise.forest(x, y) > 0.55),
+                Land::Lake | Land::Shore => assert!(noise.lake(x, y) > 0.5),
+                _ => {}
+            }
+        }
+        assert!(deserts > (SIZE * SIZE) as usize / 2);
+        assert!(!grid
+            .matching(&[crate::overmap::TerrainTarget {
+                name: "desert".into(),
+                matching: crate::overmap::OterMatch::Exact,
+            }])
+            .is_empty());
+
+        // An overlay can change lake depth and disable lakes and forests outright.
+        sites.add(&serde_json::json!({
+            "type": "region_overlay",
+            "regions": ["default"],
+            "overmap_lake_settings": { "lake_depth": -7 }
+        }));
+        let mut deep = Grid::with_landscape(42, [0, 0], sites.landscape(), false);
+        deep.set([10, 10], Land::Lake);
+        assert_eq!(deep.label([10, 10, -6]), "lake_water_cube");
+        assert_eq!(deep.label([10, 10, -7]), "lake_bed");
+        assert_eq!(deep.label([10, 10, -8]), "empty_rock");
+
+        sites.add(&serde_json::json!({
+            "type": "region_overlay",
+            "regions": ["all"],
+            "overmap_lake_settings": { "noise_threshold_lake": 0.0 },
+            "overmap_forest_settings": { "noise_threshold_forest": 0.0 }
+        }));
+        let mut barren = Grid::with_landscape(42, [0, 0], sites.landscape(), false);
+        generate(&mut barren, &mut Rng::overmap(42, 0, 0));
+        assert!(barren.land.iter().all(|&l| l == Land::Field));
+
+        // Legacy saves ignore the new region landscape settings.
+        let mut legacy = Grid::with_landscape(42, [0, 0], std::sync::Arc::default(), true);
+        generate(&mut legacy, &mut Rng::overmap(42, 0, 0));
+        let mut default_grid = Grid::new(42, [0, 0]);
+        generate(&mut default_grid, &mut Rng::overmap(42, 0, 0));
+        assert_eq!(legacy.land, default_grid.land);
+        assert_eq!(legacy.label([0, 0, 0]), default_grid.label([0, 0, 0]));
     }
 }

@@ -14,6 +14,7 @@ mod roads;
 mod select;
 pub(crate) use select::spiral;
 mod sites;
+use sites::LandscapeRules;
 mod specials;
 mod underground;
 mod unique;
@@ -116,6 +117,8 @@ struct Grid {
     om: Pos,
     special_spacing: i32,
     special_density: f64,
+    landscape: Arc<LandscapeRules>,
+    legacy_region: bool,
     land: Vec<Land>,
     cities: Vec<City>,
     tiles: BTreeMap<Tile, String>,
@@ -125,11 +128,22 @@ struct Grid {
 
 impl Grid {
     fn new(seed: u64, om: Pos) -> Self {
+        Self::with_landscape(seed, om, Arc::default(), false)
+    }
+
+    fn with_landscape(
+        seed: u64,
+        om: Pos,
+        landscape: Arc<LandscapeRules>,
+        legacy_region: bool,
+    ) -> Self {
         Self {
             seed,
             om,
             special_spacing: 6,
             special_density: 1.0,
+            landscape,
+            legacy_region,
             land: vec![Land::Field; (SIZE * SIZE) as usize],
             cities: Vec::new(),
             tiles: BTreeMap::new(),
@@ -181,7 +195,7 @@ impl Grid {
             if z != 0 {
                 return match z {
                     1.. => "open_air",
-                    -5..=-1 => landscape::lake_column(self, p, z),
+                    -10..=-1 => landscape::lake_column(self, p, z),
                     _ => "empty_rock",
                 };
             }
@@ -223,7 +237,7 @@ impl Grid {
             "forest_trail_nesw",
         ];
         match land {
-            Land::Field | Land::Building => "field",
+            Land::Field | Land::Building => self.landscape.default_oter.as_str(),
             Land::Forest => "forest",
             Land::Thick => "forest_thick",
             Land::Swamp => "forest_water",
@@ -267,6 +281,7 @@ impl Grid {
             .collect::<Vec<_>>();
         if [
             "field",
+            self.landscape.default_oter.as_str(),
             "forest",
             "forest_water",
             "forest_thick",
@@ -319,10 +334,11 @@ struct Shape {
     city_spacing: i32,
     special_spacing: i32,
     special_density: f64,
+    region_rules: bool,
 }
 
 impl Shape {
-    fn of(data: &Catalog) -> Self {
+    fn of(data: &Catalog, region_rules: bool) -> Self {
         let options = data.options();
         let int =
             |name, default, low, high| options.int(name).unwrap_or(default).clamp(low, high) as i32;
@@ -334,6 +350,7 @@ impl Shape {
                 .number("SPECIALS_DENSITY")
                 .unwrap_or(1.0)
                 .clamp(0.01, 10.0),
+            region_rules,
         }
     }
 }
@@ -380,12 +397,20 @@ impl Geography {
         })
     }
 
+    #[cfg(test)]
     fn grid(&self, data: &Catalog, seed: u64, om: Pos) -> Arc<Grid> {
-        self.grid_excluding(data, seed, om, &[])
+        self.grid_excluding(data, seed, om, &[], true)
     }
 
-    fn grid_excluding(&self, data: &Catalog, seed: u64, om: Pos, excluded: &[String]) -> Arc<Grid> {
-        let shape = Shape::of(data);
+    fn grid_excluding(
+        &self,
+        data: &Catalog,
+        seed: u64,
+        om: Pos,
+        excluded: &[String],
+        region_rules: bool,
+    ) -> Arc<Grid> {
+        let shape = Shape::of(data, region_rules);
         self.cached(shape, seed, om, excluded, |base| {
             let prepared = base.get_or_init(|| self.prepare(shape, seed, om));
             self.draw(prepared.clone(), excluded)
@@ -440,7 +465,13 @@ impl Geography {
     }
 
     fn prepare(&self, shape: Shape, seed: u64, om: Pos) -> PreparedGrid {
-        let mut grid = Grid::new(seed, om);
+        let legacy_region = !shape.region_rules;
+        let landscape = if legacy_region {
+            Arc::default()
+        } else {
+            self.sites.landscape()
+        };
+        let mut grid = Grid::with_landscape(seed, om, landscape, legacy_region);
         let mut rng = Rng::overmap(seed, om[0], om[1]);
         let (size, spacing) = (shape.city_size, shape.city_spacing);
         grid.special_spacing = shape.special_spacing;
@@ -502,6 +533,7 @@ pub(crate) struct ScenarioMap {
     pub(crate) extra: Option<(String, crate::Wave)>,
     /// The rooms that the laboratories of this game have.
     pub(crate) labs: LabRules,
+    region_rules: bool,
     ownership: unique::Ownership,
     grids: BTreeMap<Pos, Arc<Grid>>,
     pub(crate) destinations: BTreeMap<String, Destination>,
@@ -517,9 +549,10 @@ impl ScenarioMap {
             return grid.clone();
         }
         let seed = self.seed;
+        let region_rules = self.region_rules;
         self.ownership
             .resolve(overmap(self.start), om, |at, excluded| {
-                source.grid_excluding(data, seed, at, excluded)
+                source.grid_excluding(data, seed, at, excluded, region_rules)
             })
     }
 

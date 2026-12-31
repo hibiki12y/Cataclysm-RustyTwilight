@@ -31,6 +31,7 @@ impl ScenarioMap {
         seed: u64,
         location: &StartLocation,
         bordered: bool,
+        region_rules: bool,
     ) -> Result<Self> {
         let source = data.geography()?;
         let origin = location.absolute_place_location;
@@ -66,6 +67,7 @@ impl ScenarioMap {
                 seed,
                 extra: None,
                 labs: LabRules::Plain,
+                region_rules,
                 ownership: super::unique::Ownership::from_start(&grid),
                 grids: BTreeMap::from([(grid.om, grid)]),
                 destinations: BTreeMap::new(),
@@ -77,7 +79,7 @@ impl ScenarioMap {
         let usable =
             |p: &Tile| !bordered || (1..SIZE - 1).contains(&p[0]) && (1..SIZE - 1).contains(&p[1]);
         for &om in &order {
-            let mut grid = source.grid(data, seed, om);
+            let mut grid = source.grid_excluding(data, seed, om, &[], region_rules);
             let target = &location.targets[rng.index(location.targets.len())];
             // BN ships the hidden basement terrain without a standalone
             // special. It needs the matching above-ground house and lab below.
@@ -96,7 +98,7 @@ impl ScenarioMap {
         // complete plan, including its connections and other floors, in a
         // private copy. Never leak that change into another character's world.
         let place = |om, target: &TerrainTarget, plan: &Plan, rng: &mut Rng| {
-            let mut grid = source.grid(data, seed, om);
+            let mut grid = source.grid_excluding(data, seed, om, &[], region_rules);
             if !specials::place(Arc::make_mut(&mut grid), rng, plan, &source.sites) {
                 return None;
             }
@@ -156,7 +158,7 @@ mod tests {
             (22, "sloc_cabin_lake", "cabin_lake", 0),
         ] {
             let location = characters.start_location(id).unwrap();
-            let plan = ScenarioMap::find(data, seed, location, false)?;
+            let plan = ScenarioMap::find(data, seed, location, false, true)?;
             let [x, y, z] = plan.start;
             assert_eq!(z, level);
             assert!(plan.label(plan.start).unwrap().starts_with(expected));

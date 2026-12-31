@@ -178,7 +178,8 @@ pub(super) fn generate(grid: &mut Grid, rng: &mut Rng, sites: &Sites, excluded: 
                 _ => Zone::Underground,
             };
             pools[zone as usize].order.push(p);
-            if zone == Zone::Underground && sites.matches(&locations, land) {
+            if zone == Zone::Underground && sites.matches_for(&locations, land, grid.legacy_region)
+            {
                 pools[Zone::Land as usize].order.push(p);
             }
         }
@@ -404,7 +405,7 @@ fn orientation(grid: &Grid, rng: &mut Rng, sites: &Sites, plan: &Plan, at: Pos) 
             let z = cell.at[2];
             vacant(p, z)
                 && if z == 0 {
-                    sites.matches(&cell.locations, grid.get(p))
+                    sites.matches_for(&cell.locations, grid.get(p), grid.legacy_region)
                 } else {
                     let id = grid.label([p[0], p[1], z]);
                     matches!(id, "open_air" | "empty_rock")

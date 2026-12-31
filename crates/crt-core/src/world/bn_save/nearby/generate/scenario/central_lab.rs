@@ -41,7 +41,7 @@ fn lab(seed: u64, labs: LabRules) -> Result<BTreeMap<Abs, Tile>> {
     let (data, maps) = checkout();
     let characters = data.character_catalog()?;
     let location = characters.start_location("sloc_shelter").context("start")?;
-    let mut plan = ScenarioMap::find(data, seed, location, false)?;
+    let mut plan = ScenarioMap::find(data, seed, location, false, true)?;
     plan.labs = labs;
     plan.cover(data, [90, -90, 0], 60)?;
     let mut tiles = BTreeMap::new();
