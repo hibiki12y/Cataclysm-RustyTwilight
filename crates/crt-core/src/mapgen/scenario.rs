@@ -119,7 +119,7 @@ impl MapLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::checkout::checkout;
+    use crate::{catalog::checkout::checkout, SpawnKind};
 
     /// A steeple is a rotating building even though its name ends in
     /// "end". A dead-end road keeps its direction in the terrain ID.
@@ -145,6 +145,50 @@ mod tests {
                     == "t_stairs_down")));
             }
         }
+        Ok(())
+    }
+
+    /// What: `radio_tower_top` and `stream` actually draw their repaired
+    /// `radio_tower_wasp` (`5×5`, `x/y: [0, 5]`) and `stream_8x8_ll_01`
+    /// (`8×8`, `x/y: [0, 8]`) nested chunks in ruled scenario mode. Why:
+    /// `SpawnRule::validate` rejects `hi >= mapgensize`, which previously
+    /// dropped those variants (`#268`). How: sweep fixed seeds on
+    /// `maps.scenario_tile` until a wasp monster and `f_beaver_dam` appear.
+    #[test]
+    fn radio_tower_wasp_and_stream_beaver_chunks_draw() -> Result<()> {
+        let (data, maps) = checkout();
+        let neighbors = Neighbors::default();
+        let saw_wasp = (0..120).any(|seed| {
+            maps.scenario_tile(
+                data,
+                "radio_tower_top",
+                &neighbors,
+                (seed, 2),
+                LabRules::Beside,
+            )
+            .ok()
+            .is_some_and(|tile| {
+                tile.spawns
+                    .iter()
+                    .any(|s| s.kind == SpawnKind::Monster && s.id.contains("wasp"))
+            })
+        });
+        assert!(saw_wasp, "expected radio_tower_wasp to spawn wasps");
+        let saw_dam = (0..250).any(|seed| {
+            maps.scenario_tile(data, "stream", &neighbors, (seed, 0), LabRules::Beside)
+                .ok()
+                .is_some_and(|tile| {
+                    (0..24).any(|x| {
+                        (0..24).any(|y| {
+                            tile.map
+                                .at(Point { x, y })
+                                .and_then(|c| c.furniture)
+                                .is_some_and(|f| f.id == "f_beaver_dam")
+                        })
+                    })
+                })
+        });
+        assert!(saw_dam, "expected stream_8x8_ll_01 to draw f_beaver_dam");
         Ok(())
     }
 }
