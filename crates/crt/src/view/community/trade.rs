@@ -39,6 +39,17 @@ impl View {
         }
     }
 
+    /// Liquid name and remaining servings inside a physical vessel row.
+    pub(super) fn bottle_liquid_mark(&self, world: &World, id: u64) -> String {
+        let Some(stack) = world.contents(id).or_else(|| world.cargo_contents(id)) else {
+            return String::new();
+        };
+        let Some(liquid) = world.item_definition(stack.kind) else {
+            return String::new();
+        };
+        format!(" [{} ×{}]", self.language.item_name(liquid), stack.charges)
+    }
+
     pub(super) fn draft_panel(
         &self,
         session: &Session,
@@ -225,7 +236,13 @@ impl View {
             };
             let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
             // What a sale takes along with a container.
-            let inside = (row.physical).map_or(String::new(), |n| nested_mark(lang, world, n));
+            let inside = (row.physical).map_or(String::new(), |n| {
+                format!(
+                    "{}{}",
+                    self.bottle_liquid_mark(world, n),
+                    nested_mark(lang, world, n)
+                )
+            });
             lines.push(self.paint(
                 color,
                 line(&format!(
