@@ -2954,7 +2954,8 @@ function renderDialogue(modal, list, canMutate, lang, handlers) {
     history.appendChild(el('div', 'dialogue-past', previous.map(turn =>
       list.title + ': ' + turn.speech + '\n' + you + ': ' + turn.reply).join('\n\n')));
   }
-  const speech = el('div', 'dialogue-speech', list.passage.paragraphs.join('\n\n'));
+  const speech = el('div', 'dialogue-speech',
+    `${list.title}: "${list.passage.paragraphs.join('\n\n')}"`);
   history.appendChild(speech);
   body.appendChild(history);
 

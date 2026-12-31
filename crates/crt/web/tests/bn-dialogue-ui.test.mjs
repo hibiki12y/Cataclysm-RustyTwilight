@@ -69,7 +69,8 @@ test('dialogue renders complete exchanges and sends the exact reply under the po
   const { show, sent, modal } = fixture(t);
   const state = conversation();
   show(state);
-  assert.equal(modal.all('dialogue-speech')[0].textContent, state.list.passage.paragraphs.join('\n\n'));
+  assert.equal(modal.all('dialogue-speech')[0].textContent,
+    `${state.list.title}: "${state.list.passage.paragraphs.join('\n\n')}"`);
   assert.equal(modal.all('dialogue-past').length, 0);
   assert.equal(modal.all('dialogue-history')[0].scrollTop, undefined);
   assert.equal(modal.all('dialogue-reply')[0].textContent, state.list.rows[0].cells[0]);

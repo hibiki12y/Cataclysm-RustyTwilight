@@ -229,6 +229,10 @@ fn mutations(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
     (rows, detail)
 }
 
+fn capacity(joules: u64) -> String {
+    format!("{}kJ", joules / 1000)
+}
+
 pub(crate) fn sheet(game: &Session, language: Language) -> Option<PowerSheet> {
     let menu = game.powers;
     #[cfg(feature = "lua")]
@@ -253,8 +257,7 @@ pub(crate) fn sheet(game: &Session, language: Language) -> Option<PowerSheet> {
         || menu.barb_targets(w).is_some();
     Some(PowerSheet {
         kind: if implants { "bionics" } else { "mutations" },
-        power: (implants && w.bionic_capacity_j() > 0)
-            .then(|| [store(w.bionic_power_j()), store(w.bionic_capacity_j())]),
+        power: implants.then(|| [store(w.bionic_power_j()), capacity(w.bionic_capacity_j())]),
         rows,
         page: menu.page.key(),
         at: menu.index,
@@ -287,5 +290,22 @@ mod tests {
             [store(5), store(250_000), store(1_500)],
             ["5J", "250kJ", "1.500kJ"]
         );
+    }
+
+    /// What: the Bionics sheet always shows `Bionic Power` (`0J/0kJ` when max
+    /// capacity is zero). Why: BN `bionics_ui.cpp:269-271` displays the readout
+    /// even with no power storage installed (#238). How: open the Bionics tab
+    /// on a scenario session without bionics and inspect `sheet.power`.
+    #[test]
+    fn bionics_sheet_shows_zero_power_readout() {
+        let mut game = crate::client::tests::shelter();
+        game.mode = Mode::Powers;
+        game.powers.page = PowersPage::Implants;
+        let w = &game.mission.world;
+        let expected = [store(w.bionic_power_j()), capacity(w.bionic_capacity_j())];
+        let shown = sheet(&game, Language::En).expect("bionics sheet");
+        assert_eq!(shown.power, Some(expected));
+        // Also assert the zero-capacity formatting matches BN `0J/0kJ`.
+        assert_eq!([store(0), capacity(0)], ["0J", "0kJ"]);
     }
 }
