@@ -44,6 +44,21 @@ impl Water {
             _ => Self::Dry,
         }
     }
+    fn surface_for(id: &str, floating_lake: bool) -> Self {
+        if floating_lake
+            && matches!(
+                id,
+                "houseboat"
+                    | "floating_cargo_ship_a"
+                    | "floating_cargo_ship_b"
+                    | "floating_cargo_ship_c"
+                    | "kraken_lair"
+            )
+        {
+            return Self::Lake;
+        }
+        Self::surface(id)
+    }
 }
 
 /// Placing a dock or a buoy reserves its surface cell as a building.
@@ -52,10 +67,9 @@ pub(super) fn lake_column(grid: &Grid, [x, y]: Pos, z: i32) -> &'static str {
     let water = match grid.get([x, y]) {
         Land::Lake => Water::Lake,
         Land::Shore => Water::Shore,
-        Land::Building => grid
-            .tiles
-            .get(&[x, y, 0])
-            .map_or(Water::Dry, |id| Water::surface(super::sites::base(id))),
+        Land::Building => grid.tiles.get(&[x, y, 0]).map_or(Water::Dry, |id| {
+            Water::surface_for(super::sites::base(id), grid.codex_w2_b2)
+        }),
         _ => Water::Dry,
     };
     let depth = grid.landscape.lake_depth;
@@ -676,5 +690,33 @@ mod tests {
         generate(&mut default_grid, &mut Rng::overmap(42, 0, 0));
         assert_eq!(legacy.land, default_grid.land);
         assert_eq!(legacy.label([0, 0, 0]), default_grid.label([0, 0, 0]));
+    }
+
+    /// Houseboats, floating cargo ships, and kraken lairs preserve lake water
+    /// cubes (B1-B4) and lake bed (B5) beneath them when `codex_w2_b2` is set
+    /// (`#466`), while pre-gate saves keep `empty_rock`.
+    #[test]
+    fn codex_466_floating_lake_buildings_keep_water_column() {
+        for id in [
+            "houseboat_east",
+            "floating_cargo_ship_a_east",
+            "floating_cargo_ship_b_north",
+            "floating_cargo_ship_c_south",
+            "kraken_lair_west",
+        ] {
+            let mut old = Grid::new(42, [0, 0]);
+            old.put([20, 20, 0], id.into());
+            for z in -5..=-1 {
+                assert_eq!(old.label([20, 20, z]), "empty_rock", "{id} z={z}");
+            }
+
+            let mut new = Grid::new(42, [0, 0]);
+            new.codex_w2_b2 = true;
+            new.put([20, 20, 0], id.into());
+            for z in -4..=-1 {
+                assert_eq!(new.label([20, 20, z]), "lake_water_cube", "{id} z={z}");
+            }
+            assert_eq!(new.label([20, 20, -5]), "lake_bed", "{id} z=-5");
+        }
     }
 }

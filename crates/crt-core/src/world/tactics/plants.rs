@@ -410,6 +410,19 @@ fn prepare_triffid_growth(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         })
 }
 
+/// Returns whether `from` can transform into `target` through a live fungal
+/// or triffid growth attack in the current rule wave. Shared between live
+/// snapshot restore (`timers.grown_form`) and corpse validation (`#488`).
+pub(in crate::world) fn valid_grown_form(world: &World<'_>, from: &str, target: &str) -> bool {
+    let fungal = world.in_wave(gates::COMBAT_FUNGAL_ATTACKS)
+        && ((from == "mon_fungaloid_young" && target == "mon_fungaloid")
+            || (from == "mon_spore" && matches!(target, "mon_fungaloid_young" | "mon_fungaloid")));
+    let triffid = world.in_wave(gates::COMBAT_PLANT_ATTACKS)
+        && from == "mon_triffid_young"
+        && target == "mon_triffid";
+    fungal || triffid
+}
+
 fn perform_triffid_growth(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Performed {
     let Some(index) = world.monster_index(turn.slot) else {
         return Performed::No;
@@ -591,6 +604,99 @@ mod tests {
         let mut resumed = start(Point { x: 0, y: 0 }, &spawns);
         resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
         assert_eq!(resumed.zombies[0].kind.id(), "mon_triffid");
+    }
+
+    /// Regression (#488): killing a `mon_triffid_young` before growth leaves a
+    /// young corpse, killing it after `TRIFFID_GROWTH` leaves a `mon_triffid`
+    /// corpse that must restore cleanly, and tampered corpse species or stats
+    /// must remain rejected with `invalid corpse` / `invalid burn damage`.
+    #[test]
+    fn grown_triffid_sprout_corpse_restores_and_rejects_tampering() {
+        let spawns = [("mon_triffid_young", Point { x: 5, y: 5 })];
+
+        // Control: kill before growth leaves mon_triffid_young corpse.
+        let mut young = start(Point { x: 0, y: 0 }, &spawns);
+        assert!(young.kill_monster(0));
+        let young_snap = young.snapshot().unwrap();
+        let mut young_resumed = start(Point { x: 0, y: 0 }, &spawns);
+        young_resumed
+            .restore_snapshot(&young_snap, |_| unreachable!())
+            .expect("young triffid corpse must restore");
+        assert_eq!(
+            young_resumed.corpses().next().unwrap().monster,
+            "mon_triffid_young"
+        );
+
+        // Grown branch: TRIFFID_GROWTH -> mon_triffid -> kill -> save -> restore.
+        let mut grown = start(Point { x: 0, y: 0 }, &spawns);
+        let slot = grown.zombies[0].spawn_index;
+        let decl = grown.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("TRIFFID_GROWTH")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = prepare_triffid_growth(&grown, &turn).expect("plan");
+        assert_eq!(
+            perform_triffid_growth(&mut grown, &turn, &plan),
+            Performed::Yes
+        );
+        assert!(grown.kill_monster(0));
+        let grown_snap = grown.snapshot().unwrap();
+        let mut grown_resumed = start(Point { x: 0, y: 0 }, &spawns);
+        grown_resumed
+            .restore_snapshot(&grown_snap, |_| unreachable!())
+            .expect("grown triffid corpse must restore");
+        assert_eq!(
+            grown_resumed.corpses().next().unwrap().monster,
+            "mon_triffid"
+        );
+        assert_eq!(
+            serde_json::to_value(grown_resumed.snapshot().unwrap()).unwrap()["lifecycle"]["zones"]
+                ["valley"]["changed"][slot.to_string()]["remains"]["monster"],
+            json!("mon_triffid")
+        );
+
+        // Tamper: unrelated corpse species must still be rejected.
+        let mut bad_species: Value = serde_json::to_value(&grown_snap).unwrap();
+        bad_species["lifecycle"]["zones"]["valley"]["changed"][slot.to_string()]["remains"]
+            ["monster"] = json!("mon_zombie_hulk");
+        let bad_species: crate::WorldSnapshot = serde_json::from_value(bad_species).unwrap();
+        let err = start(Point { x: 0, y: 0 }, &spawns)
+            .restore_snapshot(&bad_species, |_| unreachable!())
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("invalid corpse"), "{err:#}");
+
+        // Tamper: burn damage above mon_triffid's own threshold is rejected,
+        // while a value between mon_triffid_young (360) and mon_triffid (750)
+        // is validated against the grown corpse species (`mon_triffid`).
+        let mut ok_burn: Value = serde_json::to_value(&grown_snap).unwrap();
+        ok_burn["lifecycle"]["zones"]["valley"]["changed"][slot.to_string()]["remains"]["burnt"] =
+            json!(500);
+        let ok_burn: crate::WorldSnapshot = serde_json::from_value(ok_burn).unwrap();
+        start(Point { x: 0, y: 0 }, &spawns)
+            .restore_snapshot(&ok_burn, |_| unreachable!())
+            .expect("burn damage valid for mon_triffid volume");
+
+        let mut too_burnt: Value = serde_json::to_value(&grown_snap).unwrap();
+        too_burnt["lifecycle"]["zones"]["valley"]["changed"][slot.to_string()]["remains"]
+            ["burnt"] = json!(750);
+        let too_burnt: crate::WorldSnapshot = serde_json::from_value(too_burnt).unwrap();
+        let err = start(Point { x: 0, y: 0 }, &spawns)
+            .restore_snapshot(&too_burnt, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid burn damage in a corpse"),
+            "{err:#}"
+        );
     }
 
     /// What: `grow_plants` leaves `t_tree_young` alone when a player, monster,

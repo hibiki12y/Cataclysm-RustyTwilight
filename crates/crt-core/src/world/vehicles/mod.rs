@@ -888,8 +888,8 @@ impl World<'_> {
         Ok((id, deck_ids))
     }
 
-    /// Safely unboard any vehicle and stop its engine across all decks before
-    /// a debug teleport (#454).
+    /// Safely unboard any vehicle and stop its engine, coast, and autodrive
+    /// across all decks before a debug teleport (#454, #505).
     pub(in crate::world) fn debug_unboard_for_teleport(&mut self) {
         if let Some(fleet) = self.fleet.as_mut() {
             if let Some(vid) = fleet.state.boarded.take() {
@@ -898,6 +898,8 @@ impl World<'_> {
                         if v.base() == base {
                             v.speed = 0;
                             v.engine_on = false;
+                            v.systems.coast = None;
+                            v.systems.autodrive = None;
                         }
                     }
                 }

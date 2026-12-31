@@ -274,15 +274,10 @@ impl Actor {
             next.timers.evolved_form = Some(target.to_owned());
             Some(next)
         } else if let Some(target) = self.timers.grown_form.as_deref() {
-            let from = source.kind.id();
-            let fungal = world.in_wave(super::super::gates::COMBAT_FUNGAL_ATTACKS)
-                && ((from == "mon_fungaloid_young" && target == "mon_fungaloid")
-                    || (from == "mon_spore"
-                        && matches!(target, "mon_fungaloid_young" | "mon_fungaloid")));
-            let triffid = world.in_wave(super::super::gates::COMBAT_PLANT_ATTACKS)
-                && from == "mon_triffid_young"
-                && target == "mon_triffid";
-            ensure!(fungal || triffid, "invalid growth transformation");
+            ensure!(
+                super::super::tactics::plants::valid_grown_form(world, source.kind.id(), target),
+                "invalid growth transformation"
+            );
             let def = data
                 .monster_definition(target)
                 .context("unknown growth transformation")?;
@@ -539,7 +534,7 @@ impl Area {
             self.monsters
                 .iter()
                 .chain(caught)
-                .filter(real)
+                .filter(|a| a.summon.is_none() && a.hallucination.is_none())
                 .map(|a| a.slot),
         )?;
         let mut previous = None;

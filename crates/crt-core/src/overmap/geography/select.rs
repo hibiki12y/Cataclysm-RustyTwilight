@@ -55,6 +55,7 @@ impl ScenarioMap {
         let source = data.geography()?.of_wave(Some(wave));
         let codex_links = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_B2);
         let codex_w2_b1 = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B1);
+        let codex_w2_b2 = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B2);
         let origin = location.absolute_place_location;
         let center = [origin.x, origin.y];
         ensure!(!location.targets.is_empty(), "missing starting terrain");
@@ -101,8 +102,16 @@ impl ScenarioMap {
         let usable =
             |p: &Tile| !bordered || (1..SIZE - 1).contains(&p[0]) && (1..SIZE - 1).contains(&p[1]);
         for &om in &order {
-            let mut grid =
-                source.grid_excluding(data, seed, om, &[], region_rules, codex_links, codex_w2_b1);
+            let mut grid = source.grid_excluding(
+                data,
+                seed,
+                om,
+                &[],
+                region_rules,
+                codex_links,
+                codex_w2_b1,
+                codex_w2_b2,
+            );
             let target = &location.targets[rng.index(location.targets.len())];
             // BN ships the hidden basement terrain without a standalone
             // special. It needs the matching above-ground house and lab below.
@@ -121,8 +130,16 @@ impl ScenarioMap {
         // complete plan, including its connections and other floors, in a
         // private copy. Never leak that change into another character's world.
         let place = |om, target: &TerrainTarget, plan: &Plan, rng: &mut Rng| {
-            let mut grid =
-                source.grid_excluding(data, seed, om, &[], region_rules, codex_links, codex_w2_b1);
+            let mut grid = source.grid_excluding(
+                data,
+                seed,
+                om,
+                &[],
+                region_rules,
+                codex_links,
+                codex_w2_b1,
+                codex_w2_b2,
+            );
             if !specials::place(Arc::make_mut(&mut grid), rng, plan, &source.sites) {
                 return None;
             }

@@ -54,9 +54,10 @@
 // Release 0.251.0 ended at 52999b8acf98f9508015dc11d277ee949ef43883.
 // Release 0.252.0 ended at d6a17db9622894e692cd66909bca2d45e4bfad65.
 // Release 0.253.0 ended at 4565ece052d0b433f4e411b47fa74304428d781c.
+// Release 0.254.0 ended at d8288c6d56b174425ec48e010a0f7e7d4f831770.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 47;
+pub const OPEN: u16 = 48;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -111,6 +112,7 @@ pub const RELIC_ENCH_EFFECTS: u16 = 45; // #439 apply base_enchantments of relic
 pub const BAG_GROUPS: u16 = 11; // item_drop_token, pickup::reorder_for_dropping
 pub const BOOK_FUN: u16 = 5; // the mood of reading, avatar::read
 pub const CARRY_OVERLOAD: u16 = 4; // 4x limit of pick_one_up, burn_move_stamina, suffer_while_awake
+pub const WORN_WEIGHT_CAPACITY_BONUS: u16 = OPEN; // #499 worn armor/belt weight_capacity_bonus in carry capacity
 pub const COMBAT_ARMED_BOMBS: u16 = 3; // C15
 pub const COMBAT_ATTACK_REGISTRY: u16 = 3; // C10
 pub const COMBAT_ATTACK_REGISTRY_CONTRACT: u16 = 3; // shared code
@@ -417,7 +419,7 @@ pub const VEH_ACCESS_DOORS: u16 = 3; // V01, V15
 pub const VEH_ACCESS_SEATS: u16 = 3; // V01, V15
 pub const VEH_ANIMAL_ENGINE: u16 = 30; // animal-only wagons/harnesses start, move, and steer with reins
 pub const VEH_AUTODRIVE: u16 = 3; // V02
-pub const VEH_BOAT_DRY_DRAG: u16 = OPEN; // nudge.rs: allow grabbing and dragging boat-only craft over passable dry land (#501)
+pub const VEH_BOAT_DRY_DRAG: u16 = 47; // nudge.rs: allow grabbing and dragging boat-only craft over passable dry land (#501)
 pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
@@ -459,7 +461,8 @@ pub const W_CARGO_SHIP_HEADING: u16 = 43; // #442 align floating_cargo_ship_* ca
 pub const W_CENTRAL_LAB: u16 = 5; // lab.lua, setmap bash of lab_central_core.json
 pub const W_CODEX_MAPGEN_FIXES: u16 = 42; // #424, #428, #429, #430, #431, #434, #436, #448
 pub const W_CODEX_MAPGEN_B2: u16 = 43; // #438, #447, #449
-pub const W_CODEX_MAPGEN_W2_B1: u16 = OPEN; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
+pub const W_CODEX_MAPGEN_W2_B1: u16 = 47; // #457, #458, #459, #470, #471, #472, #473, #474, #483, #486
+pub const W_CODEX_MAPGEN_W2_B2: u16 = OPEN; // #462, #466, #475, #476, #479, #480
 pub const W_CLEAR_STAIRS: u16 = 12; // Starting gear that finds no room goes along to the lab
 pub const W_CONSOLE_ACTIONS: u16 = 3; // W13, W21
 pub const W_CONSOLE_CORE_FRAME: u16 = 3; // W13
@@ -516,4 +519,4 @@ pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
 pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
-pub const W_SWIM_UP_WATER_CUBE: u16 = OPEN; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
+pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)

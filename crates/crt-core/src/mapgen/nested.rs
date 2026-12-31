@@ -388,7 +388,9 @@ impl Library {
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
-        self.generate_with(root, catalog, seed, &lookup, None, false, false, false)
+        self.generate_with(
+            root, catalog, seed, &lookup, None, false, false, false, false,
+        )
     }
 
     /// Draw with the new rules: the record lies `turns` quarter turns from the way it was
@@ -404,6 +406,7 @@ impl Library {
         rotate_neighbors: bool,
         codex_fixes: bool,
         codex_w2_b1: bool,
+        codex_w2_b2: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let lookup = |id: &str| self.chunk(catalog, id);
         self.generate_with(
@@ -415,6 +418,7 @@ impl Library {
             rotate_neighbors,
             codex_fixes,
             codex_w2_b1,
+            codex_w2_b2,
         )
     }
 
@@ -436,7 +440,9 @@ impl Library {
             root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
-        self.generate_with(&root, catalog, seed, &wing, None, false, false, false)
+        self.generate_with(
+            &root, catalog, seed, &wing, None, false, false, false, false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -450,6 +456,7 @@ impl Library {
         rotate_neighbors: bool,
         codex_fixes: bool,
         codex_w2_b1: bool,
+        codex_w2_b2: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
@@ -479,6 +486,7 @@ impl Library {
                 cleared: Vec::new(),
                 codex_fixes,
                 codex_w2_b1,
+                codex_w2_b2,
             },
         };
         run.reserve(area)?;
@@ -631,6 +639,8 @@ struct Placing<'a> {
     codex_fixes: bool,
     /// Enable `W_CODEX_MAPGEN_W2_B1` exact liquid charges and wide amounts (`#457`, `#483`).
     codex_w2_b1: bool,
+    /// Enable `W_CODEX_MAPGEN_W2_B2` subway connection inference (`#462`).
+    codex_w2_b2: bool,
 }
 
 impl Run<'_> {
@@ -761,10 +771,10 @@ impl Run<'_> {
             let chunks = match &rule.when {
                 Some(when) => {
                     if self.place.outer == 0 {
-                        when.select(&self.place.section, &rule.chunks)
+                        when.select(&self.place.section, &rule.chunks, self.place.codex_w2_b2)
                     } else {
                         let local = self.place.section.rotated(self.place.outer);
-                        when.select(&local, &rule.chunks)
+                        when.select(&local, &rule.chunks, self.place.codex_w2_b2)
                     }
                 }
                 None => Some(&rule.chunks),

@@ -120,11 +120,24 @@ impl Tags {
 pub(super) type Directed = BTreeMap<String, Tags>;
 
 /// The three checks of BN. All named directions must match one of their entries.
+#[cfg(test)]
 pub(super) fn matches(
     around: &Neighbors,
     terrain: Option<&Directed>,
     connections: Option<&Directed>,
     joins: Option<&Directed>,
+) -> bool {
+    matches_with(around, terrain, connections, joins, false)
+}
+
+/// Like [`matches`], optionally inferring `subway_tunnel` connections from
+/// neighboring subway terrain IDs whose exits point back here (`#462`).
+pub(super) fn matches_with(
+    around: &Neighbors,
+    terrain: Option<&Directed>,
+    connections: Option<&Directed>,
+    joins: Option<&Directed>,
+    infer_subway: bool,
 ) -> bool {
     let named = |rules: Option<&Directed>, test: &dyn Fn(usize, &str) -> bool| {
         rules.into_iter().flatten().all(|(direction, tags)| {
@@ -145,6 +158,13 @@ pub(super) fn matches(
             .connections
             .get(at)
             .is_some_and(|set| set.contains(tag))
+            || (infer_subway
+                && at < 4
+                && tag == "subway_tunnel"
+                && around
+                    .toward(at)
+                    .and_then(super::MapLibrary::subway_exits)
+                    .is_some_and(|exits| exits[(at + 2) % 4]))
     })
     // A join belongs to a mutable special. CRT builds none, so no join is there.
     && named(joins, &|_, _| false)
@@ -224,12 +244,14 @@ impl Condition {
         &'a self,
         around: &Neighbors,
         chunks: &'a Weighted<String>,
+        infer_subway: bool,
     ) -> Option<&'a Weighted<String>> {
-        let holds = matches(
+        let holds = matches_with(
             around,
             self.neighbors.as_ref(),
             self.connections.as_ref(),
             self.joins.as_ref(),
+            infer_subway,
         );
         if holds {
             Some(chunks)

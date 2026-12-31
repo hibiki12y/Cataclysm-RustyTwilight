@@ -38,11 +38,15 @@ pub(crate) enum LabRules {
     CodexMapgenB2,
     /// Open wave: Codex wave-2 mapgen batch 1 (#457 #458 #459 #470 #471 #472 #473 #474 #483 #486).
     CodexMapgenW2B1,
+    /// Open wave: Codex wave-2 mapgen batch 2 (#462 #466 #475 #476 #479 #480).
+    CodexMapgenW2B2,
 }
 
 impl LabRules {
     pub(crate) fn of(wave: Wave) -> Self {
-        if wave.reaches(gates::W_CODEX_MAPGEN_W2_B1) {
+        if wave.reaches(gates::W_CODEX_MAPGEN_W2_B2) {
+            Self::CodexMapgenW2B2
+        } else if wave.reaches(gates::W_CODEX_MAPGEN_W2_B1) {
             Self::CodexMapgenW2B1
         } else if wave.reaches(gates::W_CODEX_MAPGEN_B2) {
             Self::CodexMapgenB2
@@ -139,6 +143,7 @@ impl MapLibrary {
                 labs >= LabRules::CodexMapgenFixes,
                 labs >= LabRules::CodexMapgenB2,
                 labs >= LabRules::CodexMapgenW2B1,
+                labs >= LabRules::CodexMapgenW2B2,
             )
             .ok()
             .filter(full)
@@ -379,7 +384,7 @@ mod tests {
             LabRules::of(Wave::of_release("0.245.0").unwrap()),
             LabRules::NeighborRotation
         );
-        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenW2B1);
+        assert_eq!(LabRules::of(Wave::CURRENT), LabRules::CodexMapgenW2B2);
         Ok(())
     }
 
@@ -1481,6 +1486,46 @@ mod tests {
         assert_eq!(new.map.at(at).unwrap().terrain.id, "t_stairs_down");
         assert!(new.map.at(at).unwrap().furniture.is_none());
         assert_eq!(basement.map.at(at).unwrap().terrain.id, "t_stairs_up");
+        Ok(())
+    }
+
+    /// Regular science train depots open their north entrance rails when an
+    /// adjacent `subway_nsw` leads back south under `CodexMapgenW2B2` (`#462`),
+    /// while pre-gate `CodexMapgenW2B1` and non-connecting subways stay walled.
+    #[test]
+    fn codex_462_lab_train_depot_links_adjacent_subway_tunnel() -> Result<()> {
+        let (data, maps) = checkout();
+        let linked = Neighbors::default().with("north", "subway_nsw");
+        let unlinked = Neighbors::default().with("north", "subway_ew");
+        let old = maps.scenario_tile(
+            data,
+            "lab_train_depot",
+            &linked,
+            (43, -2),
+            LabRules::CodexMapgenW2B1,
+        )?;
+        let new = maps.scenario_tile(
+            data,
+            "lab_train_depot",
+            &linked,
+            (43, -2),
+            LabRules::CodexMapgenW2B2,
+        )?;
+        let blocked = maps.scenario_tile(
+            data,
+            "lab_train_depot",
+            &unlinked,
+            (43, -2),
+            LabRules::CodexMapgenW2B2,
+        )?;
+        let rails = |m: &crate::Map<'_>| {
+            (0..24)
+                .filter(|&x| m.at(Point { x, y: 0 }).unwrap().terrain.id.contains("rail"))
+                .count()
+        };
+        assert_eq!(rails(&old.map), 0);
+        assert!(rails(&new.map) >= 4, "expected north entrance rails");
+        assert_eq!(rails(&blocked.map), 0);
         Ok(())
     }
 }

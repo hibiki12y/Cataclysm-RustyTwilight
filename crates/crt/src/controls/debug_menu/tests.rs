@@ -519,3 +519,127 @@ fn omt_teleport_notice_reports_redirected_destination() {
         .text(super::Language::En)
         .starts_with("Moved down to Z"));
 }
+
+/// Regression (#451): the `'h'` monster-spawn menu entry preserves a species'
+/// default attitude, so labels and confirmation notices must report neutral
+/// wildlife (`mon_rabbit`, `mon_deer`) as neutral, friendly overrides as
+/// friendly, and aggressive species (`mon_zombie`) as hostile.
+#[test]
+fn spawn_monster_menu_and_notice_match_actual_attitude() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    game.key('c').unwrap();
+
+    let spawn_en = panels::current(&game, Language::En).unwrap();
+    let spawn_ko = panels::current(&game, Language::Ko).unwrap();
+    let row_h_en = spawn_en
+        .rows
+        .iter()
+        .find(|r| r.id == ROW_SPAWN_MONSTER_H)
+        .unwrap();
+    let row_h_ko = spawn_ko
+        .rows
+        .iter()
+        .find(|r| r.id == ROW_SPAWN_MONSTER_H)
+        .unwrap();
+    assert!(
+        row_h_en.cells[0].contains("default attitude"),
+        "{row_h_en:?}"
+    );
+    assert!(!row_h_en.cells[0].to_lowercase().contains("hostile"));
+    assert!(row_h_ko.cells[0].contains("기본 성향"), "{row_h_ko:?}");
+    assert!(!row_h_ko.cells[0].contains("적대"));
+
+    let pick_species = |game: &mut Session<'static>, page_key: char, species: &str| {
+        game.key(page_key).unwrap();
+        let list = panels::current(game, Language::En).unwrap();
+        let row = list
+            .rows
+            .iter()
+            .find(|r| r.terms.iter().any(|t| t == species))
+            .unwrap_or_else(|| panic!("missing {species}"));
+        let id = row.id;
+        game.pick(PANEL.id, id, '.').unwrap();
+        game.key('\u{1b}').unwrap();
+        let (_, entry) = game.visible_messages().next().expect("spawn notice");
+        (
+            entry.message.text(Language::En).to_owned(),
+            entry.message.text(Language::Ko).to_owned(),
+        )
+    };
+
+    let (en, ko) = pick_species(&mut game, 'h', "mon_rabbit");
+    assert!(
+        en.starts_with("Spawned neutral monster: mon_rabbit"),
+        "{en}"
+    );
+    assert!(ko.starts_with("몬스터 생성 (중립): mon_rabbit"), "{ko}");
+
+    let (en, ko) = pick_species(&mut game, 'h', "mon_deer");
+    assert!(en.starts_with("Spawned neutral monster: mon_deer"), "{en}");
+    assert!(ko.starts_with("몬스터 생성 (중립): mon_deer"), "{ko}");
+
+    let (en, ko) = pick_species(&mut game, 'f', "mon_rabbit");
+    assert!(
+        en.starts_with("Spawned friendly monster: mon_rabbit"),
+        "{en}"
+    );
+    assert!(ko.starts_with("몬스터 생성 (우호): mon_rabbit"), "{ko}");
+
+    let (en, ko) = pick_species(&mut game, 'h', "mon_zombie");
+    assert!(
+        en.starts_with("Spawned hostile monster: mon_zombie"),
+        "{en}"
+    );
+    assert!(ko.starts_with("몬스터 생성 (적대): mon_zombie"), "{ko}");
+}
+
+/// Regression (#450): both local tile teleport and same-zone OMT teleport on a
+/// real scenario map must rebuild scent immediately so live `scent_at(player)`
+/// matches a reloaded checkpoint.
+#[test]
+fn same_zone_omt_and_local_teleport_update_scent_immediately() {
+    let (mut game, data, maps) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    let [ax, ay] = game.mission.world.atlas_position();
+    let z = i32::from(game.mission.world.elevation());
+    let start_zone = game.mission.world.active_zone().to_owned();
+    let start_pos = game.mission.world.player();
+    let target = Point {
+        x: start_pos.x.saturating_add(15).min(119),
+        y: start_pos.y,
+    };
+
+    let landed = game
+        .mission
+        .world
+        .debug_teleport_omt(maps, [ax, ay, z], Some(target))
+        .unwrap();
+    assert_eq!(game.mission.world.active_zone(), start_zone);
+    assert_ne!(landed, start_pos);
+    let live_omt_scent = game.mission.world.scent_at(landed);
+    assert!(
+        live_omt_scent > 0,
+        "expected live scent after same-zone OMT teleport"
+    );
+    let omt_bytes = checkpoint::encode(data, &game).unwrap();
+    let omt_reloaded = checkpoint::decode_with_maps(&omt_bytes, data, maps).unwrap();
+    assert_eq!(live_omt_scent, omt_reloaded.mission.world.scent_at(landed));
+
+    let local_target = Point {
+        x: landed.x.saturating_add(15).min(119),
+        y: landed.y,
+    };
+    game.mission.debug_teleport_local(local_target).unwrap();
+    let live_local_scent = game.mission.world.scent_at(local_target);
+    assert!(
+        live_local_scent > 0,
+        "expected live scent after local teleport"
+    );
+    let local_bytes = checkpoint::encode(data, &game).unwrap();
+    let local_reloaded = checkpoint::decode_with_maps(&local_bytes, data, maps).unwrap();
+    assert_eq!(
+        live_local_scent,
+        local_reloaded.mission.world.scent_at(local_target)
+    );
+}
