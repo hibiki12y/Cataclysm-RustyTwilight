@@ -95,6 +95,69 @@ impl ThermalPart {
     }
 }
 
+struct ThermalContext {
+    outside: i32,
+    ambient: i32,
+    wind: i32,
+    rain: u8,
+    shallow: bool,
+    deep: bool,
+    fire: u8,
+    local_heat: i32,
+    regulated: bool,
+    climate_gear: bool,
+    offsets: [i32; 2],
+    heat: i32,
+    bed: Option<i32>,
+    climate_ench: Option<crate::world::enchantments::ClimateControl>,
+}
+
+impl ThermalContext {
+    fn part_target(&self, p: &BodyTemperature, clothes: &ThermalClothing) -> (i32, i32, bool) {
+        let in_water = self.deep || self.shallow && p.part.lower();
+        let gust = self.wind * i32::from(100 - clothes.wind_resist) / 100;
+        // BN maps deviations from 19 C to one fifth of the temperature
+        // difference. Clothing adds 30..60 legacy units (2 mC) per point.
+        let wind_chill = if self.ambient < 1000 && gust >= 5 {
+            let temp = self.ambient as f64 / 100.;
+            let power = (gust as f64).powf(0.16);
+            ((13.12 + 0.6215 * temp - 11.37 * power + 0.3965 * temp * power - temp).min(0.) * 20.)
+                .round() as i32
+        } else {
+            0
+        };
+        let temp = i32::from(p.centi_c);
+        let warmth = clothes.warmth * (6 + (4300 - temp).clamp(0, 1200) / 200);
+        let air = 3700 + (self.ambient - 1900) / 5 + wind_chill - i32::from(p.wetness) * 2;
+        let lift = |x| {
+            self.bed.map_or(x, |bonus| {
+                crate::world::sleep::lifted(x, temp, bonus, 0.1130795633)
+            })
+        };
+        let x = lift(air + warmth);
+        let insulated = x - (x - 3700).max(0).min(warmth.max(0)) / 2;
+        let mut target = if in_water {
+            // BN's 0..30 C water scale corresponds to 27..37 C skin.
+            2700 + self.outside.clamp(0, 4000) / 3
+                + warmth / 5
+                + self.bed.map_or(0, |b| b.max(0) / 5)
+        } else {
+            insulated
+        };
+        target += 20 * (self.local_heat + self.heat);
+        if self.climate_gear || cfg!(feature = "lua") {
+            target = 3700_i32.clamp(target + self.offsets[0], target + self.offsets[1]);
+        }
+        if self.regulated {
+            target = target.clamp(3500, 3900);
+        }
+        if let Some(ench) = &self.climate_ench {
+            target = ench.adjust(p.part, target);
+        }
+        (target.clamp(1500, 5500), gust, in_water)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BodyTemperature {
@@ -398,13 +461,12 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn body_climate_tick(&mut self, second: u64) {
-        let layers = self.thermal_clothing().expect("body climate enabled");
-        let sheltered = self.sheltered(self.player);
-        let weather = self.weather().expect("forecast");
+    fn thermal_context(&self) -> Option<ThermalContext> {
+        let weather = self.weather()?;
         let outside = (weather.temperature_c * 100.)
             .round()
             .clamp(-10000., 10000.) as i32;
+        let sheltered = self.sheltered(self.player);
         let ambient = self.terrain_temperature_c().map_or_else(
             || {
                 if sheltered {
@@ -425,7 +487,7 @@ impl World<'_> {
         } else {
             0
         };
-        let cell = self.map.at(self.player).expect("player terrain");
+        let cell = self.map.at(self.player)?;
         let shallow = !self.in_vehicle() && cell.terrain.flags.contains("SWIMMABLE");
         let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
         let (fire, offset, local_heat) = if self.hazard_fields_enabled() {
@@ -472,68 +534,67 @@ impl World<'_> {
         let offsets = base_offsets;
         let heat = i32::from(self.implant_heat() / 10).min(80);
         let bed = self.bed_bonus();
-        let rainproof = climate_gear && self.wears("RAINPROOF");
+        Some(ThermalContext {
+            outside,
+            ambient,
+            wind,
+            rain,
+            shallow,
+            deep,
+            fire,
+            local_heat,
+            regulated,
+            climate_gear,
+            offsets,
+            heat,
+            bed,
+            climate_ench,
+        })
+    }
+
+    /// BN `get_temp_conv` target temperature (centi-°C, clamped to 15..=55 °C)
+    /// for each of the 11 body parts in `exposure().parts` order (#211).
+    pub fn target_temperatures(&self) -> Option<[i16; 11]> {
+        let layers = self.thermal_clothing()?;
+        let parts = self.exposure()?.parts.as_ref()?;
+        let ctx = self.thermal_context()?;
+        let mut out = [3700_i16; 11];
+        for (slot, (p, clothes)) in out.iter_mut().zip(parts.iter().zip(layers.iter())) {
+            let (target, _, _) = ctx.part_target(p, clothes);
+            *slot = target as i16;
+        }
+        Some(out)
+    }
+
+    pub(super) fn body_climate_tick(&mut self, second: u64) {
+        let layers = self.thermal_clothing().expect("body climate enabled");
+        let ctx = self.thermal_context().expect("body climate context");
+        let rainproof = ctx.climate_gear && self.wears("RAINPROOF");
         let e = self.environment.as_mut().expect("climate");
-        let rain_blocked = rain > 0
+        let rain_blocked = ctx.rain > 0
             && garments::rain_blocked(
                 rainproof,
                 &mut Random(e.seed ^ 0x7261_696e_7072_0000 ^ second),
             );
-        let rain = if rain_blocked { 0 } else { rain };
+        let rain = if rain_blocked { 0 } else { ctx.rain };
         let exp = &mut e.exposure;
         let parts = exp.parts.as_mut().expect("body climate");
         for (p, clothes) in parts.iter_mut().zip(layers) {
-            let in_water = deep || shallow && p.part.lower();
+            let in_water = ctx.deep || ctx.shallow && p.part.lower();
             p.wetness = if in_water && !clothes.waterproof {
                 100
             } else if rain > 0 && !clothes.waterproof {
                 p.wetness.saturating_add(rain).min(100)
             } else {
-                p.wetness.saturating_sub(1 + fire * 2)
-            };
-            let gust = wind * i32::from(100 - clothes.wind_resist) / 100;
-            // BN maps deviations from 19 C to one fifth of the temperature
-            // difference. Clothing adds 30..60 legacy units (2 mC) per point.
-            let wind_chill = if ambient < 1000 && gust >= 5 {
-                let temp = ambient as f64 / 100.;
-                let power = (gust as f64).powf(0.16);
-                ((13.12 + 0.6215 * temp - 11.37 * power + 0.3965 * temp * power - temp).min(0.)
-                    * 20.)
-                    .round() as i32
-            } else {
-                0
+                p.wetness.saturating_sub(1 + ctx.fire * 2)
             };
             let temp = i32::from(p.centi_c);
-            let warmth = clothes.warmth * (6 + (4300 - temp).clamp(0, 1200) / 200);
-            let air = 3700 + (ambient - 1900) / 5 + wind_chill - i32::from(p.wetness) * 2;
-            let lift = |x| {
-                bed.map_or(x, |bonus| {
-                    crate::world::sleep::lifted(x, temp, bonus, 0.1130795633)
-                })
-            };
-            let x = lift(air + warmth);
-            let insulated = x - (x - 3700).max(0).min(warmth.max(0)) / 2;
-            let mut target = if in_water {
-                // BN's 0..30 C water scale corresponds to 27..37 C skin.
-                2700 + outside.clamp(0, 4000) / 3 + warmth / 5 + bed.map_or(0, |b| b.max(0) / 5)
-            } else {
-                insulated
-            };
-            target += 20 * (local_heat + heat);
-            if climate_gear || cfg!(feature = "lua") {
-                target = 3700_i32.clamp(target + offsets[0], target + offsets[1]);
-            }
-            if regulated {
-                target = target.clamp(3500, 3900);
-            }
-            if let Some(ench) = &climate_ench {
-                target = ench.adjust(p.part, target);
-            }
+            let (target, gust, in_water) = ctx.part_target(p, &clothes);
             // One minute of BN's exponential relaxation in air or water.
             let rate = if in_water { 0.3812166082 } else { 0.1130795633 };
-            let change = (f64::from(target.clamp(1500, 5500) - temp) * rate).round() as i32;
+            let change = (f64::from(target - temp) * rate).round() as i32;
             p.centi_c = (temp + change) as i16;
-            p.frost(ambient, gust, clothes.warmth, fire);
+            p.frost(ctx.ambient, gust, clothes.warmth, ctx.fire);
         }
         let updated = *parts;
         exp.summarize_temperature();

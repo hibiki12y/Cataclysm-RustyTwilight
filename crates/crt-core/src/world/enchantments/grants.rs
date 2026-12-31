@@ -97,6 +97,49 @@ impl World<'_> {
         out
     }
 
+    /// Whether any active native effect, spell effect, or relic-granted effect
+    /// carries the given BN effect flag (`EFFECT_*_IMMUNE`, `EFFECT_FEATHER_FALL`).
+    pub(in crate::world) fn has_effect_with_flag(&self, flag: &str) -> bool {
+        if !self.in_wave(gates::EFFECT_IMMUNITY_FLAGS) {
+            return false;
+        }
+        let data = self.map.catalog();
+        let has_flag = |id: &str| data.effect_type(id).is_some_and(|e| e.flags.contains(flag));
+        self.native_modifiers().any(|m| has_flag(m.id))
+            || self
+                .spell_effects()
+                .iter()
+                .filter_map(|e| data.effect_rules(&e.spell)?.status.as_deref())
+                .any(has_flag)
+            || (self.relic_grants_enabled()
+                && self.relic_granted_effects().keys().any(|id| has_flag(id)))
+    }
+
+    /// BN `Character::is_immune_damage` effect flags (`src/character.cpp:7645`).
+    pub(in crate::world) fn effect_immunity(&self, kind: crate::DamageType) -> bool {
+        let flag = match kind {
+            crate::DamageType::Bash => "EFFECT_BASH_IMMUNE",
+            crate::DamageType::Cut => "EFFECT_CUT_IMMUNE",
+            crate::DamageType::Stab => "EFFECT_STAB_IMMUNE",
+            crate::DamageType::Bullet => "EFFECT_BULLET_IMMUNE",
+            crate::DamageType::Acid => "EFFECT_ACID_IMMUNE",
+            crate::DamageType::Heat => "EFFECT_HEAT_IMMUNE",
+            crate::DamageType::Cold => "EFFECT_COLD_IMMUNE",
+            crate::DamageType::Electric => "EFFECT_ELECTRIC_IMMUNE",
+            crate::DamageType::Biological => "EFFECT_BIO_IMMUNE",
+            crate::DamageType::Dark => "EFFECT_DARK_IMMUNE",
+            crate::DamageType::Light => "EFFECT_LIGHT_IMMUNE",
+            crate::DamageType::Psi => "EFFECT_PSI_IMMUNE",
+            crate::DamageType::True => return false,
+        };
+        self.has_effect_with_flag(flag)
+    }
+
+    /// BN `Character::fall_damage_mod` `EFFECT_FEATHER_FALL` (`src/character.cpp:12929`).
+    pub(in crate::world) fn effect_feather_fall(&self) -> bool {
+        self.has_effect_with_flag("EFFECT_FEATHER_FALL")
+    }
+
     /// Intensity of status effect `id` if currently granted by an active relic.
     pub fn relic_effect_intensity(&self, id: &str) -> Option<i32> {
         self.relic_granted_effects().get(id).copied()
@@ -242,5 +285,67 @@ mod tests {
         assert!(w.has_mutation("EAGLEEYED"));
         assert!(!w.relic_has_mutation("EAGLEEYED"));
         assert_eq!(w.relic_effect_intensity("invisibility"), None);
+    }
+
+    /// What: `EFFECT_COLD_IMMUNE`, `EFFECT_HEAT_IMMUNE`, `EFFECT_ELECTRIC_IMMUNE`,
+    /// and `EFFECT_FEATHER_FALL` flags on active effects grant real damage,
+    /// hazard, console-shock, and fall-damage immunity, drop immediately when
+    /// the granting relic is dropped, and stay inactive on `0.261.0` pre-gate.
+    /// Why: `Arcana_BN` (`cold_ward`, `heat_ward`, `feather_fall`) and
+    /// `MagicalNights` (`ward_*`, `feather_fall`) rely on these BN effect flags.
+    /// How: wield/carry test relics granting flagged effects and check
+    /// `effect_immunity`, `hazard_immune`, `shock_proof`, and
+    /// `effect_feather_fall` across `Wave::CURRENT` and `0.261.0`.
+    #[test]
+    fn effect_immunity_and_feather_fall_flags_apply_and_respect_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"effect_type","id":"cold_ward","name":["Ward Against Cold"],
+                 "flags":["EFFECT_COLD_IMMUNE"]},
+                {"type":"effect_type","id":"heat_ward","name":["Ward Against Flame"],
+                 "flags":["EFFECT_HEAT_IMMUNE"]},
+                {"type":"effect_type","id":"feather_fall","name":["Feather Fall"],
+                 "flags":["EFFECT_FEATHER_FALL"]},
+                {"type":"effect_type","id":"elec_ward","name":["Lightning Ward"],
+                 "flags":["EFFECT_ELECTRIC_IMMUNE"]},
+                {"type":"GENERIC","id":"ward_charm","name":"ward charm","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],
+                     "ench_effects":[
+                        {"effect":"cold_ward","intensity":1},
+                        {"effect":"heat_ward","intensity":1},
+                        {"effect":"elec_ward","intensity":1},
+                        {"effect":"feather_fall","intensity":1}
+                     ]}]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let charm = data.item_kind("ward_charm").unwrap();
+
+        let mut old = world_with(&data, Wave::of_release("0.261.0").unwrap());
+        old.give_starting_item(charm).unwrap();
+        assert!(!old.effect_immunity(crate::DamageType::Cold));
+        assert!(!old.effect_immunity(crate::DamageType::Heat));
+        assert!(!old.effect_immunity(crate::DamageType::Electric));
+        assert!(!old.effect_feather_fall());
+
+        let mut w = world_with(&data, Wave::CURRENT);
+        let id = w.give_starting_item(charm).unwrap();
+        assert!(w.effect_immunity(crate::DamageType::Cold));
+        assert!(w.effect_immunity(crate::DamageType::Heat));
+        assert!(w.hazard_immune(crate::DamageType::Cold));
+        assert!(w.hazard_immune(crate::DamageType::Heat));
+        assert!(w.shock_proof());
+        assert!(w.effect_feather_fall());
+        assert!(!w.effect_immunity(crate::DamageType::Cut));
+        assert!(!w.effect_immunity(crate::DamageType::True));
+
+        w.drop_item(id, 1, Point { x: 0, y: 0 });
+        assert!(!w.effect_immunity(crate::DamageType::Cold));
+        assert!(!w.effect_immunity(crate::DamageType::Heat));
+        assert!(!w.shock_proof());
+        assert!(!w.effect_feather_fall());
     }
 }

@@ -373,6 +373,12 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 let name = lang.item_name_by_id(data, &id);
                 let label = format!("{name}  [{id}]");
                 let mut row = PanelRow::new(TAG_ITEM | (idx as u64 + 1), [label]);
+                row.terms.push(name.to_owned());
+                if let Some(def) = data.item_definition(&id) {
+                    if def.name != name {
+                        row.terms.push(def.name.clone());
+                    }
+                }
                 row.terms.push(id);
                 l.rows.push(row);
             }
@@ -397,6 +403,12 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 let name = lang.monster_name_by_id(data, &id);
                 let label = format!("{name}  [{id}]");
                 let mut row = PanelRow::new(tag | (idx as u64 + 1), [label]);
+                row.terms.push(name.to_owned());
+                if let Some(def) = data.monster_definition(&id) {
+                    if def.name != name {
+                        row.terms.push(def.name.clone());
+                    }
+                }
                 row.terms.push(id);
                 l.rows.push(row);
             }

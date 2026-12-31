@@ -64,9 +64,10 @@
 // Release 0.261.0 ended at 2999fadbb11fd179e872a51b25298276b0579945.
 // Release 0.262.0 ended at bd124ae94aac55c0e58e4fadb10260b1c23f9ab4.
 // Release 0.263.0 ended at a961158d149ba988bf1875a81216b596b05ad0bb.
+// Release 0.264.0 ended at 7b02a0f7dba3d73491f935ab575fe95930b73220.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 57;
+pub const OPEN: u16 = 58;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -187,6 +188,7 @@ pub const COMBAT_WHIP_DISARM: u16 = 27; // Character::reach_attack WHIP_DISARM
 pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const EFFECT_BASE_ENCHANTMENTS: u16 = 38; // #397 effect_type base_enchantments values and hit effects
+pub const EFFECT_IMMUNITY_FLAGS: u16 = OPEN; // BN EFFECT_*_IMMUNE and EFFECT_FEATHER_FALL effect flags
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -292,7 +294,7 @@ pub const LUA_WORLD_HOOKS: u16 = 3; // L01
 pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/regen_multiplier and MANA_CAP/MANA_REGEN enchantments
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MAGIC_ARCANA_EXERTION: u16 = 54; // #519 magic_sign_exertion aftermath and Arcana sign spells
-pub const MAGIC_ARCANA_SIGN_PROFS: u16 = OPEN; // #519 hardened_senses and capacitance (zapped + mod_moves) Arcana signs
+pub const MAGIC_ARCANA_SIGN_PROFS: u16 = 57; // #519 hardened_senses and capacitance (zapped + mod_moves) Arcana signs
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)
@@ -545,7 +547,7 @@ pub const W_WORKSITE_MENU: u16 = 3; // W05
 pub const ZOMBIE_THRALLS: u16 = 3; // A06
 pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from basements below house_31/house_32 (#433)
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
-pub const W_NEUTRAL_STAIR_PUSH: u16 = OPEN; // push past neutral non-following monsters on stairs (#481)
+pub const W_NEUTRAL_STAIR_PUSH: u16 = 57; // push past neutral non-following monsters on stairs (#481)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)

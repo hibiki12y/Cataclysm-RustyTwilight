@@ -643,3 +643,53 @@ fn same_zone_omt_and_local_teleport_update_scent_immediately() {
         local_reloaded.mission.world.scent_at(local_target)
     );
 }
+
+/// What: debug Wish Item and Spawn Monster filters match localized Korean and
+/// English display names as well as internal IDs (#532).
+/// Why: `PAGE_ITEMS` and `PAGE_MONSTERS_*` previously pushed only `id` into
+/// `row.terms`, so searching localized names in KO returned 0/0.
+/// How: build both debug pages in `Language::Ko` and assert the localized name,
+/// English name, and raw id appear in `row.terms`.
+#[test]
+fn debug_item_and_monster_wish_filters_match_korean_and_english_names() {
+    let (game, data, _) = scenario_session(Wave::CURRENT);
+    let mut item_menu = game.panel.clone();
+    item_menu.pages.push(crate::controls::panels::Page {
+        key: super::PAGE_ITEMS,
+        row: 0,
+    });
+    let items = super::content(&game, &item_menu, Language::Ko);
+    let knife = items
+        .rows
+        .iter()
+        .find(|r| r.terms.iter().any(|t| t == "knife_folding"))
+        .expect("knife_folding row");
+    let ko_item = Language::Ko.item_name_by_id(data, "knife_folding");
+    let en_item = &data.item_definition("knife_folding").unwrap().name;
+    assert!(
+        knife.terms.iter().any(|t| t == ko_item),
+        "{:?}",
+        knife.terms
+    );
+    assert!(
+        knife.terms.iter().any(|t| t == en_item),
+        "{:?}",
+        knife.terms
+    );
+
+    let mut mon_menu = game.panel.clone();
+    mon_menu.pages.push(crate::controls::panels::Page {
+        key: super::PAGE_MONSTERS_HOSTILE,
+        row: 0,
+    });
+    let mons = super::content(&game, &mon_menu, Language::Ko);
+    let zed = mons
+        .rows
+        .iter()
+        .find(|r| r.terms.iter().any(|t| t == "mon_zombie"))
+        .expect("mon_zombie row");
+    let ko_mon = Language::Ko.monster_name_by_id(data, "mon_zombie");
+    let en_mon = &data.monster_definition("mon_zombie").unwrap().name;
+    assert!(zed.terms.iter().any(|t| t == ko_mon), "{:?}", zed.terms);
+    assert!(zed.terms.iter().any(|t| t == en_mon), "{:?}", zed.terms);
+}

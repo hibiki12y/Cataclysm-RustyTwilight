@@ -136,7 +136,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn hazard_immune(&self, kind: DamageType) -> bool {
-        if self.spell_immune(kind) || self.implant_immunity(kind) {
+        if self.spell_immune(kind) || self.implant_immunity(kind) || self.effect_immunity(kind) {
             return true;
         }
         if !self.hazard_fields_enabled() {

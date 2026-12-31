@@ -570,3 +570,95 @@ fn the_vehicle_window_changes_the_deck() {
     assert_eq!(listed[game.vehicle.vehicle].id, decks[1]);
     frames(&game);
 }
+
+/// What: `e -> Examine vehicle` exposes engines, seats, wheels, mass, drag,
+/// most-damaged part, and selected part descriptions in `VehiclePlan` without
+/// changing web asset schemas.
+/// Why: `#528` reported that the examine screen omitted vehicle overview stats
+/// and part descriptions shown by BN `veh_interact`.
+/// How: spawn a damaged car, open `INSPECTION`, and inspect `summary` and
+/// `mounts[*].parts[*].detail`.
+#[test]
+fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
+    let (data, _) = checkout();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(32); 32],
+        "terrain": { ".": "t_pavement" }
+    }))
+    .unwrap();
+    let mut game = shelter();
+    let mut world =
+        crt_core::World::new(spec.build(data).unwrap(), Point { x: 16, y: 16 }).unwrap();
+    let calendar = crt_core::Calendar::new(45, 12, 30).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), calendar)
+        .unwrap();
+    game.mission.world = world;
+    let here = game.mission.world.player();
+    let (dir, id) = Direction::ALL
+        .into_iter()
+        .find_map(|dir| {
+            let at = Point {
+                x: here.x,
+                y: here.y - 3,
+            };
+            let mut copy = game.mission.world.clone();
+            let id = copy.spawn_vehicle("car", at, Direction::East, 100).ok()?;
+            let adj = here.neighbor(dir)?;
+            copy.vehicle_at(adj).filter(|v| v.id == id)?;
+            game.mission.world = copy;
+            Some((dir, id))
+        })
+        .expect("spawned car adjacent to survivor");
+    game.mission
+        .world
+        .damage_vehicle_part(id, 0, crt_core::DamageType::True, 20)
+        .unwrap();
+    examine(&mut game, dir);
+    game.key('e').unwrap();
+    let plan =
+        serde_json::to_value(current(&game, Language::En).unwrap().vehicle_plan.unwrap()).unwrap();
+    let summary: Vec<&str> = plan["summary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        summary.iter().any(|l| l.starts_with("Engines:")),
+        "{summary:?}"
+    );
+    assert!(summary.contains(&"Seats: 4/4"), "{summary:?}");
+    assert!(
+        summary
+            .iter()
+            .any(|l| l.starts_with("Battery ") && l.ends_with(" (1)")),
+        "{summary:?}"
+    );
+    assert!(
+        summary
+            .iter()
+            .any(|l| l.starts_with("Speed limit:") && l.ends_with(" tiles/turn")),
+        "{summary:?}"
+    );
+    assert!(
+        summary.iter().any(|l| l.starts_with("Wheels:")),
+        "{summary:?}"
+    );
+    assert!(
+        summary.iter().any(|l| l.starts_with("Mass:")),
+        "{summary:?}"
+    );
+    assert!(
+        summary.iter().any(|l| l.starts_with("Most damaged:")),
+        "{summary:?}"
+    );
+    assert!(plan["mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["parts"].as_array().unwrap())
+        .any(|p| !p["detail"].as_str().unwrap_or("").is_empty()));
+}

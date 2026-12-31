@@ -935,3 +935,50 @@ fn stats_through_kills_points_can_be_spent_and_replayed() {
     );
     assert_eq!(replay.mission.world.free_stat_points(), 0);
 }
+
+/// What: `sheet_notes::sites` reports BN's convergence/target warmth instead
+/// of the current equilibrium temperature (`entry.centi_c == 3700` -> `0`) (#211).
+/// Why: newly spawned survivors in an evac shelter showed `( 0)` on every limb
+/// in `+` Sort Armor and `@` Character sheet until body temperature drifted.
+/// How: start an evac shelter campaign and compare `sheet_notes::sites` warmth
+/// against `World::target_temperatures` while current `centi_c` is still `3700`.
+#[test]
+fn sheet_notes_warmth_uses_target_convergence_temperature() {
+    let (data, maps) = crate::client::tests::checkout();
+    let opts = CharacterOptions {
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let game = Session::new(
+        Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&opts),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let world = &game.mission.world;
+    let parts = world.exposure().and_then(|e| e.parts.as_ref()).unwrap();
+    let targets = world.target_temperatures().expect("target temperatures");
+    let head_idx = parts
+        .iter()
+        .position(|p| p.part == crt_core::ThermalPart::Head)
+        .unwrap();
+    assert_eq!(parts[head_idx].centi_c, 3700);
+    let expected_head = (targets[head_idx] - 3700) / 10;
+    assert_ne!(expected_head, 0);
+    let rows = crate::view::sheet_notes::sites(world);
+    let head = rows
+        .iter()
+        .find(|r| r.site == crt_core::BodySite::Head)
+        .unwrap();
+    assert_eq!(head.warmth, Some(expected_head));
+}
