@@ -25,8 +25,12 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let tr = |ko, en| language.text(ko, en);
     let mut list = ListPanel::new(ID, tr("일지", "Diary"));
     let diary = &game.mission.diary;
+    let exact = game.mission.world.shows_exact_time();
     for page in diary.pages() {
-        let when = format_date(page.moves, game.mission.calendar(), language);
+        let when = match (game.mission.calendar(), exact) {
+            (Some(calendar), false) => language.full_date_approx(calendar, page.moves),
+            (calendar, _) => format_date(page.moves, calendar, language),
+        };
         let preview = snippet(&page.text);
         let label = if preview.is_empty() {
             tr("(빈 쪽)", "(empty)").to_owned()

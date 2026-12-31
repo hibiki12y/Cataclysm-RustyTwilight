@@ -748,6 +748,8 @@ pub(crate) struct AimInfo {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Clock {
+    pub year: u64,
+    pub season: crt_core::Season,
     pub day: u8,
     pub hour: u8,
     pub minute: u8,
@@ -756,6 +758,8 @@ pub(crate) struct Clock {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ApproxClock {
+    pub year: u64,
+    pub season: crt_core::Season,
     pub day: u8,
     pub label: String,
 }
@@ -960,12 +964,16 @@ impl Hud {
                 Some(format!("{name} · {job}"))
             }),
             clock: now.filter(|_| exact).map(|now| Clock {
+                year: now.year,
+                season: now.season,
                 day: now.day,
                 hour: now.hour,
                 minute: now.minute,
                 second: now.second,
             }),
             approx_clock: now.filter(|_| !exact).map(|now| ApproxClock {
+                year: now.year,
+                season: now.season,
                 day: now.day,
                 label: crt_core::World::approx_time_label(now, language.korean()).to_owned(),
             }),
@@ -2268,10 +2276,11 @@ fn build_character_sheet(
             let prof_name = language.named(data, crt_core::Named::Profession, &profile.profession);
             let prof_label = if mission.survivor_name().is_some() {
                 title_text.to_owned()
-            } else if profile.title == profile.profession || title_text.is_empty() {
+            } else if profile.title == profile.profession
+                || title_text.is_empty()
+                || (prof_name != title_text && prof_name != profile.profession)
+            {
                 prof_name.to_owned()
-            } else if prof_name != title_text && prof_name != profile.profession {
-                format!("{title_text} ({prof_name})")
             } else {
                 title_text.to_owned()
             };

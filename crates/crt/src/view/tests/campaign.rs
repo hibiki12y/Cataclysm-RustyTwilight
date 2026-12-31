@@ -359,12 +359,30 @@ fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
     let mut game = campaign(None);
     let exact = game.mission.world.shows_exact_time();
     screens(&game, |lang, screen| {
+        // 56 cols falls back to season+day when year+time would exceed header room.
         let wanted = if exact {
             lang.text("봄 16일 08:00:00 ~ 시간", "Spring 16 08:00:00 ~ Wait")
         } else {
             lang.text("봄 16일 아침 ~ 시간", "Spring 16 Morning ~ Wait")
         };
         assert!(screen.contains(wanted), "{screen}");
+        let wide = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&game, 80, 24);
+        let wide_wanted = if exact {
+            lang.text(
+                "1년차 봄 16일 08:00:00 ~ 시간",
+                "Year 1 Spring 16 08:00:00 ~ Wait",
+            )
+        } else {
+            lang.text(
+                "1년차 봄 16일 아침 ~ 시간",
+                "Year 1 Spring 16 Morning ~ Wait",
+            )
+        };
+        assert!(wide.contains(wide_wanted), "{wide}");
     });
     let initial = frame(&game, Language::En);
     game.key('~').unwrap();
@@ -373,7 +391,7 @@ fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
         for (ko, en) in [
             ("시간과 대기", "TIME & WAIT"),
             ("일시 정지", "PAUSED"),
-            ("1년   봄 16일", "Year 1   Spring 16"),
+            ("1년차   봄 16일", "Year 1   Spring 16"),
             ("보름달", "Full moon"),
             ("주변 광량 112.50", "Ambient light 112.50"),
             ("태양광 112.50", "Sunlight 112.50"),
@@ -502,6 +520,8 @@ fn snapshot_hud_clock_follows_shows_exact_time() {
     assert!(!game.mission.world.shows_exact_time());
     assert!(no_watch.hud.clock.is_none());
     let approx = no_watch.hud.approx_clock.expect("approx clock");
+    assert_eq!(approx.year, 1);
+    assert_eq!(approx.season, crt_core::Season::Spring);
     assert_eq!(approx.label, "Morning");
 
     let (data, _) = populated_catalog();
@@ -509,7 +529,9 @@ fn snapshot_hud_clock_follows_shows_exact_time() {
     game.mission.world.give_starting_item(watch).unwrap();
     assert!(game.mission.world.shows_exact_time());
     let with_watch = crate::view::snapshot::Snapshot::new(&game, status, Language::En);
-    assert!(with_watch.hud.clock.is_some());
+    let clock = with_watch.hud.clock.expect("exact clock");
+    assert_eq!(clock.year, 1);
+    assert_eq!(clock.season, crt_core::Season::Spring);
     assert!(with_watch.hud.approx_clock.is_none());
 }
 

@@ -309,6 +309,40 @@ mod tests {
     /// screen and in the exported file. Why: BN `diary::new_page` keeps
     /// `calendar::turn`, but every first page said day 1, 00:00. How: write one
     /// page at the start of spring 16 at 8:00 and one after a second.
+    /// Diary list rows redact exact wall-clock HH:MM:SS when the survivor has no watch
+    /// (matching memorial.rs), while saved `page.moves` and `diary.txt` export stay exact.
+    #[test]
+    fn diary_view_hides_exact_time_without_a_watch() {
+        let mut s = session(true);
+        assert!(!s.mission.world.shows_exact_time());
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        for (language, shown, hidden) in [
+            (Language::En, "Year 1, Spring, day 16 Morning", "08:00:00"),
+            (Language::Ko, "1년차, 봄, 16일 아침", "08:00:00"),
+        ] {
+            let list = panels::current(&s, language).expect("diary panel");
+            let row = &list.rows[0];
+            assert!(
+                row.cells.iter().any(|c| c.contains(shown)),
+                "{:?}",
+                row.cells
+            );
+            assert!(
+                row.cells.iter().all(|c| !c.contains(hidden)),
+                "{:?}",
+                row.cells
+            );
+        }
+        let dir = temp_dir("approx");
+        s.set_export_dir(Some(&dir));
+        s.set_export_language(Language::En);
+        assert!(s.choose(ID, 0, Deed::Act(EXPORT)).unwrap_err().is::<Said>());
+        let text = std::fs::read_to_string(dir.join("diary.txt")).unwrap();
+        assert!(text.contains("Year 1, Spring, day 16 08:00:00"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_page_has_the_date_of_the_calendar() {
         let mut s = session(true);
@@ -318,21 +352,28 @@ mod tests {
         s.key('.').unwrap();
         s.open_panel(ID).unwrap();
         s.choose(ID, 0, Deed::Act(NEW)).unwrap();
-        for (language, dates) in [
+        let exact = s.mission.world.shows_exact_time();
+        for (language, exact_dates, approx_dates) in [
             (
                 Language::En,
                 [
                     "Year 1, Spring, day 16 08:00:00",
                     "Year 1, Spring, day 16 08:00:01",
                 ],
+                [
+                    "Year 1, Spring, day 16 Morning",
+                    "Year 1, Spring, day 16 Morning",
+                ],
             ),
             (
                 Language::Ko,
-                ["1년째, 봄, 16일 08:00:00", "1년째, 봄, 16일 08:00:01"],
+                ["1년차, 봄, 16일 08:00:00", "1년차, 봄, 16일 08:00:01"],
+                ["1년차, 봄, 16일 아침", "1년차, 봄, 16일 아침"],
             ),
         ] {
             let list = panels::current(&s, language).expect("diary panel");
-            for (row, date) in list.rows.iter().zip(dates) {
+            let view_dates = if exact { exact_dates } else { approx_dates };
+            for (row, date) in list.rows.iter().zip(view_dates) {
                 assert!(
                     row.cells.iter().any(|c| c.contains(date)),
                     "{:?}",
@@ -344,8 +385,47 @@ mod tests {
             s.set_export_language(language);
             assert!(s.choose(ID, 0, Deed::Act(EXPORT)).unwrap_err().is::<Said>());
             let text = std::fs::read_to_string(dir.join("diary.txt")).unwrap();
-            assert!(dates.iter().all(|date| text.contains(date)), "{text}");
+            assert!(exact_dates.iter().all(|date| text.contains(date)), "{text}");
             let _ = std::fs::remove_dir_all(&dir);
+        }
+        // With a watch carried, diary view rows show exact HH:MM:SS timestamps too.
+        let mut watched = session(true);
+        let watch = watched
+            .mission
+            .world
+            .map()
+            .catalog()
+            .item_kind("wristwatch")
+            .unwrap();
+        watched.mission.world.give_starting_item(watch).unwrap();
+        assert!(watched.mission.world.shows_exact_time());
+        watched.open_panel(ID).unwrap();
+        watched.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        watched.cancel();
+        watched.key('.').unwrap();
+        watched.open_panel(ID).unwrap();
+        watched.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        for (language, exact_dates) in [
+            (
+                Language::En,
+                [
+                    "Year 1, Spring, day 16 08:00:00",
+                    "Year 1, Spring, day 16 08:00:01",
+                ],
+            ),
+            (
+                Language::Ko,
+                ["1년차, 봄, 16일 08:00:00", "1년차, 봄, 16일 08:00:01"],
+            ),
+        ] {
+            let list = panels::current(&watched, language).expect("diary panel");
+            for (row, date) in list.rows.iter().zip(exact_dates) {
+                assert!(
+                    row.cells.iter().any(|c| c.contains(date)),
+                    "{:?}",
+                    row.cells
+                );
+            }
         }
     }
 

@@ -308,7 +308,7 @@ fn memorial_shows_calendar_date_and_death_notice() {
         .find(|line| line.starts_with("Died: "))
         .expect("Died line");
     assert!(
-        died_line.contains("Spring") && died_line.contains("Day 1"),
+        died_line.contains("Year 1") && died_line.contains("Spring") && died_line.contains("Day 1"),
         "{died_line}"
     );
     let ko = memorial::text(&game, Language::Ko);
@@ -317,7 +317,7 @@ fn memorial_shows_calendar_date_and_death_notice() {
         .find(|line| line.starts_with("사망 시각: "))
         .expect("Korean died line");
     assert!(
-        ko_died.contains("봄") && ko_died.contains("1일"),
+        ko_died.contains("1년차") && ko_died.contains("봄") && ko_died.contains("1일"),
         "{ko_died}"
     );
 
