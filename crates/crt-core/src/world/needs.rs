@@ -407,13 +407,13 @@ impl Needs {
     }
 
     fn tick(&mut self, rates: NeedsRates, pain: u16, recovery: f32, slumber: Slumber) {
-        if self.digest(rates, slumber) {
+        if self.digest(rates, slumber, false) {
             self.rest_tick(rates, pain, recovery, slumber);
         }
     }
 
     /// The stomach and the burned energy. False after a death.
-    fn digest(&mut self, rates: NeedsRates, slumber: Slumber) -> bool {
+    fn digest(&mut self, rates: NeedsRates, slumber: Slumber, no_thirst: bool) -> bool {
         // stomach_contents::get_digest_rates uses 100 kcal or half the meal,
         // whichever is larger, capped by what remains in the stomach.
         let digest = (self.stomach_kcal / 2 + self.stomach_kcal % 2)
@@ -426,6 +426,9 @@ impl Needs {
         self.thirst = self
             .thirst
             .saturating_add(rounded(&mut self.rolls, rates.thirst));
+        if no_thirst {
+            self.thirst = 0;
+        }
         self.death = self.fatal();
         if slumber.new && slumber.second % (6 * 3600) < 300 {
             let ratio = self.stored_kcal as f32 / self.healthy_kcal as f32;
@@ -698,6 +701,8 @@ impl World<'_> {
                 .and_then(|it| self.item_definition(it.kind))
                 .is_some_and(|d| d.flags.contains("SLOWS_THIRST"))
         });
+        let no_thirst = self.in_wave(super::gates::SM_NO_THIRST)
+            && (self.has_mutation("NO_THIRST") || self.has_mutation("M_DEPENDENT"));
         let pain = self.perceived_pain();
         let mut rates = self.map.catalog().needs_rates();
         let e = self.mutation_effects();
@@ -757,7 +762,7 @@ impl World<'_> {
                 elapsed,
             };
             let state = self.needs.as_mut().expect("needs enabled");
-            if state.digest(rates, slumber) {
+            if state.digest(rates, slumber, no_thirst) {
                 if new {
                     self.exhaustion_tick(slumber.second);
                 }

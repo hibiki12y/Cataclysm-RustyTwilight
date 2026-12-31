@@ -864,3 +864,22 @@ fn a_full_imported_record_loads_after_a_meal() {
     meal(&mut w, "apple");
     resume(&start, &w);
 }
+
+/// What: NO_THIRST and M_DEPENDENT reset thirst to 0 on every 5-minute tick
+/// in new waves while older waves keep rising. Why: BN update_stomach
+/// (`src/character.cpp:5938-5940`) runs `if (mycus || mouse) set_thirst(0);`
+/// because neither mutation defines `thirst_modifier`. How: advance 5 hours
+/// for each mutation on `Wave::CURRENT` and `0.209.0`.
+#[test]
+fn no_thirst_and_mycus_feeder_reset_thirst_to_zero() {
+    let old = Wave::of_release("0.209.0").unwrap();
+    for id in ["NO_THIRST", "M_DEPENDENT"] {
+        let mut legacy = setup(old, &[id], &[], 0);
+        legacy.advance_time(5 * 60 * MINUTE).unwrap();
+        assert_eq!(legacy.needs().unwrap().thirst, 60, "{id} legacy");
+
+        let mut current = setup(Wave::CURRENT, &[id], &[], 0);
+        current.advance_time(5 * 60 * MINUTE).unwrap();
+        assert_eq!(current.needs().unwrap().thirst, 0, "{id} current");
+    }
+}

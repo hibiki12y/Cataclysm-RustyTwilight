@@ -319,6 +319,7 @@ pub const SM_MUTATION_BODY_POWERS: u16 = 3; // M07
 pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
 pub const SM_NATURAL_BODY: u16 = 3; // M06
 pub const SM_NATURAL_HEALING: u16 = 4; // Character::healing_rate and rest_quality
+pub const SM_NO_THIRST: u16 = OPEN; // NO_THIRST and M_DEPENDENT reset thirst to 0 per BN update_stomach
 pub const SM_OPERATIONS: u16 = 8; // ACT_OPERATION cannot be suspended
 pub const SM_PARKED_FIELDS: u16 = 3; // S17
 pub const SM_RADIATION: u16 = 3; // S16
