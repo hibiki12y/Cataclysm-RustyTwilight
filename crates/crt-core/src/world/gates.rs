@@ -436,6 +436,7 @@ pub const W_NANOFAB_LIQUID: u16 = 27; // iexamine::nanofab liquid_handler contai
 pub const W_OPEN_VIEW: u16 = 3; // W10
 pub const W_VEHICLE_OPENINGS: u16 = 27; // map::supports_above veh_at(p) in floor openings
 pub const W_VEHICLE_HULL_MEM: u16 = 28; // clear moved vehicle ghost memory behind bulkheads
+pub const W_VEHICLE_TRANSFER_MEM: u16 = OPEN; // clear departed vehicle ghost memory across zone/Z transfers (#290)
 pub const W_OPENINGS_LIGHT: u16 = 28; // float LightMap for floor openings
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
