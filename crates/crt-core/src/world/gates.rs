@@ -491,6 +491,7 @@ pub const W_FLUID_NETWORK: u16 = 3; // W15
 pub const W_FORAGE: u16 = 3; // W03, W20
 pub const W_HACKING: u16 = 3; // W06, W14
 pub const W_HOSTILE_STAIRS_ON_FOOT: u16 = 40; // push past hostile NPC/monster blocking stairs on foot (#386)
+pub const W_UNVISITED_STAIR_PUSH: u16 = OPEN; // draw unvisited floors before checking offset stair push prompt (#468)
 pub const W_HIVE_MAPGEN: u16 = 28; // Wave 28 mapgen: hive builtin, gunshow palettes, wasp/stream chunks
 pub const W_INTERIOR: u16 = 3; // W02
 pub const W_LAB_NEIGHBORS: u16 = 9; // lab.lua, the rooms beside a sewer, slime pit or ant hill

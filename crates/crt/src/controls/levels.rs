@@ -38,7 +38,7 @@ impl Session<'_> {
         } else {
             Vertical::Up
         };
-        if let Some(plan) = self.mission.stair_push_plan(direction) {
+        if let Some(plan) = self.mission.prepare_stair_push(direction) {
             self.stair_push = Some((direction, plan));
             return Ok(());
         }
@@ -173,4 +173,107 @@ pub(super) fn blocked_lift(blocked: &crt_core::LiftBlocked) -> crate::messages::
         &format!("{ko} {name}이(가) 승강기를 막고 있다."),
         &format!("{name} {en} is blocking the elevator."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checkpoint;
+
+    /// What: pressing `[` on an offset staircase to an unvisited floor with a
+    /// hostile on the landing must prepare the floor and open Push past on the
+    /// first attempt, support declining/re-offering, and replay `[y` cleanly.
+    /// Why: reproduces #468 (`wilderness` seed 123, `office_tower_collapse_b2_west`
+    /// at OMT `(44, -57, 0)`, stair `(1057, -1359, 0)`).
+    #[test]
+    fn unvisited_offset_stair_offers_push_past_and_replays() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            scenario: "wilderness".into(),
+            profession: "unemployed".into(),
+            location: Some("sloc_field".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let start = crate::mission::Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(123),
+            character: Some(&character),
+            survivor: Some(crt_core::Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            unpacked: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        game.mission.world.unlock_debug_menu();
+        game.mission
+            .world
+            .debug_teleport_omt(maps, [44, -57, 0], None)
+            .unwrap();
+        let stair = {
+            let m = game.mission.world.map();
+            (0..m.height())
+                .flat_map(|y| (0..m.width()).map(move |x| Point { x, y }))
+                .find(|&p| m.absolute_position(p) == Some([1057, -1359, 0]))
+                .expect("offset stair (1057, -1359, 0)")
+        };
+        game.mission.world.debug_teleport_local(stair).unwrap();
+        assert_eq!(
+            game.mission
+                .world
+                .map()
+                .absolute_position(game.mission.world.player()),
+            Some([1057, -1359, 0])
+        );
+        assert!(
+            !game.mission.world.visited_zones().any(|id| game
+                .mission
+                .world
+                .zone_map(id)
+                .is_some_and(|m| m.elevation() == -1)),
+            "B1 should start unvisited"
+        );
+        assert!(game.mission.world.can_prepare_stair_push(Vertical::Down));
+        let before_moves = game.mission.world.elapsed_moves();
+        let saved_bytes = checkpoint::encode(data, &game).unwrap();
+        let mut replay_copy = checkpoint::decode_with_maps(&saved_bytes, data, maps).unwrap();
+
+        // First press draws B1 and opens the Push past prompt instead of failing.
+        game.key('[').unwrap();
+        let (dir, plan) = game.stair_push.clone().expect("stair push prompt");
+        assert_eq!(dir, Vertical::Down);
+        assert_eq!(plan.to, [1060, -1358, -1]);
+        assert_eq!(plan.moves, 120);
+        assert_eq!(game.mission.world.elapsed_moves(), before_moves);
+
+        // Declining keeps the survivor upstairs; pressing `[` again re-offers it.
+        game.key('n').unwrap();
+        assert!(game.stair_push.is_none());
+        assert_eq!(game.mission.world.elevation(), 0);
+        assert_eq!(game.mission.world.elapsed_moves(), before_moves);
+        game.key('[').unwrap();
+        assert_eq!(game.stair_push.as_ref().unwrap().1, plan);
+        game.key('y').unwrap();
+        assert_eq!(
+            game.mission
+                .world
+                .map()
+                .absolute_position(game.mission.world.player()),
+            Some(plan.to)
+        );
+        assert_eq!(
+            game.mission.world.elapsed_moves(),
+            before_moves + u64::from(plan.elapsed_moves)
+        );
+
+        // Replaying `[y` from the unvisited state matches the live crossing.
+        replay_copy.replay("[y").unwrap();
+        assert_eq!(
+            checkpoint::encode(data, &game).unwrap(),
+            checkpoint::encode(data, &replay_copy).unwrap()
+        );
+    }
 }

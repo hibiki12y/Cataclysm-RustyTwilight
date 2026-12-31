@@ -978,6 +978,30 @@ impl Mission<'_> {
         self.world.native_stair_push(dir)
     }
 
+    /// Draw an unvisited destination floor when needed so an offset landing
+    /// occupied by a hostile offers Push past on the first attempt (`#468`).
+    pub(crate) fn prepare_stair_push(
+        &mut self,
+        dir: Vertical,
+    ) -> Option<crt_core::NativeStairPush> {
+        if let Some(plan) = self.stair_push_plan(dir) {
+            return Some(plan);
+        }
+        if self.phase.finished()
+            || self.fuse_holds_stairs(dir)
+            || self.world.mount_stair_block(dir).is_some()
+            || !self.world.can_prepare_stair_push(dir)
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        let c = next.campaign.as_ref()?;
+        next.world.draw_native_floor(c.maps, dir).ok()?;
+        let plan = next.world.native_stair_push(dir)?;
+        *self = next;
+        Some(plan)
+    }
+
     pub(crate) fn confirm_stair_push(
         &mut self,
         dir: Vertical,
