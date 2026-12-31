@@ -63,6 +63,11 @@ impl Filters {
                 self.weather_bases
                     .insert(crate::catalog::optional::id(row)?.into(), row.clone());
             }
+            Some("region_settings") if row["id"] == "default" => {
+                if let Some(id) = row["base_weather"].as_str() {
+                    self.weather = Some(id.into());
+                }
+            }
             Some("region_overlay")
                 if row["regions"]
                     .as_array()
@@ -230,6 +235,7 @@ const FILTERS: Selection = optional::all(&[
     "MONSTER_BLACKLIST",
     "MONSTER_WHITELIST",
     "monster_adjustment",
+    "region_settings",
     "region_overlay",
     "base_weather",
 ]);
@@ -371,5 +377,38 @@ impl ModPlan {
         catalog.mod_hash = Some(hash.finish());
         maps.finish(&catalog);
         Ok((catalog, maps))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::mods::ModIndex;
+
+    /// Checks: `region_settings.base_weather` in a mod overrides the default
+    /// weather profile (`desert_region_default`). Why: `#277`.
+    /// How: load shipped `bn` + `desertpack` and compare spring weather against
+    /// vanilla `bn` for the same seed and clock.
+    #[test]
+    fn desertpack_region_settings_applies_base_weather() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let index = ModIndex::discover(&root).unwrap();
+        let bn_data = index
+            .resolve_existing(&["bn"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap();
+        let desert_data = index
+            .resolve_existing(&["bn", "desertpack"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap();
+        let clock = crate::Calendar::new(0, 8, 16).unwrap();
+        let bn_w = bn_data.weather_at(clock, 42, 0);
+        let desert_w = desert_data.weather_at(clock, 42, 0);
+        assert!(
+            desert_w.temperature_c > bn_w.temperature_c + 4.0
+                && desert_w.humidity + 20 < bn_w.humidity,
+            "bn={bn_w:?} desert={desert_w:?}"
+        );
     }
 }

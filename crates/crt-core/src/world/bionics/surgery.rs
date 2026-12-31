@@ -658,7 +658,7 @@ impl<'a> World<'a> {
             manual,
             assistant,
             compatible: state.clone().change_operation(data, id, removal).is_ok()
-                && (removal || self.cbm_slots_fit(id))
+                && (removal || (self.cbm_slots_fit(id) && self.cbm_bodyparts_allowed(id)))
                 && (!removal || self.can_drop_at(self.player)),
             cancels: data
                 .bionic(id)
@@ -668,6 +668,21 @@ impl<'a> World<'a> {
                 .filter(|t| self.has_mutation(t))
                 .cloned()
                 .collect(),
+        })
+    }
+
+    fn cbm_bodyparts_allowed(&self, id: &str) -> bool {
+        if !self.in_wave(gates::MUTATION_NO_CBM_ON_BP) {
+            return true;
+        }
+        let Some(bionic) = self.map.catalog().bionic(id) else {
+            return true;
+        };
+        !self.mutations().any(|m| {
+            bionic
+                .occupied_bodyparts
+                .iter()
+                .any(|(bp, _)| m.traits.no_cbm_on_bp.contains(bp))
         })
     }
 
@@ -1016,6 +1031,46 @@ mod tests {
         let w = clinic(&ids, true)?;
         assert_eq!(w.bionic_slots_used("hand_r"), 7);
         assert!(w.bionic_active("bio_tools"));
+        Ok(())
+    }
+
+    /// Checks: `no_cbm_on_bp` blocks installing bionics onto listed body parts
+    /// while leaving other parts and removals allowed, and stays inactive on a
+    /// pre-gate release (`0.234.0`). Why: `#276` (`My_Sweet_Cataclysm` `SUGAR`).
+    /// How: load a trait forbidding `eyes`, check `surgery_preview` for
+    /// `bio_flashlight` (eyes) and `bio_power_storage` (torso).
+    #[test]
+    fn no_cbm_on_bp_blocks_restricted_install_only() -> Result<()> {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"furniture","id":"f_autodoc","name":"autodoc","symbol":"a","move_cost_mod":0,"flags":["AUTODOC"]},
+                {"type":"mutation","id":"NO_EYE_CBM","name":"NoEyeCbm","points":0,"description":"x","no_cbm_on_bp":["eyes"]},
+                {"type":"bionic","id":"bio_eye_test","name":"eye","description":"x","occupied_bodyparts":[["eyes",1]],"capacity":"1 kJ"},
+                {"type":"BIONIC_ITEM","id":"bio_eye_test","name":"eye cbm","description":"x","weight":"100 g","volume":"100 ml","difficulty":2},
+                {"type":"bionic","id":"bio_torso_test","name":"torso","description":"x","occupied_bodyparts":[["torso",1]],"capacity":"1 kJ"},
+                {"type":"BIONIC_ITEM","id":"bio_torso_test","name":"torso cbm","description":"x","weight":"100 g","volume":"100 ml","difficulty":2}
+            ])
+            .to_string(),
+        )?;
+        let make = |wave, installed: &[&str]| -> Result<World<'_>> {
+            let spec: crate::MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+            let mut w = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            w.enable_wave(wave)?;
+            w.set_survivor(crate::Survivor::new(&data))?;
+            w.enable_injuries()?;
+            w.enable_mutations(&["NO_EYE_CBM"])?;
+            w.enable_surgery(installed, 0, 10)?;
+            Ok(w)
+        };
+        let w = make(crate::Wave::CURRENT, &[])?;
+        assert!(!w.surgery_preview("bio_eye_test", false)?.compatible);
+        assert!(w.surgery_preview("bio_torso_test", false)?.compatible);
+        let with_eye = make(crate::Wave::CURRENT, &["bio_eye_test"])?;
+        assert!(with_eye.surgery_preview("bio_eye_test", true)?.compatible);
+        let old = make(crate::Wave::of_release("0.234.0").unwrap(), &[])?;
+        assert!(old.surgery_preview("bio_eye_test", false)?.compatible);
         Ok(())
     }
 }

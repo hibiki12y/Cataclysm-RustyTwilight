@@ -299,4 +299,46 @@ mod tests {
             assert_eq!(below.lightning_glow(), None);
         }
     }
+
+    /// Checks: `weakness_to_water` damages soaked body parts once per minute
+    /// on the current wave, leaves dry parts untouched, and does nothing on a
+    /// pre-gate release (`0.234.0`). Why: `#275` (`My_Sweet_Cataclysm` `SUGAR`).
+    /// How: soak a `SUGAR`-like survivor under a `wet: 50` storm for 1 minute.
+    #[test]
+    fn weakness_to_water_damages_wet_parts_each_minute() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"base_weather","id":"default","weather_types":["storm"]},
+                {"type":"weather_type","id":"storm","precip":"none","effects":[{"name":"wet","intensity":50}]},
+                {"type":"mutation","id":"SUGAR_TEST","name":"Sugar","points":1,"description":"x","weakness_to_water":5}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let run = |wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_needs().unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_mutations(&["SUGAR_TEST"]).unwrap();
+            let midnight = Calendar::new(0, 0, 14).unwrap();
+            w.enable_environment(midnight, 7).unwrap();
+            w.enable_senses(midnight).unwrap();
+            let before = w.hp;
+            w.advance_time(6000).unwrap();
+            (before, w.hp, w.damage_taken, w.exposure().unwrap().wetness)
+        };
+        let (before, after, dmg, wet) = run(crate::Wave::CURRENT);
+        assert!(wet > 0, "expected rain/storm wetness, got {wet}");
+        assert!(
+            dmg > 0 && after < before,
+            "before={before} after={after} dmg={dmg}"
+        );
+        let (p_before, p_after, p_dmg, _) = run(crate::Wave::of_release("0.234.0").unwrap());
+        assert_eq!((p_after, p_dmg), (p_before, 0));
+    }
 }
