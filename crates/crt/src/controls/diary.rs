@@ -71,7 +71,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             };
             game.mission
                 .diary
-                .export_to_dir(dir, game.mission.calendar(), game.export_language())
+                .export_to_dir(
+                    dir,
+                    game.mission.calendar(),
+                    game.export_language(),
+                    game.mission.world.map().catalog(),
+                )
                 .context("diary export failed")?;
             Err(Said(Message::new(
                 Tone::Good,
@@ -597,5 +602,55 @@ mod tests {
             assert!(after.starts_with(&edited));
             assert!(after.ends_with(marker), "{after}");
         }
+    }
+
+    /// What: diary panel summaries and `diary.txt` exports localize skills,
+    /// traits/mutations, and monster kills instead of printing raw IDs (#415).
+    /// Why: BN `src/diary.cpp:301-309,396-400,439-443` prints display names.
+    /// How: call `format_change` in KO and EN on skill, mutation, and kill
+    /// entries using the populated catalog and assert no raw IDs remain.
+    #[test]
+    fn diary_changes_use_localized_names_for_skills_traits_and_kills() {
+        let (data, _) = world_data();
+        let skill = DiaryChange::Skill {
+            id: "firstaid".into(),
+            from: 0,
+            to: 3,
+        };
+        assert_eq!(
+            crate::mission::format_change(&skill, Language::Ko, data),
+            "응급치료 0->3"
+        );
+        assert_eq!(
+            crate::mission::format_change(&skill, Language::En, data),
+            "First Aid 0->3"
+        );
+
+        let trait_add = DiaryChange::MutationAdded("NIGHTVISION".into());
+        let ko_trait = crate::mission::format_change(&trait_add, Language::Ko, data);
+        let en_trait = crate::mission::format_change(&trait_add, Language::En, data);
+        assert!(
+            ko_trait.starts_with('+') && !ko_trait.contains("NIGHTVISION"),
+            "{ko_trait}"
+        );
+        assert!(
+            en_trait.starts_with('+') && !en_trait.contains("NIGHTVISION"),
+            "{en_trait}"
+        );
+
+        let kill = DiaryChange::Kill {
+            monster: "mon_zombie".into(),
+            delta: 2,
+        };
+        let ko_kill = crate::mission::format_change(&kill, Language::Ko, data);
+        let en_kill = crate::mission::format_change(&kill, Language::En, data);
+        assert!(
+            !ko_kill.contains("mon_zombie") && ko_kill.contains("+2 처치"),
+            "{ko_kill}"
+        );
+        assert!(
+            !en_kill.contains("mon_zombie") && en_kill.contains("+2 kill"),
+            "{en_kill}"
+        );
     }
 }

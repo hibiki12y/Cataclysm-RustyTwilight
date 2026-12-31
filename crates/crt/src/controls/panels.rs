@@ -718,7 +718,7 @@ impl Session<'_> {
         // Match BN `src/game.cpp:12463`: keep the player on the live map when
         // opening Butcher with no corpses in reach (#411).
         if def.id == crate::view::butchery::PANEL.id && !crate::view::butchery::has_bodies(self) {
-            self.tell(crate::messages::Message::new(
+            self.observe_message(crate::messages::Message::new(
                 crate::view::marks::Tone::Warn,
                 "이곳에는 해체할 시체가 없습니다.",
                 "There are no corpses here to butcher.",

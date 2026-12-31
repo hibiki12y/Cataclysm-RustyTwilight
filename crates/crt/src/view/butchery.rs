@@ -503,14 +503,19 @@ mod tests {
         table.done(open, &mut game);
         assert_eq!(game.mode, crate::controls::Mode::Move);
         assert!(game.panel().is_none());
-        let report = game.report.as_ref().unwrap();
+        let (_, entry) = game
+            .history
+            .rows()
+            .last()
+            .expect("empty butcher must log to history (#521)");
         assert_eq!(
-            report.text(Language::En),
+            entry.message.text(Language::En),
             "There are no corpses here to butcher."
         );
         assert_eq!(
-            report.text(Language::Ko),
+            entry.message.text(Language::Ko),
             "이곳에는 해체할 시체가 없습니다."
         );
+        assert!(game.notice.is_some(), "empty butcher must set map notice");
     }
 }
