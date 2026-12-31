@@ -2510,6 +2510,14 @@ fn build_character_sheet(
             duration: None,
         });
     }
+    for (id, intensity, secs) in super::effects::extra_spell_effects(world, data) {
+        effects.push(EffectRow {
+            name: super::effects::relic_name(language, data, id, intensity),
+            part: None,
+            intensity,
+            duration: Some(super::needs::format_duration(language, secs)),
+        });
+    }
     if let Some(addictions) = world.addictions() {
         for entry in addictions.values().filter(|e| world.has_addiction(&e.kind)) {
             let Some(name) = language.addiction_name(data, &entry.kind) else {

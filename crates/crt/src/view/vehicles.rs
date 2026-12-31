@@ -180,6 +180,30 @@ impl Language {
     }
 }
 
+/// Compact freshness tag for `$ -> T` cargo rows so 56-column screens keep
+/// the hold name and temperature visible while flagging spoiled items (`#537`).
+fn cargo_freshness(lang: Language, food: crt_core::FoodState) -> Option<String> {
+    use crt_core::Freshness;
+    let state = match food.freshness {
+        Freshness::Stable => return None,
+        Freshness::Fresh => lang.text("신선", "Fresh"),
+        Freshness::Ordinary => lang.text("보통", "Good"),
+        Freshness::GoingBad => lang.text("곧 상함", "Going bad"),
+        Freshness::Rotten => return Some(lang.text("부패", "Rotten").into()),
+    };
+    let Some(left) = food.remaining_seconds() else {
+        return Some(format!("{state} ({})", lang.text("정지", "paused")));
+    };
+    let span = if left >= 86_400 {
+        format!("{}d", left / 86_400)
+    } else if left >= 3_600 {
+        format!("{}h", left / 3_600)
+    } else {
+        format!("{}m", left / 60)
+    };
+    Some(format!("{state} {span}"))
+}
+
 impl View {
     pub(super) fn vehicle_feedback(
         &self,
@@ -883,7 +907,8 @@ impl View {
                         let age = h
                             .food
                             .get(&id)
-                            .map(|f| format!(" {}s", f.age_seconds))
+                            .and_then(|f| cargo_freshness(lang, *f))
+                            .map(|label| format!("  {label}"))
                             .unwrap_or_default();
                         format!(
                             "{liquid}  #{} {} {}°C{age}",
@@ -1023,16 +1048,35 @@ impl View {
                     .items(world, v)
                     .get(menu.index)
                     .is_some_and(|it| world.fuse_burning(it.id));
+            let take_error = (menu.input == Take)
+                .then(|| {
+                    menu.items(world, v)
+                        .get(menu.index)
+                        .and_then(|it| world.cargo_pickup_outcome(it.id))
+                })
+                .flatten();
             let reason = if burning {
                 tr(
                     "불붙은 폭발물은 실을 수 없습니다.",
                     "A burning fuse cannot be stowed.",
                 )
             } else {
-                tr(
-                    "위치·차량 상태·필요 물품을 확인하세요.",
-                    "Check position, vehicle state and supplies.",
-                )
+                match take_error {
+                    Some(crt_core::Outcome::NoStorage) => tr(
+                        "가방 용량이 부족하여 꺼낼 수 없습니다.",
+                        "Not enough storage space to carry that.",
+                    ),
+                    Some(crt_core::Outcome::TooHeavy) => {
+                        tr("너무 무거워 들 수 없습니다.", "Too heavy to carry.")
+                    }
+                    Some(crt_core::Outcome::NeedsContainer) => {
+                        tr("담을 용기가 필요합니다.", "You need a container for that.")
+                    }
+                    _ => tr(
+                        "위치·차량 상태·필요 물품을 확인하세요.",
+                        "Check position, vehicle state and supplies.",
+                    ),
+                }
             };
             lines.push(self.paint(DANGER, line(reason)));
         }

@@ -193,6 +193,7 @@ impl Happening {
             Self::MarlossThreshold => ("crosses_marloss_threshold", vec![who]),
             Self::ExhumesGrave => ("exhumes_grave", vec![who]),
             Self::TriggersAlarm => ("triggers_alarm", vec![who]),
+            Self::DestroysTriffidGrove => ("destroys_triffid_grove", vec![]),
         };
         let fields = fields.into_iter().map(|(k, v)| (k.to_owned(), v));
         (kind, fields.collect())

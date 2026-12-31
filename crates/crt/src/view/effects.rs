@@ -362,13 +362,51 @@ pub(crate) fn relic_name(
     }
 }
 
+/// True when an effect has a player-facing display name in `NAMES` or the
+/// loaded catalog, filtering unnamed internal marker effects (#540).
+fn has_display_name(data: &crt_core::Catalog, id: &str, intensity: i32) -> bool {
+    let clamped = intensity.clamp(1, i32::from(u16::MAX)) as u16;
+    name(Language::En, id, clamped) != id || data.effect_display_name(id, intensity).is_some()
+}
+
 /// Relic-granted status effects not already listed by `native_modifiers()` (#439).
 pub(crate) fn extra_relic_effects(world: &crt_core::World) -> Vec<(String, i32)> {
+    let data = world.map().catalog();
     world
         .relic_granted_effects()
         .into_iter()
-        .filter(|(id, _)| !is_hidden(id) && !world.native_modifiers().any(|m| m.id == id))
+        .filter(|(id, intensity)| {
+            !is_hidden(id)
+                && has_display_name(data, id, *intensity)
+                && !world.native_modifiers().any(|m| m.id == id)
+        })
         .collect()
+}
+
+/// Active timed spell effects not already listed by `native_modifiers()` or
+/// `extra_relic_effects()` (#536).
+pub(crate) fn extra_spell_effects<'a>(
+    world: &'a crt_core::World<'_>,
+    data: &'a crt_core::Catalog,
+) -> Vec<(&'a str, i32, u32)> {
+    let relic = extra_relic_effects(world);
+    let mut out: Vec<(&'a str, i32, u32)> = Vec::new();
+    for effect in world.spell_effects() {
+        let Some(status) = data.spell_effect_status(&effect.spell) else {
+            continue;
+        };
+        if effect.seconds == 0
+            || is_hidden(status)
+            || !has_display_name(data, status, i32::from(effect.intensity.max(1)))
+            || world.native_modifiers().any(|m| m.id == status)
+            || relic.iter().any(|(id, _)| id == status)
+            || out.iter().any(|(id, _, _)| *id == status)
+        {
+            continue;
+        }
+        out.push((status, i32::from(effect.intensity.max(1)), effect.seconds));
+    }
+    out
 }
 
 /// The name of one of BN's body parts.
@@ -454,9 +492,12 @@ mod tests {
 
     /// What: `extra_relic_effects` and `relic_name` expose wielded relic
     /// `ench_effects` (such as `cold_ward` -> `"Ward Against Cold"`) for the
-    /// `@` Effects UI. Why: #439 UI follow-up previously read only timed
-    /// `native_modifiers()`. How: load a minimal catalog with `cold_ward` and
-    /// `moonstone_fang_on`, wield it, and assert both helpers return it.
+    /// `@` Effects UI while hiding unnamed internal markers like
+    /// `arcana_evil_mimic_active` (#439, #540).
+    /// Why: #439 UI follow-up previously read only timed `native_modifiers()`,
+    /// and #540 leaked raw lowercase marker IDs with no `name`.
+    /// How: load a minimal catalog with `cold_ward`, unnamed `marker_only`,
+    /// and `moonstone_fang_on`, wield it, and assert only `cold_ward` is shown.
     #[test]
     fn relic_granted_effect_is_exposed_with_display_name() {
         let data = crt_core::Catalog::from_json(
@@ -464,9 +505,13 @@ mod tests {
                 {"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"white","move_cost":2},
                 {"type":"effect_type","id":"cold_ward","name":["Ward Against Cold"],
                  "base_mods":{"temp_min":[1]}},
+                {"type":"effect_type","id":"arcana_evil_mimic_active","max_duration":"4 s"},
                 {"type":"TOOL","id":"moonstone_fang_on","name":"moonstone fang",
                  "symbol":"!","color":"cyan","weight":"100 g","volume":"100 ml",
-                 "relic_data":{"passive_effects":[{"conditions":["WIELD"],"ench_effects":[{"effect":"cold_ward","intensity":1}]}]}}
+                 "relic_data":{"passive_effects":[{"conditions":["WIELD"],"ench_effects":[
+                     {"effect":"cold_ward","intensity":1},
+                     {"effect":"arcana_evil_mimic_active","intensity":1}
+                 ]}]}}
             ])
             .to_string(),
         )
@@ -487,5 +532,45 @@ mod tests {
             relic_name(Language::En, &data, "cold_ward", 1),
             "Ward Against Cold"
         );
+    }
+
+    /// What: `extra_spell_effects` exposes active timed spell effects (like
+    /// `invisibility`) with localized names and duration while filtering hidden
+    /// timers and duplicates (#536).
+    /// Why: `@` `EFFECTS` and TUI `@ -> E` previously omitted `spell_effects()`.
+    /// How: load `data/json` with `MagicalNights` spell progression, learn
+    /// `invisibility`, restore a timed effect into `magic.progression.effects`,
+    /// and assert `extra_spell_effects` and `relic_name` return it.
+    #[test]
+    fn spell_effect_is_exposed_with_duration_and_display_name() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut data = crt_core::Catalog::load(&root.join("json")).unwrap();
+        let pack = root.join("mods/MagicalNights");
+        data.load_spells(&pack.join("Spells")).unwrap();
+        data.enable_spell_progression(&pack).unwrap();
+        let spec: crt_core::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let mut w =
+            crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 })
+                .unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.set_survivor(crt_core::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_magic(8, &[("invisibility", 0)]).unwrap();
+        let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        snap["magic"]["progression"]["effects"] = serde_json::json!([
+            {"spell":"invisibility","level":0,"seconds":10,"intensity":1}
+        ]);
+        let snap = serde_json::from_value(snap).unwrap();
+        w.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        let extra = extra_spell_effects(&w, &data);
+        assert_eq!(extra, vec![("invisibility", 1, 10)]);
+        assert_eq!(
+            relic_name(Language::En, &data, "invisibility", 1),
+            "Invisible"
+        );
+        assert_eq!(relic_name(Language::En, &data, "zapped", 1), "Zapped");
+        assert_eq!(relic_name(Language::Ko, &data, "zapped", 1), "감전됨");
     }
 }

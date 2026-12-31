@@ -574,3 +574,88 @@ fn memorial_excludes_broken_limbs_from_fatal_and_uses_perceived_pain() {
         }
     }
 }
+
+/// What: two distinct deaths sharing identical `elapsed_moves`, position,
+/// equipment, and kills produce distinct memorial filenames when their
+/// survivor name, campaign time, or calendar differs, while repeating or
+/// reloading the exact same death writes no duplicate (#335).
+/// Why: `identity()` previously omitted `seconds_played`, calendar, zone,
+/// survivor name, and ending state, causing a second survivor's portal
+/// sacrifice to be dropped silently.
+/// How: write memorials from BN imports with identical `elapsed_moves` into
+/// one shared directory — differing by name+time, then by time alone — and
+/// assert repeating and reloading the first death writes no extra file.
+#[test]
+fn memorial_keeps_distinct_survivors_sharing_elapsed_moves() {
+    let mine_import = |name: &str, turn: u64, calendar_start: u64, game_start: u64| {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let (data, maps) = checkout();
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("crt-mine-335-{}-{n}", std::process::id()));
+        fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+        let character = json!({
+            "turn": turn,
+            "calendar_start": calendar_start,
+            "game_start": game_start,
+            "player": {"id": 1, "name": name, "abs_pos": [-7, -7, 0],
+                "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+                "worn": [{"typeid": "backpack"}], "inv": [{"typeid": "board_trap"}]}
+        });
+        let map = json!([{"version": 30, "coordinates": [-1, -1, 0], "terrain": [["t_floor", 144]],
+            "traps": [[6, 5, "tr_landmine_buried"]], "radiation": [0, 144]}]);
+        let path = root.join("test.sav");
+        fs::write(&path, format!("# version 30\n{character}")).unwrap();
+        fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+        let save = BnSave::load_world(&path, data).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        let mut mission = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(40),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let setup = compat::Options::default()
+            .setup(data, None, Some(save))
+            .unwrap();
+        compat::activate(&mut mission, data, setup, &[]).unwrap();
+        Session::new(mission)
+    };
+
+    let dir = Dir::new();
+    let mut first = mine_import("a", 90_000, 3_600, 7_200);
+    first.set_export_dir(Some(&dir.0));
+    first.set_export_language(Language::En);
+    die(&mut first);
+    assert_eq!(dir.files().len(), 1);
+
+    // Repeating and reloading the exact same death writes no duplicate file.
+    first.leave_memorial();
+    let mut first_reload = reload(&first);
+    first_reload.set_export_dir(Some(&dir.0));
+    first_reload.leave_memorial();
+    assert_eq!(dir.files().len(), 1);
+
+    let mut second = mine_import("b", 183_000, 3_600, 10_200);
+    second.set_export_dir(Some(&dir.0));
+    second.set_export_language(Language::En);
+    die(&mut second);
+    assert_eq!(
+        second.mission.world.elapsed_moves(),
+        first.mission.world.elapsed_moves()
+    );
+    assert_eq!(dir.files().len(), 2, "{:?}", dir.files());
+
+    // Even with the same survivor name, a different played time stays distinct.
+    let mut third = mine_import("a", 183_000, 3_600, 7_200);
+    third.set_export_dir(Some(&dir.0));
+    third.set_export_language(Language::En);
+    die(&mut third);
+    assert_eq!(
+        third.mission.world.elapsed_moves(),
+        first.mission.world.elapsed_moves()
+    );
+    assert_eq!(dir.files().len(), 3, "{:?}", dir.files());
+}

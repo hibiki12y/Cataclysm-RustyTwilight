@@ -85,6 +85,7 @@ const RELEASES: &[(&str, u16)] = &[
     ("0.265.0", 58),
     ("0.266.0", 59),
     ("0.267.0", 60),
+    ("0.268.0", 61),
 ];
 
 /// The rules a game started with. Worlds, imports and campaigns of 0.206.0
@@ -115,6 +116,11 @@ impl Wave {
     /// Whether this wave enables wild monsters hunting shelter residents.
     pub fn hunts_residents(self) -> bool {
         self.reaches(super::gates::COMBAT_RESIDENT_TARGETS)
+    }
+
+    /// Whether explicit CLI `--campaign --scenario` enables `map_start`.
+    pub fn applies_cli_scenario_start(self) -> bool {
+        self.reaches(super::gates::W_CLI_SCENARIO_MAP_START)
     }
 }
 

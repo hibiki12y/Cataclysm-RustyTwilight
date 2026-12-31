@@ -330,3 +330,52 @@ fn a_new_soldier_layers_gloves_while_released_rules_keep_one_slot() {
         assert_eq!(swapped, crt.replay(&["--load", SAVE, "--replay", ""]));
     }
 }
+
+/// Explicit CLI `--campaign --scenario` launches enable `map_start` in the
+/// open wave so `heli_crash` applies crash injuries and `mx_helicopter`, while
+/// earlier `--rules` keep `map_start: false`. Setup: seed 42 `mili_pilot` at
+/// `sloc_field` via `Sandbox::new`.
+#[test]
+fn cli_campaign_scenario_enables_map_start_and_heli_crash_injuries() {
+    let crt = Sandbox::new("");
+    let args = [
+        "--campaign",
+        "--freeform",
+        "--seed",
+        "42",
+        "--scenario",
+        "heli_crash",
+        "--profession",
+        "mili_pilot",
+        "--start-location",
+        "sloc_field",
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ];
+    let old = crt.replay(&[&["--rules", "0.264.0"], &args[..]].concat());
+    let old_slot: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(old_slot["game"]["character"]["map_start"], Value::Null);
+    assert!(old_slot["game"]["state"]["world"]["injuries"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["hp"] == p["max_hp"]));
+    let _ = old;
+
+    let current = crt.replay(&args);
+    let slot: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(slot["game"]["character"]["map_start"], true);
+    let injured = slot["game"]["state"]["world"]["injuries"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["hp"].as_u64() < p["max_hp"].as_u64());
+    assert!(
+        injured,
+        "expected HELI_CRASH injuries: {}",
+        slot["game"]["state"]["world"]["injuries"]
+    );
+    assert_eq!(current, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

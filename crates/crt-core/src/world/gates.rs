@@ -67,9 +67,10 @@
 // Release 0.264.0 ended at 7b02a0f7dba3d73491f935ab575fe95930b73220.
 // Release 0.265.0 ended at 3cdc5361a972f8bfdd3e9705cfd9c38b876ab5d8.
 // Release 0.266.0 ended at d8596d8fab9f7fdc3ea67ce9bafea9e4eb6aa7ab.
+// Release 0.267.0 ended at e5049f07421917f9e9aa0881d44921e575741398.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 60;
+pub const OPEN: u16 = 61;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -256,7 +257,7 @@ pub const ITEMS_RECIPE_LEARNING: u16 = 3; // I27
 pub const ITEMS_RELIC_ACTIVE: u16 = 3; // I14, X03
 pub const ITEMS_ACTIVE_RELIC_TOOLS: u16 = 52; // #515 allow activating active relics/tool armors
 pub const ITEMS_RELIC_PASSIVE_GRANTS: u16 = 3; // I14
-pub const ITEMS_RELIC_MUTATIONS_LISTED: u16 = OPEN; // #534 include relic-granted mutations in World::mutations()
+pub const ITEMS_RELIC_MUTATIONS_LISTED: u16 = 60; // #534 include relic-granted mutations in World::mutations()
 pub const ITEMS_RELIC_PASSIVE_SUMS: u16 = 3; // I14
 pub const ITEMS_RUNNING_EFFECTS: u16 = 3; // I01
 pub const ITEMS_SALVAGE: u16 = 3; // I25
@@ -534,6 +535,7 @@ pub const W_SRCF_NEIGHBOR_CONTROL: u16 = 54; // find and prepare sarcophagus ele
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
+pub const W_CLI_SCENARIO_MAP_START: u16 = OPEN; // enable map_start when CLI --campaign passes --scenario (#535)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)
@@ -542,6 +544,7 @@ pub const W_NECROPOLIS_CLEARANCE: u16 = 55; // CPT/SFC clearance works in standa
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)
+pub const W_TRIFFID_HEART_NOTICE: u16 = OPEN; // #485 triffid heart crumble notice + destroys_triffid_grove stat
 pub const W_SCOUTED_PRUNE: u16 = 34; // prune orphaned scouted edge memory when empty air floors are dropped (#339)
 pub const W_SPAWN_NO_FLOOR: u16 = 41; // keep non-flying generated monsters off NO_FLOOR and behind walls (#396)
 pub const W_MONSTER_SIGHT_SHADOWCAST: u16 = 42; // match can_see_monster to gaze shadowcast and clairvoyance (#363)
@@ -553,6 +556,6 @@ pub const W_NATIVE_LEGACY_BASEMENT: u16 = 43; // one-way native ascent from base
 pub const W_NATIVE_MANHOLE_LADDER: u16 = 43; // native t_ladder_up lifts closed t_manhole_cover above it (#423)
 pub const W_NEUTRAL_STAIR_PUSH: u16 = 57; // push past neutral non-following monsters on stairs (#481)
 pub const W_SWIM_UP_WATER_CUBE: u16 = 47; // native swim up from WATER_CUBE to WATER_CUBE/DEEP_WATER (#412)
-pub const W_UNPAIRED_STAIR_ONE_WAY: u16 = OPEN; // confirm one-way travel across unpaired native stairs/ladders (#477)
+pub const W_UNPAIRED_STAIR_ONE_WAY: u16 = 60; // confirm one-way travel across unpaired native stairs/ladders (#477)
 pub const W_MICROLAB_CONNECTOR_ROTATION: u16 = 52; // rotate microlab_generic_surface_connector to match surface entrance (#506)
 pub const W_SUBMERGED_BEDS: u16 = 54; // mobility.rs, settlement.rs, floors.rs: treat BN stubbed bed terrains as WATER_CUBE / SALT_WATER (#489, #490)
