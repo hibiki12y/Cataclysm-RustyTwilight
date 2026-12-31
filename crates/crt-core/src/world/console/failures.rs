@@ -130,6 +130,7 @@ impl World<'_> {
     pub(in crate::world) fn shock_proof(&self) -> bool {
         self.spell_immune(DamageType::Electric)
             || self.implant_immunity(DamageType::Electric)
+            || self.effect_immunity(DamageType::Electric)
             || self.worn_armor_ids().any(|id| {
                 self.instance(id)
                     .and_then(|item| self.item_definition(item.kind))

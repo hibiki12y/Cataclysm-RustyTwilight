@@ -310,7 +310,7 @@ impl World<'_> {
     }
 
     fn fall_damage(&mut self, part: BodyPart, foot: bool, raw: u16) -> u16 {
-        if raw == 0 {
+        if raw == 0 || self.effect_feather_fall() {
             return 0;
         }
         let mut unit = DamageUnit {

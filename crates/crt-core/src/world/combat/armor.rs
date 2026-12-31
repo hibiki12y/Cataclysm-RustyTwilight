@@ -263,7 +263,10 @@ impl World<'_> {
         rolls: &mut Random,
         covered: impl Fn(crate::ArmorStats, Option<Side>) -> Option<u8>,
     ) -> Absorbed {
-        if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
+        if self.spell_immune(unit.kind)
+            || self.implant_immunity(unit.kind)
+            || self.effect_immunity(unit.kind)
+        {
             unit.amount = 0;
             return Absorbed {
                 added: 0,
