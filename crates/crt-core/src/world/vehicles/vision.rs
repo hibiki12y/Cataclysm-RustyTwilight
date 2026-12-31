@@ -134,6 +134,8 @@ pub(in crate::world) struct VehicleSight {
     footprints: BTreeMap<u32, Vec<u32>>,
     /// Former tile indices of vehicles that moved or turned since `observe()`.
     pub(in crate::world) moved_from: BTreeMap<u32, Vec<u32>>,
+    /// Former `(zone, vehicle_id, tiles)` for vehicles that left their zone.
+    pub(in crate::world) departed: Vec<(String, u32, Vec<u32>)>,
 }
 
 impl VehicleSight {
@@ -182,6 +184,7 @@ impl World<'_> {
         let height = self.map.height();
         let active = self.active_zone();
         let track_moved = self.in_wave(crate::world::gates::W_VEHICLE_HULL_MEM);
+        let track_departed = self.in_wave(crate::world::gates::W_VEHICLE_TRANSFER_MEM);
         let mut sight = VehicleSight {
             zone: active.to_owned(),
             width,
@@ -194,6 +197,7 @@ impl World<'_> {
             lanterns: self.lanterns(active),
             footprints: BTreeMap::new(),
             moved_from: BTreeMap::new(),
+            departed: Vec::new(),
         };
         let data = &fleet.data;
         for v in self.vehicles().filter(|v| v.zone == active) {
@@ -270,16 +274,75 @@ impl World<'_> {
         }
         let fleet = self.fleet.as_mut().expect("enabled");
         let old = std::mem::replace(&mut fleet.sight, sight);
-        if track_moved && old.zone == fleet.sight.zone {
-            let mut moved = old.moved_from;
-            for (vid, old_tiles) in old.footprints {
-                if let Some(new_tiles) = fleet.sight.footprints.get(&vid) {
-                    if old_tiles != *new_tiles {
-                        moved.entry(vid).or_default().extend(old_tiles);
+        if track_moved {
+            let mut moved = BTreeMap::new();
+            let mut departed = old.departed;
+            if old.zone == fleet.sight.zone {
+                moved = old.moved_from;
+                for (vid, old_tiles) in old.footprints {
+                    match fleet.sight.footprints.get(&vid) {
+                        Some(new_tiles) if old_tiles != *new_tiles => {
+                            moved.entry(vid).or_default().extend(old_tiles);
+                        }
+                        None if track_departed
+                            && fleet
+                                .state
+                                .vehicles
+                                .iter()
+                                .any(|v| v.id == vid && v.zone != old.zone) =>
+                        {
+                            let mut tiles = old_tiles;
+                            if let Some(prev) = moved.remove(&vid) {
+                                tiles.extend(prev);
+                            }
+                            departed.push((old.zone.clone(), vid, tiles));
+                        }
+                        _ => {}
+                    }
+                }
+                if track_departed {
+                    let left: Vec<_> = moved
+                        .keys()
+                        .copied()
+                        .filter(|&vid| {
+                            fleet
+                                .state
+                                .vehicles
+                                .iter()
+                                .any(|v| v.id == vid && v.zone != old.zone)
+                        })
+                        .collect();
+                    for vid in left {
+                        if let Some(tiles) = moved.remove(&vid) {
+                            departed.push((old.zone.clone(), vid, tiles));
+                        }
+                    }
+                }
+            } else if track_departed {
+                let mut left: BTreeMap<u32, Vec<u32>> = old.moved_from;
+                for (vid, old_tiles) in old.footprints {
+                    if fleet
+                        .state
+                        .vehicles
+                        .iter()
+                        .any(|v| v.id == vid && v.zone != old.zone)
+                    {
+                        left.entry(vid).or_default().extend(old_tiles);
+                    }
+                }
+                for (vid, tiles) in left {
+                    if fleet
+                        .state
+                        .vehicles
+                        .iter()
+                        .any(|v| v.id == vid && v.zone != old.zone)
+                    {
+                        departed.push((old.zone.clone(), vid, tiles));
                     }
                 }
             }
             fleet.sight.moved_from = moved;
+            fleet.sight.departed = departed;
         }
         self.bump_topology_epoch();
         self.invalidate_visibility();
@@ -298,6 +361,19 @@ impl World<'_> {
             .footprints
             .get(&id)
             .map(Vec::as_slice)
+    }
+
+    pub(in crate::world) fn has_departed_vehicle_tiles(&self) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| !f.sight.departed.is_empty())
+    }
+
+    pub(in crate::world) fn take_departed_vehicle_tiles(&mut self) -> Vec<(String, u32, Vec<u32>)> {
+        self.fleet
+            .as_mut()
+            .map(|f| std::mem::take(&mut f.sight.departed))
+            .unwrap_or_default()
     }
 
     pub(in crate::world) fn take_moved_vehicle_tiles(&mut self) -> BTreeMap<u32, Vec<u32>> {
