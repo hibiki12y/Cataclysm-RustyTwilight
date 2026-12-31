@@ -41,6 +41,46 @@ enum Brood {
     Split { speed: u16, side: Side },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum BlobMorph {
+    #[serde(rename = "mon_blob_small")]
+    Small,
+    #[serde(rename = "mon_blob")]
+    Regular,
+    #[serde(rename = "mon_blob_large")]
+    Large,
+}
+
+impl BlobMorph {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "mon_blob_small" => Some(Self::Small),
+            "mon_blob" => Some(Self::Regular),
+            "mon_blob_large" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Small => "mon_blob_small",
+            Self::Regular => "mon_blob",
+            Self::Large => "mon_blob_large",
+        }
+    }
+}
+
+/// Swarm morph or speed change recorded on a dead blob parent whose living
+/// `SwarmState` is no longer present in the snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwarmParent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    morph: Option<BlobMorph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    speed: Option<u16>,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Birth {
@@ -49,6 +89,8 @@ pub(super) struct Birth {
     center: Point,
     brood: Brood,
     sites: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swarm: Option<SwarmParent>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -225,7 +267,12 @@ impl Population {
         self.broods.iter().any(|birth| birth.parent == slot)
     }
 
-    pub(super) fn validate_parents(&self, world: &World<'_>, now: u64) -> Result<()> {
+    pub(super) fn validate_parents(
+        &self,
+        world: &World<'_>,
+        now: u64,
+        swarm_enabled: bool,
+    ) -> Result<()> {
         let mut parents = BTreeSet::new();
         for (i, birth) in self.broods.iter().enumerate() {
             let slot = birth.parent;
@@ -238,6 +285,39 @@ impl Population {
                 .visitors
                 .get(&slot)
                 .map_or_else(|| self.born(slot), |v| v.born);
+            let brood = if let Some(change) = birth.swarm {
+                ensure!(
+                    swarm_enabled && (change.morph.is_some() || change.speed.is_some()),
+                    "invalid offspring parent"
+                );
+                let mut transformed = parent.clone();
+                if let Some(morph) = change.morph {
+                    let parent_def = parent.definition.context("invalid offspring parent")?;
+                    ensure!(
+                        crate::world::tactics::swarm::can_morph_to_blob(parent_def),
+                        "invalid offspring parent"
+                    );
+                    let def = world
+                        .map
+                        .catalog()
+                        .monster_definition(morph.id())
+                        .context("invalid offspring parent")?;
+                    transformed.transform(def);
+                }
+                if let Some(speed) = change.speed {
+                    ensure!(
+                        speed > 0
+                            && transformed
+                                .definition
+                                .is_some_and(|d| d.species.contains("BLOB")),
+                        "invalid offspring parent"
+                    );
+                    transformed.stats.speed = speed;
+                }
+                Brood::of(&transformed, birth.at)
+            } else {
+                Brood::of(parent, birth.at)
+            };
             ensure!(
                 parents.insert(slot)
                     && (born..=now).contains(&birth.at)
@@ -249,7 +329,7 @@ impl Population {
                             .as_ref()
                             .map_or(true, |body| body.position == birth.center
                                 && body.died_at == birth.at))
-                    && Brood::of(parent, birth.at) == Some(birth.brood),
+                    && brood == Some(birth.brood),
                 "invalid offspring parent"
             );
         }
@@ -315,6 +395,14 @@ impl<'a> World<'a> {
         let Some(brood) = Brood::of(actor, self.elapsed_moves) else {
             return Ok(pending);
         };
+        let swarm = matches!(brood, Brood::Split { .. })
+            .then(|| actor.timers.state.swarm.as_deref())
+            .flatten()
+            .and_then(|s| {
+                let morph = s.morph.as_deref().and_then(BlobMorph::from_id);
+                let speed = s.speed;
+                (morph.is_some() || speed.is_some()).then_some(SwarmParent { morph, speed })
+            });
         let id = self.active_zone();
         let mut birth = Birth {
             at: self.elapsed_moves,
@@ -322,6 +410,7 @@ impl<'a> World<'a> {
             center: actor.position,
             brood,
             sites: 0,
+            swarm,
         };
         let mut rolls = birth.rolls(id, life.seed)?;
         let young = brood.roll(&mut rolls);

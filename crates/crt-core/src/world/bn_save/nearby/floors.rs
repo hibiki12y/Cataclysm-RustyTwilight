@@ -559,6 +559,7 @@ struct Landing {
     id: String,
     at: Point,
     aside: Option<(usize, Point)>,
+    lifts_cover: bool,
 }
 
 impl<'a> World<'a> {
@@ -583,7 +584,108 @@ impl<'a> World<'a> {
         initial.charger = z.charger;
         Ok(initial)
     }
+    fn legacy_house_above(&self, [x, y, z]: [i32; 3], p: Point) -> bool {
+        let omt = [
+            (x + i32::from(p.x)).div_euclid(24),
+            (y + i32::from(p.y)).div_euclid(24),
+            z,
+        ];
+        let Some(id) = self.scenario_terrain(omt) else {
+            return false;
+        };
+        let base = ["_north", "_east", "_south", "_west"]
+            .into_iter()
+            .find_map(|s| id.strip_suffix(s))
+            .unwrap_or(id);
+        matches!(base, "house_31" | "house_32")
+    }
+
+    fn legacy_surface_landing(&self, id: &str, zone_map: &Map<'_>, p: Point) -> bool {
+        let Some(c) = zone_map.at(p) else {
+            return false;
+        };
+        c.move_cost().is_some()
+            && !["DEEP_WATER", "NO_FLOOR", "LAVA", "GOES_UP", "GOES_DOWN"]
+                .iter()
+                .any(|f| crate::world::items::has_flag(c, f))
+            && self.vehicle_in_zone(id, p).is_none()
+            && (!self.is_riding() || self.can_ride_on(c))
+    }
+
+    fn closest_legacy_landing(
+        &self,
+        id: &str,
+        origin_abs: [i32; 3],
+        zone: &Map<'_>,
+    ) -> Option<Point> {
+        let origin = self.player;
+        let [ox, oy, oz] = origin_abs;
+        let target_omt = [
+            (ox + i32::from(origin.x)).div_euclid(24),
+            (oy + i32::from(origin.y)).div_euclid(24),
+            oz,
+        ];
+        let open = |p: Point| {
+            let p_omt = [
+                (ox + i32::from(p.x)).div_euclid(24),
+                (oy + i32::from(p.y)).div_euclid(24),
+                oz,
+            ];
+            p_omt == target_omt
+                && self.legacy_surface_landing(id, zone, p)
+                && self.npc_in_zone(id, p).is_none()
+                && self
+                    .zones
+                    .parked
+                    .get(id)
+                    .is_some_and(|z| !z.monsters.iter().any(|m| m.position == p))
+        };
+        if open(origin) {
+            return Some(origin);
+        }
+        let start = crate::overmap::Overmap::sector_of(origin);
+        let x0 = start.x * crate::overmap::SECTOR_SIZE;
+        let y0 = start.y * crate::overmap::SECTOR_SIZE;
+        let mut best = None;
+        let mut distance = u16::MAX;
+        for y in y0..y0
+            .saturating_add(crate::overmap::SECTOR_SIZE)
+            .min(zone.height())
+        {
+            for x in x0..x0
+                .saturating_add(crate::overmap::SECTOR_SIZE)
+                .min(zone.width())
+            {
+                let p = Point { x, y };
+                if !open(p) {
+                    continue;
+                }
+                let dx = x.abs_diff(origin.x);
+                let dy = y.abs_diff(origin.y);
+                let d = match self.distance {
+                    crate::Distance::Circular => {
+                        f64::from(dx * dx + dy * dy + 1).sqrt().round() as u16
+                    }
+                    crate::Distance::Square => dx.max(dy).max(1),
+                };
+                if d <= distance {
+                    distance = d;
+                    best = Some(p);
+                }
+            }
+        }
+        best
+    }
+
     fn native_passage(&self, dir: Vertical) -> Option<(String, Point)> {
+        let (id, at, lifts_cover) = self.native_passage_plan(dir)?;
+        if lifts_cover && self.is_riding() {
+            return None;
+        }
+        Some((id, at))
+    }
+
+    fn native_passage_plan(&self, dir: Vertical) -> Option<(String, Point, bool)> {
         self.map.native.as_ref()?;
         if self.is_riding()
             && (!self.native_mount_stairs_enabled()
@@ -603,18 +705,45 @@ impl<'a> World<'a> {
             .origin;
         let [x, y, _] = self.map.native.as_ref()?.origin;
         let z = self.level_coord()?.neighbor(dir)?.z;
-        let id = self.native_zone_name([x, y, i32::from(z)], start);
+        let dest_origin = [x, y, i32::from(z)];
+        let id = self.native_zone_name(dest_origin, start);
         let zone = self.zones.parked.get(&id)?;
-        let at = closest(&zone.map, self.player, dir.opposite(), self.distance)?;
+        let (at, lifts_cover) =
+            if let Some(at) = closest(&zone.map, self.player, dir.opposite(), self.distance) {
+                (at, false)
+            } else if dir == Vertical::Up
+                && self.in_wave(gates::W_NATIVE_MANHOLE_LADDER)
+                && self
+                    .map
+                    .at(self.player)
+                    .is_some_and(|c| c.terrain.id == "t_ladder_up")
+                && zone
+                    .map
+                    .at(self.player)
+                    .is_some_and(|c| c.terrain.id == "t_manhole_cover")
+            {
+                (self.player, true)
+            } else if dir == Vertical::Up
+                && z == 0
+                && self.in_wave(gates::W_NATIVE_LEGACY_BASEMENT)
+                && self.legacy_house_above(dest_origin, self.player)
+            {
+                (
+                    self.closest_legacy_landing(&id, dest_origin, &zone.map)?,
+                    false,
+                )
+            } else {
+                return None;
+            };
         if self.vehicle_in_zone(&id, at).is_some()
             || self.is_riding() && !self.can_ride_on(zone.map.at(at)?)
         {
             return None;
         }
-        Some((id, at))
+        Some((id, at, lifts_cover))
     }
     fn native_landing(&self, dir: Vertical) -> Option<Landing> {
-        let (id, at) = self.native_passage(dir)?;
+        let (id, at, lifts_cover) = self.native_passage_plan(dir)?;
         let zone = self.zones.parked.get(&id)?;
         if self.npc_in_zone(&id, at).is_some() {
             return None;
@@ -629,7 +758,12 @@ impl<'a> World<'a> {
         } else {
             None
         };
-        Some(Landing { id, at, aside })
+        Some(Landing {
+            id,
+            at,
+            aside,
+            lifts_cover,
+        })
     }
     fn stair_neighbors<'s>(&'s self, id: &'s str, at: Point) -> impl Iterator<Item = Point> + 's {
         let zone = &self.zones.parked[id];
@@ -649,7 +783,13 @@ impl<'a> World<'a> {
         self.native_landing(dir).is_some() || self.native_stair_bypass(dir).is_some()
     }
     pub fn travel_native(&mut self, dir: Vertical) -> Result<()> {
-        let Some(Landing { id, at, aside }) = self.native_landing(dir) else {
+        let Some(Landing {
+            id,
+            at,
+            aside,
+            lifts_cover,
+        }) = self.native_landing(dir)
+        else {
             return self.pass_stair_blocker(dir, None);
         };
         let mut next = self.clone();
@@ -661,14 +801,190 @@ impl<'a> World<'a> {
             // game::vertical_move spends no moves on an animal. The
             // landing can still trigger a trap or entangle the mount.
             next.transfer_mount(&id, None, at)?;
+            if lifts_cover {
+                next.push_off_manhole_cover(at)?;
+            }
             next.advance_travel(0)?;
         } else {
             let cost = self.elapsed_cost(MOVES_PER_TURN);
             next.enter_zone_at(&id, None, at)?;
+            if lifts_cover {
+                next.push_off_manhole_cover(at)?;
+            }
             next.advance_time(cost)?;
             next.follow_trail();
         }
         *self = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::checkout, map::NativeFloor, overmap::ScenarioStart, Cell, MapLibrary,
+        Survivor, Wave,
+    };
+
+    fn scenario_basement(seed: u64, wave: Wave) -> Result<(World<'static>, &'static MapLibrary)> {
+        let (data, maps) = checkout();
+        let characters = data.character_catalog()?;
+        let start = ScenarioStart {
+            seed,
+            location: characters.start_location("sloc_basement_game").unwrap(),
+            bordered: false,
+            map_extra: None,
+            survivor: Survivor::new(data),
+            wave,
+        };
+        let (mut world, _) = World::new_scenario(data, maps, start)?;
+        world.clear_starting_monsters(world.player())?;
+        Ok((world, maps))
+    }
+
+    fn find_up_stair(world: &World<'_>) -> Point {
+        let here = world.player();
+        squares()
+            .filter(|&p| world.map.at(p).is_some_and(|c| Vertical::Up.available(c)))
+            .min_by_key(|p| p.x.abs_diff(here.x) + p.y.abs_diff(here.y))
+            .expect("basement up stair")
+    }
+
+    /// Reproduces #433: `sloc_basement_game` starts below `house_31`/`house_32`
+    /// with no surface down-stair. Current wave allows safe one-way ascent to
+    /// the house above (and reload), while pre-gate waves keep refusing ascent.
+    #[test]
+    fn legacy_game_room_basement_ascends_one_way_in_current_wave() -> Result<()> {
+        for seed in [77_u64, 42, 104, 301, 35] {
+            let (mut w, maps) = scenario_basement(seed, Wave::CURRENT)?;
+            w.player = find_up_stair(&w);
+            w.draw_native_floor(maps, Vertical::Up)?;
+            assert!(
+                w.can_travel_native(Vertical::Up),
+                "seed {seed} should ascend from game room basement"
+            );
+            w.travel_native(Vertical::Up)?;
+            assert_eq!(w.elevation(), 0, "seed {seed}");
+            let landing = w.map.at(w.player()).expect("landing cell");
+            assert!(landing.move_cost().is_some(), "seed {seed} walkable");
+            assert!(
+                !w.can_travel_native(Vertical::Down),
+                "seed {seed} house_31/32 remains ascent-only"
+            );
+            let snap = w.snapshot()?;
+            let (mut fresh, fresh_maps) = scenario_basement(seed, Wave::CURRENT)?;
+            fresh.redraw_native_areas(&snap, fresh_maps)?;
+            let base = fresh.clone();
+            fresh.restore_snapshot(&snap, |id| {
+                if id == "valley" {
+                    Ok(base.clone())
+                } else {
+                    base.native_source(id)
+                }
+            })?;
+            assert_eq!((fresh.elevation(), fresh.player()), (0, w.player()));
+        }
+
+        // Pre-gate wave keeps the previous refusal intact.
+        let (mut old, maps) = scenario_basement(77, Wave::of_release("0.245.0").unwrap())?;
+        old.player = find_up_stair(&old);
+        old.draw_native_floor(maps, Vertical::Up)?;
+        assert!(!old.can_travel_native(Vertical::Up));
+        assert!(old.travel_native(Vertical::Up).is_err());
+        Ok(())
+    }
+
+    fn ladder_under_cover(top: &str, bottom: &str, wave: Wave) -> Result<World<'static>> {
+        let data = crate::catalog::checkout::data();
+        let make_map = |z: i32, tile: &str| {
+            let mut cells = vec![
+                Cell {
+                    terrain: data.terrain("t_floor").unwrap(),
+                    furniture: None,
+                };
+                usize::from(SIDE) * usize::from(SIDE)
+            ];
+            let p = Point { x: 60, y: 60 };
+            cells[usize::from(p.y) * usize::from(SIDE) + usize::from(p.x)].terrain =
+                data.terrain(tile).unwrap();
+            let mut map = Map::from_cells(data, SIDE, SIDE, cells);
+            map.set_elevation(z as i8);
+            let mut connections = [0_u128; 6];
+            let bit = 1_u128 << (60 / 24 * 5 + 60 / 24);
+            if z < 0 {
+                connections[1] = bit;
+            } else {
+                connections[0] = bit;
+            }
+            map.native = Some(std::sync::Arc::new(NativeFloor {
+                origin: [0, 0, z],
+                saved: (1_u128 << 100) - 1,
+                connections,
+                offsets: Default::default(),
+                sky: Default::default(),
+                bare: Default::default(),
+                sites: Default::default(),
+            }));
+            map
+        };
+        let at = Point { x: 60, y: 60 };
+        let mut lower = World::new(make_map(-1, bottom), at)?;
+        lower.enable_wave(wave)?;
+        lower.enable_settlement(crate::Calendar::default())?;
+        let upper = World::above_ground(make_map(0, top), at)?;
+        lower.change_zone("bn/0", Some(upper), None)?;
+        lower.change_zone("valley", None, None)?;
+        Ok(lower)
+    }
+
+    /// Reproduces #423: ascending a `t_ladder_up` directly below a closed
+    /// `t_manhole_cover` lifts the cover aside into `t_manhole` and drops
+    /// `manhole_cover`, allowing return descent. Pre-gate waves keep refusing.
+    #[test]
+    fn native_ladder_pushes_open_manhole_cover_in_current_wave() -> Result<()> {
+        let mut w = ladder_under_cover("t_manhole_cover", "t_ladder_up", Wave::CURRENT)?;
+        assert!(w.can_travel_native(Vertical::Up));
+        w.travel_native(Vertical::Up)?;
+        assert_eq!(w.elevation(), 0);
+        assert_eq!(w.map.at(w.player()).unwrap().terrain.id, "t_manhole");
+        let cover_items: u32 = squares()
+            .flat_map(|p| w.items_at(p))
+            .filter(|&(k, _)| w.item_id(*k) == "manhole_cover")
+            .map(|(_, c)| c)
+            .sum();
+        assert_eq!(cover_items, 1);
+        let snap = w.snapshot()?;
+        let base = ladder_under_cover("t_manhole_cover", "t_ladder_up", Wave::CURRENT)?;
+        let mut reloaded = base.clone();
+        reloaded.restore_snapshot(&snap, |id| {
+            if id == "valley" {
+                Ok(base.clone())
+            } else {
+                base.native_source(id)
+            }
+        })?;
+        assert_eq!(
+            reloaded.map.at(reloaded.player()).unwrap().terrain.id,
+            "t_manhole"
+        );
+        assert!(w.can_travel_native(Vertical::Down));
+        w.travel_native(Vertical::Down)?;
+        assert_eq!(w.elevation(), -1);
+
+        // Pre-gate wave keeps the previous refusal intact.
+        let mut old = ladder_under_cover(
+            "t_manhole_cover",
+            "t_ladder_up",
+            Wave::of_release("0.245.0").unwrap(),
+        )?;
+        assert!(!old.can_travel_native(Vertical::Up));
+        assert!(old.travel_native(Vertical::Up).is_err());
+
+        // `t_stairs_up` does not lift a manhole cover.
+        let mut stairs = ladder_under_cover("t_manhole_cover", "t_stairs_up", Wave::CURRENT)?;
+        assert!(!stairs.can_travel_native(Vertical::Up));
+        assert!(stairs.travel_native(Vertical::Up).is_err());
         Ok(())
     }
 }

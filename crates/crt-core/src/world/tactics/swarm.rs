@@ -71,6 +71,14 @@ pub(in crate::world) fn is_allowed_morph(id: &str) -> bool {
     )
 }
 
+/// Whether `FORMBLOB` can turn `def` into a blob (existing blob or edible flesh/veggy/iflesh).
+pub(in crate::world) fn can_morph_to_blob(def: &MonsterDefinition) -> bool {
+    def.species.contains("BLOB")
+        || def.combat.materials.contains("flesh")
+        || def.combat.materials.contains("veggy")
+        || def.combat.materials.contains("iflesh")
+}
+
 /// Per-monster state for swarm coordination (`ai_controlled` by a brain blob),
 /// species morphs, and speed changes from `FORMBLOB`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -1196,5 +1204,165 @@ mod tests {
             assert_eq!(done != Performed::No, hatches, "{ants}");
             assert_eq!(w.monsters().len(), 1 + ants + usize::from(hatches));
         }
+    }
+
+    /// Reproduces #399: killing a `mon_gracke` morphed into `mon_blob_small`
+    /// by `FORMBLOB` (and a fed `mon_blob_small`) must produce reloadable
+    /// checkpoints, while tampered parent records stay rejected.
+    #[test]
+    fn transformed_and_fed_blob_splits_restore_and_reject_tampering() {
+        let make = |kind: &str, hp: u16, speed: Option<u16>, wave: Wave| {
+            let mut w = arena_of(wave, 12, 12);
+            w.enable_death_effects().unwrap();
+            w.enable_death_spawns().unwrap();
+            w.spawn_monster(Point { x: 5, y: 5 }, kind).unwrap();
+            w.zombies[0].hp = hp;
+            if let Some(speed) = speed {
+                w.zombies[0].stats.speed = speed;
+            }
+            w
+        };
+
+        // Case 1: `mon_gracke` morphed into `mon_blob_small` via `FORMBLOB`,
+        // then killed to split into two offspring.
+        let mut w = make("mon_gracke", 1, Some(1), Wave::CURRENT);
+        w.spawn_monster(Point { x: 6, y: 5 }, "mon_gelatin")
+            .unwrap();
+        let gracke_slot = w.zombies[0].slot();
+        let gel_slot = w.zombies[1].slot();
+        let mut morphed = false;
+        for _ in 0..32 {
+            let _ = run_attack(&mut w, &FORMBLOB, gel_slot, None);
+            let idx = w.monster_index(gracke_slot).unwrap();
+            if w.zombies[idx].kind.id() == BLOB_SMALL {
+                morphed = true;
+                break;
+            }
+        }
+        assert!(morphed, "expected FORMBLOB to morph mon_gracke");
+        let idx = w.monster_index(gracke_slot).unwrap();
+        assert!(w.kill_monster(idx));
+        let children: Vec<_> = w
+            .zombies
+            .iter()
+            .filter(|m| m.kind.id() == BLOB_SMALL)
+            .collect();
+        assert_eq!(children.len(), 2, "transformed small blob should split");
+        let mut base = make("mon_gracke", 1, Some(1), Wave::CURRENT);
+        base.spawn_monster(Point { x: 6, y: 5 }, "mon_gelatin")
+            .unwrap();
+        let saved = w.snapshot().expect("snapshot after split");
+        let restored = restore_from(base.clone(), &w);
+        assert_eq!(
+            restored
+                .zombies
+                .iter()
+                .filter(|m| m.kind.id() == BLOB_SMALL)
+                .count(),
+            2
+        );
+
+        // Tampered parent records must still fail with `invalid offspring parent`.
+        let json = serde_json::to_value(&saved).unwrap();
+        let expect_reject = |mut val: serde_json::Value, label: &str| {
+            let snap = serde_json::from_value(val.take()).unwrap();
+            let err = base
+                .clone()
+                .restore_snapshot(&snap, |_| anyhow::bail!("no other zones"))
+                .unwrap_err();
+            assert_eq!(
+                err.root_cause().to_string(),
+                "invalid offspring parent",
+                "{label}"
+            );
+        };
+        let mut stripped = json.clone();
+        stripped["lifecycle"]["zones"]["valley"]["broods"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("swarm");
+        expect_reject(stripped, "missing swarm metadata");
+        let mut bad_speed = json.clone();
+        bad_speed["lifecycle"]["zones"]["valley"]["broods"][0]["swarm"]["speed"] =
+            serde_json::json!(0);
+        expect_reject(bad_speed, "zero swarm speed");
+        let mut empty_swarm = json.clone();
+        empty_swarm["lifecycle"]["zones"]["valley"]["broods"][0]["swarm"] = serde_json::json!({});
+        expect_reject(empty_swarm, "empty swarm metadata");
+        let mut speed_only = json.clone();
+        speed_only["lifecycle"]["zones"]["valley"]["broods"][0]["swarm"] =
+            serde_json::json!({"speed": 50});
+        expect_reject(speed_only, "speed override on non-blob parent");
+        let mut wrong_speed = json.clone();
+        wrong_speed["lifecycle"]["zones"]["valley"]["broods"][0]["brood"]["Split"]["speed"] =
+            serde_json::json!(99);
+        expect_reject(wrong_speed, "mismatched brood speed");
+        let mut wrong_brood = json.clone();
+        wrong_brood["lifecycle"]["zones"]["valley"]["broods"][0]["brood"] =
+            serde_json::json!("Worms");
+        expect_reject(wrong_brood, "mismatched brood kind");
+
+        // Pre-swarm wave must reject swarm metadata on offspring parent.
+        let mut old = make(
+            "mon_gracke",
+            1,
+            Some(1),
+            Wave::of_release("0.209.0").unwrap(),
+        );
+        old.spawn_monster(Point { x: 6, y: 5 }, "mon_gelatin")
+            .unwrap();
+        let snap = serde_json::from_value(json).unwrap();
+        assert!(old
+            .restore_snapshot(&snap, |_| anyhow::bail!("no other zones"))
+            .is_err());
+
+        // Non-edible robot parent cannot claim a blob morph.
+        let mut bot = make("mon_eyebot", 10, None, Wave::CURRENT);
+        let bot_snap = serde_json::to_value(bot.snapshot().unwrap()).unwrap();
+        let mut forged = bot_snap;
+        forged["lifecycle"]["zones"]["valley"]["changed"]["0"] = serde_json::json!({
+            "evolved": false,
+            "revivals": 0,
+            "dead": true,
+            "remains": null
+        });
+        let child_slot = crate::world::lifecycle::SlotRange::Offspring.start();
+        forged["lifecycle"]["zones"]["valley"]["changed"][child_slot.to_string()] = serde_json::json!({
+            "evolved": false,
+            "revivals": 0,
+            "dead": true,
+            "remains": null
+        });
+        forged["lifecycle"]["zones"]["valley"]["broods"] = serde_json::json!([{
+            "at": 0,
+            "parent": 0,
+            "center": {"x": 5, "y": 5},
+            "brood": {"Split": {"speed": 50, "side": "Wild"}},
+            "sites": 1,
+            "swarm": {"morph": "mon_blob_small"}
+        }]);
+        forged["zones"][0]["monsters"] = serde_json::json!([]);
+        let snap = serde_json::from_value(forged).unwrap();
+        let err = bot
+            .restore_snapshot(&snap, |_| anyhow::bail!("no other zones"))
+            .unwrap_err();
+        assert_eq!(
+            err.root_cause().to_string(),
+            "invalid offspring parent",
+            "robot parent cannot morph into blob"
+        );
+
+        // Case 2: native `mon_blob_small` fed to speed 55 via `FORMBLOB`, then killed.
+        let mut fed = make(BLOB_SMALL, 1, None, Wave::CURRENT);
+        fed.set_swarm_speed(0, 55);
+        assert!(fed.kill_monster(0));
+        assert_eq!(
+            fed.zombies
+                .iter()
+                .filter(|m| m.kind.id() == BLOB_SMALL)
+                .count(),
+            2
+        );
+        let _ = restore_from(make(BLOB_SMALL, 1, None, Wave::CURRENT), &fed);
     }
 }
