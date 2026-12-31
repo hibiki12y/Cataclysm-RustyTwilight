@@ -570,11 +570,14 @@ impl Language {
                 self.text("대격변 후 경과 일수", "Days since cataclysm")
             ),
             Goal::NativeReport => self.text("BN 목표 보고", "Report BN objective").into(),
-            Goal::Visit(map) => format!(
-                "{} {}",
-                self.text("방문", "Visit"),
-                self.named(data, crt_core::Named::OvermapTerrain, map)
-            ),
+            Goal::Visit(map) => {
+                let site = self.named(data, crt_core::Named::OvermapTerrain, map);
+                if self.korean() {
+                    format!("{site} 방문")
+                } else {
+                    format!("Visit {site}")
+                }
+            }
             Goal::Person {
                 action,
                 template,
