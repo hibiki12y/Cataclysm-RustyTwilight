@@ -56,9 +56,10 @@
 // Release 0.253.0 ended at 4565ece052d0b433f4e411b47fa74304428d781c.
 // Release 0.254.0 ended at d8288c6d56b174425ec48e010a0f7e7d4f831770.
 // Release 0.255.0 ended at 58e60cf207aa8b08e3d16178bab8cf0ee51e364b.
+// Release 0.256.0 ended at 83a99619d5e2517fa04f12a8d5e5271ab94714ff.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 49;
+pub const OPEN: u16 = 50;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -455,7 +456,7 @@ pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and
 pub const WAIT_ASKS: u16 = 3; // a disturbed wait asks whether to stop
 pub const WORK_ASKS: u16 = 3; // and so does other disturbed work
 pub const WORK_SPOTS: u16 = 4; // work stops at a new enemy in sight, however far
-pub const WORN_GUN: u16 = OPEN; // firing.rs, ammunition.rs: allow firing and reloading worn WORN_GUN gear (#227)
+pub const WORN_GUN: u16 = 49; // firing.rs, ammunition.rs: allow firing and reloading worn WORN_GUN gear (#227)
 pub const WAIT_DANGER_INTERRUPT: u16 = 3; // LP-BUG-06
 pub const W_ALARM: u16 = 3; // W18
 pub const W_ATLAS: u16 = 3; // W08
@@ -507,7 +508,7 @@ pub const W_SRCF_ELEVATOR_UNVISITED: u16 = 33; // draw unvisited z=-2 floor and 
 pub const W_SRCF_ELEVATOR_SOLID_INTERMEDIATE: u16 = 44; // skip unwalkable intermediate elevator floors (#432)
 pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
-pub const W_CHART_DEPTH: u16 = OPEN; // record z on underground charts and match linear OterMatch::Type shapes (#464)
+pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
