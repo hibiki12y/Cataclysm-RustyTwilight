@@ -130,7 +130,10 @@ impl World<'_> {
 
     /// Keep the record of an attack. Earlier campaigns have none of an attack
     /// by or on a resident or a vehicle.
-    pub(in crate::world) fn record_blow(&mut self, report: AttackReport) {
+    pub(in crate::world) fn record_blow(&mut self, mut report: AttackReport) {
+        if self.debug_god_mode() && report.defender == Combatant::Player {
+            report.cap_damage(0);
+        }
         let newer = [&report.attacker, &report.defender]
             .iter()
             .any(|who| matches!(who, Combatant::Resident(_) | Combatant::Vehicle(_)));

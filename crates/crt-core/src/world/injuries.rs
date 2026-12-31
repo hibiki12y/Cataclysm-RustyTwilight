@@ -1015,18 +1015,19 @@ impl World<'_> {
         self.reset_aim();
     }
 
-    /// Every body part at once, as the portal takes them.
+    /// Every body part at once, as the portal takes them. Intentional
+    /// self-sacrifice bypasses debug god mode (`#443`, BN `iexamine.cpp:8250-8253`).
     pub(super) fn give_up_life(&mut self) {
-        if self.debug_god_mode() {
-            return;
-        }
         if let Some(health) = &mut self.injuries {
             for (id, part) in BodyPart::MAIN.into_iter().zip(&mut health.parts) {
                 part.hp = 0;
                 part.fractured = !id.is_vital();
             }
         }
-        self.die_from_needs();
+        self.hp = 0;
+        self.take_work();
+        self.running = false;
+        self.reset_aim();
     }
 
     /// Restore every body part to full health and clear bleeding, fractures,
