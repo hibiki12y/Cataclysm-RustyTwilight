@@ -15,6 +15,7 @@ pub(super) mod payment;
 mod pets;
 pub use payment::VolunteerOpinion;
 mod restore;
+pub(super) use restore::RestoreFlags;
 pub(super) mod standing;
 pub(super) mod tracker;
 pub(super) mod tuition;
@@ -248,6 +249,7 @@ impl EventState {
         def: &MissionDefinition,
         faction: &str,
         name: &str,
+        standard_clearance: bool,
     ) -> Result<Option<Duty>> {
         let id = step.giver;
         let phase = step.phase;
@@ -277,7 +279,7 @@ impl EventState {
             }
             Phase::Accept => {
                 ensure!(
-                    self.variables.vault_offer(def),
+                    self.variables.vault_offer(def, standard_clearance),
                     "missing expedition clearance"
                 );
                 &def.events.start
@@ -464,6 +466,7 @@ impl World<'_> {
                 .and_then(|n| n.quest.as_ref())
                 .is_some_and(|q| q.native_uid.is_some() && q.id == super::native::JESSE_TWO)
             && self.near_free(self.player, 3).is_none();
+        let standard_clearance = self.in_wave(crate::world::gates::W_NECROPOLIS_CLEARANCE);
         let c = self.community.as_mut().expect("community");
         let Some(s) = &mut c.state.events else {
             return Ok(());
@@ -485,7 +488,7 @@ impl World<'_> {
                 && def.events.rewards.pet(phase).is_some())
             .then(|| n.zone.clone()),
         };
-        let duty = s.apply(&step, def, &n.faction, &n.name)?;
+        let duty = s.apply(&step, def, &n.faction, &n.name, standard_clearance)?;
         let physical = s.rewards.as_ref().map(|r| r.changes(&step, def));
         s.history.push(step);
         let script = match phase {

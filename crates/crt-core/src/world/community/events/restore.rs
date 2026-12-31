@@ -10,6 +10,11 @@ use std::{
     ops::RangeInclusive,
 };
 
+pub(in crate::world::community) struct RestoreFlags {
+    pub class_lessons: bool,
+    pub standard_clearance: bool,
+}
+
 fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc {
     let mut n = saved.clone();
     n.completed.clear();
@@ -71,8 +76,12 @@ impl State {
         starting_factions: &[&str],
         [initial_training, training]: [Option<&crate::character::Training>; 2],
         data: &crate::Catalog,
-        class_lessons: bool,
+        flags: RestoreFlags,
     ) -> Result<()> {
+        let RestoreFlags {
+            class_lessons,
+            standard_clearance,
+        } = flags;
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
             "mission event rule mismatch"
@@ -157,7 +166,7 @@ impl State {
                     .get(&event.mission)
                     .context("unknown vault job")?;
                 ensure!(
-                    topic.available(mission, resident, actors.iter()),
+                    topic.available(mission, resident, actors.iter(), standard_clearance),
                     "invalid expedition contact"
                 );
             }
@@ -381,7 +390,7 @@ impl State {
             {
                 n.earn(def.value)?;
             }
-            replay.apply(event, def, &faction, &n.name)?;
+            replay.apply(event, def, &faction, &n.name, standard_clearance)?;
             n.select_quest(slot)?;
         }
         readings.before(&mut replay, &mut last, now, &mut awards)?;

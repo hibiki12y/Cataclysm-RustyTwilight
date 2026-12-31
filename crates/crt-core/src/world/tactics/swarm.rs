@@ -844,7 +844,23 @@ pub(in crate::world) static RATKING: NamedAttack = NamedAttack {
             ..Plan::default()
         })
     },
-    perform: |world, _turn, _| {
+    perform: |world, turn, _| {
+        if world.in_wave(gates::COMBAT_RATKING_CURSE)
+            && find_actor(world, turn.slot)
+                .is_some_and(|i| dist(world.zombies[i].position, world.player) <= 10)
+            && world.map.catalog().effect_rule("rat").is_some()
+        {
+            let second = world.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+            let _ = world.dose_at(
+                crate::Dose {
+                    id: "rat",
+                    seconds: 180,
+                    part: None,
+                    intensity: 1,
+                },
+                second,
+            );
+        }
         let line = match world.combat.below(5) {
             0 => AttackText::new("\"너는... 오물이다...\"", "\"YOU… ARE FILTH…\""),
             1 => AttackText::new("\"해충... 해충이여...\"", "\"VERMIN… YOU ARE VERMIN…\""),
@@ -1364,5 +1380,56 @@ mod tests {
             2
         );
         let _ = restore_from(make(BLOB_SMALL, 1, None, Wave::CURRENT), &fed);
+    }
+
+    /// What: `RATKING` applies the 3-minute `rat` (`Ratting`) effect when the
+    /// survivor is within 10 tiles, skips it at 11 tiles, and clears it when
+    /// the rat king dies (#493).
+    /// Why: BN `src/monattack.cpp:4540-4542` and `src/mondeath.cpp:784`.
+    /// How: run `RATKING.perform` at distance 11 and distance 10 against the
+    /// real catalog, then trigger `run_boss_death` on `mon_rat_king`.
+    #[test]
+    fn ratking_applies_ratting_within_ten_tiles_and_clears_on_death() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load(&root).unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["............"],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_combat().unwrap();
+        w.spawn_monster(Point { x: 11, y: 0 }, "mon_rat_king")
+            .unwrap();
+        let rat_secs = |world: &World<'_>| {
+            world
+                .native_modifiers()
+                .find(|m| m.id == "rat")
+                .map_or(0, |m| m.remaining_moves / u64::from(crate::MOVES_PER_TURN))
+        };
+        let slot = w.zombies[0].spawn_index;
+        assert!(matches!(
+            run_attack(&mut w, &RATKING, slot, Some(Target::Player)),
+            Performed::Saying(_)
+        ));
+        assert_eq!(rat_secs(&w), 0);
+
+        // Move to distance 10: applies 180s `rat` effect.
+        w.zombies[0].position = Point { x: 10, y: 0 };
+        assert!(matches!(
+            run_attack(&mut w, &RATKING, slot, Some(Target::Player)),
+            Performed::Saying(_)
+        ));
+        assert_eq!(rat_secs(&w), 180);
+
+        // Killing the rat king clears `rat`.
+        assert!(w.kill_monster(0));
+        assert_eq!(rat_secs(&w), 0);
     }
 }

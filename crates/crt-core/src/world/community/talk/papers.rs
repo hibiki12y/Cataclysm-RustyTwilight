@@ -34,7 +34,9 @@ impl Outcome {
 impl World<'_> {
     /// The kind of paper, if this game keeps a record of the item.
     pub(super) fn paper(&self, item: &str) -> Option<Paper> {
-        let vault = self.expedition() && self.mission_variables().is_some();
+        let vault = (self.expedition()
+            || self.in_wave(crate::world::gates::W_NECROPOLIS_CLEARANCE))
+            && self.mission_variables().is_some();
         match item {
             PROSPECTUS => self.ranch().map(|_| Paper::Prospectus),
             SHEET => vault.then_some(Paper::Vault(VaultTopic::Report)),
