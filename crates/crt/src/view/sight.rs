@@ -225,7 +225,7 @@ impl<'s, 'a> Seen<'s, 'a> {
         let (width, height) = (world.map().width(), world.map().height());
         let gaze = world.gaze();
         let total = usize::from(width) * usize::from(height);
-        let sight = if world.senses_enabled() {
+        let sight = if world.senses_enabled() && !world.debug_clairvoyance() {
             let mut grid = vec![false; total];
             if width > 0 && height > 0 {
                 let from = gaze.from();
