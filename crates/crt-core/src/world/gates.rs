@@ -66,9 +66,10 @@
 // Release 0.263.0 ended at a961158d149ba988bf1875a81216b596b05ad0bb.
 // Release 0.264.0 ended at 7b02a0f7dba3d73491f935ab575fe95930b73220.
 // Release 0.265.0 ended at 3cdc5361a972f8bfdd3e9705cfd9c38b876ab5d8.
+// Release 0.266.0 ended at d8596d8fab9f7fdc3ea67ce9bafea9e4eb6aa7ab.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 59;
+pub const OPEN: u16 = 60;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -351,7 +352,7 @@ pub const PET_HABITS: u16 = 3; // A08
 pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
-pub const RELIC_EMITTER: u16 = OPEN; // BN enchantment emitter per-second field emission
+pub const RELIC_EMITTER: u16 = 59; // BN enchantment emitter per-second field emission
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
