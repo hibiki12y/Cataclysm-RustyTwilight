@@ -141,7 +141,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.socket(w, r, s, role)
 		return
 	case "/api/status", "/api/creation", "/api/creation/preview", "/api/creation/start",
-		"/app.js", "/style.css", "/atlas.js", "/panels.js", "/renderer.js", "/protocol.js",
+		"/app.js", "/style.css", "/mobile.css", "/mobile.js", "/atlas.js", "/panels.js", "/renderer.js", "/protocol.js",
 		"/create.js", "/creation.js", "/creation-model.js", "/horizon.js", "/lobby-protocol.js", "/lobby.css", "/creation.css":
 	default:
 		// No unreviewed tilesets, sound packs, path prefixes or redirects.
