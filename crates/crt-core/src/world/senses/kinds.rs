@@ -43,6 +43,14 @@ impl Kinds {
     pub(in crate::world) fn known(&self) -> impl Iterator<Item = (u32, u16)> + '_ {
         (0..).zip(self.0.iter().copied()).filter(|&(_, k)| k > 0)
     }
+
+    pub(super) fn as_slice(&self) -> &[u16] {
+        &self.0
+    }
+
+    pub(super) fn from_squares(squares: Vec<u16>) -> Self {
+        Self(Arc::new(squares))
+    }
 }
 
 impl From<Kinds> for Vec<(u32, u16)> {
