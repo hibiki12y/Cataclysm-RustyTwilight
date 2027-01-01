@@ -286,7 +286,11 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
         };
         push('c', label, state, "", true);
     }
-    if aboard_driving && world.autodrive_enabled() && engine_on {
+    if aboard_driving
+        && world.autodrive_enabled()
+        && engine_on
+        && world.flight_report(v.id).map_or(true, |f| !f.flying)
+    {
         push(
             'a',
             tr("자동 주행 (목적지 선택)", "Auto-drive to square"),
@@ -633,7 +637,7 @@ mod tests {
         mission::Start,
         view::panels,
     };
-    use crt_core::{MapSpec, Survivor, Wave};
+    use crt_core::{vehicles::VehicleAction, MapSpec, Survivor, Wave};
     use serde_json::json;
 
     fn drive_chapter() -> (Session<'static>, u32) {
@@ -1214,5 +1218,67 @@ mod tests {
             .0;
         assert_eq!(said.text(Language::Ko), "내리기 전에 먼저 페달을 멈추세요.");
         assert_eq!(said.text(Language::En), "Stop pedaling before leaving.");
+    }
+
+    /// What: an airborne aircraft hides `[a] Auto-drive to square` in the `^`
+    /// vehicle-controls menu while keeping flight/engine/cruise actions. Why:
+    /// `autodrive` is ground pathfinding and should not be offered aloft
+    /// (`case171b`). How: board and start `SmallFlier1`, climb with `$<`,
+    /// verify `flight_report().flying`, open `^`, and assert `a` is absent.
+    #[test]
+    fn flying_aircraft_omits_autodrive_from_vehicle_controls() {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut initial = start.build(data, Some(maps)).unwrap();
+        let rows = vec![".".repeat(60); 60];
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows": rows, "fill_ter": "t_pavement"})).unwrap();
+        let at = Point { x: 20, y: 20 };
+        let beside =
+            (at.y - 4..at.y + 5).flat_map(|y| (at.x - 4..at.x + 5).map(move |x| Point { x, y }));
+        let (world, id) = beside
+            .into_iter()
+            .find_map(|player| {
+                let mut world = World::new(spec.build(data).unwrap(), player).ok()?;
+                world.enable_wave(Wave::CURRENT).unwrap();
+                world.set_survivor(Survivor::new(data)).unwrap();
+                world.enable_injuries().unwrap();
+                world.enable_combat().unwrap();
+                world.enable_ranged().unwrap();
+                let clock = initial.calendar().unwrap();
+                world.enable_senses(clock).unwrap();
+                world.enable_settlement(clock).unwrap();
+                world
+                    .enable_vehicles(data.vehicle_catalog().unwrap(), clock)
+                    .unwrap();
+                let id = world
+                    .spawn_vehicle("SmallFlier1", at, Direction::North, 100)
+                    .ok()?;
+                world.vehicle_action(id, VehicleAction::Board).ok()?;
+                world.vehicle_action(id, VehicleAction::Start).unwrap();
+                Some((world, id))
+            })
+            .unwrap();
+        initial.world = world;
+        initial.campaign.as_mut().unwrap().scenario_world = true;
+        let mut game = Session::new(initial);
+        game.replay("$<").unwrap();
+        assert!(game
+            .mission
+            .world
+            .flight_report(id)
+            .is_some_and(|f| f.flying));
+        game.scenario_action("control_vehicle").unwrap();
+        let panel = panels::current(&game, Language::En).unwrap();
+        let shortcuts: Vec<char> = panel.rows.iter().filter_map(|r| r.shortcut).collect();
+        assert!(!shortcuts.contains(&'a'), "{shortcuts:?}");
+        assert!(shortcuts.contains(&'q'), "{shortcuts:?}");
+        assert!(shortcuts.contains(&'e'), "{shortcuts:?}");
+        assert!(shortcuts.contains(&'c'), "{shortcuts:?}");
     }
 }

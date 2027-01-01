@@ -420,6 +420,7 @@ pub use crate::world::Scan;
 pub use crate::world::ShellForm;
 pub use crate::world::ShieldNote;
 pub use crate::world::ShotAim;
+pub use crate::world::SightView;
 pub use crate::world::Sighting;
 pub use crate::world::SiteReport;
 pub use crate::world::SpellHit;

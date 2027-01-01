@@ -345,6 +345,113 @@ fn animal_death_fails_without_creating_a_capture() {
     assert!(w.rescued_slot("east").is_none());
 }
 
+/// What: fresh-campaign Claire cat rescue (`MISSION_ISHERWOOD_CLAIRE_3`) stows
+/// the captured cat inside the physical `chicken_cage`, blocks releasing it
+/// prematurely, requires carrying the cage to report, and preserves pre-gate
+/// behavior on `0.262.0` (#332).
+/// Why: `perform_field` previously deleted the cat and accepted the report
+/// even after the cage was dropped at the cabin.
+/// How: capture a cat under `Wave::CURRENT`, drop the cage, reload and check
+/// `mission_ready`/report refusal, pick up the cage, reload, report once, and
+/// compare against `Wave::of_release("0.262.0")`.
+#[test]
+fn rescue_cat_requires_carrying_occupied_cage_to_claire() {
+    let setup = |wave: crate::Wave| {
+        prepared_trip("MISSION_ISHERWOOD_CLAIRE_3", false, |w| {
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(crate::Survivor::new(data().data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+        })
+    };
+
+    // Pre-gate 0.262.0 keeps legacy behavior (cat not stowed in carrier).
+    let (mut old, old_b, old_init) = setup(crate::Wave::of_release("0.262.0").unwrap());
+    let old_slot = old.map.assignment.as_ref().unwrap().targets[0];
+    let old_at = old
+        .monsters()
+        .iter()
+        .find(|m| m.spawn_index == old_slot)
+        .unwrap()
+        .position;
+    approach(&mut old, old_at);
+    let old_cage = old
+        .instances()
+        .find(|i| old.item_id(i.kind) == "chicken_cage" && i.position.is_none())
+        .unwrap()
+        .id;
+    old.interact_field_at(0).unwrap();
+    assert!(old.carried_creature(old_cage).is_none());
+    let _ = restore(&old, &old_b, &old_init);
+
+    // Current wave stows the cat in the cage and requires bringing it back.
+    let (mut w, b, initial) = setup(crate::Wave::CURRENT);
+    let slot = w.map.assignment.as_ref().unwrap().targets[0];
+    let at = w
+        .monsters()
+        .iter()
+        .find(|m| m.spawn_index == slot)
+        .unwrap()
+        .position;
+    approach(&mut w, at);
+    let cage = w
+        .instances()
+        .find(|i| w.item_id(i.kind) == "chicken_cage" && i.position.is_none())
+        .unwrap()
+        .id;
+    let empty_mg = w.dimensions(w.instance(cage).unwrap()).0;
+    w.interact_field_at(0).unwrap();
+    assert!(w.carried_creature(cage).is_some());
+    assert!(w.dimensions(w.instance(cage).unwrap()).0 > empty_mg);
+    assert_eq!(
+        w.carrier_targets(cage),
+        Err(crate::CarrierDenial::QuestCage)
+    );
+    assert!(!w.release_before_breaking(cage));
+
+    // Drop the cage and verify hand-in is refused after reload.
+    let drop_at = w.player();
+    assert!(matches!(w.drop_item(cage, 1, drop_at), Outcome::Dropped(_)));
+    let mut dropped = restore(&w, &b, &initial);
+    assert!(!dropped.release_before_breaking(cage));
+    assert!(dropped.carried_creature(cage).is_some());
+    dropped = restore(&dropped, &b, &initial);
+    let (zone, progress, task) = {
+        let q = dropped.npc(1).unwrap().quest.as_ref().unwrap();
+        let QuestEvidence::Field { zone, progress } = q.evidence.as_ref().unwrap() else {
+            panic!("missing field evidence");
+        };
+        let Goal::Assignment(task) = &dropped
+            .community
+            .as_ref()
+            .unwrap()
+            .data
+            .missions()
+            .get(&q.id)
+            .unwrap()
+            .goal
+        else {
+            panic!("missing assignment");
+        };
+        (zone.clone(), progress.clone(), task.clone())
+    };
+    assert!(!dropped.field_ready(&task, &zone, &progress));
+    assert!(dropped.finish_field(1).is_err());
+
+    // Retrieve the cage, verify hand-in succeeds once and leaves empty cage.
+    assert!(matches!(dropped.pickup(cage), Outcome::PickedUp(_)));
+    let mut retrieved = restore(&dropped, &b, &initial);
+    assert!(retrieved.field_ready(&task, &zone, &progress));
+    retrieved.finish_field(1).unwrap();
+    assert!(retrieved.carried_creature(cage).is_none());
+    assert_eq!(
+        retrieved.dimensions(retrieved.instance(cage).unwrap()).0,
+        empty_mg
+    );
+}
+
 /// A field, a burn or the blast of another monster kills without credit for
 /// the survivor. The mission target is dead all the same, so the job must be
 /// ready, load again and pay once, while the kill count stays at zero.

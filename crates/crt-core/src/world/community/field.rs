@@ -470,17 +470,60 @@ impl World<'_> {
                             && distance(m.position, self.player) == 1
                     })
                     .context("stand beside the assigned animal")?;
-                ensure!(
-                    self.instances()
-                        .any(|i| self.item_id(i.kind) == tool && i.position.is_none()),
-                    "carry the rescue equipment"
-                );
-                let animal = self.zombies.remove(index);
-                let slot = animal.spawn_index;
+                let carrier = if self.uses_rescue_carrier(&tool) {
+                    let extra = self.creature_weight(&self.zombies[index]);
+                    Some(
+                        self.instances()
+                            .find(|i| {
+                                i.position.is_none()
+                                    && self.item_id(i.kind) == tool
+                                    && self.conjured_seconds(i.id).is_none()
+                                    && !self.holds_animal(i.id)
+                                    && !self.occupied_carrier(i.id)
+                                    && (self.weapon_instance() != Some(i.id)
+                                        || !self.hands_restricted()
+                                        || !self.needs_two_hands(
+                                            *i,
+                                            self.dimensions(*i).0.saturating_add(extra),
+                                        ))
+                            })
+                            .context("carry an empty rescue carrier")?
+                            .id,
+                    )
+                } else {
+                    ensure!(
+                        self.instances()
+                            .any(|i| self.item_id(i.kind) == tool && i.position.is_none()),
+                        "carry the rescue equipment"
+                    );
+                    None
+                };
                 let zone = self.active_zone().to_owned();
+                let (slot, at, gear) = {
+                    let animal = &self.zombies[index];
+                    (
+                        animal.spawn_index,
+                        animal.position,
+                        animal.stored_pet_items().collect::<Vec<_>>(),
+                    )
+                };
                 // The rescue records only the animal. Leave any fitted
                 // player-owned equipment at the point of capture.
-                self.drop_stored_items(&zone, animal.position, animal.stored_pet_items());
+                if let Some(carrier) = carrier {
+                    self.contain(index, carrier)?;
+                    if let Some(occ) =
+                        std::sync::Arc::make_mut(&mut self.carriers).get_mut(&carrier)
+                    {
+                        occ.actor.timers.care = None;
+                        occ.actor.timers.leash = None;
+                        occ.actor.timers.bag = None;
+                        occ.actor.timers.pet_armor = None;
+                    }
+                    self.drop_stored_items(&zone, at, gear.into_iter());
+                } else {
+                    let _ = self.zombies.remove(index);
+                    self.drop_stored_items(&zone, at, gear.into_iter());
+                }
                 self.community
                     .as_mut()
                     .expect("community")
@@ -512,9 +555,39 @@ impl World<'_> {
         Ok(())
     }
 
+    fn uses_rescue_carrier(&self, tool: &str) -> bool {
+        self.in_wave(crate::world::gates::W_RESCUE_CARRIER)
+            && self.carriers_possible()
+            && self
+                .map
+                .catalog()
+                .item_definition(tool)
+                .is_some_and(|def| def.creature_capacity.is_some())
+    }
+
+    fn carrying_rescued_animal(&self, zone: &str, slot: usize) -> Option<u64> {
+        self.carriers.iter().find_map(|(&item, occ)| {
+            (occ.zone == zone
+                && occ.actor.spawn_index == slot
+                && self.instance(item).is_some_and(|i| i.position.is_none()))
+            .then_some(item)
+        })
+    }
+
+    pub(in crate::world) fn is_rescued_carrier(&self, item: u64) -> bool {
+        let Some(occ) = self.carriers.get(&item) else {
+            return false;
+        };
+        let Some(c) = &self.community else {
+            return false;
+        };
+        c.state.rescued.get(&occ.zone) == Some(&occ.actor.spawn_index)
+    }
+
     fn achieved(
         &self,
         task: &Assignment,
+        zone: &str,
         site: &FieldSite,
         progress: &FieldProgress,
         saved: &State,
@@ -542,9 +615,12 @@ impl World<'_> {
                 Some(id.file.as_str()) == item.as_deref()
                     && self.trader_item(id.drive) == Some("usb_drive")
             }
+            (Objective::Rescue { tool, .. }, FieldProgress::Rescue { slot }) => {
+                !self.uses_rescue_carrier(tool)
+                    || self.carrying_rescued_animal(zone, *slot).is_some()
+            }
             (Objective::Terminal { .. }, FieldProgress::Terminal { download: None })
-            | (Objective::Safety, FieldProgress::Safe { .. })
-            | (Objective::Rescue { .. }, FieldProgress::Rescue { .. }) => true,
+            | (Objective::Safety, FieldProgress::Safe { .. }) => true,
             _ => false,
         }
     }
@@ -555,6 +631,7 @@ impl World<'_> {
         };
         self.achieved(
             task,
+            zone,
             site,
             p,
             &self.community.as_ref().expect("enabled").state,
@@ -564,6 +641,32 @@ impl World<'_> {
     pub(super) fn finish_field(&mut self, giver: u32) -> Result<()> {
         match self.field_progress(giver) {
             Some(FieldProgress::Terminal { download: Some(id) }) => self.remove_sale(id.drive)?,
+            Some(&FieldProgress::Rescue { slot }) => {
+                let info = self.npc(giver).and_then(|n| {
+                    let q = n.quest.as_ref()?;
+                    let QuestEvidence::Field { zone, .. } = q.evidence.as_ref()? else {
+                        return None;
+                    };
+                    Some((q.id.clone(), zone.clone()))
+                });
+                if let Some((qid, zone)) = info {
+                    let tool = self.community.as_ref().and_then(|c| {
+                        match &c.data.missions().get(&qid)?.goal {
+                            Goal::Assignment(task) => match &task.action {
+                                Objective::Rescue { tool, .. } => Some(tool.clone()),
+                                _ => None,
+                            },
+                            _ => None,
+                        }
+                    });
+                    if tool.is_some_and(|t| self.uses_rescue_carrier(&t)) {
+                        let carrier = self
+                            .carrying_rescued_animal(&zone, slot)
+                            .context("carry the rescued animal")?;
+                        std::sync::Arc::make_mut(&mut self.carriers).remove(&carrier);
+                    }
+                }
+            }
             Some(&FieldProgress::Eliminate {
                 npc,
                 challenged: true,
@@ -678,11 +781,14 @@ impl World<'_> {
             }
             _ => false,
         };
+        let handed_in_carrier = matches!(p, FieldProgress::Rescue { .. })
+            && matches!(&task.action, Objective::Rescue { tool, .. } if self.uses_rescue_carrier(tool));
         ensure!(
             valid
                 && (!done
                     || matches!(p, FieldProgress::Terminal { .. })
-                    || self.achieved(task, site, p, saved)),
+                    || handed_in_carrier
+                    || self.achieved(task, zone, site, p, saved)),
             "invalid field mission evidence"
         );
         Ok(())

@@ -3021,6 +3021,7 @@ fn cat_target(game: &Mission, direction: Option<crt_core::Direction>) -> Option<
 fn report(game: &Mission) -> serde_json::Value {
     use serde_json::json;
     let point = game.world.player();
+    let sight = game.world.sight_view();
     let mut result = json!({
         "phase": game.phase, "player": [point.x, point.y],
         "elapsed_moves": game.world.elapsed_moves()
@@ -3079,7 +3080,7 @@ fn report(game: &Mission) -> serde_json::Value {
             let world = &game.world;
             result["traps"] = json!({
                 "known":world.known_traps().count(),
-                "visible":world.known_traps().filter(|(p,_)|world.can_see(*p)).map(|(p,t)|json!({
+                "visible":world.known_traps().filter(|(p,_)|sight.can_see(*p)).map(|(p,t)|json!({
                     "position":[p.x,p.y],"id":t.id,"dangerous":world.dangerous_trap(p),
                     "difficulty":t.difficulty,"can_disarm":world.can_disarm_trap(p)
                 })).collect::<Vec<_>>(),
@@ -3644,13 +3645,13 @@ fn report(game: &Mission) -> serde_json::Value {
                             "supported":w.playable_spells().count(),
                             "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
                             "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
-                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
+                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&sight.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
                         });
                     }
                     magic["affected"] = json!(w
                         .monsters()
                         .iter()
-                        .filter(|m| !m.spell_effects().is_empty() && w.can_see(m.position))
+                        .filter(|m| !m.spell_effects().is_empty() && sight.can_see(m.position))
                         .map(|m| json!({"position":m.position,"effects":m.spell_effects()}))
                         .collect::<Vec<_>>());
                 }
@@ -3666,7 +3667,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 "techniques":world.available_techniques().map(|t| &t.id).collect::<Vec<_>>(),
                 "technique":world.active_technique().map(|t| &t.id),
                 "counter":world.last_counter().map(|t| &t.id),
-                "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
+                "corpses":world.corpses().filter(|body| sight.can_see(body.position)).collect::<Vec<_>>(),
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
             let modifiers = world.native_modifiers().collect::<Vec<_>>();
@@ -3959,7 +3960,7 @@ fn report(game: &Mission) -> serde_json::Value {
         result[actors] = world
             .monsters()
             .iter()
-            .filter(|m| !world.from_horde(m) || world.can_see(m.position))
+            .filter(|m| !world.from_horde(m) || sight.can_see(m.position))
             .map(|m| {
                 let mut actor = json!({
                     "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
@@ -3970,7 +3971,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     if let Some(name) = original {
                         actor["name"] = json!(name);
                     }
-                    if world.native_pet_orders_enabled() && world.can_see(m.position) {
+                    if world.native_pet_orders_enabled() && sight.can_see(m.position) {
                         if let Some(name) = world.pet_display_name(m) {
                             actor["name"] = json!(name);
                         }
@@ -3983,16 +3984,16 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                 }
                 if world.senses_enabled() {
-                    actor["visible"] = world.can_see(m.position).into();
+                    actor["visible"] = sight.can_see(m.position).into();
                     actor["sound"] = world.sound_at(m.position).into();
                     actor["scent"] = world.scent_at(m.position).into();
                 }
-                if world.animal_mounts_enabled() && m.is_animal_mount() && world.can_see(m.position)
+                if world.animal_mounts_enabled() && m.is_animal_mount() && sight.can_see(m.position)
                 {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
                 }
-                if world.native_pet_training_enabled() && m.training_level() > 0 && world.can_see(m.position) {
+                if world.native_pet_training_enabled() && m.training_level() > 0 && sight.can_see(m.position) {
                     actor["training_level"] = m.training_level().into();
                     actor["max_hp"] = m.max_hp().into();
                 }
@@ -4000,11 +4001,11 @@ fn report(game: &Mission) -> serde_json::Value {
                     || world.monster_guns_enabled()
                     || world.in_wave(crt_core::gates::B_MONSTER_CLOCKS))
                     && m.move_debt_hundredths() != 0
-                    && world.can_see(m.position)
+                    && sight.can_see(m.position)
                 {
                     actor["move_debt_hundredths"] = m.move_debt_hundredths().into();
                 }
-                if world.in_wave(crt_core::gates::B_MONSTER_CLOCKS) && world.can_see(m.position) {
+                if world.in_wave(crt_core::gates::B_MONSTER_CLOCKS) && sight.can_see(m.position) {
                     let dormant: Vec<_> = world
                         .monster_dormant_effects(m)
                         .map(|e| {
@@ -4083,7 +4084,7 @@ fn report(game: &Mission) -> serde_json::Value {
                         actor["mount_spook_chance"] = chance.into();
                     }
                 }
-                if world.monster_tactics_enabled() && world.can_see(m.position) {
+                if world.monster_tactics_enabled() && sight.can_see(m.position) {
                     if let Some(left) = world.temporary_friendship_moves(m) {
                         actor["temporary_friendship_moves"] = left.into();
                     }
@@ -4239,7 +4240,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
                 if game.world.senses_enabled() {
                     instance["visible"] =
-                        it.position.map_or(true, |p| game.world.can_see(p)).into();
+                        it.position.map_or(true, |p| sight.can_see(p)).into();
                 }
                 if game.recipes().is_some() {
                     if let Some(charges) = game.world.pack_charges(it.id) {

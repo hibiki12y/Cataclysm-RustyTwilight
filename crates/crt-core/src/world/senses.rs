@@ -1036,6 +1036,15 @@ impl World<'_> {
         self.can_see_with(&pass, p)
     }
 
+    /// Build a reusable read-only visibility snapshot for batch `can_see`
+    /// queries against an unchanged [`World`] (#445).
+    pub fn sight_view(&self) -> SightView<'_, '_> {
+        SightView {
+            world: self,
+            pass: self.sight_pass(),
+        }
+    }
+
     pub(in crate::world) fn can_see_with(&self, pass: &SightPass, p: Point) -> bool {
         if self.debug_clairvoyance() {
             return self.map.at(p).is_some();
@@ -2394,6 +2403,20 @@ impl World<'_> {
     }
 }
 
+/// Reusable read-only perception snapshot for batch [`World::can_see`] queries
+/// against an unchanged [`World`].
+pub struct SightView<'w, 'a> {
+    world: &'w World<'a>,
+    pass: SightPass,
+}
+
+impl SightView<'_, '_> {
+    /// Whether `p` is visible in this snapshot, matching [`World::can_see`].
+    pub fn can_see(&self, p: Point) -> bool {
+        self.world.can_see_with(&self.pass, p)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2705,5 +2728,36 @@ mod tests {
 
     fn index_xy(width: u16, x: u16, y: u16) -> usize {
         usize::from(y) * usize::from(width) + usize::from(x)
+    }
+
+    /// `SightView` must match `World::can_see` across visible and blocked
+    /// squares while building a single `SightPass` and sharing its `LightMap`.
+    #[test]
+    fn sight_view_matches_can_see_and_shares_light_pass() {
+        let data = crate::catalog::checkout::data();
+        let floor = Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let wall = Cell {
+            terrain: data.terrain("t_wall").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 15];
+        cells[index_xy(5, 2, 1)] = wall;
+        let map = Map::from_cells(data, 5, 3, cells);
+        let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+        let view = w.sight_view();
+        let pass_light = view.pass.light.as_ref().expect("light map");
+        let fresh_light = w.sight_pass().light.expect("cached light map");
+        assert!(Arc::ptr_eq(pass_light, &fresh_light));
+        for y in 0..3 {
+            for x in 0..5 {
+                let p = Point { x, y };
+                assert_eq!(view.can_see(p), w.can_see(p), "mismatch at {p:?}");
+            }
+        }
     }
 }

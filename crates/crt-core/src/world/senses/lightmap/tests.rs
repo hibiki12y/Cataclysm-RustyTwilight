@@ -287,3 +287,28 @@ fn the_cache_changes_nothing() {
     }
     assert_eq!(cache.light(start).light, first.light);
 }
+
+/// A five-floor column (e.g. ground through Z+4) must not evict the ground
+/// light map during recursive upper-floor sunlight queries (#445).
+#[test]
+fn light_cache_retains_five_floor_column_without_evicting_ground() {
+    let cache = LightCache::default();
+    let scenes: Vec<_> = (1..=5)
+        .map(|id| {
+            let mut s = scene(NOON, |x, y| if x == 0 && y == 0 { FLOOR } else { FIELD });
+            s.areas = vec![(
+                [-HALF; 2],
+                plan(id, |x, y| if x == 0 && y == 0 { FLOOR } else { FIELD }),
+            )];
+            s
+        })
+        .collect();
+    let maps: Vec<_> = scenes.iter().cloned().map(|s| cache.light(s)).collect();
+    for (s, expected) in scenes.into_iter().zip(maps) {
+        let again = cache.light(s);
+        assert!(
+            Arc::ptr_eq(&again, &expected),
+            "five-floor column evicted cached light map"
+        );
+    }
+}

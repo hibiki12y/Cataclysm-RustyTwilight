@@ -936,6 +936,7 @@ impl<'a> World<'a> {
             || name == "generic_folded_vehicle"
             || self.conjured_seconds(id).is_some()
             || self.caged_cat(id).is_some()
+            || self.is_rescued_carrier(id)
         {
             return None;
         }

@@ -431,18 +431,15 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         list.rows.push(row);
     }
     let engine = world.lead_deck(v).engine_on;
-    let mut summary = vec![
-        format!(
-            "{} {}",
-            tr("부품", "Parts"),
-            if new_deck { 0 } else { v.parts.len() }
-        ),
+    let mut summary = vec![format!(
+        "{} {} · {}",
+        tr("부품", "Parts"),
+        if new_deck { 0 } else { v.parts.len() },
         tr(
             if engine { "시동 켬" } else { "시동 끔" },
             if engine { "Engine on" } else { "Engine off" },
         )
-        .to_owned(),
-    ];
+    )];
     let overview = world.vehicle_overview(v.id);
     if let Some(ov) = &overview {
         if !ov.engines.is_empty() {
@@ -492,9 +489,11 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             summary.push(format!("{} {}", tr("포탑:", "Turrets:"), items.join(", ")));
         }
     }
+    let mut speed_cargo = Vec::new();
     if let Some(ov) = &overview {
+        let mut seats_wheels = Vec::new();
         if ov.seats_total > 0 {
-            summary.push(format!(
+            seats_wheels.push(format!(
                 "{} {}/{}",
                 tr("좌석:", "Seats:"),
                 ov.seats_working,
@@ -502,39 +501,46 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             ));
         }
         if ov.wheels_total > 0 {
-            summary.push(format!(
+            seats_wheels.push(format!(
                 "{} {}/{}",
                 tr("바퀴:", "Wheels:"),
                 ov.wheels_working,
                 ov.wheels_total
             ));
         }
-        summary.push(format!("{} {:.1} kg", tr("질량:", "Mass:"), ov.mass_kg));
-        if let Some(drag) = world.vehicle_effective_drag(v.base()) {
-            summary.push(format!("{} {drag:.2}", tr("저항:", "Drag:")));
+        if !seats_wheels.is_empty() {
+            summary.push(seats_wheels.join(" · "));
         }
+        let mut mass_drag = vec![format!("{} {:.1} kg", tr("질량:", "Mass:"), ov.mass_kg)];
+        if let Some(drag) = world.vehicle_effective_drag(v.base()) {
+            mass_drag.push(format!("{} {drag:.2}", tr("저항:", "Drag:")));
+        }
+        summary.push(mass_drag.join(" · "));
         if let Some(limit) = world.vehicle_speed_limit(v.base()) {
-            summary.push(format!(
+            speed_cargo.push(format!(
                 "{} {limit} {}",
                 tr("제한 속도:", "Speed limit:"),
                 tr("칸/턴", "tiles/turn")
             ));
         }
-        if let Some((part_id, hp, max_hp)) = &ov.most_damaged {
-            let pct = u32::from(*hp) * 100 / u32::from(*max_hp);
-            summary.push(format!(
-                "{} {} ({pct}%)",
-                tr("최대 손상:", "Most damaged:"),
-                lang.vehicle_part_name(world, part_id)
-            ));
-        }
     }
     if let Some((used, total)) = world.vehicle_storage(v.id).filter(|&(_, total)| total > 0) {
-        summary.push(format!(
+        speed_cargo.push(format!(
             "{} {:.2}/{:.2} L",
             tr("화물", "Cargo"),
             used as f64 / 1000.0,
             total as f64 / 1000.0
+        ));
+    }
+    if !speed_cargo.is_empty() {
+        summary.push(speed_cargo.join(" · "));
+    }
+    if let Some((part_id, hp, max_hp)) = overview.as_ref().and_then(|ov| ov.most_damaged.as_ref()) {
+        let pct = u32::from(*hp) * 100 / u32::from(*max_hp);
+        summary.push(format!(
+            "{} {} ({pct}%)",
+            tr("최대 손상:", "Most damaged:"),
+            lang.vehicle_part_name(world, part_id)
         ));
     }
     summary.extend(flight_lines(world, v.id, lang));
