@@ -1,5 +1,4 @@
-//! Welding gas as a kind of power. A tank holds its gas as the load of a
-//! magazine, not as the charge of a battery.
+//! Welding tanks and mana crystals hold fuel in a magazine load.
 
 use std::collections::BTreeSet;
 
@@ -15,19 +14,32 @@ use crate::{
 };
 
 impl World<'_> {
-    /// The cells that power a tool of this type: batteries, or from the wave
-    /// of metal cutting on the welding tanks.
+    /// Earlier campaigns only recognise the fuel sources of their wave.
     pub(in crate::world) fn cells_of<'b>(&self, def: &'b ItemDefinition) -> &'b BTreeSet<String> {
-        if def.tool_cells.is_empty() && self.in_wave(gates::ITEMS_METAL_CUTTING) {
+        if !def.tool_cells.is_empty() {
+            &def.tool_cells
+        } else if self.in_wave(gates::ITEMS_SPELL_TARGETS) && !def.mana_cells.is_empty() {
+            &def.mana_cells
+        } else if self.in_wave(gates::ITEMS_METAL_CUTTING) {
             &def.gas_cells
         } else {
             &def.tool_cells
         }
     }
 
-    /// The gas in the welding tank `id`. None if it is no tank.
+    /// A cutting job can only keep a welding tank as its fuel source.
     pub(in crate::world) fn gas_level(&self, id: u64) -> Option<u32> {
-        if !self.in_wave(gates::ITEMS_METAL_CUTTING) {
+        self.fuel_level_for(id, "weldgas", gates::ITEMS_METAL_CUTTING)
+    }
+
+    /// Fuel in a tool magazine, including a discharged one.
+    pub(in crate::world) fn fuel_level(&self, id: u64) -> Option<u32> {
+        self.gas_level(id)
+            .or_else(|| self.fuel_level_for(id, "crystallized_mana", gates::ITEMS_SPELL_TARGETS))
+    }
+
+    fn fuel_level_for(&self, id: u64, ammo: &str, since: u16) -> Option<u32> {
+        if !self.in_wave(since) {
             return None;
         }
         let kind = match self.items.batch(id) {
@@ -42,15 +54,14 @@ impl World<'_> {
             }
         };
         let tank = self.map.catalog().magazine_stats(kind)?;
-        tank.ammo_types.contains("weldgas").then(|| {
+        tank.ammo_types.contains(ammo).then(|| {
             let load = self.items.ammo.loads.get(&id);
             load.map_or(0, |load| u32::from(load.rounds))
         })
     }
 
-    /// Leave `level` charges in a tank that has gas. A save refuses a load of
-    /// nothing, so an empty tank has none.
-    pub(in crate::world) fn set_gas_level(&mut self, id: u64, level: u32) {
+    /// A save refuses a load of nothing, so an empty cell has none.
+    pub(in crate::world) fn set_fuel_level(&mut self, id: u64, level: u32) {
         if level == 0 {
             self.items.ammo.loads.remove(&id);
         } else if let Some(load) = self.items.ammo.loads.get_mut(&id) {
@@ -58,8 +69,8 @@ impl World<'_> {
         }
     }
 
-    /// The saved gas of a tank in a running tool.
-    pub(in crate::world) fn restore_gas(
+    /// The saved fuel in a running tool’s magazine.
+    pub(in crate::world) fn restore_fuel(
         &mut self,
         id: u64,
         tank: Item,
@@ -73,7 +84,7 @@ impl World<'_> {
                 tank.accepts_ammo(round) && (1..=tank.capacity).contains(&rounds)
             })
         });
-        ensure!(ammo.is_some(), "invalid gas in a running tool");
+        ensure!(ammo.is_some(), "invalid fuel in a running tool");
         if let Some(ammo) = ammo {
             self.items.ammo.loads.insert(id, Load { ammo, rounds });
         }

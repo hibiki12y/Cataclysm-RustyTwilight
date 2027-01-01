@@ -310,6 +310,9 @@ pub struct ItemDefinition {
     /// cutting on do they power it.
     #[serde(skip)]
     pub(crate) gas_cells: BTreeSet<String>,
+    /// Rechargeable wands take magazines loaded with crystallized mana.
+    #[serde(skip)]
+    pub(crate) mana_cells: BTreeSet<String>,
     /// The type has no volume of its own. BN reads that of a fitted part
     /// before it raises it to 1 ml.
     #[serde(skip)]
@@ -1892,24 +1895,18 @@ impl Loaded {
                     .find(|m| m[0] == "battery")
                     .and_then(|m| m[1][0].as_str())
                     .map(str::to_owned);
-                def.tool_cells = mags
-                    .iter()
-                    .filter(|m| m[0] == "battery")
-                    .filter_map(|m| m[1].as_array())
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect();
-            }
-            if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
-                def.gas_cells = mags
-                    .iter()
-                    .filter(|m| m[0] == "weldgas")
-                    .filter_map(|m| m[1].as_array())
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect();
+                let cells = |ammo: &str| {
+                    mags.iter()
+                        .filter(|m| m[0] == ammo)
+                        .filter_map(|m| m[1].as_array())
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                };
+                def.tool_cells = cells("battery");
+                def.gas_cells = cells("weldgas");
+                def.mana_cells = cells("crystallized_mana");
             }
             if let Some(actions) = record.get("use_action") {
                 def.firestarter_moves = actions

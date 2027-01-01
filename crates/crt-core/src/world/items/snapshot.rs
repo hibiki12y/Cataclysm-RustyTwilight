@@ -430,7 +430,14 @@ impl World<'_> {
                     ))?;
                     let cells = self.cells_of(d);
                     if d.tool_cells.is_empty() && !cells.is_empty() {
-                        hash.record(&("BN gas cells", cells))?;
+                        let label = if d.mana_cells.is_empty()
+                            || !self.in_wave(crate::gates::ITEMS_SPELL_TARGETS)
+                        {
+                            "BN gas cells"
+                        } else {
+                            "BN mana crystals"
+                        };
+                        hash.record(&(label, cells))?;
                     }
                 }
             }
@@ -979,22 +986,22 @@ impl World<'_> {
             !draws || rec.magazine.is_some(),
             "a running tool without its cell"
         );
-        // The gas of a tank in a running tool is saved as the load.
+        // Fuel in a running tool's magazine is saved as the load.
         let mut load = rec.load.as_ref();
         if let Some(mag) = rec.magazine.as_ref().filter(|_| tool.is_some()) {
-            let gas = fitted.is_some_and(|t| t.gas);
+            let fuel = fitted.is_some_and(|t| t.fuel);
             ensure!(
-                batch.units() == 1 && (gas || rec.load.is_none()) && rec.loose.is_none(),
+                batch.units() == 1 && (fuel || rec.load.is_none()) && rec.loose.is_none(),
                 "unexpected ammunition state"
             );
             let cell = self.restore_object(mag, ids, true)?;
             ensure!(
                 fitted.is_some_and(|t| t.cells.contains(&mag.kind))
-                    && cell.stored_charges.is_some() != gas,
+                    && cell.stored_charges.is_some() != fuel,
                 "invalid cell of a running tool"
             );
             if let Some((name, rounds)) = load.take() {
-                self.restore_gas(mag.id, cell.kind, name, *rounds)?;
+                self.restore_fuel(mag.id, cell.kind, name, *rounds)?;
             }
             self.items.ammo.installed.insert(
                 id,

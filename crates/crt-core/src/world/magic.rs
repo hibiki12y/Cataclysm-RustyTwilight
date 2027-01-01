@@ -641,6 +641,17 @@ impl<'a> World<'a> {
                 target == self.player && spell.targets.contains("self")
                     || self.can_aid(spell, target)
             }
+            // BN cast_all_effects still runs the extra spells of a
+            // centered item when there is no terrain to transform.
+            SpellEffect::Transform
+                if centered_item
+                    && spell
+                        .rules
+                        .as_ref()
+                        .is_some_and(|r| !r.followups.is_empty()) =>
+            {
+                self.arcana_enabled()
+            }
             SpellEffect::Create
             | SpellEffect::Transform
             | SpellEffect::Teleport

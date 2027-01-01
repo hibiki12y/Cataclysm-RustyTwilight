@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use crate::{gates, world::World, Outcome};
 
 impl World<'_> {
-    /// The charge of a battery or the gas of a welding tank.
+    /// Charge in a battery, a welding tank or a mana crystal.
     fn cell_level(&self, cell: u64) -> Option<u32> {
         let battery = self.battery(cell).map(|battery| battery.charges);
-        battery.or_else(|| self.gas_level(cell))
+        battery.or_else(|| self.fuel_level(cell))
     }
 
     /// The items of these types inside `tool` that hold power, with it.
@@ -66,10 +66,10 @@ impl World<'_> {
 
     /// Spend charges of a loose carried cell or tank or of one inside an item.
     pub(in crate::world) fn draw_cell(&mut self, cell: u64, charges: u32) -> bool {
-        if let Some(level) = self.gas_level(cell) {
+        if let Some(level) = self.fuel_level(cell) {
             let enough = level >= charges;
             if enough {
-                self.set_gas_level(cell, level - charges);
+                self.set_fuel_level(cell, level - charges);
             }
             return enough;
         }

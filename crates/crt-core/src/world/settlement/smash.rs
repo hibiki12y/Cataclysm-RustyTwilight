@@ -393,7 +393,9 @@ impl<'a> World<'a> {
             }
             let vehicle = self.batter_vehicle(p, force, rolls);
             let mut broke = false;
-            if sealed || !web && !vehicle {
+            // Spells can hit a map without a settlement journal. Loose
+            // items and vehicles still take the blow on those maps.
+            if self.settlement_enabled() && (sealed || !web && !vehicle) {
                 // An error means that there is nothing to break, before any change.
                 match self.smash(p, Blow::Fall(force), rolls) {
                     Ok(wreck) if wreck.broken => {
