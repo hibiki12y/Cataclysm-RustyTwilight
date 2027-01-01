@@ -19,7 +19,7 @@ const BORN_STORAGE_ML: i64 = 15_000;
 pub struct Deal {
     pub take: BTreeMap<String, u16>,
     pub give: BTreeSet<u64>,
-    /// Filled containers that the resident holds and hands back whole.
+    /// Items kept separately that the resident hands back whole.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub back: BTreeSet<u64>,
     /// The packs that leave a pile in the hands, whose id is in `give`. One
@@ -504,7 +504,7 @@ impl World<'_> {
         Some(line_price(value, units, adjust, amount).max(0))
     }
 
-    /// The price to buy back a stocked container with its contents in barter mode.
+    /// The price to buy back one particular item, including any contents in barter mode.
     pub(super) fn buy_stocked_item_price(&self, npc: &Npc, id: u64) -> Option<i64> {
         let item = self.cargo_item(id)?;
         let name = self.item_id(item.kind);
@@ -527,7 +527,7 @@ impl World<'_> {
         if self.occupied_carrier(id) {
             return None;
         }
-        if self.stocked_container(id) {
+        if self.stocked_separately(id) {
             let item = self.instance(id)?;
             let name = self.item_id(item.kind);
             let value = self.value_at(npc, name, self.container_tree_price(id)?);
@@ -677,10 +677,11 @@ impl World<'_> {
             taken = taken.saturating_add(price.context("not for sale")?);
         }
         // BN cuts the price of a whole line, so equal goods count together.
-        // A filled container is a line of its own.
+        // An individually stocked item has a line of its own.
         let mut lines: BTreeMap<(&str, bool, Option<u64>), (u64, u16)> = BTreeMap::new();
         for &item in &deal.give {
-            if self.stocked_container(item) && self.item_state(item).is_none() {
+            if self.stocked_separately(item) && self.item_state(item).is_none() {
+                ensure!(deal.packs_of(item) == 1, "not so many packs");
                 let name = self.item_id(self.instance(item).context("missing item")?.kind);
                 let hand = self.weapon_instance() == Some(item);
                 let line = lines.entry((name, hand, Some(item))).or_insert((item, 0));
@@ -797,8 +798,8 @@ impl World<'_> {
             None => {}
         }
         for &item in &deal.give {
-            if self.stocked_container(item) {
-                self.store_stocked_container(item)?;
+            if self.stocked_separately(item) {
+                self.store_trade_item(item)?;
                 let stocked = &mut self.npc_mut(id).stocked_items;
                 ensure!(stocked.len() < MAX_STOCK, "shop full");
                 stocked.push(item);
@@ -829,13 +830,13 @@ impl World<'_> {
                 .position(|&x| x == item)
                 .context("not in stock")?;
             stocked.remove(at);
-            self.release_stocked_container(item)?;
+            self.release_trade_item(item)?;
             // What was bought is the buyer's.
             self.items.set_owner(item, None, None);
             report.received.push(item);
         }
         let supply = deal.take.contains_key("microcentrifuge") && self.negotiation(id).is_some();
-        // Returned containers already have a destination. Only stow new stock.
+        // Returned copies already have a destination. Only stow new stock.
         let first = report.received.len();
         // The record of a supply drop names the first thing received.
         let mut names: Vec<_> = deal.take.iter().collect();

@@ -79,6 +79,9 @@
   the RV's outer corner at 45 degrees and an off-axis seat after reloading an older game.
 - When changing autopilot, check the boarded, nearby and remote cases after
   reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
+- When changing trade stock, sell one of two differently printed copies.
+  Check its text in the shop, reload the offer and buy that exact copy back.
+  Replay a pre-0.285 sale against the per-kind count.
 - Check vehicle tracking with `K` at a parked wheel and in the driving menu. Lowercase
   `k` moves the cursor. Cross an overmap boundary and verify that only the player
   receives the new marker.

@@ -616,7 +616,7 @@ fn a_full_mug_spills_when_it_goes_from_the_hand_into_a_store() {
         marks: Default::default(),
     };
     w.items.isolate(mug).contents = Some(stack);
-    w.store_stocked_container(mug).unwrap();
+    w.store_trade_item(mug).unwrap();
     assert_eq!(w.cargo_contents(mug), None);
     assert!(w.items_at(w.player).contains(&(broth, 2)));
     w.check_held_drinks().unwrap();

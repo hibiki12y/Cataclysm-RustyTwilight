@@ -14,10 +14,20 @@ use crate::{
 /// A broker beside a player who carries a bag with a hammer in it, and a
 /// sword to pay with. Returns the bag, the hammer and the sword.
 fn at_the_broker() -> (Session<'static>, u32, [u64; 3]) {
+    let (mut game, npc, items) =
+        broker_with(CampaignRules::default(), ["bag_canvas", "hammer", "katana"]);
+    game.mission.world.put_in(items[1], items[0]).unwrap();
+    (game, npc, items)
+}
+
+fn broker_with<const N: usize>(
+    rules: CampaignRules,
+    gear: [&str; N],
+) -> (Session<'static>, u32, [u64; N]) {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
-        campaign_rules: CampaignRules::default(),
+        campaign_rules: rules,
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         ..Default::default()
@@ -30,11 +40,10 @@ fn at_the_broker() -> (Session<'static>, u32, [u64; 3]) {
     let npc = free
         .find_map(|p| mission.world.spawn_npc("NPC_homeless_broker", p).ok())
         .unwrap();
-    let items = ["bag_canvas", "hammer", "katana"].map(|id| {
+    let items = gear.map(|id| {
         let kind = data.item_kind(id).unwrap();
         mission.world.give_starting_item(kind).unwrap()
     });
-    mission.world.put_in(items[1], items[0]).unwrap();
     (game, npc, items)
 }
 
@@ -219,4 +228,81 @@ fn physical_bottles_show_liquid_and_servings_on_both_trade_sides() {
             "{screen}"
         );
     }
+}
+
+/// A merchant must keep the writing of the exact garment sold. Sell one
+/// of two printed hoodies, reload the offer, buy it back and replay the deal.
+#[test]
+fn a_printed_item_keeps_its_text_through_a_sale_and_buyback() {
+    let setup = || {
+        broker_with(
+            CampaignRules::default(),
+            ["hoodie_drugrug", "hoodie_drugrug", "katana"],
+        )
+    };
+    let (mut game, npc, [first, other, sword]) = setup();
+    let writing = |game: &Session, id| {
+        game.mission
+            .world
+            .item_writing(id, game.mission.seed().unwrap())
+            .unwrap()
+            .to_owned()
+    };
+    let printed = writing(&game, first);
+    let invalid = crt_core::community::Deal {
+        give: [first].into(),
+        packs: [(first, 2)].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        game.mission
+            .world
+            .trade_quote(npc, &invalid, 0)
+            .unwrap_err()
+            .to_string(),
+        "not so many packs"
+    );
+    let kept = writing(&game, other);
+    assert_ne!(printed, kept);
+    visit(&mut game, npc);
+    game.key(CommunityInput::Sell.key()).unwrap();
+    choose(&mut game, first);
+    confirm(&mut game);
+    assert_eq!(game.mission.world.npc_stocked_items(npc), &[first]);
+    assert!(game.mission.world.instance(first).is_none());
+    assert_eq!(writing(&game, first), printed);
+    assert_eq!(writing(&game, other), kept);
+    if game.mode != Mode::Community {
+        visit(&mut game, npc);
+    }
+    game.key(CommunityInput::Buy.key()).unwrap();
+    choose(&mut game, first);
+    let mut game = reload(&game);
+    game.key(CommunityInput::Sell.key()).unwrap();
+    choose(&mut game, sword);
+    confirm(&mut game);
+    assert!(game.mission.world.npc_stocked_items(npc).is_empty());
+    assert_eq!(writing(&game, first), printed);
+    assert_eq!(writing(&game, other), kept);
+    let (mut copy, ..) = setup();
+    copy.replay(game.commands()).unwrap();
+    assert_same(&copy, &game, "printed item");
+}
+
+/// Older deals refer to the merchant's count by item type. Selling the
+/// same printed garment must still produce that stock on a 0.284 replay.
+#[test]
+fn a_printed_item_still_joins_the_count_in_an_older_game() {
+    let (mut game, npc, [item]) = broker_with(
+        CampaignRules::of_release("0.284.0").unwrap(),
+        ["hoodie_drugrug"],
+    );
+    visit(&mut game, npc);
+    game.key(CommunityInput::Sell.key()).unwrap();
+    choose(&mut game, item);
+    confirm(&mut game);
+    let game = reload(&game);
+    let world = &game.mission.world;
+    assert!(world.npc_stocked_items(npc).is_empty());
+    assert!(world.npc_buy_price(npc, "hoodie_drugrug").is_some());
 }

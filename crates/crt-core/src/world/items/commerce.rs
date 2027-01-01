@@ -236,20 +236,38 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Whether this item is a container with contents that a shop stores as a
-    /// physical record beside the per-kind counts in `stock`.
-    pub(in crate::world) fn stocked_container(&self, id: u64) -> bool {
-        self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
-            && self.holds_items(id)
-            && self.instance(id).is_some_and(|it| it.position.is_none())
-            && self.fit_for_transfer(id, self.sale())
+    /// Count interchangeable goods by kind. Keep a physical copy when
+    /// replacing it would lose its contents or change the writing on it.
+    pub(in crate::world) fn stocked_separately(&self, id: u64) -> bool {
+        let Some(item) = self.instance(id).filter(|it| it.position.is_none()) else {
+            return false;
+        };
+        if self.holds_items(id) {
+            return self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
+                && self.fit_for_transfer(id, self.sale())
+                && self.container_tree_price(id).is_some();
+        }
+        // Keep all ordinary restrictions on the sale of a single item.
+        // Charge stacks can represent several packs in one physical id.
+        self.in_wave(gates::ITEMS_WRITTEN_STOCK)
+            && !self.counted(item.kind)
+            && self
+                .map
+                .catalog()
+                .has_variable_writing(self.item_id(item.kind))
+            && self
+                .ware(id, self.sale())
+                .is_some_and(|name| self.stocks(name))
             && self.container_tree_price(id).is_some()
     }
 
-    /// Move a sold container and all of its contents into cargo without
+    /// Move a sold item and any contents into cargo without
     /// altering any per-kind count in `stock`.
-    pub(in crate::world) fn store_stocked_container(&mut self, id: u64) -> Result<()> {
-        ensure!(self.stocked_container(id), "not a sellable container");
+    pub(in crate::world) fn store_trade_item(&mut self, id: u64) -> Result<()> {
+        ensure!(
+            self.stocked_separately(id),
+            "not an item stocked separately"
+        );
         if self.weapon_instance() == Some(id) {
             self.items.equip_weapon(None);
             self.reset_aim();
@@ -259,9 +277,9 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Return a previously stocked container and its exact contents from cargo
+    /// Return a previously stocked item and any contents from cargo
     /// to the player's inventory (or feet when full).
-    pub(in crate::world) fn release_stocked_container(&mut self, id: u64) -> Result<()> {
+    pub(in crate::world) fn release_trade_item(&mut self, id: u64) -> Result<()> {
         let batch = self
             .items
             .cargo

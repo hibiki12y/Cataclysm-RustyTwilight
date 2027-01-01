@@ -302,6 +302,7 @@ pub const ITEMS_SELL_PILE: u16 = 17; // part of a held pile in item_pricing, unw
 pub const ITEMS_WIELD_STACK_CHECK: u16 = 20; // tighten non-stackable charge-pile validation in snapshot restore
 pub const ITEMS_UNDRESS_TUMBLE: u16 = 11; // drop_invalid_inventory after a garment goes into the hands
 pub const ITEMS_REPORT_HELD: u16 = 11; // a mission counts primary_weapon() in imported worlds too
+pub const ITEMS_WRITTEN_STOCK: u16 = OPEN; // Keep the physical copy when its text varies.
 pub const ITEMS_WORN_COMPONENT: u16 = 5; // crafting_inventory takes worn
 pub const LUA_CHARACTER_HOOKS: u16 = 3; // L01
 pub const LUA_CONSOLE_DESPAWN: u16 = 3; // L03
