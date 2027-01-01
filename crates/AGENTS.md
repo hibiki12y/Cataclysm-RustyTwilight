@@ -439,6 +439,8 @@
   Stop the owner's poll during launch and resume it after a failed write.
 - Compare the profession preview and the live survivor sheet. Check a
   timed addiction, a reading perk and an infected limb in both languages.
+  Compare the sheet’s dodge to a real roll before and after a spent dodge,
+  empty-hand damage under gloves, and trait colors before translation.
   Leave a companion guarding a starting floor and inspect Orders from
   another floor or region. Check the same name and elevation as the HUD.
 - Compare the final level in skill selection, the preview and the trained

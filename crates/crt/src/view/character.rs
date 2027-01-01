@@ -22,6 +22,31 @@ pub(super) fn survivor_trait_ids<'a>(
     }
 }
 
+/// BN `mutation_branch::get_display_color` gives special traits precedence
+/// over point costs. Use the same palette entry for all three clients.
+pub(super) fn trait_color(data: &Catalog, id: &str) -> u8 {
+    let name = match data.mutation(id) {
+        None => "white",
+        Some(m) if m.threshold || m.profession => "white",
+        Some(m) if m.debug => "light_cyan",
+        Some(m) if m.mixed_effect => "pink",
+        Some(m) if m.points > 0 => "light_green",
+        Some(m) if m.points < 0 => "light_red",
+        Some(_) => "yellow",
+    };
+    super::campaign::map_colors(name).0
+}
+
+/// The two combat ratings precede the skill level even if their value is zero.
+/// Resolve the skill before translating its name.
+pub(super) fn skill_rating(world: &crt_core::World<'_>, id: &str) -> Option<String> {
+    match id {
+        "dodge" => Some(format!("{:.1}", world.effective_dodge())),
+        "unarmed" => Some(world.empty_hand_base_damage().to_string()),
+        _ => None,
+    }
+}
+
 impl Language {
     pub(crate) fn skill(self, id: &str) -> &str {
         match id {
@@ -656,9 +681,14 @@ impl View {
                 }));
             } else if page == 1 {
                 for id in skills.into_iter().skip(start).take(room) {
-                    let level = training.level(id);
+                    let level = game.world.bio_cqb_skill(id, training.level(id));
+                    let value = match skill_rating(&game.world, id) {
+                        Some(rating) => format!("{rating}/{level}"),
+                        None => level.to_string(),
+                    };
                     let name = fit_name(self.language.skill(id), 18);
-                    let gap = " ".repeat(20_usize.saturating_sub(name.width()));
+                    let gap =
+                        " ".repeat(23_usize.saturating_sub(name.width() + value.len()).max(1));
                     let practice = training.practice.get(id).copied().unwrap_or_default();
                     let progress = if !training.is_training(id) {
                         tr("훈련 중지", "Training off").into()
@@ -669,13 +699,13 @@ impl View {
                     };
                     lines.push(self.paint(
                         if practice == 0 { PALE } else { MINT },
-                        line(&format!("{name}{gap}{level:>3}    {progress}")),
+                        line(&format!("{name}{gap}{value}    {progress}")),
                     ));
                 }
             } else {
                 for id in trait_list.iter().skip(start).take(room) {
                     let trait_name = self.language.mutation_name(data, id);
-                    lines.push(line(&format!("• {trait_name}")));
+                    lines.push(self.paint(trait_color(data, id), line(&format!("• {trait_name}"))));
                 }
             }
         }

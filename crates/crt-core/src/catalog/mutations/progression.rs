@@ -185,6 +185,10 @@ impl Mutation {
             "invalid reading speed"
         );
         self.natural = super::NaturalAttack::deserialize(row)?;
+        self.rand_bash_min = row["rand_bash_bonus"]["min"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or_default();
         if let Some(range) = self.natural.rand_cut_bonus {
             ensure!(range.min <= range.max, "invalid natural cut damage");
         }

@@ -94,6 +94,10 @@ impl ManaPerks {
 pub struct Mutation {
     #[serde(skip)]
     pub(crate) natural: NaturalAttack,
+    // The sheet uses the minimum roll. Keep display-only data out of the
+    // martial conditions fingerprint, including its non-default trait filter.
+    #[serde(skip)]
+    pub(crate) rand_bash_min: i32,
     // Only the revised dialogue rules fingerprint these two modifiers.
     #[serde(skip)]
     pub(crate) social: [i16; 2],

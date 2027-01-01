@@ -463,6 +463,71 @@ fn each_natural_hit_can_shock_and_takes_no_time() {
     assert!(taught);
 }
 
+/// The sheet previews the minimum for empty hands without rolling combat
+/// damage. Compare a skilled survivor's claws and slime while a
+/// weapon, a shield or gloves leave two, one or no hands unrestricted.
+#[test]
+fn empty_hand_rating_uses_only_unrestricted_hands() {
+    let claws = SURE.world(&["CLAWS_RAT", "SLIME_HANDS"], 42);
+    // Unarmed 2, plus 6 cut, 1 skill bonus and at least 5 slime damage per hand.
+    assert_eq!(claws.empty_hand_base_damage(), 26);
+    for (item, hands) in [("pipe", 2), ("shield_wooden", 1), ("gloves_leather", 0)] {
+        let mut w = SURE.world(&["SLIME_HANDS"], 42);
+        let id = w
+            .give_starting_item(full().item_kind(item).unwrap())
+            .unwrap();
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(id)),
+            Outcome::Worn(_) | Outcome::Wielded(_)
+        ));
+        let old = save(&w);
+        assert_eq!(w.empty_hand_base_damage(), 2 + hands * 5, "{item}");
+        assert_eq!(save(&w), old);
+    }
+}
+
+/// A mod can give a random bash bonus or require activating a mutation.
+/// With an inactive second mutation, both hands use only the first minimum.
+#[test]
+fn empty_hand_rating_skips_inactive_attacks() {
+    let data = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":"."},
+            {"type":"mutation","id":"palm","rand_bash_bonus":{"min":3,"max":9}},
+            {"type":"mutation","id":"claw","cut_dmg_bonus":8,"flags":["NEED_ACTIVE_TO_MELEE"]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let mut w = bare(&data, false);
+    w.enable_mutations(&["palm", "claw"]).unwrap();
+    assert_eq!(w.empty_hand_base_damage(), 6);
+}
+
+/// Reading the sheet after a dodge must respect spent attempts without
+/// resetting combat or its random draws. Reload the same survivor before
+/// and after the turn boundary with one attempt spent.
+#[test]
+fn effective_dodge_reads_only_the_current_turn() {
+    let mut w = SURE.world(&[], 42);
+    w.apply(Action::Wait);
+    assert_eq!(w.elapsed_moves(), 100);
+    for (turn, expected) in [(0, 5.), (1, 3.)] {
+        let mut saved = save(&w);
+        saved["combat"]["dodge_turn"] = json!(turn);
+        saved["combat"]["dodges"] = json!(1);
+        let mut resumed = SURE.world(&[], 42);
+        resumed
+            .restore_snapshot(
+                &serde_json::from_value(saved.clone()).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(resumed.effective_dodge(), expected);
+        assert_eq!(save(&resumed), saved);
+    }
+}
+
 /// What: the burden of the legs and torso on dodge, and athletics. Why: BN
 /// takes clothing and mutation burden from dodge and the athletics skill from
 /// every burden. How: the dodge roll against a blow at dexterity 12.
@@ -476,9 +541,11 @@ fn burden_lowers_dodge() {
             w.apply(Action::ToggleInstance(id));
         }
         w.spawn_zombie(p(1), BLOW).unwrap();
+        let shown = w.effective_dodge();
         w.apply(Action::Wait);
         for _ in 0..5 {
             if let Some(a) = attacks(&w).iter().find(|a| a.defender == Combatant::Player) {
+                assert_eq!(a.dodge_roll, (shown * 5.) as i32);
                 return a.dodge_roll;
             }
             w.apply(Action::Wait);

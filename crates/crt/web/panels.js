@@ -3644,7 +3644,8 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
     bTraits.body.appendChild(el('div', 'muted', tr(lang, '없음', 'None')));
   } else {
     for (const [i, t] of (cs.traits ?? []).entries()) {
-      bTraits.body.appendChild(el('div', 'bn-fg-white', scenario ? t : `• ${t}`));
+      const color = xtermClasses({ fg: cs.trait_colors?.[i] })[0] ?? 'bn-fg-white';
+      bTraits.body.appendChild(el('div', color, scenario ? t : `• ${t}`));
       describe(bTraits, { name: t, text: notes.traits?.[i] });
     }
     if (snapshot.hud?.martial_style && !scenario) {
@@ -3683,14 +3684,15 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
         group = sk.group;
         bSkills.body.appendChild(el('div', 'cs-group bn-fg-yellow', group));
       }
+      const value = sk.rating == null ? sk.level : `${sk.rating}/${sk.level}`;
       if (scenario) {
         // BN paints the whole row, and a paused skill in the darker blue.
         const cls = sk.level >= 10 ? 'bn-fg-white' : sk.training === false ? 'bn-fg-blue' : 'bn-fg-lblue';
         const share = sk.level >= 10 || !sk.required ? 0 : Math.min(100, Math.floor(100 * sk.practice / sk.required));
-        pair(bSkills.body, sk.name + ':', `${sk.level} (${String(share).padStart(2)}%)`, cls, cls);
+        pair(bSkills.body, sk.name + ':', `${value} (${String(share).padStart(2)}%)`, cls, cls);
       } else {
         const prog = sk.training === false ? tr(lang, '훈련 중지', 'Paused') : sk.level >= 10 ? 'MAX' : `${sk.practice}/${sk.required}`;
-        pair(bSkills.body, sk.name, `${sk.level} (${prog})`, sk.practice > 0 ? 'bn-fg-lgreen' : 'bn-fg-gray', 'bn-fg-white');
+        pair(bSkills.body, sk.name, `${value} (${prog})`, sk.practice > 0 ? 'bn-fg-lgreen' : 'bn-fg-gray', 'bn-fg-white');
       }
       describe(bSkills, { text: notes.skills?.[i] });
     }

@@ -368,6 +368,34 @@ test('character tabs preserve the server cursor, training choice and explicit sk
   assert.deepEqual(commands, []);
 });
 
+// The same localized labels can come from a mod. Only the server's rating
+// and palette entries should change the row, with older snapshots still legible.
+test('character sheet pairs combat ratings with levels and keeps trait colors in order', t => {
+  const { element } = withDocument(t);
+  for (const [lang, dodge, unarmed] of [['en', 'Dodging', 'Unarmed Combat'], ['ko', '회피', '비무장전투']]) {
+    for (const scenario of [true, false]) {
+      const modal = element();
+      renderScreenModal(modal, {
+        mode: 'character', overmap_mini: { kind: scenario ? 'scenario' : 'campaign' }, hud: {},
+        character_sheet: {
+          traits: ['Deft', 'Asthmatic', 'Skater', 'Older row'], trait_colors: [10, 9, 15],
+          skills: [
+            { name: dodge, rating: '5.8', level: 3, practice: 7, required: 100 },
+            { name: unarmed, rating: '0', level: 0, practice: 0, required: 100 },
+            { name: dodge, level: 1, practice: 0, required: 100 },
+          ],
+        },
+      }, 'player', lang, {});
+      const boxes = modal.children[0].children[1].children;
+      const rows = name => boxes.find(box => box.attributes['data-box'] === name).children[1].children;
+      assert.deepEqual(rows('skills').map(row => row.children[1].textContent), scenario
+        ? ['5.8/3 ( 7%)', '0/0 ( 0%)', '1 ( 0%)']
+        : ['5.8/3 (7/100)', '0/0 (0/100)', '1 (0/100)']);
+      assert.deepEqual(rows('traits').map(row => row.className), ['xt-fg-10', 'xt-fg-9', 'xt-fg-15', 'bn-fg-white']);
+    }
+  }
+});
+
 test('the character sheet lists momentary effects, profession benefits and wounds even at full HP', (t) => {
   const { element, text } = withDocument(t);
   const show = (lang, limbs, extra = {}) => {
