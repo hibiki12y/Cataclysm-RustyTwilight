@@ -1,6 +1,39 @@
 //! Cross-process tests of changing weather, physical hazards and protection.
 use super::*;
 
+/// Sunset itself still counts as day. Reload a second later, then compare
+/// the next weather update with a seed 301 replay that never stopped.
+#[test]
+fn a_dusk_checkpoint_keeps_the_last_weather_sample_and_current_light() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--seed",
+        "301",
+        "--start-hour",
+        "20",
+        "--replay",
+    ];
+    let minute = ".".repeat(60);
+    let live = crt.replay(&[&start[..], &[".", "--save", SAVE]].concat());
+    assert_eq!(live["elapsed_moves"], 100);
+    assert_eq!(live["weather"]["id"], "sunny");
+    assert_eq!(live["weather"]["light_modifier"], 2);
+    assert_eq!(live["senses"]["ambient_light"], 114);
+
+    let resumed = crt.replay(&["--load", SAVE, "--replay", ""]);
+    assert_eq!(resumed["weather"], live["weather"]);
+    assert_eq!(resumed["senses"], live["senses"]);
+    let late = crt.replay(&["--load", SAVE, "--replay", &minute[1..59], "--save", SAVE]);
+    assert_eq!(late["elapsed_moves"], 5_900);
+    assert_eq!(late["weather"], live["weather"]);
+    assert_eq!(late["senses"]["ambient_light"], 112);
+    let next = crt.replay(&["--load", SAVE, "--replay", "."]);
+    assert_eq!(next["elapsed_moves"], 6_000);
+    assert_eq!(next["weather"]["id"], "clear");
+    assert_eq!(next, crt.replay(&[&start[..], &[minute.as_str()]].concat()));
+}
+
 /// Save a failed escape with the tactics panel open. Reload in a fresh
 /// process, then compare the successful attempt with one continuous replay.
 #[test]

@@ -1123,11 +1123,7 @@ impl<'a> World<'a> {
         let elapsed = self.elapsed_moves;
         let data = self.map.catalog();
         if let Some(e) = &mut self.environment {
-            let next = match override_id.as_deref() {
-                Some(id) => data.weather_with_id(e.calendar, e.seed, elapsed, id),
-                None => data.weather_at(e.calendar, e.seed, elapsed),
-            };
-            e.current = Some(next);
+            e.current = Some(e.sampled_weather(data, elapsed, override_id.as_deref()));
         }
     }
 }
