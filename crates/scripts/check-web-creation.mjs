@@ -17,6 +17,8 @@ import { checkBnWalking } from './web-bn-walking.mjs';
 import { checkBnPickupRules } from './web-bn-pickup-rules.mjs';
 import { checkBnDialogue } from './web-bn-dialogue.mjs';
 
+// This shelter has a curtained window east and a neutral resident northwest.
+const curtainSeed = '181';
 const manual = 'character.json';
 const automatic = 'autosave.json';
 const load = path => JSON.parse(readFileSync(path, 'utf8')).game;
@@ -376,7 +378,7 @@ async function lobby(browser, dir) {
     await page.locator('#cg-tab-skills').click();
     await page.locator('[data-id=survival] [data-action=plus]').click();
     await page.locator('#cg-tab-overview').click();
-    await page.locator('#cg-seed').fill('42');
+    await page.locator('#cg-seed').fill(curtainSeed);
     await page.locator('#cg-name').fill('서윤');
     await page.locator('#cg-female').click();
     await page.locator('#cg-age').fill('26');
@@ -419,21 +421,21 @@ async function lobby(browser, dir) {
     await page.locator('#cg-name').waitFor();
     assert.equal(await page.inputValue('#cg-name'), '서윤');
     await checkJudo(page);
-    await page.locator('#cg-seed').fill('42');
+    await page.locator('#cg-seed').fill(curtainSeed);
     await submitWithPoints(page);
     await page.locator('#input-username:focus').waitFor();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await checkJudo(page);
     assert.equal(await page.inputValue('#cg-name'), '서윤');
-    assert.equal(await page.inputValue('#cg-seed'), '42');
+    assert.equal(await page.inputValue('#cg-seed'), curtainSeed);
     await submitWithPoints(page);
     await signIn(page, true);
     await checkJudo(page);
     assert.equal(await page.inputValue('#cg-name'), '서윤');
     assert.equal(await page.inputValue('#cg-age'), '26');
     assert.equal(await page.inputValue('#cg-height'), '168');
-    assert.equal(await page.inputValue('#cg-seed'), '42');
+    assert.equal(await page.inputValue('#cg-seed'), curtainSeed);
     // The cookie belongs to another account after a sign-in in a second tab.
     // Neither player should get a checkpoint until this draft is confirmed.
     const other = await context.request.post(origin + '/api/lobby/register', {
@@ -456,11 +458,11 @@ async function lobby(browser, dir) {
     await signIn(page, false);
     await checkJudo(page);
     assert.equal(await page.inputValue('#cg-name'), '서윤');
-    assert.equal(await page.inputValue('#cg-seed'), '42');
+    assert.equal(await page.inputValue('#cg-seed'), curtainSeed);
     await submitWithPoints(page);
     const initial = await ready('서윤');
     const firstPlay = page.url();
-    assert.equal(initial.hud.seed, 42);
+    assert.equal(initial.hud.seed, Number(curtainSeed));
     assert.match(await page.locator('body').innerText(), /대피소/);
     await checkShelterExamine(page, messages, waitFor);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -541,7 +543,7 @@ async function lobby(browser, dir) {
     // The action sequence belongs to a connection. World time and the
     // replay commands must carry across the process restart.
     assert.equal(snapshot.hud.clock.second, 1);
-    assert.equal(snapshot.hud.seed, 42);
+    assert.equal(snapshot.hud.seed, Number(curtainSeed));
     await sheet(page, [/서윤/, /근시/, /무술 수련/, /생존/, /168 cm/, /전력 저장소/]);
     await turn();
     await quit();
@@ -1489,11 +1491,11 @@ async function touchNeighbors(browser, dir) {
   }, { hasTouch: true });
 }
 
-// Walk from the seed-42 shelter to the east edge. Check the visible cells,
+// Walk from the shelter to the east edge. Check the visible cells,
 // click path and actual position in world coordinates on both sides of a
 // process restart. The local coordinates change when the active map changes.
 async function crossMapBoundary(browser, dir) {
-  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', '42', '--save', join(dir, manual)];
+  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', curtainSeed, '--save', join(dir, manual)];
   let saved;
   for (const dx of [3, -5]) {
     await withServer(browser, dir, args, async ({ context, origin, stop }) => {
@@ -1532,7 +1534,8 @@ async function crossMapBoundary(browser, dir) {
       };
       const key = k => act(() => page.keyboard.press(k), 'boundary key ' + k);
       if (!saved) {
-        for (const k of '1'.repeat(7) + '3' + '6'.repeat(51) + '9'.repeat(7)) await key(k);
+        // Step south, open the curtain and window, then climb out to the northeast.
+        for (const k of '2999' + '6'.repeat(50)) await key(k);
         assert.equal(scene.player.at.x, scene.width - scene.window.padding - 1);
         assert(shown({ x: scene.player.at.x + 1, y: scene.player.at.y }));
       } else {

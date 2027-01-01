@@ -1,4 +1,4 @@
-// Seed 42 places a closed curtain east and a survivor northwest of an
+// Seed 181 places a closed curtain east and a survivor northwest of an
 // unemployed evacuee. Use the same Korean room on the web and in the lobby.
 import assert from 'node:assert/strict';
 
