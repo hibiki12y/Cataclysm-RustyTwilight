@@ -233,7 +233,7 @@ test('vehicle name editing owns the keyboard and preserves the diagram scale', a
   const editing = structuredClone(state);
   editing.editing = true;
   delete editing.list.vehicle_plan;
-  editing.list.edit = { editor: 'vehicle/name', text: 'Scout', label: '차량 이름', limit: 64 };
+  editing.list.edit = { editor: 'vehicle/name', text: 'Scout', label: '차량 이름', limit: 400, char_limit: 100 };
   show(editing, 'ko');
   await Promise.resolve();
   const field = get('edit-input');
@@ -241,6 +241,15 @@ test('vehicle name editing owns the keyboard and preserves the diagram scale', a
   assert(!get('vehicle-grid'));
   assert(!get('scenario-controls')?.children.length);
   oldButton.handlers.click();
+  const full = '🚙'.repeat(100);
+  assert(field.maxLength >= full.length + 1);
+  field.value = full;
+  field.handlers.input();
+  assert.equal(get('edit-count').textContent, '100/100');
+  assert.equal(field.attrs['aria-invalid'], 'false');
+  field.value += '차';
+  field.handlers.input();
+  assert.equal(field.attrs['aria-invalid'], 'true');
   field.handlers.compositionstart();
   field.value = '정찰차 zZre';
   show(editing, 'ko');
