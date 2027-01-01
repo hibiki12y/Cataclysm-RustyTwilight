@@ -229,6 +229,7 @@ impl Task {
                 "farm_plots" => ("농사", "farming"),
                 "tidy_up" => ("정리하기", "tidying up"),
                 "build_blueprint" => ("건설하기", "constructing"),
+                "cut_up" | "cut_up_all" => ("해체", "salvaging"),
                 "butcher_quick" | "butcher_full" => ("도축", "butchering"),
                 "field_dress" => ("내장 제거하기", "field dressing"),
                 "skin_body" => ("가죽 벗기기", "skinning"),

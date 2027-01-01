@@ -1517,6 +1517,9 @@
 - Reload deaths caused by other creatures on a generated map as well as
   a native import. A temporary ally or stray bullet can kill an enemy
   even when the campaign has no BN companion or mount rules.
+- For Nearby work, check the interruption question for every job ID of
+  the activity, including batch jobs. Test a disabled hostile warning and
+  an enabled one from the same start. Keep progress when work resumes.
 - Exercise salvage on a lifecycle-only map too. A recovered magazine
   can hold rounds without player shooting controls. Reload a loose stack
   larger than its default pack and a half-full detached magazine. Keep
