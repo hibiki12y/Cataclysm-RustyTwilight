@@ -89,6 +89,8 @@ fn a_grid_cable_is_shown_and_recovered() {
 fn a_checkpoint_keeps_the_drop_of_a_grid_cable() {
     let mut s = plugged("drive");
     s.replay("$b$ew").unwrap();
+    assert_eq!(s.mission.world.grid_cables().len(), 1);
+    s.replay(".").unwrap();
     assert!(s.mission.world.grid_cables().is_empty());
     assert!(resumed(&s).mission.world.grid_cables().is_empty());
 }
