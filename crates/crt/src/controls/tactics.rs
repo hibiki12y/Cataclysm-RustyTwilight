@@ -84,6 +84,8 @@ pub struct TacticsMenu {
     pub page: TacticsPage,
     pub index: usize,
     typing: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub style_info: bool,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -120,6 +122,23 @@ impl TacticsReport {
 }
 
 impl TacticsMenu {
+    /// Open the picker on the active stance. Keep the original numbered
+    /// order for saved menus and replay commands such as @s2.
+    fn open(page: TacticsPage, world: &World) -> Self {
+        let mut menu = Self {
+            page,
+            ..Self::default()
+        };
+        if page == TacticsPage::Styles {
+            if let Some(active) = world.martial_style() {
+                if let Some(index) = world.known_styles().position(|s| s.id == active.id) {
+                    menu.index = index + 1;
+                }
+            }
+        }
+        menu
+    }
+
     pub fn visible<'w, 'a>(w: &'w World<'a>) -> Vec<&'w Monster<'a>> {
         let here = w.player();
         let mut visible: Vec<_> = w
@@ -188,6 +207,7 @@ impl TacticsMenu {
             && game.world.boarded_vehicle().is_none()
             && (self.page != TacticsPage::Weapons || game.world.weapon_attacks_enabled())
             && (self.page != TacticsPage::Effects || len > 0)
+            && (!self.style_info || self.page == TacticsPage::Styles && !self.typing)
             && self.index < len.max(1)
             && (!self.typing || len > 0)
     }
@@ -330,8 +350,7 @@ impl Session<'_> {
     }
     pub(super) fn begin_tactics_page(&mut self, page: TacticsPage) -> Result<()> {
         self.begin_tactics()?;
-        self.tactics.page = page;
-        self.tactics.index = 0;
+        self.tactics = TacticsMenu::open(page, &self.mission.world);
         Ok(())
     }
     pub(super) fn tactics_key(&mut self, key: char) -> Result<()> {
@@ -360,21 +379,28 @@ impl Session<'_> {
             .collect();
         let count = menu.len(&self.mission.world);
         if let Some(page) = tabs.iter().copied().find(|p| p.key() == key) {
-            *menu = TacticsMenu {
-                page,
-                ..Default::default()
-            };
+            *menu = TacticsMenu::open(page, world);
             return Ok(());
         }
         match key {
+            'i' if menu.page == TacticsPage::Styles => {
+                menu.style_info = !menu.style_info;
+                menu.typing = false;
+            }
+            '.' | '\u{1b}' if menu.style_info => menu.style_info = false,
+            'h' if menu.page == TacticsPage::Styles => {
+                let enabled = !world.keep_hands_free();
+                self.mission.world.set_keep_hands_free(enabled)?;
+                self.cancel();
+                self.commands.truncate(self.committed);
+                self.commands.push_str("@sh");
+                self.commit_setting();
+            }
             '@' => self.cancel(),
             '[' | ']' => {
                 let pos = tabs.iter().position(|&p| p == menu.page).expect("page");
                 let next = (pos + if key == '[' { tabs.len() - 1 } else { 1 }) % tabs.len();
-                *menu = TacticsMenu {
-                    page: tabs[next],
-                    ..Default::default()
-                };
+                *menu = TacticsMenu::open(tabs[next], world);
             }
             'j' | 'k' if count > 0 => {
                 menu.index = (menu.index + if key == 'k' { count - 1 } else { 1 }) % count;
@@ -390,6 +416,7 @@ impl Session<'_> {
                 ensure!((1..=count).contains(&row), "invalid tactics row");
                 menu.index = row - 1;
                 menu.typing = true;
+                menu.style_info = false;
             }
             // Allow direct butcher/pulp shortcut from the default Threats tab.
             'b' | 'x'

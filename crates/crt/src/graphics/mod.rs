@@ -417,6 +417,13 @@ impl Client {
         match key {
             Keycode::F4 if !self.settings => return Some(Request::Window(Actions)),
             Keycode::F3 if !self.settings => return Some(self.request(Slots)),
+            Keycode::F1
+                if !self.settings
+                    && session.mode == Mode::Tactics
+                    && session.tactics.page == crate::controls::TacticsPage::Styles =>
+            {
+                return press(Input::Char('i'));
+            }
             Keycode::F1 => return Some(Request::Window(Settings)),
             Keycode::F2 => return Some(Request::Window(Language)),
             Keycode::HOME => return Some(Request::Window(Center)),

@@ -1012,6 +1012,17 @@ impl Language {
                     ('x', tr("시체 파괴", "Pulp")),
                     ('b', tr("도축", "Butcher")),
                 ];
+                if game.tactics.page == crate::controls::TacticsPage::Styles {
+                    actions.push(('h', tr("맨손 유지", "Keep hands free")));
+                    actions.push((
+                        'i',
+                        if game.tactics.style_info {
+                            tr("정보 닫기", "Close information")
+                        } else {
+                            tr("무술 정보", "Style details")
+                        },
+                    ));
+                }
                 if game.tactics.blocked && game.asks_about_remains() {
                     actions.push(('y', tr("훼손 확인", "Desecrate")));
                 }
