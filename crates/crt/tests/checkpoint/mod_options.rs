@@ -104,9 +104,9 @@ fn an_earlier_save_with_loosely_typed_options_resumes() {
         "again.json",
     ]);
     assert!(resumed.status.success(), "{resumed:?}");
+    // FUNGUS_SPORE_CREATURES_THRESHOLD is implemented (a0d473db7e, #376), so
+    // only the wrong-type rows are reported on resume.
     let expected = [
-        "Mod options without an effect yet:",
-        "FUNGUS_SPORE_CREATURES_THRESHOLD",
         "Mod options ignored for a wrong type:",
         "MAX_HARVEST_COUNT, NO_FAULTS, SEASON_NAME",
     ];
