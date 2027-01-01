@@ -504,6 +504,17 @@ impl World<'_> {
             .filter_map(|(b, _)| b.fake_item.as_deref())
     }
 
+    /// `BN Character::get_enchantment_fake_items` for active mutations
+    /// (such as `ARCANA_DRAGONCLAWS` -> `fake_arcana_curved_claws` and
+    /// `BURROWING` -> `fake_burrowing`).
+    pub(in crate::world) fn mutation_fake_items(&self) -> impl Iterator<Item = &str> + '_ {
+        self.in_wave(gates::MUTATION_FAKE_ITEMS)
+            .then(|| self.mutations())
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m.traits.fake_items.iter().map(String::as_str))
+    }
+
     /// Remaining charges of a material, medicine, food pack or loose ammo.
     pub fn pack_charges(&self, id: u64) -> Option<u16> {
         self.pack_charges_for(self.instance(id)?)
@@ -1000,6 +1011,14 @@ impl World<'_> {
                 full: false,
             });
         }
+        let mut implants: Vec<&str> = self
+            .crafting_implants()
+            .chain(self.mutation_fake_items())
+            .collect();
+        if self.in_wave(gates::MUTATION_FAKE_ITEMS) && implants.len() > 1 {
+            implants.sort_unstable();
+            implants.dedup();
+        }
         let mut planner = Planner {
             recipes,
             stock,
@@ -1010,7 +1029,7 @@ impl World<'_> {
             batch,
             budget: 65_536,
             nearby_fire: self.nearby_fire(),
-            implants: self.crafting_implants().collect(),
+            implants,
             implant_j: self.bionic_power_j(),
             fixtures,
         }
@@ -1200,5 +1219,83 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(51, 2), (50, 3)]
         );
+    }
+
+    /// What: inline `mut_enchantments` and named `enchantments` `fake_items`
+    /// satisfy crafting tool qualities (`CUT`, `DIG`), deduplicate identical
+    /// ids like BN's `std::set<itype_id>`, and respect `MUTATION_FAKE_ITEMS`.
+    /// Why: `Arcana_BN` `ARCANA_DRAGONCLAWS` (`fake_arcana_curved_claws`) and
+    /// core `BURROWING` (`fake_burrowing`) rely on mutation fake items.
+    /// How: build a minimal catalog/recipe set with inline, duplicate, and
+    /// named `fake_items`, then check `0.267.0` pre-gate vs `Wave::CURRENT`
+    /// and a control world without the mutations.
+    #[test]
+    fn mutation_fake_items_satisfy_crafting_and_respect_wave() {
+        let json = serde_json::json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"tool_quality","id":"CUT","name":"cutting"},
+            {"type":"tool_quality","id":"DIG","name":"digging"},
+            {"type":"TOOL","id":"fake_claws","name":"draconic claws","qualities":[["CUT",1]]},
+            {"type":"TOOL","id":"fake_burrow","name":"teeth and claws","qualities":[["DIG",3]]},
+            {"type":"enchantment","id":"burrow_ench","fake_items":["fake_burrow"]},
+            {"type":"mutation","id":"CLAWS","name":{"str":"Claws"},"points":1,"description":"x",
+             "mut_enchantments":[{"fake_items":["fake_claws"]}]},
+            {"type":"mutation","id":"CLAWS_DUP","name":{"str":"Claws 2"},"points":1,"description":"x",
+             "mut_enchantments":[{"fake_items":["fake_claws"]}]},
+            {"type":"mutation","id":"BURROW","name":{"str":"Burrow"},"points":1,"description":"x",
+             "enchantments":["burrow_ench"]}
+        ])
+        .to_string();
+        let data = crate::Catalog::from_json(&json).unwrap();
+        let recipes = RecipeCatalog::from_json(&json).unwrap();
+        let map: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let q = |id: &str, level: i16, amount: u16| Requirements {
+            components: Vec::new(),
+            tools: Vec::new(),
+            qualities: vec![vec![Quality {
+                id: id.into(),
+                level,
+                amount,
+            }]],
+        };
+        let make = |wave: crate::Wave, traits: &[&str]| {
+            let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(crate::Survivor::new(&data)).unwrap();
+            w.enable_mutations(traits).unwrap();
+            w
+        };
+
+        let old = make(
+            crate::Wave::of_release("0.267.0").unwrap(),
+            &["CLAWS", "CLAWS_DUP", "BURROW"],
+        );
+        assert!(old.mutation_fake_items().next().is_none());
+        assert!(old
+            .plan_choosing(&recipes, &q("CUT", 1, 1), 1, &Reach::Underfoot)
+            .is_err());
+        assert!(old
+            .plan_choosing(&recipes, &q("DIG", 3, 1), 1, &Reach::Underfoot)
+            .is_err());
+
+        let cur = make(crate::Wave::CURRENT, &["CLAWS", "CLAWS_DUP", "BURROW"]);
+        let found: BTreeSet<&str> = cur.mutation_fake_items().collect();
+        assert_eq!(found, BTreeSet::from(["fake_burrow", "fake_claws"]));
+        assert!(cur
+            .plan_choosing(&recipes, &q("CUT", 1, 1), 1, &Reach::Underfoot)
+            .is_ok());
+        assert!(cur
+            .plan_choosing(&recipes, &q("CUT", 1, 2), 1, &Reach::Underfoot)
+            .is_err());
+        assert!(cur
+            .plan_choosing(&recipes, &q("DIG", 3, 1), 1, &Reach::Underfoot)
+            .is_ok());
+
+        let bare = make(crate::Wave::CURRENT, &[]);
+        assert!(bare.mutation_fake_items().next().is_none());
+        assert!(bare
+            .plan_choosing(&recipes, &q("CUT", 1, 1), 1, &Reach::Underfoot)
+            .is_err());
     }
 }

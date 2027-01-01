@@ -211,6 +211,7 @@ impl<'a> World<'a> {
             || self
                 .installed_bionics()
                 .filter_map(|(b, _)| b.fake_item.as_deref())
+                .chain(self.mutation_fake_items())
                 .any(serves)
     }
 

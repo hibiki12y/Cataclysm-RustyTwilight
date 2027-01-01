@@ -156,7 +156,9 @@ fn dig_level(world: &World<'_>, order: &Order) -> Option<i16> {
     world
         .instances()
         .filter(|it| it.position.map_or(true, |p| world.can_access_items(p)))
-        .filter_map(|it| recipes.quality(world.item_id(it.kind), "DIG"))
+        .map(|it| world.item_id(it.kind))
+        .chain(world.mutation_fake_items())
+        .filter_map(|id| recipes.quality(id, "DIG"))
         .max()
 }
 
