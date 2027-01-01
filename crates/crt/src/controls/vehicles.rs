@@ -972,7 +972,7 @@ impl Mission<'_> {
                                     i8::from(key == 'w') - i8::from(key == 's'),
                                 ),
                             };
-                            Drive { steer, throttle }
+                            DriverInput { steer, throttle }
                         }
                         _ => bail!("unknown driving action"),
                     }
@@ -1015,7 +1015,7 @@ impl Mission<'_> {
                     }
                 };
                 match action {
-                    VehicleAction::Drive { .. }
+                    VehicleAction::DriverInput { .. }
                     | VehicleAction::Brake
                     | VehicleAction::Climb { .. } => self.drive(action)?,
                     VehicleAction::Start => self.world.start_engine(id)?,
@@ -1579,9 +1579,14 @@ pub(super) const CRUISE: Device = Device {
         }
     },
     act: |game, id, _, deed| {
+        if *deed == Deed::Act('c') {
+            game.world.toggle_vehicle_cruise(id)?;
+            return Ok(Step::Changed);
+        }
         ensure!(*deed == Deed::Act('.'), "no such action");
         let next = match game.world.vehicle_cruise(id) {
             None => Some(1),
+            Some(0) if game.world.cruise_pedal_target(id).is_some() => Some(1),
             Some(1) => Some(2),
             Some(2) => Some(3),
             Some(3) => Some(4),

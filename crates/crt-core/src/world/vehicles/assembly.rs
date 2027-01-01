@@ -237,6 +237,11 @@ impl World<'_> {
         let kind = converts.as_deref().unwrap_or("generic_folded_vehicle");
         let item = next.place_single_by_id(at, kind)?;
         let packed = next.vehicle_mut(id);
+        // A packed vehicle cannot be driven. Leave a disabled switch and its
+        // remembered speed alone, but cancel any active target before saving.
+        if self.cruise_pedal_target(id).is_some() {
+            packed.clear_cruise();
+        }
         let cargo = std::mem::take(&mut packed.cargo);
         packed.cargo_parts.clear();
         // A vehicle that became foldable by its parts is a plain package.

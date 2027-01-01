@@ -462,6 +462,7 @@ pub const VEH_BOAT_DRY_DRAG: u16 = 47; // nudge.rs: allow grabbing and dragging 
 pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
+pub const VEH_CRUISE_PEDALS: u16 = OPEN; // #392 speed keys set a target before the next turn
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_BOAT_DECK_DRY: u16 = 36; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)

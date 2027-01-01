@@ -40,6 +40,28 @@ fn snapshot(w: &World) -> Value {
     serde_json::to_value(w.snapshot().unwrap()).unwrap()
 }
 
+/// BN stores a target even with the switch off. Round-trip the starting
+/// bike through the import and checkpoint before turning it back on.
+#[test]
+fn an_imported_cruise_switch_keeps_its_target_while_off() {
+    for on in [true, false] {
+        let mut bike = vehicle();
+        bike["cruise_on"] = json!(on);
+        bike["cruise_velocity"] = json!(358);
+        let save = source(bike, true, true).load().unwrap();
+        let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+        let world = start(&save);
+        assert_eq!(world.vehicle_cruise(1), on.then_some(2));
+        let mut restored = start(&save);
+        restored
+            .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.vehicle_cruise(1), on.then_some(2));
+        restored.toggle_vehicle_cruise(1).unwrap();
+        assert_eq!(restored.vehicle_cruise(1), (!on).then_some(2));
+    }
+}
+
 /// Start in motion, then coast with the same follower and actual cargo.
 /// Reconstruct the starting fleet from its serialized baseline without BN.
 #[test]
@@ -74,7 +96,8 @@ fn native_boarding_uses_the_true_pivot_and_seat_and_keeps_the_follower() {
         save.world_position(w.npc(1).unwrap().position),
         Some([-5, -6, 0])
     );
-    assert_eq!(w.boarded_vehicle().unwrap().battery_j, 124000);
+    // At a steady two squares per second the electric drive draws 50% of 1 kJ.
+    assert_eq!(w.boarded_vehicle().unwrap().battery_j, 124_500);
     let mut restored = start(&save);
     restored
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())

@@ -218,14 +218,20 @@ mod tests {
         let expected = [
             ("Horn 110 dB", true),
             ("Stereo off", true),
-            ("Cruise control off", true),
+            ("Cruise control +0", true),
+            ("Adjust autodrive speed +0", true),
+            ("Brake hold off", true),
+            ("Inline-4 engine on", true),
         ];
         assert_eq!(shown(&mut car), texts(&expected));
         let (mut dead, _) = beside("car", 0, true);
         let expected = [
             ("Horn no power", false),
             ("Stereo no power", false),
-            ("Cruise control off", true),
+            ("Cruise control +0", true),
+            ("Adjust autodrive speed +0", true),
+            ("Brake hold off", true),
+            ("Inline-4 engine on", true),
         ];
         assert_eq!(shown(&mut dead), texts(&expected));
         let (mut far, _) = beside("car", 50, false);
@@ -235,7 +241,10 @@ mod tests {
         let expected = [
             ("Horn 110 dB", true),
             ("Chimes off", true),
-            ("Cruise control off", true),
+            ("Cruise control +0", true),
+            ("Adjust autodrive speed +0", true),
+            ("Brake hold off", true),
+            ("V6 engine on", true),
         ];
         assert_eq!(shown(&mut truck), texts(&expected));
     }

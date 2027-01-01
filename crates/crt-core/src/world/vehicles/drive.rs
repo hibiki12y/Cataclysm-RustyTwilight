@@ -73,7 +73,14 @@ pub enum VehicleAction {
     Release,
     Start,
     Stop,
-    /// Both inputs range from -1 to 1. Positive steer turns clockwise.
+    /// Driver's keys. With cruise enabled, throttle changes the target
+    /// and only steering or waiting consumes a turn.
+    DriverInput {
+        steer: i8,
+        throttle: i8,
+    },
+    /// Direct motion for route following and simulation. Both inputs range
+    /// from -1 to 1. Positive steer turns clockwise.
     Drive {
         steer: i8,
         throttle: i8,
@@ -106,6 +113,16 @@ pub enum VehicleAction {
         amount: u32,
     },
     ToggleLights,
+}
+
+impl VehicleAction {
+    /// Motions that require a route, with the same driver and deck checks.
+    pub(super) fn drives(self) -> bool {
+        matches!(
+            self,
+            Self::DriverInput { .. } | Self::Drive { .. } | Self::Brake | Self::Climb { .. }
+        )
+    }
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize)]
@@ -190,7 +207,7 @@ impl World<'_> {
         use VehicleAction::*;
         let handles = matches!(
             action,
-            Drive { .. } | Brake | Board | Exit | Release | Start | Stop
+            DriverInput { .. } | Drive { .. } | Brake | Board | Exit | Release | Start | Stop
         );
         self.boarded_vehicle()
             .filter(|own| own.has_decks() && handles && self.is_aboard(id))
@@ -204,10 +221,12 @@ impl World<'_> {
         let remote = self.in_wave(crate::world::gates::VEH_CRUISE)
             && v.is_remote()
             && aboard.is_none()
-            && matches!(action, Start | Stop | Brake | Drive { .. });
+            && matches!(
+                action,
+                Start | Stop | Brake | Drive { .. } | DriverInput { .. }
+            );
         ensure!(
-            !self.passenger_only()
-                || !matches!(action, Start | Stop | Brake | Drive { .. } | Climb { .. }),
+            !self.passenger_only() || !(action.drives() || matches!(action, Start | Stop)),
             DriveRefusal::PassengerOnly
         );
         ensure!(
@@ -223,7 +242,8 @@ impl World<'_> {
         let rider = self.rider() && aboard == Some(v.id);
         ensure!(
             v.speed == 0
-                || matches!(action, Drive { .. } | Brake | Climb { .. } | Release)
+                || action.drives()
+                || matches!(action, Release)
                 || rider && matches!(action, Board),
             DriveRefusal::BrakeFirst
         );
@@ -244,7 +264,7 @@ impl World<'_> {
         route: Option<super::travel::Route<'_>>,
     ) -> Result<VehicleReport> {
         use VehicleAction::*;
-        let moves = matches!(action, Drive { .. } | Brake);
+        let moves = matches!(action, DriverInput { .. } | Drive { .. } | Brake);
         let handles = moves || matches!(action, Board | Exit | Release | Start | Stop);
         let id = self.handled_deck(id, &action);
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
@@ -395,15 +415,22 @@ impl World<'_> {
                     DriveRefusal::RotorsAloft
                 );
                 hull.engine_on = false;
+                if self.cruise_pedals(hull) {
+                    hull.clear_cruise();
+                }
                 hull.stop_autopilot_if_active();
             }
             Brake => {
                 ensure!(
-                    (aboard == Some(id) || remote) && v.speed != 0,
+                    (aboard == Some(id) || remote)
+                        && (v.speed != 0
+                            || self.cruise_pedal_target(id).is_some_and(|goal| goal != 0)),
                     DriveRefusal::Stationary
                 );
                 v.clear_cruise();
-                if remote {
+                if v.speed == 0 {
+                    turns = 0;
+                } else if remote {
                     let next_speed = v.speed.signum() * (v.speed.abs() - 2).max(0);
                     if next_speed == 0 {
                         v.speed = 0;
@@ -423,24 +450,55 @@ impl World<'_> {
                 self.ensure_nobody_stands_in(&v)?;
                 turns = next.change_altitude(&mut v, &data, up, &mut report, route)?;
             }
-            Drive { steer, throttle } => {
+            DriverInput { steer, throttle } | Drive { steer, throttle } => {
                 ensure!(
                     (aboard == Some(id) || remote) && v.engine_on,
                     DriveRefusal::EngineOff
                 );
                 self.ensure_nobody_stands_in(&v)?;
-                let push = if remote {
-                    let limit = if self.vehicle_hazards_enabled() {
-                        self.rolling_limit(&v, &data)
-                    } else {
-                        4
-                    };
-                    let speed = (v.speed + throttle).clamp(-limit.min(2), limit);
-                    Push::Autopilot { steer, speed }
-                } else {
-                    Push::Pedals { steer, throttle }
+                let goal = match action {
+                    DriverInput { .. } => self.cruise_pedal_target(id),
+                    _ => None,
                 };
-                turns = next.drive(&mut v, &data, push, &mut report, route)?;
+                if let Some(goal) = goal {
+                    ensure!(
+                        (-1..=1).contains(&steer) && (-1..=1).contains(&throttle),
+                        "invalid driver input"
+                    );
+                    let limit = self.cruise_limit(&v, &data);
+                    ensure!(limit > 0, DriveRefusal::InsufficientWheels);
+                    let target = (goal + throttle).clamp(-limit.min(2), limit);
+                    if throttle != 0 {
+                        v.aim_cruise(target, self.elapsed_moves / u64::from(MOVES_PER_TURN));
+                    }
+                    if throttle != 0 && steer == 0 {
+                        turns = 0;
+                    } else if steer != 0 || target != 0 || v.speed != 0 {
+                        let speed = v.speed + (target - v.speed).signum();
+                        let push = if remote {
+                            Push::Autopilot { steer, speed }
+                        } else {
+                            Push::Cruise { steer, speed }
+                        };
+                        turns = next.drive(&mut v, &data, push, &mut report, route)?;
+                        if report.collision || report.edge.is_some() || !v.engine_on {
+                            v.clear_cruise();
+                        }
+                    }
+                } else {
+                    let push = if remote {
+                        let limit = if self.vehicle_hazards_enabled() {
+                            self.rolling_limit(&v, &data)
+                        } else {
+                            4
+                        };
+                        let speed = (v.speed + throttle).clamp(-limit.min(2), limit);
+                        Push::Autopilot { steer, speed }
+                    } else {
+                        Push::Pedals { steer, throttle }
+                    };
+                    turns = next.drive(&mut v, &data, push, &mut report, route)?;
+                }
             }
             ToggleCooling(kind) => {
                 ensure!(!locked, "no key: hotwire the vehicle first");
@@ -551,7 +609,7 @@ impl World<'_> {
         next.leave_wheels(route.and_then(super::travel::Route::maps))?;
         let load = next.load();
         let elapsed = (turns * MOVES_PER_TURN).saturating_add(next.trap_delay());
-        if matches!(action, Drive { .. } | Brake | Climb { .. }) {
+        if action.drives() {
             let done_sec =
                 (next.elapsed_moves.saturating_add(u64::from(elapsed))) / u64::from(MOVES_PER_TURN);
             next.vehicle_mut(id).note_driven_second(done_sec);

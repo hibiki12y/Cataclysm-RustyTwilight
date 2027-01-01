@@ -603,6 +603,11 @@ impl View {
                             "잠김: ' 작업 메뉴에서 점화선을 직결하세요",
                             "Locked: hotwire it from the work menu (')",
                         )
+                    } else if world.cruise_pedal_target(v.id).is_some() {
+                        tr(
+                            "W/S 목표 속도   A/D 회전   . 한 턴 주행",
+                            "W/S target speed   A/D turn   . drive one turn",
+                        )
                     } else {
                         tr(
                             "W/S 가속·후진   A/D 회전   . 관성 주행",

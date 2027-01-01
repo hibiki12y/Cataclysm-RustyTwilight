@@ -796,13 +796,38 @@ impl Language {
                 ('#', tr("날씨", "Weather")),
             ],
             Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => {
+                let cruise = world
+                    .boarded_vehicle()
+                    .and_then(|v| world.cruise_pedal_target(v.id))
+                    .is_some();
                 let mut keys = vec![
-                    ('w', tr("가속", "Accelerate")),
-                    ('s', tr("감속·후진", "Reverse")),
+                    (
+                        'w',
+                        if cruise {
+                            tr("목표 속도 올리기", "Raise target speed")
+                        } else {
+                            tr("가속", "Accelerate")
+                        },
+                    ),
+                    (
+                        's',
+                        if cruise {
+                            tr("목표 속도 내리기", "Lower target speed")
+                        } else {
+                            tr("감속·후진", "Reverse")
+                        },
+                    ),
                     ('a', tr("좌회전", "Turn left")),
                     ('d', tr("우회전", "Turn right")),
                     ('5', tr("제동", "Brake")),
-                    ('.', tr("관성 주행", "Coast")),
+                    (
+                        '.',
+                        if cruise {
+                            tr("한 턴 주행", "Drive one turn")
+                        } else {
+                            tr("관성 주행", "Coast")
+                        },
+                    ),
                     ('$', tr("차량", "Vehicle")),
                     ('m', tr("지역 지도", "Overmap")),
                     ('i', tr("소지품", "Inventory")),

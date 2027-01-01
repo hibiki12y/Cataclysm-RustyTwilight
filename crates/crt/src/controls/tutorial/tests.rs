@@ -1080,6 +1080,13 @@ fn drive_chapter_explains_coasting_and_labels_exit_when_seated() {
         assert!(panel.text.contains("<press_pause>"), "{}", panel.text);
         assert!(panel.text.contains("Space"), "{}", panel.text);
         assert!(panel.text.contains("7/9/1/3"), "{}", panel.text);
+        assert!(
+            panel
+                .text
+                .contains(language.text("목표 속도", "target speed")),
+            "{}",
+            panel.text
+        );
     }
     player.keys("$");
     for (language, expected) in [(Language::Ko, "하차"), (Language::En, "Exit")] {

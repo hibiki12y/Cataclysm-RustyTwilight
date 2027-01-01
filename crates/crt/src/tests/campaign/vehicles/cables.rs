@@ -297,7 +297,7 @@ fn vehicle_cables_ui_loads_a_tied_tower_that_dropped_more_cables() {
     );
     run.replay("$=1.").unwrap();
     run.replay("$=2.").unwrap();
-    run.replay("$b$ew").unwrap();
+    run.replay("$b$ew.").unwrap();
     assert_eq!(run.mission.vehicle_report().unwrap().produced, 1);
     assert_eq!(run.mission.world.vehicle_tows().len(), 1);
     let (data, maps) = checkout();

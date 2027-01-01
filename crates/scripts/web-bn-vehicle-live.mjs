@@ -21,6 +21,8 @@ async function connect(context, origin) {
     socket.on('framereceived', ({ payload }) => {
       const frame = received(page, payload);
       if (!frame.snapshot) return;
+      // Measure the incoming scene before expanding its delta into a full map.
+      frame.sceneBytes = Buffer.byteLength(JSON.stringify(frame.snapshot.scene ?? null));
       restoreRepeats(frame.snapshot, messages.at(-1)?.snapshot);
       frame.snapshot.scene = scenes.apply(frame.snapshot.scene);
       messages.push(frame);
@@ -67,7 +69,9 @@ async function fly(context, origin) {
     await waitFor(() => messages.length > before, 'flight input ' + key);
     return current();
   };
-  for (const key of ['ArrowLeft', 'ArrowLeft', ...Array(7).fill('ArrowUp'), '^', 'b', '^', 'e']) await press(key);
+  // Approach through the sliding door, then move right onto the pilot's seat.
+  for (const key of [...Array(3).fill('ArrowLeft'), ...Array(9).fill('ArrowUp'), 'ArrowRight', '^']) await press(key);
+  assert.equal(current().hud.vehicle_hud.cruise, undefined, 'aircraft use direct throttle');
   const craft = () => current().hud.vehicle_hud.flight;
   assert.equal(craft().altitude, 0);
   assert.ok(craft().lift > 100, 'the rotors must carry the craft');
@@ -80,10 +84,11 @@ async function fly(context, origin) {
   for (let i = 0; i < 3; i++) {
     const { scene } = await press('ArrowUp');
     assert.equal(scene.floor, 2);
-    sizes.push(JSON.stringify(scene).length);
+    sizes.push(messages.at(-1).sceneBytes);
   }
   assert.ok(Math.max(...sizes) < 200_000, `frames in the air: ${sizes}`);
-  for (let i = 0; i < 4 && current().hud.vehicle_hud.speed; i++) await press('5');
+  assert.equal(current().hud.vehicle_hud.speed, 3);
+  for (let i = 0; i < 4 && current().hud.vehicle_hud.speed; i++) await press('Space');
   await press('>');
   await press('>');
   assert.deepEqual([current().scene.floor, craft().altitude, craft().flying], [0, 0, false]);
@@ -178,6 +183,38 @@ async function inspect(context, origin) {
   await step(() => modal.locator('.vehicle-header .control-btn').click());
   await modal.waitFor({ state: 'hidden' });
   assert.equal(current().map, true);
+  assert.deepEqual(errors, []);
+}
+
+/// From the inspected front wheel, mount up and set 12 km/h. The speed
+/// line, game clock and rider position must agree before the first turn.
+async function cruise(context, origin) {
+  const { page, messages, errors } = await connect(context, origin);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('#btn-character').filter({ hasText: 'Rider' }).waitFor();
+  await page.locator('#status-banner').waitFor({ state: 'hidden' });
+  const press = async key => {
+    const before = messages.length;
+    await page.keyboard.press(key);
+    await waitFor(() => messages.length > before, 'driving input ' + key);
+    assert.equal(messages.at(-1).reply, 'done', key);
+    return messages.at(-1).snapshot;
+  };
+  for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowUp']) await press(key);
+  const parked = await press('^');
+  assert.equal(parked.hud.vehicle_hud.cruise, 0);
+  for (const target of [1, 2]) {
+    const { hud, scene } = await press('k');
+    assert.deepEqual([hud.vehicle_hud.speed, hud.vehicle_hud.cruise], [0, target]);
+    assert.deepEqual(hud.clock, parked.hud.clock);
+    assert.deepEqual(scene.player.at, parked.scene.player.at);
+  }
+  await page.locator('#bn-vehicle .bn-wield-line').filter({ hasText: 'km/h : 0 > 12' }).waitFor();
+  assert.equal((await press('.')).hud.vehicle_hud.speed, 1);
+  assert.equal((await press('5')).hud.vehicle_hud.speed, 2);
+  await press('^');
+  assert.equal((await press('c')).hud.vehicle_hud.cruise, undefined);
+  assert.equal((await press('k')).hud.vehicle_hud.speed, 3);
   assert.deepEqual(errors, []);
 }
 
@@ -302,6 +339,10 @@ await withBrowsers(async (browser, engine) => {
     assert.equal(game.character.profession, 'biker');
     assert.equal(game.actions, '9wwwwww');
     console.log(engine, 'motorcycle examination OK');
+    const ride = ['--web', '127.0.0.1:0', '--lang', 'en', '--save', save, '--load', save];
+    if (process.env.CRT_BN_TEST_DATA_DIR) ride.push('--data-dir', process.env.CRT_BN_TEST_DATA_DIR);
+    await withServer(browser, dir, ride, ({ context, origin }) => cruise(context, origin));
+    console.log(engine, 'motorcycle cruise control OK');
     const flight = join(dir, 'flight.json');
     await withServer(browser, dir, args.map(a => a === save ? flight : a), async ({ context, origin, stop }) => {
       await fly(context, origin);

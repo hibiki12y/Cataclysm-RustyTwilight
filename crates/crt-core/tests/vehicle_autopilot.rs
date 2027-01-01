@@ -136,6 +136,94 @@ fn give_remote(w: &mut World<'_>, charger_veh: u32) -> (u64, u64) {
     (ctrl, cell)
 }
 
+/// Only the new rules queue pedal input. Resume both generations before
+/// pressing reverse, and check fuel, position, handbrake and the speed limits.
+#[test]
+fn cruise_pedals_respect_the_saved_wave_and_motion() {
+    use VehicleAction::{Board, Brake, DriverInput, Start};
+    let reverse = DriverInput {
+        steer: 0,
+        throttle: -1,
+    };
+    for wave in [Wave::of_release("0.273.0").unwrap(), Wave::CURRENT] {
+        let setup = Setup {
+            wave,
+            ..Setup::default()
+        };
+        let mut w = setup.build();
+        let id = w
+            .spawn_vehicle("t_plain_car", Point { x: 11, y: 10 }, Direction::East, 100)
+            .unwrap();
+        w.vehicle_action(id, Board).unwrap();
+        w.vehicle_action(id, Start).unwrap();
+        let mut w = reload(&w, &setup);
+        let start = w.vehicle(id).unwrap().clone();
+        let mut altered = save(&w);
+        for (paused, accepts) in [
+            (json!({"paused_cruise": 5}), false),
+            (json!({"paused_cruise": 1, "cruise": 1}), false),
+            (json!({"paused_cruise": 1}), wave == Wave::CURRENT),
+        ] {
+            altered["vehicles"]["vehicles"][0]["systems"]["autopilot"] = paused;
+            let snap = serde_json::from_value(altered.clone()).unwrap();
+            let result = setup.build().restore_snapshot(&snap, |_| unreachable!());
+            if accepts {
+                result.unwrap();
+            } else {
+                assert!(
+                    format!("{:#}", result.unwrap_err()).contains("invalid paused cruise target")
+                );
+            }
+        }
+        let report = w.vehicle_action(id, reverse).unwrap();
+        if wave != Wave::CURRENT {
+            assert_eq!(w.vehicle_cruise(id), None);
+            assert_eq!(report.moved, 1);
+            assert_eq!(w.vehicle(id).unwrap().speed, -1);
+            assert!(report.elapsed > 0);
+            reload(&w, &setup);
+            continue;
+        }
+        assert_eq!((report.elapsed, report.moved), (0, 0));
+        assert_eq!(w.vehicle_cruise(id), Some(-1));
+        w.vehicle_action(id, Brake).unwrap();
+        assert_eq!(w.vehicle_cruise(id), Some(0));
+        for _ in 0..3 {
+            w.vehicle_action(id, reverse).unwrap();
+        }
+        assert_eq!(w.vehicle_cruise(id), Some(-2));
+        let car = w.vehicle(id).unwrap();
+        assert_eq!(
+            (car.speed, car.origin, car.battery_j),
+            (0, start.origin, start.battery_j)
+        );
+        let mut w = reload(&w, &setup);
+        w.advance_time(200).unwrap();
+        let car = w.vehicle(id).unwrap();
+        assert_eq!((car.speed, car.origin.x), (-2, start.origin.x - 3));
+        assert!(car.battery_j < start.battery_j);
+        w.vehicle_action(id, Brake).unwrap();
+        for _ in 0..5 {
+            w.vehicle_action(
+                id,
+                DriverInput {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(w.vehicle_cruise(id), Some(4));
+        w.set_vehicle_cruise(id, None).unwrap();
+        let mut w = reload(&w, &setup);
+        w.advance_time(200).unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 0);
+        assert_eq!(w.vehicle_cruise(id), None);
+        w.toggle_vehicle_cruise(id).unwrap();
+        assert_eq!(w.vehicle_cruise(id), Some(4));
+    }
+}
+
 /// What: cruise control adjusts speed toward the target each turn and spends
 /// power normally, identically in one long wait or split waits. Why: acceptance
 /// line 1. How: board an electric car, set cruise to +2, wait 3s one way and
@@ -168,7 +256,7 @@ fn cruise_control_matches_target_speed_and_spends_power() {
 
     // Setting cruise to 0 decelerates back down; braking clears cruise target.
     w.vehicle_action(id, VehicleAction::Brake).unwrap();
-    assert_eq!(w.vehicle_cruise(id), None);
+    assert_eq!(w.vehicle_cruise(id), Some(0));
     assert_eq!(w.vehicle(id).unwrap().speed, 0);
 }
 
@@ -426,7 +514,7 @@ fn collisions_stop_cruise_and_never_teleport_remote_operator() {
     w.vehicle_action(id, VehicleAction::Start).unwrap();
     w.set_vehicle_cruise(id, Some(2)).unwrap();
     w.advance_time(500).unwrap();
-    assert_eq!(w.vehicle_cruise(id), None);
+    assert_eq!(w.vehicle_cruise(id), Some(0));
     assert_eq!(w.vehicle(id).unwrap().speed, 0);
     assert!(!w.vehicle(id).unwrap().engine_on);
     reload(&w, &wall_setup);
