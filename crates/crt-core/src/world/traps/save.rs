@@ -105,10 +105,11 @@ impl Area {
         ensure!(
             self.known.len() <= size as usize
                 && self.known.windows(2).all(|pair| pair[0].0 < pair[1].0)
-                && self.known.iter().all(|(key, id)| *key < size
-                    && self
-                        .active(map, point(map, *key))
-                        .is_some_and(|def| def.id == *id && !def.always_invisible)),
+                && self
+                    .known
+                    .iter()
+                    .all(|(key, id)| *key < size
+                        && self.remembered(map, point(map, *key), id).is_some()),
             "invalid or repeated known trap"
         );
         Ok(())
@@ -136,20 +137,17 @@ impl World<'_> {
         for (id, area) in &mut saved.areas {
             let map = self.zone_map(id).expect("visited trap area");
             let defenders = self.defenders(id);
-            let stale_known = area.known.iter().any(|(key, name)| {
-                area.active(map, point(map, *key))
-                    .map_or(true, |trap| trap.id != *name)
-            });
+            let stale_known = area
+                .known
+                .iter()
+                .any(|(key, name)| area.remembered(map, point(map, *key), name).is_none());
             if area.defenders != defenders || stale_known {
                 let area = std::sync::Arc::make_mut(area);
                 area.defenders = defenders;
                 // Construction may have replaced an integral terrain trap.
                 area.known = std::mem::take(&mut area.known)
                     .into_iter()
-                    .filter(|(key, name)| {
-                        area.active(map, point(map, *key))
-                            .is_some_and(|trap| trap.id == *name)
-                    })
+                    .filter(|(key, name)| area.remembered(map, point(map, *key), name).is_some())
                     .collect();
             }
         }

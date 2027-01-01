@@ -106,6 +106,25 @@ impl Area {
         map.catalog().trap(id)
     }
 
+    /// A plank suppresses a pit until it is lifted. Only the exact trap
+    /// underneath can survive in memory without being active on the square.
+    fn remembered<'a>(&self, map: &Map<'a>, p: Point, id: &str) -> Option<&'a Trap> {
+        let trap = self
+            .active(map, p)
+            .filter(|trap| trap.id == id)
+            .or_else(|| {
+                let terrain = map.at(p)?.terrain;
+                if terrain.site.examine.as_deref() != Some("pit_covered") {
+                    return None;
+                }
+                let open = map
+                    .catalog()
+                    .terrain(terrain.id.strip_suffix("_covered")?)?;
+                map.catalog().trap(open.trap.as_deref()?)
+            })?;
+        (trap.id == id && !trap.always_invisible).then_some(trap)
+    }
+
     fn knows(&self, key: u32, trap: &Trap) -> bool {
         self.known
             .binary_search_by_key(&key, |t| t.0)
@@ -252,9 +271,8 @@ impl<'a> World<'a> {
             .filter_map(|(zone, p, id)| {
                 let map = self.zone_map(&zone)?;
                 let area = self.traps.as_ref()?.areas.get(&zone)?;
-                let trap = area.active(map, p)?;
-                (trap.id == id && !trap.always_invisible && trap.visibility >= 0)
-                    .then(|| (zone, index(map, p), trap))
+                let trap = area.remembered(map, p, &id)?;
+                (trap.visibility >= 0).then(|| (zone, index(map, p), trap))
             })
             .collect::<Vec<_>>();
         for (zone, key, trap) in found {

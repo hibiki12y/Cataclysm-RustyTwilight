@@ -244,6 +244,42 @@ fn known_traps_show_from_the_start_and_vanished_ones_are_ignored() {
     assert!(w.known_trap(at(71, 70)).is_none());
 }
 
+/// BN stores known traps by position, even under a plank. Import a covered
+/// pit beside the survivor and lift the plank before any search can run.
+#[test]
+fn an_imported_pit_is_remembered_only_when_uncovered() {
+    let files = native_column();
+    let mut top = map();
+    top[0]["terrain"] = json!([
+        ["t_floor", 65],
+        "t_stairs_down",
+        "t_pit_covered",
+        ["t_floor", 77]
+    ]);
+    files.map(&top);
+    files.write(
+        "test.sav",
+        json!({"turn":43200, "player":{
+            "id":1, "name":"Explorer", "abs_pos":[-7,-7,0],
+            "str_max":8, "dex_max":8, "int_max":8, "per_max":8, "stamina":8000,
+            "known_traps":[{"x":-6,"y":-7,"z":0,"trap":"tr_pit"}]
+        }}),
+    );
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = campaign(&save);
+    let east = at(66, 65);
+    assert!(w.known_trap(east).is_none());
+    let order = w
+        .nearby_offers()
+        .into_iter()
+        .find(|offer| offer.job.id == "uncover_pit")
+        .unwrap()
+        .order;
+    w.start_work("uncover_pit", order, u32::MAX).unwrap();
+    assert_eq!(w.known_trap(east).unwrap().id, "tr_pit");
+}
+
 /// The restored game keeps the memory of the import without BN, and the
 /// notes and traps do not depend on the world again.
 #[test]
