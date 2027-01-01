@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
-# Build the last distinct CRT release in the checked-out history. Run in
+# Test the last distinct CRT release in the checked-out history. Run in
 # the repository root with a trusted history and a freshly built client:
-# upgrade-history.sh [--jobs N] [client] [commit]. --jobs (-j) sets how many
+# upgrade-history.sh [--jobs N] [--previous-client FILE REV] [client] [commit].
+# FILE is a trusted local build of REV. --jobs (-j) sets how many
 # examples upgrade-smoke.py checks at once. Cargo reads CARGO_BUILD_JOBS.
 set -euo pipefail
 
 jobs=()
 paths=()
+saved=
+revision=
 while (($#)); do
     case $1 in
+    --previous-client)
+        if [[ -n $saved ]]; then
+            echo "--previous-client may be given only once" >&2
+            exit 2
+        fi
+        if [[ -z ${2-} || -z ${3-} || ${3-} == -* ]]; then
+            echo "--previous-client needs a path and revision" >&2
+            exit 2
+        fi
+        saved=$2
+        revision=$3
+        shift 3
+        ;;
     -j | --jobs)
         jobs=(--jobs "${2-}")
         shift "$(($# > 1 ? 2 : 1))"
@@ -33,7 +49,7 @@ if ((${#jobs[@]})) && [[ ! ${jobs[1]} =~ ^[1-9][0-9]*$ ]]; then
     exit 2
 fi
 if ((${#paths[@]} > 2)); then
-    echo "Usage: upgrade-history.sh [--jobs N] [client] [commit]" >&2
+    echo "Usage: upgrade-history.sh [--jobs N] [--previous-client FILE REV] [client] [commit]" >&2
     exit 2
 fi
 
@@ -91,14 +107,39 @@ for commit in $commits; do
         commit=$ended
     fi
 
+    # Several commits can share a version. Check the supplied build revision
+    # against the release boundary before running the trusted local client.
+    files=(data/names data/json data/mods)
+    if [[ -n $saved ]]; then
+        if [[ $(git rev-parse --verify --end-of-options "$revision^{commit}") != "$commit" ]]; then
+            echo "Previous build revision $revision does not match $commit" >&2
+            exit 1
+        fi
+        saved=$(realpath -- "$saved")
+        if [[ ! -f $saved || ! -x $saved ]]; then
+            echo "Previous client is not executable: $saved" >&2
+            exit 1
+        fi
+        saved_version=$("$saved" --version)
+        if [[ $saved_version != "Cataclysm: Rusty Twilight 0.$previous.0" ]]; then
+            echo "Wrong previous client, expected 0.$previous.0" >&2
+            exit 1
+        fi
+    else
+        files+=(Cargo.toml Cargo.lock crates)
+    fi
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)
     trap 'rm -rf -- "$tree"' EXIT
-    # Players upgrade the client and its data together, and an old client need
-    # not read newer data. The city name table is embedded at compile time.
-    git archive "$commit" Cargo.toml Cargo.lock crates data/names data/json data/mods | tar -x -C "$tree"
-    cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
-    python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json \
+    # Always pair the old client with the data that shipped with it.
+    git archive "$commit" "${files[@]}" | tar -x -C "$tree"
+    if [[ -z $saved ]]; then
+        cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
+        saved=$tree/target/release/crt
+    else
+        echo "Reusing the previous client at $saved"
+    fi
+    python3 "$scripts/upgrade-smoke.py" "$saved" "$current" --data-dir data/json \
         --previous-data-dir "$tree/data/json" \
         ${jobs[@]+"${jobs[@]}"}
     exit 0

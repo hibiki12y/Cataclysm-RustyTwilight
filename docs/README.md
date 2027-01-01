@@ -44,6 +44,12 @@ and `CARGO_PROFILE_TEST_DEBUG=0` to match CI.
 | `just check-images`                    | Validate four Compose configurations, inspect temporary images and run isolated games |
 | `just docs`                            | Serve the local data reference with mdBook                                            |
 
+To reuse a trusted release binary, run `just crt-upgrade --previous-client /path/to/crt REV`
+with the revision recorded when you built it. The check verifies the supplied revision
+and the client's version, then exports the data from that release. Without this option
+it also exports and builds the earlier sources. On a machine with a separate build
+volume, set `CARGO_TARGET_DIR` and `TMPDIR` there before running the checks.
+
 The [workflow](../.github/workflows/rust.yml) also checks Windows x64 and macOS ARM64 targets,
 optional features, API docs, an SDL window under Xvfb, terminal input, sample imports, and
 guest play, browser saves and access revocation in Chrome, Firefox and WebKit. It uses read-only repository

@@ -1367,6 +1367,9 @@
   table embedded by the older client. A release ends at the commit before
   the next version bump, not at its own bump, so later fixes are included.
   Make the old client reload its own save before blaming the new one.
+  Check the release commit in `gates.rs` after rebasing each branch. For
+  `--previous-client`, use the revision recorded at build time. Test that
+  the same version from a different revision fails before running Cargo.
 - Check the full five seconds of a fall on native import and restore.
   With mount fear disabled, use a small catalog whose longest knockdown
   lasts three seconds. Reject an extra move without modifying the world.
