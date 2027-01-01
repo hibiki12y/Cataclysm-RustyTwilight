@@ -36,11 +36,13 @@ fn a_bottle_tells_the_liquid_inside() {
     let text = told(&game, Language::En).concat();
     let inside = "Contents of this item:\nclean water ×2\nFresh, clean water.";
     assert!(text.contains(inside), "{text}");
+    assert!(text.contains("Price: $1.00  Barter value: $1.10"), "{text}");
     let ko = told(&game, Tongue::bundled_korean()).concat();
     assert!(ko.contains("물건 속 내용물:\n깨끗한 물 ×2\n"), "{ko}");
     let game = imported("t_floor", None, &[json!({"typeid":"bottle_plastic"})]);
     let text = told(&game, Language::En).concat();
     assert!(!text.contains("Contents of this item"), "{text}");
+    assert!(text.contains("Price: $0.00  Barter value: $0.10"), "{text}");
 }
 
 /// BN tells whether the place of a food protects it from rot. Put the same

@@ -225,6 +225,88 @@ impl World<'_> {
         (carried, ground)
     }
 
+    /// BN's pre- and post-cataclysm prices in cents for the examined
+    /// physical item. No trader's preferences or sale restrictions apply.
+    pub fn item_prices(&self, id: u64) -> Option<[i64; 2]> {
+        let batch = self
+            .items
+            .batch(id)
+            .map(|(_, b)| b)
+            .or_else(|| self.items.cargo.get(&id).copied())
+            .or_else(|| self.items.nested.get(id).copied())?;
+        let mut totals = [0.0_f32; 2];
+        self.add_item_prices(id, batch, &mut totals);
+        Some(totals.map(|cents| cents as i64))
+    }
+
+    /// As in BN, round to float at each item and truncate only the sum.
+    /// Packed solids have a bounded nesting depth, and liquids are leaves.
+    fn add_item_prices(&self, id: u64, batch: Batch, totals: &mut [f32; 2]) {
+        let Some(def) = self.item_definition(batch.kind) else {
+            return;
+        };
+        let mut add = |def: &ItemDefinition, ratio: f64, wear: u8| {
+            let prices = [def.price, def.price_postapoc.unwrap_or(def.price)];
+            for (sum, cents) in totals.iter_mut().zip(prices) {
+                let adjusted = (cents as f64 * (1.0 - f64::from(wear) / 10.0)) as f32;
+                *sum += (f64::from(adjusted) * ratio) as f32;
+            }
+        };
+        let rotten = self.nested_item_rotten(id, batch);
+        if batch.contents.is_some() || !rotten {
+            let count = self.pack_charges_for(batch.instance(id, false));
+            let ratio = if let Some(n) = count {
+                f64::from(n) / f64::from(def.stack_size.max(1))
+            } else if def.tool_capacity > 0 && def.tool_ammo.is_empty() && !def.battery_powered {
+                f64::from(batch.stored_charges.unwrap_or(def.tool_initial))
+                    / f64::from(def.tool_initial.max(1))
+            } else {
+                1.0
+            };
+            let damage = if batch.damage == 0 {
+                0
+            } else {
+                crate::catalog::damage_level(batch.damage, self.marked_limit(batch.kind))
+            };
+            add(def, ratio, damage);
+            // An integral gun holds a stack of rounds without a separate
+            // magazine. Detached magazines and gun mods are not visited.
+            if let Some(load) = self
+                .items
+                .ammo
+                .loads
+                .get(&id)
+                .filter(|_| self.map.catalog().gun_stats(batch.kind).is_some())
+            {
+                if let Some(ammo) = self.item_definition(load.ammo) {
+                    add(
+                        ammo,
+                        f64::from(load.rounds) / f64::from(ammo.stack_size.max(1)),
+                        0,
+                    );
+                }
+            }
+        }
+        if !rotten {
+            if let Some(stack) = batch.contents {
+                if let Some(liquid) = self.item_definition(stack.kind) {
+                    add(
+                        liquid,
+                        f64::from(stack.charges) / f64::from(liquid.stack_size.max(1)),
+                        0,
+                    );
+                }
+            }
+        }
+        if visits_contents(self, batch.kind) {
+            for &child in self.items.nested.children(id) {
+                if let Some(&inside) = self.items.nested.get(child) {
+                    self.add_item_prices(child, inside, totals);
+                }
+            }
+        }
+    }
+
     /// BN `item::price(true)` for a container (in carried/ground batches or
     /// cargo) and everything inside it, including liquids.
     pub(in crate::world) fn container_tree_price(&self, id: u64) -> Option<i32> {

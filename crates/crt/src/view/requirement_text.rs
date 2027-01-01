@@ -146,7 +146,7 @@ impl Language {
         lines
     }
 
-    fn quality_text(self, data: &Catalog, need: &Quality) -> String {
+    pub(super) fn quality_text(self, data: &Catalog, need: &Quality) -> String {
         let name = self.named(data, Named::Quality, &need.id);
         let (count, level) = (need.amount, need.level);
         let plural = if count == 1 { "" } else { "s" };
@@ -157,7 +157,7 @@ impl Language {
         .to_owned()
     }
 
-    fn tool_text(self, data: &Catalog, need: &Component, batch: u16) -> String {
+    pub(super) fn tool_text(self, data: &Catalog, need: &Component, batch: u16) -> String {
         let name = self.item_name_by_id(data, &need.id);
         if need.count <= 0 {
             return name.to_owned();

@@ -30,11 +30,14 @@ fn told(id: &str, language: Language) -> String {
 
 /// The window follows `item::info`: basics, description, melee figures and
 /// qualities, each behind a rule. A combat knife is also a bayonet, so its
-/// whole text is compared, once with the words of each language.
+/// figures are compared up to the repair section in both languages.
 #[test]
 fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
     assert_eq!(
-        told("knife_combat", Language::En),
+        told("knife_combat", Language::En)
+            .split_once("\n--\nRepair using ")
+            .unwrap()
+            .0,
         "Material: Plastic, Steel\n\
          Volume: 0.500 L  Weight: 0.56 kg\n\
          Category: WEAPONS\n\
@@ -73,7 +76,7 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
 fn garments_tell_what_they_cover_and_how_they_protect() {
     let jeans = told("jeans", Language::En);
     assert!(
-        jeans.ends_with(
+        jeans.contains(
             "Storage: 0.50 L\n--\nCovers: The legs.\nLayer: Normal.\nWarmth: 10\n--\n\
              Coverage: 95% (for all parts)\n\
              Encumbrance: 16 (for all parts) (poor fit)\n\
@@ -182,7 +185,7 @@ fn food_containers_and_jacks_tell_their_own_figures() {
     assert!(told("jar_glass_sealed", Language::Ko)
         .contains("이 용기는 방수이며, 상하는 것을 방지하고, 용량이 0.50 리터입니다."));
     assert!(told("jack", Language::En)
-        .ends_with("Has level 16 jacking quality and is rated at 8000 kg."));
+        .contains("Has level 16 jacking quality and is rated at 8000 kg."));
 }
 
 /// Shells tell each pellet. A loaded gun adds its own figures to those of
@@ -194,7 +197,7 @@ fn a_loaded_gun_adds_the_figures_of_its_round() {
     let (mut run, ids) = game(CampaignRules::default(), &ids);
     let shells = told_in(&run, ids[0], Language::En);
     assert!(
-        shells.ends_with(
+        shells.contains(
             "Damage: 16x5  Armor-pierce: 24\nRange: 20  Dispersion: 20\n\
              Pellet count: 5\nRecoil: 2500"
         ),
@@ -235,9 +238,9 @@ fn ammunition_tells_its_type_and_an_empty_gun_its_default_round() {
     );
     let magazine = told("glockmag", Language::En);
     let room = "Capacity: 15 rounds of 9x19mm\nReload time: 100 moves per round";
-    assert!(magazine.ends_with(room), "{magazine}");
+    assert!(magazine.contains(room), "{magazine}");
     assert!(told("glockmag", Language::Ko)
-        .ends_with("장탄량:9x19mm 15발\n재장전 시간: 한 발 당 100 행동력"));
+        .contains("장탄량:9x19mm 15발\n재장전 시간: 한 발 당 100 행동력"));
     let gun = told("glock_19", Language::En);
     assert!(
         gun.contains(
@@ -257,7 +260,7 @@ fn ammunition_tells_its_type_and_an_empty_gun_its_default_round() {
 fn a_gun_part_tells_where_it_fits() {
     let part = told("suppressor", Language::En);
     assert!(
-        part.ends_with(
+        part.contains(
             "Handling modifier: +5\n--\nUsed on:\n  Category: [Pistols] or \
              [Submachine Guns] or [Rifles] or [Machine Guns] or [Gatling Guns]\n\
              Location: muzzle"
@@ -415,4 +418,93 @@ fn a_book_hints_at_a_hidden_recipe() {
         text.contains("combat knife") && !text.contains(hint),
         "{text}"
     );
+}
+
+/// Price a seed-42 survivor's knife, sidearm and 20 tablets. The pack of
+/// aspirin is only one tenth of its priced stack and cannot be repaired.
+#[test]
+fn examine_prices_the_actual_pack_and_names_suitable_repairs() {
+    let (run, ids) = game(
+        CampaignRules::default(),
+        &["knife_combat", "glock_19", "aspirin"],
+    );
+    for (id, prices) in ids.iter().zip([
+        "Price: $100.00  Barter value: $12.50",
+        "Price: $690.00  Barter value: $25.00",
+        "Price: $0.50  Barter value: $5.00",
+    ]) {
+        let text = told_in(&run, *id, Language::En);
+        assert!(text.contains(prices), "{text}");
+    }
+    let ko = told_in(&run, ids[0], Tongue::bundled_korean());
+    assert!(
+        ko.contains("가격: $100.00  거래 가치: $12.50") && ko.contains("수리하려면"),
+        "{ko}"
+    );
+    let gun = told_in(&run, ids[1], Language::En);
+    assert!(
+        gun.contains("Repair using ") && gun.contains("firearm repair kit"),
+        "{gun}"
+    );
+    assert!(
+        gun.contains("You know of nothing you could craft with it."),
+        "{gun}"
+    );
+    let pills = told_in(&run, ids[2], Language::En);
+    assert!(pills.contains("* This item is not repairable."), "{pills}");
+    assert!(!pills.contains("Disassembly takes"), "{pills}");
+    let rag = told("rag", Language::En);
+    assert!(
+        rag.contains("Price: $0.00") && !rag.contains("Barter value:"),
+        "{rag}"
+    );
+}
+
+/// The disassembly card needs the reversed requirements, duration and
+/// recoverable parts even when the survivor lacks a tool to cut the socks.
+#[test]
+fn examine_explains_how_to_disassemble_a_pair_of_socks() {
+    let text = told("socks", Language::En);
+    assert!(
+        text.contains("Disassembly takes about 30 seconds"),
+        "{text}"
+    );
+    assert!(
+        text.contains("cutting") && text.contains("might yield: 1 rag."),
+        "{text}"
+    );
+}
+
+/// A component can occur in two groups. List its product once, hide
+/// unknown products and exclude recipes that use the knife only as a tool.
+#[test]
+fn examine_lists_only_known_recipes_using_the_item_as_a_component() {
+    let recipes = json!([
+        {"type":"recipe","result":"machete","time":"1 m","skill_used":"fabrication","difficulty":10,
+         "components":[[["knife_combat",1]],[["knife_combat",1]]]},
+        {"type":"recipe","result":"pillow","time":"1 m","tools":[[["knife_combat",-1]]]}
+    ]);
+    let recipes = RecipeCatalog::from_json(&recipes.to_string()).unwrap();
+    let (mut run, ids) = game(CampaignRules::default(), &["knife_combat"]);
+    let campaign = run.mission.campaign.as_mut().unwrap();
+    campaign.recipes = Some(Box::leak(Box::new(recipes)));
+    campaign.learned.insert("pillow".into());
+    let before = told_in(&run, ids[0], Language::En);
+    assert!(
+        before.ends_with("You know of nothing you could craft with it."),
+        "{before}"
+    );
+    run.mission
+        .campaign
+        .as_mut()
+        .unwrap()
+        .learned
+        .insert("machete".into());
+    let after = told_in(&run, ids[0], Language::En);
+    assert!(
+        after.ends_with("You could use it to craft: machete"),
+        "{after}"
+    );
+    let ko = told_in(&run, ids[0], Tongue::bundled_korean());
+    assert!(ko.ends_with("제작 가능한 물품: 마체테"), "{ko}");
 }
