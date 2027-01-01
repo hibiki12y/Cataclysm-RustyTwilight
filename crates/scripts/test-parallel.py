@@ -75,9 +75,13 @@ def environment(folder):
     return {"RUST_MIN_STACK": "8388608", **os.environ, "CARGO_MANIFEST_DIR": str(folder)}
 
 
-def batches(program, folder, words, size):
+def batches(program, folder, words, size, ignored=False):
+    command = [program, "--list", "--format=terse"]
+    if ignored:
+        # Most programs contain no extended tests. Skip them before splitting the work.
+        command.append("--ignored")
     listing = subprocess.run(
-        [program, "--list", "--format=terse"],
+        command,
         cwd=folder, env=environment(folder), stdout=subprocess.PIPE, text=True, check=True,
     ).stdout.splitlines()
     names = [line[: -len(": test")] for line in listing if line.endswith(": test")]
@@ -127,7 +131,7 @@ def main():
     start = shown = time.monotonic()
     totals, failures, times = [0, 0, 0], [], []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        listed = pool.map(lambda p: batches(*p, options.words, options.batch), programs)
+        listed = pool.map(lambda p: batches(*p, options.words, options.batch, options.ignored), programs)
         work = [batch for group in listed for batch in group]
         print(f"{sum(len(b[2]) for b in work)} tests, {jobs} programs at a time", flush=True)
         futures = [pool.submit(run, batch, options.ignored) for batch in work]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Cargo selection before starting an expensive build."""
+"""Check Cargo and libtest selection without compiling the workspace."""
 
 import contextlib
 import importlib.util
@@ -58,6 +58,33 @@ class Selection(unittest.TestCase):
                 with self.assertRaises(SystemExit) as error:
                     self.command(option)
                 self.assertEqual(error.exception.code, 2)
+
+
+class Discovery(unittest.TestCase):
+    def test_ignored_only_skips_empty_programs_before_creating_batches(self):
+        """An ordinary suite must not spawn hundreds of empty extended runs."""
+        calls = []
+
+        def libtest(args, **kwargs):
+            if "--list" in args:
+                tests = [] if "--ignored" in args else ["ordinary"]
+                if args[0] == "mixed":
+                    tests.append("extended")
+                return mock.Mock(stdout="".join(f"{name}: test\n" for name in tests))
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="test result: ok. 1 passed; 0 failed; 0 ignored")
+
+        programs = [("regular", SCRIPT.parent), ("mixed", SCRIPT.parent)]
+        for flags, expected in [([], 3), (["--ignored"], 1)]:
+            with self.subTest(flags=flags), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.object(sys, "argv", [str(SCRIPT), "--batch=1", "--jobs=1", *flags]), \
+                    mock.patch.object(runner, "build", return_value=programs), \
+                    mock.patch.object(runner.subprocess, "run", side_effect=libtest):
+                calls.clear()
+                self.assertEqual(runner.main(), 0)
+                self.assertEqual(len(calls), expected)
+                self.assertEqual(sum("extended" in args for args in calls), 1)
+                self.assertTrue(all(("--ignored" in args) == bool(flags) for args in calls))
 
 
 if __name__ == "__main__":
