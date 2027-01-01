@@ -65,7 +65,9 @@ fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     assert_eq!(needs["sleep_deprivation"], 1920);
     assert_eq!(needs["stomach_kcal"], 0);
     assert_eq!(needs["stored_kcal"], 14349);
-    assert_eq!(needs["thirst"], 338);
+    // SM_START_THIRST = 25 (#203) starts new survivors at thirst 1 (Hydrated)
+    // on unpinned current waves (+1 over pre-wave-25 338 / 434).
+    assert_eq!(needs["thirst"], 339);
     let water = instance(&meal, 14);
     assert_eq!(water["contents"]["instance"], 15);
     assert_eq!(water["contents"]["charges"], 5);
@@ -79,7 +81,7 @@ fn a_tired_survivor_sleeps_eight_hours_across_a_save() {
     assert_eq!(rested["needs"]["sleep_deprivation"], 480);
     assert_eq!(rested["needs"]["stomach_kcal"], 0);
     assert_eq!(rested["needs"]["stored_kcal"], 13514);
-    assert_eq!(rested["needs"]["thirst"], 434);
+    assert_eq!(rested["needs"]["thirst"], 435);
     assert_eq!(
         rested,
         crt.replay(&[
