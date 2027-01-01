@@ -303,6 +303,9 @@
   and its restore button clear of the card, then check their state on the map.
   Select Resume with End, rotate to portrait and landscape, then tap it.
   Both the menu and its last row must clear the mobile dock.
+  For the newest message, select Run in the movement menu. Wait for the
+  translated line and the end of the log scroll after F2. Hit-test that
+  line on both phone layouts with the toolbar open and closed.
   At 1280×800 check all crafting tabs with and without Arcana. Select a
   recipe to show its speed and check the actual filter and counters in both
   languages. Rotate a phone with the last category selected and open Filter.
