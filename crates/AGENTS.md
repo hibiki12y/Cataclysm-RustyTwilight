@@ -1106,6 +1106,9 @@
   For layered filters, check each charge count and the base protection
   of an empty mask that remains worn. Test a cowl's final activation
   charge across the next whole second, including a turn in clean air.
+- In `terminal-smoke.py`, match translated vehicle part names in both
+  languages. Replay the same cat rescue keys as `import-smoke.py` and
+  still check the cage, blocked release, mission reward and turn cost.
 - Test vehicle arrows by sending real terminal keys. On the drive screen
   the arrows send W, A, S and D and never change the freezer or power
   settings. A drive takes time. An arrow is refused without time only
