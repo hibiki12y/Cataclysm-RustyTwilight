@@ -455,7 +455,7 @@ impl World<'_> {
             let aim_mount = self.targets_mount(index, now);
             let clue = if gait
                 && !aim_mount
-                && self.zombies[index].attitude(self.player) == MonsterAttitude::Flee
+                && self.monster_attitude(&self.zombies[index]) == MonsterAttitude::Flee
             {
                 self.flight_source_with(index, clue, now, cached_sees)
             } else {
@@ -477,7 +477,7 @@ impl World<'_> {
             if let Some((kind, cost)) = special.filter(|(kind, _)| {
                 self.traces_monster_projectile(*kind)
                     && (aim_mount
-                        || self.zombies[index].attitude(self.player) == MonsterAttitude::Attack)
+                        || self.monster_attitude(&self.zombies[index]) == MonsterAttitude::Attack)
                     && self.zombies[index].has_monster_flag("IMMOBILE")
             }) {
                 if !self.zombies[index].spend(cost) {
@@ -495,11 +495,10 @@ impl World<'_> {
                 && ["IMMOBILE", "RIDEABLE_MECH"]
                     .iter()
                     .any(|flag| self.gait_flag(&self.zombies[index], flag));
-            let attention = self.has_attention();
             let attitude = if aim_mount {
                 MonsterAttitude::Attack
             } else {
-                self.zombies[index].attitude_with_attention(self.player, attention)
+                self.combat_attitude(&self.zombies[index])
             };
             if !aim_mount
                 && attitude == MonsterAttitude::Attack

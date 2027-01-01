@@ -354,8 +354,8 @@ impl Monster<'_> {
     }
 }
 
-/// NETHER_ATTENTION is a rule of the attitude, not an event of the mood. No
-/// effect `attention` exists yet, so nothing passes `true` here.
+/// NETHER_ATTENTION changes attitude only while the target bears attention.
+/// It leaves no lasting anger when the effect expires.
 pub(super) fn nether_attack(def: &MonsterDefinition, attention: bool) -> bool {
     attention && def.traits.temper.anger.contains("NETHER_ATTENTION")
 }

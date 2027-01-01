@@ -79,11 +79,11 @@ fn signed_steps(from: [i32; 2], to: [i32; 2]) -> impl Iterator<Item = Direction>
     })
 }
 
-fn attitude(monster: &Monster<'_>, here: Point) -> MonsterAttitude {
+fn attitude(world: &World, monster: &Monster<'_>) -> MonsterAttitude {
     if monster.bn_friendly() {
         MonsterAttitude::Friend
     } else {
-        monster.attitude(here)
+        world.monster_attitude(monster)
     }
 }
 
@@ -104,7 +104,7 @@ fn subject(world: &World, at: Point) -> Option<Subject> {
     {
         return Some(Subject::Monster {
             id: world.monster_row_id(m),
-            friendly: attitude(m, world.player()) == MonsterAttitude::Friend,
+            friendly: attitude(world, m) == MonsterAttitude::Friend,
         });
     }
     let npc = world.npc_at(at).filter(|_| world.can_see(at))?;
@@ -130,7 +130,7 @@ fn targets(world: &World, cursor: AimCursor) -> Vec<Point> {
             if !scenario {
                 return Some((m.position, false));
             }
-            let stance = attitude(m, here);
+            let stance = attitude(world, m);
             (m.hp > 0 && stance != MonsterAttitude::Friend)
                 .then_some((m.position, stance == MonsterAttitude::Attack))
         })
@@ -189,7 +189,7 @@ fn reach_targets(world: &World, cursor: AimCursor) -> Vec<(Point, Option<[i16; 2
                     Some(Subject::Monster { .. }) => world
                         .monsters()
                         .iter()
-                        .any(|m| m.position == at && attitude(m, here) == MonsterAttitude::Attack),
+                        .any(|m| m.position == at && attitude(world, m) == MonsterAttitude::Attack),
                     Some(Subject::Resident { hostile, .. }) => hostile,
                     None => false,
                 }
@@ -298,7 +298,7 @@ impl AimCursor {
         }
         match subject(world, self.target) {
             Some(Subject::Monster { .. }) => world.monsters().iter().any(|m| {
-                m.position == self.target && attitude(m, world.player()) == MonsterAttitude::Attack
+                m.position == self.target && attitude(world, m) == MonsterAttitude::Attack
             }),
             Some(Subject::Resident { hostile, .. }) => hostile,
             None => false,

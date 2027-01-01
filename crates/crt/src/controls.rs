@@ -1389,8 +1389,6 @@ impl<'a> Session<'a> {
         Ok(slept)
     }
 
-    /// A stopped scenario step has no action to report. Keep the warning
-    /// with other free observations, including its repeat count.
     /// Whether the safe mode keeps a survivor of a scenario from walking.
     pub(crate) fn safe_mode_warns(&self) -> bool {
         self.mission.world.scenario_origin().is_some()
@@ -1401,7 +1399,9 @@ impl<'a> Session<'a> {
         let Some(message) = self.safe_mode.check_step(&self.mission) else {
             return false;
         };
-        if self.mission.scenario_world() {
+        // A stopped step on a new or imported BN map has no recorded
+        // action. Show the warning on the map and in the message log.
+        if self.mission.scenario_world() || self.mission.imported_world() {
             self.observe_message(message);
         } else {
             self.tell(message);

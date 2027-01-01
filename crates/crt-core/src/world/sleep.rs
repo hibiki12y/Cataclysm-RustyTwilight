@@ -936,7 +936,7 @@ impl World<'_> {
             || self
                 .zombies
                 .iter()
-                .any(|m| m.attitude(self.player) == MonsterAttitude::Attack && near(m.position))
+                .any(|m| self.monster_attitude(m) == MonsterAttitude::Attack && near(m.position))
     }
 
     fn sleep_pain_bonus(&self) -> (i32, i32) {

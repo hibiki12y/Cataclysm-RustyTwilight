@@ -285,7 +285,7 @@ impl<'a> World<'a> {
 
     fn edge_attacker(&self, player: [i32; 2], m: &Monster<'_>) -> bool {
         adjacent(player, m.position)
-            && m.attitude_at_distance(1, self.has_attention()) == MonsterAttitude::Attack
+            && self.combat_attitude_at_distance(m, 1) == MonsterAttitude::Attack
             && !m.is_hallucination()
             && !m.on_survivors_side()
             && !self.gait_flag(m, "IMMOBILE")

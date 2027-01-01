@@ -3624,7 +3624,7 @@ fn report(game: &Mission) -> serde_json::Value {
                             "supported":w.playable_spells().count(),
                             "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
                             "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
-                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&sight.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
+                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&sight.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":w.monster_attitude(m)})).collect::<Vec<_>>()
                         });
                     }
                     magic["affected"] = json!(w
@@ -3945,7 +3945,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
                 });
                 if game.encounter.is_some() || game.in_sector() || game.campaign.is_some() {
-                    actor["attitude"] = json!(m.attitude(point));
+                    actor["attitude"] = json!(world.monster_attitude(m));
                     let original = world.mission_monster_name(m);
                     if let Some(name) = original {
                         actor["name"] = json!(name);

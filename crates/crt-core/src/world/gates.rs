@@ -332,6 +332,7 @@ pub const MUTATION_FAKE_ITEMS: u16 = 63; // BN mut_enchantments fake_items tool 
 pub const MUTATION_HIT_EFFECTS: u16 = 34; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
 pub const MUTATION_NO_CBM_ON_BP: u16 = 30; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
 pub const MUTATION_WATER_WEAKNESS: u16 = 30; // #275 mutation weakness_to_water damages wet body parts per minute
+pub const MONSTER_ATTENTION: u16 = OPEN; // #353 safe mode and nearby creatures use the survivor’s current attention effect
 pub const MONSTER_SHIPBOARD: u16 = 30; // onboard creature hull acoustics, dormancy, and anti-scuttling
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05

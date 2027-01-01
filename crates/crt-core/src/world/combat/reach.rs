@@ -118,8 +118,8 @@ impl<'a> World<'a> {
             return None;
         }
         if let Some(monster) = area.monsters.iter().find(|m| m.position == at && m.hp > 0) {
-            let attitude = monster
-                .attitude_at_distance(self.edge_reach_distance(offset), self.has_attention());
+            let attitude =
+                self.combat_attitude_at_distance(monster, self.edge_reach_distance(offset));
             let zone = self
                 .zones
                 .parked
@@ -176,7 +176,7 @@ impl<'a> World<'a> {
                 {
                     continue;
                 }
-                let attitude = m.attitude_at_distance(self.edge_reach_distance(off), false);
+                let attitude = self.monster_attitude_at_distance(m, self.edge_reach_distance(off));
                 if attitude == MonsterAttitude::Friend {
                     continue;
                 }

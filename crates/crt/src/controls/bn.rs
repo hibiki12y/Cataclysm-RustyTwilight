@@ -250,7 +250,7 @@ impl Session<'_> {
                 if monster.is_some() || npc.is_some() {
                     if monster.is_some_and(|m| {
                         world.can_see_monster(m)
-                            && m.attitude(world.player()) == MonsterAttitude::Attack
+                            && world.monster_attitude(m) == MonsterAttitude::Attack
                     }) || npc.is_some_and(|n| n.hostile && world.can_see(at))
                     {
                         if range == 1 {

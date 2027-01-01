@@ -119,6 +119,12 @@
   For a blocked safe-mode step, check the enemy name and both current keys
   on the map and in P. A new survivor without language files must see the
   same Korean name in the warning and the nearby list. Reload before moving.
+  For a monster's attitude toward the survivor use `World::monster_attitude`.
+  Compare a gracken with and without Being Watched, including the nearby
+  mark, a friendly import and the first step before an attack. Enable names
+  with `Languages::enable_names_of` when checking Korean on a BN import.
+  Verify the browser notice and history, since the terminal action row
+  alone does not appear on the web map.
   Check zero, one and multiple adjacent targets with automatic selection on
   and off. Compare clicks and keys across an area boundary and inspect the
   exact stack, action time and original square after crossing back.

@@ -593,7 +593,8 @@ impl<'a> World<'a> {
     /// that BN draws over it. None with INATTENTIVE.
     pub fn watching_monster(&self, gaze: &Gaze<'_, '_>, m: &crate::Monster<'_>) -> Option<Rank> {
         let sees = || self.sees_survivor_at(m, gaze.from(), &gaze.pass, self.elapsed_moves);
-        (!self.inattentive() && sees()).then(|| Rank::monster(m.attitude(gaze.from())))
+        (!self.inattentive() && sees())
+            .then(|| Rank::monster(self.monster_attitude_from(m, gaze.from())))
     }
 
     /// The same for a resident.
@@ -630,7 +631,7 @@ impl<'a> World<'a> {
             .iter()
             .filter(|m| m.hp > 0 && m.position != from && gaze.sees_creature(m))
             .map(|m| {
-                let rank = Rank::monster(m.attitude(from));
+                let rank = Rank::monster(self.monster_attitude_from(m, from));
                 let id = m.spawn_index as u64;
                 sighting(id, Subject::Monster(m), m.position, rank)
             });
@@ -733,7 +734,7 @@ impl<'a> World<'a> {
             },
             pace,
             sees_you: self.sees_survivor_at(m, gaze.from(), &gaze.pass, self.elapsed_moves),
-            attitude: (!inattentive).then(|| m.attitude(gaze.from())),
+            attitude: (!inattentive).then(|| self.monster_attitude_from(m, gaze.from())),
         }
     }
 

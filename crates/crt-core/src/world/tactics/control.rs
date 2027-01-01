@@ -268,8 +268,7 @@ fn monster_is_friendly(actor: &Monster<'_>) -> bool {
 impl World<'_> {
     /// Whether the survivor currently bears the `attention` effect.
     pub(in crate::world) fn has_attention(&self) -> bool {
-        self.in_wave(gates::COMBAT_CONTROL_ATTACKS)
-            && self.native_modifiers().any(|m| m.id == "attention")
+        self.in_wave(gates::COMBAT_CONTROL_ATTACKS) && self.native_modifier_active("attention")
     }
 
     /// Whether the survivor is protected by a dimensional anchor worn item.
@@ -771,7 +770,7 @@ mod tests {
 
     /// What: `attention` turns `NETHER_ATTENTION` monsters hostile.
     /// Why: previously `nether_attack` was always passed `false`.
-    /// How: apply `attention` via `take_dose`, then check `attitude_with_attention`.
+    /// How: apply `attention` in an arena and check the pursuit decision.
     #[test]
     fn attention_turns_nether_monsters_hostile() {
         let kind = data()
@@ -784,10 +783,37 @@ mod tests {
         assert!(!w.has_attention());
         w.apply_timed("attention", 80 * 60, 1);
         assert!(w.has_attention());
-        assert_eq!(
-            w.zombies[0].attitude_with_attention(w.player, w.has_attention()),
-            MonsterAttitude::Attack
-        );
+        assert_eq!(w.combat_attitude(&w.zombies[0]), MonsterAttitude::Attack);
+    }
+
+    /// The gracken in a lit lane should lose its hostility as soon as a
+    /// one-second dose expires, including in LOOK and the nearby list.
+    #[test]
+    fn gracken_watches_only_while_attention_lasts() {
+        use crate::Rank;
+
+        let mut w = arena(&["........"], Point { x: 1, y: 0 });
+        w.spawn_monster(Point { x: 5, y: 0 }, "mon_gracke").unwrap();
+        let check = |world: &World<'_>, rank| {
+            let actor = &world.monsters()[0];
+            let gaze = world.gaze();
+            let stance = world.monster_attitude(actor);
+            assert_eq!(stance, world.combat_attitude(actor));
+            assert_eq!(stance == MonsterAttitude::Attack, rank == Rank::Hostile);
+            assert_eq!(world.monster_look(&gaze, actor).attitude, Some(stance));
+            assert_eq!(world.creatures_in_view(&gaze)[0].rank, Some(rank));
+            assert_eq!(world.watching_monster(&gaze, actor), Some(rank));
+        };
+        check(&w, Rank::Neutral);
+        w.apply_timed("attention", 1, 1);
+        check(&w, Rank::Hostile);
+        // BN keeps the effect for the final tick at zero remaining moves.
+        w.advance_time(100).unwrap();
+        assert_eq!(effect_left(&w, "attention"), Some((0, 1)));
+        check(&w, Rank::Hostile);
+        w.advance_time(100).unwrap();
+        assert!(!w.has_attention());
+        check(&w, Rank::Neutral);
     }
 
     /// What: `tick_attention` transitions intensity > 6 to `teleglow` or 2h sleep.

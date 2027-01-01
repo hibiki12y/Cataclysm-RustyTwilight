@@ -141,7 +141,7 @@ fn route_key(world: &World<'_>, index: usize, goal: Point) -> RouteKey {
         actor_pos: actor.position,
         actor_hp: actor.hp,
         actor_speed: actor.stats.speed,
-        attitude: actor.attitude(world.player),
+        attitude: world.monster_attitude(actor),
         buried: actor.timers.state.buried.is_some(),
         actor_flags: actor_route_flags(world, index),
         goal,
@@ -232,7 +232,6 @@ impl World<'_> {
         let pass = self.sight_pass();
         let light_hash = self.dynamic_light_hash();
         let gait = self.in_wave(super::gates::COMBAT_MONSTER_GAIT);
-        let attention = self.has_attention();
         #[cfg(test)]
         let grain = 2;
         #[cfg(not(test))]
@@ -244,7 +243,7 @@ impl World<'_> {
             let sees_player = self.sees_survivor_with_pass(actor, self.player, &pass, now);
             let perceived = self.perceived_target_with_seen(actor, now, sees_player);
             let sk = sight_key(self, index, now, light_hash);
-            let route = self.speculate_route(index, now, gait, attention, sees_player, perceived);
+            let route = self.speculate_route(index, now, gait, sees_player, perceived);
             SpeculativePlan {
                 slot,
                 sight_key: sk,
@@ -260,7 +259,6 @@ impl World<'_> {
         index: usize,
         now: u64,
         gait: bool,
-        attention: bool,
         sees_player: bool,
         perceived: Option<Point>,
     ) -> Option<RoutePlan> {
@@ -281,7 +279,7 @@ impl World<'_> {
         let attitude = if aim_mount {
             MonsterAttitude::Attack
         } else {
-            actor.attitude_with_attention(self.player, attention)
+            self.combat_attitude(actor)
         };
         if matches!(attitude, MonsterAttitude::Ignore | MonsterAttitude::Friend) {
             return None;

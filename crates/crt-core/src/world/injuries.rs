@@ -1200,7 +1200,7 @@ impl World<'_> {
         self.npcs()
             .any(|n| n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position))
             || self.zombies.iter().any(|m| {
-                m.attitude(self.player) == crate::MonsterAttitude::Attack && nearby(m.position)
+                self.monster_attitude(m) == crate::MonsterAttitude::Attack && nearby(m.position)
             })
     }
 
