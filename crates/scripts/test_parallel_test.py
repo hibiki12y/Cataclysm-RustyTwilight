@@ -39,6 +39,12 @@ class Selection(unittest.TestCase):
         self.assertIn("--test=equipment", command)
         self.assertNotIn("pickup", command)
 
+    def test_one_suite_can_reuse_the_workspace_feature_set(self):
+        command = self.command("--test", "equipment")
+        self.assertIn("--workspace", command)
+        self.assertIn("--test=equipment", command)
+        self.assertFalse(any(arg.startswith("--package=") for arg in command))
+
     def test_explicit_packages_and_cargo_flags_survive(self):
         command = self.command("--package", "crt-core", "-p", "crt-kernel", "--lib",
                                "--profile", "release", "--cargo-arg=--all-features")

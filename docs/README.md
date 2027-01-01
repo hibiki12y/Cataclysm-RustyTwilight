@@ -26,9 +26,12 @@ listener has no public deployment configuration. Never share a save between conc
 [Just](https://just.systems/) provides shortcuts. Run `just --list` for the complete list.
 The parallel runner and `cargo test` share the optimized `test` profile. Use the same
 toolchain, features and environment to reuse binaries. Set `CARGO_PROFILE_TEST_DEBUG=0`
-to match CI. A name filter alone still builds the workspace. To build a single test program, try
-`python3 crates/scripts/test-parallel.py -p crt-core --test equipment`.
-Use `--lib` for library tests or `-p cataclysm-rusty-twilight --bin crt` for client tests.
+to match CI. A name filter alone still builds the workspace. Select one test program with
+`python3 crates/scripts/test-parallel.py --test equipment` or `--bin crt`.
+This keeps the workspace features. Adding `-p crt-core` drops the client's
+`test-fixtures` feature and can cause a second build of the engine.
+Use `--lib` for library tests. With `--ignored`, only programs containing extended
+tests run after discovery.
 
 | Command                                | Scope                                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------------------- |

@@ -8,7 +8,7 @@ as `cargo test` to reuse the binaries. A name filter applies after the build.
 
     crates/scripts/test-parallel.py                    every test
     crates/scripts/test-parallel.py evolution zones    names with one of the words
-    crates/scripts/test-parallel.py -p crt-core --test equipment
+    crates/scripts/test-parallel.py --test equipment
     crates/scripts/test-parallel.py --cargo-arg=--features=graphics
 """
 
