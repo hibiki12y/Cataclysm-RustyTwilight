@@ -57,6 +57,26 @@ use crate::{
 /// (~8 FPS ceiling; normal turn-paced play stays 1:1 immediate).
 const WATCHER_MIN_INTERVAL: Duration = Duration::from_millis(125);
 
+/// Deliver the first Victory snapshot of a living winner to spectators even
+/// when the player dismisses the panel within `WATCHER_MIN_INTERVAL` (#384).
+pub(super) fn urgent_watcher_update(
+    quit: bool,
+    recorded_morgue: bool,
+    sent_victory: bool,
+    phase: Phase,
+    victory_open: bool,
+) -> bool {
+    quit || (!sent_victory && victory_open)
+        || (!recorded_morgue && matches!(phase, Phase::Dead | Phase::Transmitted | Phase::TimedOut))
+}
+
+fn victory_panel_open(session: &Session<'_>) -> bool {
+    session.mode == crate::controls::Mode::Panel
+        && session
+            .panel()
+            .is_some_and(|menu| menu.id == crate::view::victory::PANEL.id)
+}
+
 /// Inbound event delivered to a room's dedicated game thread.
 pub(super) enum RoomEvent {
     Upgrade {
@@ -415,6 +435,7 @@ fn run_room_with_paths<'a>(
     let started = Instant::now();
     // What happens in the tutorial is nobody's history.
     let mut recorded_morgue = tutorial_player(&room_id).is_some();
+    let mut sent_victory = false;
 
     let slot = checkpoint::Slot {
         path: manual_path,
@@ -1322,22 +1343,28 @@ fn run_room_with_paths<'a>(
                                     }
                                     last_reply = Some(other);
                                     if resets_world {
+                                        sent_victory = false;
                                         snapshot_cache.clear_all();
                                     } else {
                                         snapshot_cache.clear();
                                     }
-                                    let urgent_phase = code == ReplyCode::Quit
-                                        || (!recorded_morgue
-                                            && matches!(
-                                                session.mission.phase,
-                                                Phase::Dead | Phase::Transmitted | Phase::TimedOut
-                                            ));
+                                    let victory_open = victory_panel_open(&session);
+                                    let urgent_phase = urgent_watcher_update(
+                                        code == ReplyCode::Quit,
+                                        recorded_morgue,
+                                        sent_victory,
+                                        session.mission.phase,
+                                        victory_open,
+                                    );
                                     let now_w = Instant::now();
                                     let send_watchers = urgent_phase
                                         || last_watch_broadcast.map_or(true, |t| {
                                             now_w.duration_since(t) >= WATCHER_MIN_INTERVAL
                                         });
                                     if send_watchers {
+                                        if victory_open {
+                                            sent_victory = true;
+                                        }
                                         watchers_dirty = false;
                                         last_watch_broadcast = Some(now_w);
                                     } else {
