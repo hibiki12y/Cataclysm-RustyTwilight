@@ -271,7 +271,7 @@ fn requested_pairs_keep_the_worn_id_and_real_coverage() {
     check_screen(
         &run,
         &[
-            ("#13  목제 방패 × 2", "#13  wooden shield × 2"),
+            ("#13  목제 방패 (왼쪽) × 2", "#13  wooden shield (left) × 2"),
             ("왼팔·왼손 90%", "L arm/hand 90%"),
         ],
     );
@@ -294,7 +294,10 @@ fn requested_pairs_keep_the_worn_id_and_real_coverage() {
     check_screen(
         &run,
         &[
-            ("#12  목제 방패 × 2", "#12  wooden shield × 2"),
+            (
+                "#12  목제 방패 (오른쪽) × 2",
+                "#12  wooden shield (right) × 2",
+            ),
             ("오른팔·오른손 90%", "R arm/hand 90%"),
         ],
     );

@@ -517,6 +517,8 @@ fn books_and_parts_have_the_columns_of_bn() {
     let easy = give(&mut run, "manual_pistol");
     let novel = give(&mut run, "novel_scifi");
     let phone = give(&mut run, "smart_phone");
+    // The phone starts charged. An empty one reaches the tool requirement.
+    run.mission.world.set_initial_charge(phone, 0).unwrap();
     // The curtains of the shelter are closed, so a fire gives the light.
     let world = &mut run.mission.world;
     let mut around = crt_core::Direction::ALL.into_iter();

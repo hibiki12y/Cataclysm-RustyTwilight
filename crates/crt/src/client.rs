@@ -1164,7 +1164,7 @@ pub(crate) mod tests {
         shelter_with_rules(42, shelter_rules())
     }
 
-    fn shelter_with_rules(seed: u64, campaign_rules: CampaignRules) -> Session<'static> {
+    pub(crate) fn shelter_with_rules(seed: u64, campaign_rules: CampaignRules) -> Session<'static> {
         let (data, maps) = checkout();
         let options = CharacterOptions {
             name: Some("Kim".into()),

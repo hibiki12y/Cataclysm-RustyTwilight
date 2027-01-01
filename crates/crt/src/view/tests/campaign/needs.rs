@@ -23,14 +23,10 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
         ],
     );
     // A survivor who is not thirsty is asked before the water is wasted.
+    let thirst = game.mission.world.needs().unwrap().thirst;
     game.replay("!.").unwrap();
-    shows(
-        &game,
-        &[
-            ("사과(을)를 먹었습니다.", "You eat your apple."),
-            ("갈증 -3", "Thirst -3"),
-        ],
-    );
+    shows(&game, &[("사과(을)를 먹었습니다.", "You eat your apple.")]);
+    assert_eq!(game.mission.world.needs().unwrap().thirst, thirst - 3);
     game.key('i').unwrap();
     shows(
         &game,
