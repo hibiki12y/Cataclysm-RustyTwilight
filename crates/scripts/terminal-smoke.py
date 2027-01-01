@@ -145,7 +145,7 @@ def drive_truck(press, tr, save, before):
     for key in [UP, DOWN]:
         press(key, name, "0/45 W", blocked)
     coolers = press("j", "> 1   #3", tr("J/K 선택", "J/K select"))
-    press(DOWN, "> 2   #5", "minifreezer")
+    press(DOWN, "> 2   #5", tr("소형 냉동고", "minifreezer"))
     if press(UP) != coolers:
         raise RuntimeError("up did not return to the first cooler")
     press(F1, tr("행동 선택", "CHOOSE AN ACTION"), "1/2", menu=True)
