@@ -1151,6 +1151,20 @@ pub(crate) mod tests {
 
     /// The same in the world of another seed.
     pub(crate) fn shelter_of(seed: u64) -> Session<'static> {
+        shelter_with_rules(seed, CampaignRules::default())
+    }
+
+    /// The fixed east-window scripts need the shelter before the cargo ship
+    /// changed overmap selection. The usual pinned release predates dark sight.
+    pub(crate) fn shelter_rules() -> CampaignRules {
+        CampaignRules::of_release("0.238.0").unwrap()
+    }
+
+    pub(crate) fn window_shelter() -> Session<'static> {
+        shelter_with_rules(42, shelter_rules())
+    }
+
+    fn shelter_with_rules(seed: u64, campaign_rules: CampaignRules) -> Session<'static> {
         let (data, maps) = checkout();
         let options = CharacterOptions {
             name: Some("Kim".into()),
@@ -1163,6 +1177,7 @@ pub(crate) mod tests {
         let start = Start {
             campaign: true,
             scenario_world: true,
+            campaign_rules,
             frontier_spawns: Some(false),
             seed: Some(seed),
             character: Some(&options),

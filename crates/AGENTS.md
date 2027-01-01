@@ -93,8 +93,11 @@
   Resume a pre-change web save with the same character and seed to check both paths.
   Check that NC_NONE draws a common class at a new shelter and that an older
   shelter still restores its scavenger. At seed 27, check bridge shapes after
-  placing special driveways. At seed 42, check the dark side of an evac
-  shelter wall, open and close the east curtain and remove it only once.
+  placing special driveways. For the seed 42 east curtain and wall use the
+  0.238.0 shelter (`window_shelter` in client tests). Starting with 0.239,
+  the same seed puts the survivor on a bench in `shelter_2`. Check the dark
+  side of the wall, open and close the curtain and remove it only once.
+  Keep new-rule tests on the current map.
   Count the four nail charges, take two and verify the two left after saving.
   Delay the reply to Apply in the pickup quantity dialog. Press Enter,
   Escape and Down once its controls are disabled. Only the quantity command

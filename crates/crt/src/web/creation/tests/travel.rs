@@ -16,6 +16,10 @@ use crt_core::{
 use std::collections::BTreeSet;
 
 fn shelter(seed: u64) -> Session<'static> {
+    shelter_with_rules(seed, Default::default())
+}
+
+fn shelter_with_rules(seed: u64, rules: crate::mission::CampaignRules) -> Session<'static> {
     let (data, maps) = checkout();
     let options = CharacterOptions {
         name: Some("Lee".into()),
@@ -23,7 +27,9 @@ fn shelter(seed: u64) -> Session<'static> {
         map_start: true,
         ..Default::default()
     };
-    Session::new(start(data, seed, &options).build(data, Some(maps)).unwrap())
+    let mut setup = start(data, seed, &options);
+    setup.campaign_rules = rules;
+    Session::new(setup.build(data, Some(maps)).unwrap())
 }
 
 fn cemetery() -> Session<'static> {

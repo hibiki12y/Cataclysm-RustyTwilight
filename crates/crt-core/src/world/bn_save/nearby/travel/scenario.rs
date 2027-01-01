@@ -199,6 +199,10 @@ fn scenario_diagonal_steps_across_sides_and_corners() -> Result<()> {
     Ok(())
 }
 
+// Open ground at the east edge of seed 42. The northeast corner has an
+// elm after the cargo ship was added to overmap generation.
+const EAST_PARKING: Point = Point { x: LAST - 2, y: 60 };
+
 /// Use a car at the east edge. The legacy import path cannot enter an
 /// undrawn area, while a new scenario draws it before testing every mount.
 #[test]
@@ -213,8 +217,11 @@ fn scenario_driving_generates_the_next_area_on_demand() -> Result<()> {
         throttle: 1,
     };
     let mut w = initial;
-    let id = w.spawn_vehicle("car", Point { x: 117, y: 4 }, East, 50)?;
-    w.player = Point { x: 117, y: 6 };
+    let id = w.spawn_vehicle("car", EAST_PARKING, East, 50)?;
+    w.player = Point {
+        y: EAST_PARKING.y + 2,
+        ..EAST_PARKING
+    };
     w.vehicle_action(id, VehicleAction::Board)?;
     w.vehicle_action(id, VehicleAction::Start)?;
     let before = w.elapsed_moves();

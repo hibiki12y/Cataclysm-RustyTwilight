@@ -327,19 +327,23 @@ fn gear_without_room_is_named_at_the_start() {
         (words(Language::Ko), words(Language::En))
     };
     assert_eq!(told(&play("evacuee", "unemployed")), (None, None));
+    // The starting tile in shelter_2 is a bench on a wooden floor.
     let (ko, en) = told(&play("evacuee", "rancher"));
-    assert_eq!(ko.unwrap(), "몇몇 물품이 바닥(으)로 굴러떨어졌습니다.");
-    assert_eq!(en.unwrap(), "Some items tumble to the wooden floor.");
+    assert_eq!(ko.unwrap(), "몇몇 물품이 벤치(으)로 굴러떨어졌습니다.");
+    assert_eq!(en.unwrap(), "Some items tumble to the bench.");
     let mut game = play("evacuee", "gunslinger");
     let world = &game.mission.world;
+    let here = world.map().at(world.player()).unwrap();
+    assert_eq!(here.terrain.id, "t_floor");
+    assert_eq!(here.furniture.unwrap().id, "f_bench");
     let ground = game.mission.tumbled();
     assert!(!ground.is_empty());
     for &id in ground {
         assert_eq!(world.instance(id).unwrap().position, Some(world.player()));
     }
     let (ko, en) = told(&game);
-    assert_eq!(ko.unwrap(), "마구(이)가 바닥(으)로 굴러떨어졌습니다.");
-    assert_eq!(en.unwrap(), "Your horse tack tumbles to the wooden floor.");
+    assert_eq!(ko.unwrap(), "마구(이)가 벤치(으)로 굴러떨어졌습니다.");
+    assert_eq!(en.unwrap(), "Your horse tack tumbles to the bench.");
     round_trip(&mut game);
 }
 

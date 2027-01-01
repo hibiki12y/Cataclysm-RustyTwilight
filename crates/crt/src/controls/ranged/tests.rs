@@ -278,6 +278,13 @@ fn paid_aim_does_not_keep_a_vacated_target() {
     if partial != 0 {
         world.advance_time(MOVES_PER_TURN - partial).unwrap();
     }
+    // Southern benches in some shelter layouts change the runner's timing.
+    let step = world.player().neighbor(Direction::South).unwrap();
+    let old = step.neighbor(Direction::South).unwrap();
+    let zone = world.active_zone().to_owned();
+    for at in [step, old] {
+        world.place_test_terrain(&zone, at, "t_floor").unwrap();
+    }
     let clear = |at| {
         world.map().standing_cost(at) == Some(2)
             && world.vehicle_at(at).is_none()
@@ -287,8 +294,6 @@ fn paid_aim_does_not_keep_a_vacated_target() {
     };
     // The resident northwest of the player is next to a runner placed
     // two squares north. It would attack the resident instead of moving.
-    let step = world.player().neighbor(Direction::South).unwrap();
-    let old = step.neighbor(Direction::South).unwrap();
     assert!(clear(step) && clear(old));
     assert!(world
         .npcs()

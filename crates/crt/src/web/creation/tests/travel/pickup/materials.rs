@@ -1,16 +1,8 @@
 use super::*;
 
 fn cut_sheet() -> Session<'static> {
-    let mut game = shelter(42);
-    let w = &mut game.mission.world;
-    let knife = w
-        .instances()
-        .find(|it| it.position.is_none() && w.item_id(it.kind) == "pockknife")
-        .unwrap()
-        .id;
-    w.wield_starting_item(knife).unwrap();
-    w.tear_down_curtains(w.player().neighbor(Direction::East).unwrap())
-        .unwrap();
+    let mut game = curtain_materials();
+    let w = &game.mission.world;
     let sheets = w
         .ground_instances_at(w.player())
         .filter(|it| w.item_id(it.kind) == "sheet")

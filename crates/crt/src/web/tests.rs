@@ -3987,13 +3987,13 @@ fn scenario_action_suggestions_follow_curtains_and_stay_private() {
     use crate::{
         client::{
             status::Status,
-            tests::{shelter, Table},
+            tests::{window_shelter, Table},
             Command, Input,
         },
         view::{snapshot::Snapshot, Language},
         web::delta::SceneEncoder,
     };
-    let mut game = shelter();
+    let mut game = window_shelter();
     let mut table = Table::new(&game);
     let mut player = SceneEncoder::new();
     let mut watch = SceneEncoder::new();
@@ -4037,10 +4037,10 @@ fn scenario_action_suggestions_follow_curtains_and_stay_private() {
 #[test]
 fn the_status_line_tells_the_curtains_from_the_glass() {
     use crate::{
-        client::{status::Status, tests::shelter},
+        client::{status::Status, tests::window_shelter},
         view::{snapshot::Snapshot, Language},
     };
-    let mut game = shelter();
+    let mut game = window_shelter();
     for (keys, ko, en) in [
         ("o6", "커튼을 젖혔습니다.", "Opened the curtains."),
         ("o6", "창문을 열었습니다.", "Opened the window."),

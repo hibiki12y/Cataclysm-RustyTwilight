@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     client::{
         status::Status,
-        tests::{assert_same, checkout, shelter, Table},
+        tests::{assert_same, checkout, shelter, window_shelter, Table},
         Command, Input, Reply,
     },
     controls::{
@@ -66,7 +66,7 @@ fn examine_monster_announces_the_zombie_before_the_floor_and_pickup() {
 /// the decision without changing the window, the clock or the command log.
 #[test]
 fn shelter_curtain_cancel_reports_never_mind_without_peeking() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let world = &game.mission.world;
     let at = world.player().neighbor(Direction::East).unwrap();
     let before = world.elapsed_moves();
@@ -97,7 +97,7 @@ fn shelter_curtain_cancel_reports_never_mind_without_peeking() {
 /// and the view at the real starting window, then compare Enter with p.
 #[test]
 fn shelter_window_peek_is_paid_once_and_reloads() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let here = game.mission.world.player();
     let east = here.neighbor(Direction::East).unwrap();
     assert_eq!(
@@ -151,7 +151,7 @@ fn shelter_window_peek_is_paid_once_and_reloads() {
 /// cursor and change floors during a saved peek without moving the body.
 #[test]
 fn center_returns_to_the_curtain_while_peeking() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let here = game.mission.world.player();
     let window = here.neighbor(Direction::East).unwrap();
     examine(&mut game, '6');
@@ -178,7 +178,7 @@ fn center_returns_to_the_curtain_while_peeking() {
 /// Follow a visible item through V, its saved cursor and a fresh V and x.
 #[test]
 fn shelter_peek_ends_with_look_even_after_browsing_nearby() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let here = game.mission.world.player();
     let window = here.neighbor(Direction::East).unwrap();
     let outside = window.neighbor(Direction::East).unwrap();
@@ -237,7 +237,7 @@ fn shelter_peek_ends_with_look_even_after_browsing_nearby() {
 /// that state without a LOOK panel and check that x cannot revive the view.
 #[test]
 fn shelter_restore_discards_a_closed_peek() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     examine(&mut game, '6');
     game.key('p').unwrap();
     assert!(game.mission.world.peeked().is_some());
@@ -256,7 +256,7 @@ fn shelter_restore_discards_a_closed_peek() {
 /// folding, then navigate to the same row and cancel without spending moves.
 #[test]
 fn examine_curtain_rejects_unbound_uppercase_before_navigation() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let east = game
         .mission
         .world
@@ -287,7 +287,7 @@ fn examine_curtain_rejects_unbound_uppercase_before_navigation() {
 /// click and its letter. Only the visible peek may spend time or change history.
 #[test]
 fn examine_curtain_filter_rejects_hidden_shortcuts_and_stale_clicks() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let east = game
         .mission
         .world
@@ -333,7 +333,7 @@ fn examine_curtain_filter_rejects_hidden_shortcuts_and_stale_clicks() {
 /// editor supplies both action names, without any executable preview.
 #[test]
 fn examine_web_filter_can_preview_every_action_after_an_empty_result() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     examine(&mut game, '6');
     let shown = |game: &Session| {
         let list = Snapshot::for_web(game, Status::default(), Language::Ko)
@@ -371,7 +371,7 @@ fn examine_web_filter_can_preview_every_action_after_an_empty_result() {
 /// after moving to Tear down must select only the action whose name matches.
 #[test]
 fn shelter_filter_searches_the_action_and_keeps_the_curtain() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let here = game.mission.world.player();
     let east = here.neighbor(Direction::East).unwrap();
     let before = game.mission.world.elapsed_moves();
@@ -408,7 +408,7 @@ fn shelter_filter_searches_the_action_and_keeps_the_curtain() {
 /// before pressing Enter so an unwanted jump cannot tear down the curtain.
 #[test]
 fn shelter_curtain_ignores_home_and_end_before_enter() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let east = game
         .mission
         .world
@@ -442,7 +442,7 @@ fn shelter_curtain_ignores_home_and_end_before_enter() {
 /// menu's first choice. Confirming it peeks, without tearing down the window.
 #[test]
 fn shelter_examine_wraps_back_to_peek_before_enter() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let east = game
         .mission
         .world
@@ -482,7 +482,7 @@ fn shelter_examine_wraps_back_to_peek_before_enter() {
 /// domestic window and exactly one set of materials at the survivor’s feet.
 #[test]
 fn shelter_window_removal_is_permanent_and_has_no_second_reward() {
-    let mut game = shelter();
+    let mut game = window_shelter();
     let here = game.mission.world.player();
     let east = here.neighbor(Direction::East).unwrap();
     game.key('o').unwrap();
@@ -537,7 +537,7 @@ fn shelter_nearby_filter_finds_bundled_korean_names_after_reload() {
     let mut languages = crate::translate::Languages::new(std::path::Path::new(""), None);
     languages.enable_survivor_names();
     let (ko, _) = languages.open(Language::Ko.locale());
-    let mut game = shelter();
+    let mut game = window_shelter();
     examine(&mut game, '6');
     game.pick(EXAMINE.id, 0, 't').unwrap();
     let paid = game.mission.world.elapsed_moves();

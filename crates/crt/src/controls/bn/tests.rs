@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     client::{
         status::Status,
-        tests::{assert_same, campaign, checkout, shelter, Table},
+        tests::{assert_same, campaign, checkout, shelter, window_shelter, Table},
         Command, Input, Refused,
     },
     controls::panels::tests::reload,
@@ -208,7 +208,7 @@ fn common_actions_print_the_sentences_of_bn() {
     let last = |game: &Session| {
         [Language::En, Language::Ko].map(|language| last(game, language).expect("a message"))
     };
-    let mut game = shelter();
+    let mut game = window_shelter();
     let mut table = Table::new(&game);
     table.done(action("safemode"), &mut game);
     table.done(action("drop"), &mut game);
