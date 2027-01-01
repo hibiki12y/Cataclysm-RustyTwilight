@@ -47,7 +47,8 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
    Include installed catalogs, generated translation templates and local backups in the
    context test. Only files the game reads belong in the image.
    Inspect guest Compose settings with a dummy tunnel token. Check both octal text
-   and numeric file modes, then verify the live secret is available only in the
+   and numeric file modes. Check every read-only mount, including bundled mods,
+   with the default tile directory. Verify the live secret is available only in the
    connector when deploying. Never print the environment or secret contents.
    Pass `data/json` directly to the recursive dialogue validator. Check root files, nested
    topics and `npc_first_topic` effects against the archived records.
