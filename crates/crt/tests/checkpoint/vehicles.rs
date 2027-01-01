@@ -9,7 +9,7 @@ const BIKE: &str = "aeddvawssssssssssssss1aaa";
 fn part_queries_match_a_real_bicycle_and_spawn_group() {
     let crt = Sandbox::pinned("");
     for (mode, expected) in [
-        ("--list-vehicles", 267),
+        ("--list-vehicles", 268), // +1 for cargo_ship (5e6f344c4e)
         ("--list-vehicle-parts", 827),
         ("--list-vehicle-groups", 79),
     ] {
