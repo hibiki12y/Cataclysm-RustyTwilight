@@ -303,20 +303,20 @@ impl World<'_> {
     /// moves gate on only those that a stock cannot count.
     pub fn npc_refuses_contents(&self, id: u32, item: u64) -> bool {
         self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
-            && !self.stocked_container(item)
+            && !self.stocked_separately(item)
             && self.npc(id).is_some()
             && !self.occupied_carrier(item)
             && self.sellable_when_empty(item)
             && self.sale_lot(item).is_none()
     }
 
-    /// Containers with contents currently held in this resident's shop beside
+    /// Distinct copies currently held in this resident's shop beside
     /// the per-kind counts in `stock`.
     pub fn npc_stocked_items(&self, id: u32) -> &[u64] {
         self.npc(id).map_or(&[], |n| n.stocked_items.as_slice())
     }
 
-    /// The price to buy back a stocked container with its contents.
+    /// The price to buy back one particular item, including any contents.
     pub fn npc_buy_item_price(&self, id: u32, item: u64) -> Option<u32> {
         let n = self.npc(id)?;
         if !n.stocked_items.contains(&item) {
@@ -340,7 +340,7 @@ impl World<'_> {
         let n = self.npc(id)?;
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
         // BN item::price adds up the item and everything inside it.
-        let base = if self.stocked_container(item) {
+        let base = if self.stocked_separately(item) {
             u64::try_from(self.container_tree_price(item)?).ok()?
         } else {
             let lot = self.sale_lot(item)?;
@@ -706,8 +706,8 @@ impl World<'_> {
             }
             NpcAction::Sell(item) => {
                 let price = self.npc_sell_price(id, item).context("cannot trade item")?;
-                if self.stocked_container(item) {
-                    self.store_stocked_container(item)?;
+                if self.stocked_separately(item) {
+                    self.store_trade_item(item)?;
                     let n = self.npc_mut(id);
                     ensure!(n.stocked_items.len() < MAX_STOCK, "shop full");
                     n.stocked_items.push(item);

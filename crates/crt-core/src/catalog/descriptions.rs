@@ -843,6 +843,16 @@ impl Catalog {
         Some(self.descriptions().writings.texts.get(id)?.text.as_str())
     }
 
+    /// Two copies of this item can carry different texts. Trading must
+    /// keep them distinct even when the current survivor cannot read.
+    pub(crate) fn has_variable_writing(&self, item: &str) -> bool {
+        let all = &self.descriptions().writings;
+        all.items
+            .get(item)
+            .and_then(|key| all.categories.get(key))
+            .is_some_and(|ids| ids.len() > 1)
+    }
+
     /// The id of the text that [`Self::writing`] gives.
     pub fn snippet_of<'c>(
         &'c self,

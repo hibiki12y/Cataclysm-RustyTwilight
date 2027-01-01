@@ -356,7 +356,7 @@ impl CommunityMenu {
             return Vec::new();
         }
         if self.input == CommunityInput::Buy {
-            // Sold containers come back whole, in a draft only.
+            // Individually stocked items come back whole, in a draft only.
             let held = world
                 .npc_stocked_items(npc.id)
                 .iter()

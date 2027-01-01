@@ -278,7 +278,7 @@ impl World<'_> {
         (cents > 0).then_some(cents)
     }
 
-    /// Ensure every stocked container id belongs to exactly one NPC and lives
+    /// Ensure every stocked item id belongs to exactly one NPC and lives
     /// in `self.items.cargo`, and reject them on earlier waves.
     pub(in crate::world) fn validate_stocked_items(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for npc in self.npcs() {

@@ -333,7 +333,7 @@ pub struct Npc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gear: Option<NpcGear>,
     pub stock: BTreeMap<String, u16>,
-    /// Containers sold with contents, kept as physical item ids in cargo
+    /// Filled containers and items with variable writing, kept as physical ids
     /// beside the per-kind counts in `stock`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stocked_items: Vec<u64>,
