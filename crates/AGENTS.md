@@ -289,6 +289,9 @@
   select it again after the footer has wrapped.
   Compare isometric movement with the screen direction and leave list
   navigation and overmap directions unchanged.
+  When aiming with the toolbar open at 568×300, tap the map center and
+  the tile above it. Check the actual cursor, ammunition and both ends of
+  the firing controls. A nearby button can receive a touch outside its box.
   Check all nine touch targets in the direction prompt at 568×300 and
   320×568 in Korean and English. Compare the first tap on a survivor's
   wound entry with w and read a disabled row's reason without acting.

@@ -1777,7 +1777,7 @@ async function targeting(browser, dir) {
     await quit();
     await stop(false);
     assert.equal(load(save).character.profession, 'marsoc');
-  });
+  }, { hasTouch: true });
 }
 
 // A medical resident has actual BN bandages. Open the healthy shelter
