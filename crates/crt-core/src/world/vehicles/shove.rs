@@ -352,10 +352,46 @@ impl<'a> World<'a> {
                 self.map.at(at)?.move_cost()
             })
             .collect();
-        Some((
-            str_requirement(self.shoved_mass(id)?, &wheels),
-            !wheels.is_empty(),
-        ))
+        let mut needed = str_requirement(self.shoved_mass(id)?, &wheels);
+        if self.brake_hold_enabled()
+            && v.systems.brake_hold
+            && !v.engine_on
+            && self.towed_by_vehicle(id).is_none()
+        {
+            // BN vehicle.cpp:4808-4809 adds brake_hold_drag (-687) while parked.
+            needed = needed.saturating_add(7);
+        }
+        Some((needed, !wheels.is_empty()))
+    }
+
+    /// Whether the `VEH_BRAKE_HOLD` parking brake toggle is active.
+    pub fn brake_hold_enabled(&self) -> bool {
+        self.fleet.is_some() && self.in_wave(crate::world::gates::VEH_BRAKE_HOLD)
+    }
+
+    /// Whether parking brake hold is engaged on `id`'s base chassis.
+    pub fn vehicle_brake_hold(&self, id: u32) -> bool {
+        self.brake_hold_enabled() && self.lowest_deck(id).is_some_and(|v| v.systems.brake_hold)
+    }
+
+    /// Toggle parking brake hold on `id`'s base chassis (`#247`).
+    pub fn toggle_vehicle_brake_hold(&mut self, id: u32) -> Result<bool> {
+        ensure!(self.brake_hold_enabled(), "brake hold disabled");
+        let v = self.lowest_deck(id).context("unknown vehicle")?.clone();
+        let base_id = v.id;
+        let aboard = self.is_aboard(base_id);
+        ensure!(
+            self.hp > 0
+                && (aboard && !self.passenger_only()
+                    || v.is_remote()
+                    || self.nearby(self.deck_here(&v))),
+            "vehicle out of reach"
+        );
+        let mut next = v;
+        next.systems.brake_hold = !next.systems.brake_hold;
+        let on = next.systems.brake_hold;
+        *self.vehicle_mut(base_id) = next;
+        Ok(on)
     }
 
     fn check_grabbed(&self) -> Result<VehicleGrab, ShoveRefusal> {
@@ -1404,5 +1440,45 @@ mod tests {
             old.failed_drag().and_then(|f| f.seen.as_ref()),
             Some(Obstacle::Vehicle(hit)) if *hit == oid
         ));
+    }
+
+    /// What: toggling `brake_hold` raises parked `drag_effort` by 7 strength,
+    /// clears when toggled off, survives snapshot reload, and rejects saves on
+    /// pre-gate `0.266.0`. Why: `#247` / BN `brake_hold` (`vehicle.cpp:4808`).
+    /// How: spawn a parked `bicycle`, compare `drag_effort` before/after
+    /// `toggle_vehicle_brake_hold`, round-trip snapshot, and check pre-gate.
+    #[test]
+    fn brake_hold_raises_parked_drag_persists_and_respects_wave() {
+        let (mut w, id, _) = test_world(Wave::CURRENT, "bicycle", 12);
+        let before = w.drag_effort(id).unwrap().0;
+        assert!(!w.vehicle_brake_hold(id));
+        assert!(w.toggle_vehicle_brake_hold(id).unwrap());
+        assert!(w.vehicle_brake_hold(id));
+        assert_eq!(w.drag_effort(id).unwrap().0, before + 7);
+        let snap = w.snapshot().unwrap();
+        let (mut restored, _, _) = test_world(Wave::CURRENT, "bicycle", 12);
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert!(restored.vehicle_brake_hold(id));
+        assert_eq!(restored.drag_effort(id).unwrap().0, before + 7);
+        assert!(!w.toggle_vehicle_brake_hold(id).unwrap());
+        assert_eq!(w.drag_effort(id).unwrap().0, before);
+
+        let pre = Wave::try_from(gates::VEH_BRAKE_HOLD - 1).unwrap();
+        let (mut old, oid, _) = test_world(pre, "bicycle", 12);
+        assert!(!old.brake_hold_enabled());
+        assert!(old.toggle_vehicle_brake_hold(oid).is_err());
+        let mut bad = serde_json::to_value(old.snapshot().unwrap()).unwrap();
+        bad["vehicles"]["vehicles"][0]["systems"]["brake_hold"] = serde_json::json!(true);
+        let bad_snap = serde_json::from_value(bad).unwrap();
+        let err = old
+            .restore_snapshot(&bad_snap, |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("brake_hold")
+                || err.root_cause().to_string().contains("brake_hold"),
+            "{err:#}"
+        );
     }
 }

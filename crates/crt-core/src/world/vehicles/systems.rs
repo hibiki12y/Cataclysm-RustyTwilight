@@ -32,6 +32,7 @@ const SYSTEMS: &[System] = &[
     super::ignition::IGNITION,
     super::faults::ROW,
     super::seats::COAST,
+    BRAKE_HOLD,
     super::autopilot::ROW,
     super::autodrive::ROW,
     STOWAWAYS,
@@ -136,6 +137,9 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) coast: Option<super::seats::Coast>,
+    /// Parking brake hold (`#247`, BN `brake_hold`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) brake_hold: bool,
     /// Cruise control, autopilot and remote control.
     #[serde(
         default,
@@ -358,6 +362,14 @@ pub(super) struct System {
     /// Why part `usize` cannot be taken off, for example because it is full.
     pub detach: fn(&Vehicle, usize) -> Result<()>,
 }
+
+/// Parking brake toggle (`#247`, BN `vehicle::brake_hold`).
+const BRAKE_HOLD: System = System {
+    name: "brake_hold",
+    wave: gates::VEH_BRAKE_HOLD,
+    check: Some(|_| Ok(())),
+    ..System::NONE
+};
 
 /// Only mapgen sets the flag, on the vehicle that absorbed others.
 const WRECK: System = System {

@@ -1038,7 +1038,7 @@ impl<'a> World<'a> {
             .filter(|(b, _)| b.night_vision > 0 && self.bionic_active(&b.id))
             .map(|(b, _)| f32::from(b.night_vision))
             .fold(self.mutation_effects().night_vision_range, f32::max);
-        if self.mech_recon_vision() {
+        if self.mech_recon_vision() || self.effect_night_vision() {
             base.max(10.)
         } else {
             base

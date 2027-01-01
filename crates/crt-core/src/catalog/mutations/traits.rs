@@ -225,6 +225,10 @@ pub struct MutationTraits {
     pub(crate) hit_you: Vec<crate::catalog::enchantments::HitSpell>,
     #[serde(skip)]
     pub(crate) hit_me: Vec<crate::catalog::enchantments::HitSpell>,
+    /// Fake tool items granted by mutation `enchantments` / `mut_enchantments`
+    /// (`BN get_enchantment_fake_items`, e.g. `fake_arcana_curved_claws`, `fake_burrowing`).
+    #[serde(skip)]
+    pub(crate) fake_items: BTreeSet<String>,
     pub flags: BTreeSet<String>,
     /// Dice added to the success roll of recipes for this skill.
     pub craft_skill_bonus: BTreeMap<String, i16>,
@@ -411,6 +415,7 @@ struct Draft {
     inline_pain: f32,
     inline_hit_you: Vec<crate::catalog::enchantments::HitSpell>,
     inline_hit_me: Vec<crate::catalog::enchantments::HitSpell>,
+    inline_fake_items: BTreeSet<String>,
 }
 
 impl Draft {
@@ -513,6 +518,15 @@ impl Draft {
                     .extend(crate::catalog::enchantments::read_hit_spells(
                         &source["hit_me_effect"],
                     ));
+                self.inline_fake_items.extend(
+                    source["fake_items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned),
+                );
             }
         }
         Ok(self)
@@ -523,6 +537,7 @@ impl Draft {
         self.traits.values.pain_gain = self.inline_pain;
         self.traits.hit_you = self.inline_hit_you;
         self.traits.hit_me = self.inline_hit_me;
+        self.traits.fake_items = self.inline_fake_items;
         for source in self.enchantments.iter().filter_map(|id| known.get(id)) {
             self.traits.values.pain_gain += pain_gain(source);
             self.traits.special_vision.extend(passive_vision(source)?);
@@ -536,6 +551,15 @@ impl Draft {
                 .extend(crate::catalog::enchantments::read_hit_spells(
                     &source["hit_me_effect"],
                 ));
+            self.traits.fake_items.extend(
+                source["fake_items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned),
+            );
         }
         Ok(self.traits)
     }
