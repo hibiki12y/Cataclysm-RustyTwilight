@@ -124,6 +124,34 @@ class RandomPlaySmoke(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertIn("cannot list professions", text)
 
+    def session(self, **cfg):
+        self.work = Workspace(**cfg)
+        args = argparse.Namespace(
+            binary=self.work.binary, data_dir=self.work.data, timeout=cfg.pop("timeout", 20.0)
+        )
+        save = Path(self.work.tmp.name) / "s0.json"
+        return smoke.run_pty_session(args, 7, None, save, None, ["."], 20)
+
+    def test_pty_closing_before_a_successful_exit_is_not_a_timeout(self):
+        """The fake closes its terminal, then exits 0 a second later, well inside the
+        deadline. The runner must reap it with status 0 instead of reporting 124."""
+        rc, _, saved = self.session(mode="linger")
+        self.assertEqual(rc, 0)
+        self.assertTrue(saved)
+
+    def test_pty_closing_before_a_failed_exit_keeps_the_status(self):
+        """A genuine nonzero status after the terminal closed is reported as it is."""
+        rc, _, _ = self.session(mode="fail")
+        self.assertEqual(rc, 3)
+
+    def test_pty_process_that_outlives_the_deadline_is_a_timeout(self):
+        """Only a process that is still running when the deadline passes gets 124."""
+        self.work = Workspace(mode="hang", linger=30.0)
+        args = argparse.Namespace(binary=self.work.binary, data_dir=self.work.data, timeout=1.0)
+        save = Path(self.work.tmp.name) / "s0.json"
+        rc, _, _ = smoke.run_pty_session(args, 7, None, save, None, ["."], 20)
+        self.assertEqual(rc, 124)
+
 
 if __name__ == "__main__":
     unittest.main()

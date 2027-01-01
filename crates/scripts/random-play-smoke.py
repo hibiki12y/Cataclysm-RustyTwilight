@@ -280,12 +280,13 @@ def run_pty_session(
                         break
                 except OSError:
                     break
-        if proc.poll() is None:
+        # A closed terminal can precede the exit status, so reap within the deadline.
+        try:
+            rc = proc.wait(timeout=max(0.0, wait_end - time.monotonic()))
+        except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=2.0)
             rc = 124
-        else:
-            rc = proc.returncode
         stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
         return rc, stderr, save_seen or save_path.is_file()
     finally:
