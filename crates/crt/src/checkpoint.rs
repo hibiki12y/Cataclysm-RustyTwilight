@@ -2078,6 +2078,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                         )
                     }))
                 || (game.powers.smart_purifier && key == 'p')
+                // Implant settings preserve case. Lowercase s and a still
+                // select powers pages outside the start threshold prompt.
+                || (game.campaign_rules.is_some_and(|r| r >= crate::mission::CampaignRules::Powers)
+                    && matches!(key, 'S' | 'H' | 'A'))
                 // The buyer of a supply drop can be persuaded.
                 || (game
                     .campaign_rules

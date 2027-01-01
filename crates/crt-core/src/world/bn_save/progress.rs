@@ -7,7 +7,11 @@ mod body;
 use super::{BnSave, Catalog, Player, World};
 use crate::{
     catalog::Kind,
-    world::{bionics::Bionics, magic::experience_limit, rules::Wave},
+    world::{
+        bionics::{fueled, Bionics},
+        magic::experience_limit,
+        rules::Wave,
+    },
     Spell,
 };
 use anyhow::{ensure, Context, Result};
@@ -43,6 +47,10 @@ pub(super) struct Implant {
     #[serde(default)]
     auto_start_threshold: Option<f64>,
     #[serde(default)]
+    show_sprite: Option<bool>,
+    #[serde(default)]
+    bionic_tags: BTreeSet<String>,
+    #[serde(default)]
     energy_stored: Value,
 }
 #[derive(Deserialize)]
@@ -72,6 +80,10 @@ pub(in crate::world) struct Progress {
     startup: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     auto_start: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    waste_fuel: BTreeSet<String>,
     active: BTreeSet<String>,
     power_j: u64,
     mana: Option<u32>,
@@ -230,8 +242,15 @@ impl Progress {
                 warnings.insert(body::crowded(&module.id));
                 continue;
             }
-            if data.implant_rules() && b.generator() && b.time == 1 {
-                if module.powered && module.charge > 0 {
+            if module.show_sprite == Some(false) {
+                result.hidden.insert(module.id.clone());
+            }
+            let generator = data.implant_rules() && fueled(b);
+            if generator {
+                if module.bionic_tags.contains("SAFE_FUEL_OFF") {
+                    result.waste_fuel.insert(module.id.clone());
+                }
+                if b.time == 1 && module.powered && module.charge > 0 {
                     ensure!(module.charge == 1, "invalid generator timer");
                     result.startup.insert(module.id.clone());
                 }
@@ -254,6 +273,7 @@ impl Progress {
             }
             let on = module.powered
                 && (data.surgical_switch(b)
+                    || generator
                     || b.taste_blocker()
                     || switch
                     || body::keeps_on(&b.id, wave)
@@ -372,6 +392,11 @@ impl Progress {
                 && (self.perks.is_empty() || save.in_wave(crate::world::gates::LUA_PERKS))
                 && self.startup.is_subset(&self.active)
                 && self
+                    .hidden
+                    .iter()
+                    .chain(&self.waste_fuel)
+                    .all(|id| self.implants.contains_key(id))
+                && self
                     .auto_start
                     .iter()
                     .all(|(id, n)| self.implants.contains_key(id) && *n <= 100)
@@ -438,6 +463,12 @@ impl Progress {
         world.enable_imported_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
         world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
+        for id in &self.hidden {
+            world.toggle_bionic_sprite(id)?;
+        }
+        for id in &self.waste_fuel {
+            world.toggle_bionic_fuel_saving(id)?;
+        }
         self.body.apply(world)?;
         if !self.perks.is_empty() {
             world.import_perks(&self.perks)?;

@@ -638,3 +638,143 @@ fn physical_attack_selection_does_not_outlive_an_implant() {
     assert!(copy.selected_weapon_attack().is_none());
     assert_eq!(resume(make(), &copy).weapon(), None);
 }
+
+/// Free controls must reload before the first turn without minting fuel.
+/// Compare the old empty record and each allowed threshold on a battery pack.
+#[test]
+fn implant_settings_reload_at_turn_zero() {
+    let make = || start(&["bio_power_storage", "bio_batteries"], 0);
+    let mut w = make();
+    let old = save(&w);
+    assert!(old["bionics"].get("hidden").is_none());
+    assert!(old["bionics"]["devices"].get("waste_fuel").is_none());
+    assert!(w.toggle_bionic_fuel_saving("bio_power_storage").is_err());
+    assert!(w
+        .set_bionic_auto_start("bio_power_storage", Some(0))
+        .is_err());
+    assert!(w.toggle_bionic_sprite("bio_ethanol").is_err());
+    assert!(w.set_bionic_auto_start("bio_batteries", Some(100)).is_err());
+    assert_eq!(old, save(&w));
+    w.toggle_bionic_sprite("bio_power_storage").unwrap();
+    w.toggle_bionic_fuel_saving("bio_batteries").unwrap();
+    for n in [0, 25, 50, 75, 99] {
+        w.set_bionic_auto_start("bio_batteries", Some(n)).unwrap();
+        w = resume(make(), &w);
+        assert_eq!(w.bionic_auto_start("bio_batteries"), Some(n));
+        assert_eq!(w.bionic_fuel_saving("bio_batteries"), Some(false));
+        assert!(!w.bionic_sprite_visible("bio_power_storage"));
+        assert!(w.bionic_sprite_visible("bio_batteries"));
+        assert_eq!(w.elapsed_moves(), 0);
+    }
+    for (path, value) in [
+        ("/bionics/hidden", json!(["bio_ethanol"])),
+        ("/bionics/devices/waste_fuel", json!(["bio_power_storage"])),
+        ("/bionics/devices/auto_start", json!({"bio_batteries": 7})),
+        ("/bionics/devices/fuel", json!({"battery": 1})),
+    ] {
+        let mut bad = save(&w);
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(
+            make()
+                .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{path}"
+        );
+    }
+    w.set_bionic_auto_start("bio_batteries", None).unwrap();
+    w.toggle_bionic_sprite("bio_power_storage").unwrap();
+    w.toggle_bionic_fuel_saving("bio_batteries").unwrap();
+    assert_eq!(old, save(&resume(make(), &w)));
+}
+
+/// At the threshold a fueled CBM starts, then uses a charge on the next tick.
+/// Turning fuel saving off burns even a charge that only partly fits.
+#[test]
+fn implant_controls_change_generation_and_preserve_native_flags() {
+    let native = json!({"turn":90062,"player":{"name":"Jin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,"stored_calories":17500,"values":{"battery":"3"},"my_bionics":[{"id":"bio_power_storage"},{"id":"bio_batteries","show_sprite":false,"bionic_tags":["SAFE_FUEL_OFF"]}],"power_level":"99 kJ","max_power_level":"100 kJ"}});
+    let source = BnSave::parse(&format!("# version 30\n{native}"), data()).unwrap();
+    let make = || {
+        let mut w = blank();
+        w.import_bn_save(&source).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = "bio_batteries";
+    assert!(!w.bionic_sprite_visible(id));
+    assert_eq!(w.bionic_fuel_saving(id), Some(false));
+    w.set_bionic_auto_start(id, Some(75)).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(!w.bionic_active(id));
+    w.set_bionic_auto_start(id, Some(99)).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(w.bionic_active(id));
+    assert_eq!(w.implant_fuel().unwrap()["battery"], 3);
+    w.advance_time(100).unwrap();
+    assert_eq!(w.bionic_power_j(), 100_000);
+    let mut safe = resume(make(), &w);
+    safe.toggle_bionic_fuel_saving(id).unwrap();
+    w.advance_time(100).unwrap();
+    safe.advance_time(100).unwrap();
+    assert!(w.bionic_active(id));
+    assert!(!safe.bionic_active(id));
+    assert_eq!(w.bionic_power_j(), 100_000);
+    assert_eq!(w.implant_fuel().unwrap()["battery"], 1);
+    assert_eq!(safe.implant_fuel().unwrap()["battery"], 2);
+}
+
+/// Starting at zero must work for movement-powered CBMs without generating
+/// while stationary. Wait with an empty ratchet, reload it, then take a step.
+#[test]
+fn a_ratchet_starts_on_a_tick_but_generates_only_on_a_step() {
+    let make = || start(&["bio_power_storage", "bio_torsionratchet"], 0);
+    let mut w = make();
+    w.set_bionic_auto_start("bio_torsionratchet", Some(0))
+        .unwrap();
+    w.advance_time(200).unwrap();
+    assert!(w.bionic_active("bio_torsionratchet"));
+    assert_eq!(w.bionic_power_j(), 0);
+    let mut w = resume(make(), &w);
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    assert_eq!(w.bionic_power_j(), 125);
+}
+
+/// A remote generator starts only with a real source. Compare two copies
+/// next to a grid charger after filling the last kilojoule of CBM capacity.
+#[test]
+fn cable_settings_control_real_grid_draw() {
+    let make = || {
+        let spec: MapSpec = serde_json::from_value(json!({"rows":[".CBG"],"fill_ter":"t_floor",
+            "furniture":{"C":"f_charger","B":"f_battery","G":"f_grid_plut_generator"}}))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), p(0)).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_settlement(Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        w.enable_surgery(&["bio_cable", "bio_power_storage"], 99_000, 8)
+            .unwrap();
+        w
+    };
+    let mut w = make();
+    let id = "bio_cable";
+    assert!(w.set_bionic(id, true).is_err());
+    w.advance_time(30_000).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 100);
+    w.set_bionic_auto_start(id, Some(99)).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(w.bionic_active(id));
+    let mut waste = resume(make(), &w);
+    waste.toggle_bionic_fuel_saving(id).unwrap();
+    w.advance_time(200).unwrap();
+    waste.advance_time(200).unwrap();
+    assert_eq!(
+        (w.bionic_power_j(), w.grid().unwrap().stored_kj),
+        (100_000, 99)
+    );
+    assert_eq!(
+        (waste.bionic_power_j(), waste.grid().unwrap().stored_kj),
+        (100_000, 98)
+    );
+    assert!(!w.bionic_active(id));
+    assert!(waste.bionic_active(id));
+}

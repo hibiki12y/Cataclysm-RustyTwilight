@@ -31,6 +31,9 @@ pub(crate) struct PowerRow {
     pub notes: Vec<String>,
     /// In the list of things that can be switched or used.
     pub active: bool,
+    /// Generator efficiency (negative), otherwise activation plus upkeep in J.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_power: Option<i64>,
     pub fg: u8,
     /// Body parts by their place in `parts`, and the room taken there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +55,8 @@ pub(crate) struct PowerSheet {
     pub parts: Vec<(String, u16, u16)>,
     /// The choice wants a target, so the letters keep their plain meaning.
     pub aiming: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub choosing_start: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<&'static str>,
 }
@@ -121,7 +126,21 @@ fn bionics(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
             let active = uses || switch;
             let source = b.flags.contains("BIONIC_POWER_SOURCE");
             let name = language.bionic_name(data, &b.id);
-            let notes = usage(b, switch.then_some(on), language);
+            let mut notes = usage(b, switch.then_some(on), language);
+            if !w.bionic_sprite_visible(&b.id) {
+                notes.push(language.text("(숨김)", "(hidden)").to_owned());
+            }
+            if w.bionic_fuel_saving(&b.id) == Some(true) {
+                notes.push(
+                    language
+                        .text("(연료 절약 켜짐)", "(fuel saving ON)")
+                        .to_owned(),
+                );
+            }
+            if let Some(n) = w.bionic_auto_start(&b.id) {
+                let label = language.text("자동 시동", "auto start");
+                notes.push(format!("({label} < {n} %)"));
+            }
             if at == game.powers.index {
                 let mut lines = vec![name.to_owned()];
                 if !notes.is_empty() {
@@ -162,6 +181,11 @@ fn bionics(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
                 },
                 notes,
                 active,
+                sort_power: Some(if !b.fuel_options.is_empty() || b.remote_j > 0 {
+                    (-1000. * b.fuel_efficiency).round() as i64
+                } else {
+                    i64::from(b.activation_j) + i64::from(b.upkeep_j)
+                }),
                 fg,
                 slots,
             }
@@ -196,6 +220,7 @@ fn mutations(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
             name: language.mutation_name(data, &m.id).to_owned(),
             notes: Vec::new(),
             active: false,
+            sort_power: None,
             fg: CYAN,
             slots: Vec::new(),
         });
@@ -219,6 +244,7 @@ fn mutations(game: &Session, language: Language) -> (Vec<PowerRow>, String) {
             name: language.mutation_name(data, id).to_owned(),
             notes,
             active: true,
+            sort_power: None,
             fg: if on { GREEN } else { RED },
             slots: Vec::new(),
         });
@@ -268,6 +294,7 @@ pub(crate) fn sheet(game: &Session, language: Language) -> Option<PowerSheet> {
             Vec::new()
         },
         aiming,
+        choosing_start: menu.choosing_start,
         warning: menu
             .blocked
             .then(|| blocked_text(menu.blocked_reason, language)),

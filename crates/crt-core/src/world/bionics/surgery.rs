@@ -264,12 +264,14 @@ impl Bionics {
             if *n == 0 {
                 self.installed.remove(id);
                 self.active.remove(id);
+                self.hidden.remove(id);
                 if let Some(devices) = self.devices.as_mut() {
                     devices.remove(b);
                 }
                 for other in &included {
                     self.installed.remove(other);
                     self.active.remove(other);
+                    self.hidden.remove(other);
                     if let (Some(devices), Some(o)) = (self.devices.as_mut(), data.bionic(other)) {
                         devices.remove(o);
                     }

@@ -129,7 +129,10 @@ impl Seen<'_, '_> {
         let traits = world.training().into_iter().flat_map(|t| t.traits());
         let grown = world.mutations().map(|m| m.id.as_str());
         let grown: BTreeSet<_> = traits.chain(grown).collect();
-        let implants = world.installed_bionics().map(|(b, _)| b.id.as_str());
+        let implants = world
+            .installed_bionics()
+            .filter(|(b, _)| world.bionic_sprite_visible(&b.id))
+            .map(|(b, _)| b.id.as_str());
         let body = grown
             .into_iter()
             .map(|id| (id, world.mutation_powered(id)))

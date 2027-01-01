@@ -1,6 +1,5 @@
 //! Internal tanks store BN fuel charges. Loading a tank and subsequently
-//! burning a charge are separate actions. Only a reactor safety override
-//! burns fuel when the bank is full.
+//! burning a charge are separate actions. Fuel saving is on by default.
 use super::{Bionic, Bionics, Catalog, Outcome, World, MOVES_PER_TURN};
 use crate::catalog::{added_kind, Kind};
 use anyhow::{ensure, Context, Result};
@@ -8,6 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 const OVERRIDE: &str = "bio_reactoroverride";
+
+pub(super) fn cable(b: &Bionic) -> bool {
+    b.remote_j >= 1000 && b.time == 1 && b.flags.contains("BIONIC_TOGGLED")
+}
+
+pub(in crate::world) fn fueled(b: &Bionic) -> bool {
+    b.generator() || cable(b)
+}
+
+fn selectable(percent: u8) -> bool {
+    matches!(percent, 0 | 25 | 50 | 75 | 99)
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +28,9 @@ pub(super) struct Devices {
     /// BN charge_time is one turn for supported toggled generators.
     startup: BTreeSet<String>,
     auto_start: BTreeMap<String, u8>,
+    /// BN's SAFE_FUEL_OFF flag, absent on earlier saves.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    waste_fuel: BTreeSet<String>,
     /// Free seconds of the devices of a BN import.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) timers: BTreeMap<String, u32>,
@@ -30,16 +44,13 @@ impl Devices {
                         || state.module_rules().scenario_switch(b) && b.time == 1
                 })
         };
-        let generator = |id: &String| {
-            state.installed.contains_key(id)
-                && data
-                    .bionic(id)
-                    .is_some_and(|b| b.generator() && b.time == 1)
-        };
+        let generator =
+            |id: &String| state.installed.contains_key(id) && data.bionic(id).is_some_and(fueled);
         ensure!(
-            self.startup
-                .iter()
-                .all(|id| (generator(id) || switch(id)) && state.active.contains(id))
+            self.startup.iter().all(|id| (generator(id) || switch(id))
+                && state.active.contains(id)
+                && data.bionic(id).is_some_and(|b| b.time == 1))
+                && self.waste_fuel.iter().all(generator)
                 && self
                     .auto_start
                     .iter()
@@ -65,7 +76,11 @@ impl Devices {
         };
         self.fuel == initial.fuel
             && self.heat == initial.heat
-            && self.auto_start == initial.auto_start
+            // A setting costs no time. A non-menu threshold can only have
+            // come from the original BN record.
+            && self.auto_start.iter().all(|(id, n)| {
+                selectable(*n) || initial.auto_start.get(id) == Some(n)
+            })
             && self
                 .timers
                 .keys()
@@ -79,7 +94,7 @@ impl Devices {
         }
         if on
             && b.time == 1
-            && (b.generator() || scenario_switch || added_kind(&b.id) == Some(Kind::Switch))
+            && (fueled(b) || scenario_switch || added_kind(&b.id) == Some(Kind::Switch))
         {
             self.startup.insert(b.id.clone());
         } else {
@@ -99,7 +114,7 @@ impl Devices {
         let free: Vec<_> = self
             .startup
             .iter()
-            .filter(|id| data.bionic(id).is_some_and(|b| !b.generator()))
+            .filter(|id| data.bionic(id).is_some_and(|b| !fueled(b)))
             .cloned()
             .collect();
         for id in &free {
@@ -111,6 +126,7 @@ impl Devices {
         self.timers.remove(&b.id);
         self.startup.remove(&b.id);
         self.auto_start.remove(&b.id);
+        self.waste_fuel.remove(&b.id);
         for id in &b.fuel_options {
             self.fuel.remove(id);
         }
@@ -163,6 +179,51 @@ impl Bionics {
     }
 }
 impl World<'_> {
+    /// Only installed, fuel-powered devices have these two controls.
+    pub fn bionic_fuel_saving(&self, id: &str) -> Option<bool> {
+        let state = self.bionics.as_ref()?;
+        let devices = state.devices.as_ref()?;
+        (state.installed.contains_key(id) && fueled(self.map.catalog().bionic(id)?))
+            .then(|| !devices.waste_fuel.contains(id))
+    }
+    pub fn bionic_auto_start(&self, id: &str) -> Option<u8> {
+        self.bionics
+            .as_ref()?
+            .devices
+            .as_ref()?
+            .auto_start
+            .get(id)
+            .copied()
+    }
+    fn fuel_controls(&mut self, id: &str) -> Result<&mut Devices> {
+        ensure!(
+            self.bionic_fuel_saving(id).is_some(),
+            "not a fueled implant"
+        );
+        Ok(self
+            .bionics
+            .as_mut()
+            .and_then(|s| s.devices.as_mut())
+            .expect("checked"))
+    }
+    pub fn toggle_bionic_fuel_saving(&mut self, id: &str) -> Result<()> {
+        let waste = &mut self.fuel_controls(id)?.waste_fuel;
+        if !waste.remove(id) {
+            waste.insert(id.into());
+        }
+        Ok(())
+    }
+    /// None disables auto start. Zero starts at an empty reserve.
+    pub fn set_bionic_auto_start(&mut self, id: &str, percent: Option<u8>) -> Result<()> {
+        let settings = &mut self.fuel_controls(id)?.auto_start;
+        if let Some(n) = percent {
+            ensure!(selectable(n), "invalid start threshold");
+            settings.insert(id.into(), n);
+        } else {
+            settings.remove(id);
+        }
+        Ok(())
+    }
     pub fn implant_fuel(&self) -> Option<&BTreeMap<String, u32>> {
         Some(&self.bionics.as_ref()?.devices.as_ref()?.fuel)
     }
@@ -292,7 +353,11 @@ impl World<'_> {
             .map(String::as_str)
     }
     pub(super) fn generator_ready(&self, b: &Bionic) -> bool {
-        self.generator_fuel(b).is_some()
+        if cable(b) {
+            self.grid_charge_available() > 0
+        } else {
+            self.generator_fuel(b).is_some()
+        }
     }
     fn solar_factor(&self, second: u64) -> f64 {
         if self.sheltered(self.player) || self.elevation() < 0 {
@@ -327,6 +392,27 @@ impl World<'_> {
                 let state = self.bionics.as_mut().expect("enabled");
                 state.power -= u64::from(b.activation_j);
                 state.active.insert(b.id.clone());
+                return;
+            }
+            // A ratchet may start on a stationary turn, but only a step
+            // generates power. The cable draws from the ordinary grid charger.
+            if b.id == "bio_torsionratchet" {
+                return;
+            }
+            if cable(b) {
+                if active {
+                    let mut draw = self.grid_charge_available().min(b.remote_j / 1000);
+                    if self.bionic_fuel_saving(&b.id) == Some(true) {
+                        let room = (self.bionic_capacity_j() - self.bionic_power_j()) / 1000;
+                        draw = u64::from(draw).min(room) as u32;
+                    }
+                    if draw == 0 {
+                        self.bionics.as_mut().expect("enabled").active.remove(&b.id);
+                    } else {
+                        self.draw_grid_charge(draw);
+                        self.add_bionic_power_j(u64::from(draw) * 1000);
+                    }
+                }
                 return;
             }
         }
@@ -369,7 +455,15 @@ impl World<'_> {
         }
         let state = self.bionics.as_mut().expect("enabled");
         let room = state.capacity - state.power;
-        if !movement && amount > room {
+        if !movement
+            && amount > room
+            && !state
+                .devices
+                .as_ref()
+                .expect("enabled")
+                .waste_fuel
+                .contains(&b.id)
+        {
             state.active.remove(&b.id);
             return;
         }
@@ -446,15 +540,10 @@ impl World<'_> {
             .installed_bionics()
             .map(|(b, _)| b)
             .filter(|b| {
-                b.generator()
-                    && b.id != "bio_torsionratchet"
-                    && (self.bionic_active(&b.id)
-                        || b.passive_fuel_efficiency > 0.
-                        || self
-                            .bionics
-                            .as_ref()
-                            .and_then(|s| s.devices.as_ref())
-                            .is_some_and(|d| d.auto_start.contains_key(&b.id)))
+                fueled(b)
+                    && (self.bionic_auto_start(&b.id).is_some()
+                        || b.id != "bio_torsionratchet"
+                            && (self.bionic_active(&b.id) || b.passive_fuel_efficiency > 0.))
             })
             .collect();
         let faulty =

@@ -1681,7 +1681,10 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mode == Mode::Powers && key != 'r' {
-            return self.powers_key(key);
+            // The BN implant controls have different meanings in lowercase.
+            let setting =
+                self.powers.page == PowersPage::Implants && matches!(original, 'S' | 'H' | 'A');
+            return self.powers_key(if setting { original } else { key });
         }
         if self.mode == Mode::Move && key == '0' {
             return self.begin_powers();
