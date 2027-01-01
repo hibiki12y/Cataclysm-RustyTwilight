@@ -28,6 +28,9 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Keep `crates/crt/src/web` in the Rust image build. Serve `crates/crt/web`
+  from the runtime layer. Test a CSS-only edit with the same version and
+  features and check that Docker reuses the compilation step.
 - Check lobby menu changes with `crates/scripts/check-web-layout.mjs` in both languages.
   Keep the title, menu and footer in place through Esc. Try the last choice on a
   small phone. At 568×320, check that the last menu row is visible before

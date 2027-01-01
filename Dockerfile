@@ -8,12 +8,16 @@ ARG CRT_FEATURES=lua,bn-sqlite,asm-kernels
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
-COPY crates ./crates
+# Web assets go straight into the runtime. CSS and JavaScript edits should
+# reuse the Rust binary, while edits to crates/crt/src/web still rebuild it.
+COPY --exclude=crt/web crates/ ./crates/
 COPY data/names/en.json data/names/ko.json ./data/names/
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=tmpfs,target=/src/target \
     set -eu; \
+    export TMPDIR=/src/target; \
     if [ -n "${CRT_FEATURES}" ]; then \
       cargo build --release --locked --features "${CRT_FEATURES}" -p cataclysm-rusty-twilight --bin crt; \
     else \
@@ -22,6 +26,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     mkdir -p /out; \
     cp /src/target/release/crt /out/crt; \
     strip /out/crt
+
+# Export the same Linux client for mod and upgrade checks on a compatible host.
+# docker build --target client-export --build-arg CRT_FEATURES= --output type=local,dest=out/client .
+FROM scratch AS client-export
+COPY --from=builder --chmod=0755 /out/crt /crt
 
 # Like Catalog::is_data_file, keep only game records. Even data/json/
 # contains additional sprite sheets. They must never enter a world layer.
@@ -74,7 +83,7 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/crt-entrypoint.sh
 COPY --chmod=0755 docker/healthcheck.sh /usr/local/bin/crt-healthcheck.sh
 
 COPY --chmod=0444 LICENSE.txt /usr/share/doc/crt/LICENSE.txt
-COPY --chmod=a+rX lang /opt/crt/lang
+COPY --link --chmod=a+rX lang /opt/crt/lang
 COPY --chmod=a+rX \
     crates/crt/web/index.html \
     crates/crt/web/style.css \
@@ -104,8 +113,6 @@ COPY --chmod=a+rX \
     /opt/crt/crates/crt/web/
 COPY --chmod=a+rX crates/crt/web/fonts /opt/crt/crates/crt/web/fonts
 
-RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang
-
 ENV CRT_PORT=8080 \
     CRT_BIND=0.0.0.0 \
     CRT_LANG=ko \
@@ -129,7 +136,7 @@ ENTRYPOINT ["/usr/local/bin/crt-entrypoint.sh"]
 # One locked writer and no bundled tiles or sound packs in the TLS deployment.
 # Keep an empty gfx/ above for the repository-root lookup in StaticRoots.
 FROM web-base AS private-world
-COPY --from=private-data --chmod=a+rX /records /opt/crt/data/json
+COPY --link --from=private-data --chmod=a+rX /records /opt/crt/data/json
 RUN test -f /opt/crt/data/json/achievements.json && \
     test ! -e /opt/crt/data/mods && test ! -e /opt/crt/data/sound && \
     test -z "$(find /opt/crt/gfx -mindepth 1 -print -quit)" && \
@@ -137,10 +144,10 @@ RUN test -f /opt/crt/data/json/achievements.json && \
 ENV CRT_BIND=127.0.0.1
 ENTRYPOINT ["/usr/bin/flock", "--exclusive", "--nonblock", "--no-fork", "/var/lib/crt", "/usr/local/bin/crt-entrypoint.sh"]
 
-# The default local image retains all nine tilesets and the original entrypoint.
+# Link the large asset layers so a new client can reuse unchanged tiles and data.
 FROM web-base AS runtime
-COPY --chmod=a+rX data/json /opt/crt/data/json
-COPY --from=tile-pictures --chmod=a+rX /tiles/data /opt/crt/data
-COPY --chmod=a+rX data/sound /opt/crt/data/sound
-COPY --from=tile-pictures --chmod=a+rX /tiles/gfx /opt/crt/gfx
+COPY --link --chmod=a+rX data/json /opt/crt/data/json
+COPY --link --from=tile-pictures --chmod=a+rX /tiles/data /opt/crt/data
+COPY --link --chmod=a+rX data/sound /opt/crt/data/sound
+COPY --link --from=tile-pictures --chmod=a+rX /tiles/gfx /opt/crt/gfx
 EXPOSE 8080
