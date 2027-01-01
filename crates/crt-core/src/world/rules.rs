@@ -92,6 +92,7 @@ const RELEASES: &[(&str, u16)] = &[
     ("0.272.0", 65),
     ("0.273.0", 66),
     ("0.274.0", 67),
+    ("0.275.0", 68),
 ];
 
 /// The rules a game started with. Worlds, imports and campaigns of 0.206.0
