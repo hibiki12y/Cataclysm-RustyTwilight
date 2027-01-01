@@ -27,7 +27,7 @@ def gaps(mo):
     with tempfile.TemporaryDirectory() as folder:
         found = Path(folder) / "gaps.tsv"
         env = {**os.environ, "CRT_KO_MO": str(mo), "CRT_KO_GAPS": str(found)}
-        command = ["cargo", "test", "--profile", "fast-test", "--locked"]
+        command = ["cargo", "test", "--locked"]
         command += ["-p", "cataclysm-rusty-twilight", "--bin", "crt", "--", "--exact", TEST]
         done = subprocess.run([*command, "--nocapture"], cwd=CRATES, env=env, stdout=subprocess.PIPE, text=True)
         if not found.exists():

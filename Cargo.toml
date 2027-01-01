@@ -30,12 +30,15 @@ lto = "off"
 [profile.dev.package.serde_json]
 opt-level = 3
 
-# For crates/scripts/test-parallel.py: the checks of a dev build, but the long
-# simulations finish in a fraction of the time.
-[profile.fast-test]
-inherits = "dev"
+# Share the optimized test binaries between cargo test and test-parallel.py.
+# Keep debug assertions and source locations for long simulations.
+[profile.test]
 opt-level = 1
 debug = "line-tables-only"
+
+# Keep explicit --profile fast-test invocations working.
+[profile.fast-test]
+inherits = "test"
 
 # Keep zero-dependency SoA compute kernels at full speed even in dev/test builds.
 [profile.dev.package.crt-kernel]
