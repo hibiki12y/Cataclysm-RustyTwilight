@@ -96,13 +96,13 @@ impl<'a> World<'a> {
     ) -> Option<FittedTool<'a>> {
         let data = self.map.catalog();
         let def = data.definition_for_item(kind)?;
-        // No adaptor fits a tool that burns gas, so its tanks stay the same.
-        let gas = def.tool_cells.is_empty() && !self.cells_of(def).is_empty();
-        if gas || !self.toolmods_enabled() {
+        // Battery adaptors do not change gas tanks or mana crystals.
+        let fuel = def.tool_cells.is_empty() && !self.cells_of(def).is_empty();
+        if fuel || !self.toolmods_enabled() {
             return Some(FittedTool {
                 cells: self.cells_of(def),
                 capacity: def.tool_capacity,
-                gas,
+                fuel,
             });
         }
         let parts: Vec<&ItemDefinition> = parts
@@ -121,14 +121,14 @@ impl<'a> World<'a> {
         self.fitted(id).map_or(0, |tool| tool.capacity)
     }
 
-    /// The detachable magazines that power the tool, tanks of gas included.
+    /// The detachable magazines that power the tool.
     pub fn tool_cells(&self, id: u64) -> Option<&'a BTreeSet<String>> {
         Some(self.fitted(id)?.cells)
     }
 
-    /// The same without the tanks of gas.
+    /// The same for battery-powered tools only.
     pub(in crate::world) fn battery_cells(&self, id: u64) -> Option<&'a BTreeSet<String>> {
-        let tool = self.fitted(id).filter(|tool| !tool.gas)?;
+        let tool = self.fitted(id).filter(|tool| !tool.fuel)?;
         Some(tool.cells)
     }
 

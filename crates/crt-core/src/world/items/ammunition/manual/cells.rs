@@ -54,7 +54,7 @@ impl World<'_> {
         let charges = self
             .battery(cell)
             .map(|b| b.charges)
-            .or_else(|| self.gas_level(cell))?;
+            .or_else(|| self.fuel_level(cell))?;
         let (weight, _) = self.dimensions(item);
         if item.position.is_some() && !self.takes_up(weight) {
             return None;
@@ -95,11 +95,16 @@ impl World<'_> {
         Ok(moves)
     }
 
-    /// Charge and capacity of the battery inside a tool, also of one that runs.
+    /// Show the charge and capacity of the installed cell, even when empty.
     pub fn installed_charge(&self, tool: u64) -> Option<(u32, u32)> {
-        let (cell, _) = self.inner_cells(tool).next()?;
-        let battery = self.battery(cell)?;
-        Some((battery.charges, battery.capacity))
+        let (cell, charges) = self.inner_cells(tool).next()?;
+        let capacity = if let Some(battery) = self.battery(cell) {
+            battery.capacity
+        } else {
+            let kind = self.items.nested.get(cell)?.kind;
+            u32::from(self.map.catalog().magazine_stats(kind)?.capacity)
+        };
+        Some((charges, capacity))
     }
 
     /// The removable cell, its type and ejection cost on an inactive tool.

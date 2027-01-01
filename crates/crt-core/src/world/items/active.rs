@@ -374,8 +374,10 @@ impl World<'_> {
     /// The charge of a running tool, in its cell or in itself.
     pub fn running_charges(&self, id: u64) -> Option<u32> {
         if let Some(cell) = self.items.ammo.installed.get(&id) {
-            let gas = || self.gas_level(cell.id);
-            return cell.batch.stored_charges.or_else(gas);
+            return cell
+                .batch
+                .stored_charges
+                .or_else(|| self.fuel_level(cell.id));
         }
         let def = self.item_definition(self.tool_kind(id)?)?;
         let stored = match self.items.batch(id) {
@@ -400,7 +402,7 @@ impl World<'_> {
                 cell.batch.stored_charges = Some(level);
             } else {
                 let cell = cell.id;
-                self.set_gas_level(cell, level);
+                self.set_fuel_level(cell, level);
             }
         } else if let Some(batch) = self.items.cargo.get_mut(&id) {
             batch.stored_charges = Some(level);
@@ -950,7 +952,7 @@ impl World<'_> {
         let level = cell
             .batch
             .stored_charges
-            .or_else(|| self.gas_level(cell.id));
+            .or_else(|| self.fuel_level(cell.id));
         self.tool_running(id)
             .then_some((cell.id, level.unwrap_or(0)))
     }

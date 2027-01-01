@@ -357,3 +357,114 @@ fn a_sacramental_heart_replays_each_mutation() {
     fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
     assert_eq!(fresh.mutation_scores(), w.mutation_scores());
 }
+
+/// Recharge a real mana crystal, install it in the wand and finish it
+/// after a reload. The loose mana and the survivor's mana stay separate.
+#[test]
+fn a_reusable_wand_draws_on_its_loaded_crystal() {
+    let data = catalog(&["MagicalNights"]);
+    let mut w = caster(&data);
+    w.enable_ranged().unwrap();
+    let wand = w
+        .give_starting_item(data.item_kind("wand_fireball_minor").unwrap())
+        .unwrap();
+    let cell = w
+        .give_starting_item(data.item_kind("small_mana_crystal").unwrap())
+        .unwrap();
+    let mana = data.item_kind("crystallized_mana").unwrap();
+    let loose = w.give_starting_item(mana).unwrap();
+    w.wield_starting_item(wand).unwrap();
+    let mut fresh = w.clone();
+    let slot = spell_slot(&w, wand);
+    assert_eq!(
+        w.cast_spell_item_denial(wand, slot),
+        Some(crate::UseDenial::NeedsCharges(1))
+    );
+    w.reload_selected(cell, loose, Some(2)).unwrap();
+    let mut old = w.clone();
+    old.wave = crate::Wave::of_release("0.273.0");
+    assert!(old.tool_cell_offer(wand, cell).is_none());
+    assert_eq!(old.power(wand), None);
+    w.load_tool_cell(wand, cell).unwrap();
+    assert_eq!(w.installed_charge(wand), Some((2, 50)));
+    let target = Point { x: 20, y: 12 };
+    let before = w.mana();
+    assert!(w.cast_spell_from_item(wand, slot, target).unwrap().success);
+    assert_eq!(w.magazine_load(cell), Some((mana, 1)));
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(fresh.power(wand), Some((cell, 1)));
+    assert!(
+        fresh
+            .cast_spell_from_item(wand, slot, target)
+            .unwrap()
+            .success
+    );
+    assert_eq!(fresh.magazine_load(cell), None);
+    assert_eq!(fresh.installed_charge(wand), Some((0, 50)));
+    assert_eq!(fresh.loose_rounds(loose), Some(98));
+    assert_eq!(fresh.mana(), before);
+    assert_eq!(
+        fresh.cast_spell_item_denial(wand, slot),
+        Some(crate::UseDenial::NeedsCharges(1))
+    );
+}
+
+/// Divine Seal heals on a bare floor. An empty plant transformation
+/// must not block the charm's healing and consecration effects.
+#[test]
+fn a_divine_seal_heals_without_dead_plants() {
+    let data = catalog(&["Arcana"]);
+    let mut w = caster(&data);
+    let charm = w
+        .give_starting_item(data.item_kind("divine_sealing_charm").unwrap())
+        .unwrap();
+    w.set_initial_charge(charm, 1).unwrap();
+    assert!(matches!(w.toggle_instance(charm), crate::Outcome::Worn(_)));
+    w.injure(crate::BodyPart::ArmL, 25).unwrap();
+    let report = w
+        .cast_spell_from_item(charm, spell_slot(&w, charm), w.player())
+        .unwrap();
+    assert!(report.success);
+    assert_eq!(report.healed, 25);
+    assert_eq!(w.tool_charges(charm), Some(0));
+    assert!(w.has_spell_effect("arcana_divine_healing_effects"));
+}
+
+/// A destructive scroll still hits monsters on a map without a settlement
+/// journal. Breaking a patch of grass must not assume that journal exists.
+#[test]
+fn a_destruction_scroll_can_hit_without_a_settlement() {
+    let data = catalog(&["Arcana"]);
+    let mut w = caster(&data);
+    let tile = Point { x: 13, y: 12 };
+    w.map.rebuild_tile(
+        tile,
+        Cell {
+            terrain: data.terrain("t_grass").unwrap(),
+            furniture: None,
+        },
+    );
+    w.enable_senses(crate::Calendar::default()).unwrap();
+    w.enable_environment(crate::Calendar::default(), 42)
+        .unwrap();
+    w.zombies.push(crate::Monster::from_definition(
+        1,
+        tile,
+        data.monster_definition("mon_zombie").unwrap(),
+    ));
+    let kind = data.item_kind("scroll_destruction").unwrap();
+    let scroll = w.give_starting_item(kind).unwrap();
+    let report = w
+        .cast_spell_from_item(scroll, spell_slot(&w, scroll), w.player())
+        .unwrap();
+    assert!(report.success);
+    assert!(report
+        .hits
+        .iter()
+        .any(|hit| hit.position == tile && hit.damage.dealt > 0));
+    assert_eq!(w.map.at(tile).unwrap().terrain.id, "t_grass");
+    assert_eq!(w.count(kind), 0);
+    assert_eq!(w.count(data.item_kind("scroll_blank").unwrap()), 1);
+}

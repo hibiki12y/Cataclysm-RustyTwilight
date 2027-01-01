@@ -1146,7 +1146,7 @@ impl<'a> World<'a> {
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))
             .filter_map(|(cell, _)| {
                 let level = self.battery(cell).map(|battery| battery.charges);
-                Some((cell, level.or_else(|| self.gas_level(cell))?))
+                Some((cell, level.or_else(|| self.fuel_level(cell))?))
             })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
     }

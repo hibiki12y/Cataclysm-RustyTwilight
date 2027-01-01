@@ -50,8 +50,8 @@ pub(crate) struct FittedTool<'a> {
     pub cells: &'a BTreeSet<String>,
     /// The built-in charge it can hold, zero without a reservoir.
     pub capacity: u32,
-    /// The magazines are tanks of gas and not batteries.
-    pub gas: bool,
+    /// These magazines store a load of fuel (welding gas or mana).
+    pub fuel: bool,
 }
 
 fn text_set(value: &Value) -> BTreeSet<String> {
@@ -197,7 +197,7 @@ impl ItemDefinition {
         FittedTool {
             cells,
             capacity,
-            gas: false,
+            fuel: false,
         }
     }
 }
