@@ -3268,6 +3268,8 @@ mod tests {
         let start = Start {
             campaign: true,
             scenario_world: true,
+            // This field has the trencher embedded in its original brick wall.
+            campaign_rules: crate::mission::CampaignRules::of_release("0.210.0").unwrap(),
             seed: Some(54),
             character: Some(&character),
             survivor: Some(Survivor::new(data)),
