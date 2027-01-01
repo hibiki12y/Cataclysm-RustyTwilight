@@ -332,6 +332,9 @@
   Pan and zoom with a note on another floor. Check the cursor and clock,
   resume the note and ensure the spectator receives neither text nor position.
   Try E, P and c on the same scenario overmap with both web keymaps.
+  On a phone, scroll the legend past a danger note, tap all three marks
+  and pan with the map buttons in portrait and landscape. Keep the floating
+  pad available when the map has no pan buttons.
   In CRT, P saves and all three keys must leave the BN marks unchanged.
   Select inventory rows after a category switch using the new order. Compare
   Korean and English category filters, including excluded terms, on the same ids.

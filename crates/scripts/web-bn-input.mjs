@@ -1213,7 +1213,9 @@ async function checkOvermapSprites(page, messages) {
     assert(colors > 4, `overmap sprites at ${size.width}×${size.height}: ${colors} colors`);
     await send(() => page.mouse.click(at[0] + cell, at[1]));
     assert.deepEqual(center(), [x + 1, y, z]);
-    await send(() => page.keyboard.press('0'));
+    // A phone must still pan with the map controls beside its markers.
+    if (size === original) await send(() => page.keyboard.press('0'));
+    else await send(() => page.locator('.om-controls').getByRole('button', { name: 'West', exact: true }).click());
     assert.deepEqual(center(), [x, y, z]);
   }
   await page.setViewportSize(original);
@@ -1338,6 +1340,7 @@ async function checkOvermapKeys(page, messages) {
     await query.fill(missing);
     await step('Enter');
     await page.locator('.om-search-empty').waitFor();
+    assert(await page.locator('#mobile-dpad').isVisible(), 'overmap search has no pan buttons of its own');
     assert.equal(notes().search.count, 0);
   };
   // Dismissing a failed search must preserve the inspected square even
