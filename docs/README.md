@@ -56,16 +56,20 @@ and the client's version, then exports the data from that release. Without this 
 it also exports and builds the earlier sources. On a machine with a separate build
 volume, set `CARGO_TARGET_DIR` and `TMPDIR` there before running the checks.
 
-On Linux hosts compatible with the Debian image, reuse the client built by
-`just check-images` for the same revision and features. The following commands
-export the private image's default-feature client and test it with the bundled mods.
+On Linux hosts compatible with the Debian image, keep the clients from the tested
+containers. Choose a new directory on the build volume. Its parent must exist.
+The private image supplies the default client `crt`. The local image supplies
+`crt-runtime` with Lua, SQLite and SIMD. Reuse each for the same revision and features.
 
 ```sh
-docker build --target client-export --build-arg CRT_FEATURES= --output type=local,dest=out/client .
-python3 crates/scripts/mod-starts.py out/client/crt
+mkdir -p out
+just check-images --export-clients out/clients
+python3 crates/scripts/mod-starts.py out/clients/crt
+python3 crates/scripts/import-smoke.py out/clients/crt-runtime data/json
 ```
 
-Omit `--build-arg CRT_FEATURES=` to get the local runtime's Lua, SQLite and SIMD build.
+For save upgrades with both clients already built, run
+`bash crates/scripts/upgrade-history.sh --previous-client /path/to/old-crt REV out/clients/crt`.
 Docker uses memory for Cargo's intermediate files. Web assets are copied separately,
 so a CSS or JavaScript change alone reuses the compiled client.
 

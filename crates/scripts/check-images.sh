@@ -3,6 +3,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+destination=
+if (( $# )); then
+    if [[ $# != 2 || $1 != --export-clients || -z ${2-} ]]; then
+        echo 'Usage: check-images.sh [--export-clients NEW_DIRECTORY]' >&2
+        exit 2
+    fi
+    destination=${2%/}
+    if [[ -z $destination || -e $destination || -L $destination ]]; then
+        echo 'Choose a new directory for the two clients' >&2
+        exit 2
+    fi
+fi
+
+clients=
 scratch=$(mktemp -d)
 tag="crt-ci:${scratch##*/}"
 images=()
@@ -10,9 +24,14 @@ containers=()
 cleanup() {
     if (( ${#containers[@]} )); then docker rm -fv "${containers[@]}" >/dev/null || true; fi
     if (( ${#images[@]} )); then docker image rm "${images[@]}" >/dev/null || true; fi
+    if [[ -n $clients ]]; then rm -rf -- "$clients"; fi
     rmdir "$scratch"
 }
 trap cleanup EXIT
+if [[ -n $destination ]]; then
+    # Stage beside the destination. A failed check must leave no usable half of a pair.
+    clients=$(mktemp -d -- "$destination.XXXXXXXX")
+fi
 
 # Test the actual Docker ignore rules with disposable files. Image inspection
 # alone cannot detect files sent to the builder but left out of the last stage.
@@ -125,6 +144,10 @@ check_service() {
             fi
             docker stop --time 30 "$id" >/dev/null
             test "$(docker inspect --format '{{.State.ExitCode}}' "$id")" = 0
+            if [[ -n $clients && -n ${3-} ]]; then
+                docker cp "$id:/usr/local/bin/crt" "$clients/$3"
+                test -x "$clients/$3"
+            fi
             return
         fi
         [[ $(docker inspect --format '{{.State.Running}}' "$id") == true ]] || break
@@ -134,8 +157,18 @@ check_service() {
     return 1
 }
 check_service "$tag-runtime" new
-check_service "$tag-runtime" campaign
+check_service "$tag-runtime" campaign crt-runtime
 check_service "$tag-runtime" lobby
 check_service "$tag-private" new
-check_service "$tag-private" campaign
+check_service "$tag-private" campaign crt
 check_service "$tag-private" guest
+
+if [[ -n $clients ]]; then
+    # Do not overwrite a directory that appeared while the images were building.
+    mv -nT -- "$clients" "$destination"
+    if [[ -d $clients ]]; then
+        echo 'The client destination appeared during the checks' >&2
+        exit 1
+    fi
+    clients=
+fi

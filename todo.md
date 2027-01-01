@@ -52,7 +52,8 @@ cargo +stable test --workspace --locked --all-features --release
 just crt-compare
 ```
 
-릴리스 검증에서는 전체 기능 실행 파일을 다시 빌드한다. [BN 원본 월드 검사](tests/data/bn/README.md)는 별도 체크아웃의 실행 파일을 사용한다.
+릴리스 검증에는 같은 리비전과 기능으로 만든 실행 파일을 재사용한다. 이미지 검사와 함께 진행할 때는 [개발 안내](docs/README.md#check-a-change)의 `just check-images --export-clients`로 기본 클라이언트와 Lua·SQLite·SIMD 클라이언트를 꺼낸다.
+그래픽까지 시험하려면 아래 명령으로 전체 기능 클라이언트를 한 번 빌드한다. [BN 원본 월드 검사](tests/data/bn/README.md)는 별도 체크아웃의 실행 파일을 사용한다.
 
 ```sh
 cargo +stable build --release --locked --bin crt --all-features

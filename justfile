@@ -48,9 +48,9 @@ lint-dialogue:
 check-web:
     bash crates/scripts/check-web.sh
 
-# Build all three images locally and test with isolated networks and temporary volumes.
-check-images:
-    bash crates/scripts/check-images.sh
+# Test all three images locally. Pass --export-clients NEW_DIRECTORY to keep the binaries.
+check-images *args:
+    bash crates/scripts/check-images.sh "$@"
 
 check: fmt-check lint check-web test
 
