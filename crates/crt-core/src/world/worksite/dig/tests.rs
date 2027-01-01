@@ -238,6 +238,108 @@ fn a_pit_is_covered_and_uncovered() {
     assert_eq!(pile(&world, HOME).get("2x4"), Some(&1));
 }
 
+fn trap_yard() -> World<'static> {
+    let mut world = yard();
+    world.seed_combat(42);
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    world.enable_traps(42).unwrap();
+    world
+}
+
+/// A plank suspends a discovered hazard. Cover each sort of pit after one
+/// search and compare the warning and the next step with and without a reload.
+#[test]
+fn a_known_pit_stays_known_under_its_cover() {
+    for (terrain, trap) in [
+        ("t_pit", "tr_pit"),
+        ("t_pit_spiked", "tr_spike_pit"),
+        ("t_pit_glass", "tr_glass_pit"),
+    ] {
+        let mut direct = trap_yard();
+        set(&mut direct, EAST, terrain);
+        give(&mut direct, "2x4");
+        assert_eq!(direct.apply(Action::Wait), Outcome::Waited);
+        assert_eq!(direct.known_trap(EAST).unwrap().id, trap);
+        run(&mut direct, &COVER_PIT, EAST, None, LONG);
+        let covered = save(&direct);
+        let mut resumed = load(trap_yard(), &covered);
+        for world in [&mut direct, &mut resumed] {
+            assert!(world.known_trap(EAST).is_none());
+            assert!(world.step_warning(Direction::East).is_none());
+            run(world, &UNCOVER_PIT, EAST, None, LONG);
+            assert!(
+                matches!(
+                    world.step_warning(Direction::East),
+                    Some(crate::StepWarning::Danger(ref dangers))
+                        if matches!(dangers.as_slice(), [crate::StepDanger::Trap(t)] if t.id == trap)
+                ),
+                "{terrain}"
+            );
+            assert_eq!(world.apply(Action::Step(Direction::East)), Outcome::Moved);
+            let event = world.trap_event().unwrap();
+            assert_eq!(event.id, trap);
+            assert_eq!(event.outcome, crate::TrapOutcome::Avoided);
+        }
+        assert_eq!(save(&direct), save(&resumed), "{terrain}");
+    }
+}
+
+/// A filled pit must disappear from the same save that keeps a covered pit.
+/// Cross the plank after reloading and check that it causes no trap event.
+#[test]
+fn crossing_a_covered_pit_is_safe_after_filling_another() {
+    let mut world = trap_yard();
+    set(&mut world, EAST, "t_pit");
+    set(&mut world, WEST, "t_pit");
+    give(&mut world, "2x4");
+    world.apply(Action::Wait);
+    assert_eq!(world.known_traps().count(), 2);
+    run(&mut world, &COVER_PIT, EAST, None, LONG);
+    set(&mut world, WEST, "t_pit_shallow");
+    let covered = save(&world);
+    let key = crate::world::settlement::index(&world.map, EAST);
+    assert_eq!(
+        covered["traps"]["areas"]["valley"]["known"],
+        serde_json::json!([[key, "tr_pit"]])
+    );
+    let mut resumed = load(trap_yard(), &covered);
+    assert_eq!(resumed.known_traps().count(), 0);
+    assert_eq!(resumed.apply(Action::Step(Direction::East)), Outcome::Moved);
+    assert!(resumed.trap_event().is_none());
+    assert_eq!(resumed.damage_taken(), 0);
+}
+
+/// A plank alone cannot teach a trap. Load an old empty memory, then try a
+/// different pit under the same plank and a pit on ground that was filled in.
+#[test]
+fn pit_memory_needs_the_right_hazard() {
+    let mut world = trap_yard();
+    set(&mut world, EAST, "t_pit_covered");
+    let covered = save(&world);
+    let mut resumed = load(trap_yard(), &covered);
+    run(&mut resumed, &UNCOVER_PIT, EAST, None, LONG);
+    assert!(resumed.known_trap(EAST).is_none());
+    assert!(resumed.step_warning(Direction::East).is_none());
+
+    let known = "/traps/areas/valley/known";
+    let key = crate::world::settlement::index(&world.map, EAST);
+    for (terrain, trap) in [
+        ("t_pit_covered", "tr_glass_pit"),
+        ("t_pit_shallow", "tr_pit"),
+    ] {
+        set(&mut world, EAST, terrain);
+        let mut altered = save(&world);
+        *altered.pointer_mut(known).unwrap() = serde_json::json!([[key, trap]]);
+        let snapshot = serde_json::from_value(altered).unwrap();
+        let err = trap_yard()
+            .restore_snapshot(&snapshot, |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(err.to_string(), "invalid or repeated known trap");
+    }
+}
+
 /// Why: BN clears rubble in 30 seconds divided by DIG - 1, with a DIG 2 tool,
 /// and drops the furniture's bash items. How: a shovel clears a rock rubble.
 #[test]

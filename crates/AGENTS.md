@@ -667,6 +667,9 @@
   map, the kit and flask move into inventory, and the station still works.
 - Initialize trap layouts for every preloaded BN floor. Survey only the
   starting location and check the first save before taking the stairs.
+- Check a covered pit and a filled pit on the same saved floor. Cross the
+  plank safely, then compare the first step after uncovering with uninterrupted
+  play. A wait can rediscover a lost trap and hide a missing warning.
 - Test the full u64 seed as a field in the title. At 80 columns a
   complete action hint can follow it. Check both widths in the live UI
   and parse the seed separately from the F1 hint in `--overmap` output.
