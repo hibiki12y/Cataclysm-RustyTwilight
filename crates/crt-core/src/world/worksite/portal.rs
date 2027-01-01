@@ -8,7 +8,7 @@ use crate::world::{
     features::subsystem::Subsystem,
     gates,
     work::{Choice, Finish, Job, Plan, Target, Words, Worker},
-    World, MOVES_PER_TURN,
+    World,
 };
 use crate::Point;
 
@@ -170,10 +170,10 @@ impl World<'_> {
     }
 
     /// The seconds from the start of the game to the victory, those that were
-    /// played in BN included.
+    /// played in BN included. Derived directly from `Victory.at` so partial
+    /// seconds elapsed after closing the portal never shift the result (#336).
     pub fn seconds_to_victory(&self) -> Option<u64> {
-        let since = (self.elapsed_moves - self.victory()?.at) / u64::from(MOVES_PER_TURN);
-        Some(self.seconds_played().saturating_sub(since))
+        Some(self.seconds_played_at(self.victory()?.at))
     }
 
     /// The carried items with the flag `CLOSES_PORTAL`, also those inside of
@@ -311,5 +311,52 @@ mod tests {
             .filter_map(|b| b.item)
             .collect();
         assert_eq!(left, vec![stick_id]);
+    }
+
+    /// What: `seconds_to_victory` stays constant when walking partial seconds
+    /// after closing the portal and preserves pre-import `played_before` (#336).
+    /// Why: subtracting two separately floored durations caused the recorded
+    /// victory time to oscillate by +1s depending on `elapsed_moves % 100`.
+    /// How: close the portal at move 141 (`played_before = 82_800`), then check
+    /// `seconds_to_victory` across further fractional-second advances.
+    #[test]
+    fn seconds_to_victory_stays_fixed_across_partial_second_steps() {
+        let data = crate::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"white","move_cost":2},
+                {"type":"terrain","id":"t_thconc_floor","name":"concrete floor","symbol":".","color":"light_gray","move_cost":2},
+                {"type":"terrain","id":"t_dimensional_portal","name":"portal","symbol":"O","color":"magenta","move_cost":2}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".O"],
+            "fill_ter": "t_floor",
+            "terrain": {"O": "t_dimensional_portal"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let stats: crate::Statistics = serde_json::from_value(serde_json::json!({
+            "played_before": 82_800,
+            "survived_before": 82_800
+        }))
+        .unwrap();
+        w.features.statistics = Some(Box::new(stats));
+        w.elapsed_moves = 141;
+        w.features.victory = Some(Box::new(Victory {
+            at: 141,
+            sacrificed: false,
+        }));
+        assert_eq!(w.seconds_to_victory(), Some(82_801));
+
+        // Crossing partial-second boundaries keeps the recorded second fixed.
+        w.elapsed_moves = 200;
+        assert_eq!(w.seconds_to_victory(), Some(82_801));
+        w.elapsed_moves = 282;
+        assert_eq!(w.seconds_to_victory(), Some(82_801));
+        w.elapsed_moves = 1_500;
+        assert_eq!(w.seconds_to_victory(), Some(82_801));
     }
 }

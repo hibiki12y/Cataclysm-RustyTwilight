@@ -72,9 +72,10 @@
 // Release 0.269.0 ended at ebda55f9a764bd105492d5590de7bd14444d96bf.
 // Release 0.270.0 ended at 0f1c5a73a7327fa5bbae8d257eca99933f074b58.
 // Release 0.271.0 ended at a34d1425c083491e19a5a0c169d85b5775957ef4.
+// Release 0.272.0 ended at 77f3003df609def612b17eba52a15856f4163ec0.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 65;
+pub const OPEN: u16 = 66;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -364,6 +365,7 @@ pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hi
 pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
 pub const RELIC_EMITTER: u16 = 59; // BN enchantment emitter per-second field emission
 pub const RELIC_IMMUNE_EFFECTS: u16 = 62; // BN enchantment immune_effects timed effect immunity
+pub const ENCHANTMENT_FIRE_FIELD_IMMUNE: u16 = OPEN; // BN enchantment FIRE_FIELD_IMMUNE flag
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
@@ -483,6 +485,7 @@ pub const VEH_WATER_START: u16 = 28; // starting.rs: require is_in_water for wat
 pub const VEH_WATER_START_DEEP: u16 = 30; // starting.rs: prefer deep, fully submerged hulls over marsh puddles
 pub const VEH_WIND_ENGINE: u16 = 28; // WIND_POWERED sails operate without liquid fuel
 pub const VEH_BRAKE_HOLD: u16 = 63; // BN brake_hold parking brake toggle and parked drag
+pub const VEH_ENGINE_TOGGLE: u16 = OPEN; // individual engine on/off toggle (#247)
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
 pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and the winch

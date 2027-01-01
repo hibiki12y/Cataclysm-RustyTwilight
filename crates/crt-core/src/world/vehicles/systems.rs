@@ -30,6 +30,7 @@ const SYSTEMS: &[System] = &[
     super::access::LOCKS,
     super::noise::NOISE,
     super::ignition::IGNITION,
+    super::engines::ROW,
     super::faults::ROW,
     super::seats::COAST,
     BRAKE_HOLD,
@@ -268,6 +269,9 @@ pub struct PartSystems {
     /// `PLANTER`, `REAPER`, `SCOOP`). Disabled parts are omitted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) farming: bool,
+    /// Player switched this individual engine off (`#247`, BN `part.enabled = false`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) engine_off: bool,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

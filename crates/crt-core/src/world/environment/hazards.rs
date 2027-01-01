@@ -291,7 +291,10 @@ impl World<'_> {
                         })
             }
             Fire => {
-                if self.hazard_immune(DamageType::Heat) {
+                if self.hazard_immune(DamageType::Heat)
+                    || (self.in_wave(super::super::gates::ENCHANTMENT_FIRE_FIELD_IMMUNE)
+                        && self.has_enchantment_flag("FIRE_FIELD_IMMUNE"))
+                {
                     return 0;
                 }
                 return level.saturating_sub(u8::from(seated) + u8::from(self.inside_vehicle()));

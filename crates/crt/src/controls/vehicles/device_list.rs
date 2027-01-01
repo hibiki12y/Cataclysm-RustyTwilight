@@ -16,6 +16,7 @@ pub(super) const DEVICES: &[&Device] = &[
     &CRUISE,
     &CRUISE_SPEED,
     &BRAKE_HOLD,
+    &engines::ENGINES,
     &AUTOPILOT,
     &REMOTE,
     &fittings::COMFORT,
