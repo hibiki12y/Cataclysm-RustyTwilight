@@ -35,6 +35,35 @@ fn unapplied_mod_options_are_named_once_in_each_process() {
     assert_eq!(resumed, straight);
 }
 
+/// Loading the mod once must silence the startup warning in both processes.
+/// Resume a seed 42 campaign with its saved mods and compare the full report.
+#[test]
+fn magical_nights_mana_option_is_applied_on_start_and_reload() {
+    let crt = Sandbox::new("");
+    let start = crt.run(&[
+        "--campaign",
+        "--seed",
+        "42",
+        "--mods",
+        "MagicalNights",
+        "--lang",
+        "en",
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ]);
+    assert!(
+        start.status.success() && start.stderr.is_empty(),
+        "{start:?}"
+    );
+    let save = fs::read(crt.dir.join(SAVE)).unwrap();
+    let load = crt.run(&["--load", SAVE, "--lang", "ko", "--replay", ""]);
+    assert!(load.status.success() && load.stderr.is_empty(), "{load:?}");
+    assert_eq!(load.stdout, start.stdout);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), save);
+}
+
 /// A campaign of 0.206.0 has no mods. It must resume without a notice and
 /// keep its rules when this release writes it back.
 #[test]

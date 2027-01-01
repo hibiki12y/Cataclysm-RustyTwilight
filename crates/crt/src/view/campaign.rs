@@ -867,6 +867,16 @@ impl View {
         if let Some(needs) = game.world.needs() {
             lines.push(self.needs_hud_with_drugs(needs, &game.world));
         }
+        if let Some(mana) = super::snapshot::sidebar_mana(&game.world) {
+            let points = format!("{}/{}", mana.value, mana.max);
+            let label = tr("마나", "Mana");
+            let label = if label.width() + 1 + points.len() > usize::from(SIDEBAR_COLS) {
+                "MP"
+            } else {
+                label
+            };
+            lines.push(self.paint(WATER, format!("{label} {points}")));
+        }
         if game.phase.finished() {
             return lines;
         }

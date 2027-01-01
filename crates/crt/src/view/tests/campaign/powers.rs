@@ -370,6 +370,79 @@ fn cast_preview_and_target_survive_replay() {
     replayed(initial, &s);
 }
 
+fn check_mana_sidebar(game: &Session<'_>, expected: Option<(u32, u32)>) {
+    for lang in [Language::En, Language::Ko] {
+        let snapshot = crate::view::snapshot::Snapshot::for_web(game, Default::default(), lang);
+        assert_eq!(snapshot.hud.mana.map(|m| (m.value, m.max)), expected);
+    }
+    screens(game, |lang, screen| {
+        let label = lang.text("마나", "Mana");
+        if let Some((value, max)) = expected {
+            assert!(
+                screen.contains(&format!("{label} {value}/{max}")),
+                "{screen}"
+            );
+        } else {
+            assert!(!screen.contains(label), "{screen}");
+        }
+    });
+}
+
+/// The mod can request mana before the first lesson. Compare a CLI data
+/// pack with a magic-enabled start so the readout never grants a pool.
+#[test]
+fn always_show_mana_uses_the_actual_reserve_even_without_spells() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    let plan = crt_core::mods::ModIndex::discover(&root)
+        .unwrap()
+        .resolve_existing(&["MagicalNights"])
+        .unwrap();
+    let (data, maps) = plan.load_with_start_maps().unwrap();
+    for enabled in [false, true] {
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(&data)),
+            powers: crate::mission::PowerOptions {
+                mod_magic: enabled,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let game = Session::new(start.build(&data, Some(&maps)).unwrap());
+        let world = &game.mission.world;
+        assert!(world.known_spells().next().is_none());
+        let before = state(world);
+        let mana = if enabled { 1000 } else { 0 };
+        check_mana_sidebar(&game, Some((mana, mana)));
+        assert_eq!(world.magic_enabled(), enabled);
+        assert_eq!(state(world), before);
+    }
+}
+
+/// Without an override, BN shows a spent pool or a known mana spell.
+/// Compare an empty book, a stamina spell, a mana spell and a partial save.
+#[test]
+fn mana_sidebar_follows_the_pool_and_the_spells_energy_source() {
+    check_mana_sidebar(&campaign(None), None);
+    let mut plain = laboratory(&[], &[]);
+    let mut played = Session::new(plain.clone());
+    check_mana_sidebar(&played, None);
+    let stamina = laboratory(&[], &[("whirlwind_blade", 0)]);
+    check_mana_sidebar(&Session::new(stamina), None);
+    let caster = laboratory(&[], &[("magic_missile", 0)]);
+    check_mana_sidebar(&Session::new(caster), Some((1200, 1200)));
+    // At turn zero the save must still have the starting reserve.
+    played.key('.').unwrap();
+    let mut saved = state(&played.mission.world);
+    saved["magic"]["mana"] = 613.into();
+    plain
+        .world
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    check_mana_sidebar(&Session::new(plain), Some((613, 1200)));
+}
+
 /// The ordinary BN campaign has five tabs. Cycle through the live menu in
 /// both languages and at both sizes, checking that no magic controls leak in.
 #[test]

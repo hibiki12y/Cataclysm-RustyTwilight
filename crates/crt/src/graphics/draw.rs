@@ -354,7 +354,20 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             Pace::Running { speed } => walk(tr("달리기", "Running"), speed),
             Pace::Walking { speed } => walk(tr("걷기", "Walking"), speed),
         };
-        self.text(978, 230, 264, 0, &pace, WHITE)?;
+        let (pace_y, needs_y) = if let Some(mana) = hud.mana {
+            self.text(
+                978,
+                221,
+                264,
+                0,
+                &format!("{}    {} / {}", tr("마나", "Mana"), mana.value, mana.max),
+                BLUE,
+            )?;
+            (245, 269)
+        } else {
+            (230, 260)
+        };
+        self.text(978, pace_y, 264, 0, &pace, WHITE)?;
         if let Some(n) = hud.needs {
             for (i, (title, value)) in [
                 (tr("허기", "Hunger"), n.hunger),
@@ -365,8 +378,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             .enumerate()
             {
                 let x = 978 + i as i32 * 90;
-                self.text(x, 260, 85, 0, title, MUTED)?;
-                self.text(x, 284, 85, 1, &value.to_string(), WHITE)?;
+                self.text(x, needs_y, 85, 0, title, MUTED)?;
+                self.text(x, needs_y + 24, 85, 1, &value.to_string(), WHITE)?;
             }
         }
         self.fill(Rect::new(978, 326, 264, 1), LINE)?;

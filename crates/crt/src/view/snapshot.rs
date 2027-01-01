@@ -852,6 +852,19 @@ fn is_space(value: &char) -> bool {
     *value == ' '
 }
 
+/// BN's spell panel also opens for a depleted pool or a mana-powered
+/// spell. A display override alone never gives the survivor a reserve.
+pub(super) fn sidebar_mana(world: &crt_core::World<'_>) -> Option<Gauge> {
+    let value = world.mana();
+    let max = world.max_mana();
+    let show = world.map().catalog().options().bool("ALWAYS_SHOW_MANA") == Some(true)
+        || value < max
+        || world
+            .known_spells()
+            .any(|(spell, _)| spell.source == crt_core::SpellEnergy::Mana);
+    show.then_some(Gauge { value, max })
+}
+
 impl Hud {
     fn new(game: &Session, screen: &Screen, view: &View, language: Language) -> Self {
         let mission = &game.mission;
@@ -959,10 +972,7 @@ impl Hud {
             value: u32::try_from(world.bionic_power_j()).unwrap_or(u32::MAX),
             max: u32::try_from(world.bionic_capacity_j()).unwrap_or(u32::MAX),
         });
-        let mana = (world.magic_enabled() && world.max_mana() > 0).then(|| Gauge {
-            value: world.mana(),
-            max: world.max_mana(),
-        });
+        let mana = sidebar_mana(world);
         Self {
             survivor: if let Some(body) = world.controlled_companion() {
                 let name = language.resident_name(world, &body.name);
