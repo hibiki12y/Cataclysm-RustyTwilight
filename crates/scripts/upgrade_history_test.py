@@ -21,6 +21,10 @@ while (($#)); do
 done
 """
 PYTHON = """#!/usr/bin/env bash
+set -eu
+cp "$7/core.json" "$RECORD/old-data"
+test -f "$7/../names/en.json" && test -f "$7/../mods/default.json" || exit 1
+if [[ -d "$7/../../crates" ]]; then touch "$RECORD/exported-source"; fi
 printf '%s\\n' "$@" >"$RECORD/arguments"
 """
 CLIENT = """#!/usr/bin/env bash
@@ -182,6 +186,38 @@ class UpgradeHistory(unittest.TestCase):
         self.write(gates, f"// Release 0.100.0 ended at {'0' * 40}.\n")
         self.release("0.101.0", "wrong commit")
         self.assertEqual(self.run_script(str(self.root / "crt")).returncode, 1)
+
+    def test_reuses_a_previous_client_with_its_own_data(self):
+        """The release client needs its old data but neither a source export nor cargo."""
+        saved = self.root / "old client"
+        self.write(saved, CLIENT.replace("0.101.0", "0.100.0"))
+        self.write(self.repo / "data/json/core.json", '[{"id": "new"}]')
+        self.release("0.101.0", "data after the bump")
+        self.assertEqual(self.options(
+            str(self.root / "crt"), "--previous-client", str(saved), "HEAD~2", "-j", "2"
+        ), ["--jobs", "2"])
+        self.assertEqual((self.root / "arguments").read_text().splitlines()[1], str(saved))
+        self.assertEqual((self.root / "old-data").read_text(), "[]")
+        self.assertFalse((self.root / "manifest").exists())
+        self.assertFalse((self.root / "exported-source").exists())
+
+    def test_refuses_a_wrong_previous_client_without_building(self):
+        """Even the right version at the wrong revision must not stand in for a release."""
+        current = str(self.root / "crt")
+        saved = self.root / "old-client"
+        self.write(saved, CLIENT.replace("0.101.0", "0.100.0"))
+        for pair, reason in (
+            ((str(saved), "HEAD~2"), "does not match"),
+            ((current, "HEAD~1"), "expected 0.100.0"),
+            ((str(saved),), "needs a path and revision"),
+            ((str(saved), "HEAD~1", "--previous-client", current, "HEAD"), "only once"),
+        ):
+            with self.subTest(pair=pair):
+                result = self.run_script(current, "--previous-client", *pair)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse((self.root / "manifest").exists())
+                self.assertFalse((self.root / "arguments").exists())
 
     def test_passes_the_number_of_jobs(self):
         """Every spelling of --jobs, before or after the client and commit, reaches the smoke test."""
