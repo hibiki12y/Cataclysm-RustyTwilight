@@ -77,9 +77,10 @@
 // Release 0.274.0 ended at 8ccba73209678bb739856d3fcb024637c05d99a0.
 // Release 0.275.0 ended at 5842978b8c6c81e2a271495994bcba0d1b413058.
 // Release 0.276.0 ended at 54cb7e2fea4c44cb96d98990a293f44d4376aaf7.
+// Release 0.277.0 ended at 3d7e83af9b0e9848d99104cf77ca9b04086ae3ac.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 70;
+pub const OPEN: u16 = 71;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -184,7 +185,7 @@ pub const COMBAT_REMOTE_TRAP_HALT: u16 = 63; // ignore remote trap hits on non-p
 pub const COMBAT_RESIDENT_ROUNDS: u16 = 5; // rounds of residents that stun or poison
 pub const COMBAT_RESIDENT_TARGETS: u16 = 3; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
-pub const COMBAT_SELF_DESTRUCT_CREDIT: u16 = OPEN; // #561 a gasbag or bomb carrier that destroys itself gives no kill credit
+pub const COMBAT_SELF_DESTRUCT_CREDIT: u16 = 70; // #561 a gasbag or bomb carrier that destroys itself gives no kill credit
 pub const COMBAT_SHOT_GRADING: u16 = 3; // C04, C20
 pub const COMBAT_SHOT_PATHS: u16 = 3; // C20, C21
 pub const COMBAT_SPELL_TARGETS: u16 = 5; // mon_spellcasting_actor
@@ -192,7 +193,7 @@ pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = 3; // C10
 pub const COMBAT_SWARM_ATTACKS: u16 = 3; // C03, C10
-pub const COMBAT_SWARM_SACRIFICE: u16 = OPEN; // #379 pods and blobs that sacrifice themselves give no kill credit
+pub const COMBAT_SWARM_SACRIFICE: u16 = 70; // #379 pods and blobs that sacrifice themselves give no kill credit
 pub const COMBAT_RATKING_CURSE: u16 = 55; // RATKING applies 3m rat effect within 10 tiles and clears on death (#493)
 pub const COMBAT_TEMPLE_TRAPS: u16 = 3; // C16
 pub const COMBAT_TIMED_SUMMONS: u16 = 3; // C06, C09
@@ -246,7 +247,7 @@ pub const ITEMS_GUN_SLINGS: u16 = 9; // IS_ARMOR gunmods (shoulder_strap, pistol
 pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
-pub const ITEMS_HAND_CRANK_CHARGER: u16 = OPEN; // #381 only a carried charger can power hand-crank work
+pub const ITEMS_HAND_CRANK_CHARGER: u16 = 70; // #381 only a carried charger can power hand-crank work
 pub const ITEMS_HAND_REACH: u16 = 7; // item::obtain, avatar::wield and w/W of the pickup list, also from cargo
 pub const ITEMS_FILL_BUCKETS: u16 = 5; // allow_bucket of get_remaining_capacity_for_liquid
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
@@ -335,7 +336,7 @@ pub const MUTATION_FAKE_ITEMS: u16 = 63; // BN mut_enchantments fake_items tool 
 pub const MUTATION_HIT_EFFECTS: u16 = 34; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
 pub const MUTATION_NO_CBM_ON_BP: u16 = 30; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
 pub const MUTATION_WATER_WEAKNESS: u16 = 30; // #275 mutation weakness_to_water damages wet body parts per minute
-pub const MONSTER_ATTENTION: u16 = OPEN; // #353 safe mode and nearby creatures use the survivor’s current attention effect
+pub const MONSTER_ATTENTION: u16 = 70; // #353 safe mode and nearby creatures use the survivor’s current attention effect
 pub const MONSTER_SHIPBOARD: u16 = 30; // onboard creature hull acoustics, dormancy, and anti-scuttling
 pub const NPC_AGGRESSION: u16 = 3; // N10
 pub const NPC_BACKLOG: u16 = 3; // N05
