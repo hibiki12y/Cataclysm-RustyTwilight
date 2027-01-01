@@ -375,6 +375,17 @@ impl AttackReport {
     }
 }
 
+/// Only the client needs these times, until it writes the action to its log.
+/// They do not change the combat report or its saved representation.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CombatTimes {
+    turn: Option<u64>,
+    attacks: Vec<u64>,
+    armor: Vec<u64>,
+    pub(super) special: Option<u64>,
+    pub(super) counter: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct CombatState {
     pub(super) rolls: Random,
@@ -382,6 +393,7 @@ pub(super) struct CombatState {
     pub(super) dodge_turn: u64,
     pub(super) dodges: u32,
     pub(super) report: Option<CombatReport>,
+    pub(super) times: CombatTimes,
 }
 
 impl CombatState {
@@ -392,6 +404,7 @@ impl CombatState {
             dodge_turn: 0,
             dodges: 0,
             report: None,
+            times: CombatTimes::default(),
         }
     }
 
@@ -423,9 +436,64 @@ impl World<'_> {
         self.combat_rules.as_ref()?.report.as_ref()
     }
 
+    /// Date each completed turn as a batch. Within a turn an attack can
+    /// insert a precursor or roll back a whole chain of contact defenses.
+    /// The clock outside the creature loop is the paid action's end.
+    pub(super) fn change_combat_turn(&mut self, next: Option<u64>) {
+        let Some(state) = &mut self.combat_rules else {
+            return;
+        };
+        let times = &mut state.times;
+        if let Some(report) = &state.report {
+            let at = times.turn.unwrap_or(self.elapsed_moves);
+            times.attacks.resize(report.attacks.len(), at);
+            times.armor.resize(report.armor_damage.len(), at);
+        }
+        times.turn = next;
+    }
+
+    /// Combat records in their original order with the elapsed moves of
+    /// each strike. Older reports restored for inspection have no live times.
+    pub fn timed_attacks(&self) -> impl Iterator<Item = (u64, &AttackReport)> {
+        let state = self.combat_rules.as_ref();
+        let times = state.map_or(&[][..], |s| &s.times.attacks);
+        let attacks = self.combat_report().map_or(&[][..], |r| &r.attacks);
+        timed(self.elapsed_moves, times, attacks)
+    }
+
+    /// Armor damage and the time of the blow that caused it.
+    pub fn timed_armor_damage(&self) -> impl Iterator<Item = (u64, &ArmorDamage)> {
+        let state = self.combat_rules.as_ref();
+        let times = state.map_or(&[][..], |s| &s.times.armor);
+        let armor = self.combat_report().map_or(&[][..], |r| &r.armor_damage);
+        timed(self.elapsed_moves, times, armor)
+    }
+
+    /// Elapsed moves of the last special attack in this action.
+    pub fn last_special_attack_at(&self) -> Option<u64> {
+        self.combat_rules.as_ref()?.times.special
+    }
+
+    /// Elapsed moves of the survivor's last counter in this action.
+    pub fn last_counter_at(&self) -> Option<u64> {
+        self.combat_rules.as_ref()?.times.counter
+    }
+
     pub(super) fn combat_state(&mut self) -> &mut CombatState {
         self.combat_rules.as_mut().expect("combat enabled")
     }
+}
+
+fn timed<'a, T>(
+    end: u64,
+    times: &'a [u64],
+    records: &'a [T],
+) -> impl Iterator<Item = (u64, &'a T)> {
+    times
+        .iter()
+        .copied()
+        .chain(std::iter::repeat(end))
+        .zip(records)
 }
 
 /// BN combines like damage types before resolving armor. Preserve the first

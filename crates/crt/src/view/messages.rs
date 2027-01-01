@@ -63,10 +63,33 @@ pub(crate) fn tumbled(game: &Mission) -> Option<Message> {
     })
 }
 
+/// The action result uses its end time. Combat during a long action can
+/// contribute lines from several earlier turns.
+#[derive(Debug)]
+pub(crate) struct ActionNews {
+    end: u64,
+    pub(crate) lines: Vec<(u64, Message)>,
+}
+
+impl ActionNews {
+    fn extend(&mut self, lines: impl IntoIterator<Item = Message>) {
+        self.extend_at(self.end, lines);
+    }
+
+    fn extend_at(&mut self, at: u64, lines: impl IntoIterator<Item = Message>) {
+        self.lines.extend(lines.into_iter().map(|line| (at, line)));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Message> {
+        self.lines.iter().map(|(_, line)| line)
+    }
+}
+
 /// What the last recorded action tells, in the order of the events. `passed`
 /// says that it took time: only then the wounds and events are its own.
 /// `fresh` says the same of the result and the reports.
-pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message> {
+pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> ActionNews {
     let game = &session.mission;
     // A death can end an action before its time passes. Nothing comes after
     // it, so its wounds are still news.
@@ -87,7 +110,11 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
         });
         both(tone, |view| Some(words(view).1))
     });
-    let mut news: Vec<_> = told.into_iter().chain(notice).collect();
+    let mut news = ActionNews {
+        end: game.world.elapsed_moves(),
+        lines: Vec::new(),
+    };
+    news.extend(told.into_iter().chain(notice));
     if fresh && session.report.is_none() {
         news.extend(pickups(game));
         news.extend(both(outcome_tone(game, passed), |view| {
@@ -126,7 +153,7 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
                 Some(format!("{who} -{lost} HP"))
             }));
         }
-        news.extend(events(session));
+        events(session, &mut news);
         let heard = game.world.device_notes().iter();
         news.extend(heard.map(|note| super::devices::heard(&game.world, note)));
     }
@@ -254,10 +281,9 @@ fn reports(game: &Mission) -> Vec<Message> {
 }
 
 /// What the world did during the action.
-fn events(session: &Session) -> Vec<Message> {
+fn events(session: &Session, news: &mut ActionNews) {
     let game = &session.mission;
     let world = &game.world;
-    let mut news = Vec::new();
     let spotted = world.spotted_traps();
     if spotted.is_empty() {
         news.extend(both(Tone::Warn, |view| {
@@ -300,7 +326,10 @@ fn events(session: &Session) -> Vec<Message> {
     news.extend(both(Tone::Warn, |view| {
         view.rising_line(game).map(str::to_owned)
     }));
-    news.extend(both(Tone::Warn, |view| view.special_attack(game)));
+    news.extend_at(
+        world.last_special_attack_at().unwrap_or(news.end),
+        both(Tone::Warn, |view| view.special_attack(game)),
+    );
     news.extend(world.resident_deeds().iter().filter_map(|deed| {
         let tone = match deed.act {
             Deed::Treats { .. } | Deed::Coming { .. } => Tone::Good,
@@ -318,38 +347,40 @@ fn events(session: &Session) -> Vec<Message> {
     news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
     news.extend(gains.flat_map(skill_gain));
-    // A blast has one line for all parts of the body.
-    let blasted = |it: &&AttackReport| it.source == AttackSource::Blast && !it.damage.is_empty();
-    news.extend(blows(game).filter(|it| !blasted(it)).filter_map(|attack| {
-        let tone = if dealt(attack) > 0 {
-            Tone::Danger
-        } else {
-            Tone::Plain
-        };
-        both(tone, |view| Some(view.blow(game, attack)))
-    }));
-    if world.residents_hunted() {
-        let mut died = Vec::new();
-        let attacks = world
-            .combat_report()
-            .into_iter()
-            .flat_map(|log| &log.attacks);
-        for attack in attacks {
-            let Combatant::Resident(id) = attack.defender else {
+    // A blow may hit a resident and the next one the survivor. Walk the
+    // original report once so that events on the same turn stay in order.
+    let mut deaths = Vec::new();
+    for (at, attack) in world.timed_attacks() {
+        if attack.defender == Combatant::Player {
+            // A blast has one line for all parts of the body.
+            if attack.source == AttackSource::Blast && !attack.damage.is_empty() {
                 continue;
+            }
+            let tone = if dealt(attack) > 0 {
+                Tone::Danger
+            } else {
+                Tone::Plain
             };
-            if !matches!(attack.attacker, Combatant::Monster(_)) {
-                continue;
-            }
-            if !world
-                .npc(id)
-                .is_some_and(|n| n.zone == world.active_zone() && world.can_see(n.position))
-            {
-                continue;
-            }
-            let lost = dealt(attack);
-            if lost > 0 {
-                news.extend(both(Tone::Warn, |view| {
+            news.extend_at(at, both(tone, |view| Some(view.blow(game, attack))));
+            continue;
+        }
+        let Combatant::Resident(id) = attack.defender else {
+            continue;
+        };
+        if !world.residents_hunted() || !matches!(attack.attacker, Combatant::Monster(_)) {
+            continue;
+        }
+        let Some(npc) = world
+            .npc(id)
+            .filter(|n| n.zone == world.active_zone() && world.can_see(n.position))
+        else {
+            continue;
+        };
+        let lost = dealt(attack);
+        if lost > 0 {
+            news.extend_at(
+                at,
+                both(Tone::Warn, |view| {
                     let who = view.actor(game, &attack.defender);
                     let tail = if attack.unseen_attacker {
                         String::new()
@@ -358,19 +389,30 @@ fn events(session: &Session) -> Vec<Message> {
                     };
                     let hit = view.language.text("피격", "was hit");
                     Some(format!("{who} {hit}  -{lost} HP{tail}"))
-                }));
-            }
-            if world.npc(id).is_some_and(|n| !n.alive()) && !died.contains(&id) {
-                died.push(id);
-                news.extend(both(Tone::Danger, |view| {
-                    let who = view.actor(game, &attack.defender);
-                    let label = view.language.text("사망", "died");
-                    Some(format!("{who} {label}"))
-                }));
+                }),
+            );
+        }
+        if !npc.alive() {
+            // The final state alone must not put the death at the first hit.
+            if let Some((_, last)) = deaths.iter_mut().find(|(who, _)| *who == id) {
+                *last = at;
+            } else {
+                deaths.push((id, at));
             }
         }
     }
-    news.extend(vehicle_blows(game));
+    for (id, at) in deaths {
+        let resident = Combatant::Resident(id);
+        news.extend_at(
+            at,
+            both(Tone::Danger, |view| {
+                let who = view.actor(game, &resident);
+                let label = view.language.text("사망", "died");
+                Some(format!("{who} {label}"))
+            }),
+        );
+    }
+    news.lines.extend(vehicle_blows(game));
     news.extend(world.last_shoves().iter().filter_map(|(monster, id)| {
         let who = Combatant::Monster(monster.clone());
         let vehicle = Combatant::Vehicle(*id);
@@ -380,25 +422,27 @@ fn events(session: &Session) -> Vec<Message> {
             Some(format!("{text}  {who} → {what}"))
         })
     }));
-    news.extend(world.last_counter().and_then(|counter| {
-        both(Tone::Good, |view| {
-            let text = view.language.text("반격", "Counter");
-            Some(format!("{text}  {}", counter.id))
-        })
-    }));
-    let armor = world.combat_report().map(|log| &log.armor_damage);
-    news.extend(
-        armor
-            .into_iter()
-            .flatten()
-            .filter(|event| event.destroyed)
-            .filter_map(|event| {
-                both(Tone::Danger, |view| {
-                    let text = view.language.text("방어구 파괴", "Armor destroyed");
-                    Some(format!("{text}  {}", view.item(game, event.item).1))
-                })
-            }),
+    news.extend_at(
+        world.last_counter_at().unwrap_or(news.end),
+        world.last_counter().and_then(|counter| {
+            both(Tone::Good, |view| {
+                let text = view.language.text("반격", "Counter");
+                Some(format!("{text}  {}", counter.id))
+            })
+        }),
     );
+    for (at, event) in world
+        .timed_armor_damage()
+        .filter(|(_, event)| event.destroyed)
+    {
+        news.extend_at(
+            at,
+            both(Tone::Danger, |view| {
+                let text = view.language.text("방어구 파괴", "Armor destroyed");
+                Some(format!("{text}  {}", view.item(game, event.item).1))
+            }),
+        );
+    }
     if let Some(note) = world.shield_note() {
         news.extend(both(Tone::Warn, |view| {
             let (ko, en) = match note {
@@ -460,16 +504,14 @@ fn events(session: &Session) -> Vec<Message> {
     news.extend(both(Tone::Warn, |view| {
         extraction::news(session, view.language).map(str::to_owned)
     }));
-    news
 }
 
 /// One line for each monster kind and vehicle that it damaged where the
 /// survivor saw it, with the health lost in the whole action. An unseen
 /// monster is only heard.
-fn vehicle_blows<'a>(game: &'a Mission<'_>) -> impl Iterator<Item = Message> + 'a {
-    let log = game.world.combat_report();
-    let mut pairs: Vec<(&Combatant, &Combatant, u16)> = Vec::new();
-    for attack in log.into_iter().flat_map(|log| &log.attacks) {
+fn vehicle_blows<'a>(game: &'a Mission<'_>) -> impl Iterator<Item = (u64, Message)> + 'a {
+    let mut pairs: Vec<(&Combatant, &Combatant, u16, u64)> = Vec::new();
+    for (at, attack) in game.world.timed_attacks() {
         let monster = matches!(attack.attacker, Combatant::Monster(_));
         let vehicle = matches!(attack.defender, Combatant::Vehicle(_));
         if !monster || !vehicle || attack.unseen_attacker || dealt(attack) == 0 {
@@ -477,18 +519,22 @@ fn vehicle_blows<'a>(game: &'a Mission<'_>) -> impl Iterator<Item = Message> + '
         }
         let pair = pairs
             .iter_mut()
-            .find(|(who, what, _)| (*who, *what) == (&attack.attacker, &attack.defender));
+            .find(|(who, what, _, _)| (*who, *what) == (&attack.attacker, &attack.defender));
         match pair {
-            Some((_, _, sum)) => *sum = sum.saturating_add(dealt(attack)),
-            None => pairs.push((&attack.attacker, &attack.defender, dealt(attack))),
+            Some((_, _, sum, last)) => {
+                *sum = sum.saturating_add(dealt(attack));
+                *last = at;
+            }
+            None => pairs.push((&attack.attacker, &attack.defender, dealt(attack), at)),
         }
     }
-    pairs.into_iter().filter_map(move |(who, what, sum)| {
+    pairs.into_iter().filter_map(move |(who, what, sum, at)| {
         both(Tone::Warn, |view| {
             let text = view.language.text("차량 파손", "Vehicle hit");
             let (who, what) = (view.actor(game, who), view.actor(game, what));
             Some(format!("{text}  {who} → {what}  -{sum}"))
         })
+        .map(|message| (at, message))
     })
 }
 
