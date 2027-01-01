@@ -107,6 +107,7 @@ pub const B_DARK_SIGHT: u16 = 4; // Character::get_vision_threshold
 pub const B_EXACT_WEAR: u16 = 3; // B17
 pub const B_FACTION_RECORDS: u16 = 3; // B24
 pub const B_FLUID_STORAGE: u16 = 3; // B11
+pub const B_IMPORT_BORDER_STEP: u16 = OPEN; // #406 gait and stamina across saved BN areas
 pub const B_IMPORT_LIMITS: u16 = 3; // B13, B20
 pub const B_IMPORT_SEED: u16 = 5; // The seed of the game rolls combat in an imported world
 pub const B_ITEM_LABELS: u16 = 3; // B22
