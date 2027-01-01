@@ -48,15 +48,32 @@ export async function checkBnTarget(page, messages) {
   const viewport = page.viewportSize();
   await page.locator('#utility-toggle').click();
   await page.locator('#utility-strip').waitFor();
-  for (const [width, height] of [[320, 568], [568, 300]]) {
+  // A browser may deliver a tap to a nearby button even when a mouse
+  // would hit the map. Check the actual cursor and ammunition after each tap.
+  for (const [width, height] of [[320, 568], [568, 300], [360, 400], [730, 320]]) {
     await page.setViewportSize({ width, height });
     await centerPixels(page);
-    assert(await canvas.evaluate(c => {
-      const rect = c.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      return document.elementFromPoint(x, y) === c && document.elementFromPoint(x, y - 32) === c;
-    }), 'the aim controls cover the center at ' + width);
+    const size = width + 'x' + height;
+    const { x, y } = await canvas.evaluate(map => {
+      const rect = map.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    const tile = parseInt(await zoom(), 10);
+    for (const dy of [-1, 0]) {
+      const target = y + dy * tile;
+      assert(await canvas.evaluate((map, [x, y]) => document.elementFromPoint(x, y) === map,
+        [x, target]), 'aim controls cover the map at ' + size);
+      const focus = await input('aim tap at ' + size, () => page.touchscreen.tap(x, target));
+      assert.equal(current().mode, 'aim', size);
+      assert.equal(current().hud.wielded.ammo, '15/15', size);
+      assert.deepEqual(focus, { ...player, y: player.y + dy }, size);
+    }
+    assert.deepEqual(await input('Tab'), first);
+    assert(await page.locator('.aim-actions').evaluate(row =>
+      [row.firstElementChild, row.lastElementChild].every(button => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })), 'Fire or Cancel is under the direction pad at ' + size);
   }
   await page.locator('#utility-toggle').click();
   await page.setViewportSize(viewport);

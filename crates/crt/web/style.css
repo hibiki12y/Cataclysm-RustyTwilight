@@ -2596,15 +2596,29 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     height: calc(100% - var(--toolbar-height));
     gap: 4px;
   }
-  /* Keep zoom visible before the first swipe, in keyboard focus order. */
-  .utility-strip .strip-seed { order: 1; }
-  .utility-strip .control-select { width: 30vw; min-width: 0; }
-  .utility-strip .control-select-compact { width: 22vw; }
   .viewport-pane:has(> .cursor-banner[hidden]) .utility-strip :is(button, select, input) {
     min-height: 32px;
     min-width: 32px;
   }
   .viewport-pane:has(.cursor-banner:not([hidden])) .utility-strip { padding-block: 1px; }
+  .bn-limbs, .bn-char, .bn-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .char-sheet-grid { grid-template-columns: minmax(0, 1fr); }
+  .viewport-modal { position: fixed; }
+  .viewport-modal .modal-footer button { min-height: 38px; }
+  .scenario-controls { max-height: clamp(38px, 18dvh, 80px); }
+  .viewport-modal:has(.scenario-legend) .modal-header { flex-wrap: wrap; }
+  .viewport-modal:has(.scenario-legend) .modal-header-right {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .viewport-modal:has(.scenario-legend) .modal-carry-stats { white-space: normal; }
+}
+
+@media (max-width: 680px), (max-height: 460px) {
+  /* Keep zoom visible before the first swipe, in keyboard focus order. */
+  .utility-strip .strip-seed { order: 1; }
+  .utility-strip .control-select { width: 30%; min-width: 0; }
+  .utility-strip .control-select-compact { width: 22%; }
   /* Keep the reticle and the row above it tappable even with the
      toolbar expanded. The action strip can be swiped on a narrow map. */
   .cursor-banner :is(.aim-actions, .look-actions) {
@@ -2619,17 +2633,6 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     right: 0;
     border-color: var(--bn-gray);
   }
-  .bn-limbs, .bn-char, .bn-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .char-sheet-grid { grid-template-columns: minmax(0, 1fr); }
-  .viewport-modal { position: fixed; }
-  .viewport-modal .modal-footer button { min-height: 38px; }
-  .scenario-controls { max-height: clamp(38px, 18dvh, 80px); }
-  .viewport-modal:has(.scenario-legend) .modal-header { flex-wrap: wrap; }
-  .viewport-modal:has(.scenario-legend) .modal-header-right {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .viewport-modal:has(.scenario-legend) .modal-carry-stats { white-space: normal; }
 }
 
 @media (max-width: 680px) and (max-height: 400px) {

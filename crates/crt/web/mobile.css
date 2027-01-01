@@ -336,7 +336,14 @@
   }
 
   .app-shell.has-mobile-controls .main-grid {
-    grid-template-rows: minmax(0, 1fr) min(27dvh, 224px);
+    --hud-height: min(27dvh, 224px);
+    grid-template-rows: minmax(0, 1fr) var(--hud-height);
+  }
+
+  /* Reserve space for the wrapped aim prompt and a finger above the
+     reticle. Keep the sidebar's toolbar reachable on the shortest phones. */
+  .app-shell.has-mobile-controls .main-grid:has(.aim-actions) {
+    grid-template-rows: minmax(0, 1fr) clamp(38px, 100% - 360px, var(--hud-height));
   }
 
   /* Keep the fixed utility strip above the mobile dock when expanded. */
@@ -393,4 +400,58 @@
   .mobile-mini-btn {
     height: 20px;
   }
+}
+
+/* Put the controls alongside the direction pad on short screens, so the
+   toolbar and firing buttons never stack over the two central aim tiles. */
+@media (max-height: 460px) {
+  .viewport-pane:has(.aim-actions) {
+    display: grid;
+    grid-template-areas: "tools tools pad" "info . pad" "shots shots pad" "note note pad";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+  .app-shell[data-mobile-dock="left"] .viewport-pane:has(.aim-actions) {
+    grid-template-areas: "pad tools tools" "pad . info" "pad shots shots" "pad note note";
+  }
+  .viewport-pane:has(.aim-actions) :is(.mobile-dpad, .mobile-dpad-min) {
+    grid-area: pad;
+    position: static;
+    align-self: end;
+    margin: 3px;
+  }
+  .viewport-pane:has(.aim-actions) .utility-strip {
+    grid-area: tools;
+    min-width: 0;
+  }
+  /* Native selects can otherwise catch a tap on the tile just below. */
+  .viewport-pane:has(.aim-actions) .control-select {
+    height: 26px;
+    color-scheme: dark;
+  }
+  .viewport-pane:has(.aim-actions) .viewport-footer {
+    position: static;
+    grid-area: note;
+    min-width: 0;
+  }
+  .viewport-pane:has(.aim-actions) .look-overlay {
+    grid-area: info;
+    position: static;
+    align-self: end;
+    max-width: min(30vw, 18ch);
+  }
+  .cursor-banner:has(.aim-actions) {
+    grid-area: shots;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    top: 0;
+    gap: 2px;
+    padding: 1px 3px;
+  }
+  .cursor-banner:has(.aim-actions) > :first-child {
+    max-height: 2.6em;
+    overflow-y: auto;
+  }
+  .cursor-banner .aim-actions > button { min-height: 32px; }
 }
