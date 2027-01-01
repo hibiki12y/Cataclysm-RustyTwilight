@@ -130,7 +130,9 @@ pub use transfer::{
 };
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
-pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
+pub use uses::{
+    BloodDraw, Inscription, ItemUse, PaintLayer, TileMark, TowelOutcome, UseDenial, UseReport,
+};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;

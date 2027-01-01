@@ -1104,13 +1104,11 @@ impl View {
         let mut told = note.and_then(written).map_or_else(String::new, |text| {
             format!("   {}: {text}", self.language.text("메모", "Note"))
         });
-        if let Some(tint) = world.item_tint(id) {
-            // An imported colour that is no name of ours is not told.
-            let colors = crate::controls::gadget_uses::COLORS;
-            if let Some(&(en, ko)) = colors.iter().find(|&&(en, _)| en == tint) {
-                let paint = self.language.text("칠", "Paint");
-                told += &format!("   {paint}: {}", self.language.text(ko, en));
-            }
+        if let Some(paint) = self
+            .language
+            .paint_description(world, world.item_paint_layers(id))
+        {
+            told += &format!("   {paint}");
         }
         told
     }
@@ -1209,6 +1207,45 @@ fn side_from_cover(
         (true, false) => Some(lang.text(" (왼쪽)", " (left)")),
         (false, true) => Some(lang.text(" (오른쪽)", " (right)")),
         _ => None,
+    }
+}
+
+impl Language {
+    /// Match the original swatches and the names supplied by BN and active mods.
+    pub(crate) fn paint_name(self, world: &World, color: &str) -> Option<String> {
+        if let Some(&(_, ko)) = crate::controls::gadget_uses::COLORS
+            .iter()
+            .find(|&&(en, _)| en == color)
+        {
+            return Some(self.text(ko, color).to_owned());
+        }
+        let name = world.map().catalog().paint_color_name(color)?;
+        Some(self.swatch(name))
+    }
+
+    pub(crate) fn swatch(self, name: &str) -> String {
+        self.lookup_inline(name, None, None)
+            .map(str::to_owned)
+            .or_else(|| written(name))
+            .unwrap_or_default()
+    }
+
+    /// Describe two different coats separately, without showing raw item variables.
+    pub(super) fn paint_description(
+        self,
+        world: &World,
+        (fg, bg): (Option<&str>, Option<&str>),
+    ) -> Option<String> {
+        let name = |color| self.paint_name(world, color);
+        let foreground = fg.and_then(name);
+        let background = bg.and_then(name);
+        if fg == bg {
+            return foreground.map(|color| format!("{}: {color}", self.text("칠", "Paint")));
+        }
+        let front = foreground.map(|color| format!("{}: {color}", self.text("전경", "Foreground")));
+        let back = background.map(|color| format!("{}: {color}", self.text("배경", "Background")));
+        let parts = front.into_iter().chain(back).collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 

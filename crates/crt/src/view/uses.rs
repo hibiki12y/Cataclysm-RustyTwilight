@@ -27,6 +27,7 @@ use crate::{
 const LABELS: &[(&str, &str)] = &[
     ("Ask", "묻기"),
     ("Flip", "뒤집기"),
+    ("Configure Painter", "칠하기 설정"),
     ("Fold", "접기"),
     ("Unfold", "펼쳐놓기"),
     ("Get content", "내용물 꺼내기"),
@@ -439,6 +440,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Firestarter(_)
         | UseRule::PocketDimension(_)
         | UseRule::CastSpell(_)
+        | UseRule::ConfigurePaint { .. }
         | UseRule::Untyped
         | UseRule::Invalid(_) => None,
     }

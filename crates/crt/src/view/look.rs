@@ -810,8 +810,11 @@ impl<'w, 'a> Look<'w, 'a> {
         }
         // What the survivor wrote and painted there.
         if let Some(mark) = world.tile_mark(at) {
-            if let Some(paint) = &mark.paint {
-                let text = format!("{}: {paint}", tr("칠", "Paint"));
+            if let Some(text) = self
+                .view
+                .language
+                .paint_description(world, mark.paint_layers())
+            {
                 lines.push((4, vec![text.clone()], text));
             }
             if let Some(writing) = &mark.text {

@@ -1240,6 +1240,7 @@ mod tests {
                 | UseRule::DelayedTransform(_)
                 | UseRule::Bomb(_)
                 | UseRule::PocketDimension(_)
+                | UseRule::ConfigurePaint { .. }
                 | UseRule::CastSpell(_)
                 | UseRule::Untyped
                 | UseRule::Invalid(_) => return None,
@@ -1484,6 +1485,7 @@ mod tests {
                         | UseRule::DelayedTransform(_)
                         | UseRule::Bomb(_)
                         | UseRule::PocketDimension(_)
+                        | UseRule::ConfigurePaint { .. }
                         | UseRule::CastSpell(_)
                         | UseRule::Untyped
                         | UseRule::Invalid(_) => return false,

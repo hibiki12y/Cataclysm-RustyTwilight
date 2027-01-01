@@ -26,7 +26,7 @@ pub use care::CAMERA_WIPE_SLOT;
 pub use personal::{BloodDraw, TowelOutcome};
 mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
-pub use surface::{Inscription, TileMark};
+pub use surface::{Inscription, PaintLayer, TileMark};
 mod survey;
 mod tools;
 pub use tools::{ToolUse, TOOL_ACTIONS};
@@ -444,6 +444,11 @@ const RULES: &[Rule] = &[
         label: "Paint",
     },
     Rule {
+        action: "paint_stuff_cfg",
+        wave: gates::PAINTER_SETTINGS,
+        label: "Configure Painter",
+    },
+    Rule {
         action: "LADDER",
         wave: gates::MISC_SURFACE_TOOLS,
         label: "Set down",
@@ -524,6 +529,7 @@ const LATE: &[&str] = &[
     "install_bionic",
     "pocket_dimension",
     "cast_spell",
+    "paint_stuff_cfg",
 ];
 
 /// One line of the use menu.
@@ -782,7 +788,7 @@ impl<'a> World<'a> {
                     None
                 }
             }
-            UseRule::CastSpell(_) => None,
+            UseRule::CastSpell(_) | UseRule::ConfigurePaint { .. } => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -1094,11 +1100,20 @@ impl<'a> World<'a> {
             // Those saves already bind the actor. Earlier waves never did.
             let recorded_cast = matches!(action.rule, UseRule::CastSpell(_))
                 && self.in_wave(gates::ITEMS_CAST_SPELL);
+            let painter =
+                action.action == "paint_stuff_cfg" && self.in_wave(gates::PAINTER_SETTINGS);
             if usable
-                && (recorded_cast || !LATE.contains(&action.action.as_str()))
+                && (painter || recorded_cast || !LATE.contains(&action.action.as_str()))
                 && (job || self.use_rule(action).is_some())
             {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+                if matches!(action.rule, UseRule::ConfigurePaint { color_swap: true }) {
+                    // A replay selects the RGBA value, independent of a translated name.
+                    hash.record(&(
+                        "painter colors",
+                        self.map.catalog().paint_colors().keys().collect::<Vec<_>>(),
+                    ))?;
+                }
                 if action.action == carriers::CAPTURE {
                     let def = self.map.catalog().definition_for_item(kind);
                     let capacity = def.and_then(|def| def.creature_capacity);

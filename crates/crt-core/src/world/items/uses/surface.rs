@@ -6,6 +6,9 @@
 //! checkpoints when empty, `deny_unknown_fields`, deterministic `BTreeMap` only).
 //! Gated strictly on `gates::MISC_SURFACE_TOOLS`.
 
+mod paint;
+pub use paint::PaintLayer;
+
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -21,10 +24,6 @@ const LADDER_MOVES: u32 = 5 * MOVES_PER_TURN;
 const LADDER_FURN: &str = "f_ladder";
 const LABEL_VAR: &str = "item_label";
 const NOTE_VAR: &str = "item_note";
-/// BN `TINT_COLOR_VAR_NAME`, the paint on an item.
-const TINT_VAR: &str = "tint_color";
-/// BN iuse_paint_stuff_do_paint for one square.
-const PAINT_MOVES: u32 = 30;
 const MAX_MARK_LEN: usize = 256;
 
 /// Where BN's inscription of an item goes.
@@ -58,11 +57,15 @@ pub struct TileMark {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint_fg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint_bg: Option<String>,
 }
 
 impl TileMark {
     pub fn is_empty(&self) -> bool {
-        self.text.is_none() && self.paint.is_none()
+        self.text.is_none() && !self.has_paint()
     }
 }
 
@@ -79,7 +82,7 @@ impl SurfaceMarks {
         self.tiles.values().all(BTreeMap::is_empty)
     }
 
-    pub(in crate::world) fn validate(&self) -> Result<()> {
+    pub(in crate::world) fn validate(&self, layers: bool) -> Result<()> {
         for (zone, rows) in &self.tiles {
             ensure!(
                 !zone.trim().is_empty() && !rows.is_empty(),
@@ -90,7 +93,11 @@ impl SurfaceMarks {
                     valid_tile_key(key)
                         && !mark.is_empty()
                         && mark.text.as_deref().map_or(true, valid_mark_text)
-                        && mark.paint.as_deref().map_or(true, valid_mark_text),
+                        && mark.paint.as_deref().map_or(true, valid_mark_text)
+                        && [mark.paint_fg.as_deref(), mark.paint_bg.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .all(|color| layers && valid_mark_text(color)),
                     "invalid surface mark record"
                 );
             }
@@ -137,7 +144,7 @@ impl World<'_> {
             self.in_wave(gates::MISC_SURFACE_TOOLS),
             "surface marks require wave rules"
         );
-        marks.validate()?;
+        marks.validate(self.in_wave(gates::PAINTER_SETTINGS))?;
         self.items.surface_marks = marks.clone();
         Ok(())
     }
@@ -171,6 +178,7 @@ impl World<'_> {
     /// menu. The client then calls the rule itself.
     pub(super) fn tool_listing(&self, id: u64, action: &UseAction) -> Option<Option<UseDenial>> {
         let needs_charge = match action.action.as_str() {
+            "paint_stuff_cfg" if self.painter_config(id).is_some() => false,
             "MOP" | "RADIO_MOD" | "RADIOCAR" | "RADIOCARON" => false,
             "inscribe" | "paint_stuff" => self.mark_charges(id) > 0,
             "RADIOCONTROL" => true,
@@ -329,107 +337,6 @@ impl World<'_> {
             .surface_marks
             .change(&zone, at, |mark| mark.text = text);
         self.mark_time(u32::try_from(moves)?)
-    }
-
-    /// Paint an adjacent square with `color`. An empty colour is BN's paint
-    /// solvent, which only a brush holds.
-    pub fn paint_tile(&mut self, tool_id: u64, at: Point, color: &str) -> Result<()> {
-        self.check_surface_wave()?;
-        self.check_adjacent_tile(at)?;
-        ensure!(
-            self.has_carried_tool_action(tool_id, "paint_stuff"),
-            "item cannot be used to paint"
-        );
-        let trimmed = color.trim();
-        if self.paint_strips_only(tool_id) {
-            ensure!(trimmed.is_empty(), "a brush has no paint");
-            ensure!(
-                self.tile_mark(at).is_some_and(|mark| mark.paint.is_some()),
-                "there is no paint to remove"
-            );
-        } else {
-            ensure!(
-                valid_mark_text(trimmed),
-                "paint color must be non-empty, bounded and free of control characters"
-            );
-        }
-        self.pay_mark(tool_id)?;
-        let zone = self.active_zone().to_owned();
-        let paint = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-        self.items
-            .surface_marks
-            .change(&zone, at, |mark| mark.paint = paint);
-        self.mark_time(PAINT_MOVES)
-    }
-
-    /// The colour that an item is painted in.
-    pub fn item_tint(&self, id: u64) -> Option<&str> {
-        self.item_state(id)?.vars.get(TINT_VAR).map(String::as_str)
-    }
-
-    /// The items on `at` that paint sticks to (BN `item_painter::can_paint`):
-    /// solid things that are no food.
-    pub fn paintable_items(&self, at: Point) -> Vec<u64> {
-        self.instances()
-            .filter(|it| it.position == Some(at))
-            .filter(|it| {
-                self.item_definition(it.kind).is_some_and(|def| {
-                    !def.liquid && def.kind != "COMESTIBLE" && !def.flags.contains("NO_PAINT")
-                })
-            })
-            .map(|it| it.id)
-            .collect()
-    }
-
-    /// Paint the items on an adjacent square, as BN's painting of items. Each
-    /// unit takes the charges and 30 moves; an empty colour strips the paint.
-    /// The paint stops where the charges end. Returns how many it changed.
-    pub fn paint_items(&mut self, tool_id: u64, at: Point, color: &str) -> Result<usize> {
-        self.check_surface_wave()?;
-        self.check_adjacent_tile(at)?;
-        ensure!(
-            self.has_carried_tool_action(tool_id, "paint_stuff"),
-            "item cannot be used to paint"
-        );
-        let color = color.trim();
-        ensure!(
-            color.is_empty() == self.paint_strips_only(tool_id),
-            "this tool cannot do that"
-        );
-        ensure!(
-            color.is_empty() || valid_mark_text(color),
-            "invalid paint color"
-        );
-        let mut next = self.clone();
-        let mut changed = 0;
-        for id in next.paintable_items(at) {
-            if next.item_tint(id) == Some(color).filter(|c| !c.is_empty())
-                || color.is_empty() && next.item_tint(id).is_none()
-            {
-                continue;
-            }
-            let units = next.instance(id).map_or(1, |it| it.count);
-            let mut paid = next.clone();
-            if (0..units).any(|_| paid.pay_mark(tool_id).is_err()) {
-                break;
-            }
-            paid.update_item_state(id, |state| {
-                if color.is_empty() {
-                    state.vars.remove(TINT_VAR);
-                } else {
-                    state.vars.insert(TINT_VAR.to_owned(), color.to_owned());
-                }
-            })?;
-            next = paid;
-            changed += usize::from(units);
-        }
-        ensure!(changed > 0, "there is nothing to paint");
-        let moves = u32::try_from(changed)?
-            .checked_mul(PAINT_MOVES)
-            .context("too many painted items")?;
-        next.mark_time(moves)?;
-        *self = next;
-        Ok(changed)
     }
 
     /// Read any saved inscription/paint mark on `at`.

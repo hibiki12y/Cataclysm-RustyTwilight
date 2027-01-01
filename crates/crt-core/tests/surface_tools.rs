@@ -318,3 +318,151 @@ fn paint_items_handles_stacked_items_partial_charges_and_restores() {
     assert_eq!(b.elapsed_moves(), t0);
     assert_eq!(b.item_tint(band), None);
 }
+
+/// Both cans list Configure even without a battery. Earlier replays must
+/// still see only the original actions, so check their release separately.
+#[test]
+fn painting_tools_offer_configuration_before_spending_a_charge() {
+    for (wave, expected) in [
+        (Wave::of_release("0.283.0").unwrap(), false),
+        (Wave::CURRENT, true),
+    ] {
+        let mut w = world(Some(wave));
+        for name in ["spray_can", "super_spray_can", "crowbar"] {
+            let id = w
+                .give_starting_item(data().item_kind(name).unwrap())
+                .unwrap();
+            let listed = w.item_uses().into_iter().any(|row| {
+                row.item == id && row.action.action == "paint_stuff_cfg" && row.denial.is_none()
+            });
+            assert_eq!(listed, expected && name != "crowbar", "{name}");
+        }
+    }
+}
+
+/// One layer takes half the paint. Give the survivor three crowbars and
+/// three charges, then verify the layer after a reload and a solvent wash.
+#[test]
+fn painter_keeps_the_other_layer_and_rounds_once_for_the_whole_stack() {
+    use crt_core::PaintLayer;
+    let setup = || {
+        let mut world = world(Some(Wave::CURRENT));
+        import_items(
+            &mut world,
+            json!([
+                {"typeid":"spray_can", "charges": 3},
+                {"typeid":"chipper"},
+                {"typeid":"crowbar"}, {"typeid":"crowbar"}, {"typeid":"crowbar"}
+            ]),
+        );
+        world
+    };
+    let mut w = setup();
+    let spray = item_id_by_name(&w, "spray_can");
+    let brush = item_id_by_name(&w, "chipper");
+    let bars: Vec<_> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "crowbar")
+        .map(|it| it.id)
+        .collect();
+    for &id in &bars {
+        w.apply(crt_core::Action::Drop {
+            id,
+            count: 1,
+            position: EAST,
+        });
+    }
+    let then = w.elapsed_moves();
+    w.configure_paint_layer(spray, PaintLayer::Background)
+        .unwrap();
+    assert!(w
+        .configure_paint_color(spray, 0x622625ff)
+        .unwrap_err()
+        .to_string()
+        .contains("cannot change color"));
+    assert_eq!(w.elapsed_moves(), then);
+    assert_eq!(w.tool_charges(spray), Some(3));
+    w.paint_tile(spray, EAST, "blue").unwrap();
+    assert!(w
+        .paint_tile(spray, EAST, "blue")
+        .unwrap_err()
+        .to_string()
+        .contains("already that color"));
+    assert_eq!(w.paint_items(spray, EAST, "blue").unwrap(), 3);
+    assert_eq!(w.tool_charges(spray), Some(0));
+    assert_eq!(w.elapsed_moves() - then, 120);
+    w.configure_paint_layer(spray, PaintLayer::Foreground)
+        .unwrap();
+    assert!(w
+        .paint_tile(spray, EAST, "red")
+        .unwrap_err()
+        .to_string()
+        .contains("no charges"));
+    let mut loaded = setup();
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(loaded.painter_layer(spray), PaintLayer::Foreground);
+    assert_eq!(
+        loaded.tile_mark(EAST).unwrap().paint_layers(),
+        (None, Some("blue"))
+    );
+    for &id in &bars {
+        assert_eq!(loaded.item_paint_layers(id), (None, Some("blue")));
+    }
+    loaded.paint_tile(brush, EAST, "").unwrap();
+    assert!(loaded.tile_mark(EAST).is_none());
+    assert_eq!(loaded.paint_items(brush, EAST, "").unwrap(), 3);
+    assert_eq!(loaded.item_paint_layers(bars[0]), (None, None));
+}
+
+/// A named color belongs to one physical prototype. Restore it with a
+/// different foreground on the floor and reject an unknown swatch.
+#[test]
+fn paint_color_and_layer_follow_the_tool_through_a_save() {
+    use crt_core::PaintLayer;
+    let setup = || {
+        let mut w = world(Some(Wave::CURRENT));
+        for name in ["super_spray_can", "super_spray_can", "spray_can"] {
+            w.give_starting_item(data().item_kind(name).unwrap())
+                .unwrap();
+        }
+        w
+    };
+    let mut w = setup();
+    let cans: Vec<_> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "super_spray_can")
+        .map(|it| it.id)
+        .collect();
+    let first = cans[0];
+    let spray = item_id_by_name(&w, "spray_can");
+    assert_eq!(w.painter_config(first), Some(true));
+    assert_eq!(data().paint_color_name("#622625"), Some("Cataclysm Red"));
+    assert!(w
+        .configure_paint_color(first, 0x12345678)
+        .unwrap_err()
+        .to_string()
+        .contains("unknown paint color"));
+    assert_eq!(w.painter_color(first), None);
+    w.configure_paint_color(first, 0x622625ff).unwrap();
+    w.configure_paint_layer(first, PaintLayer::Background)
+        .unwrap();
+    assert_eq!(w.elapsed_moves(), 0);
+    w.paint_tile(spray, EAST, "blue").unwrap();
+    w.configure_paint_layer(spray, PaintLayer::Foreground)
+        .unwrap();
+    w.paint_tile(spray, EAST, "red").unwrap();
+    let mut restored = setup();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.painter_layer(first), PaintLayer::Background);
+    assert_eq!(restored.painter_color(first), Some("#622625ff"));
+    assert_eq!(restored.item_tint(first), restored.painter_color(first));
+    assert_eq!(restored.painter_color(cans[1]), None);
+    assert_eq!(
+        restored.tile_mark(EAST).unwrap().paint_layers(),
+        (Some("red"), Some("blue"))
+    );
+}
