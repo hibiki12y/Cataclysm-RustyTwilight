@@ -242,7 +242,13 @@ impl World<'_> {
 
     /// item::item loads a new magazine with `count` rounds. `extracted` is
     /// the load that the data put into it instead.
-    fn load_new_magazine(&mut self, gun: u64, holder: u64, kind: Item, extracted: Option<Load>) {
+    pub(super) fn load_new_magazine(
+        &mut self,
+        gun: u64,
+        holder: u64,
+        kind: Item,
+        extracted: Option<Load>,
+    ) {
         let data = self.map.catalog();
         let load = extracted.or_else(|| {
             let stats = data.magazine_stats(kind)?;

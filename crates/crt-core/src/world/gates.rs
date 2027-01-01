@@ -255,6 +255,7 @@ pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
 pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_EMBEDDED_TOOL_RELOAD: u16 = 56; // #529 reload embedded-charge non-battery TOOL/TOOL_ARMOR items
+pub const ITEMS_DEFAULT_MAG_COUNT: u16 = OPEN; // #387 load standalone magazines with default ammo count on ground spawn
 pub const ITEMS_PLACE_TRAP: u16 = 4; // BN place_trap_actor
 pub const ITEMS_POWER_ARMOR: u16 = 3; // I12, X03
 pub const ITEMS_RADIO_CONTROL: u16 = 3; // I28

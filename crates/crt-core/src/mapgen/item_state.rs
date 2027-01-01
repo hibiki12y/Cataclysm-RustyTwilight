@@ -468,8 +468,17 @@ impl FoundState {
         Self { seed, layers, rate }
     }
 
+    #[cfg(test)]
+    pub(crate) fn plain(seed: u64) -> Self {
+        Self {
+            seed,
+            layers: Vec::new(),
+            rate: Rate::certain_item(seed),
+        }
+    }
+
     /// Exact partial-pack charges for a liquid fixture (`#483`), preserving default rate scaling.
-    pub(super) fn fixed_charges(seed: u64, charges: u32) -> Self {
+    pub(crate) fn fixed_charges(seed: u64, charges: u32) -> Self {
         let clamped = i32::try_from(charges).unwrap_or(i32::MAX);
         let rule = GunModifier {
             charges: [clamped, clamped],
