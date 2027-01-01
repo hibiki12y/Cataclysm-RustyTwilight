@@ -214,6 +214,11 @@
   left: 8px;
 }
 
+/* The manager has touch controls for both columns. A floating pad would cover them. */
+.viewport-pane:has(> [data-panel="pickup-rules"][data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min) {
+  display: none;
+}
+
 /* Lift D-pad clear of the route-bar / viewport-footer when visible. */
 .viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad,
 .viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad-min {

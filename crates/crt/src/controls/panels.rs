@@ -404,6 +404,10 @@ impl Edit {
     /// the same panel, physical row and field the player saw.
     pub(crate) fn editor(&self, menu: &PanelMenu, game: &Session) -> String {
         let id = format!("{}:{}:{}", menu.id, menu.row.unwrap_or(0), self.field);
+        // Otherwise a delayed blank Add form can submit to the other tab.
+        if menu.id == super::pickup_rules::PANEL.id && menu.global_pickup() {
+            return format!("{id}:global");
+        }
         if let Some(at) = menu.examined_terminal() {
             return format!(
                 "{id}:{}:{}:{}",
@@ -480,6 +484,13 @@ impl PanelMenu {
             || self.id == super::bn::PERKS.id
             || self.id == super::statistics::SCOREBOARD.id
             || self.id == super::options::PANEL.id
+            || self.id == super::pickup_rules::PANEL.id
+    }
+
+    fn can_change_tab(&self, game: &Session) -> bool {
+        self.tabbed_panel()
+            && (self.id != super::pickup_rules::PANEL.id
+                || game.mission.scenario_world() && self.pages.is_empty())
     }
 
     fn tab_count(&self, game: &Session) -> usize {
@@ -487,12 +498,18 @@ impl PanelMenu {
             crate::view::statistics::SCORE_TABS.len()
         } else if self.id == super::options::PANEL.id {
             super::options::TABS.len()
+        } else if self.id == super::pickup_rules::PANEL.id {
+            2
         } else {
             self.social_tab_count(game)
         }
     }
 
     fn valid_tab(&self, game: &Session) -> bool {
+        // The pickup tab remains selected behind its editor and child pages.
+        if self.id == super::pickup_rules::PANEL.id {
+            return self.tab.is_none() || game.mission.scenario_world() && self.tab == Some(1);
+        }
         if !self.tabbed_panel() {
             return self.tab.is_none();
         }
@@ -748,6 +765,9 @@ impl Session<'_> {
             return_look,
             ..Default::default()
         };
+        if id == super::pickup_rules::PANEL.id && self.mission.scenario_world() {
+            self.panel.tab = Some(1);
+        }
         if id == super::transfer::PANEL.id && self.mission.scenario_world() {
             self.panel.transfer = Some(Box::default());
         }
@@ -864,6 +884,13 @@ impl Session<'_> {
             }
             self.panel.row = Some(row);
             return Ok(());
+        }
+        if panel == super::pickup_rules::PANEL.id
+            && row != NO_ROW
+            && !menu.filter.is_empty()
+            && !data::visible(self).contains(&row)
+        {
+            bail!(Gone("the filter hides this rule"));
         }
         if panel == super::bn::FIRE.id
             && !menu.filter.is_empty()
@@ -1061,7 +1088,7 @@ impl Session<'_> {
                 return self.change_nearby_tab(action == 't');
             }
         }
-        if menu.tabbed_panel() && matches!(action, 't' | 'b') {
+        if menu.can_change_tab(self) && matches!(action, 't' | 'b') {
             return self.change_tab(action == 't');
         }
         if enabled && panel == super::community::TALK.id && menu.aside.is_some() {
@@ -1179,7 +1206,11 @@ impl Session<'_> {
             deed
         };
         let from_map = matches!(deed, Deed::Square(_));
-        let next_row = if panel == super::pickup_rules::PANEL.id && self.mission.scenario_world() {
+        let mut deed = deed;
+        let pickup = panel == super::pickup_rules::PANEL.id && self.mission.scenario_world();
+        let move_rule = pickup && matches!(deed, Deed::Act(super::pickup_rules::MOVE));
+        let next_row = if pickup {
+            self.panel.scope_pickup_deed(row, &mut deed);
             super::pickup_rules::next_row(&self.mission.world, row, &deed)
         } else if panel == crate::safe_mode::PANEL.id && self.mission.scenario_world() {
             crate::safe_mode::next_row(&self.safe_mode, row, &deed)
@@ -1197,6 +1228,9 @@ impl Session<'_> {
             return Ok(());
         }
         if step == Step::Changed {
+            if move_rule {
+                self.change_tab(true)?;
+            }
             if let Some(exchange) = exchange {
                 // A reply filter belongs to the previous topic only.
                 self.panel.filter.clear();
@@ -1637,7 +1671,7 @@ impl Session<'_> {
                     };
                 self.panel.row = next_row;
             }
-            '[' | ']' if self.panel.tabbed_panel() => return self.change_tab(key == ']'),
+            '[' | ']' if self.panel.can_change_tab(self) => return self.change_tab(key == ']'),
             '[' | ']' => {
                 let row = data::page_row(self, key == ']').context("this list has no pages")?;
                 self.panel.row = Some(row);

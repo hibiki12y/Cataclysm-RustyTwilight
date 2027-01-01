@@ -2078,10 +2078,13 @@ button.cs-box-title {
   white-space: pre;
   cursor: pointer;
 }
+[data-panel="pickup-rules"] .rules-hint:disabled { opacity: .6; cursor: default; }
+.rules-tab-key { align-self: center; }
+.rules-scope { padding: 0 1ch; overflow-wrap: anywhere; }
 .rules-table { flex-direction: column; }
 .rules-row {
   display: grid;
-  grid-template-columns: 4ch minmax(0, 1fr) 8ch;
+  grid-template-columns: 4ch minmax(0, 1fr) 10ch;
   width: 100%;
   min-height: 40px;
   padding: 0;
@@ -2182,6 +2185,19 @@ button.cs-box-title {
 .zone-options { min-height: 48px; max-height: 96px; overflow: auto; }
 [data-frame="zones"] .frame-empty { color: var(--bn-white); }
 @media (max-width: 680px) { .rules-head { flex-direction: column; } }
+@media (max-height: 460px) and (orientation: landscape) {
+  /* Keep at least one rule tappable between the commands and the mobile dock. */
+  .viewport-modal[data-panel="pickup-rules"][data-frame="rules"] {
+    position: fixed;
+    padding-block: 2px;
+    overflow-y: auto;
+  }
+  [data-panel="pickup-rules"] .rules-head { flex-direction: row; }
+  [data-panel="pickup-rules"] .rules-option { width: 23ch; }
+  [data-panel="pickup-rules"] :is(.rules-hint, .frame-tab) { min-height: 28px; }
+  [data-panel="pickup-rules"] .rules-table { min-height: 60px; }
+  .viewport-modal[data-panel="pickup-rules"] .modal-footer button { min-height: 28px; }
+}
 .power-head { display: flex; justify-content: space-between; gap: 2ch; padding: 0 1ch; }
 .power-help { overflow-wrap: anywhere; }
 .power-store { flex: none; white-space: nowrap; }
@@ -4514,6 +4530,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="help"] .help-title { z-index: 1; }
   [data-frame="help"] .frame-body { margin: 0 2px 8px; border: 0; }
   .help-topic { min-height: 16px; line-height: 16px; }
+  /* The fixed Esc legend must leave both lines of the scope note visible. */
+  .viewport-modal[data-frame="rules"][data-panel="pickup-rules"] { padding-bottom: 24px; }
   [data-frame="rules"] .rules-head { min-height: 32px; }
   [data-frame="rules"] .rules-option { width: 23ch; }
   [data-frame="rules"] :is(.rules-hint, .rules-row) { min-height: 16px; line-height: 16px; }

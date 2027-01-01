@@ -504,12 +504,12 @@ fn toggle(game: &mut Session, row: u64, key: char) -> Result<Step> {
     } else {
         let kind = item(source, ids[0]).context("item is gone")?.kind;
         let pattern = world.item_id(kind).to_owned();
-        if let Some(index) = world
-            .pickup_rules()
+        let start = world.global_pickup_rule_count();
+        if let Some(index) = world.pickup_rules()[start..]
             .iter()
             .position(|r| r.pattern == pattern && r.enabled && !r.exclude)
         {
-            world.remove_pickup_rule(index)?;
+            world.remove_pickup_rule(start + index)?;
         } else {
             world.add_pickup_rule(PickupRule {
                 pattern,

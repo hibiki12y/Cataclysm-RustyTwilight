@@ -130,6 +130,9 @@
   Walk over a stack before picking it up. New web starts leave it in place
   unless the player enables auto pickup and adds an include rule. Reload
   the setting, check the original carry limits and test an older automatic save.
+  In the auto pickup manager, move a disabled copy between tabs and
+  test it there. Reload a character exception to a global include and
+  check the actual step. The inventory shortcuts edit character rules only.
   Interrupt a pickup from the next map after the first item and answer Yes.
   The remaining items must stay on that map and the debt of moves on the
   survivor's map. Save at the question, answer No and replay the commands.

@@ -1275,17 +1275,20 @@ function sheetLine(line) {
   return row;
 }
 
+function listFrameTabs(list, canMutate, handlers) {
+  const { labels, active } = list.tabs;
+  return frameTabs(labels, active, index => {
+    const key = index === (active + 1) % labels.length ? 't' : index === (active + labels.length - 1) % labels.length ? 'b' : null;
+    const pick = canMutate && !list.edit && list.actions?.find(item => item.key === key)?.pick;
+    return pick && (() => handlers.onCommand(pick));
+  });
+}
+
 /** `scores_ui.cpp`, `faction.cpp` and `morale.cpp` on a wide screen. */
 function renderFrame(root, snapshot, canMutate, lang, handlers, keepValue) {
   const { list } = snapshot;
-  const { labels = [], active = 0 } = list.tabs ?? {};
-  if (labels.length) {
-    root.appendChild(frameTabs(labels, active, index => {
-      const key = index === (active + 1) % labels.length ? 't' : index === (active + labels.length - 1) % labels.length ? 'b' : null;
-      const pick = canMutate && !list.edit && list.actions?.find(item => item.key === key)?.pick;
-      return pick && (() => handlers.onCommand(pick));
-    }));
-  } else root.appendChild(el('div', 'frame-title bn-fg-white', list.title));
+  if (list.tabs?.labels?.length) root.appendChild(listFrameTabs(list, canMutate, handlers));
+  else root.appendChild(el('div', 'frame-title bn-fg-white', list.title));
   const body = el('div', 'frame-body');
   const rowsWrap = el('div', 'frame-rows');
   const rows = list.rows ?? [];
@@ -1459,10 +1462,12 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
 
   const head = el('div', 'rules-head');
   const hints = el('div', 'rules-hints');
-  const hint = shortcutHints(list, can, lang, handlers);
+  const scoped = !safe && list.tabs?.labels?.length === 2;
+  const hint = shortcutHints(list, can, lang, handlers, scoped ? (_, key) => pickOf(key) : undefined);
   hint(hints, 'a', 'A', '추가', 'dd');
   hint(hints, 'x', 'R', '제거', 'emove');
   hint(hints, safe ? 'g' : 'c', 'C', '복사', 'opy');
+  if (scoped) hint(hints, 'g', 'M', '이동', 'ove');
   hint(hints, 'e', 'E', '활성', 'nable');
   hint(hints, 'd', 'D', '비활성', 'isable');
   if (safe) hint(hints, 'f', '~', '기본 규칙', ' Default rule');
@@ -1491,6 +1496,11 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
   head.appendChild(option);
   root.appendChild(head);
 
+  if (scoped) {
+    const tabs = listFrameTabs(list, can, handlers);
+    tabs.appendChild(el('span', 'rules-tab-key bn-fg-lgreen', 'Tab'));
+    root.appendChild(tabs);
+  }
   const table = el('div', 'frame-body rules-table');
   const caption = el('div', 'rules-row rules-caption bn-fg-white');
   for (const text of ['#', tr(lang, '규칙', 'Rules'), ...safe
@@ -1525,6 +1535,9 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
   }
   table.appendChild(wrap);
   root.appendChild(table);
+  if (scoped) root.appendChild(el('div', 'rules-scope bn-fg-gray', tr(lang,
+    '전역 규칙은 이 저장 파일에서만 사용합니다. 전역 규칙 다음에 캐릭터 규칙을 적용하며 마지막으로 일치한 규칙이 우선합니다.',
+    'Global rules apply only to this save. They run before Character rules. The last match wins.')));
   appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
   root.appendChild(frameBack(canMutate, lang, handlers));
   wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
@@ -1668,7 +1681,7 @@ function renderZones(root, snapshot, canMutate, lang, handlers, keepValue) {
 function shortcutHints(list, can, lang, handlers, choice) {
   return (into, action, key, ko, en) => {
     const item = list.actions?.find(entry => entry.key === action);
-    // Auto notes keeps unavailable row shortcuts visible on an empty list.
+    // Auto notes and auto pickup keep unavailable shortcuts visible on an empty list.
     if (!item && !choice) return;
     const pick = choice ? choice(list, action) : item.pick;
     const button = el('button', 'rules-hint');

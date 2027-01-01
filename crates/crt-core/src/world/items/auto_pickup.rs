@@ -31,6 +31,10 @@ pub struct PickupRule {
 pub struct Rules {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PickupRule>,
+    /// Global defaults come first so character exceptions always run last.
+    /// Saves from before the two tabs contain only character rules.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    global_count: usize,
     /// When set, automatic pickup on movement checks carry weight and volume.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_capacity: bool,
@@ -40,6 +44,10 @@ pub struct Rules {
     pub toggle_auto_pickup: bool,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 impl Rules {
     fn is_empty(&self) -> bool {
         self.rules.is_empty() && !self.limit_capacity && !self.toggle_auto_pickup
@@ -47,6 +55,10 @@ impl Rules {
 
     fn validate_entries(&self) -> Result<()> {
         ensure!(self.rules.len() <= MAX_RULES, "too many pickup rules");
+        ensure!(
+            self.global_count <= self.rules.len(),
+            "invalid global pickup rule count"
+        );
         for rule in &self.rules {
             ensure!(
                 !rule.pattern.is_empty()
@@ -133,6 +145,14 @@ impl World<'_> {
             .map_or(&[], |r| r.rules.as_slice())
     }
 
+    /// Length of the global prefix in [`Self::pickup_rules`].
+    pub fn global_pickup_rule_count(&self) -> usize {
+        self.features
+            .pickup_rules
+            .as_deref()
+            .map_or(0, |r| r.global_count)
+    }
+
     /// Whether automatic pickup on movement enforces carry weight and volume.
     pub fn pickup_limit_capacity(&self) -> bool {
         self.in_wave(gates::UI_PICKUP_RULES)
@@ -166,7 +186,7 @@ impl World<'_> {
         self.update_pickup_rules(|settings| settings.limit_capacity = limit_capacity)
     }
 
-    /// Replace the auto-pickup rule list (omitted from the save when empty).
+    /// Replace rules without changing the boundary between the two scopes.
     pub fn set_pickup_rules(&mut self, rules: Vec<PickupRule>) -> Result<()> {
         self.update_pickup_rules(|settings| settings.rules = rules)
     }
@@ -188,19 +208,49 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Append one rule.
+    /// Append one character rule.
     pub fn add_pickup_rule(&mut self, rule: PickupRule) -> Result<()> {
-        let mut rules = self.pickup_rules().to_vec();
-        rules.push(rule);
-        self.set_pickup_rules(rules)
+        self.update_pickup_rules(|settings| settings.rules.push(rule))
+    }
+
+    /// Append a global default before the first character rule.
+    pub fn add_global_pickup_rule(&mut self, rule: PickupRule) -> Result<()> {
+        self.update_pickup_rules(|settings| {
+            settings.rules.insert(settings.global_count, rule);
+            settings.global_count += 1;
+        })
+    }
+
+    /// Move a rule to the end of the other scope, keeping its policy and state.
+    pub fn move_pickup_rule(&mut self, index: usize) -> Result<()> {
+        ensure!(
+            index < self.pickup_rules().len(),
+            "pickup rule index out of bounds"
+        );
+        self.update_pickup_rules(|settings| {
+            let rule = settings.rules.remove(index);
+            if index < settings.global_count {
+                settings.global_count -= 1;
+                settings.rules.push(rule);
+            } else {
+                settings.rules.insert(settings.global_count, rule);
+                settings.global_count += 1;
+            }
+        })
     }
 
     /// Remove the rule at `index`.
     pub fn remove_pickup_rule(&mut self, index: usize) -> Result<()> {
-        let mut rules = self.pickup_rules().to_vec();
-        ensure!(index < rules.len(), "pickup rule index out of bounds");
-        rules.remove(index);
-        self.set_pickup_rules(rules)
+        ensure!(
+            index < self.pickup_rules().len(),
+            "pickup rule index out of bounds"
+        );
+        self.update_pickup_rules(|settings| {
+            settings.rules.remove(index);
+            if index < settings.global_count {
+                settings.global_count -= 1;
+            }
+        })
     }
 
     /// Toggle whether the rule at `index` is enabled.
@@ -515,6 +565,48 @@ mod tests {
         assert!(w.pickup_rules().is_empty());
         let cleared = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         assert!(cleared["features"].get("pickup_rules").is_none());
+    }
+
+    /// A saved global prefix cannot run past the list. Move a character rule
+    /// into the prefix, reload, reject a forged count, then remove the prefix.
+    #[test]
+    fn global_pickup_rules_are_bounded_and_legacy_lists_are_character_only() {
+        let mut world = yard(Some(Wave::CURRENT));
+        world
+            .add_pickup_rule(PickupRule {
+                pattern: "rag".into(),
+                enabled: true,
+                exclude: true,
+            })
+            .unwrap();
+        let legacy = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+        assert!(legacy["features"]["pickup_rules"]
+            .get("global_count")
+            .is_none());
+        let mut loaded = yard(Some(Wave::CURRENT));
+        loaded
+            .restore_snapshot(&serde_json::from_value(legacy).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(loaded.global_pickup_rule_count(), 0);
+        loaded.move_pickup_rule(0).unwrap();
+        let saved = loaded.snapshot().unwrap();
+        let mut resumed = yard(Some(Wave::CURRENT));
+        resumed
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(resumed.global_pickup_rule_count(), 1);
+        assert_eq!(resumed.pickup_rules(), world.pickup_rules());
+        let mut bad = serde_json::to_value(saved).unwrap();
+        bad["features"]["pickup_rules"]["global_count"] = json!(2);
+        let mut copy = yard(Some(Wave::CURRENT));
+        let error = copy
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("invalid global pickup rule count"));
+        resumed.remove_pickup_rule(0).unwrap();
+        assert_eq!(resumed.global_pickup_rule_count(), 0);
+        let saved = serde_json::to_value(resumed.snapshot().unwrap()).unwrap();
+        assert!(saved["features"].get("pickup_rules").is_none());
     }
 
     /// What: `limit_capacity` prevents automatic pickup from exceeding carry

@@ -360,6 +360,54 @@ test('auto notes shows the map extra table and only acts on discovered rows', t 
   assert(root.all('auto-note-name')[0].disabled);
 });
 
+// BN shows every operation even with no rules. Only the other tab
+// accepts a click, and the letter T must still test the selected rule.
+test('auto pickup tabs and scoped actions stay distinct on empty and populated pages', t => {
+  withDocument(t);
+  const root = document.createElement('div');
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick), onBack() {} };
+  const act = (key, row = 0) => ({ key, label: key, pick: { cmd: 'choose', panel: 'pickup-rules', row, action: key } });
+  const list = {
+    id: 'pickup-rules', title: 'Auto pickup OFF', switched: false,
+    tabs: { labels: ['Global', 'Character'], active: 0 },
+    rows: [], actions: ['o', 'a', 'i', 'b', 't'].map(key => act(key)),
+  };
+  const snapshot = { ...scenario, mode: 'panel', list };
+  const draw = (role = 'player') => renderListModal(root, document.createElement('div'), snapshot, role, 'en', handlers);
+  draw();
+  const [global, character] = root.all('frame-tab');
+  assert.equal(global.textContent, 'Global');
+  assert.equal(global.disabled, true);
+  assert.equal(character.textContent, 'Character');
+  assert.equal(character.disabled, false);
+  character.handlers.click();
+  assert.deepEqual(sent, [act('t').pick]);
+  for (const [key, shiftKey] of [['t', false], ['b', true]]) {
+    assert.deepEqual(press(snapshot, 'Tab', { shiftKey }).command, act(key).pick);
+  }
+  assert.equal(press(snapshot, 'Tab', { repeat: true }).action, 'noop');
+  const button = label => root.all('rules-hint').find(item => item.textContent === label);
+  for (const label of ['Copy', 'Move', 'Test', 'Remove', 'Enable', 'Disable']) {
+    assert(button(label)?.disabled, label);
+    assert(!button(label).handlers.click);
+  }
+  list.rows.push({ id: 2, cells: ['1', 'rag', 'Include', 'Enabled'], enabled: true, selected: true });
+  list.actions.push(...['.', 'm', 'c', 'g', 'v'].map(key => act(key, 2)));
+  draw();
+  for (const [label, key] of [['Copy', 'c'], ['Move', 'g'], ['Test', 'v']]) {
+    assert.equal(button(label).disabled, false);
+    button(label).handlers.click();
+    assert.deepEqual(sent.at(-1), act(key, 2).pick);
+    assert.deepEqual(press(snapshot, label[0]).command, act(key, 2).pick);
+  }
+  ruleColumnKey(root, list, 'right');
+  assert.deepEqual(ruleColumnKey(root, list, 'edit'), act('m', 2).pick);
+  draw('spectator');
+  assert(root.all('frame-tab').every(item => item.disabled));
+  assert(root.all('rules-hint').every(item => item.disabled));
+});
+
 // What: the zones manager and its menus. Why: BN keeps the map in view, so
 // the manager is a side panel, but its type and edit menus are plain menus;
 // `+` moves a zone down the list there. How: the frame, the text and a click.

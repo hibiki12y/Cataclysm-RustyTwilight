@@ -5,7 +5,7 @@ use crate::{
         Input,
     },
     controls::{
-        gear_testing::{check_frames, game, reload, send},
+        gear_testing::{check_frames, game, give, reload, send},
         panels::SELECT,
     },
     mission::{CampaignRules, PickupMode, Start},
@@ -397,4 +397,172 @@ fn earlier_scenario_can_disable_pickup_and_replay_its_old_toggle() {
     replay.replay(game.commands()).unwrap();
     assert_same(&game, &replay, "legacy toggle preserved");
     assert_same(&game, &reload(&game), "legacy option preserved");
+}
+
+/// Add a default and an exception to a seed 42 shelter. Character rules
+/// override global rules even when the global rule was added last. Move
+/// between the tabs, resume a preview and compare the walk with its replay.
+#[test]
+fn scenario_rule_scopes_move_and_replay_in_match_order() {
+    let start = || {
+        let mut game = manual_shelter();
+        let (key, at) = open_step(&game);
+        let rag = game.mission.world.place_single_by_id(at, "rag").unwrap();
+        let rock = game.mission.world.place_single_by_id(at, "rock").unwrap();
+        (game, key, at, rag, rock)
+    };
+    let (mut game, key, at, rag, rock) = start();
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    let tabs = |game: &Session| current(game, Language::En).unwrap().tabs.unwrap();
+    assert_eq!(tabs(&game).labels, ["Global", "Character"]);
+    assert_eq!(tabs(&game).active, 0);
+    check_frames(&game, |language| {
+        vec![language
+            .text("[전역]  캐릭터", "[Global]  Character")
+            .into()]
+    });
+    let before = game.commands().to_owned();
+    click(&mut table, &mut game, 't');
+    assert_eq!(tabs(&game).active, 1);
+    assert!(current(&game, Language::Ko).unwrap().rows.is_empty());
+    assert_eq!(game.commands(), before);
+    add(&mut table, &mut game, "rag");
+    click(&mut table, &mut game, MODE);
+    table.press(Input::Char('['), &mut game);
+    assert_eq!(tabs(&game).active, 0);
+    assert!(current(&game, Language::En).unwrap().rows.is_empty());
+    add(&mut table, &mut game, "*");
+    click(&mut table, &mut game, COPY);
+    click(&mut table, &mut game, DISABLE);
+    click(&mut table, &mut game, 'g');
+    assert_eq!(tabs(&game).active, 1);
+    check_frames(&game, |language| {
+        vec![language
+            .text("전역  [캐릭터]", "Global  [Character]")
+            .into()]
+    });
+    let rules = current(&game, Language::En).unwrap();
+    assert_eq!(rules.rows.len(), 2);
+    assert_eq!(rules.rows[0].cells, ["1", "rag", "Exclude", "Enabled"]);
+    assert_eq!(rules.rows[1].cells, ["2", "*", "Include", "Disabled"]);
+    assert!(rules.rows[1].selected);
+    let before = game.commands().to_owned();
+    click(&mut table, &mut game, HIGHER);
+    click(&mut table, &mut game, TEST);
+    assert!(current(&game, Language::En).unwrap().tabs.is_none());
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "character test page");
+    table.press(Input::Esc, &mut copy);
+    assert_eq!(tabs(&copy).active, 1);
+    assert_eq!(copy.commands(), before);
+    click(&mut table, &mut copy, 'g');
+    assert_eq!(tabs(&copy).active, 0);
+    let rules = current(&copy, Language::En).unwrap();
+    assert_eq!(rules.rows.len(), 2);
+    assert!(rules.rows[1].selected);
+    click(&mut table, &mut copy, DELETE);
+    click(&mut table, &mut copy, HIGHER);
+    assert_eq!(copy.mission.world.pickup_rules()[0].pattern, "*");
+    click(&mut table, &mut copy, OPTION);
+    table.press(Input::Esc, &mut copy);
+    table.press(Input::Char(key), &mut copy);
+    assert_eq!(copy.mission.world.instance(rag).unwrap().position, Some(at));
+    assert_eq!(copy.mission.world.instance(rock).unwrap().position, None);
+    let (mut replay, ..) = start();
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "scoped pickup and walking");
+}
+
+/// A rule added from an item belongs to the tab where the picker opened.
+/// Restore it over an older unscoped list, then verify the inventory's
+/// character-only shortcut cannot remove the global rule.
+#[test]
+fn scenario_pickup_item_picker_retains_scope_and_legacy_rules() {
+    let start = || {
+        let mut game = manual_shelter();
+        let rock = give(&mut game, "rock");
+        (game, rock)
+    };
+    let (mut game, rock) = start();
+    game.replay("{pickup-rules:0:pattern=726167}").unwrap();
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    assert!(current(&game, Language::En).unwrap().rows.is_empty());
+    let mut old = game.panel().unwrap().clone();
+    old.tab = None;
+    old.row = Some(1);
+    game.restore_panel(old).unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.tabs.unwrap().active, 1);
+    assert_eq!(list.rows[0].cells[1], "rag");
+    let mut wrong = game.panel().unwrap().clone();
+    wrong.tab = Some(1);
+    assert!(game.restore_panel(wrong.clone()).is_err());
+    wrong.tab = Some(2);
+    assert!(game.restore_panel(wrong).is_err());
+    click(&mut table, &mut game, 'b');
+    click(&mut table, &mut game, FROM_ITEM);
+    let mut restored = reload(&game);
+    assert_same(&game, &restored, "global item picker");
+    send(&mut table, choose(ITEM_ROWS + rock, EDIT), &mut restored);
+    table.press(Input::Esc, &mut restored);
+    let list = current(&restored, Language::En).unwrap();
+    assert_eq!(list.tabs.unwrap().active, 0);
+    assert_eq!(list.rows[0].cells[1], "rock");
+    let world = &restored.mission.world;
+    assert_eq!(world.global_pickup_rule_count(), 1);
+    assert_eq!(rule_of(world, world.instance(rock).unwrap().kind), None);
+    table.press(Input::Esc, &mut restored);
+    let (mut replay, _) = start();
+    replay.replay(restored.commands()).unwrap();
+    assert_same(&restored, &replay, "scoped item choice");
+}
+
+/// A delayed Copy cannot target a rule hidden by a search or left on
+/// the other tab. Only tab navigation and whole-list actions remain.
+#[test]
+fn scenario_pickup_manager_refuses_hidden_rule_commands() {
+    let mut game = manual_shelter();
+    let mut table = Table::new(&game);
+    open_manager(&mut table, &mut game);
+    add(&mut table, &mut game, "rag");
+    let list = current(&game, Language::En).unwrap();
+    let copy = list
+        .actions
+        .iter()
+        .find(|item| item.key == Some(COPY))
+        .unwrap()
+        .pick
+        .clone();
+    let before = game.commands().to_owned();
+    table.press(Input::Char('/'), &mut game);
+    for command in write("no_match") {
+        send(&mut table, command, &mut game);
+    }
+    let filtered = current(&game, Language::En).unwrap();
+    assert!(filtered.rows.is_empty());
+    assert!(filtered
+        .actions
+        .iter()
+        .all(|a| filtered.whole.contains(&a.key.unwrap())));
+    table.refused(copy.clone(), &mut game, crate::client::Refused::Gone);
+    click(&mut table, &mut game, ADD);
+    let global = current(&game, Language::En).unwrap().edit.unwrap();
+    table.press(Input::Esc, &mut game);
+    click(&mut table, &mut game, 't');
+    let other = current(&game, Language::En).unwrap();
+    assert!(other.filter.is_empty());
+    table.refused(copy, &mut game, crate::client::Refused::Gone);
+    click(&mut table, &mut game, ADD);
+    table.refused(
+        crate::client::Command::SubmitEdit {
+            editor: global.editor,
+            previous: global.text,
+            text: "*".into(),
+        },
+        &mut game,
+        crate::client::Refused::Text,
+    );
+    assert_eq!(game.commands(), before);
 }
