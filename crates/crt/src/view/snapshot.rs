@@ -68,6 +68,8 @@ pub(crate) struct Snapshot {
     /// The player can compose or paste a trade search without sending keys.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trade_edit: Option<panels::EditView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trade: Option<Box<super::community::TradeSheet>>,
     pub scrollable: bool,
     /// The text of 84 columns and 34 rows, without the map. The web map
     /// can wrap a longer warning in its footer.
@@ -3174,6 +3176,7 @@ impl Snapshot {
             map: map_mode(game),
             editing: game.editing(),
             item_action: game.shown_item_action(),
+            trade: view.trade_sheet(game).map(Box::new),
             trade_edit: game
                 .community
                 .trade_editor(&game.mission.world)

@@ -2,6 +2,7 @@
 // Speak both at arm's length and one step beyond trading distance.
 import assert from 'node:assert/strict';
 import { waitFor } from './web-browser.mjs';
+import { checkBnTrade } from './web-bn-trade.mjs';
 
 export async function checkBnDialogue(page, messages, watch) {
   const current = () => messages.at(-1).snapshot;
@@ -163,6 +164,8 @@ export async function checkBnDialogue(page, messages, watch) {
   assert.equal(clicked.list.passage.history[0].reply, 'Any tips?');
   assert.deepEqual(clicked.hud.clock, examined.hud.clock);
   await leave();
+
+  await checkBnTrade(page, messages, watch);
 
   const south = await step('2');
   assert.deepEqual(south.scene.player.at, { ...start.scene.player.at, y: start.scene.player.at.y + 1 });

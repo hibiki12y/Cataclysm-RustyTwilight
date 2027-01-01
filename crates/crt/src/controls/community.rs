@@ -165,6 +165,11 @@ pub struct CommunityMenu {
     other_trade_index: usize,
     #[serde(skip_serializing_if = "trade::Filters::is_empty")]
     trade_filters: trade::Filters,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) trade_category: bool,
+    /// Page of the open item information window, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) trade_info: Option<u16>,
     typing: bool,
     /// The lesson makes the survivor a class and waits for Y or N.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -716,18 +721,28 @@ impl CommunityMenu {
         if !self.valid_trade_filters(game) || !self.valid_draft(world, npc) {
             return false;
         }
-        if self.other_trade_index != 0 {
-            if !game.scenario_world() || !self.drafting(world) {
-                return false;
-            }
-            let mut opposite = Self {
-                input: self.other_trade_side(),
-                ..self.clone()
-            };
-            opposite.trade_filters.switch();
-            if self.other_trade_index >= opposite.goods(world, npc).len() {
-                return false;
-            }
+        if (self.other_trade_index != 0 || self.trade_info.is_some() || self.trade_category)
+            && (!game.scenario_world() || !self.drafting(world))
+        {
+            return false;
+        }
+        if self.other_trade_index != 0
+            && self.other_trade_index >= self.opposite().goods(world, npc).len()
+        {
+            return false;
+        }
+        if self.trade_category && self.typing {
+            return false;
+        }
+        if self.trade_info.is_some()
+            && (self.trade_category
+                || self.typing
+                || self.confirm
+                || self.accost.is_some()
+                || self.trade_query().is_some()
+                || self.goods(world, npc).is_empty())
+        {
+            return false;
         }
         if self.confirm && self.lockout(world, npc).is_none() {
             return false;
@@ -947,6 +962,9 @@ impl Session<'_> {
         // Tab and Shift+Tab switch the two trade lists. Resolve them before
         // the conversation processes a change of partner or closes Lua.
         let trading = self.mission.scenario_world() && self.community.drafting(&self.mission.world);
+        if trading && self.community.trade_info.is_some() {
+            return self.trade_info_key(key);
+        }
         let key = if trading && matches!(key, '[' | ']') {
             self.community.other_trade_side().key()
         } else {

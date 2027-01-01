@@ -696,8 +696,8 @@ fn scenario_survivors_use_their_own_map_and_supplies() {
 }
 
 /// At intelligence 6 the shelter resident prices the knife and sneakers
-/// together at exactly one jerky. Neither side needs credit. Confirm from
-/// both tabs and check the paid action after a reload and a command replay.
+/// together at exactly one jerky. Clear the shoes, let autobalance restore
+/// the even offer, then confirm from both tabs and replay the paid action.
 #[test]
 fn shelter_exchange_at_zero_credit_needs_no_surplus() {
     use crate::{
@@ -726,6 +726,12 @@ fn shelter_exchange_at_zero_credit_needs_no_surplus() {
         .find(|i| i.equipped && world.item_id(i.kind) == "sneakers")
         .unwrap();
     game.replay(&format!(";{}e\"bj1s1j1", shoes.id)).unwrap();
+    let original = game.community.draft();
+    let mut table = Table::new(&game);
+    table.press(Input::Left, &mut game);
+    assert_ne!(game.community.draft(), original);
+    table.type_keys(";=;", &mut game);
+    assert_eq!(game.community.draft(), original);
     let world = &game.mission.world;
     let npc = game.community.selected(world).unwrap();
     let quote = game.community.quote(world, npc).unwrap();
@@ -736,7 +742,6 @@ fn shelter_exchange_at_zero_credit_needs_no_surplus() {
     );
     assert_eq!(quote.refusal, None);
     let draft = checkpoint::encode(data, &game).unwrap();
-    let mut table = Table::new(&game);
     for switch in [false, true] {
         let mut run = checkpoint::decode_with_maps(&draft, data, maps).unwrap();
         if switch {

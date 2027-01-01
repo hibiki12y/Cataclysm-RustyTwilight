@@ -1080,32 +1080,51 @@ impl Language {
                     ('y', tr("기술 목록", "Skill list")),
                 ]
             }
-            Mode::Community if game.community.drafting(world) => vec![
-                ('i', tr("대화", "Talk")),
-                ('m', tr("의뢰", "Mission")),
-                ('b', tr("구매", "Buy")),
-                ('s', tr("판매", "Sell")),
-                ('d', tr("기부", "Donate")),
-                ('j', tr("다음 줄", "Next line")),
-                ('k', tr("이전 줄", "Previous line")),
-                (
-                    'l',
-                    if mission.scenario_world() {
-                        tr("수량 적용 또는 전부 선택", "Apply count or select all")
-                    } else {
-                        tr("전부", "All")
-                    },
-                ),
-                (
-                    'h',
-                    if mission.scenario_world() {
-                        tr("선택 해제", "Deselect")
-                    } else {
-                        tr("없음", "None")
-                    },
-                ),
-                ('.', tr("확정", "Confirm")),
+            Mode::Community if game.community.trade_info.is_some() => vec![
+                ('k', tr("이전 물품", "Previous item")),
+                ('j', tr("다음 물품", "Next item")),
+                ('.', tr("정보 닫기", "Close information")),
             ],
+            Mode::Community if game.community.drafting(world) => {
+                let mut actions = vec![
+                    ('i', tr("대화", "Talk")),
+                    ('m', tr("의뢰", "Mission")),
+                    ('b', tr("구매", "Buy")),
+                    ('s', tr("판매", "Sell")),
+                    ('d', tr("기부", "Donate")),
+                    ('j', tr("다음 줄", "Next line")),
+                    ('k', tr("이전 줄", "Previous line")),
+                    ('.', tr("확정", "Confirm")),
+                ];
+                if mission.scenario_world() {
+                    if !game.community.trade_category {
+                        actions.push(('e', tr("물품 정보", "Examine item")));
+                    }
+                    actions.extend([
+                        ('=', tr("자동 정산", "Autobalance")),
+                        (
+                            ';',
+                            if game.community.trade_category {
+                                tr("분류 선택 [켜짐]", "Category select [ON]")
+                            } else {
+                                tr("분류 선택 [꺼짐]", "Category select [OFF]")
+                            },
+                        ),
+                        (
+                            'l',
+                            if game.community.trade_category {
+                                tr("분류 전체 선택", "Select category")
+                            } else {
+                                tr("수량 적용 또는 전부 선택", "Apply count or select all")
+                            },
+                        ),
+                        ('h', tr("선택 해제", "Deselect")),
+                    ]);
+                } else {
+                    actions.extend([('l', tr("전부", "All")), ('h', tr("없음", "None"))]);
+                }
+                actions
+            }
             Mode::Community if game.community.input.lists_lessons() => {
                 let training = game.community.input == crate::controls::CommunityInput::Train;
                 let actor = game.community.selected(world);
@@ -1548,10 +1567,14 @@ impl Language {
                 } else {
                     tr("구매 목록", "Their goods")
                 };
+                if game.community.trade_info.is_none() {
+                    commands.extend([
+                        (']', other),
+                        ('/', tr("검색", "Filter")),
+                        ('!', tr("검색 초기화", "Reset filter")),
+                    ]);
+                }
                 commands.extend([
-                    (']', other),
-                    ('/', tr("검색", "Filter")),
-                    ('!', tr("검색 초기화", "Reset filter")),
                     ('<', tr("이전 쪽", "Previous page")),
                     ('>', tr("다음 쪽", "Next page")),
                 ]);
@@ -1610,6 +1633,9 @@ impl Language {
                         tr("줍기", "Pick up")
                     }
                     Mode::Crafting if !game.editing() => tr("제작", "Craft"),
+                    Mode::Community if game.community.trade_info.is_some() => {
+                        tr("정보 닫기", "Close information")
+                    }
                     Mode::Community if confirming_claim => tr("허위 보고", "Tell lie"),
                     Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => {
                         tr("관성 주행", "Coast")

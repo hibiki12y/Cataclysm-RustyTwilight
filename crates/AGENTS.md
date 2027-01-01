@@ -255,6 +255,10 @@
   When changing outfit containers, reload the mercenary's worn sheath
   and its single knife. Replay older equipment with the original item ids.
   Exercise both the dialogue mission and the trade chain through restore.
+  Keep both trade cursors and filters separate. Select only visible goods
+  in a category and record the deal in the original unfiltered row order.
+  Check exact change and an insufficient offer against real quotes, then
+  tap a price and the trade controls in both phone orientations.
   For a test survivor without pockets, collect a pack before equipping it.
   A successful supply grant may leave that pack on the ground.
   Close a peek and verify that an item behind the curtain disappears

@@ -6,6 +6,7 @@ pub(crate) use journal::{sheet as journal_sheet, JournalSheet};
 pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
+pub(crate) use trade::TradeSheet;
 
 use super::vehicles::nested_mark;
 use super::{

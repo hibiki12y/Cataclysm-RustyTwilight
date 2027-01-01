@@ -399,6 +399,8 @@ pub(super) struct WireSnapshot<'a> {
     item_action: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trade_edit: Option<&'a crate::view::panels::EditView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trade: Option<&'a crate::view::community::TradeSheet>,
     scrollable: bool,
     screen: WireScreen<'a>,
     scene: WireScene<'a>,
@@ -489,6 +491,7 @@ impl<'a> WireSnapshot<'a> {
             editing,
             item_action,
             trade_edit,
+            trade,
             scrollable,
             screen,
             scene: _,
@@ -597,6 +600,7 @@ impl<'a> WireSnapshot<'a> {
             map: private_panel || *map,
             editing: !private_panel && *editing,
             item_action: *item_action,
+            trade: if redact_seed { None } else { trade.as_deref() },
             trade_edit: if redact_seed {
                 None
             } else {

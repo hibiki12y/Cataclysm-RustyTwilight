@@ -565,19 +565,25 @@ impl World<'_> {
         self.given_price(self.npc(id)?, item, 1)
     }
 
+    /// The volume (ml) and mass (mg) of one pack on the trade screen,
+    /// including a drink's default container and all the charges in a stack.
+    pub fn trade_pack_size(&self, name: &str) -> Option<(i64, i64)> {
+        if let Some(bottle) = self.bottle(name) {
+            return Some(bottle.size());
+        }
+        let def = self.map.catalog().item_definition(name)?;
+        let units = self.pack_units(name);
+        Some((
+            i64::try_from(def.volume_for(units)).unwrap_or(i64::MAX),
+            i64::try_from(def.weight_for(units)).unwrap_or(i64::MAX),
+        ))
+    }
+
     /// The room that is left after the deal, in ml and mg.
     fn room_after(&self, npc: &Npc, deal: &Deal) -> (bool, i64, i64) {
-        let catalog = self.map.catalog();
         let pack = |name: &str, packs: i64| {
-            if let Some((ml, mg)) = self.bottle(name).map(|b| b.size()) {
-                return (ml.saturating_mul(packs), mg.saturating_mul(packs));
-            }
-            catalog.item_definition(name).map_or((0, 0), |d| {
-                let units = self.pack_units(name);
-                let ml = i64::try_from(d.volume_for(units)).unwrap_or(i64::MAX);
-                let mg = i64::try_from(d.weight_for(units)).unwrap_or(i64::MAX);
-                (ml.saturating_mul(packs), mg.saturating_mul(packs))
-            })
+            let (ml, mg) = self.trade_pack_size(name).unwrap_or_default();
+            (ml.saturating_mul(packs), mg.saturating_mul(packs))
         };
         let size = |id: u64| {
             let item = self.instance(id).or_else(|| self.cargo_item(id));
