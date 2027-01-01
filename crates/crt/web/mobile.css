@@ -37,7 +37,7 @@ body:has(> .app-shell.has-mobile-controls) {
 .viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="vehicle-inspection"]:not([hidden]) > :is(.vehicle-header, .vehicle-editor)) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-nearby="true"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
-.viewport-pane:has(> .viewport-modal:not([hidden]) > :is(.dialogue, .recipe-categories)) :is(.mobile-dpad, .mobile-dpad-min),
+.viewport-pane:has(> .viewport-modal:not([hidden]) > :is(.dialogue, .recipe-categories, .inventory-sheet)) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="examine"]:not([hidden]) > .examine-dialog) :is(.mobile-dpad, .mobile-dpad-min) {
   display: none;
 }

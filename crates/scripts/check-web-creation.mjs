@@ -1444,6 +1444,48 @@ async function solo(browser, dir) {
   });
 }
 
+// Rotate while examining a carried item. Both the full pad and its small
+// restore button used to cover the card. Closing it must keep the pad setting.
+async function checkInventoryPad(page, messages) {
+  const sheet = page.locator('#screen-modal .inventory-sheet');
+  const examine = sheet.locator('.inventory-detail .inventory-primary');
+  const pad = page.locator('#mobile-dpad');
+  const mini = page.locator('#mobile-dpad-min');
+  const original = page.viewportSize();
+  for (const control of [pad, mini]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (control === mini) await page.locator('#mobile-dpad-min-btn').tap();
+    await control.waitFor();
+    await page.keyboard.press('i');
+    await examine.waitFor();
+    const { selected, rows } = messages.at(-1).snapshot.inventory;
+    const next = selected === 0 ? 1 : 0;
+    await sheet.locator('.inventory-row').nth(next).tap();
+    await sheet.locator('.inventory-name').filter({ hasText: rows[next].name }).waitFor();
+    for (const [width, height] of [[390, 844], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      assert(!await pad.isVisible() && !await mini.isVisible(), 'pad on inventory at ' + width);
+      await examine.scrollIntoViewIfNeeded();
+      assert(await examine.evaluate(button => {
+        const box = button.getBoundingClientRect();
+        return [0.1, 0.5, 0.9].every(x => button.contains(document.elementFromPoint(
+          box.left + box.width * x, box.top + box.height / 2)));
+      }), 'Examine covered at ' + width);
+    }
+    await examine.tap();
+    await sheet.locator('.inventory-action').first().waitFor();
+    assert(!await pad.isVisible() && !await mini.isVisible(), 'pad over item actions');
+    await sheet.locator('.inventory-back').tap();
+    await examine.waitFor();
+    await sheet.locator('.inventory-back').tap();
+    await sheet.waitFor({ state: 'hidden' });
+    await control.waitFor();
+  }
+  await mini.tap();
+  await pad.waitFor();
+  await page.setViewportSize(original);
+}
+
 // Vary the dock side and toolbar independently. A diagonal next to the
 // survivor must take a real tap even at twice the starting zoom.
 async function touchNeighbors(browser, dir) {
@@ -1477,6 +1519,9 @@ async function touchNeighbors(browser, dir) {
         await page.locator('#mobile-dpad-dock').tap();
         await page.locator('#mobile-dpad[data-dock=left]').waitFor();
       }
+      const action = messages.at(-1).snapshot.action;
+      await checkInventoryPad(page, messages);
+      assert.equal(messages.at(-1).snapshot.action, action, 'browsing inventory took a turn');
       await toggle.tap();
       await page.locator('#zoom-in').tap();
       assert.equal(await page.locator('#zoom-value').textContent(), '64px');
@@ -1493,6 +1538,7 @@ async function touchNeighbors(browser, dir) {
       await page.locator('#zoom-out').tap();
       await page.keyboard.press('e');
       await page.locator('#cursor-banner .adjacent-prompt').waitFor();
+      await page.locator('#mobile-dpad[data-mode=spatial]').waitFor();
       for (const [width, height] of [[320, 568], [568, 300]]) {
         await page.setViewportSize({ width, height });
         assert.deepEqual((await inspect(32)).covered, [], lang + ' direction prompt at ' + width);

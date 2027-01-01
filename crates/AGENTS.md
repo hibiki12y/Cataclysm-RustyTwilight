@@ -312,6 +312,8 @@
   320×568 in Korean and English. With the toolbar open at 64 px zoom,
   tap the diagonal next to the pad on each side and verify the actual
   movement. Check that the pad leaves the examine filter reachable.
+  Rotate with a carried item selected and tap Examine. Keep both the pad
+  and its restore button clear of the card, then check their state on the map.
   Select Resume with End, rotate to portrait and landscape, then tap it.
   Both the menu and its last row must clear the mobile dock.
   At 1280×800 check all crafting tabs with and without Arcana. Select a
