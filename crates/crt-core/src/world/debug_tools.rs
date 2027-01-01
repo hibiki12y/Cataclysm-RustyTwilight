@@ -751,7 +751,7 @@ impl<'a> World<'a> {
             .map(|p| self.items.ground_batches(p).count())
             .sum();
         let radiation = self.exposure().map_or(0, |e| e.radiation);
-        let temperature_c = self.weather().map(|w| w.temperature_c);
+        let temperature_c = self.local_temperature_c();
         let weather_id = self.weather().map(|w| w.id.clone());
         DebugMapgenInfo {
             zone_id: self.active_zone().to_owned(),
