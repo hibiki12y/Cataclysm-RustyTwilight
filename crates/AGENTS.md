@@ -62,6 +62,9 @@
 - With cruise on, `w` changes the target without advancing time. Replay
   `w.` to drive one turn. In the browser, `5` drives and Space brakes.
   Check the speed and target before and after the first turn.
+  Give an imported bike that should hold speed both its BN velocity and
+  cruise target. Test a puncture and a return across the boundary with the
+  turn that follows the speed key, including the full reverse load of the motor.
   After idle fuel is spent, check both sides of the next steady step's fuel
   requirement. A moving vehicle may have enough to cruise but not to accelerate.
   Reload both outcomes and retain the peak reserve check of older saves.

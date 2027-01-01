@@ -1816,7 +1816,7 @@ fn imported_bicycle_puncture_and_remaining_barrel_survive_reload() {
         "--seed",
         "8",
         "--replay",
-        "$b$ew",
+        "$b$ew.",
         "--save",
         SAVE,
     ]);
