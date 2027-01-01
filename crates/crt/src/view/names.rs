@@ -835,7 +835,12 @@ impl Language {
         world: &'a World,
         prototype: &'a str,
     ) -> &'a str {
-        let raw = world.vehicle_prototype_name(prototype).unwrap_or(prototype);
+        let Some(raw) = world
+            .vehicle_prototype_name(prototype)
+            .filter(|name| !name.trim().is_empty())
+        else {
+            return self.text("이름 없는 차량", "Unnamed vehicle");
+        };
         self.lookup_inline(raw, None, None)
             .unwrap_or_else(|| self.built_in("vehicle", raw))
     }
