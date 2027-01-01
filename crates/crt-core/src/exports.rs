@@ -611,14 +611,6 @@ pub use crate::world::WheelHit;
 pub use crate::world::WieldDenial;
 pub use crate::world::WirePlan;
 pub use crate::world::WorkSpan;
-pub use crate::world::DEBUG_REVEAL_RADIUS;
-pub use crate::world::DEBUG_UNLOCK_PHRASE;
-pub use crate::world::POCKET_PREFIX;
-pub use crate::world::POCKET_SIZE;
-pub use crate::world::PORTABLE_GAMES;
-pub fn portable_game_from_pick(pick: &str) -> Option<&'static str> {
-    PortableGame::from_pick(pick).map(PortableGame::pick)
-}
 pub use crate::world::World;
 pub use crate::world::WorldNews;
 pub use crate::world::WorldSetting;
@@ -632,6 +624,8 @@ pub use crate::world::ZoneSearch;
 pub use crate::world::ZoneSquare;
 pub use crate::world::ZoneType;
 pub use crate::world::CAMERA_WIPE_SLOT;
+pub use crate::world::DEBUG_REVEAL_RADIUS;
+pub use crate::world::DEBUG_UNLOCK_PHRASE;
 pub use crate::world::GRID_WAYS;
 pub use crate::world::MOVES_PER_TURN;
 pub use crate::world::OFFSCREEN_MONSTERS;
@@ -639,6 +633,9 @@ pub use crate::world::OFFSCREEN_TURNS;
 pub use crate::world::OFFSCREEN_ZONES;
 pub use crate::world::PLAYER_DAMAGE;
 pub use crate::world::PLAYER_MAX_HP;
+pub use crate::world::POCKET_PREFIX;
+pub use crate::world::POCKET_SIZE;
+pub use crate::world::PORTABLE_GAMES;
 pub use crate::world::SLIMESPRING_HEMMED_IN;
 pub use crate::world::TOOL_ACTIONS;
 pub use crate::world::YOUR_FOLLOWERS;

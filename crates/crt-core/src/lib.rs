@@ -21,6 +21,11 @@ mod world;
 
 pub use exports::*;
 
+/// Resolve a portable game selection to its stable identifier.
+pub fn portable_game_from_pick(pick: &str) -> Option<&'static str> {
+    PortableGame::from_pick(pick).map(PortableGame::pick)
+}
+
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     de: D,
