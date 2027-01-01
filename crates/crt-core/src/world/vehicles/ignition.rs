@@ -265,8 +265,9 @@ impl World<'_> {
         let mut moves = MIN_START_MOVES;
         let wind = self.in_wave(crate::world::gates::VEH_WIND_ENGINE);
         let animal = self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE);
-        for (part, def) in v.working(&data).filter(|(_, d)| {
-            d.flags.contains("ENGINE")
+        for (part, def) in v.working(&data).filter(|(p, d)| {
+            !p.systems.engine_off
+                && d.flags.contains("ENGINE")
                 && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
         }) {
             let fuelled = engine_fuelled(&v, def, &data, wind, animal);
@@ -375,6 +376,7 @@ impl World<'_> {
             .filter(|(_, p)| {
                 let d = &data.parts()[&p.part];
                 p.hp > 0
+                    && !p.systems.engine_off
                     && d.flags.contains("ENGINE")
                     && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
             })
