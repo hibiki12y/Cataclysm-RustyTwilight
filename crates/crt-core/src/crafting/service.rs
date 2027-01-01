@@ -261,6 +261,29 @@ impl RecipeCatalog {
     pub fn disassembly_count(&self) -> usize {
         self.dismantle.len()
     }
+    /// BN lists every compatible repair tool, even if the survivor has
+    /// none at hand. Only a non-primitive firearm requires a gunsmith's kit.
+    pub fn repair_options(&self, def: &ItemDefinition) -> (Vec<&str>, bool) {
+        if def.flags.contains("NO_REPAIR") {
+            return (Vec::new(), false);
+        }
+        let tools = if def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON") {
+            self.gun_kits().map(|(id, _)| id).collect()
+        } else {
+            self.tools
+                .repairs
+                .iter()
+                .filter_map(|(id, actors)| {
+                    actors
+                        .iter()
+                        .any(|actor| !def.materials.is_disjoint(&actor.materials))
+                        .then_some(id.as_str())
+                })
+                .collect()
+        };
+        (tools, def.reinforceable)
+    }
+
     pub fn repair_tool_count(&self) -> usize {
         self.tools.repairs.len()
     }
@@ -337,7 +360,7 @@ impl RecipeCatalog {
 impl Requirements {
     /// BN replaces entire tool groups on disassembly. Inputs are now
     /// products, so only the revised tools and qualities are checked.
-    pub(crate) fn reverse_tools(&self) -> Self {
+    pub fn reverse_tools(&self) -> Self {
         let mut tools = Vec::new();
         let mut qualities = Vec::new();
         let mut replacements = std::collections::BTreeMap::new();

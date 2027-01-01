@@ -1634,6 +1634,9 @@
   Reserve room for the actual damage, coordinates and both dimensions.
   Compact units must not round partial kilograms or litres, and separate
   magazines must still show each remaining load after pickup and reload.
+- Price the remaining charges on an item card against `stack_size`.
+  A new pack of aspirin has 20 charges but its price buys 200. Test a
+  recipe with repeated ingredients and a tool-only recipe separately.
 - An open inventory panel is checkpoint state. The replay log only
   records committed actions. Verify the restored panel first, then close
   it before comparing against a fresh replay of Session::commands().

@@ -106,6 +106,7 @@ pub struct RecipeCatalog {
     /// UI order from BN and active mods, independent of the recipe rules hash.
     pub categories: Vec<RecipeCategory>,
     by_result: BTreeMap<String, Vec<String>>,
+    by_component: BTreeMap<String, Vec<String>>,
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
     pub(crate) workshop_rules: u64,
@@ -307,6 +308,12 @@ impl RecipeCatalog {
                 .entry(recipe.result.clone())
                 .or_default()
                 .push(id.clone());
+            for part in recipe.requirements.components.iter().flatten() {
+                let ids = catalog.by_component.entry(part.id.clone()).or_default();
+                if ids.last() != Some(id) {
+                    ids.push(id.clone());
+                }
+            }
         }
         for (item_id, qualities) in &catalog.tools.qualities {
             for (quality, &level) in qualities {
@@ -410,6 +417,15 @@ impl RecipeCatalog {
             .get(result)
             .into_iter()
             .flat_map(|ids| ids.iter())
+            .filter_map(|id| self.recipes.get(id))
+    }
+    /// Recipes that consume this component, once each even if it occurs
+    /// in multiple groups. A tool alone does not make an ingredient.
+    pub fn for_component<'a>(&'a self, item: &str) -> impl Iterator<Item = &'a Recipe> + 'a {
+        self.by_component
+            .get(item)
+            .into_iter()
+            .flatten()
             .filter_map(|id| self.recipes.get(id))
     }
     pub fn requirements(&self, id: &str) -> Option<&Requirements> {

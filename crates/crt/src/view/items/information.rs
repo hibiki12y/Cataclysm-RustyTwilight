@@ -9,6 +9,7 @@ use super::View;
 use crate::{mission::Mission, view::Language};
 
 mod stores;
+mod uses;
 pub(super) use stores::place;
 
 /// The colours of the marks, `replace_colors`.
@@ -118,6 +119,7 @@ impl View {
         all.extend(self.armor_sections(game, it, def, &figures));
         all.extend(self.book_sections(game, it.kind));
         all.push(self.quality_lines(game, it));
+        all.extend(self.final_sections(game, it, def));
         all.into_iter()
             .filter(|section| !section.lines.is_empty())
             .map(|section| section.lines.into_iter().map(painted).collect())

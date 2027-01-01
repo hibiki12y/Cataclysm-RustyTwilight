@@ -8,7 +8,7 @@ use super::{number, Section, View};
 use crate::{mission::Mission, view::Language};
 
 /// `enumerate_as_string`. The Korean of Bright Nights has no word for `and`.
-fn listed(lang: Language, names: &[String]) -> String {
+pub(super) fn listed(lang: Language, names: &[String]) -> String {
     let (last, two) = match lang.korean() {
         true => (", ", ", "),
         false => (", and ", " and "),

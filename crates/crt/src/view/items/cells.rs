@@ -1,7 +1,7 @@
 //! The cells and refusals of BN's item windows that need more than the item:
 //! the skills of the reader, the recipes of a book or the rules of a use.
 use crt_core::{
-    crafting::{Recipe, Requirements},
+    crafting::{Recipe, RecipeCatalog, Requirements},
     ItemDefinition, ItemInstance, Named, WieldDenial, World,
 };
 
@@ -221,15 +221,45 @@ impl View {
         }
     }
 
+    /// The item card and the disassembly selector preview the same
+    /// recoverable alternative from each group, including paper from books.
+    pub(super) fn disassembly_parts(
+        &self,
+        world: &World,
+        recipes: &RecipeCatalog,
+        def: &ItemDefinition,
+    ) -> Option<(Vec<String>, u32)> {
+        let data = world.map().catalog();
+        let part = |id: &str, count: u32| {
+            let kind = data.item_kind(id)?;
+            let name = self.language.counted_item(world, kind, u64::from(count));
+            Some(format!("{count} {name}"))
+        };
+        if let Some(recipe) = recipes.disassembly(&def.id) {
+            let parts = recipe
+                .requirements
+                .components
+                .iter()
+                .filter_map(|group| {
+                    let first = group.iter().find(|p| {
+                        p.recoverable
+                            && data
+                                .item_definition(&p.id)
+                                .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
+                    })?;
+                    part(&first.id, first.count.unsigned_abs())
+                })
+                .collect();
+            Some((parts, recipe.time_moves))
+        } else {
+            let pages = recipes.paper_pages(def)?;
+            Some((vec![part("paper", pages)?], pages.checked_mul(10)?))
+        }
+    }
+
     /// BN `disassemble_inventory_preset`.
     fn parts_cells(&self, session: &Session, it: &ItemInstance) -> Cells {
         let world = &session.mission.world;
-        let data = world.map().catalog();
-        let name = |id: &str| {
-            data.item_definition(id)
-                .map_or(id, |def| self.language.item_name(def))
-                .to_owned()
-        };
         let Some((recipes, def)) = session
             .mission
             .recipes()
@@ -237,24 +267,7 @@ impl View {
         else {
             return Cells::default();
         };
-        let (parts, moves) = if let Some(recipe) = recipes.disassembly(&def.id) {
-            let parts = recipe
-                .requirements
-                .components
-                .iter()
-                .filter_map(|group| {
-                    group.iter().find(|part| {
-                        let def = data.item_definition(&part.id);
-                        let whole = |def: &ItemDefinition| !def.flags.contains("UNRECOVERABLE");
-                        part.recoverable && def.is_some_and(whole)
-                    })
-                })
-                .map(|part| format!("{} {}", part.count, name(&part.id)))
-                .collect::<Vec<_>>();
-            (parts, recipe.time_moves)
-        } else if let Some(pages) = recipes.paper_pages(def) {
-            (vec![format!("{pages} {}", name("paper"))], pages * 10)
-        } else {
+        let Some((parts, moves)) = self.disassembly_parts(world, recipes, def) else {
             return Cells::default();
         };
         let denial = self.disassembly_prerequisite(world, it, def).or_else(|| {
