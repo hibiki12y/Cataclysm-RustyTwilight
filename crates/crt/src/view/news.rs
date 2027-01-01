@@ -24,6 +24,7 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews, called: Called) -> Optio
                 &format!("You completed the achievement \"{en}\"."),
             )
         }
+        WorldNews::Mutation { id, previous } => mutation(catalog, id, previous.as_ref())?,
         WorldNews::Hallu(phase) => {
             let (tone, ko, en) = hallu(*phase);
             Message::new(tone, ko, en)
@@ -173,6 +174,48 @@ pub(crate) fn immovable(ko: &str, en: &str) -> Message {
         &format!("{ko}(을)를 밀어낼 수 없습니다."),
         &format!("You cannot move the {en} out of the way."),
     )
+}
+
+/// BN rates an upgrade relative to the previous trait, a new gain against zero.
+fn mutation(catalog: &Catalog, id: &str, previous: Option<&(String, bool)>) -> Option<Message> {
+    let new = catalog.mutation(id).filter(|m| m.player_display)?;
+    let old = previous.and_then(|(id, _)| catalog.mutation(id));
+    let tone = if new.mixed_effect || old.is_some_and(|m| m.mixed_effect) {
+        Tone::Warn
+    } else {
+        match new.points.cmp(&old.map_or(0, |m| m.points)) {
+            std::cmp::Ordering::Greater => Tone::Good,
+            std::cmp::Ordering::Less => Tone::Danger,
+            std::cmp::Ordering::Equal => Tone::Plain,
+        }
+    };
+    if new.name.is_empty() || new.name == new.id {
+        return Some(Message::new(tone, "변이가 일어났습니다!", "You mutate!"));
+    }
+    let [ko, en] = said_languages().map(|lang| lang.mutation_name(catalog, id));
+    let Some((prior, innate)) = previous
+        .filter(|_| old.is_some_and(|m| m.player_display && !m.name.is_empty() && m.name != m.id))
+    else {
+        return Some(Message::new(
+            tone,
+            &format!("‘{ko}’ 변이를 얻었습니다!"),
+            &format!("You gain a mutation called {en}!"),
+        ));
+    };
+    let [from_ko, from_en] = said_languages().map(|lang| lang.mutation_name(catalog, prior));
+    Some(if *innate {
+        Message::new(
+            tone,
+            &format!("타고난 ‘{from_ko}’ 특성이 ‘{ko}’ 변이로 바뀌었습니다!"),
+            &format!("Your innate {from_en} trait turns into {en}!"),
+        )
+    } else {
+        Message::new(
+            tone,
+            &format!("‘{from_ko}’ 변이가 ‘{ko}’ 변이로 바뀌었습니다!"),
+            &format!("Your {from_en} mutation turns into {en}!"),
+        )
+    })
 }
 
 /// BN `game::place_player` about a friend on the square.

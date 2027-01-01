@@ -414,6 +414,7 @@ pub const SM_IMPORT_BODY: u16 = 3; // M02
 pub const SM_ITEM_USE: u16 = 3; // S02
 pub const SM_MARLOSS: u16 = 3; // M03
 pub const SM_MUTATION_BODY_POWERS: u16 = 3; // M07
+pub const SM_MUTATION_NEWS: u16 = OPEN; // #552 announce each mutation gained from a dose
 pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
 pub const SM_ACTION_SOUND: u16 = 25; // Keep peak heard sound of a long action past ACOUSTIC_WINDOW
 pub const SM_NATURAL_BODY: u16 = 3; // M06

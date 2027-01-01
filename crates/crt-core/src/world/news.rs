@@ -13,6 +13,11 @@ const MOST: usize = 128;
 pub enum WorldNews {
     /// The id of an achievement that was just completed.
     Achievement(String),
+    /// A dose granted a mutation. A predecessor may be an innate trait.
+    Mutation {
+        id: String,
+        previous: Option<(String, bool)>,
+    },
     /// A phase of BN's `eff_fun_hallu`.
     Hallu(HalluNews),
     /// A hallucination struck and did no harm (the id of its species).

@@ -1,6 +1,6 @@
 //! Resolve one physical dose at a time. A checkpoint keeps the item ids and
 //! timestamps so the same selection and threshold rolls can be replayed.
-use super::{Catalog, Mutagen, Mutation, Mutations, World};
+use super::{gates, Catalog, Mutagen, Mutation, Mutations, World, WorldNews};
 use crate::{Injection, Item, LiquidStack, MutationCategory};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -159,13 +159,19 @@ impl Mutations {
             0
         };
         if self.rolls.below(scores.values().sum()) < power + boost {
-            self.acquire(data, m);
+            self.acquire(data, m, None);
         }
     }
 
     /// If a selected branch lacks an ancestor, the ancestor can itself be
     /// gained even when it belongs to a different category (e.g. NAILS).
-    fn mutate(&mut self, data: &Catalog, category: &str, unbalanced: bool) {
+    fn mutate(
+        &mut self,
+        data: &Catalog,
+        category: &str,
+        unbalanced: bool,
+        news: Option<&mut Vec<WorldNews>>,
+    ) {
         let mut stack: Vec<_> = data
             .mutations()
             .filter(|m| {
@@ -224,7 +230,7 @@ impl Mutations {
                     .replace_conflicts(data, selected)
                     .expect("checked replacement");
             }
-            self.acquire(data, selected);
+            self.acquire(data, selected, news);
         }
     }
 
@@ -290,6 +296,7 @@ impl Mutations {
         data: &Catalog,
         dose: &Injection,
         unbalanced: bool,
+        mut news: Option<&mut Vec<WorldNews>>,
     ) -> Result<SideEffects> {
         let Injection::Mutagen { category, tier } = dose else {
             return Ok(self.purify(data, true));
@@ -311,7 +318,7 @@ impl Mutations {
         let shout = cat.iv_sound && !self.active.contains("NOPAIN");
         let mut pain = if shout { i64::from(cat.iv_pain) } else { 0 };
         for _ in 0..count {
-            self.mutate(data, category, unbalanced);
+            self.mutate(data, category, unbalanced, news.as_deref_mut());
             if !self.active.contains("NOPAIN") {
                 pain += i64::from(cat.iv_pain) * (1 + self.rolls.below(5) as i64);
             }
@@ -328,10 +335,16 @@ impl Mutations {
         })
     }
 
-    pub(super) fn oral(&mut self, data: &Catalog, dose: &Mutagen, unbalanced: bool) {
+    pub(super) fn oral(
+        &mut self,
+        data: &Catalog,
+        dose: &Mutagen,
+        unbalanced: bool,
+        news: Option<&mut Vec<WorldNews>>,
+    ) {
         match dose {
             Mutagen::Oral(category) => {
-                self.mutate(data, category.as_deref().unwrap_or("ANY"), unbalanced)
+                self.mutate(data, category.as_deref().unwrap_or("ANY"), unbalanced, news)
             }
             Mutagen::Purifier => {
                 self.purify(data, false);
@@ -379,12 +392,13 @@ impl Mutations {
                     .without_target(data, target)
                     .context("invalid purifier target")?;
             } else if let Some(iv) = &def.injection {
-                check.apply_iv(data, iv, unbalanced)?;
+                check.apply_iv(data, iv, unbalanced, None)?;
             } else {
                 check.oral(
                     data,
                     def.mutagen.as_ref().context("not a mutagen")?,
                     unbalanced,
+                    None,
                 );
             }
         }
@@ -451,7 +465,7 @@ impl Mutations {
     ) {
         if let Some(id) = trait_id {
             if let Some(m) = data.mutation(id) {
-                self.acquire(data, m);
+                self.acquire(data, m, None);
             }
         } else if let Some(cat_id) = category {
             if threshold {
@@ -459,7 +473,7 @@ impl Mutations {
                     self.try_cross(data, cat, 1);
                 }
             }
-            self.mutate(data, cat_id, unbalanced);
+            self.mutate(data, cat_id, unbalanced, None);
             if threshold {
                 if let Some(cat) = data.mutation_category(cat_id) {
                     self.try_cross(data, cat, 1);
@@ -475,7 +489,7 @@ impl Mutations {
             MarlossOp::Revoke(id) => {
                 self.active.remove(id);
             }
-            MarlossOp::Mutate(category) => self.mutate(data, category, unbalanced),
+            MarlossOp::Mutate(category) => self.mutate(data, category, unbalanced, None),
             MarlossOp::Spell(id) => {
                 use crate::catalog::{Rite, RiteMutation};
                 let Some(Rite::Mutate(mode)) =
@@ -634,8 +648,15 @@ impl<'a> World<'a> {
         let strength = next.spell_survivor().context("no survivor")?.strength;
         let tiers = next.mutation_threshold().map_or(0, |(_, tier)| tier);
         let unbalanced = next.unbalanced_mutations_enabled();
+        let mut lines = Vec::new();
+        let news = next.in_wave(gates::SM_MUTATION_NEWS).then_some(&mut lines);
         let state = next.mutations.as_mut().expect("enabled");
-        let change = state.apply_iv(data, def.injection.as_ref().expect("serum"), unbalanced)?;
+        let change = state.apply_iv(
+            data,
+            def.injection.as_ref().expect("serum"),
+            unbalanced,
+            news,
+        )?;
         state
             .progression
             .as_mut()
@@ -645,6 +666,9 @@ impl<'a> World<'a> {
                 item: def.id.clone(),
                 target: None,
             });
+        for line in lines {
+            next.tell_news(line);
+        }
         if let Some((category, tier)) = next.mutation_threshold() {
             for _ in tiers..tier {
                 let category = category.to_owned();

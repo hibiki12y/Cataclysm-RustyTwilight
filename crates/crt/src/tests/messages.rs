@@ -94,6 +94,106 @@ fn sample(action: char) -> Command {
     }
 }
 
+/// Drinking the seed-42 shelter mutagen should name the new trait once.
+/// Check the log at the drink, after 65 turns, on reload and on replay,
+/// and keep the earlier campaign's original history.
+#[test]
+fn chimera_mutagen_announces_the_actual_gain_once() {
+    let (data, maps) = checkout();
+    let old = CampaignRules::Wave(crt_core::Wave::of_release("0.276.0").unwrap());
+    for rules in [CampaignRules::default(), old] {
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                campaign_rules: rules,
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                shelter_item: Some("mutagen_chimera"),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        let mut desk = Table::new(&game);
+        desk.done(Command::Action { id: "eat".into() }, &mut game);
+        desk.press(Input::Enter, &mut game);
+        assert!(game.mission.world.has_mutation("SLEEPY"));
+        let check = |game: &Session| {
+            for lang in [crate::translate::Tongue::bundled_korean(), Language::En] {
+                let frame = Snapshot::for_web(game, Status::default(), lang);
+                let drink = lang.text(
+                    "키메라 뮤타젠(을)를 마십니다.",
+                    "You drink your chimera mutagen.",
+                );
+                assert_eq!(frame.messages[0].text, drink);
+                if rules == old {
+                    assert_eq!(frame.messages.len(), 1);
+                    continue;
+                }
+                let gain = lang.text(
+                    "‘피로감’ 변이를 얻었습니다!",
+                    "You gain a mutation called Sleepy!",
+                );
+                assert_eq!(frame.messages.len(), 2, "{:?}", texts(game, lang));
+                assert_eq!(frame.messages[1].text, gain);
+                assert_eq!(frame.messages[1].tone, Tone::Danger);
+                assert_eq!(frame.messages[1].count, 1);
+                assert_eq!(frame.messages[1].at, frame.messages[0].at);
+                assert!(gain.contains(lang.mutation_name(data, "SLEEPY")));
+            }
+        };
+        check(&game);
+        let mut game = reload(&game);
+        desk.type_keys(&".".repeat(65), &mut game);
+        assert_eq!(game.mission.world.elapsed_moves(), 6750);
+        check(&game);
+        assert_same(&game, &replayed(&game), rules);
+        assert_same(&game, &reload(&game), rules);
+    }
+}
+
+/// A serum can grant several traits, then upgrade one. Check the order,
+/// rating and original trait name through three real alpha injections.
+#[test]
+fn serum_reports_each_gain_and_upgrade_in_roll_order() {
+    let (data, maps) = checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            powers: crate::mission::PowerOptions {
+                mutation_kit: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay("0d.0d.0d.").unwrap();
+    let reports: Vec<_> = game
+        .history
+        .entries
+        .iter()
+        .map(|e| (e.message.tone(), e.message.text(Language::En)))
+        .filter(|(_, text)| !text.starts_with("Traits after dose "))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            (Tone::Danger, "You gain a mutation called Weak Stomach!"),
+            (Tone::Good, "You gain a mutation called Quick!"),
+            (Tone::Good, "You gain a mutation called Strong!"),
+            (Tone::Good, "You gain a mutation called Perceptive!"),
+            (Tone::Good, "Your Strong mutation turns into Very Strong!"),
+            (Tone::Danger, "You gain a mutation called Fast Metabolism!"),
+        ]
+    );
+    assert_same(&game, &reload(&game), "serum");
+    assert_same(&game, &replayed(&game), "serum");
+}
+
 /// Write the same message again and again. Like in BN it stays one line with
 /// a count while it comes within three turns of the last time. A later one,
 /// another text and another kind begin a new line.

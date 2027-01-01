@@ -177,6 +177,7 @@ impl Mutation {
             .to_owned();
         self.description_context = desc["ctxt"].as_str().map(str::to_owned);
         self.player_display = row["player_display"].as_bool().unwrap_or(true);
+        self.mixed_effect = row["mixed_effect"].as_bool().unwrap_or(false);
         self.reading_speed = row["reading_speed_multiplier"].as_f64().map(|n| n as f32);
         ensure!(
             self.reading_speed
