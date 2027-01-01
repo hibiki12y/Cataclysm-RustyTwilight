@@ -160,6 +160,29 @@ fn oral(w: &mut World, id: &str) {
     assert!(matches!(w.apply(Consume(dose)), Outcome::Consumed(_)));
 }
 
+/// A drink can displace an innate trait. Check the one announcement,
+/// then repeat the exhausted branch and purify it without logging a gain.
+#[test]
+fn only_live_acquisitions_announce_trait_changes() {
+    let d = branches();
+    let mut w = world(&d, &["innate"]);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let shot = give(&mut w, "shot");
+    oral(&mut w, "a");
+    assert_eq!(
+        w.take_news(),
+        [crt_core::WorldNews::Mutation {
+            id: "claw".into(),
+            previous: Some(("innate".into(), true)),
+        }]
+    );
+    oral(&mut w, "a");
+    assert!(w.take_news().is_empty());
+    w.purify_mutation(shot, "claw").unwrap();
+    assert!(w.has_mutation("innate"));
+    assert!(w.take_news().is_empty());
+}
+
 /// Gaining claws pushes the same gloves to the floor. Purification restores
 /// the suppressed innate ability and allows the gloves to be worn again.
 #[test]

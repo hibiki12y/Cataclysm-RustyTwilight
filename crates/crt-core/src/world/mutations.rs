@@ -12,7 +12,7 @@ mod phobias;
 pub(in crate::world) mod powers;
 mod progression;
 mod purification;
-use super::{gates, World};
+use super::{gates, World, WorldNews};
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
 pub use newcomer::Newcomer;
@@ -106,12 +106,32 @@ impl Mutations {
             })
     }
 
-    fn acquire(&mut self, data: &Catalog, m: &Mutation) {
+    /// Only a live dose asks for news. Rebuilding the chain on load or
+    /// after purification must not announce earlier acquisitions again.
+    fn acquire(&mut self, data: &Catalog, m: &Mutation, mut news: Option<&mut Vec<WorldNews>>) {
+        let mut replaced = false;
         self.active.retain(|id| {
             let other = data.mutation(id).expect("known");
-            !(other.changes_to.contains(&m.id)
-                || self.smart && self.base.contains(id) && Self::conflicts(m, other))
+            let upgrade = other.changes_to.contains(&m.id);
+            let cancels = self.smart && self.base.contains(id) && Self::conflicts(m, other);
+            if !(upgrade || cancels) {
+                return true;
+            }
+            if let Some(lines) = &mut news {
+                lines.push(WorldNews::Mutation {
+                    id: m.id.clone(),
+                    previous: Some((id.clone(), !upgrade)),
+                });
+            }
+            replaced = true;
+            false
         });
+        if let Some(lines) = news.filter(|_| !replaced) {
+            lines.push(WorldNews::Mutation {
+                id: m.id.clone(),
+                previous: None,
+            });
+        }
         self.active.insert(m.id.clone());
         self.acquired.push(m.id.clone());
     }
@@ -182,7 +202,7 @@ impl Mutations {
                 (self.progression.is_some() && m.threshold) || self.eligible(data, m),
                 "invalid mutation chain at {id}"
             );
-            self.acquire(data, m);
+            self.acquire(data, m, None);
             self.body_powers.replaying(&mut self.active);
         }
         self.marloss_traits(false);
@@ -259,7 +279,7 @@ impl Mutations {
         }
     }
 
-    fn dose(&mut self, data: &Catalog, dose: &Mutagen) {
+    fn dose(&mut self, data: &Catalog, dose: &Mutagen, news: Option<&mut Vec<WorldNews>>) {
         match dose {
             Mutagen::Oral(category) => {
                 let candidates: Vec<_> = data
@@ -273,7 +293,7 @@ impl Mutations {
                     return;
                 }
                 let m = candidates[self.rolls.below(candidates.len() as u64) as usize];
-                self.acquire(data, m);
+                self.acquire(data, m, news);
                 self.update(data);
             }
             Mutagen::Purifier => {
@@ -597,6 +617,8 @@ impl<'a> World<'a> {
         else {
             return;
         };
+        let mut lines = Vec::new();
+        let news = self.in_wave(gates::SM_MUTATION_NEWS).then_some(&mut lines);
         if let Some(state) = &mut self.mutations {
             if let Some(events) = &mut state.progression {
                 events.push(DoseEvent {
@@ -614,16 +636,20 @@ impl<'a> World<'a> {
                     self.wave
                         .is_some_and(|w| w.reaches(super::gates::LUA_OPTION_EFFECTS))
                         && data.options().bool("BALANCED_MUTATIONS") == Some(false),
+                    news,
                 );
                 self.resize_mutation_health();
                 self.resize_reserve();
                 self.displace_mutation_gear();
             } else {
-                state.dose(data, dose);
+                state.dose(data, dose, news);
                 self.recalc_health();
                 self.resize_reserve();
             }
             self.invalidate_visibility();
+            for line in lines {
+                self.tell_news(line);
+            }
         }
     }
     #[cfg(feature = "lua")]
@@ -851,8 +877,10 @@ mod leaf_tests {
         let mut acq_imp = base_state(&data, &[], &["imp_child"], &["imp_root"]);
         assert!(!acq_imp.may_remove_leaf("imp_root", true, &data));
         assert!(acq_imp.may_remove_leaf("imp_root", false, &data));
-        acq_imp.dose(&data, &Mutagen::Purifier);
+        let mut news = Vec::new();
+        acq_imp.dose(&data, &Mutagen::Purifier, Some(&mut news));
         assert!(acq_imp.acquired.is_empty());
+        assert!(news.is_empty());
 
         // (b) Non-empty `marloss` falls back conservatively to `true`.
         let mut with_marloss = state.clone();

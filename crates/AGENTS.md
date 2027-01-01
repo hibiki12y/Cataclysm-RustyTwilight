@@ -692,6 +692,10 @@
   Upgrade NIGHTVISION with FEL_EYE still present, then reload. The
   prerequisite remains in the history after promotion. Removing it
   entirely from a checkpoint must fail.
+- Test an ordinary shelter drink as well as a kit injection when changing
+  mutation messages. The kit enables progression and uses a different
+  selection path. After purification and reload, only new acquisitions
+  should add lines to the log.
 - Compare the same dose count across rule versions when adding active
   branches to the mutation pool. With seed 42 the first ALPHA threshold
   is dose six under v0.50 rules and dose four with active branches.

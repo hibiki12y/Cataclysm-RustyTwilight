@@ -147,7 +147,10 @@ pub struct Mutation {
     #[serde(default)]
     pub debug: bool,
     #[serde(default, skip_serializing)]
-    pub(crate) points: i16,
+    pub points: i16,
+    /// A mixed effect overrides the point rating in BN's mutation message.
+    #[serde(skip)]
+    pub mixed_effect: bool,
     #[serde(flatten)]
     pub effects: MutationEffects,
     #[serde(skip)]
