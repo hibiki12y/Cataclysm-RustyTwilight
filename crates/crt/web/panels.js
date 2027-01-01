@@ -5464,7 +5464,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     .filter(({ i }) => sheet.rows.some(row => row.figures?.[i]));
   let heading;
   const labels = el('div', 'inventory-columns inventory-labels');
-  for (const label of [pickup ? t('단축키', 'Key') : 'ID', t('물품', 'Item'), t('수량', 'Qty'), t('무게', 'Weight'), t('부피', 'Volume')]) {
+  for (const label of [pickup ? t('단축키', 'Key') : '#', t('물품', 'Item'), t('수량', 'Qty'), t('무게', 'Weight'), t('부피', 'Volume')]) {
     labels.appendChild(el('span', '', label));
   }
   list.appendChild(labels);
@@ -5501,10 +5501,10 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
     const choice = row.selection;
     const mark = !choice?.marked ? '-' : choice.marked === choice.units ? '+' : '#';
     if (choice) button.setAttribute('aria-pressed', String(choice.marked > 0));
-    const values = choice
-      ? [pickup ? choice.hotkey : '#' + row.id, mark + ' ' + name,
-        choice.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)]
-      : ['#' + row.id, name, row.quantity, weight(row), volume(row)];
+    // The row number follows the displayed order. The command keeps the physical id.
+    const position = pickup ? choice?.hotkey : String(sheet.offset + i + 1);
+    const values = [position, choice ? mark + ' ' + name : name,
+      choice?.marked ? choice.marked + '/' + choice.units : row.quantity, weight(row), volume(row)];
     for (const value of values) button.appendChild(el('span', '', value));
     if (TIES[choice?.tie]) button.children[1].prepend(tieSign(choice.tie), ' ');
     // A narrow screen has no columns for the figures. They go below the name.
@@ -5528,8 +5528,7 @@ function renderInventorySheet(modal, snapshot, lang, handlers) {
   const inspector = el('div', pickup ? 'inventory-detail pickup-detail' : 'inventory-detail');
   let activeAction;
   if (selected && info) {
-    inspector.appendChild(el('div', 'inventory-source', location(selected.source) + '  /  ' +
-      selected.category + (pickup ? '' : '  /  #' + selected.id)));
+    inspector.appendChild(el('div', 'inventory-source', location(selected.source) + '  /  ' + selected.category));
     inspector.appendChild(el('div', 'inventory-name', selected.name));
     const count = info.count == null ? selected.quantity : '×' + info.count;
     inspector.appendChild(el('div', 'inventory-measures', [count, weight(selected), volume(selected)].join('   ·   ')));
