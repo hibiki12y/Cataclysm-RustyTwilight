@@ -630,7 +630,12 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
         summary.iter().any(|l| l.starts_with("Engines:")),
         "{summary:?}"
     );
-    assert!(summary.contains(&"Seats: 4/4"), "{summary:?}");
+    assert!(
+        summary
+            .iter()
+            .any(|l| l.contains("Seats: 4/4") && l.contains("Wheels:")),
+        "{summary:?}"
+    );
     assert!(
         summary
             .iter()
@@ -640,20 +645,22 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
     assert!(
         summary
             .iter()
-            .any(|l| l.starts_with("Speed limit:") && l.ends_with(" tiles/turn")),
+            .any(|l| l.contains("Speed limit:") && l.contains(" tiles/turn")),
         "{summary:?}"
     );
     assert!(
-        summary.iter().any(|l| l.starts_with("Wheels:")),
-        "{summary:?}"
-    );
-    assert!(
-        summary.iter().any(|l| l.starts_with("Mass:")),
+        summary
+            .iter()
+            .any(|l| l.starts_with("Mass:") && l.contains("Drag:")),
         "{summary:?}"
     );
     assert!(
         summary.iter().any(|l| l.starts_with("Most damaged:")),
         "{summary:?}"
+    );
+    assert!(
+        summary.len() <= 8,
+        "summary should stay compact at 1280x800: {summary:?}"
     );
     assert!(plan["mounts"]
         .as_array()
