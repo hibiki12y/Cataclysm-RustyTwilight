@@ -329,7 +329,7 @@ fn imported_styles_keep_only_available_choices() {
     let mut source = fixture();
     source["player"]["martial_arts_data"] = json!({
         "ma_styles":["style_none","style_kicks","style_boxing","style_unknown"],
-        "style_selected":"style_boxing"
+        "style_selected":"style_boxing", "keep_hands_free":true
     });
     let save = BnSave::parse(&encoded(source.clone()), data()).unwrap();
     assert_eq!(
@@ -337,12 +337,17 @@ fn imported_styles_keep_only_available_choices() {
         ["style_boxing", "style_kicks"]
     );
     assert_eq!(save.selected_style(), Some("style_boxing"));
+    assert!(save.keep_hands_free());
     assert!(save.warnings().iter().any(|w| w.contains("martial arts")));
     source["player"]["ma_styles"] = json!(["style_kicks"]);
     source["player"]["style_selected"] = json!("style_none");
     let old = BnSave::parse(&format!("# version 29\n{source}"), data()).unwrap();
     assert_eq!(old.martial_styles().collect::<Vec<_>>(), ["style_kicks"]);
     assert_eq!(old.selected_style(), None);
+    assert!(!old.keep_hands_free());
+    source["player"]["keep_hands_free"] = json!(true);
+    let old = BnSave::parse(&format!("# version 29\n{source}"), data()).unwrap();
+    assert!(old.keep_hands_free());
 }
 
 fn native_powers() -> Value {

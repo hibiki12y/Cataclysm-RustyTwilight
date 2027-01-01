@@ -131,6 +131,8 @@ pub struct BnSave {
     styles: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_style: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    keep_hands_free: bool,
     health: [(u16, u16); 6],
     stamina: u32,
     pain: u16,
@@ -386,6 +388,8 @@ struct Player {
     #[serde(default)]
     martial_arts_data: MartialArts,
     ma_styles: Option<BTreeSet<String>>,
+    #[serde(default)]
+    keep_hands_free: bool,
     style_selected: Option<String>,
 }
 
@@ -593,14 +597,11 @@ impl BnSave {
             &mut warnings,
         )?);
         // BN still reads legacy top-level styles ahead of martial_arts_data.
-        let (mut styles, selected) = match player.ma_styles {
-            Some(styles) => (styles, player.style_selected),
+        let (mut styles, selected, keep_hands_free) = match player.ma_styles {
+            Some(styles) => (styles, player.style_selected, player.keep_hands_free),
             None => {
                 let arts = player.martial_arts_data;
-                if arts.keep_hands_free {
-                    warnings.insert("The hands-free combat preference is not imported.".into());
-                }
-                (arts.ma_styles, arts.style_selected)
+                (arts.ma_styles, arts.style_selected, arts.keep_hands_free)
             }
         };
         styles.remove("style_none");
@@ -829,6 +830,7 @@ impl BnSave {
             profile,
             styles,
             selected_style,
+            keep_hands_free,
             progress,
             health,
             pain: player.pain,
@@ -1588,6 +1590,11 @@ impl BnSave {
     }
     pub fn selected_style(&self) -> Option<&str> {
         self.selected_style.as_deref()
+    }
+
+    /// Whether the imported survivor opts out of automatic wielding.
+    pub fn keep_hands_free(&self) -> bool {
+        self.keep_hands_free
     }
     pub fn calendar(&self) -> Calendar {
         let calendar = Calendar::from_bn_turn(self.turn);

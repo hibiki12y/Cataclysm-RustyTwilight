@@ -763,6 +763,7 @@ function answersScenarioPrompt(snapshot, key, code) {
   const { map, mode, list } = snapshot;
   if (snapshot.editing || snapshot.status?.slots?.selected != null) return false;
   if (mode === 'overmap') return travelQuestion(snapshot.map_notes);
+  if (mode === 'tactics' && (key === 'h' || key === 'H')) return snapshot.actions?.some(item => item.key === 'h');
   if (mode === 'move') return snapshot.status?.route?.confirm_stop != null || Boolean(scenarioMoveChoices(snapshot));
   if (mode === 'open' || mode === 'close' || mode === 'reach') return true;
   if (mode !== 'panel') return false;
@@ -2263,6 +2264,10 @@ export function translateDomKey(event, snapshot, opts = {}) {
   // Client-only function shortcuts outside modal questions.
   if (!hasModifier) {
     if (effectiveKey === 'F1') {
+      if (snapshot?.mode === 'tactics' && snapshot.status?.slots?.selected == null) {
+        const info = snapshot.actions?.find(item => item.key === 'i')?.pick;
+        if (info) return event.repeat ? null : command(info);
+      }
       if (scenario && snapshot.mode === 'panel' && snapshot.list?.id === 'armor-layers' && !snapshot.editing) {
         return armorKey(effectiveKey, event, snapshot.list);
       }

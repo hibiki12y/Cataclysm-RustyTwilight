@@ -303,6 +303,12 @@ fn request(
         return Some(keys::answer(input(key.code).filter(|_| plain)));
     }
     if key.code == KeyCode::F(1) && !small {
+        if actions.is_none()
+            && session.mode == Mode::Tactics
+            && session.tactics.page == crate::controls::TacticsPage::Styles
+        {
+            return Some(Command::Key { key: 'i' });
+        }
         let open = actions.as_ref().is_some_and(|menu| !menu.is_main());
         *actions = if open {
             None

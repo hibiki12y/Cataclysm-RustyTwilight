@@ -10,6 +10,24 @@ const task = { ...map, actions: [choice('_', 'Pet transfer'), choice('m', 'Map')
 const input = (snapshot, key, event) => translateDomKey({ key, ...event }, snapshot, bn);
 const direct = key => ({ kind: 'command', command: { cmd: 'key', key } });
 
+// Only the style picker offers the information action. A held h that
+// toggles the preference must not become a westward step after dismissal.
+test('style details own F1 and the hands-free shortcut ends on keyup', () => {
+  const tactics = { ...map, mode: 'tactics', map: false, actions: [choice('s')] };
+  const styles = { ...tactics, actions: [choice('h'), choice('i')] };
+  assert.deepEqual(input(tactics, 'F1'), { kind: 'local', action: 'toggle_help' });
+  assert.deepEqual(input(styles, 'F1'), direct('i'));
+  assert.equal(input(styles, 'F1', { repeat: true }), null);
+  const guard = new KeyRepeatGuard();
+  const opts = { allowImePhysical: true };
+  const key = { key: 'h', code: 'KeyH' };
+  assert.equal(guard.shouldIgnore(key, styles, opts), false);
+  assert.deepEqual(input(styles, 'h'), { kind: 'command', command: { cmd: 'press', key: { char: 'h' } } });
+  assert.equal(guard.shouldIgnore({ ...key, repeat: true }, map, opts), true);
+  guard.onKeyUp(key);
+  assert.equal(guard.shouldIgnore(key, map, opts), false);
+});
+
 /// BN accepts the player's own square for doors. Reach still requires
 /// a direction and holding the center key must never wait after dismissal.
 test('door prompts send a single center key for period, 5 and keypad 5', () => {

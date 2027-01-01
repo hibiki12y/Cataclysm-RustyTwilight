@@ -22,6 +22,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.crafting.recipe_prompt()
         || game.community.trade_query().is_some()
         || game.community.trade_info.is_some()
+        || game.tactics.style_info
         || game.mobility.submenu()
         || game.stair_push.is_some()
         || game.stair_one_way.is_some()

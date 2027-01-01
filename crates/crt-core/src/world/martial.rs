@@ -47,6 +47,8 @@ pub(super) struct Arts {
     /// A chapter that something disturbed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unread: Option<Unread>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    keep_hands_free: bool,
     style: Option<String>,
     attack: Option<String>,
     guarded: Option<u64>,
@@ -85,6 +87,7 @@ impl Arts {
         next.manuals.clear();
         next.study_moves.clear();
         next.unread = None;
+        next.keep_hands_free = false;
         next.style = None;
         next.attack = None;
         next.guarded = None;
@@ -134,6 +137,7 @@ impl<'a> World<'a> {
             study_moves: Default::default(),
             unread: None,
             unarmed,
+            keep_hands_free: false,
             style: None,
             attack: None,
             guarded: None,
@@ -287,6 +291,21 @@ impl<'a> World<'a> {
                 arts.last_counter = None;
             }
         }
+    }
+
+    /// BN leaves a conjured weapon in the pack when this preference is on.
+    pub fn keep_hands_free(&self) -> bool {
+        self.arts.as_ref().is_some_and(|arts| arts.keep_hands_free)
+    }
+
+    /// Changing this preference leaves the current weapon and stance alone.
+    pub fn set_keep_hands_free(&mut self, enabled: bool) -> Result<()> {
+        ensure!(self.hp > 0, "survivor is dead");
+        self.arts
+            .as_mut()
+            .context("martial arts disabled")?
+            .keep_hands_free = enabled;
+        Ok(())
     }
 
     pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {

@@ -1034,6 +1034,12 @@ impl Start<'_> {
                     .collect();
                 game.world
                     .enable_martial_arts(game.world.skill("unarmed"), &styles)?;
+                if self
+                    .bn_import
+                    .is_some_and(crt_core::BnSave::keep_hands_free)
+                {
+                    game.world.set_keep_hands_free(true)?;
+                }
                 if self.campaign_rules >= CampaignRules::MartialTechniques {
                     game.world.enable_martial_techniques()?;
                     if self.campaign_rules >= CampaignRules::MartialSelection {

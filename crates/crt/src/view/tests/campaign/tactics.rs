@@ -61,6 +61,99 @@ fn state(world: &World) -> serde_json::Value {
     serde_json::to_value(world.snapshot().unwrap()).unwrap()
 }
 
+/// Open BN's style picker through the client. A new shelter survivor should
+/// see both current combat ratings and the highlighted style's description
+/// before spending a move or making a choice.
+#[test]
+fn style_picker_shows_live_ratings_and_the_default_style() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command,
+    };
+
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: "pick_style".into(),
+        },
+        &mut game,
+    );
+    screens(&game, |lang, screen| {
+        let world = &game.mission.world;
+        for label in [
+            lang.text("무술 선택", "Select a style.").to_string(),
+            format!(
+                "{} {:3}",
+                lang.text("기본 맨손 피해:", "Base empty-handed damage:"),
+                world.empty_hand_base_damage()
+            ),
+            format!(
+                "{} {:4.1}",
+                lang.text("유효 회피 수치:", "Effective dodge rating:"),
+                world.effective_dodge()
+            ),
+            lang.text("맨손 유지 (꺼짐)", "Keep hands free (off)")
+                .to_string(),
+            "F1".to_string(),
+        ] {
+            assert!(screen.contains(&label), "{label}\n{screen}");
+        }
+        if !lang.korean() {
+            assert!(
+                screen.contains("Not a martial art, this is just plain old"),
+                "{screen}"
+            );
+        }
+    });
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// Opening style details must not choose the highlighted style. Close the
+/// details with Esc, toggle hands-free and replay only the preference change.
+#[test]
+fn style_details_leave_the_choice_alone_and_hands_free_replays() {
+    use crate::client::{
+        tests::{assert_same, shelter, Table},
+        Command, Input,
+    };
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    let open = Command::Action {
+        id: "pick_style".into(),
+    };
+    desk.done(open.clone(), &mut game);
+    desk.press(Input::Down, &mut game);
+    let row = game.tactics.index;
+    assert_eq!(row, 1);
+    desk.press(Input::Char('i'), &mut game);
+    assert!(game.tactics.style_info);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("무술 정보", "Style details")),
+            "{screen}"
+        );
+    });
+    desk.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, crate::controls::Mode::Tactics);
+    assert!(!game.tactics.style_info);
+    assert_eq!(game.tactics.index, row);
+    assert!(game.commands().is_empty());
+    desk.press(Input::Char('h'), &mut game);
+    assert!(game.mission.world.keep_hands_free());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(game.commands(), "@sh");
+    let mut copy = shelter();
+    copy.replay(game.commands()).unwrap();
+    assert_same(&game, &copy, "hands free");
+    desk.done(open, &mut game);
+    assert_eq!(game.tactics.index, 0);
+    desk.press(Input::Char('h'), &mut game);
+    assert!(!game.mission.world.keep_hands_free());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
 /// Browse two identical riot shields and switch the worn one to the other
 /// arm. Only that copy shows interception odds. At strength one the shelter
 /// hammer also checks the two-handed warning in both equipment orders.

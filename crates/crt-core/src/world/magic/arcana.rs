@@ -165,8 +165,11 @@ impl World<'_> {
             if packed {
                 self.set_conjured_count(id, count);
             }
-            let equippable = matches!(self.gear_change(id), Outcome::Worn(_))
-                || self.weapon().is_none() && matches!(self.gear_change(id), Outcome::Wielded(_));
+            let change = self.gear_change(id);
+            let equippable = matches!(change, Outcome::Worn(_))
+                || !self.keep_hands_free()
+                    && self.weapon().is_none()
+                    && matches!(change, Outcome::Wielded(_));
             if i == 0 && equippable {
                 self.toggle_instance(id);
             } else if !stored {

@@ -413,27 +413,6 @@ impl View {
         } else {
             lines.push(line(&format!("{style}   {move_id}")));
         }
-        if menu.page == Styles {
-            let stats = world
-                .controlled_companion()
-                .map(|body| body.stats)
-                .or_else(|| world.effective_attributes())
-                .or_else(|| game.character().map(|p| p.stats));
-            if let Some(st) = stats {
-                let summary = if self.language.korean() {
-                    format!(
-                        "근력: {}, 민첩: {}, 지각: {}, 지능: {}",
-                        st.strength, st.dexterity, st.perception, st.intelligence
-                    )
-                } else {
-                    format!(
-                        "STR: {}, DEX: {}, PER: {}, INT: {}",
-                        st.strength, st.dexterity, st.perception, st.intelligence
-                    )
-                };
-                lines.push(line(&summary));
-            }
-        }
         let buffs = world.martial_buffs();
         if !buffs.is_empty() {
             let names = buffs
@@ -452,6 +431,52 @@ impl View {
                 line(&format!("{}  {names}", tr("무술 효과", "Style buffs"))),
             ));
         }
+        if menu.page == Styles {
+            if menu.style_info {
+                // Leave room for the complete description on the smallest screen.
+                lines.truncate(2);
+            } else {
+                // Keep the picker and its footer visible even with many active effects.
+                lines.truncate(usize::from(rows).saturating_sub(14));
+                lines.push(self.paint(
+                    AMBER,
+                    line(tr(
+                        "무술 선택   [F1] 자세한 정보",
+                        "Select a style.   Press [F1] for more info.",
+                    )),
+                ));
+                let stats = world
+                    .controlled_companion()
+                    .map(|body| body.stats)
+                    .or_else(|| world.effective_attributes())
+                    .or_else(|| game.character().map(|p| p.stats));
+                if let Some(st) = stats {
+                    let summary = if self.language.korean() {
+                        format!(
+                            "근력: {}, 민첩: {}, 지각: {}, 지능: {}",
+                            st.strength, st.dexterity, st.perception, st.intelligence
+                        )
+                    } else {
+                        format!(
+                            "STR: {}, DEX: {}, PER: {}, INT: {}",
+                            st.strength, st.dexterity, st.perception, st.intelligence
+                        )
+                    };
+                    lines.push(line(&summary));
+                }
+                lines.push(line(&format!(
+                    "{} {:3}",
+                    tr("기본 맨손 피해:", "Base empty-handed damage:"),
+                    world.empty_hand_base_damage()
+                )));
+                lines.push(line(&format!(
+                    "{} {:4.1}",
+                    tr("유효 회피 수치:", "Effective dodge rating:"),
+                    world.effective_dodge()
+                )));
+            }
+        }
+        let mut description = Vec::new();
         let mut choices = Vec::new();
         let mut details = Vec::new();
         let help = match menu.page {
@@ -850,8 +875,12 @@ impl View {
                 }
             }
             Styles => {
-                let data = world.map().catalog();
-                choices.push(tr("무술없음", "No style").into());
+                let none = data.martial_style("style_none");
+                let label = none.map_or(tr("무술없음", "No style"), |s| {
+                    self.language.style_name(data, &s.id)
+                });
+                choices.push(label.to_owned());
+                let mut highlighted = none;
                 for s in world.known_styles() {
                     let style_label = self.language.style_name(data, &s.id);
                     choices.push(format!(
@@ -860,59 +889,92 @@ impl View {
                         s.techniques.len()
                     ));
                     if choices.len() == menu.index + 1 {
-                        if world.martial_conditions_enabled() && s.force_unarmed {
-                            details.push(
-                                tr("무기를 든 채 맨손 공격", "Fight unarmed while wielding").into(),
-                            );
-                        }
-                        if world.martial_techniques_enabled() {
-                            for (allowed, cbm, name) in [
-                                (
-                                    s.arm_block_with_bio_armor_arms,
-                                    "bio_armor_arms",
-                                    tr("팔 장갑", "Arm plating"),
-                                ),
-                                (
-                                    s.leg_block_with_bio_armor_legs,
-                                    "bio_armor_legs",
-                                    tr("다리 장갑", "Leg plating"),
-                                ),
-                            ] {
-                                if allowed {
-                                    details.push(format!(
-                                        "{name} {}",
-                                        if world.has_bionic(cbm) {
-                                            tr("장착", "installed")
-                                        } else {
-                                            tr("필요", "needed")
-                                        }
-                                    ));
-                                }
-                            }
-                        }
-                        if let Some(level) = s.arm_block {
-                            details.push(format!("{} {level}", tr("팔 막기", "Arm block")));
-                        }
-                        if let Some(level) = s.leg_block {
-                            details.push(format!("{} {level}", tr("다리 막기", "Leg block")));
-                        }
-                        if !s.description.is_empty() {
-                            let desc = self.language.creation_description(
-                                "style",
-                                &s.description,
-                                s.description_context.as_deref(),
-                                false,
-                            );
-                            if !desc.is_empty() {
-                                details.push(desc);
+                        highlighted = Some(s);
+                    }
+                }
+                if let Some(s) = highlighted {
+                    let desc = self.language.creation_description(
+                        "style",
+                        &s.description,
+                        s.description_context.as_deref(),
+                        false,
+                    );
+                    description
+                        .extend(desc.lines().flat_map(|row| super::panels::wrap(row, width)));
+                    if world.martial_conditions_enabled() && s.force_unarmed {
+                        details.push(
+                            tr("무기를 든 채 맨손 공격", "Fight unarmed while wielding").into(),
+                        );
+                    }
+                    if world.martial_techniques_enabled() {
+                        for (allowed, cbm, name) in [
+                            (
+                                s.arm_block_with_bio_armor_arms,
+                                "bio_armor_arms",
+                                tr("팔 장갑", "Arm plating"),
+                            ),
+                            (
+                                s.leg_block_with_bio_armor_legs,
+                                "bio_armor_legs",
+                                tr("다리 장갑", "Leg plating"),
+                            ),
+                        ] {
+                            if allowed {
+                                details.push(format!(
+                                    "{name} {}",
+                                    if world.has_bionic(cbm) {
+                                        tr("장착", "installed")
+                                    } else {
+                                        tr("필요", "needed")
+                                    }
+                                ));
                             }
                         }
                     }
+                    if let Some(level) = s.arm_block.filter(|&n| n <= 10) {
+                        details.push(format!("{} {level}", tr("팔 막기", "Arm block")));
+                    }
+                    if let Some(level) = s.leg_block.filter(|&n| n <= 10) {
+                        details.push(format!("{} {level}", tr("다리 막기", "Leg block")));
+                    }
+                    if menu.style_info {
+                        let techniques = s
+                            .techniques
+                            .iter()
+                            .filter_map(|id| data.technique(id))
+                            .filter(|t| !t.name.is_empty() && t.name != t.id)
+                            .map(|t| self.language.technique_name(data, &t.id))
+                            .collect::<Vec<_>>();
+                        if !techniques.is_empty() {
+                            let names =
+                                format!("{}   {}", tr("기술", "Techniques"), techniques.join(", "));
+                            description.extend(super::panels::wrap(&names, width));
+                        }
+                    }
                 }
-                tr(
-                    ". 무술 선택 · 변경 시 공격 기술 초기화",
-                    ". select style and reset the active attack",
-                )
+                if menu.style_info {
+                    lines.push(self.paint(
+                        AMBER,
+                        line(&format!(
+                            "{}   {}",
+                            tr("무술 정보", "Style details"),
+                            choices[menu.index]
+                        )),
+                    ));
+                    description.extend(super::panels::wrap(tr(
+                        "맨손 유지를 켜면 직접 지시해야만 손에 물건을 듭니다.",
+                        "Keep hands free prevents wielding items unless you explicitly choose to.",
+                    ), width));
+                    tr(
+                        "F1 / Esc / Enter 무술 목록으로",
+                        "F1 / Esc / Enter return to styles",
+                    )
+                } else {
+                    tr(
+                        ". 무술 선택 · 변경 시 공격 기술 초기화",
+                        ". select style and reset the active attack",
+                    )
+                }
             }
             Techniques => {
                 let data = world.map().catalog();
@@ -1246,27 +1308,43 @@ impl View {
             }
         };
         let count = choices.len();
-        lines.push(self.paint(
-            DIM,
-            line(&format!(
-                "{} {}/{}",
-                tr("선택", "Selection"),
-                if count == 0 { 0 } else { menu.index + 1 },
-                count
-            )),
-        ));
+        let selection = format!(
+            "{} {}/{}",
+            tr("선택", "Selection"),
+            if count == 0 { 0 } else { menu.index + 1 },
+            count
+        );
+        if menu.page == Styles {
+            let hands = if world.keep_hands_free() {
+                tr("맨손 유지 (켜짐)", "Keep hands free (on)")
+            } else {
+                tr("맨손 유지 (꺼짐)", "Keep hands free (off)")
+            };
+            lines.push(self.paint(MINT, line(&format!("h {hands}     {selection}"))));
+        } else {
+            lines.push(self.paint(DIM, line(&selection)));
+        }
         let full = matches!(menu.page, Threats | Effects)
             || menu.page == Techniques && world.martial_selection_enabled();
         // Each line about a body needs its own row.
         let bodies = menu.page == Corpses && world.yields_enabled();
-        let details = if full {
+        let details = if menu.page == Styles {
+            let mut summary = technique_details(&details, width);
+            summary.extend(description);
+            // The surrounding HUD and footer each take three rows. Reserve
+            // a highlighted choice on the picker, and all other space for F1.
+            let reserved =
+                6 + lines.len() + usize::from(menu.blocked) + usize::from(!menu.style_info);
+            summary.truncate(usize::from(rows).saturating_sub(reserved));
+            summary
+        } else if full {
             technique_details(&details, width)
         } else if bodies {
             details
         } else {
             details.chunks(2).take(2).map(|p| p.join("   ")).collect()
         };
-        let page = if full {
+        let page = if full || menu.page == Styles {
             // The HUD and footer each use three rows.
             let reserved = 6 + lines.len() + details.len() + usize::from(menu.blocked);
             usize::from(rows).saturating_sub(reserved).max(1)
@@ -1275,7 +1353,7 @@ impl View {
         };
         if choices.is_empty() {
             lines.push(line(tr("선택할 대상이 없습니다.", "No eligible entries.")));
-        } else {
+        } else if !menu.style_info {
             for (i, label) in choices
                 .iter()
                 .enumerate()

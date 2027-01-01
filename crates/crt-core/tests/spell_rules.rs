@@ -937,6 +937,51 @@ fn a_storm_aims_by_itself() {
     assert!(lines.len() > 10);
 }
 
+/// An empty-handed caster can opt out of wielding a conjured weapon.
+/// Restore that preference before the spell, then wield the same copy by hand.
+#[test]
+fn keep_hands_free_skips_only_automatic_wielding() {
+    let trial = Trial {
+        data: data(),
+        intelligence: 20,
+        ..Trial::default()
+    };
+    let start = || {
+        let mut w = trial.game(&["vicious_tentacle"]);
+        w.enable_martial_arts(0, &[]).unwrap();
+        w
+    };
+    for enabled in [false, true] {
+        let mut w = start();
+        assert!(!w.keep_hands_free());
+        w.set_keep_hands_free(enabled).unwrap();
+        let mut w = resumed(start(), &w);
+        assert_eq!(w.keep_hands_free(), enabled);
+        assert!((0..200).any(|_| {
+            if w.mana() < 600 {
+                w.advance_time(600_000).unwrap();
+            }
+            w.cast_spell("vicious_tentacle", w.player())
+                .unwrap()
+                .success
+        }));
+        let whip = w
+            .instances()
+            .find(|item| w.item_id(item.kind) == "tentacle_whip")
+            .unwrap();
+        assert!(whip.position.is_none());
+        assert!(w.conjuration(whip.id).is_some());
+        assert_eq!(w.weapon_instance(), (!enabled).then_some(whip.id));
+        if enabled {
+            assert_eq!(
+                w.apply(crt_core::Action::ToggleInstance(whip.id)),
+                crt_core::Outcome::Wielded(whip.kind)
+            );
+        }
+        assert_eq!(w.weapon_instance(), Some(whip.id));
+    }
+}
+
 /// The tentacle takes the free hands and lasts 7500 turns. A fist of stone
 /// finds them full and goes to the pack for 4000 turns. Both end on time, and
 /// the world records the turn of each, however long the waits are.
