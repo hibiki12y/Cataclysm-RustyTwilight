@@ -376,10 +376,15 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
         .iter()
         .enumerate()
         .filter_map(|(i, p)| {
-            let def = &data.parts()[&p.part];
+            let def = data.part_def(p);
+            if p.hp == 0 || !def.has_flag("FUNNEL") {
+                return None;
+            }
             let at = v.position(p.offset)?;
-            let open = world.zone_map(&sky)?.outdoors(at);
-            (p.hp > 0 && open && def.has_flag("FUNNEL")).then_some((i, p.offset, def.size_ml))
+            world
+                .zone_map(&sky)?
+                .outdoors(at)
+                .then_some((i, p.offset, def.size_ml))
         })
         .collect::<Vec<_>>();
     let weight = items.item_definition("water").map(|d| d.weight_for(1));

@@ -322,7 +322,7 @@ impl World<'_> {
         actor: &Monster<'_>,
         sight: u16,
     ) -> Vec<(u16, usize, usize)> {
-        let mine = self.faction_of(actor);
+        let rival = self.map.catalog().rival_factions(self.faction_of(actor));
         let ridden = self.ridden_slot();
         let mut found: Vec<_> = self
             .zombies
@@ -332,16 +332,12 @@ impl World<'_> {
                 if m.spawn_index == actor.spawn_index || Some(m.spawn_index) == ridden {
                     return None;
                 }
-                let gap = self.distance_to(actor.position, m.position);
-                if !(1..=sight).contains(&gap) {
+                if !rival(self.faction_of(m)) {
                     return None;
                 }
-                if !matches!(
-                    self.map
-                        .catalog()
-                        .faction_relation(mine, self.faction_of(m)),
-                    FactionRelation::ByMood | FactionRelation::Hate
-                ) || (self.residents_hunted() && !self.may_be_hunted(m))
+                let gap = self.distance_to(actor.position, m.position);
+                if !(1..=sight).contains(&gap)
+                    || (self.residents_hunted() && !self.may_be_hunted(m))
                     || (m.on_survivors_side() && !self.pets_hunted())
                 {
                     return None;

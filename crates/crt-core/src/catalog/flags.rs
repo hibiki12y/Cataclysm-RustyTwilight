@@ -459,6 +459,8 @@ impl PartFlags {
     pub(crate) const ANY_LIGHT: u64 = 1 << 61;
     /// Synthetic bit set for `ROTOR`, `WING`, or `BALLOON` (BN `has_lift`).
     pub(crate) const ANY_LIFT: u64 = 1 << 62;
+    /// Sources that can charge a parked vehicle without a switch or an engine.
+    pub(crate) const PASSIVE_POWER: u64 = 1 << 63;
 
     #[inline]
     pub(crate) fn bit(name: &str) -> u64 {
@@ -540,7 +542,14 @@ impl PartFlags {
             } else {
                 0
             };
-            acc | Self::bit(name) | light | lift
+            let power = if matches!(name.as_str(), "WIND_TURBINE" | "WATER_WHEEL" | "PERPETUAL")
+                || cfg!(test) && name == "DRILL_DYNAMO"
+            {
+                Self::PASSIVE_POWER
+            } else {
+                0
+            };
+            acc | Self::bit(name) | light | lift | power
         }))
     }
 
@@ -823,6 +832,11 @@ mod tests {
         assert_eq!(PartFlags::bit("UNKNOWN_PART_FLAG"), 0);
         assert_eq!(PartFlags::bit("ANY_LIGHT"), 0);
         assert_eq!(PartFlags::bit("ANY_LIFT"), 0);
+        assert_eq!(PartFlags::bit("PASSIVE_POWER"), 0);
+        for flag in ["WIND_TURBINE", "WATER_WHEEL", "PERPETUAL"] {
+            let set = BTreeSet::from([flag.to_owned()]);
+            assert!(PartFlags::from_names(&set).has(PartFlags::PASSIVE_POWER));
+        }
         for lift in ["ROTOR", "WING", "BALLOON"] {
             let set: BTreeSet<String> = [lift.to_owned()].into_iter().collect();
             assert!(

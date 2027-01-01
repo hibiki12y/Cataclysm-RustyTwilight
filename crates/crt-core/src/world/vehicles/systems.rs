@@ -13,6 +13,8 @@
 //! - State that belongs to one part goes in [`PartSystems`]. It then moves
 //!   with the part when another part is removed and all later indices shift.
 //! - Empty state stays out of the snapshot.
+//! - Include a new load or source in the idle check in `Vehicle::needs_power_tick`.
+//!   It must still run when a parked vehicle changes its battery independently.
 use super::{BrokenPart, State, Vehicle, VehicleCatalog, VehicleReport, World};
 use crate::{world::gates, Map, Point, Wave};
 use anyhow::{ensure, Context, Result};
@@ -275,6 +277,34 @@ pub struct PartSystems {
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
+}
+
+impl Vehicle {
+    /// Test the switches and possible generators in one pass. Recheck on each
+    /// tick so a repair, a blackout or a changed mount needs no cache invalidation.
+    pub(super) fn needs_power_tick(&self, data: &VehicleCatalog) -> bool {
+        use crate::catalog::flags::PartFlags;
+        #[cfg(test)]
+        if self.systems.drill.is_some() {
+            return true;
+        }
+        self.engine_on
+            || self.lights_on
+            || !self.cooling_parts.is_empty()
+            || self.systems.autopilot.is_some()
+            || self.parts.iter().any(|p| {
+                let switches = &p.systems;
+                switches.noise.is_some()
+                    || switches.lit.is_some()
+                    || switches.comfort_on
+                    || switches.farming
+                    || switches.generator.on
+                    || data
+                        .part_def(p)
+                        .flag_bits
+                        .has(PartFlags::SOLAR_PANEL | PartFlags::PASSIVE_POWER)
+            })
+    }
 }
 
 impl VehicleSystems {

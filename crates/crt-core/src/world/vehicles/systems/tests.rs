@@ -35,10 +35,18 @@ pub(in crate::world::vehicles) struct Drill {
     aims: Vec<(u32, usize)>,
 }
 
-/// A row that fills in nothing changes nothing for the rows after it.
+thread_local! {
+    static POWER_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A row with no draw counts visits to the power hooks.
 pub(in crate::world::vehicles) const IDLE: System = System {
     name: "idle",
     wave: 2,
+    load: |_, _| {
+        POWER_CHECKS.with(|checks| checks.set(checks.get() + 1));
+        0
+    },
     ..System::NONE
 };
 
@@ -356,6 +364,28 @@ fn a_save_must_explain_the_state_of_a_system() {
         vehicle.pointer_mut(parent).unwrap()[key] = value;
         assert!(load(fresh(), &bad).is_err(), "{place}");
     }
+}
+
+/// An idle cart needs no power scans during a long wait. Count the calls
+/// over sixty separate turns, then switch on a load and check its charge.
+#[test]
+fn idle_cart_skips_power_hooks_until_a_load_starts() {
+    let mut w = shore(Some(Wave::CURRENT), 1);
+    w.spawn_vehicle("cart", p(5, 5), East, 100).unwrap();
+    let charge = w.vehicle(1).unwrap().battery_j;
+    POWER_CHECKS.with(|checks| checks.set(0));
+    for _ in 0..60 {
+        w.advance_time(MOVES_PER_TURN).unwrap();
+    }
+    assert_eq!(POWER_CHECKS.with(std::cell::Cell::get), 0);
+    assert_eq!(w.vehicle(1).unwrap().battery_j, charge);
+    w.vehicle_mut(1).systems.drill = Some(Drill {
+        on: true,
+        ..Drill::default()
+    });
+    w.advance_time(MOVES_PER_TURN).unwrap();
+    assert_eq!(POWER_CHECKS.with(std::cell::Cell::get), 1);
+    assert_eq!(w.vehicle(1).unwrap().battery_j, charge - 30);
 }
 
 /// The dynamo gives 0, 100 and 10 watts in turn, one minute each, and the
