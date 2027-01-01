@@ -67,7 +67,9 @@ def verify(stage):
 
 def resume(run):
     for stage, report in run.initial.items():
-        moved = run.play("driven", ["--load", stage], "5" if "moving" in stage else "w")
+        # From rest, set a one-tile target and drive for one turn.
+        keys = "5" if "moving" in stage else "w."
+        moved = run.play("driven", ["--load", stage], keys)
         x, y, z = report["bn_import"]["current_position"]
         check(
             moved["bn_import"]["current_position"] == [x + 1, y, z]

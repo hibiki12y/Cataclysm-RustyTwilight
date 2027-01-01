@@ -59,6 +59,9 @@
   restore nested settings and leave batch workers and other threads unchanged.
 - When changing autopilot, check the boarded, nearby and remote cases after
   reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
+- With cruise on, `w` changes the target without advancing time. Replay
+  `w.` to drive one turn. In the browser, `5` drives and Space brakes.
+  Check the speed and target before and after the first turn.
 - For non-surface starts, check `projected_start_maps` and the actual floor, travel in both
   directions, and resume an older checkpoint. Keep the ordinary basement count independent
   of buildings. Run `all_linked_starts` and `all_expedition_locations` with `--ignored`.

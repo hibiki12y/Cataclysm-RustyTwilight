@@ -13,6 +13,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(super) struct Motion {
     pub pivot: Option<Vec<i16>>,
     pub engine_on: bool,
+    /// A disabled BN switch still has a remembered target. Only new
+    /// rules carry it from the map reader into the saved vehicle links.
+    #[serde(skip)]
+    pub paused_cruise: Option<i32>,
     pub velocity: i32,
     pub skidding: bool,
     pub falling: bool,

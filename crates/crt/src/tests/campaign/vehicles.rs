@@ -625,7 +625,7 @@ fn at_a_tandem(rules: CampaignRules) -> Session<'static> {
 fn a_rider_walks_and_takes_the_wheel_by_keys() {
     let mut game = at_a_tandem(CampaignRules::default());
     let start = game.mission.clone();
-    game.replay("$b$e$w$w").unwrap();
+    game.replay("$b$e$w$w..").unwrap();
     assert_eq!(game.mission.world.vehicle(1).unwrap().speed, 2);
     let before = game.mission.world.elapsed_moves();
     game.replay("$0").unwrap();

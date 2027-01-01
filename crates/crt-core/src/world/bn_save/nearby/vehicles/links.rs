@@ -82,6 +82,7 @@ pub(super) fn read(
     let cruise_velocity = if raw.cruise_on.unwrap_or(true) {
         raw.cruise_velocity
     } else {
+        parked.motion.paused_cruise = Some(raw.cruise_velocity);
         0
     };
     if raw.is_following || raw.is_patrolling || cruise_velocity != 0 {
@@ -94,6 +95,7 @@ pub(super) fn read(
                 .and_then(|n| u16::try_from(n).ok())
                 .unwrap_or(0),
             cruise_velocity,
+            cruise_off: false,
         });
     }
     parked.tow_point = raw.other_tow_point.filter(|&p| p != [0; 3]);
@@ -140,6 +142,7 @@ impl Nearby {
     pub(in crate::world::bn_save::nearby) fn join_vehicle_links(
         &mut self,
         corner: [i32; 2],
+        keep_cruise_switch: bool,
         inventory: &mut Inventory<'_>,
     ) -> Result<()> {
         let data = inventory.data.vehicle_catalog()?;
@@ -169,6 +172,11 @@ impl Nearby {
             }
         }
         for (i, car) in self.fleet.iter_mut().enumerate() {
+            if let Some(velocity) = car.motion.paused_cruise.filter(|_| keep_cruise_switch) {
+                let a = car.links.autopilot.get_or_insert_with(Default::default);
+                a.cruise_off = true;
+                a.cruise_velocity = velocity;
+            }
             if car.links.cable.is_some() && !tied[i] {
                 car.links.loose = true;
                 inventory.warnings.insert(

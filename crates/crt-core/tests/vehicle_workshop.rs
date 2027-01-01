@@ -185,6 +185,27 @@ fn every_unfold_item_builds_its_vehicle() {
     }
 }
 
+/// A disabled switch must not make a folded vehicle impossible to load.
+#[test]
+fn a_folded_bicycle_keeps_its_paused_cruise_switch() {
+    let mut w = new();
+    let item = drop_item(&mut w, "folding_bicycle");
+    let at = p(10, 10);
+    let (bike, _) = w.unfold_item(item, at).unwrap();
+    w.set_vehicle_cruise(bike, Some(2)).unwrap();
+    w.toggle_vehicle_cruise(bike).unwrap();
+    let packed = w.fold_vehicle(bike).unwrap().produced[0];
+    let mut w = resume(new(), &w);
+    w.unfold_item(packed, at).unwrap();
+    assert_eq!(w.vehicle_cruise(bike), None);
+    w.toggle_vehicle_cruise(bike).unwrap();
+    assert_eq!(w.vehicle_cruise(bike), Some(2));
+    let packed = w.fold_vehicle(bike).unwrap().produced[0];
+    let mut w = resume(new(), &w);
+    w.unfold_item(packed, at).unwrap();
+    assert_eq!(w.vehicle_cruise(bike), Some(0));
+}
+
 /// What: a vehicle folded back into its item keeps damage and charge, and its
 /// cargo lands on the ground as in BN `fold_up`. Why: acceptance 3. How: damage
 /// and load a folding bicycle, fold, save, unfold; fold a used drone too.

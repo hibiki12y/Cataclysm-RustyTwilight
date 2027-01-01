@@ -595,13 +595,13 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "reach",
             text: ["도로 끝 우편함까지 몰기", "Drive to the mailbox at the end of the road"],
             how: [
-                "지도에서 바로 화살표(대각선 7/9/1/3 또는 y/u/b/n 포함)로 가속·조향하고, <press_pause>(또는 5)로 속도를 유지하며 굴러가세요. 멈출 때는 Space 또는 ↓ 키를 쓰세요.",
-                "Drive directly on the map with arrows (diagonals 7/9/1/3 or y/u/b/n). Press <press_pause> (or 5) to coast, and Space or ↓ to slow down.",
+                "↑/↓로 목표 속도를 정하고 <press_pause>로 한 턴씩 달리세요. ←/→로 방향을 틉니다. 대각선(7/9/1/3 또는 y/u/b/n)은 속도와 방향을 함께 바꿉니다. Space로 제동하세요.",
+                "Set your target speed with ↑/↓. Press <press_pause> to drive one turn. Steer with ←/→, or use diagonals (7/9/1/3 or y/u/b/n) to change both. Brake with Space.",
             ],
             hints: [
                 [
-                    "오른쪽 끝까지 직진 도로입니다. 속도를 줄이려면 Space(핸드 브레이크)나 아래쪽 화살표를 누르세요.",
-                    "The road runs straight east. Press Space (handbrake) or the down arrow to slow down.",
+                    "도로는 동쪽으로 곧게 뻗어 있습니다. ↑를 두 번 누른 뒤 <press_pause>를 누르면 목표 속도까지 차츰 빨라집니다.",
+                    "The road runs straight east. Press ↑ twice, then keep pressing <press_pause> to accelerate to the target.",
                 ],
                 [
                     "표시된 우편함 부근까지 동쪽으로 운전하세요.",
@@ -617,8 +617,8 @@ pub(super) const DRIVE: Chapter = Chapter {
             id: "park",
             text: ["차를 세우고 내리기", "Stop the car and get out"],
             how: [
-                "Space 또는 ↓ 키로 속도를 0까지 줄인 뒤, <press_control_vehicle> 메뉴에서 s(운전 중지)를 고르면 시동을 끄고 운전대를 놓습니다. 그다음 아무 방향 키로 내리세요.",
-                "Slow to 0 with Space or ↓, then press <press_control_vehicle> and choose s (Stop driving) to shut off the engine and let go. Step off with any direction key.",
+                "Space로 제동하거나 ↓로 목표 속도를 0으로 맞추고 <press_pause>로 정차하세요. <press_control_vehicle> 메뉴에서 s(운전 중지)를 고른 뒤 방향 키로 내리세요.",
+                "Brake with Space or set the target to 0 with ↓ and press <press_pause> until stopped. Open <press_control_vehicle>, choose s (Stop driving), then step out with a direction key.",
             ],
             hints: [
                 [

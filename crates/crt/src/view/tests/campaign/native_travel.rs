@@ -174,7 +174,7 @@ fn native_transport_vehicle_uses_the_current_lane_and_clears_the_walking_guide()
         .unwrap();
     s.replay("g").unwrap();
     assert_eq!(s.guide_exit, Some(Direction::East));
-    s.replay("$b$ew").unwrap();
+    s.replay("$b$ew.").unwrap();
     assert!(!s.guide && s.guide_exit.is_none() && s.guide_stair.is_none());
     // A driver cannot start sleeping from the map.
     assert!(s.open_panel("sleep").is_err());
