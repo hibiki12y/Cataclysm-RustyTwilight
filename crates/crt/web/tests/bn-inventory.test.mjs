@@ -159,15 +159,19 @@ test('imported item windows select a physical row without acting on it', t => {
   }
 });
 
-// Selecting a row never invokes its action. Check the exact decimal id,
-// page offset, choice labels and uppercase Read command after opening it.
+// Show the page position and keep physical ids out of player-facing labels.
+// A tap selects that copy without invoking its action, even past 2^53.
 test('inventory shows a bounded page and sends the physical pick before any action', t => {
   const { modal, sent, show } = inventoryPanel(t);
   show(snapshot);
   assert.match(modal.textContent, /5\/5.*Category mode.*BOOKS/);
   const row = modal.all('inventory-row')[0];
   assert.equal(row.attributes['aria-current'], 'true');
-  assert(row.textContent.includes('#' + id));
+  assert(!modal.textContent.includes(id));
+  assert.equal(row.children[0].textContent, '5');
+  assert.equal(modal.all('inventory-source')[0].textContent, 'Carried  /  BOOKS');
+  assert(!row.attributes['aria-label'].includes(id));
+  assert.equal(row.title, row.attributes['aria-label']);
   assert.match(row.textContent, /★ \[A\] Book.*1.25 kg.*500 ml/);
   assert.match(modal.textContent, /Material: PaperVolume: 0\.250 LA manual\.Not equipped/);
   assert.equal(modal.all('bn-fg-yellow').at(-1).textContent, '0.250');
@@ -182,6 +186,8 @@ test('inventory shows a bounded page and sends the physical pick before any acti
     screen: { notice: [{ text: '읽을 수 없습니다.' }] },
   }, 'ko');
   assert.equal(modal.all('inventory-row').length, 34);
+  assert.equal(modal.all('inventory-detail')[0].dataset.item, id);
+  assert(!modal.textContent.includes(id));
   assert.equal(modal.all('inventory-primary').length, 0);
   assert.match(modal.textContent, /읽을 수 없습니다\..*읽기/);
   const action = modal.all('inventory-action')[0];
@@ -317,6 +323,7 @@ test('the drop list has a column with the chosen items', t => {
   const column = modal.all('inventory-chosen')[0];
   assert.deepEqual(column.children.map(line => line.textContent), ['ITEMS TO DROP', '3 of 9 nail', '\\ rock']);
   assert.deepEqual(modal.all('inventory-bn-mark').map(mark => mark.textContent), ['# ', '- ']);
+  assert.deepEqual(modal.all('inventory-row').map(row => row.children[0].textContent), ['1', '2']);
   // The name of a line of drops has its copies, so a pack shows its nails once.
   const pack = { ...row('5', 'nail', 0, 9), quantity: '9' };
   assert.match(modal.all('inventory-capacity')[0].textContent, /1\.0\/30\.0/);

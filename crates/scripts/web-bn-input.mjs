@@ -1521,6 +1521,16 @@ async function checkInventoryKeys(page, messages) {
   await rows.nth(1).click();
   await sheet.locator('.inventory-detail .inventory-name').filter({ hasText: second.name }).waitFor({ state: 'attached' });
   assert.equal(state().inventory.selected, 1);
+  // The phone shows the card below the rows. A wider phone also shows
+  // the position column. Neither should print the item's physical id.
+  const wide = page.viewportSize();
+  for (const width of [390, 520]) {
+    await page.setViewportSize({ width, height: 844 });
+    await sheet.locator('.inventory-source').waitFor();
+    assert.equal(await sheet.locator('.inventory-name').innerText(), second.name);
+    assert.doesNotMatch(await sheet.innerText(), /#\d+/);
+  }
+  await page.setViewportSize(wide);
   await press('Enter');
   const choices = sheet.locator('.inventory-action');
   await choices.first().waitFor();
