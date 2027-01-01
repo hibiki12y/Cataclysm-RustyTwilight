@@ -108,17 +108,19 @@ async function play(visitor, begin, scenario, owner = null) {
   return result;
 }
 
-// R opens a draft. Cancelling it and previewing a custom survivor must
-// neither set a cookie nor allocate a guest's private directory.
+// R and U both open world setup first. Accept the default world. Cancelling a
+// roll and previewing a custom survivor must leave guest storage and cookies empty.
 async function customize(visitor, saves) {
   const { page, starts } = visitor;
   await page.evaluate(() => { Math.random = () => 0.42; });
   await page.keyboard.press('r');
+  await page.locator('#wd-next').click();
   await page.locator('#cg-next:enabled').waitFor();
   await page.fill('#cg-name', '미리보기');
   await page.locator('#cg-close').click();
   await page.locator('#cg-discard-yes').click();
   await page.keyboard.press('u');
+  await page.locator('#wd-next').click();
   await page.locator('[data-id=free] .cg-pick').click();
   await page.locator('#cg-tab-scenario').click();
   await page.locator('[data-id=infected] .cg-pick').click();

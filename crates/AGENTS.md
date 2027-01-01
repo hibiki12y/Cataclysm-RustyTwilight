@@ -397,10 +397,11 @@
   Record dynamic monster births and reload both before and after a kill.
 - Compare the New Game keys with `src/main_menu.cpp` and `src/newcharacter.cpp`
   in the [archived BN source](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69).
-  R opens the rolled character for editing. D and O enter play directly when
-  the slot is empty. Cancel a delayed roll, check an existing save and repeat
-  in both lobby configurations. The public guest service must start without
-  a login. An unsigned player in the account lobby must confirm after login.
+  In both lobbies, accept the world with `#wd-next` after R or U. R then opens
+  the rolled character for editing. D and O enter play directly when the slot
+  is empty. Cancel a delayed roll and check an existing save in both lobbies.
+  The public guest service must start without a login. An unsigned player in
+  the account lobby must confirm after login.
   Check that a fifth guest character cannot replace any of the first four.
   Make sure the browser can resume those characters and delete the session.
   Previews omit the name. Check it in the overview and the first checkpoint.
