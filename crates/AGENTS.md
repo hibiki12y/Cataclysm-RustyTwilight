@@ -1504,6 +1504,8 @@
 - For Nearby work, check the interruption question for every job ID of
   the activity, including batch jobs. Test a disabled hostile warning and
   an enabled one from the same start. Keep progress when work resumes.
+  Compare the final salvage time with the world clock across every ignored
+  warning, including cuts that span multiple items.
 - Exercise salvage on a lifecycle-only map too. A recovered magazine
   can hold rounds without player shooting controls. Reload a loose stack
   larger than its default pack and a half-full detached magazine. Keep

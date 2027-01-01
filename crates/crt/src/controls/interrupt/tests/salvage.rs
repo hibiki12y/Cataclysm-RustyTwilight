@@ -56,6 +56,18 @@ fn work(table: &mut Table, game: &mut Session<'static>, row: u64) {
     );
 }
 
+/// A completion message must count the whole cut, including the turns
+/// spent working before an interruption and after the player chose Ignore.
+fn check_time(game: &Session, started: u64) {
+    let elapsed = game.mission.world.elapsed_moves() - started;
+    let time = format!("  {}s", crate::view::seconds(elapsed));
+    let report = game.report.as_ref().unwrap();
+    for language in [Language::En, Language::Ko] {
+        let text = report.text(language);
+        assert!(text.ends_with(&time), "{text} should end in {time}");
+    }
+}
+
 /// With both hostile warnings off, the seed 10 burglar must get past the
 /// first two seconds of salvage and still see any attack that follows (#383).
 #[test]
@@ -124,6 +136,7 @@ fn salvage_resumes_after_a_hostile_warning() {
     assert!(game.scenario_controls.ignored_distractions.is_empty());
     assert_eq!(game.mission.world.current_work(), None);
     assert!(game.mission.world.instance(kit).is_none());
+    check_time(&game, paused.started);
     copy.replay(game.commands()).unwrap();
     assert_same(&game, &copy, "resumed salvage");
 }
@@ -144,6 +157,7 @@ fn ignore_covers_the_whole_salvage_queue() {
         });
     }
     books::watch(world);
+    let started = world.elapsed_moves();
     let row = world
         .nearby_offers()
         .into_iter()
@@ -158,6 +172,7 @@ fn ignore_covers_the_whole_salvage_queue() {
         .ends_with(" Stop salvaging?"));
     table.press(Input::Char('i'), &mut game);
     assert_eq!(game.scenario_controls.interrupted, None);
+    check_time(&game, started);
     assert!(ids
         .iter()
         .all(|&id| game.mission.world.instance(id).is_none()));
