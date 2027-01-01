@@ -471,6 +471,7 @@ impl World<'_> {
             if v.folded_item.is_some()
                 || linked.contains(&v.id)
                 || cables.is_some_and(|c| c.members(v.id).is_some())
+                || !v.needs_power_tick(data)
             {
                 continue;
             }

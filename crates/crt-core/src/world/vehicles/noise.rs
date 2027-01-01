@@ -508,8 +508,10 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
     let second = u64::from(MOVES_PER_TURN);
     for now in start / second + 1..=world.elapsed_moves / second {
         let Some(v) = world.vehicle(id) else { return };
-        let sounding = v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some());
-        if !sounding || !world.is_heard(v) || world.hp == 0 {
+        if world.hp == 0
+            || !world.is_heard(v)
+            || !(v.engine_on || v.parts.iter().any(|p| p.systems.noise.is_some()))
+        {
             return;
         }
         let Some(data) = world.noise_data().cloned() else {

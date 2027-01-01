@@ -1076,14 +1076,11 @@ impl World<'_> {
         // target so far becomes the target, and one rated within 5 counts.
         let weak = anger_at("PLAYER_WEAK");
         let ridden = self.ridden_slot();
+        let rival = self.map.catalog().rival_factions(&def.default_faction);
         for (i, other) in self.zombies.iter().enumerate() {
             let Some(kind) = self.kind_definition(i).filter(|_| i != index) else {
                 continue;
             };
-            let d = self.distance_to(at, other.position);
-            if d > sight {
-                continue;
-            }
             // BN files a pet and a ridden animal with the faction of the player.
             let theirs = ridden == Some(other.spawn_index) || other.on_survivors_side();
             let side = if theirs {
@@ -1091,12 +1088,11 @@ impl World<'_> {
             } else {
                 &kind.default_faction
             };
-            if !matches!(
-                self.map
-                    .catalog()
-                    .faction_relation(&def.default_faction, side),
-                FactionRelation::ByMood | FactionRelation::Hate
-            ) {
+            if !rival(side) {
+                continue;
+            }
+            let d = self.distance_to(at, other.position);
+            if d > sight {
                 continue;
             }
             let rating = rules::rating(d, smart.then(|| self.power_towards(i, kind, index)));

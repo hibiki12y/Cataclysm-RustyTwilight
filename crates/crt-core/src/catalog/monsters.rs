@@ -577,6 +577,19 @@ impl crate::Catalog {
         self.monsters.relations.between(source, target)
     }
 
+    /// A crowd often shares a faction. Resolve its relation to itself once
+    /// per search, including factions that fight their own kind.
+    pub(crate) fn rival_factions<'a>(&'a self, source: &'a str) -> impl Fn(&str) -> bool + 'a {
+        let rival = move |target: &str| {
+            matches!(
+                self.faction_relation(source, target),
+                FactionRelation::ByMood | FactionRelation::Hate
+            )
+        };
+        let own = rival(source);
+        move |target| if source == target { own } else { rival(target) }
+    }
+
     pub(crate) fn faction_rules(&self) -> u64 {
         self.monsters.relations.rules()
     }

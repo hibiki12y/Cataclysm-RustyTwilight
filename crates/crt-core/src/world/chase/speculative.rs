@@ -30,7 +30,6 @@ const PAR_MONSTER_THRESHOLD: usize = 64;
 const PAR_GRAIN: usize = 8;
 
 /// Sensing/pursuit proximity radius (tiles) used to gauge active monster workload.
-#[cfg(not(test))]
 const ACTIVE_WORK_RANGE: u16 = 40;
 
 /// Precondition key guarding a cached `sees_survivor` + `perceived_target` result.
@@ -186,26 +185,22 @@ impl World<'_> {
         if opts.threads <= 1 {
             return false;
         }
-        #[cfg(test)]
-        {
-            self.zombies.len() >= MONSTER_THRESHOLD
-        }
         #[cfg(not(test))]
-        {
-            if self.zombies.len() < PAR_MONSTER_THRESHOLD {
-                return false;
-            }
-            let active = self
-                .zombies
-                .iter()
-                .filter(|actor| {
-                    actor.last_seen.is_some()
-                        || actor.timers.state.route.is_some()
-                        || range(actor.position, self.player) <= ACTIVE_WORK_RANGE
-                })
-                .count();
-            active >= MONSTER_THRESHOLD
+        if self.zombies.len() < PAR_MONSTER_THRESHOLD {
+            return false;
         }
+        // Proximity alone includes whole flocks with no route to plan.
+        // Live sensing and movement still run in spawn order for every actor.
+        self.zombies
+            .iter()
+            .filter(|actor| {
+                actor.last_seen.is_some()
+                    || actor.timers.state.route.is_some()
+                    || range(actor.position, self.player) <= ACTIVE_WORK_RANGE
+                        && self.combat_attitude(actor) == MonsterAttitude::Attack
+            })
+            .nth(MONSTER_THRESHOLD - 1)
+            .is_some()
     }
 
     /// Precompute speculative sensing and route plans for eligible monsters in
@@ -617,6 +612,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A nearby flock with no pursuit must not launch workers every second
+    /// during sleep. Use as many quiet birds as a full-size siege.
+    #[test]
+    fn idle_flock_skips_speculative_workers() {
+        let (data, _, _) = test_catalogs();
+        let map: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".".repeat(24); 24], "fill_ter": "t_dirt"
+        }))
+        .unwrap();
+        let mut w = World::new(map.build(data).unwrap(), Point { x: 4, y: 4 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.set_parallel_options(Options::new(crate::parallel::PoolKind::Turn).with_threads(8));
+        for i in 0..80 {
+            w.spawn_monster(
+                Point {
+                    x: 23 - i % 20,
+                    y: 23 - i / 20,
+                },
+                "mon_turkey",
+            )
+            .unwrap();
+        }
+        assert!(!w.should_speculate_monsters());
     }
 
     /// What: `should_speculate_monsters()` stays false at `threads == 1` and on
