@@ -1,7 +1,7 @@
 //! BN `multicooker_iuse`: the menus of a portable multi cooker.
 
 use anyhow::{bail, Context, Result};
-use crt_core::{CookerNote, CookerState};
+use crt_core::{CookerNote, CookerState, CookerVision};
 
 use super::screens::{Page, Pick, Screen};
 use crate::{
@@ -22,7 +22,7 @@ pub(super) const SCREEN: Screen = Screen {
             ));
         }
         let low = world.cooker_state(item)? == CookerState::Idle { ready: false };
-        low.then(|| {
+        (low && !world.sees_cooker_visions(item)).then(|| {
             (
                 "배터리가 부족합니다.".to_owned(),
                 "Batteries are low.".to_owned(),
@@ -32,6 +32,46 @@ pub(super) const SCREEN: Screen = Screen {
     page,
     choose,
 };
+
+/// BN checks the screen only when applying the tool. Turning a page, looking
+/// at the list or restoring it must not roll a second vision.
+pub(super) fn look_at_screen(game: &mut Session, item: u64, page: u64) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let vision = world.look_at_cooker(item)?.context("no cooker vision")?;
+    let (tone, ko, en) = match vision {
+        CookerVision::Gaze => (
+            Tone::Plain,
+            "화면을 오래 들여다보면 화면도 당신을 들여다봅니다.",
+            "And when you gaze long into a screen, the screen also gazes into you.",
+        ),
+        CookerVision::Boiled => (
+            Tone::Danger, "멀티쿠커가 당신의 머리를 삶아 버렸습니다!", "The multi-cooker boiled your head!",
+        ),
+        CookerVision::Joke => (
+            Tone::Plain, "화면에 음담패설이 뜹니다. 이상한 유머 감각이군요.",
+            "The characters on the screen display an obscene joke.  Strange humor.",
+        ),
+        CookerVision::Poison => (
+            Tone::Warn, "정말요?! 멀티쿠커가 음식에 독을 타려고 해요!",
+            "Are you sure?!  the multi-cooker wants to poison your food!",
+        ),
+        CookerVision::Argument => (
+            Tone::Plain, "멀티쿠커가 음식 취향을 두고 말다툼을 겁니다. 상대하고 싶지 않습니다.",
+            "The multi-cooker argues with you about the taste preferences.  You don't want to deal with it.",
+        ),
+        CookerVision::RunsAway => (Tone::Warn, "멀티쿠커가 달아납니다!", "The multi-cooker runs away!"),
+        CookerVision::Surrounded => (
+            Tone::Info, "사나운 멀티쿠커들에게 둘러싸였습니다!", "You're surrounded by aggressive multi-cookers!",
+        ),
+        CookerVision::Clear => match world.cooker_state(item) {
+            Some(CookerState::Idle { ready: false }) => (Tone::Plain, "배터리가 부족합니다.", "Batteries are low."),
+            Some(_) => return Ok(Step::ChangedPage(page)),
+            None => return Ok(Step::Then(After::Map)),
+        },
+    };
+    game.tell(Message::new(tone, ko, en));
+    Ok(Step::Then(After::Map))
+}
 
 const START: u64 = 1;
 const STOP: u64 = 2;

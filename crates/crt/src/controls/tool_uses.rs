@@ -787,6 +787,9 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
         ensure!(matches!(deed, Deed::Act('.')), "no such action");
         allowed(world, screen, item)?;
         let page = page_row(item, action, 0).context("item out of range")?;
+        if action == "multicooker" && world.sees_cooker_visions(item) {
+            return cooker::look_at_screen(game, item, page);
+        }
         return Ok(Step::Page(page));
     }
     if matches!(tool.aim, Aim::Device) {

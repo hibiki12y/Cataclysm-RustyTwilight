@@ -788,7 +788,9 @@ impl<'a> World<'a> {
                     None
                 }
             }
-            UseRule::CastSpell(_) | UseRule::ConfigurePaint { .. } => None,
+            UseRule::CastSpell(_)
+            | UseRule::Multicooker { .. }
+            | UseRule::ConfigurePaint { .. } => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -1091,9 +1093,11 @@ impl<'a> World<'a> {
     pub(super) fn record_uses(&self, kind: Item, hash: &mut Fingerprint) -> Result<()> {
         for (key, action) in self.uses_of(kind).into_iter().flatten() {
             let usable = !matches!(action.rule, UseRule::Invalid(_));
-            // A firestarter has no line in the use menu, but a job reads it.
+            // A job can read actor parameters outside the ordinary use menu.
             let job = matches!(action.rule, UseRule::Firestarter(_))
-                && self.in_wave(gates::ITEMS_FIRESTARTING);
+                && self.in_wave(gates::ITEMS_FIRESTARTING)
+                || matches!(action.rule, UseRule::Multicooker { .. })
+                    && self.in_wave(gates::ITEMS_COOKER_VISIONS);
             // Skipping the late actions keeps the 0.210.0 saves that carry such
             // an item compatible with `item_rules`.
             // 0.257.0 shipped cast_spell before it was listed in LATE.
@@ -1318,6 +1322,32 @@ mod tests {
         for late in LATE {
             assert!(RULES.iter().any(|rule| rule.action == *late), "{late}");
         }
+    }
+
+    /// Changing a cooker's do_hallu setting affects only new campaigns.
+    /// Compare the item rules of two one-tile worlds before and after the gate.
+    #[test]
+    fn cooker_visions_bind_the_actor_only_when_enabled() {
+        let rules = |wave, enabled| {
+            let data = crate::Catalog::from_json(&serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"TOOL","id":"multi_cooker","name":"multi cooker","weight":"200 g","volume":"250 ml",
+                 "use_action":{"type":"multicooker","do_hallu":enabled}}
+            ]).to_string()).unwrap();
+            let spec: crate::MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"}))
+                    .unwrap();
+            let mut world =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+            world.enable_wave(wave).unwrap();
+            world
+                .give_starting_item(data.item_kind("multi_cooker").unwrap())
+                .unwrap();
+            world.item_rules().unwrap()
+        };
+        let previous = Wave::of_release("0.284.0").unwrap();
+        assert_eq!(rules(previous, false), rules(previous, true));
+        assert_ne!(rules(Wave::CURRENT, false), rules(Wave::CURRENT, true));
     }
 
     /// A carried caster first entered item_rules in 0.257.0. The same

@@ -11,6 +11,9 @@
   detour and an unavoidable crossing. Follow the eastern guide on seed
   212 with full shelter supplies, escapes from grabs and a return trip.
 
+- For a checkpoint test with an imported character, call `Start::prepare`,
+  `compat::activate` with the parsed save and `activate_start`. Otherwise the
+  checkpoint lacks the import it needs to rebuild the same starting world.
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
 - Keep helper functions in the parent module and one re-export per line in both

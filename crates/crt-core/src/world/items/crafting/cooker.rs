@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Item, World};
 use crate::{
     crafting::{Consumption, Recipe},
-    world::{items::inherited, Marks},
+    world::{chase::gait::Retreat, gates, items::inherited, suffer::stream, Marks},
     MOVES_PER_TURN,
 };
 
@@ -104,6 +104,20 @@ pub struct CookerChoice {
     pub possible: bool,
 }
 
+/// What the survivor sees on the portable cooker's screen. Even a clear
+/// screen costs the two seconds spent looking at it during a hallucination.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CookerVision {
+    Gaze,
+    Boiled,
+    Joke,
+    Poison,
+    Argument,
+    RunsAway,
+    Surrounded,
+    Clear,
+}
+
 /// How a request to the cooker ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CookerNote {
@@ -160,6 +174,73 @@ impl<'a> World<'a> {
         let id = self.item_id(used.kind);
         let model = MODELS.iter().find(|m| m.item == id);
         model.context("an unknown cooker")
+    }
+
+    /// The tool list may check availability without paying time or rolling.
+    pub fn sees_cooker_visions(&self, item: u64) -> bool {
+        self.in_wave(gates::ITEMS_COOKER_VISIONS)
+            && self.oxygen().is_none()
+            && (self.native_modifier_active("hallu") || self.visuals_active())
+            && self
+                .instance(item)
+                .and_then(|it| self.uses_of(it.kind))
+                .is_some_and(|uses| {
+                    uses.values()
+                        .any(|a| matches!(a.rule, crate::UseRule::Multicooker { do_hallu: true }))
+                })
+    }
+
+    /// BN multicooker_hallu precedes the battery check, including when
+    /// returning to a running job. Only opening the tool rolls the effect.
+    pub fn look_at_cooker(&mut self, item: u64) -> Result<Option<CookerVision>> {
+        self.cooker_model(item)?;
+        if !self.sees_cooker_visions(item) {
+            return Ok(None);
+        }
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let mut rolls = stream(
+            seed ^ item.rotate_left(32),
+            "multicooker",
+            self.elapsed_moves,
+        );
+        let vision = match rolls.below(7) {
+            0 => CookerVision::Gaze,
+            1 => CookerVision::Boiled,
+            2 => CookerVision::Joke,
+            3 => CookerVision::Poison,
+            4 => CookerVision::Argument,
+            5 if rolls.below(5) == 0 => CookerVision::Surrounded,
+            5 => CookerVision::RunsAway,
+            _ => CookerVision::Clear,
+        };
+        let mut next = self.clone();
+        if matches!(vision, CookerVision::Surrounded | CookerVision::RunsAway) {
+            let mut sides = crate::Direction::ALL;
+            let fleeing = vision == CookerVision::RunsAway;
+            if fleeing {
+                for i in (1..sides.len()).rev() {
+                    sides.swap(i, rolls.below(i as u64 + 1) as usize);
+                }
+            }
+            for side in sides {
+                let Some(at) = next.player.neighbor(side) else {
+                    continue;
+                };
+                let Ok(index) = next.spawn_hallucination("mon_hallu_multicooker", at) else {
+                    continue;
+                };
+                if fleeing {
+                    // As in ImportedGait, the run effect lasts through turn zero.
+                    let turn = u64::from(MOVES_PER_TURN);
+                    let until = (next.elapsed_moves / turn + 101) * turn;
+                    next.zombies[index].timers.state.retreat = Some(Box::new(Retreat { until }));
+                    break;
+                }
+            }
+        }
+        next.work(2 * MOVES_PER_TURN)?;
+        *self = next;
+        Ok(Some(vision))
     }
 
     fn cooker_work(&self, item: u64) -> Option<CookerJob> {

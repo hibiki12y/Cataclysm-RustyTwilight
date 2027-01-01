@@ -4,8 +4,8 @@
 //! as `Item_factory::finalize_post` reads the `usages` of
 //! `data/json/tool_qualities.json`.
 //!
-//! None of them is in the item rules of a save, because older games with the
-//! same tools must still load.
+//! Bind a new actor parameter only from the wave that first reads it, as
+//! `record_uses` does for the portable cooker. Older saves omit it.
 
 use super::World;
 use crate::{Item, ItemDefinition};

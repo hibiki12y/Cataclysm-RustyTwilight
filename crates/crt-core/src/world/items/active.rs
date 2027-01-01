@@ -1240,6 +1240,7 @@ mod tests {
                 | UseRule::DelayedTransform(_)
                 | UseRule::Bomb(_)
                 | UseRule::PocketDimension(_)
+                | UseRule::Multicooker { .. }
                 | UseRule::ConfigurePaint { .. }
                 | UseRule::CastSpell(_)
                 | UseRule::Untyped
@@ -1485,6 +1486,7 @@ mod tests {
                         | UseRule::DelayedTransform(_)
                         | UseRule::Bomb(_)
                         | UseRule::PocketDimension(_)
+                        | UseRule::Multicooker { .. }
                         | UseRule::ConfigurePaint { .. }
                         | UseRule::CastSpell(_)
                         | UseRule::Untyped

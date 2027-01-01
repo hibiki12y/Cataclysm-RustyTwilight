@@ -10,7 +10,7 @@ mod own_state;
 pub(super) mod salvage;
 mod speed;
 mod workshop;
-pub use cooker::{CookerChoice, CookerNote, CookerState};
+pub use cooker::{CookerChoice, CookerNote, CookerState, CookerVision};
 pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub use imported::{ResumeDenial, UnfinishedItem};

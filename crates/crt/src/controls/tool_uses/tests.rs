@@ -750,3 +750,128 @@ fn a_portable_cooker_cooks_from_its_menus() {
     again.replay(game.commands()).unwrap();
     assert_same(&again, &game, "replayed");
 }
+
+fn cooker_vision(effect: &str, seed: u64, powered: bool, expected: &str) -> Session<'static> {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut raw = serde_json::json!({"turn":43200,"player":{
+        "name":"Sam","str_max":8,"dex_max":8,"per_max":8,"int_max":8,"stamina":8000,
+        "effects":{(effect):{"12":{"eff_type":effect,"bp":"num_bp","duration":600,"intensity":1}}},
+        "worn":[{"typeid":"rucksack"}],"inv":[{"typeid":"multi_cooker"}]
+    }});
+    if powered {
+        raw["player"]["inv"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "typeid":"medium_battery_cell","charges":100
+            }));
+    }
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = crate::mission::Start {
+        campaign: true,
+        seed: Some(seed),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut mission = start.prepare(data, Some(maps)).unwrap();
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    let mut game = Session::new(mission);
+    let world = &game.mission.world;
+    let item = world
+        .instances()
+        .find(|i| world.item_id(i.kind) == "multi_cooker")
+        .unwrap()
+        .id;
+    assert!(world.native_modifier_active(effect));
+    assert_eq!(
+        world.cooker_state(item),
+        Some(crt_core::CookerState::Idle { ready: powered })
+    );
+    let before = game.mission.world.elapsed_moves();
+    apply(&mut game, item, "multicooker");
+    assert_eq!(game.mission.world.elapsed_moves() - before, 200);
+    assert!(!game.commands().is_empty());
+    let messages = told(&game, Language::En);
+    if powered {
+        assert_eq!(title(&game), expected);
+    } else {
+        assert!(
+            messages.iter().any(|m| m.contains(expected)),
+            "{item} {seed} {messages:?}"
+        );
+    }
+    assert_same(&reload(&game), &game, "cooker vision");
+    if powered {
+        let mut menu = reload(&game);
+        let mut table = Table::new(&game);
+        table.press(Input::Enter, &mut menu);
+        assert_eq!(title(&menu), "Choose desired recipe:");
+        assert_eq!(menu.mission.world.elapsed_moves() - before, 200);
+        // Leave both the cooker page and the list of tools. A replay opens
+        // neither, even though the time spent at the screen was committed.
+        table.press(Input::Esc, &mut game);
+        assert!(game.panel().is_some());
+        table.press(Input::Esc, &mut game);
+        assert!(game.panel().is_none());
+        assert_eq!(game.mission.world.elapsed_moves() - before, 200);
+    }
+    let mut replay = Session::new(game.initial.clone());
+    replay.replay(game.commands()).unwrap();
+    assert_same(&replay, &game, "replayed cooker vision");
+    game
+}
+
+/// The flat cell check follows the two seconds spent looking at the screen.
+/// Import a visual effect and try both a message and a clear screen.
+#[test]
+fn seeing_things_delays_the_cooker_before_the_battery_check() {
+    cooker_vision("visuals", 42, false, "gaze long");
+    cooker_vision("visuals", 4, false, "Batteries are low.");
+}
+
+/// Even a clear screen costs time. Opening the charged cooker and backing
+/// out must record that time once, through both a reload and a replay.
+#[test]
+fn a_clear_cooker_screen_opens_the_menu_after_the_delay() {
+    cooker_vision("visuals", 4, true, "Choose option:");
+}
+
+/// BN can send a single imaginary cooker running. Check the flight timer
+/// and the first step after activating the tool during a trip.
+#[test]
+fn a_hallucinated_cooker_can_run_away() {
+    let game = cooker_vision("hallu", 40, false, "runs away");
+    let world = &game.mission.world;
+    let phantoms: Vec<_> = world
+        .monsters()
+        .iter()
+        .filter(|m| m.is_hallucination())
+        .collect();
+    assert_eq!(phantoms.len(), 1);
+    assert_eq!(phantoms[0].kind.id(), "mon_hallu_multicooker");
+    assert_eq!(phantoms[0].retreat_until(), Some(10_100));
+    let (here, there) = (world.player(), phantoms[0].position);
+    assert!(here.x.abs_diff(there.x).max(here.y.abs_diff(there.y)) > 1);
+}
+
+/// Other cookers surround the survivor. Import seed 2 and verify that
+/// the neighbors are phantoms and never inherit the solitary one's flight.
+#[test]
+fn several_hallucinated_cookers_stand_their_ground() {
+    let game = cooker_vision("visuals", 2, false, "surrounded");
+    let phantoms: Vec<_> = game
+        .mission
+        .world
+        .monsters()
+        .iter()
+        .filter(|m| m.kind.id() == "mon_hallu_multicooker")
+        .collect();
+    assert!(phantoms.len() > 1);
+    assert!(phantoms
+        .iter()
+        .all(|m| m.is_hallucination() && m.retreat_until().is_none()));
+}
