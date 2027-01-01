@@ -21,7 +21,7 @@ use crate::{
     mission::Mission,
     view::{
         marks::Tone,
-        panels::{ListPanel, PanelRow},
+        panels::{ListPanel, ListTabs, PanelRow},
         Language,
     },
 };
@@ -54,6 +54,18 @@ pub(crate) const DISABLE: char = 'd';
 pub(crate) const HIGHER: char = 'u';
 pub(crate) const LOWER: char = 'n';
 pub(crate) const DEFAULTS: char = 'f';
+// Legacy recordings use 't' for the option and 'b' for the attitude.
+pub(crate) const NEXT_TAB: char = 'l';
+pub(crate) const PREV_TAB: char = 'o';
+pub(crate) const MOVE: char = '0';
+const CATEGORY: char = 'z';
+const TEST: char = 'y';
+const MATCHES_PAGE: u64 = 1;
+// The old 'f' recording added just one hostile rule. New recordings name
+// both the destination and the pair, and replay without an open panel.
+const GLOBAL_DEFAULTS: char = '1';
+const CHARACTER_DEFAULTS: char = '2';
+const GLOBAL_FIELD: &str = "global_rule";
 const RULE_FIELD: &str = "rule";
 const NAME_FIELD: &str = "name";
 const DISTANCE_FIELD: &str = "distance";
@@ -209,6 +221,9 @@ pub(crate) struct Rule {
     /// Turned off with BN's `DISABLE_RULE`. The list keeps the rule.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
+    /// Only Sound rules use a minimum distance and ignore the attitude.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
 }
 
 impl Rule {
@@ -234,6 +249,7 @@ impl Rule {
 
     fn matches(&self, name: &str, attitude: MonsterAttitude, distance: u16) -> bool {
         !self.disabled
+            && !self.sound
             && wildcard_match(name, &self.name)
             && self.attitude.matches(attitude)
             && (self.distance == 0 || distance <= self.distance)
@@ -286,9 +302,44 @@ pub(crate) struct SafeMode {
     pub ignored: BTreeSet<IgnoredMonster>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
+    /// Within a save the global rules are evaluated first. Missing in old
+    /// checkpoints, whose rules all belong to the current character.
+    #[serde(default, skip_serializing_if = "no_globals")]
+    pub global_count: usize,
+}
+
+fn no_globals(count: &usize) -> bool {
+    *count == 0
 }
 
 impl SafeMode {
+    fn scope(&self, global: bool) -> std::ops::Range<usize> {
+        if global {
+            0..self.global_count
+        } else {
+            self.global_count..self.rules.len()
+        }
+    }
+
+    fn index(&self, row: u64) -> Option<usize> {
+        usize::try_from(row.checked_sub(1)?)
+            .ok()
+            .filter(|&i| i < self.rules.len())
+    }
+
+    fn insert_rule(&mut self, rule: Rule, global: bool) -> Result<()> {
+        ensure!(self.rules.len() < MAX_RULES, "too many safe mode rules");
+        rule.validate()?;
+        self.rules.insert(self.scope(global).end, rule);
+        self.global_count += usize::from(global);
+        Ok(())
+    }
+
+    fn remove_rule(&mut self, index: usize) -> Rule {
+        self.global_count -= usize::from(index < self.global_count);
+        self.rules.remove(index)
+    }
+
     /// BN only offers shortcuts with custom rules. Remove the first exact
     /// all-attitudes entry, including a whitelist or a distance limit, while
     /// leaving broader wildcard and attitude-specific rules intact.
@@ -296,8 +347,10 @@ impl SafeMode {
         if self.rules.is_empty() || name.contains(['*', '|']) || name.trim() != name {
             return None;
         }
-        if let Some(index) = self.rules.iter().position(|rule| {
-            rule.attitude == RuleAttitude::Any
+        if let Some(index) = self.scope(false).find(|&i| {
+            let rule = &self.rules[i];
+            !rule.sound
+                && rule.attitude == RuleAttitude::Any
                 && rule.name.len() == name.len()
                 && rule
                     .name
@@ -327,11 +380,19 @@ impl SafeMode {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !self.enabled && self.ignored.is_empty() && self.rules.is_empty()
+        !self.enabled && self.ignored.is_empty() && self.rules.is_empty() && self.global_count == 0
     }
 
-    pub(crate) fn restore(&self) -> Result<Self> {
+    pub(crate) fn restore(&self, scenario: bool) -> Result<Self> {
         ensure!(self.rules.len() <= MAX_RULES, "too many safe mode rules");
+        ensure!(
+            self.global_count <= self.rules.len(),
+            "invalid global safe mode rule count"
+        );
+        ensure!(
+            scenario || self.global_count == 0 && !self.rules.iter().any(|r| r.sound),
+            "scoped or sound rules require a scenario"
+        );
         ensure!(
             self.ignored.len() <= MAX_IGNORED,
             "too many ignored safe mode monsters"
@@ -354,17 +415,17 @@ impl SafeMode {
         distance: u16,
         whitelist: bool,
     ) -> Result<()> {
-        ensure!(self.rules.len() < MAX_RULES, "too many safe mode rules");
-        let rule = Rule {
-            name: name.trim().to_owned(),
-            attitude,
-            distance,
-            whitelist,
-            disabled: false,
-        };
-        rule.validate()?;
-        self.rules.push(rule);
-        Ok(())
+        self.insert_rule(
+            Rule {
+                name: name.trim().to_owned(),
+                attitude,
+                distance,
+                whitelist,
+                disabled: false,
+                sound: false,
+            },
+            false,
+        )
     }
 
     /// Evaluate a monster against the rules in order (matching BN
@@ -415,7 +476,8 @@ impl SafeMode {
     pub(crate) fn is_sound_safe(&self, sound_name: &str, proximity: u16) -> bool {
         let mut safe = false;
         for rule in &self.rules {
-            if !rule.disabled
+            if rule.sound
+                && !rule.disabled
                 && wildcard_match(sound_name, &rule.name)
                 && proximity >= rule.distance
             {
@@ -631,6 +693,9 @@ pub(crate) fn wildcard_match(text: &str, pattern: &str) -> bool {
 /// Render the safe mode rules list panel in KO or EN (fits `56x21` and `80x24`).
 pub(crate) fn list(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     if session.mission.scenario_world() {
+        if let Some(page) = menu.pages.last() {
+            return preview(session, page.row, language);
+        }
         return manager(session, menu, language);
     }
     let tr = |ko, en| language.text(ko, en);
@@ -685,10 +750,67 @@ pub(crate) fn list(session: &Session, menu: &PanelMenu, language: Language) -> L
     list
 }
 
-/// `safemode::show`: one numbered rule per row with a column for each part.
+/// Test only the name pattern against the loaded monster catalog. The row
+/// order and matches stay fixed when the display language changes.
+fn matching<'a>(
+    game: &'a Session,
+    pattern: &'a str,
+) -> impl Iterator<Item = &'a crt_core::MonsterDefinition> + 'a {
+    game.mission
+        .world
+        .map()
+        .catalog()
+        .monster_definitions()
+        .filter(move |monster| wildcard_match(&monster.name, pattern))
+}
+
+fn preview(game: &Session, row: u64, language: Language) -> ListPanel {
+    let mode = &game.safe_mode;
+    let mut list = ListPanel::new(PANEL.id, language.text("규칙 테스트하기", "Test rule"));
+    let Some(index) = mode.index(row) else {
+        return list;
+    };
+    let pattern = &mode.rules[index].name;
+    for (monster, n) in matching(game, pattern).zip(1_u64..) {
+        let mut row = PanelRow::new(
+            n,
+            [n.to_string(), language.monster_name(monster).to_owned()],
+        );
+        row.terms.push(monster.name.clone());
+        list.rows.push(row);
+    }
+    let count = list.rows.len();
+    let label = if count == 1 {
+        "monster matches"
+    } else {
+        "monsters match"
+    };
+    list.title = language
+        .text(
+            &format!("일치하는 몬스터 {count}종: {pattern}"),
+            &format!("{count} {label}: {pattern}"),
+        )
+        .to_owned();
+    if count == 0 {
+        list.empty = Some(
+            language
+                .text(
+                    "일치하는 몬스터가 없습니다.",
+                    "No monsters match this rule.",
+                )
+                .into(),
+        );
+    }
+    list
+}
+
+/// The row id refers to the combined save order, even when the visible
+/// numbers start again at one in the Character tab.
 fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let mode = &session.safe_mode;
+    let global = menu.global_rules();
+    let range = mode.scope(global);
     let title = if mode.enabled {
         tr("안전모드 켜짐", "Safe mode ON")
     } else {
@@ -696,17 +818,23 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.switched = Some(mode.enabled);
-    list.empty = Some(
-        tr(
-            "안전모드 관리자 현재 비활성 상태.\n기본 규칙이 적용됩니다. 활성화하려면 새 규칙을 추가하세요.",
-            "Safe Mode manager currently inactive.\nDefault rules are used. Add a rule to activate.",
-        )
-        .into(),
-    );
-    for (rule, id) in mode.rules.iter().zip(1_u64..) {
-        // BN shows no distance for an allowed creature. One that was given
-        // here still counts, so it stays visible.
-        let distance = if rule.whitelist && rule.distance == 0 {
+    list.tabs = Some(ListTabs {
+        labels: vec![tr("전역", "Global"), tr("캐릭터", "Character")],
+        active: usize::from(!global),
+    });
+    if mode.rules.is_empty() {
+        list.empty = Some(tr(
+            "안전모드 관리자 현재 비활성 상태.\n기본 규칙이 적용됩니다. 활성화하려면 새 규칙을 추가하세요.\n~ 키를 누르면 기본 규칙 세트가 추가됩니다.",
+            "Safe Mode manager currently inactive.\nDefault rules are used. Add a rule to activate.\nPress ~ to add a default ruleset to get started.",
+        ).into());
+    } else if range.is_empty() {
+        list.empty = Some(tr("이 탭에 규칙이 없습니다.", "No rules on this page.").into());
+    }
+    for (ordinal, at) in range.clone().enumerate() {
+        let rule = &mode.rules[at];
+        // A distance explicitly set for an allowed creature still counts
+        // on CRT, so keep it visible. A sound always has a minimum distance.
+        let distance = if !rule.sound && rule.whitelist && rule.distance == 0 {
             "---".to_owned()
         } else {
             rule.distance.to_string()
@@ -716,15 +844,20 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
         } else {
             tr("금지", "Blacklist")
         };
-        let attitude = rule.attitude.label(language).to_owned();
+        let (attitude, category) = if rule.sound {
+            ("---", tr("소리", "Sound"))
+        } else {
+            (rule.attitude.label(language), tr("적대적", "Hostile"))
+        };
         let mut row = PanelRow::new(
-            id,
+            at as u64 + 1,
             [
-                id.to_string(),
+                (ordinal + 1).to_string(),
                 rule.name.clone(),
-                attitude,
+                attitude.into(),
                 distance,
-                list_name.to_owned(),
+                list_name.into(),
+                category.into(),
             ],
         );
         row.tone = rule.disabled.then_some(Tone::Muted);
@@ -739,17 +872,28 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
     if session.mission.phase.finished() {
         return list;
     }
+    list.whole_action(NEXT_TAB, tr("다음 탭", "Next tab"));
+    list.whole_action(PREV_TAB, tr("이전 탭", "Previous tab"));
     list.whole_action(TOGGLE, tr("안전모드 켜기/끄기", "Switch safe mode"));
     list.whole_action(ADD, tr("규칙 추가", "Add rule"));
-    list.whole_action(DEFAULTS, tr("기본 규칙 추가", "Add default rule"));
-    let chosen = menu.row.unwrap_or(1).checked_sub(1);
-    if chosen.is_some_and(|at| at < mode.rules.len() as u64) {
+    list.whole_action(DEFAULTS, tr("기본 규칙 추가", "Add default ruleset"));
+    if !range.is_empty() {
+        list.action(TEST, tr("규칙 테스트하기", "Test rule"));
         list.action(NAME, tr("이름 변경", "Edit name"));
         list.action(ATTITUDE, tr("태도", "Attitude"));
         list.action(DISTANCE, tr("범위", "Distance"));
         list.action(WHITELIST, tr("금지/허용", "Blacklist/whitelist"));
+        list.action(CATEGORY, tr("분류", "Category"));
         list.action(DELETE, tr("제거", "Remove"));
         list.action(COPY, tr("복사", "Copy"));
+        list.action(
+            MOVE,
+            if global {
+                tr("캐릭터로 이동", "Move to Character")
+            } else {
+                tr("전역으로 이동", "Move to Global")
+            },
+        );
         list.action(ENABLE, tr("활성화", "Enable"));
         list.action(DISABLE, tr("비활성화", "Disable"));
         list.action(HIGHER, tr("우선순위 높이기", "Raise priority"));
@@ -762,32 +906,121 @@ fn manager(session: &Session, menu: &PanelMenu, language: Language) -> ListPanel
     list
 }
 
+impl PanelMenu {
+    /// Capture the destination when the user confirms a new rule. Replay
+    /// does not have a live menu or a selected tab.
+    pub(crate) fn scope_safe_deed(&self, deed: &mut Deed) {
+        match deed {
+            Deed::Text { field, .. } if field == RULE_FIELD && self.global_rules() => {
+                *field = GLOBAL_FIELD.into();
+            }
+            Deed::Act(DEFAULTS) => {
+                *deed = Deed::Act(if self.global_rules() {
+                    GLOBAL_DEFAULTS
+                } else {
+                    CHARACTER_DEFAULTS
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// A saved test page remembers its source rule separately from the
+    /// selected catalog result. An editor must belong to the current scope.
+    pub(crate) fn valid_safe_rules(&self, game: &Session) -> bool {
+        if self.id != PANEL.id || !game.mission.scenario_world() {
+            return true;
+        }
+        if self.cursor.is_some() {
+            return false;
+        }
+        let mode = &game.safe_mode;
+        let row = self.row.unwrap_or(0);
+        let in_scope = |id| {
+            mode.index(id)
+                .filter(|at| mode.scope(self.global_rules()).contains(at))
+        };
+        let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
+        match self.pages.as_slice() {
+            [] => {
+                (row == 0 || in_scope(row).is_some())
+                    && edit.map_or(true, |edit| match edit.field.as_str() {
+                        RULE_FIELD => row == 0 && edit.limit == MAX_PATTERN_LEN + 24,
+                        NAME_FIELD => row != 0 && edit.limit == MAX_PATTERN_LEN,
+                        DISTANCE_FIELD => row != 0 && edit.limit == 3,
+                        _ => false,
+                    })
+            }
+            [page] if page.key == MATCHES_PAGE => {
+                let Some(source) = in_scope(page.row) else {
+                    return false;
+                };
+                edit.is_none()
+                    && (row == 0 || row <= matching(game, &mode.rules[source].name).count() as u64)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// BN keeps the changed rule under the cursor, also after it moves.
 pub(crate) fn next_row(mode: &SafeMode, row: u64, deed: &Deed) -> u64 {
-    let last = mode.rules.len() as u64;
+    let global = mode.global_count as u64;
+    let total = mode.rules.len() as u64;
+    let (first, last) = if row <= global {
+        (1, global)
+    } else {
+        (global + 1, total)
+    };
     match deed {
-        Deed::Text { field, .. } if field == RULE_FIELD => last + 1,
-        Deed::Act(COPY | DEFAULTS) => last + 1,
+        Deed::Text { field, .. } if field == RULE_FIELD => total + 1,
+        Deed::Text { field, .. } if field == GLOBAL_FIELD => global + 1,
+        Deed::Act(CHARACTER_DEFAULTS) => total + 2,
+        Deed::Act(GLOBAL_DEFAULTS) => global + 2,
+        Deed::Act(COPY) => last + 1,
+        Deed::Act(MOVE) if row <= global => total,
+        Deed::Act(MOVE) => global + 1,
+        Deed::Act(DELETE) if first == last => 0,
         Deed::Act(DELETE) => row.min(last.saturating_sub(1)),
-        // `MOVE_RULE_UP` ('+') moves the rule down the list: the last match wins.
+        // BN MOVE_RULE_UP ('+') moves down the list. Stay in this scope.
         Deed::Act(HIGHER) => row.saturating_add(1).min(last),
-        Deed::Act(LOWER) => row.saturating_sub(1).max(1),
+        Deed::Act(LOWER) => row.saturating_sub(1).max(first),
         _ => row,
     }
 }
 
 /// The actions that BN's manager has beyond the first version of this panel.
 fn manage(mode: &mut SafeMode, row: u64, deed: &Deed) -> Result<Step> {
-    if *deed == Deed::Act(DEFAULTS) {
+    if let Deed::Act(action @ (DEFAULTS | GLOBAL_DEFAULTS | CHARACTER_DEFAULTS)) = *deed {
         ensure!(row == 0, "the default rule belongs to the whole list");
-        mode.add_rule("*", RuleAttitude::Hostile, 0, false)?;
+        if action == DEFAULTS {
+            mode.add_rule("*", RuleAttitude::Hostile, 0, false)?;
+        } else {
+            // Check both slots before inserting either half of the pair.
+            ensure!(
+                mode.rules.len() + 2 <= MAX_RULES,
+                "too many safe mode rules"
+            );
+            for sound in [false, true] {
+                mode.insert_rule(
+                    Rule {
+                        name: "*".into(),
+                        attitude: RuleAttitude::Hostile,
+                        distance: if sound { 5 } else { 0 },
+                        whitelist: sound,
+                        disabled: false,
+                        sound,
+                    },
+                    action == GLOBAL_DEFAULTS,
+                )?;
+            }
+        }
         return Ok(Step::Changed);
     }
-    let at = row
-        .checked_sub(1)
-        .and_then(|at| usize::try_from(at).ok())
-        .filter(|&at| at < mode.rules.len())
+    let at = mode
+        .index(row)
         .ok_or_else(|| anyhow::anyhow!("no such safe mode rule"))?;
+    let global = at < mode.global_count;
     let next = next_row(mode, row, deed);
     let rule = &mut mode.rules[at];
     match deed {
@@ -830,6 +1063,8 @@ fn manage(mode: &mut SafeMode, row: u64, deed: &Deed) -> Result<Step> {
             }
             rule.distance = distance;
         }
+        Deed::Act(TEST) => return Ok(Step::Page(MATCHES_PAGE)),
+        Deed::Act(CATEGORY) => rule.sound = !rule.sound,
         Deed::Act(ATTITUDE) => rule.attitude = rule.attitude.next(),
         Deed::Act(key @ (ENABLE | DISABLE)) => {
             let disabled = *key == DISABLE;
@@ -840,8 +1075,11 @@ fn manage(mode: &mut SafeMode, row: u64, deed: &Deed) -> Result<Step> {
         }
         Deed::Act(COPY) => {
             let rule = rule.clone();
-            ensure!(mode.rules.len() < MAX_RULES, "too many safe mode rules");
-            mode.rules.push(rule);
+            mode.insert_rule(rule, global)?;
+        }
+        Deed::Act(MOVE) => {
+            let rule = mode.remove_rule(at);
+            mode.insert_rule(rule, !global)?;
         }
         Deed::Act(HIGHER | LOWER) => {
             if next == row {
@@ -915,27 +1153,38 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             text: String::new(),
             limit: MAX_PATTERN_LEN + 24,
         }),
-        Deed::Text { field, text } if field == RULE_FIELD => {
+        Deed::Text { field, text }
+            if field == RULE_FIELD
+                || field == GLOBAL_FIELD && row == 0 && game.mission.scenario_world() =>
+        {
             let (name, attitude, distance) = parse_rule_input(text)?;
-            game.safe_mode.add_rule(&name, attitude, distance, false)?;
+            game.safe_mode.insert_rule(
+                Rule {
+                    name,
+                    attitude,
+                    distance,
+                    whitelist: false,
+                    disabled: false,
+                    sound: false,
+                },
+                field == GLOBAL_FIELD,
+            )?;
             Ok(Step::Changed)
         }
         Deed::Act(WHITELIST) => {
-            let idx = row
-                .checked_sub(1)
-                .and_then(|i| usize::try_from(i).ok())
-                .filter(|&i| i < game.safe_mode.rules.len())
+            let idx = game
+                .safe_mode
+                .index(row)
                 .ok_or_else(|| anyhow::anyhow!("no such safe mode rule"))?;
             game.safe_mode.rules[idx].whitelist = !game.safe_mode.rules[idx].whitelist;
             Ok(Step::Changed)
         }
         Deed::Act(DELETE) => {
-            let idx = row
-                .checked_sub(1)
-                .and_then(|i| usize::try_from(i).ok())
-                .filter(|&i| i < game.safe_mode.rules.len())
+            let idx = game
+                .safe_mode
+                .index(row)
                 .ok_or_else(|| anyhow::anyhow!("no such safe mode rule"))?;
-            game.safe_mode.rules.remove(idx);
+            game.safe_mode.remove_rule(idx);
             Ok(Step::Changed)
         }
         Deed::Act(CLEAR_IGNORED) => {
@@ -981,4 +1230,22 @@ fn nearby_creature_rule_removes_the_first_exact_match_even_at_capacity() {
         mode.nearby_rule_for("zombie").unwrap().record(),
         (3, Deed::Act(DELETE))
     );
+}
+
+/// A full pair cannot fit into the final slot. Neither tab may retain a
+/// partial default, and restoring an impossible scope boundary must fail.
+#[test]
+fn safe_mode_defaults_are_atomic_at_capacity() {
+    let mut mode = SafeMode::default();
+    for _ in 1..MAX_RULES {
+        mode.add_rule("wolf", RuleAttitude::Hostile, 0, false)
+            .unwrap();
+    }
+    for action in [GLOBAL_DEFAULTS, CHARACTER_DEFAULTS] {
+        let before = mode.clone();
+        assert!(manage(&mut mode, 0, &Deed::Act(action)).is_err());
+        assert_eq!(mode, before);
+    }
+    mode.global_count = MAX_RULES;
+    assert!(mode.restore(true).is_err());
 }

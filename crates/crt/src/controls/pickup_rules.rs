@@ -215,7 +215,7 @@ fn scope(world: &World, global: bool) -> std::ops::Range<usize> {
 
 fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let global = menu.global_pickup();
+    let global = menu.global_rules();
     let range = scope(world, global);
     let mut list = switchable_panel(world, language);
     list.tabs = Some(ListTabs {
@@ -356,16 +356,10 @@ fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
 }
 
 impl PanelMenu {
-    /// A missing tab in a pre-manager save means Character, including
-    /// unfinished editors and previews. New managers open on Global.
-    pub(super) fn global_pickup(&self) -> bool {
-        self.tab == Some(1)
-    }
-
     /// Encode the scope of a new rule once, before recording the command.
     /// Replaying it does not depend on which tab (if any) is open.
     pub(super) fn scope_pickup_deed(&self, row: u64, deed: &mut Deed) {
-        if self.global_pickup() {
+        if self.global_rules() {
             match deed {
                 Deed::Text { field, .. } if field == FIELD => *field = GLOBAL_FIELD.into(),
                 Deed::Act(EDIT) if row >= ITEM_ROWS => *deed = Deed::Act(GLOBAL_ITEM),
@@ -386,7 +380,7 @@ impl PanelMenu {
         let world = &game.mission.world;
         let row = self.row.unwrap_or(0);
         let in_scope =
-            |id| index(world, id).filter(|at| scope(world, self.global_pickup()).contains(at));
+            |id| index(world, id).filter(|at| scope(world, self.global_rules()).contains(at));
         let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
         match self.pages.as_slice() {
             [] => {

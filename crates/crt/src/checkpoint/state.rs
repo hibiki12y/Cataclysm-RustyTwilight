@@ -707,7 +707,7 @@ impl MissionState {
                 || session.mission.world.in_wave(crt_core::gates::UI_SAFE_MODE),
             "safe mode requires newer rules"
         );
-        session.safe_mode = self.safe_mode.restore()?;
+        session.safe_mode = self.safe_mode.restore(session.mission.scenario_world())?;
         self.scenario_controls.validate(&session.mission)?;
         session.scenario_controls = self.scenario_controls.clone();
         session.ask_interrupted();

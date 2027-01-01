@@ -208,11 +208,14 @@ fn safe_mode_rules_match_monsters_and_sounds() {
     sounds
         .add_rule("shriek", RuleAttitude::Any, 5, true)
         .unwrap();
+    assert!(!sounds.is_sound_safe("shriek", 5));
+    sounds.rules[0].sound = true;
     assert!(sounds.is_sound_safe("shriek", 5));
     assert!(!sounds.is_sound_safe("shriek", 4));
     sounds
         .add_rule("shriek", RuleAttitude::Any, 8, false)
         .unwrap();
+    sounds.rules[1].sound = true;
     assert!(!sounds.is_sound_safe("shriek", 10));
 }
 
@@ -660,15 +663,17 @@ fn the_manager_changes_each_column_and_keeps_the_rule_under_the_cursor() {
         (rows.collect::<Vec<_>>(), menu.row.unwrap_or(1))
     };
     table.done(choose(0, safe_mode::DEFAULTS), &mut game);
+    assert_eq!(shown(&game).1, 2);
+    table.done(choose(2, DELETE), &mut game);
     assert_eq!(
         shown(&game),
-        (vec!["1 * Hostile 0 Blacklist".to_owned()], 1)
+        (vec!["1 * Hostile 0 Blacklist Hostile".to_owned()], 1)
     );
 
     // Each column has its own action. An allowed creature shows no distance.
     table.done(choose(1, safe_mode::ATTITUDE), &mut game);
     table.done(choose(1, WHITELIST), &mut game);
-    assert_eq!(shown(&game).0, ["1 * Neutral --- Whitelist"]);
+    assert_eq!(shown(&game).0, ["1 * Neutral --- Whitelist Hostile"]);
     table.done(choose(1, safe_mode::COPY), &mut game);
     assert_eq!(shown(&game).1, 2);
     for (action, text) in [(safe_mode::NAME, "human"), (safe_mode::DISTANCE, "7")] {
@@ -680,7 +685,10 @@ fn the_manager_changes_each_column_and_keeps_the_rule_under_the_cursor() {
     table.done(choose(2, WHITELIST), &mut game);
     assert_eq!(
         shown(&game).0,
-        ["1 * Neutral --- Whitelist", "2 human Neutral 7 Blacklist"]
+        [
+            "1 * Neutral --- Whitelist Hostile",
+            "2 human Neutral 7 Blacklist Hostile"
+        ]
     );
 
     // The cursor follows the moved rule, and the order decides.
@@ -705,6 +713,209 @@ fn the_manager_changes_each_column_and_keeps_the_rule_under_the_cursor() {
     table.done(choose(2, DELETE), &mut game);
     assert_eq!(
         shown(&game),
-        (vec!["1 human Neutral 7 Blacklist".to_owned()], 1)
+        (vec!["1 human Neutral 7 Blacklist Hostile".to_owned()], 1)
     );
+}
+
+/// Both BN defaults belong to the selected scope. Start in the shelter,
+/// switch pages and test the wildcard without spending a turn or losing the cursor.
+#[test]
+fn safe_mode_pages_and_categories_follow_the_saved_rule() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let list = |game: &Session, language| crate::view::panels::current(game, language).unwrap();
+    let pick = |game: &Session, key: char| {
+        list(game, Language::En)
+            .actions
+            .iter()
+            .find(|a| a.key == Some(key))
+            .unwrap_or_else(|| panic!("missing action {key}"))
+            .pick
+            .clone()
+    };
+    let open = Command::Panel {
+        id: "safe_mode".into(),
+    };
+    table.done(open.clone(), &mut game);
+    let start = list(&game, Language::En);
+    let tabs = start.tabs.as_ref().expect("safe mode scope tabs");
+    assert_eq!(tabs.labels, ["Global", "Character"]);
+    assert_eq!(tabs.active, 0);
+    assert!(start
+        .empty
+        .unwrap()
+        .contains("Press ~ to add a default ruleset"));
+    assert!(list(&game, Language::Ko).empty.unwrap().contains('~'));
+    assert!(start.rows.is_empty());
+    table.done(pick(&game, safe_mode::DEFAULTS), &mut game);
+    let defaults = list(&game, Language::En);
+    assert_eq!(defaults.rows.len(), 2);
+    assert_eq!(
+        defaults.rows[0].cells,
+        ["1", "*", "Hostile", "0", "Blacklist", "Hostile"]
+    );
+    assert_eq!(
+        defaults.rows[1].cells,
+        ["2", "*", "---", "5", "Whitelist", "Sound"]
+    );
+    assert!(defaults.rows[1].selected);
+    assert!(game.safe_mode.is_sound_safe("footsteps", 5));
+    assert!(!game.safe_mode.is_sound_safe("footsteps", 4));
+    assert_eq!(
+        game.safe_mode
+            .check_monster("zombie", MonsterAttitude::Attack, 1),
+        RuleState::Blacklisted
+    );
+    let before = game.commands().to_owned();
+    table.done(pick(&game, 'l'), &mut game);
+    let empty = list(&game, Language::En);
+    assert_eq!(empty.tabs.unwrap().active, 1);
+    assert!(empty.rows.is_empty());
+    assert!(!empty.empty.unwrap().contains("inactive"));
+    assert!(game.pick("safe_mode", 1, DELETE).is_err());
+    table.done(pick(&game, 'o'), &mut game);
+    assert!(list(&game, Language::En).rows[0].selected);
+    table.done(pick(&game, 'y'), &mut game);
+    let preview = list(&game, Language::En);
+    assert!(preview.tabs.is_none() && preview.switched.is_none());
+    assert!(preview.title.contains("monsters match: *"));
+    assert!(preview.rows.iter().any(|r| r.cells[1] == "zombie"));
+    assert!(game.pick("safe_mode", 1, DELETE).is_err());
+    let (data, maps) = checkout();
+    let mut game = checkpoint::decode_with_maps(&encode(&game), data, maps).unwrap();
+    assert_eq!(list(&game, Language::En), preview);
+    let mut table = Table::new(&game);
+    table.press(Input::Esc, &mut game);
+    assert!(list(&game, Language::En).rows[0].selected);
+    assert_eq!(game.commands(), before);
+    table.done(pick(&game, 'z'), &mut game);
+    assert!(!game.safe_mode.is_sound_safe("footsteps", 10));
+    assert_eq!(
+        game.safe_mode
+            .check_monster("zombie", MonsterAttitude::Attack, 1),
+        RuleState::None
+    );
+    table.done(pick(&game, 'z'), &mut game);
+    table.done(pick(&game, 'u'), &mut game);
+    table.done(pick(&game, 'n'), &mut game);
+    table.done(pick(&game, '0'), &mut game);
+    let moved = list(&game, Language::Ko);
+    assert_eq!(moved.tabs.unwrap().active, 1);
+    assert_eq!(moved.rows.len(), 1);
+    assert_eq!(moved.rows[0].id, 2);
+    assert_eq!(moved.rows[0].cells[0], "1");
+    table.done(pick(&game, WHITELIST), &mut game);
+    assert_eq!(
+        game.safe_mode
+            .check_monster("zombie", MonsterAttitude::Attack, 1),
+        RuleState::Whitelisted
+    );
+    let saved = checkpoint::decode_with_maps(&encode(&game), data, maps).unwrap();
+    assert_eq!(saved.safe_mode, game.safe_mode);
+    assert_eq!(list(&saved, Language::En), list(&game, Language::En));
+    let mut replay = shelter();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.safe_mode, game.safe_mode);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// Older recordings add a single hostile rule with f and store no scope.
+/// Open such a saved editor, then override a newer global rule and replay it.
+#[test]
+fn safe_mode_old_editor_and_character_exceptions_survive_global_insertion() {
+    use crate::{
+        client::{tests::shelter, Command, Input, Refused},
+        controls::gear_testing::reload,
+        view::panels::current,
+    };
+    let mut game = shelter();
+    game.replay("{safe_mode:0:f}{safe_mode:0:rule=7a6f6d626965}{safe_mode:2:m}")
+        .unwrap();
+    let mut table = crate::client::tests::Table::new(&game);
+    table.done(
+        Command::Panel {
+            id: "safe_mode".into(),
+        },
+        &mut game,
+    );
+    let list = |game: &Session| current(game, Language::En).unwrap();
+    assert!(list(&game).rows.is_empty());
+    let mut old = game.panel().unwrap().clone();
+    old.tab = None;
+    old.row = Some(2);
+    game.restore_panel(old).unwrap();
+    table.press(Input::Enter, &mut game);
+    let old: Value = serde_json::from_slice(&encode(&game)).unwrap();
+    let rules = &old["game"]["state"]["safe_mode"];
+    assert!(rules.get("global_count").is_none());
+    assert!(rules["rules"][0].get("sound").is_none());
+    assert!(old["game"]["panel"].get("tab").is_none());
+    let mut game = reload(&game);
+    let active = list(&game);
+    assert_eq!(active.tabs.unwrap().active, 1);
+    assert_eq!(active.rows.len(), 2);
+    assert_eq!(active.edit.unwrap().text, "zombie");
+    table.press(Input::Esc, &mut game);
+    let mut invalid = game.panel().unwrap().clone();
+    invalid.tab = Some(1);
+    assert!(game.restore_panel(invalid).is_err());
+    table.press(Input::Char('['), &mut game);
+    table.press(Input::Char(ADD), &mut game);
+    let global = list(&game).edit.unwrap();
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char(']'), &mut game);
+    table.press(Input::Char(ADD), &mut game);
+    table.refused(
+        Command::SubmitEdit {
+            editor: global.editor,
+            previous: global.text,
+            text: "wolf".into(),
+        },
+        &mut game,
+        Refused::Text,
+    );
+    table.press(Input::Esc, &mut game);
+    table.press(Input::Char('['), &mut game);
+    table.press(Input::Char(ADD), &mut game);
+    table.type_keys("zom*", &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.safe_mode.global_count, 1);
+    assert_eq!(game.safe_mode.rules[0].name, "zom*");
+    assert_eq!(
+        game.safe_mode
+            .check_monster("zombie", MonsterAttitude::Attack, 1),
+        RuleState::Whitelisted
+    );
+    let before = game.commands().to_owned();
+    table.press(Input::Char('/'), &mut game);
+    table.type_keys("no match", &mut game);
+    table.press(Input::Enter, &mut game);
+    let filtered = list(&game);
+    assert!(filtered.rows.is_empty());
+    assert!(filtered
+        .actions
+        .iter()
+        .all(|a| filtered.whole.contains(&a.key.unwrap())));
+    table.refused(
+        Command::Choose {
+            panel: "safe_mode".into(),
+            row: 1,
+            action: DELETE,
+        },
+        &mut game,
+        Refused::Gone,
+    );
+    table.press(Input::Char(']'), &mut game);
+    assert!(list(&game).filter.is_empty());
+    assert_eq!(list(&game).rows[0].id, 2);
+    table.press(Input::Char(safe_mode::LOWER), &mut game);
+    assert_eq!(game.commands(), before);
+    table.press(Input::Esc, &mut game);
+    let mut replay = shelter();
+    replay.replay(&before).unwrap();
+    assert_eq!(replay.safe_mode, game.safe_mode);
 }

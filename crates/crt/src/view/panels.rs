@@ -761,7 +761,7 @@ fn finalize_list(
     if selected.is_none() {
         // Searching the rules can leave no targets. Do not turn row
         // actions into whole-list commands on an empty result.
-        if id == crate::controls::pickup_rules::PANEL.id {
+        if list.switched.is_some() && list.tabs.is_some() {
             list.actions
                 .retain(|item| item.key.is_some_and(|key| list.whole.contains(&key)));
         } else {
@@ -1453,9 +1453,9 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         })
     });
     let mut panes: Vec<_> = panes.collect();
-    // The automatic pickup heading carries the option state, so its two
+    // A rule manager heading carries the option state, so its two
     // tabs need their own line even on a narrow terminal.
-    if list.id == crate::controls::pickup_rules::PANEL.id {
+    if list.switched.is_some() {
         if let Some(tabs) = &list.tabs {
             let title = tabs.heading();
             panes.push(text_row(line(indent(title), Some(PALE))));
@@ -1494,8 +1494,11 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         }
     };
     let entries = list.rows.iter().skip(start).take(room).map(entry);
-    let empty = empty_text(list).into_iter();
-    let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
+    let empty = empty_text(list)
+        .into_iter()
+        .flat_map(|text| text.lines())
+        .flat_map(|text| wrap(text, width.saturating_sub(4)))
+        .map(|text| text_row(line(format!("    {text}"), Some(DIM))));
     let title = if asked.is_empty() {
         vec![text_row(heading(list, width, ""))]
     } else {
