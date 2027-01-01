@@ -436,15 +436,24 @@ impl World<'_> {
                 self.vehicle_mut(id).systems.noise = Some(Backfire { second });
             }
         }
-        // A moving vehicle needs the fuel of its next turn.
-        if v.speed != 0
-            && v.source_with_flags(
-                data,
-                2,
-                self.in_wave(gates::VEH_WIND_ENGINE),
-                self.in_wave(gates::VEH_ANIMAL_ENGINE),
-            )
-            .is_none()
+        // Check the next steady step at the same load as driving and restore.
+        // Older saves used the peak demand here even at walking speed.
+        if v.speed == 0 {
+            return;
+        }
+        let required = if self.in_wave(gates::VEH_IDLE_CRUISE_LOAD) {
+            self.drive_load(&v, v.speed, v.speed)
+        } else {
+            1000
+        };
+        if v.source_with_load(
+            data,
+            2,
+            self.in_wave(gates::VEH_WIND_ENGINE),
+            self.in_wave(gates::VEH_ANIMAL_ENGINE),
+            required,
+        )
+        .is_none()
         {
             self.stall(id);
         }

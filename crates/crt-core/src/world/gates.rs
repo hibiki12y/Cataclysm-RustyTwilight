@@ -474,6 +474,7 @@ pub const VEH_ELECTRIC_REVERSE: u16 = OPEN; // #560 an enabled electric motor gi
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
+pub const VEH_IDLE_CRUISE_LOAD: u16 = OPEN; // Check the next cruise step after idle fuel is consumed.
 pub const VEH_FUEL_LOAD_SCALING: u16 = 45; // power.rs, drive.rs, save.rs: scale drive fuel demand by acoustics::load and driving skill (#460)
 pub const VEH_GENERATORS: u16 = 3; // V18
 pub const VEH_HARNESS: u16 = 3; // V12

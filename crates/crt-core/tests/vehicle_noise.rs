@@ -851,13 +851,43 @@ fn a_moving_truck_that_runs_dry_stops_and_loads() {
     let cars = cars("v6", &[(1, 1, "turbine")]);
     let mut w = started(&cars);
     drive(&mut w, 1);
-    // A turn of driving takes 15 charges and 670 tenths of idling about 10.
-    let mut w = fuelled(&cars, &w, 30);
-    drive(&mut w, 0);
-    let v = w.vehicle(1).unwrap();
+    // A turn at speed one costs four charges at 25% load. The turbine
+    // adds idle load 670. Only a truck with four charges left can roll on.
+    let now = w.elapsed_moves() / 100;
+    let idle = burnt(497_500, 670, now, now + 1) as u32;
+    for (left, expected) in [(3, (0, false)), (4, (1, true))] {
+        let mut single = fuelled(&cars, &w, 4 + idle + left);
+        drive(&mut single, 0);
+        let v = single.vehicle(1).unwrap();
+        assert_eq!(gas(&single), u64::from(left));
+        assert_eq!((v.speed, v.engine_on), expected);
+        assert_eq!(save(&load(&cars, &save(&single)).unwrap()), save(&single));
+    }
+}
+
+/// A 0.274 truck still stalls below peak fuel after a cruise step.
+/// Reload it just before that turn so old replays keep the same speed.
+#[test]
+fn an_old_truck_still_needs_peak_reserve_after_idling() {
+    let cars = cars("v6", &[(1, 1, "turbine")]);
+    let wave = Wave::of_release("0.274.0").unwrap();
+    let mut old = yard(&cars, wave);
+    old.spawn_vehicle("truck", p(10, 10), East, 50).unwrap();
+    act(&mut old, Board);
+    act(&mut old, Start);
+    drive(&mut old, 1);
+    let now = old.elapsed_moves() / 100;
+    let mut saved = save(&old);
+    tank(&mut saved["vehicles"]["vehicles"][0])["charges"] =
+        json!(8 + burnt(497_500, 670, now, now + 1));
+    let mut restored = yard(&cars, wave);
+    restored
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    drive(&mut restored, 0);
+    assert_eq!(gas(&restored), 4);
+    let v = restored.vehicle(1).unwrap();
     assert_eq!((v.speed, v.engine_on), (0, false));
-    assert!(gas(&w) < 15);
-    assert_eq!(save(&load(&cars, &save(&w)).unwrap()), save(&w));
 }
 
 /// An hour of idling in one wait, cut into seconds with a sound each.
