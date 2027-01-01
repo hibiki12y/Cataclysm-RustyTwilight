@@ -1671,13 +1671,28 @@ def lead_dog(press, tr, save, before):
     press(".")
 
 
-# Walk back from the cabin across the same saved boundaries.
-FROM_CABIN = "w" * 10 + "a" * 273
-# Match the fleeing-cat chase sequences in import-smoke.py.
-CAT_ROAD_OUT = "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5
-CAT_ROAD_BACK = "w" * 10 + "a" * 299
-CAT_ASSIGNED_OUT = "!" + "d" * 300 + "w" * 10 + '"eu.'
-CAT_ASSIGNED_BACK = "s" * 10 + "a" * 300
+# The terminal checks the offer, blocked release and hand-in one key at a
+# time. Walk the same paths between them as the import and upgrade checks.
+CAT_CASES = runpy.run_path(str(Path(__file__).with_name("import-smoke.py")))["CASES"]
+ACCEPT_CAT = '"a.'
+RETURN_CAT = '"eh."el."c.'
+
+
+def cat_route(name):
+    """Reuse the guide's chase without silently skipping any interaction."""
+    outbound, back, _ = CAT_CASES[name]
+    if not back.endswith(RETURN_CAT):
+        raise ValueError(f"{name} must try the blocked square before releasing the cat")
+    if name == "cats_road":
+        if not outbound.startswith(ACCEPT_CAT):
+            raise ValueError("Claire must issue the cage before the chase")
+        outbound = outbound[len(ACCEPT_CAT) :]
+    return outbound, back[: -len(RETURN_CAT)]
+
+
+CAT_ROAD_OUT, CAT_ROAD_BACK = cat_route("cats_road")
+CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK = cat_route("cats_assigned")
+_, FROM_CABIN = cat_route("cats_caged")
 
 
 def accept_cat(press, tr, save, before):
@@ -2479,11 +2494,11 @@ def check(binary, data, directory, jobs):
     roads = directory / "roads"
     demo["pack_jobs"](roads)
     for folder, seed, scenario, outbound, back, elapsed in [
-        ("cats_road", "42", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 63000),
-        ("cats_assigned", "0", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 56600),
+        ("cats_road", "42", accept_cat, ACCEPT_CAT + CAT_ROAD_OUT, CAT_ROAD_BACK, 63125),
+        ("cats_assigned", "0", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 57500),
         ("cats_caged", "42", bring_cat, "", FROM_CABIN, 28400),
     ]:
-        keys = outbound + back + '"eh."el."c.'
+        keys = outbound + back + RETURN_CAT
 
         def verify(report, _, folder=folder, elapsed=elapsed):
             if not (
