@@ -83,9 +83,10 @@
 // Release 0.280.0 ended at 26274968f660b5a83ee294fcd416bae3dc48452d.
 // Release 0.281.0 ended at e9783d16b5dfebd8ad6a60af62d3cf438958d860.
 // Release 0.282.0 ended at 92c1929b24dd99a7dc112a435c821ef68f2abb1d.
+// Release 0.283.0 ended at 6f79db466be91281eb18a1d6468eedf284057cfc.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 76;
+pub const OPEN: u16 = 77;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -476,7 +477,7 @@ pub const VEH_ANIMAL_ENGINE: u16 = 30; // animal-only wagons/harnesses start, mo
 pub const VEH_AUTODRIVE: u16 = 3; // V02
 pub const VEH_BOAT_DRY_DRAG: u16 = 47; // nudge.rs: allow grabbing and dragging boat-only craft over passable dry land (#501)
 pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
-pub const VEH_BEDDING: u16 = OPEN; // BN base_comfort_value and floor_warmth on vehicle mounts
+pub const VEH_BEDDING: u16 = 76; // BN base_comfort_value and floor_warmth on vehicle mounts
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_CRUISE_PEDALS: u16 = 68; // #392 speed keys set a target before the next turn
