@@ -46,8 +46,11 @@ pub(super) fn list(
         )
         .into();
         for (offer, key) in bombs(jobs).zip(LETTERS.chars()) {
-            let name = offer.label.as_ref()?;
-            option(&mut list, offer.row(), key, &language.said(name));
+            let name = language.work_label(game, offer)?;
+            option(&mut list, offer.row(), key, &name);
+            if let Some(note) = offer.plan.as_ref().ok()?.note.as_ref() {
+                list.rows.last_mut()?.detail = language.said(note);
+            }
         }
     } else {
         list.title = tr("포탈에 수행할 행동:", "What to do with the portal:").into();

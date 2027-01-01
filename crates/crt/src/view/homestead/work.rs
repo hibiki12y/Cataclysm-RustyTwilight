@@ -86,7 +86,7 @@ impl Language {
                 mark(*p, Shape::Frame, Tone::Warn);
             }
             let cells = [
-                self.work_title(world, line),
+                self.work_title(game, line),
                 place,
                 format!("{}%", percent(work)),
             ];
@@ -124,7 +124,7 @@ impl Language {
                 Err(_) => tr("불가", "No").into(),
             };
             let cells = [
-                self.work_title(world, offer),
+                self.work_title(game, offer),
                 self.work_place(game, &offer.order.target),
                 state.clone(),
             ];
@@ -268,14 +268,23 @@ impl Language {
         text.to_owned()
     }
 
-    fn work_title(self, world: &World, offer: &Offer) -> String {
+    pub(crate) fn work_label(self, game: &Session, offer: &Offer) -> Option<String> {
+        let label = offer.label.as_ref()?;
+        let item = offer
+            .label_item(&game.mission.world)
+            .and_then(|id| self.work_item(game, id));
+        Some(item.map_or_else(|| self.said(label), |(name, _)| name))
+    }
+
+    fn work_title(self, game: &Session, offer: &Offer) -> String {
+        let world = &game.mission.world;
         let mut title = self.text(offer.job.name.0, offer.job.name.1).to_owned();
         let vehicle = (offer.job.vehicle)(&offer.order).and_then(|id| world.vehicle(id));
         if let Some(vehicle) = vehicle {
             title.push_str(&format!(": {}", self.vehicle_name(world, vehicle)));
         }
-        if let Some(label) = &offer.label {
-            title.push_str(&format!(": {}", self.said(label)));
+        if let Some(label) = self.work_label(game, offer) {
+            title.push_str(&format!(": {label}"));
         }
         title
     }

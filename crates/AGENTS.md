@@ -1582,6 +1582,9 @@
 - Test restore failures on a freshly constructed world. A played world
   rejects even valid snapshots before checking their contents. For a
   multi-floor fixture enable senses before populating the parked floors.
+- On the portal menus, compare the first physical item with the earliest
+  spare after a wait. Check the imported work menu and the scenario
+  examination menu separately, including a reload before confirmation.
 - A detonated tool can still show its name and radius on the impact line.
   Check the caret and time for a live fuse and the landing coordinates
   and item id for the result in both languages.
