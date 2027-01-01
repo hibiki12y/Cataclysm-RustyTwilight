@@ -11,6 +11,7 @@ pub(crate) mod levels;
 mod procedural;
 mod terrain;
 
+pub(crate) use frontier::strip_omt_shape_suffix;
 pub use frontier::{
     any_target, BridgePart, Frontier, FrontierRegion, OterMatch, RegionCoord, RegionKind,
     TerrainTarget,
