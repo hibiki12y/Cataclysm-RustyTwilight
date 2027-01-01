@@ -502,6 +502,9 @@
 - Try seed 54 in survival with `--shelter-item large_storage_battery`. The automatic
   route and guide should avoid the two 150 kg batteries. Walking north directly must
   still collect them, and the guide can then cross the empty square.
+- Check hand-crank work with a loose cell, a rechargeable tool and a charger.
+  Only the charger offers the job in new campaigns. Resume an older save
+  with the cell as the work target and compare its next charge with replay.
 - Check battery levels with more cells than fit on one inventory line. Keep the
   individual levels accessible through `;` even after the mission ends. Reject both
   new and restored charge prompts after death, timeout or transmission.

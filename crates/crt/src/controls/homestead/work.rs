@@ -1185,6 +1185,57 @@ mod tests {
         }
     }
 
+    fn carry_cell(rules: CampaignRules) -> Session<'static> {
+        let (data, maps) = crate::client::tests::checkout();
+        let start = crate::mission::Start {
+            campaign: true,
+            campaign_rules: rules,
+            seed: Some(42),
+            shelter_item: Some("light_battery_cell"),
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        game.replay(",12.").unwrap();
+        assert_eq!(game.mission.world.battery(12).unwrap().charges, 0);
+        game
+    }
+
+    /// The old row ID used to charge a bare cell in the shelter. Check the
+    /// live list and a direct replay so a hidden row cannot still run.
+    #[test]
+    fn nearby_work_cannot_crank_a_loose_cell() {
+        let mut game = carry_cell(CampaignRules::default());
+        game.key('\'').unwrap();
+        assert_eq!(game.mode, Mode::Panel);
+        for lang in [Language::En, Language::Ko] {
+            let list = lang.work_list(&game);
+            let crank = lang.text("손 발전기", "Hand crank");
+            assert!(list.rows.iter().all(|r| !r.cells[0].contains(crank)));
+        }
+        game.cancel();
+        let before = encode(&game);
+        let err = game.replay("{work:250800573733984:m}").unwrap_err();
+        assert!(format!("{err:#}").contains("this work is gone"), "{err:#}");
+        assert!(before == encode(&game));
+    }
+
+    /// A pre-fix campaign owns its original charging rules. Pause after
+    /// ten minutes, save, resume through the same row and replay both turns.
+    #[test]
+    fn older_hand_crank_work_replays_and_resumes_on_the_loose_cell() {
+        let mut game = carry_cell(CampaignRules::of_release("0.275.0").unwrap());
+        let action = "{work:250800573733984:m}";
+        game.replay(action).unwrap();
+        assert_eq!(game.mission.world.elapsed_moves(), 60_100);
+        assert_eq!(game.mission.world.battery(12).unwrap().charges, 4);
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "paused hand crank");
+        copy.replay(action).unwrap();
+        assert_eq!(copy.mission.world.battery(12).unwrap().charges, 8);
+        assert_same(&copy, &replayed(&copy), "resumed hand crank");
+    }
+
     /// What: replaying a recorded `climb_down` (or `leap`) action from a
     /// window without having opened the ledge menu first must prepare the
     /// unvisited lower floor before evaluating the offer plan.
