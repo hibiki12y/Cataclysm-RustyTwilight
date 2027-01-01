@@ -121,7 +121,9 @@
   0.238.0 shelter (`window_shelter` in client tests). Starting with 0.239,
   the same seed puts the survivor on a bench in `shelter_2`. Check the dark
   side of the wall, open and close the curtain and remove it only once.
-  Keep new-rule tests on the current map.
+  Keep new-rule tests on the current map. In the Korean browser tests,
+  seed 181 has the east curtain and a resident northwest. Step south,
+  open the curtain and window, and climb northeast before heading east.
   Count the four nail charges, take two and verify the two left after saving.
   Delay the reply to Apply in the pickup quantity dialog. Press Enter,
   Escape and Down once its controls are disabled. Only the quantity command
@@ -235,6 +237,7 @@
   Send the first answer again. The new question must stay open, and a
   queued stride must leave the position and clock unchanged.
   In `web-bn-walking.mjs`, check that Esc keeps the pending route.
+  Advance the browser clock one stride at a time until two replies arrive.
   Release delayed strides after the player confirms the stop.
   In a terminal, compare the save at a W question with the save on the
   same open chart. The mode persists, the preview and question do not.

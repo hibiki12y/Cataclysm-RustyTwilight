@@ -2,6 +2,7 @@
 // Reuse that known outdoor route, keeping its original checkpoint intact.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { STRIDE_INTERVAL_MS } from '../crt/web/protocol.js';
 import { waitFor, withServer } from './web-browser.mjs';
 
 function position({ scene }, at = scene.player.at) {
@@ -65,11 +66,12 @@ export async function checkBnWalking(browser, dir, visit) {
   const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--save', save, '--load'];
   let stopped;
   await withServer(browser, dir, [...args, join(dir, 'character.json')], async ({ context, origin, stop }) => {
+    await context.clock.install();
     const { page, messages, errors, ready } = await visit(context, origin);
     const press = controls(page, messages);
     const start = await ready('Lee');
     assert.equal(start.mode, 'move');
-    assert.equal(start.hud.seed, 42);
+    assert.equal(start.hud.seed, 181);
     assert.equal(start.overmap_mini.kind, 'scenario');
     const { x, y, z } = start.hud.place;
     const target = [x + 1, y, z];
@@ -87,6 +89,9 @@ export async function checkBnWalking(browser, dir, visit) {
     }
     const dialog = page.locator('dialog.om-travel-dialog[open]');
     await dialog.waitFor();
+    // Let each of the first two real steps finish before the next timer.
+    // Otherwise a slow server can already be queuing stride_ahead at step three.
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
     const gate = await delayStride(page);
     try {
       const first = messages.length + 1;
@@ -95,6 +100,11 @@ export async function checkBnWalking(browser, dir, visit) {
       assert.equal(approved.mode, 'move');
       assert.equal(approved.status.route.moving, true);
       assert(approved.status.route.steps.length >= 3);
+      for (let step = 1; step <= 2; ++step) {
+        await page.clock.runFor(step === 1 ? 1 : STRIDE_INTERVAL_MS);
+        await waitFor(() => messages.length >= first + step, 'scheduled step ' + step);
+      }
+      await page.clock.resume();
       await dialog.waitFor({ state: 'hidden' });
       await page.waitForFunction(gate => gate.waiting(), gate);
       await page.locator('#route-bar #btn-stop').waitFor();
