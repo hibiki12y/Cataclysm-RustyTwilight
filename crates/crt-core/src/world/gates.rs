@@ -76,9 +76,10 @@
 // Release 0.273.0 ended at c2f03ec806d8ec7b4237343222ade9c207207c60.
 // Release 0.274.0 ended at 8ccba73209678bb739856d3fcb024637c05d99a0.
 // Release 0.275.0 ended at 5842978b8c6c81e2a271495994bcba0d1b413058.
+// Release 0.276.0 ended at 54cb7e2fea4c44cb96d98990a293f44d4376aaf7.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 69;
+pub const OPEN: u16 = 70;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -346,7 +347,7 @@ pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
-pub const NPC_ISHERWOOD_RESCUE: u16 = OPEN; // #342 Chris can lead Carlos's visitor to the tower
+pub const NPC_ISHERWOOD_RESCUE: u16 = 69; // #342 Chris can lead Carlos's visitor to the tower
 pub const NPC_KOREAN_NAMES: u16 = 13; // data/names/ko.json for the residents with a rolled name
 pub const NPC_MISSION_COLLAPSE: u16 = 3; // N03
 pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm
