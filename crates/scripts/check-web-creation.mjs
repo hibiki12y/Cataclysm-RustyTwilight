@@ -1427,6 +1427,68 @@ async function solo(browser, dir) {
   });
 }
 
+// Vary the dock side and toolbar independently. A diagonal next to the
+// survivor must take a real tap even at twice the starting zoom.
+async function touchNeighbors(browser, dir) {
+  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', '42', '--save', join(dir, manual)];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const { page, messages, errors } = await visit(context, origin);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('[data-creation=default]').click();
+    await page.locator('#btn-character').filter({ hasText: /\S/ }).waitFor();
+    await page.locator('#status-banner').waitFor({ state: 'hidden' });
+    const map = page.locator('#map-canvas');
+    const toggle = page.locator('#utility-toggle');
+    const inspect = async tile => map.evaluate(async (canvas, size) => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const rect = canvas.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const covered = [];
+      for (const dx of [-size, 0, size]) {
+        for (const dy of [-size, 0, size]) {
+          if (document.elementFromPoint(x + dx, y + dy) !== canvas) covered.push([dx, dy]);
+        }
+      }
+      return { covered, x, y };
+    }, tile);
+    const position = () => messages.at(-1).snapshot.scene.player.at;
+    for (const [lang, dx] of [['ko', 1], ['en', -1]]) {
+      if (dx < 0) {
+        await page.keyboard.press('F2');
+        await page.locator('html[lang=en]').waitFor();
+        await page.locator('#mobile-dpad-dock').tap();
+        await page.locator('#mobile-dpad[data-dock=left]').waitFor();
+      }
+      await toggle.tap();
+      await page.locator('#zoom-in').tap();
+      assert.equal(await page.locator('#zoom-value').textContent(), '64px');
+      const { covered, x, y } = await inspect(64);
+      assert.deepEqual(covered, [], lang + ' open toolbar');
+      const from = position();
+      const count = messages.length;
+      await page.touchscreen.tap(x + dx * 64, y + 64);
+      await waitFor(() => messages.length > count, lang + ' tap on the diagonal by the pad');
+      assert.deepEqual(position(), { x: from.x + dx, y: from.y + 1 });
+      await toggle.tap();
+      assert.deepEqual((await inspect(64)).covered, [], lang + ' closed toolbar');
+      await toggle.tap();
+      await page.locator('#zoom-out').tap();
+      await page.keyboard.press('e');
+      await page.locator('#cursor-banner .adjacent-prompt').waitFor();
+      for (const [width, height] of [[320, 568], [568, 300]]) {
+        await page.setViewportSize({ width, height });
+        assert.deepEqual((await inspect(32)).covered, [], lang + ' direction prompt at ' + width);
+      }
+      await page.keyboard.press('Escape');
+      await page.locator('#cursor-banner').waitFor({ state: 'hidden' });
+      await toggle.tap();
+      await page.setViewportSize({ width: 320, height: 568 });
+    }
+    assert.deepEqual(errors, []);
+  }, { hasTouch: true });
+}
+
 // Walk from the seed-42 shelter to the east edge. Check the visible cells,
 // click path and actual position in world coordinates on both sides of a
 // process restart. The local coordinates change when the active map changes.
@@ -1864,7 +1926,7 @@ async function importedWait(browser, dir) {
 }
 
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor, importedWait]) {
+  for (const test of [lobby, solo, playNow, guestRoll, touchNeighbors, crossMapBoundary, modSettings, targeting, dialogue, examinePatient, companionArmor, importedWait]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

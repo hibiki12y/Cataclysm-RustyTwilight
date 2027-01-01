@@ -293,7 +293,10 @@
   the tile above it. Check the actual cursor, ammunition and both ends of
   the firing controls. A nearby button can receive a touch outside its box.
   Check all nine touch targets in the direction prompt at 568×300 and
-  320×568 in Korean and English. Compare the first tap on a survivor's
+  320×568 in Korean and English. With the toolbar open at 64 px zoom,
+  tap the diagonal next to the pad on each side and verify the actual
+  movement. Check that the pad leaves the examine filter reachable.
+  Compare the first tap on a survivor's
   wound entry with w and read a disabled row's reason without acting.
   With a damaged bicycle, check both the saddle and the pedals. A working
   part on the selected mount can still provide controls.
