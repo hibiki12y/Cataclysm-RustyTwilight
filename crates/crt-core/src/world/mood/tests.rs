@@ -867,6 +867,29 @@ fn a_blast_is_blamed_on_who_set_it_off() {
     }
 }
 
+/// A long action pays for several turns at once. Invalidate the sound paths
+/// as on arriving downstairs and check that a mutant still hears the first
+/// second's noise, just as it does after a save and reload on the landing.
+#[test]
+fn a_sound_on_landing_survives_the_start_of_a_long_action() {
+    let mut direct = noon();
+    let at = at(7, -4);
+    let mutant = put(&mut direct, at, "mon_mutant_experimental");
+    let mut quiet = fresh(&direct, noon());
+    direct.emit_sound(at, 65).unwrap();
+    direct.observe();
+    direct.bump_topology_epoch();
+    let mut loaded = load(fresh(&direct, noon()), save(&direct)).unwrap();
+    for world in [&mut direct, &mut loaded, &mut quiet] {
+        let load = world.load();
+        world.advance_clock(Outcome::Waited, 0, 400, load);
+        assert_eq!(world.sound_at(at), 0);
+    }
+    assert!(feels(&loaded, mutant).0 > feels(&quiet, mutant).0);
+    assert_eq!(feels(&direct, mutant), feels(&loaded, mutant));
+    assert_eq!(save(&direct), save(&loaded));
+}
+
 /// BN's `can_hear`: a deaf rabbit does not start at a noise. The check gives
 /// the rabbit the state Deaf and lets it hear 65 dB.
 #[test]
