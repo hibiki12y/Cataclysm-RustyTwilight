@@ -268,6 +268,32 @@ fn native_residents_save_and_resume() {
     assert_eq!(profile(&w), profile(&resumed));
 }
 
+/// Import a neighbor with an hour of hallucinations and remove the zombie
+/// so a long wait can skip quiet turns. Speech must keep its original second.
+#[test]
+fn resident_speech_keeps_its_turn_during_a_long_wait() {
+    use crt_core::{HalluNews, WorldNews, MOVES_PER_TURN};
+
+    let files = edited(|n| n["effects"] = effects([effect("hallu", "12", 3600, 1)]));
+    edit_native(&files, "test.sav", |s| s["active_monsters"] = json!([]));
+    let mut whole = start(&files.load().unwrap());
+    whole.seed_combat(4);
+    let mut split = whole.clone();
+    let speech = |w: &mut World| {
+        w.take_timed_news()
+            .into_iter()
+            .filter(|(_, line)| matches!(line, WorldNews::Hallu(HalluNews::NpcSay(_))))
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..720 {
+        split.advance_time(MOVES_PER_TURN).unwrap();
+    }
+    let expected = speech(&mut split);
+    assert_eq!(expected, [(48_300, WorldNews::Hallu(HalluNews::NpcSay(1)))]);
+    whole.advance_time(720 * MOVES_PER_TURN).unwrap();
+    assert_eq!(speech(&mut whole), expected);
+}
+
 /// An import of an earlier release has no profile and behaves as before. One
 /// that was altered to hold a profile under old rules is refused.
 #[test]
