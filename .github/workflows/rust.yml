@@ -207,4 +207,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate Compose, inspect all image layers and test isolated servers
-        run: bash crates/scripts/check-images.sh
+        run: |
+          clients="$RUNNER_TEMP/crt-clients"
+          bash crates/scripts/check-images.sh --export-clients "$clients"
+          "$clients/crt" --version
+          "$clients/crt-runtime" --version
