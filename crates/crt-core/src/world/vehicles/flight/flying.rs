@@ -785,7 +785,13 @@ fn the_ground_shows_across_a_border() -> Result<()> {
             if level == usize::from(depth) {
                 assert_eq!(cell.terrain.id, id, "{at:?}");
             } else {
-                assert!(cell.terrain.has_flag("NO_FLOOR"), "{at:?} {level}");
+                // A transparent treetop lets the pilot see the ground just
+                // like an opening, even though it can support a creature.
+                assert!(
+                    cell.terrain.has_flag("NO_FLOOR") || cell.terrain.has_flag("Z_TRANSPARENT"),
+                    "opaque {} at {at:?} on level {level}",
+                    cell.terrain.id
+                );
             }
         }
     }
