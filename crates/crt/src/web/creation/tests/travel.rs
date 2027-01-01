@@ -178,6 +178,60 @@ fn police_officer_can_reload_from_the_issued_leg_pouch() {
     );
 }
 
+/// With empty hands the fire key must offer the soldier's actual rifle.
+/// Cancel without spending time, then reload the menu and compare the
+/// digit with Enter, including the magazine and the replayed aim state.
+#[test]
+fn quick_draw_from_the_shoulder_aims_the_issued_rifle() {
+    use crate::{
+        client::{tests::Table, Input},
+        controls::Mode,
+    };
+    let mut game = play("evacuee", "soldier");
+    let mut desk = Table::new(&game);
+    let rifle = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.equipped && game.mission.world.item_id(it.kind) == "m4a1")
+        .unwrap()
+        .id;
+    assert_eq!(game.mission.world.weapon_instance(), None);
+    desk.press(Input::Char('*'), &mut game);
+    let en = crate::view::panels::current(&game, Language::En).unwrap();
+    assert_eq!(en.id, "fire");
+    let row = en
+        .rows
+        .iter()
+        .find(|r| r.cells[0].starts_with("Wield: M4A1"))
+        .unwrap();
+    assert!(row.cells[0].ends_with("(30)"), "{row:?}");
+    let ko = crate::view::panels::current(&game, Language::Ko).unwrap();
+    assert!(ko
+        .rows
+        .iter()
+        .any(|r| r.id == row.id && r.cells[0].starts_with("손에 들기: ")));
+    desk.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert!(game.mission.world.worn_armor_ids().any(|id| id == rifle));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    desk.press(Input::Char('*'), &mut game);
+    let mut digit = reload(&game);
+    desk.press(Input::Char(row.shortcut.unwrap()), &mut digit);
+    assert_eq!(digit.mode, Mode::Aim);
+    let world = &digit.mission.world;
+    assert_eq!(world.weapon_instance(), Some(rifle));
+    assert!(!world.worn_armor_ids().any(|id| id == rifle));
+    assert_eq!(world.wielded_ranged().unwrap().rounds, 30);
+    assert!(world.elapsed_moves() > 0);
+    let aimed = reload(&digit);
+    assert_eq!(aimed.mode, Mode::Aim);
+    assert_eq!(aimed.mission.world.weapon_instance(), Some(rifle));
+    desk.press(Input::Enter, &mut game);
+    assert_eq!(game.commands(), digit.commands());
+    assert_eq!(game.mission.world.elapsed_moves(), world.elapsed_moves());
+}
+
 /// The police outfit specifies the holster for this loaded pistol. Resume
 /// before and after drawing with the fire key to catch a loose or copied gun.
 #[test]

@@ -172,6 +172,18 @@ fn starting_strapped_weapons_install_shoulder_strap_and_start_worn() {
     }
 }
 
+/// The fire shortcut changes the meaning of a saved key. A soldier from
+/// the previous release still wears the rifle without the new menu row.
+#[test]
+fn old_soldier_keeps_the_previous_fire_shortcut() {
+    let old = equip_profession_in("evacuee", "soldier", Wave::of_release("0.284.0").unwrap());
+    let rifle = find_item(&old, "m4a1");
+    assert!(old.worn_armor_ids().any(|id| id == rifle));
+    assert!(!old
+        .fire_choices()
+        .any(|choice| matches!(choice, crt_core::FireChoice::Wield { .. })));
+}
+
 /// What: Installing `shoulder_strap`, `pistol_lanyard`, or `belt_clip` turns a
 /// gun into wearable armor, removing it revokes wearability, and Wave 3
 /// (`0.210.0`) still refuses `shoulder_strap` to preserve old save rules.
@@ -453,6 +465,16 @@ fn slung_gun_wear_wield_transitions_layers_and_save_validation() {
         ArmorLayer::Underwear
     );
     assert_eq!(w.apply(Action::Wear(lcp)), Outcome::Worn(kind("rugerlcp")));
+
+    // The clip and lanyard both make a gun wearable, only the latter
+    // appears in BN's empty-hand fire menu.
+    assert_eq!(
+        w.fire_choices().collect::<Vec<_>>(),
+        [crt_core::FireChoice::Wield {
+            gun: usp,
+            rounds: 0
+        }]
+    );
 
     // 3. Shield blocks wielding a 2H strapped rifle, NOT wearing it on the shoulder.
     let mut s = fresh(Wave::CURRENT);

@@ -317,6 +317,7 @@ pub use crate::world::FieldLine;
 pub use crate::world::FieldNews;
 pub use crate::world::Figure;
 pub use crate::world::FigureKind;
+pub use crate::world::FireChoice;
 pub use crate::world::FishingDenial;
 pub use crate::world::FlameDeath;
 pub use crate::world::FlameOutcome;
