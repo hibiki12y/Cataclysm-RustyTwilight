@@ -244,6 +244,7 @@ pub const ITEMS_FERMENTERS_VATS: u16 = 3; // I06
 pub const ITEMS_FIRESTARTING: u16 = 3; // I08
 pub const ITEMS_FOOD_HEATING: u16 = 3; // I07
 pub const ITEMS_FURNACES_COOKER: u16 = 3; // I06
+pub const ITEMS_COOKER_VISIONS: u16 = OPEN; // multicooker_hallu
 pub const ITEMS_FURNACES_DELAYED: u16 = 3; // I06
 pub const ITEMS_FURNACES_KILNS: u16 = 3; // I06
 pub const ITEMS_FURNACES_POWER: u16 = 3; // I06

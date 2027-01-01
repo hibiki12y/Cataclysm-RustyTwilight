@@ -440,6 +440,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Firestarter(_)
         | UseRule::PocketDimension(_)
         | UseRule::CastSpell(_)
+        | UseRule::Multicooker { .. }
         | UseRule::ConfigurePaint { .. }
         | UseRule::Untyped
         | UseRule::Invalid(_) => None,

@@ -295,7 +295,9 @@ impl<'a> World<'a> {
         while let Some(index) = self.monster_index(slot).filter(|_| self.hp > 0) {
             let actor = &self.zombies[index];
             let at = actor.position;
-            let near = reach(at, self.player) <= 1;
+            let fleeing = self.in_wave(gates::ITEMS_COOKER_VISIONS)
+                && actor.retreat_until().is_some_and(|until| now <= until);
+            let near = !fleeing && reach(at, self.player) <= 1;
             let cost = if near {
                 u32::from(actor.melee_stats().attack_cost).max(1)
             } else {
@@ -315,15 +317,22 @@ impl<'a> World<'a> {
                     self.vanish_hallucination(index);
                     return;
                 }
-            } else if let Some(next) = self.phantom_step(at) {
+            } else if let Some(next) = self.phantom_step(at, fleeing) {
                 self.zombies[index].position = next;
             }
         }
     }
 
-    /// The free square beside `at` that is nearest to the survivor, if it is
-    /// nearer than `at`.
-    fn phantom_step(&self, at: Point) -> Option<Point> {
+    /// A retreating phantom gains distance instead of closing for a blow.
+    fn phantom_step(&self, at: Point, fleeing: bool) -> Option<Point> {
+        let score = |p| {
+            let distance = reach(p, self.player);
+            if fleeing {
+                u16::MAX - distance
+            } else {
+                distance
+            }
+        };
         let around = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
         around
             .filter_map(|(dx, dy)| {
@@ -333,14 +342,14 @@ impl<'a> World<'a> {
                 })
             })
             .filter(|&p| {
-                reach(p, self.player) < reach(at, self.player)
+                score(p) < score(at)
                     && p != self.player
                     && self.map.standing_cost(p).is_some()
                     && self.npc_at(p).is_none()
                     && self.vehicle_at(p).is_none()
                     && !self.zombies.iter().any(|m| m.position == p)
             })
-            .min_by_key(|&p| reach(p, self.player))
+            .min_by_key(|&p| score(p))
     }
 }
 

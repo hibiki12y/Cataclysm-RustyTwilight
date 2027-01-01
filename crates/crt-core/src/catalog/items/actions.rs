@@ -81,6 +81,10 @@ pub enum UseRule {
     ConfigurePaint {
         color_swap: bool,
     },
+    /// The portable cooker's screen can interrupt a hallucinating survivor.
+    Multicooker {
+        do_hallu: bool,
+    },
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -476,6 +480,9 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
         "pocket_dimension" => UseRule::PocketDimension(Box::new(PocketDimension::read(value)?)),
         "cast_spell" => UseRule::CastSpell(Box::new(CastSpellActor::read(value)?)),
+        "multicooker" => UseRule::Multicooker {
+            do_hallu: field(value, "do_hallu")?.unwrap_or(false),
+        },
         "paint_stuff_cfg" => UseRule::ConfigurePaint {
             color_swap: field(value, "color_swap")?.unwrap_or(false),
         },
@@ -900,6 +907,7 @@ mod tests {
                     | UseRule::Bomb(_)
                     | UseRule::PocketDimension(_)
                     | UseRule::CastSpell(_)
+                    | UseRule::Multicooker { .. }
                     | UseRule::ConfigurePaint { .. }
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)

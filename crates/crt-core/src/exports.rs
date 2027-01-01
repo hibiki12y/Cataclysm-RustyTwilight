@@ -270,6 +270,7 @@ pub use crate::world::ConditionView;
 pub use crate::world::CookerChoice;
 pub use crate::world::CookerNote;
 pub use crate::world::CookerState;
+pub use crate::world::CookerVision;
 pub use crate::world::Corpse;
 pub use crate::world::CoverEffect;
 pub use crate::world::CoverHit;

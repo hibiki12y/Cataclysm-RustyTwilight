@@ -100,7 +100,9 @@ pub use ammunition::RangedWeaponState;
 pub use armor::WearDenial;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
-pub use crafting::{Breakage, BrokenPart, CookerChoice, CookerNote, CookerState, PartFate};
+pub use crafting::{
+    Breakage, BrokenPart, CookerChoice, CookerNote, CookerState, CookerVision, PartFate,
+};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;

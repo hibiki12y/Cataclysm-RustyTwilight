@@ -100,6 +100,9 @@ pub(crate) enum Step {
     Then(After),
     /// Show another page of the same list. Free. 0 is not a page.
     Page(u64),
+    /// Show the next page after an action that spent time, even if the
+    /// survivor closes that page without making a selection.
+    ChangedPage(u64),
     /// Like `Changed`, but the map shows, with the cursor on this square.
     ChangedSquare {
         from: Point,
@@ -121,7 +124,7 @@ impl Step {
     fn changed(&self) -> bool {
         matches!(
             self,
-            Self::Changed | Self::Then(_) | Self::ChangedSquare { .. }
+            Self::Changed | Self::Then(_) | Self::ChangedSquare { .. } | Self::ChangedPage(_)
         )
     }
 }
@@ -810,7 +813,7 @@ impl Session<'_> {
                 self.mission.world.map().at(*from).is_some(),
                 "the cursor starts outside the map"
             ),
-            Step::Page(key) => ensure!(*key != 0, "no such page"),
+            Step::Page(key) | Step::ChangedPage(key) => ensure!(*key != 0, "no such page"),
             Step::Switch(id) => ensure!(registered(id).is_some(), "no such list"),
             Step::Changed | Step::Then(_) | Step::Free | Step::Close | Step::Implant { .. } => {}
         }
@@ -852,7 +855,7 @@ impl Session<'_> {
             }
             Step::Square { from } => self.panel.cursor = Some(cursor(from, false)),
             Step::Area { from } => self.panel.cursor = Some(cursor(from, true)),
-            Step::Page(key) => {
+            Step::Page(key) | Step::ChangedPage(key) => {
                 // A page chosen on the map is the only one above the list.
                 let row = self.panel.row.take().unwrap_or(NO_ROW);
                 self.panel.pages.push(Page { key, row });
