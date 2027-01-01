@@ -535,7 +535,7 @@ impl World<'_> {
                                 2,
                                 self.in_wave(crate::world::gates::VEH_WIND_ENGINE),
                                 self.in_wave(crate::world::gates::VEH_ANIMAL_ENGINE),
-                                self.drive_load(v.speed, v.speed),
+                                self.drive_load(v, v.speed, v.speed),
                             )
                             .is_some(),
                     "invalid wheel support or drive power"

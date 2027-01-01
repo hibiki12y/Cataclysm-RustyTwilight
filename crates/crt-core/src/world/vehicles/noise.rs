@@ -12,7 +12,9 @@ use super::{
     BrokenPart, PartDefinition, State, Vehicle, VehicleCatalog, VehiclePart, World,
 };
 use crate::{random::Random, world::gates, FieldKind, Point, MOVES_PER_TURN};
-pub(super) use acoustics::{appetite, electric_watts, load as throttle_load, sip, skilled};
+pub(super) use acoustics::{
+    appetite, electric_enabled, electric_watts, load as throttle_load, sip, skilled,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -458,7 +460,11 @@ fn depart(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>) -> Result
     };
     let old = world.whole(&old);
     let at = world.elapsed_moves;
-    let electric = acoustics::electric(&old, data);
+    let electric = if world.in_wave(gates::VEH_ELECTRIC_REVERSE) {
+        electric_enabled(&old, data)
+    } else {
+        acoustics::electric(&old, data)
+    };
     if let Some(load) = acoustics::load(old.speed, v.speed, electric).filter(|_| old.engine_on) {
         let second = at / u64::from(MOVES_PER_TURN) + 1;
         let mut rolls = world.noise_seed().map(|s| stream(s, v.id, second, THRUST));

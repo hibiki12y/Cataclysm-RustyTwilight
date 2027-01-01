@@ -1,9 +1,8 @@
 //! The arithmetic of BN `vehicle::noise_and_smoke`, the idle load, the idle
 //! fuel and the throttle of a drive. Nothing here needs the world.
 //!
-//! All engines that work and have one of their fuels run at once, because CRT
-//! has no switch for single engines. `Vehicle::source` is something else: it
-//! picks the one engine that pays for a turn of driving.
+//! Every enabled, working engine with fuel contributes to the noise.
+//! `Vehicle::source` picks the engine that pays for a turn of driving.
 use super::super::{PartDefinition, Vehicle, VehicleCatalog, VehiclePart};
 use crate::random::Random;
 use std::collections::BTreeMap;
@@ -127,7 +126,12 @@ pub(super) fn output(v: &Vehicle, data: &VehicleCatalog) -> u64 {
         .sum()
 }
 
-/// Whether an electric engine runs.
+/// BN checks the motor switch, even if a different engine supplies the power.
+pub(in crate::world::vehicles) fn electric_enabled(v: &Vehicle, data: &VehicleCatalog) -> bool {
+    mounted_engines(v, data).any(|(_, d)| d.fuels.iter().any(|fuel| fuel == "battery"))
+}
+
+/// Earlier campaigns based reverse noise on the first fuel of running engines.
 pub(super) fn electric(v: &Vehicle, data: &VehicleCatalog) -> bool {
     engines(v, data).any(|(_, d)| d.fuels.first().is_some_and(|f| f == "battery"))
 }
@@ -308,8 +312,8 @@ pub(super) fn run(
 
 /// The load of one driving action, from the speed before and after it. CRT
 /// has whole squares a turn: speeding up is full throttle, holding a speed
-/// pays for its drag, slowing down is silent. BN gives a cruise control less
-/// than full throttle to back up from a standstill.
+/// pays for its drag, slowing down is silent. BN limits reverse thrust to
+/// 60% unless an electric motor is enabled.
 pub(in crate::world::vehicles) fn load(before: i8, after: i8, electric: bool) -> Option<u32> {
     let (old, new) = (before.unsigned_abs(), after.unsigned_abs());
     if new > old {

@@ -1,8 +1,8 @@
 //! One drive train for all decks. In BN an engine, an alternator or a tank
 //! belongs to the whole vehicle, on whichever deck it is. The engine switch,
 //! the lock and the motion are those of the lowest deck.
-use super::super::{power::Source, State, Vehicle, VehicleCatalog, VehiclePart, World};
-use crate::Point;
+use super::super::{noise, power::Source, State, Vehicle, VehicleCatalog, VehiclePart, World};
+use crate::{world::gates, Point};
 use anyhow::Result;
 use std::borrow::Cow;
 
@@ -92,12 +92,17 @@ impl World<'_> {
 
     /// Throttle load in permille for one driving step (`1000` pre-gate,
     /// `acoustics::load` scaled by driving skill under `VEH_FUEL_LOAD_SCALING`, #460).
-    pub(in crate::world::vehicles) fn drive_load(&self, before: i8, after: i8) -> u32 {
-        if !self.in_wave(crate::world::gates::VEH_FUEL_LOAD_SCALING) {
+    pub(in crate::world::vehicles) fn drive_load(&self, v: &Vehicle, before: i8, after: i8) -> u32 {
+        if !self.in_wave(gates::VEH_FUEL_LOAD_SCALING) {
             return 1000;
         }
-        let base = super::super::noise::throttle_load(before, after, false).unwrap_or(10);
-        super::super::noise::skilled(base, self.skill("driving"))
+        // Only reverse acceleration needs to inspect the other decks.
+        let electric = after < 0
+            && after.unsigned_abs() > before.unsigned_abs()
+            && self.in_wave(gates::VEH_ELECTRIC_REVERSE)
+            && noise::electric_enabled(&self.whole(v), self.parts_data());
+        let base = noise::throttle_load(before, after, electric).unwrap_or(10);
+        noise::skilled(base, self.skill("driving"))
     }
 
     /// The engine of any deck that can pay for a turn of driving at full load.

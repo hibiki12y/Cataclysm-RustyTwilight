@@ -901,7 +901,7 @@ impl World<'_> {
         } else if powered_move
             && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some())
         {
-            let load = self.drive_load(before, speed);
+            let load = self.drive_load(v, before, speed);
             for _ in 0..turns {
                 // A mine can destroy the engine or the fuel tank on the
                 // paid move. Never roll back the detonation in that case.
@@ -1019,7 +1019,7 @@ impl World<'_> {
                 if v.speed == 0 {
                     1000
                 } else {
-                    self.drive_load(v.speed, v.speed)
+                    self.drive_load(v, v.speed, v.speed)
                 },
             )
             .is_none()
