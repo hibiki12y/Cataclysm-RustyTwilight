@@ -522,8 +522,8 @@ impl View {
         }
     }
 
-    /// The two clients count loose ammunition by round and show the
-    /// charges of tools. Reuse a neighboring map while its rows are visible.
+    /// Both clients show the servings in each vessel, count loose ammunition
+    /// by round and show tool charges. Reuse a neighboring map for its rows.
     pub(super) fn pickup_quantities<'m, 'a: 'm>(
         &'m self,
         game: &'m Mission<'a>,
@@ -531,6 +531,9 @@ impl View {
         let mut near: Option<(&World, Cow<Mission>)> = None;
         move |stack| {
             let source = stack.source(&game.world);
+            if let Some(amount) = self.servings(source, stack.item) {
+                return amount;
+            }
             if !matches!(&near, Some((known, _)) if std::ptr::eq(*known, source)) {
                 near = Some((source, stack.mission(game)));
             }
@@ -575,7 +578,7 @@ impl View {
                 let (weight_mg, volume_ml) = stack.dimensions(world, stack.units);
                 InventoryRow {
                     id: item.id.to_string(),
-                    name: self.own_name(source, item.id, plain).to_string(),
+                    name: self.name_with_drink(source, item.id, plain),
                     source: if item.position.is_some() {
                         "ground"
                     } else {
