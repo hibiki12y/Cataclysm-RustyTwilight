@@ -53,6 +53,25 @@ fn resume(mut w: World<'static>, source: &World) -> World<'static> {
     w
 }
 
+/// The sheet counts nine points per razor hand. Switch CQB on and off to
+/// verify that the five-level floor affects both combat ratings without training.
+#[test]
+fn combat_ratings_follow_razors_and_cqb() {
+    let mut w = start_in(
+        Some(Wave::CURRENT),
+        &["bio_razors", "bio_power_storage_mkII", "bio_cqb"],
+        100_000,
+    );
+    let dodge = w.effective_dodge();
+    assert_eq!(w.empty_hand_base_damage(), 18);
+    w.set_bionic("bio_cqb", true).unwrap();
+    assert_eq!(w.empty_hand_base_damage(), 23);
+    assert_eq!(w.effective_dodge(), dodge + 5.);
+    w.set_bionic("bio_cqb", false).unwrap();
+    assert_eq!(w.empty_hand_base_damage(), 18);
+    assert_eq!(w.effective_dodge(), dodge);
+}
+
 /// A physical cell loses only the requested charges, and switching a loaded
 /// generator never grants power before its first crossed second.
 #[test]

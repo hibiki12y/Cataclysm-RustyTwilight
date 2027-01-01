@@ -318,6 +318,9 @@ pub(crate) struct CharacterSheet {
     pub speed: SpeedSheet,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub traits: Vec<String>,
+    /// Foregrounds in the same order as the translated traits and their notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trait_colors: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub perks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -400,6 +403,8 @@ pub(crate) struct SkillRow {
     pub training: bool,
     pub name: String,
     pub level: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<String>,
     pub practice: u32,
     pub required: u32,
 }
@@ -2640,7 +2645,8 @@ fn build_character_sheet(
             }),
             training: training.is_training(id),
             name: language.skill(id).to_owned(),
-            level: training.level(id),
+            level: world.bio_cqb_skill(id, training.level(id)),
+            rating: super::character::skill_rating(world, id),
             practice: training.practice.get(id).copied().unwrap_or(0),
             required: training.required(id),
         })
@@ -2695,6 +2701,10 @@ fn build_character_sheet(
         traits: trait_ids
             .iter()
             .map(|id| language.mutation_name(data, id).to_owned())
+            .collect(),
+        trait_colors: trait_ids
+            .iter()
+            .map(|id| super::character::trait_color(data, id))
             .collect(),
         perks,
         bionics,

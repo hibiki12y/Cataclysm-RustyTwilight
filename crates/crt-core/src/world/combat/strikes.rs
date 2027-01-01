@@ -366,6 +366,51 @@ impl<'a> Weapon<'a> {
 }
 
 impl<'a> World<'a> {
+    /// Fixed damage per free hand. The unarmed bonus applies separately to
+    /// each positive damage type and never to the random part.
+    fn natural_bonuses(&self, skill: u8) -> impl Iterator<Item = (&crate::Mutation, [u16; 3])> {
+        self.natural_mutations().filter_map(move |m| {
+            let bonus = m.natural;
+            if bonus.needs_activation && !self.mutation_powered(&m.id) {
+                return None;
+            }
+            let fixed = [
+                bonus.bash_dmg_bonus,
+                bonus.cut_dmg_bonus,
+                bonus.pierce_dmg_bonus,
+            ];
+            let extra = u16::from((skill / 2).min(4));
+            Some((
+                m,
+                fixed.map(|base| {
+                    if bonus.unarmed_bonus && base > 0 {
+                        base.saturating_add(extra)
+                    } else {
+                        base
+                    }
+                }),
+            ))
+        })
+    }
+
+    /// BN `display_empty_handed_base_damage` uses both unrestricted hands,
+    /// the minimum rolls and nine points per razor hand, even while armed.
+    pub fn empty_hand_base_damage(&self) -> i64 {
+        let skill = self.skill("unarmed");
+        let base = i64::from(self.bio_cqb_skill("unarmed", skill));
+        let hands = self.natural_attack_hands(false);
+        if hands == 0 {
+            return base;
+        }
+        let mut per_hand = if self.has_bionic("bio_razors") { 9 } else { 0 };
+        for (m, fixed) in self.natural_bonuses(skill) {
+            per_hand += fixed.into_iter().map(i64::from).sum::<i64>()
+                + i64::from(m.rand_bash_min)
+                + m.natural.rand_cut_bonus.map_or(0, |r| i64::from(r.min));
+        }
+        base + i64::from(hands) * per_hand
+    }
+
     fn natural_damage(&self, fist: bool) -> NaturalDamage {
         let hands = self.natural_attack_hands(fist);
         let mut damage = NaturalDamage {
@@ -379,28 +424,11 @@ impl<'a> World<'a> {
         if self.has_bionic("bio_razors") {
             damage.cut = 2 * count;
         }
-        let mutations = self.mutations();
-        #[cfg(feature = "lua")]
-        let mutations = mutations
-            .chain(self.extra_class())
-            .chain(self.selected_rpg_mutations());
-        for m in mutations {
-            let bonus = m.natural;
-            if bonus.needs_activation && !self.mutation_powered(&m.id) {
-                continue;
-            }
-            let add = |base: u16| {
-                let skill = if bonus.unarmed_bonus && base > 0 {
-                    (self.unarmed_level() / 2).min(4)
-                } else {
-                    0
-                };
-                base.saturating_add(u16::from(skill)).saturating_mul(count)
-            };
-            damage.bash = damage.bash.saturating_add(add(bonus.bash_dmg_bonus));
-            damage.cut = damage.cut.saturating_add(add(bonus.cut_dmg_bonus));
-            damage.stab = damage.stab.saturating_add(add(bonus.pierce_dmg_bonus));
-            if let Some(range) = bonus.rand_cut_bonus {
+        for (m, [bash, cut, stab]) in self.natural_bonuses(self.unarmed_level()) {
+            damage.bash = damage.bash.saturating_add(bash.saturating_mul(count));
+            damage.cut = damage.cut.saturating_add(cut.saturating_mul(count));
+            damage.stab = damage.stab.saturating_add(stab.saturating_mul(count));
+            if let Some(range) = m.natural.rand_cut_bonus {
                 damage.cut = damage.cut.saturating_add(range.min.saturating_mul(count));
                 damage.spread = damage.spread.saturating_add(range.max - range.min);
             }
@@ -1436,12 +1464,32 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Current dodge in skill points, before the combat roll's factor of five.
+    /// Inspecting the survivor never advances the turn's dodge counter.
+    pub fn effective_dodge(&self) -> f32 {
+        self.dodge_at(self.elapsed_moves(), &self.current_bonuses())
+            .unwrap_or_default()
+    }
+
     pub(in crate::world) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
-        // BN `get_dodge` is 0 in the sleep state.
-        if self.sleep_rules() && self.in_sleep_state() {
-            return 0.0;
+        let Some(dodge) = self.dodge_at(now, buffs) else {
+            return 0.;
+        };
+        let state = self.combat_state();
+        let turn = now / u64::from(MOVES_PER_TURN);
+        if state.dodge_turn != turn {
+            state.dodge_turn = turn;
+            state.dodges = 0;
         }
-        let survivor = self.spell_survivor().expect("combat survivor");
+        dodge
+    }
+
+    fn dodge_at(&self, now: u64, buffs: &Bonuses) -> Option<f32> {
+        // Sleeping survivors cannot dodge or start a new set of dodges.
+        if self.sleep_rules() && self.in_sleep_state() {
+            return None;
+        }
+        let survivor = self.spell_survivor()?;
         // A mounted survivor takes the ordinary dodge roll. Apply the
         // rider penalty before low stamina and repeated dodge reductions.
         let agility = (f32::from(survivor.dexterity) / 4.0
@@ -1457,16 +1505,13 @@ impl<'a> World<'a> {
             * self.held_dodge(now);
         let agility = agility * self.skate_dodge_factor();
         let bonus_dodge = self.relic_bonus_dodges();
-        let state = self.combat_state();
-        let turn = now / u64::from(MOVES_PER_TURN);
-        if state.dodge_turn != turn {
-            state.dodge_turn = turn;
-            state.dodges = 0;
-        }
-        let spent = state
-            .dodges
+        let spent = self
+            .combat_rules
+            .as_ref()
+            .filter(|state| state.dodge_turn == now / u64::from(MOVES_PER_TURN))
+            .map_or(0, |state| state.dodges)
             .saturating_sub((buffs.dodges + bonus_dodge).max(0) as u32);
-        (agility - 2.0 * spent as f32).max(0.0)
+        Some((agility - 2.0 * spent as f32).max(0.0))
     }
 
     /// BN `Character::get_dodge`: skates divide dodge by 2 for skaters, else 5.
