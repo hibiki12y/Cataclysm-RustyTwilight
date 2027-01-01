@@ -972,7 +972,11 @@ fn insufficient_fuel_cannot_commit_a_partial_crossing() {
     start(&mut w, id);
     let before = bytes(&w);
     let err = plan.drive_vehicle(&mut w, checkout().3, 0, 1).unwrap_err();
-    assert!(err.to_string().contains("insufficient fuel"), "{err:#}");
+    assert_eq!(
+        err.downcast_ref::<crt_core::vehicles::DriveRefusal>(),
+        Some(&crt_core::vehicles::DriveRefusal::OutOfFuel),
+        "{err:#}"
+    );
     assert_eq!(bytes(&w), before);
     assert_eq!(w.visited_zones().count(), 1);
     assert_eq!(w.vehicle(id).unwrap().fuel("gasoline"), 4);
