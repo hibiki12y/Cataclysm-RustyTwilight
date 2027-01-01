@@ -597,14 +597,14 @@ cargo run --quiet --locked -- --vehicle-info bicycle_electric
 cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
 cargo run --quiet --locked -- --vehicle-group-info FUNERAL
 cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$x3.$i1/horn_bicycle..'
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew.' --save bike-v031.json
 cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
-cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
 cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 ```
 
 첫 세 명령은 차량, 부품, 배치 그룹을 조회합니다. 다음 세 명령은 전기자전거의 경적을 분리해 다시 장착하고, 붕대를 실은 채 주행 중에 저장한 뒤 재개해서 붕대를 꺼냅니다.
-마지막 두 명령은 동료와 자동차로 서쪽 구역에 갔다가 후진으로 돌아옵니다. 셸에서 `$`가 바뀌지 않도록 작은따옴표를 사용하세요.
+마지막 두 명령은 0.209.0의 지도와 주행 규칙으로 동료와 함께 자동차를 타고 서쪽 구역에 갔다가 후진으로 돌아옵니다. 셸에서 `$`가 바뀌지 않도록 작은따옴표를 사용하세요.
 
 `--list-vehicles`, `--list-vehicle-parts`, `--list-vehicle-groups`로 모델 267종, 부품 827종과 그룹 79개를 찾습니다.
 [동승 경로](crt/data/road-trip.keys)는 시드 4에서 동료 1번, 자동차 2번과 화물 7번을 서쪽 옷가게 구역으로 옮깁니다.
@@ -1205,7 +1205,7 @@ cargo run --quiet --locked -- --load boots-v067.json --replay '#~2#'
 `demo/wheel/test.sav`는 자전거의 앞바퀴가 다음 칸에서 못판을 밟도록 배치한 BN 월드의 예입니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew.' --save wheel-v068.json
 cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 ```
 
@@ -2155,11 +2155,11 @@ cargo run --quiet --locked -- --load doctor-v132.json --replay 'a."nc.'
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/horse_border/test.sav --seed 42 --replay '_6h_6mg>d' --save horse-v133.json
 cargo run --quiet --locked -- --load horse-v133.json --replay 'a'
-cargo run --quiet --locked -- --import-bn-world demo/bike_border/test.sav --seed 42 --replay '$b$ewwww............5' --save bike-v133.json
-cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
+cargo run --quiet --locked -- --import-bn-world demo/bike_border/test.sav --seed 42 --replay '$b$ewwww................5' --save bike-v133.json
+cargo run --quiet --locked -- --load bike-v133.json --replay '5s.'
 ```
 
-재개한 뒤 말은 **A**로 서쪽으로 한 걸음 돌아옵니다. 자전거는 **5**로 제동하고 **S**로 후진합니다. 리버와 짐은 자전거에 그대로 있고 배터리는 234 kJ에서 231 kJ로 줄어듭니다.
+재개한 뒤 말은 **A**로 서쪽으로 한 걸음 돌아옵니다. 자전거 재생 명령에서는 `5`로 제동하고 `s`로 후진 속도를 정한 뒤 `.`으로 한 턴 주행합니다. 리버와 짐은 자전거에 그대로 있고 배터리는 234 kJ에서 231 kJ로 줄어듭니다.
 
 경계에서는 동서남북 중 한 방향으로 정렬해야 합니다. 말은 계단을 이용할 수 없습니다. 차량은 앞부분이 진입할 위치와 차폭, 전체 이동 경로를 확인합니다. 고속에서 제동 거리가 경계를 넘을 때 통로가 막혀 있으면 경계 안쪽에서 정지합니다. 원본의 [운전자와 동승자](#주행-중인-자전거에서-이어-하기)를 확인할 수 있으면 시동과 속도도 읽습니다. 승객, 화물과 배터리를 함께 저장합니다. [예제 검사](scripts/import-smoke.py)는 말의 안장 번호와 체력, 자전거의 승객과 짐을 대조합니다.
 

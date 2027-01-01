@@ -467,14 +467,14 @@ cargo run --quiet --locked -- --vehicle-info bicycle_electric
 cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
 cargo run --quiet --locked -- --vehicle-group-info FUNERAL
 cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$x3.$i1/horn_bicycle..'
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew.' --save bike-v031.json
 cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
-cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
 cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 ```
 
 The first three commands inspect a model, a part and a spawn group. The next three reinstall a bicycle horn, save a moving bike with bandages on board, then brake and recover the bandages.
-The last two take a companion west by car and reverse back home. Keep single quotes around the keys to protect `$` from shell expansion.
+The last two use the 0.209.0 map and driving rules to take a companion west by car and reverse back home. Keep single quotes around the keys to protect `$` from shell expansion.
 
 ## Escape a grab and learn a martial art
 
@@ -927,7 +927,7 @@ Under this roof, the boots keep both feet at 37.96°C while bare hands reach 35.
 In this example, `demo/wheel/test.sav` belongs to a BN world with a nailboard one square ahead of the front wheel.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew.' --save wheel-v068.json
 cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 ```
 
@@ -1669,11 +1669,11 @@ On the surface, saddle the horse and ride east. On B1, drive an electric bicycle
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/horse_border/test.sav --seed 42 --replay '_6h_6mg>d' --save horse-v133.json
 cargo run --quiet --locked -- --load horse-v133.json --replay 'a'
-cargo run --quiet --locked -- --import-bn-world demo/bike_border/test.sav --seed 42 --replay '$b$ewwww............5' --save bike-v133.json
-cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
+cargo run --quiet --locked -- --import-bn-world demo/bike_border/test.sav --seed 42 --replay '$b$ewwww................5' --save bike-v133.json
+cargo run --quiet --locked -- --load bike-v133.json --replay '5s.'
 ```
 
-After loading, press **A** to take one mounted step west. On the bicycle, press **5** to brake and **S** to reverse. River and the cargo stay on board. The battery drops from 234 kJ to 231 kJ.
+After loading, press **A** to take one mounted step west. In the bicycle replay, `5` brakes, `s` sets a reverse target and `.` drives one turn. River and the cargo stay on board. The battery drops from 234 kJ to 231 kJ.
 
 ## Check a mission chain and deliver a trade agreement
 
