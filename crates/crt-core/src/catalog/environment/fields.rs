@@ -16,15 +16,23 @@ macro_rules! field_kinds {
         )]
         pub enum FieldKind {
             $(#[serde(rename = $id)] $kind,)*
+            #[serde(rename = "fd_veil_darkness")] VeilDarkness,
+            #[serde(rename = "fd_veil_light")] VeilLight,
+            #[serde(rename = "fd_archon_rift")] ArchonRift,
         }
 
         impl FieldKind {
-            /// Every kind in saving order.
+            /// All base-game kinds in saving order. Mod fields follow them.
             pub const ALL: &'static [Self] = &[$(Self::$kind,)*];
 
             /// The id in `field_type.json`.
             pub fn id(self) -> &'static str {
-                match self { $(Self::$kind => $id,)* }
+                match self {
+                    $(Self::$kind => $id,)*
+                    Self::VeilDarkness => "fd_veil_darkness",
+                    Self::VeilLight => "fd_veil_light",
+                    Self::ArchonRift => "fd_archon_rift",
+                }
             }
         }
     };
@@ -121,6 +129,15 @@ field_kinds! {
 }
 
 impl FieldKind {
+    pub(super) const MOD_FIELDS: &'static [Self] =
+        &[Self::VeilDarkness, Self::VeilLight, Self::ArchonRift];
+
+    /// Additional fields authored by a spell mod are reserved for its
+    /// casting rules. They must not change old mapgen or emission lookups.
+    pub(crate) fn spell_field(id: &str) -> Option<Self> {
+        Self::from_id(id).or_else(|| Self::MOD_FIELDS.iter().copied().find(|k| k.id() == id))
+    }
+
     /// The kind that a data file names. `fd_null` is no field.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|kind| kind.id() == id)
@@ -408,7 +425,9 @@ impl Catalog {
     /// kinds in `held`.
     pub(crate) fn field_kinds_hash(&self, held: &BTreeSet<FieldKind>) -> Result<u64> {
         let mut hash = Fingerprint::new();
-        let bound = |kind: &FieldKind| !kind.classic() || held.contains(kind);
+        let bound = |kind: &FieldKind| {
+            held.contains(kind) || !kind.classic() && !FieldKind::MOD_FIELDS.contains(kind)
+        };
         for (kind, rules) in self.climate.fields.iter().filter(|(k, _)| bound(k)) {
             hash.record(&(
                 kind,

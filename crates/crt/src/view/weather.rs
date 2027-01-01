@@ -133,6 +133,9 @@ impl Language {
             FieldKind::Fuel => self.text("연료 웅덩이", "Fuel"),
             FieldKind::StickyFuel => self.text("끈끈한 연료", "Sticky fuel"),
             FieldKind::GasRemover => self.text("이온화장", "Ionizing field"),
+            FieldKind::VeilDarkness => self.text("어둠의 장막", "Shroud of darkness"),
+            FieldKind::VeilLight => self.text("기이한 빛", "Strange light"),
+            FieldKind::ArchonRift => self.text("일렁이는 그림자", "Wavering shadows"),
         }
     }
 }
@@ -210,6 +213,9 @@ fn symbol(kind: FieldKind) -> (u8, char) {
         FieldKind::PlutoniumSlurry => (DANGER, '~'),
         FieldKind::Oil | FieldKind::IndustrialLubricant => (DIM, '~'),
         FieldKind::GasRemover => (WATER, '#'),
+        FieldKind::VeilDarkness => (DIM, '*'),
+        FieldKind::VeilLight => (PALE, '*'),
+        FieldKind::ArchonRift => (DANGER, '≋'),
     }
 }
 
@@ -268,6 +274,8 @@ pub(crate) fn field_look(kind: FieldKind) -> Look {
     };
     // The first picture that BN's `looks_like` finds in the usual tilesets.
     let fallback = match kind {
+        FieldKind::VeilDarkness | FieldKind::ArchonRift => Some("fd_smoke"),
+        FieldKind::VeilLight => Some("fd_dazzling"),
         FieldKind::FungicidalGas => Some("fd_tear_gas"),
         FieldKind::PhysicalStatic => Some("fd_dazzling"),
         FieldKind::GibsFlesh

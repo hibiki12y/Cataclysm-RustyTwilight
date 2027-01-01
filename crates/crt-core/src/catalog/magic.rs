@@ -357,6 +357,9 @@ pub(super) struct MagicRules {
     teachers: Option<BTreeMap<String, classes::SpellClass>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     transformations: BTreeMap<String, Value>,
+    /// Mod transforms are bound by the item spell that actually uses them.
+    #[serde(skip)]
+    pub(super) item_transforms: BTreeMap<String, Value>,
     /// Spells of later waves. Only a world of such a wave records them.
     #[serde(skip)]
     later: coverage::Roster,
@@ -372,6 +375,7 @@ impl Default for MagicRules {
             progression: None,
             teachers: None,
             transformations: BTreeMap::new(),
+            item_transforms: BTreeMap::new(),
             later: coverage::Roster::default(),
             flat: false,
             hours: 8,
@@ -416,6 +420,7 @@ impl Catalog {
     /// Whether the active catalog enables player magic via spell progression or spellbooks.
     pub fn has_player_magic(&self) -> bool {
         self.spell_progression()
+            || self.standalone_item_spells()
             || self
                 .item_definitions()
                 .any(|it| !it.teaches_spells.is_empty())
@@ -425,7 +430,10 @@ impl Catalog {
         self.magic.spells.values()
     }
     pub(crate) fn spell_transform(&self, id: &str) -> Option<&Value> {
-        self.magic.transformations.get(id)
+        self.magic
+            .transformations
+            .get(id)
+            .or_else(|| self.magic.item_transforms.get(id))
     }
     #[cfg(test)]
     pub(crate) fn set_spell_transform(&mut self, id: &str, row: Value) {
@@ -476,6 +484,9 @@ impl Catalog {
             let product = spell.rules.as_ref().and_then(|r| r.product.as_deref());
             let creature = product.and_then(|id| self.monster_definition(id));
             h.record(&(spell, learnable, creature))?;
+            if !learnable && spell.effect == Some(SpellEffect::Transform) {
+                h.record(&product.and_then(|id| self.spell_transform(id)))?;
+            }
         }
         Ok(h.finish())
     }

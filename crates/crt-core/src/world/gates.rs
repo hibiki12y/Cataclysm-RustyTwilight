@@ -256,6 +256,7 @@ pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
+pub const ITEMS_SPELL_TARGETS: u16 = OPEN; // #502 aim item spells and spend charges on success
 pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_EMBEDDED_TOOL_RELOAD: u16 = 56; // #529 reload embedded-charge non-battery TOOL/TOOL_ARMOR items
 pub const ITEMS_DEFAULT_MAG_COUNT: u16 = OPEN; // #387 load standalone magazines with default ammo count on ground spawn

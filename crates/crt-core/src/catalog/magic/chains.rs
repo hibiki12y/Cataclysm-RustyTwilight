@@ -27,6 +27,7 @@ fn complete(
     spell: &Spell,
     depth: u8,
     remaining: &mut u16,
+    items: bool,
 ) -> bool {
     let Some(rules) = spell.rules.as_ref() else {
         return false;
@@ -40,25 +41,34 @@ fn complete(
             return false;
         };
         step.min_level <= step.level(step.min_level, child)
-            && matches!(
-                child.effect,
-                Some(
-                    SpellEffect::Attack(_)
-                        | SpellEffect::Heal
-                        | SpellEffect::Recover(_)
-                        | SpellEffect::Enchant
-                        | SpellEffect::Create
-                        | SpellEffect::Noise
-                )
-            )
-            && !child.flags.contains("RANDOM_TARGET")
-            && complete(spells, child, depth + 1, remaining)
+            && (items && child.supported()
+                || matches!(
+                    child.effect,
+                    Some(
+                        SpellEffect::Attack(_)
+                            | SpellEffect::Heal
+                            | SpellEffect::Recover(_)
+                            | SpellEffect::Enchant
+                            | SpellEffect::Create
+                            | SpellEffect::Noise
+                    )
+                ))
+            && (items || !child.flags.contains("RANDOM_TARGET"))
+            && complete(spells, child, depth + 1, remaining, items)
     })
 }
 pub(super) fn validate(spells: &mut BTreeMap<String, Spell>) {
+    validate_chains(spells, false);
+}
+
+pub(super) fn validate_items(spells: &mut BTreeMap<String, Spell>) {
+    validate_chains(spells, true);
+}
+
+fn validate_chains(spells: &mut BTreeMap<String, Spell>, items: bool) {
     let invalid: Vec<_> = spells
         .iter()
-        .filter(|(_, s)| s.supported() && !complete(spells, s, 1, &mut 64))
+        .filter(|(_, s)| s.supported() && !complete(spells, s, 1, &mut 64, items))
         .map(|(id, _)| id.clone())
         .collect();
     for id in invalid {

@@ -169,18 +169,12 @@ impl<'a> World<'a> {
 
     /// Repeat one saved change if the spell can still produce it.
     fn replay_alteration(&self, change: &Alteration, map: &mut Map<'a>, paused: u64) -> Result<()> {
-        let state = self.magic.as_ref().context("missing magic")?;
-        let spell = map
-            .catalog()
-            .spell(&change.spell)
-            .context("unknown terrain spell")?;
+        self.magic.as_ref().context("missing magic")?;
+        let spell = self.spell(&change.spell).context("unknown terrain spell")?;
         ensure!(
             change.at < paused
                 && spell.effect == Some(SpellEffect::Transform)
-                && state
-                    .known
-                    .get(&change.spell)
-                    .is_some_and(|&lv| lv >= change.level)
+                && self.knows_effect_source(&change.spell, change.level)
                 && map.at(change.center).is_some()
                 && self.distance_to(change.center, change.tile) <= spell.radius(change.level),
             "invalid terrain spell history"

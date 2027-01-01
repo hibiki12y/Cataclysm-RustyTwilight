@@ -274,11 +274,22 @@ impl<'a> World<'a> {
         let scale = self
             .spell_survivor()
             .map_or(0., |s| self.spell_scale(spell, s));
+        self.bash_spell_cells(spell, cast, power, &cells, scale);
+    }
+
+    pub(super) fn bash_spell_cells(
+        &mut self,
+        spell: &Spell,
+        cast: SpellPreview,
+        power: i32,
+        cells: &[crate::Point],
+        scale: f64,
+    ) {
         let share = terrain_share(spell.row()["damage_type"].as_str());
         let mut roll = Some(power);
         let mut rolls = self.magic.as_ref().expect("caster").rolls;
         self.magic.as_mut().expect("caster").quiet = spell.flags.contains("SILENT");
-        for p in cells {
+        for &p in cells {
             // BN rolls a random amount again for every square.
             let damage = roll.take().unwrap_or_else(|| {
                 let (lo, hi) = cast.power;

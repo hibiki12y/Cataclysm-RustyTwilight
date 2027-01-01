@@ -667,6 +667,11 @@ impl<'a> World<'a> {
                 self.in_wave(gates::SM_MARLOSS),
                 cfg!(feature = "lua") && self.in_wave(gates::LUA_LIVE_API),
                 self.map.catalog(),
+                |id| self.in_wave(gates::ITEMS_SPELL_TARGETS)
+                    && self.magic_enabled()
+                    && self
+                        .spell(id)
+                        .is_some_and(|s| matches!(s.rite, Some(crate::Rite::Mutate(_)))),
             ),
             "invalid marloss history"
         );

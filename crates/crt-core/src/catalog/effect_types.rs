@@ -23,8 +23,7 @@ pub(crate) struct EffectType {
     pub(crate) base_enchantments_raw: Vec<Value>,
     /// Effect flags (`EFFECT_COLD_IMMUNE`, `EFFECT_HEAT_IMMUNE`, `EFFECT_FEATHER_FALL`, ...).
     pub(crate) flags: BTreeSet<String>,
-    /// Full raw JSON row for `magic_sign_exertion` so `later` spell resolution
-    /// can read its `base_mods` from mod overlays (`#519`).
+    /// Spell effects are resolved after all mod overlays have been read.
     pub(crate) spell_mods: Option<Value>,
 }
 
@@ -109,7 +108,9 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
     if matches!(
         id,
         "magic_sign_exertion" | "hardened_senses" | "zapped" | "arcana_evil_mimic"
-    ) {
+    ) || row.get("base_mods").is_some()
+        || row.get("scaling_mods").is_some()
+    {
         kind.spell_mods = Some(row.clone());
     }
     table.insert(id.into(), kind);

@@ -415,8 +415,8 @@ const MARLOSS_TRAITS: [&str; 6] = [
     "THRESH_MYCUS",
 ];
 
-/// One change of the mutations by marloss food. The history of doses cannot
-/// name these, so they are kept and replayed in their own list.
+/// Non-dose changes, including marloss food, scripts and spell effects.
+/// Several changes from one action can have the same time.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct MarlossStep {
@@ -433,11 +433,40 @@ pub(in crate::world) enum MarlossOp {
     Revoke(String),
     /// BN `mutate` with `ANY`, and `mutate_category` with `MYCUS`.
     Mutate(String),
+    /// A successful mutation roll. Replay the catalogued spell's category
+    /// and threshold checks, never a category supplied by the save.
+    Spell(String),
     /// BN `iuse::purifier` from inside a marloss meal.
     Purify,
 }
 
 impl Mutations {
+    fn apply_spell_mutation(
+        &mut self,
+        data: &Catalog,
+        category: Option<&str>,
+        trait_id: Option<&str>,
+        threshold: bool,
+        unbalanced: bool,
+    ) {
+        if let Some(id) = trait_id {
+            if let Some(m) = data.mutation(id) {
+                self.acquire(data, m);
+            }
+        } else if let Some(cat_id) = category {
+            if threshold {
+                if let Some(cat) = data.mutation_category(cat_id) {
+                    self.try_cross(data, cat, 1);
+                }
+            }
+            self.mutate(data, cat_id, unbalanced);
+            if threshold {
+                if let Some(cat) = data.mutation_category(cat_id) {
+                    self.try_cross(data, cat, 1);
+                }
+            }
+        }
+    }
     fn marloss_step(&mut self, data: &Catalog, step: MarlossStep, unbalanced: bool) {
         match &step.op {
             MarlossOp::Grant(id) => {
@@ -447,6 +476,22 @@ impl Mutations {
                 self.active.remove(id);
             }
             MarlossOp::Mutate(category) => self.mutate(data, category, unbalanced),
+            MarlossOp::Spell(id) => {
+                use crate::catalog::{Rite, RiteMutation};
+                let Some(Rite::Mutate(mode)) =
+                    data.later_spell(id, |_| true).and_then(|s| s.rite.as_ref())
+                else {
+                    return;
+                };
+                let (category, trait_id, threshold) = match mode {
+                    RiteMutation::Random => (Some("ANY"), None, false),
+                    RiteMutation::Trait(id) => (None, Some(id.as_str()), false),
+                    RiteMutation::Category { id, threshold } => {
+                        (Some(id.as_str()), None, *threshold)
+                    }
+                };
+                self.apply_spell_mutation(data, category, trait_id, threshold, unbalanced);
+            }
             MarlossOp::Purify => {
                 if self.accepts_mutagen() {
                     self.purify(data, false);
@@ -484,6 +529,7 @@ impl Mutations {
         open: bool,
         lua_live: bool,
         data: &Catalog,
+        spell: impl Fn(&str) -> bool,
     ) -> bool {
         self.marloss.is_empty()
             || (open || lua_live)
@@ -497,6 +543,9 @@ impl Mutations {
                             }
                             MarlossOp::Mutate(category) => {
                                 open && matches!(category.as_str(), "ANY" | "MYCUS")
+                            }
+                            MarlossOp::Spell(id) => {
+                                step.at < elapsed && self.progression.is_some() && spell(id)
                             }
                             MarlossOp::Purify => open,
                         }
@@ -630,7 +679,21 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// A change by marloss food. A campaign without mutations keeps none.
+    /// Once restore has loaded the spellbook, check that an item or known
+    /// spell could actually have caused each saved mutation.
+    pub(in crate::world) fn check_mutation_spells(&self) -> Result<()> {
+        for step in self.mutations.iter().flat_map(|m| &m.marloss) {
+            if let MarlossOp::Spell(id) = &step.op {
+                ensure!(
+                    self.knows_effect_source(id, 0),
+                    "unknown mutation spell source"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A non-dose change. A campaign without mutations keeps none.
     pub(in crate::world) fn marloss_mutation(&mut self, op: MarlossOp) {
         let data = self.map.catalog();
         let unbalanced = self.unbalanced_mutations_enabled();
@@ -657,23 +720,13 @@ impl<'a> World<'a> {
         let Some(mut state) = self.mutations.take() else {
             return;
         };
-        if let Some(id) = trait_id {
-            if let Some(m) = data.mutation(id) {
-                state.acquire(data, m);
-            }
-        } else if let Some(cat_id) = category {
-            if threshold {
-                if let Some(cat) = data.mutation_category(cat_id) {
-                    state.try_cross(data, cat, 1);
-                }
-            }
-            state.mutate(data, cat_id, self.unbalanced_mutations_enabled());
-            if threshold {
-                if let Some(cat) = data.mutation_category(cat_id) {
-                    state.try_cross(data, cat, 1);
-                }
-            }
-        }
+        state.apply_spell_mutation(
+            data,
+            category,
+            trait_id,
+            threshold,
+            self.unbalanced_mutations_enabled(),
+        );
         state.update(data);
         self.mutations = Some(state);
         self.recalc_health();
