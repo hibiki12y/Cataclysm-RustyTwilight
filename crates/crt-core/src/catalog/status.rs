@@ -108,6 +108,10 @@ const PLAYED: &[(&str, u16)] = &[
     ("masked_scent", gates::SM_FOOD_ACTIONS),
     ("stung", gates::SM_FIELD_CONTACT),
     (FERAL_LUCIDITY, gates::SM_TRAIT_SYMPTOMS),
+    (
+        "arcana_evil_mimic",
+        gates::MAGIC_ARCANA_EVIL_MIMIC_STANDALONE,
+    ),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.
