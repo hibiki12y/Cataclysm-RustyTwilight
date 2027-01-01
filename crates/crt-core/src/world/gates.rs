@@ -79,9 +79,10 @@
 // Release 0.276.0 ended at 54cb7e2fea4c44cb96d98990a293f44d4376aaf7.
 // Release 0.277.0 ended at 3d7e83af9b0e9848d99104cf77ca9b04086ae3ac.
 // Release 0.278.0 ended at a42517a90391a324f31c286f6cc6fbe7fc81d0bc.
+// Release 0.279.0 ended at 0a2ae1af0da114557e83920a5fa482cac7845559.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 72;
+pub const OPEN: u16 = 73;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -475,7 +476,7 @@ pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to 
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
 pub const VEH_CRUISE_PEDALS: u16 = 68; // #392 speed keys set a target before the next turn
-pub const VEH_DIAGONAL_MOUNTS: u16 = OPEN; // #228 BN vehicle::rotate_to_world and rotate_to_local
+pub const VEH_DIAGONAL_MOUNTS: u16 = 72; // #228 BN vehicle::rotate_to_world and rotate_to_local
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_BOAT_DECK_DRY: u16 = 36; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
