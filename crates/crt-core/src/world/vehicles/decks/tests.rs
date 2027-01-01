@@ -155,6 +155,18 @@ fn each_deck_lies_on_its_own_floor() {
     assert!(w.decks(upper.id).map(|v| v.id).eq([id, upper.id]));
 }
 
+/// A double-decker has two real profiles, with no empty space between
+/// them. The plan on either floor must report the same drag and mass.
+#[test]
+fn the_bus_overview_uses_the_real_width_of_each_deck() {
+    let (w, id) = parked(Wave::CURRENT);
+    let upper = w.decks(id).last().unwrap().id;
+    let overview = w.vehicle_overview(id).unwrap();
+    assert_eq!(w.vehicle_overview(upper).unwrap(), overview);
+    assert!((0.1..10.0).contains(&overview.performance.air_drag));
+    assert_eq!(overview.mass_kg, 49.0);
+}
+
 /// What: a flat vehicle has one deck and nothing new in its save. Why: saves
 /// of flat vehicles stay readable by the same release. How: look for the
 /// field in the written record.

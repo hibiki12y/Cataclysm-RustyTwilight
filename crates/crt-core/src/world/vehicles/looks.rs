@@ -1,6 +1,11 @@
 //! What the map shows of a vehicle, after BN `cata_tiles::draw_vpart`.
-use super::{data::PartDefinition, Vehicle};
+use super::{
+    data::PartDefinition,
+    systems::{Case, System},
+    Vehicle, VehicleCatalog,
+};
 use crate::{Direction, Point, World};
+use anyhow::{ensure, Context, Result};
 
 /// The first height that a passenger looks through, BN `ON_ROOF_Z`.
 const ON_ROOF: i8 = 9;
@@ -43,7 +48,119 @@ impl PartDefinition {
     }
 }
 
+/// BN stores a proxy part id separately from the physical part.
+pub(super) const SHAPE: System = System {
+    name: "shape",
+    wave: crate::world::gates::B_VEHICLE_PARTS,
+    check: Some(check_shapes),
+    ..System::NONE
+};
+
+fn same_shape_group(a: &PartDefinition, b: &PartDefinition) -> bool {
+    a.item == b.item && a.display_name() == b.display_name()
+}
+
+fn check_shapes(case: &Case<'_, '_>) -> Result<()> {
+    for part in &case.vehicle.parts {
+        if let Some(shape) = &part.systems.shape {
+            let actual = case
+                .data
+                .parts()
+                .get(&part.part)
+                .context("missing vehicle part")?;
+            ensure!(
+                shape != &part.part
+                    && case
+                        .data
+                        .parts()
+                        .get(shape)
+                        .is_some_and(|proxy| same_shape_group(actual, proxy)),
+                "invalid vehicle part shape"
+            );
+        }
+    }
+    Ok(())
+}
+
+impl Vehicle {
+    /// The part visible from the player's floor, at the physical mount.
+    fn shown_index(&self, data: &VehicleCatalog, mount: [i16; 2], aboard: bool) -> Option<usize> {
+        let mut here = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.offset == mount);
+        let (mut shown, part) = here.next()?;
+        let mut height = data.part_def(part).height();
+        for (i, p) in here {
+            let next = data.part_def(p).height();
+            if next > height && !(aboard && next >= ON_ROOF) {
+                shown = i;
+                height = next;
+            }
+        }
+        Some(shown)
+    }
+}
+
 impl World<'_> {
+    fn shown_at(&self, v: &Vehicle, mount: [i16; 2]) -> Option<usize> {
+        let aboard = self.boarded_vehicle().is_some_and(|b| b.id == v.id);
+        v.shown_index(&self.fleet.as_ref()?.data, mount, aboard)
+    }
+
+    /// The plan always faces north, regardless of how the vehicle is parked.
+    pub fn vehicle_plan_glyph(&self, v: &Vehicle, mount: [i16; 2]) -> Option<char> {
+        let p = &v.parts[self.shown_at(v, mount)?];
+        let id = p.systems.shape.as_ref().unwrap_or(&p.part);
+        let def = self.fleet.as_ref()?.data.parts().get(id)?;
+        Some(turned_symbol(def.symbol, Direction::North))
+    }
+
+    /// Alternate appearances of the visible part in stable catalog order.
+    pub fn vehicle_shapes(&self, id: u32, mount: [i16; 2]) -> Vec<(&str, char, bool)> {
+        let Some(v) = self.vehicle(id).filter(|_| self.can_service_vehicle(id)) else {
+            return Vec::new();
+        };
+        let Some(i) = self.shown_at(v, mount) else {
+            return Vec::new();
+        };
+        let part = &v.parts[i];
+        let data = &self.fleet.as_ref().expect("vehicle catalog").data;
+        let actual = data.part_def(part);
+        let current = part.systems.shape.as_ref().unwrap_or(&part.part);
+        data.parts()
+            .iter()
+            .filter(|(_, def)| same_shape_group(actual, def))
+            .map(|(name, def)| {
+                (
+                    name.as_str(),
+                    turned_symbol(def.symbol, Direction::North),
+                    name == current,
+                )
+            })
+            .collect()
+    }
+
+    /// Choose only a skin of the part still displayed at this mount, never
+    /// a replacement for the part, its contents, health or other systems.
+    pub fn change_vehicle_shape(&mut self, id: u32, mount: [i16; 2], shape: &str) -> Result<bool> {
+        let choices = self.vehicle_shapes(id, mount);
+        ensure!(
+            choices.len() > 1 && choices.iter().any(|&(name, _, _)| name == shape),
+            "no such shape for this vehicle part"
+        );
+        let v = self.vehicle(id).context("missing vehicle")?;
+        let i = self.shown_at(v, mount).context("missing mount")?;
+        let part = &mut self.vehicle_mut(id).parts[i];
+        let new = (shape != part.part).then(|| shape.to_owned());
+        if part.systems.shape == new {
+            return Ok(false);
+        }
+        part.systems.shape = new;
+        Ok(true)
+    }
+
     /// The displayed part of `v` on the square `at`. `above` is for eyes that
     /// look down on it from a higher floor: a roof hides what lies below it.
     pub fn displayed_part<'w>(
@@ -61,19 +178,21 @@ impl World<'_> {
                 .filter(|(_, part)| part.offset == mount)
                 .map(|(i, part)| (i, part, data.part_def(part)))
         };
-        let aboard = self.boarded_vehicle().is_some_and(|b| b.id == v.id);
-        let mut shown = here().next()?;
-        for next in here().skip(1) {
-            let height = next.2.height();
-            if height > shown.2.height() && !(aboard && height >= ON_ROOF) {
-                shown = next;
-            }
-        }
+        let index = self.shown_at(v, mount)?;
+        let part = &v.parts[index];
+        let mut shown = (index, part, data.part_def(part));
         let roof = |def: &PartDefinition| def.location == "on_roof" || def.has_flag("ROOF");
         if above && !roof(shown.2) && !shown.2.has_flag("NO_ROOF_NEEDED") {
             shown = here().find(|(_, _, def)| roof(def)).unwrap_or(shown);
         }
-        let (_, part, def) = shown;
+        let (_, part, physical) = shown;
+        let appearance = part.systems.shape.as_ref().unwrap_or(&part.part);
+        let def = part
+            .systems
+            .shape
+            .as_ref()
+            .and_then(|id| data.parts().get(id))
+            .unwrap_or(physical);
         let open = part.systems.is_open();
         let broken = !open && part.hp == 0;
         let glyph = match (open, broken) {
@@ -92,7 +211,7 @@ impl World<'_> {
                     .is_some_and(|p| p.offset == mount)
         };
         Some(DisplayedPart {
-            part: &part.part,
+            part: appearance,
             looks: &def.looks,
             glyph: turned_symbol(glyph, v.facing),
             color: &def.color,

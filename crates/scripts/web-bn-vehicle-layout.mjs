@@ -26,7 +26,12 @@ const mounts = [
   { row: 72, x: 0, y: -1, symbol: '^', condition: 88, parts: [{ name: 'Front wheel', hp: 88, max: 100 }] },
 ];
 const actions = { e: 'Rename', a: 'Label', i: 'Install', r: 'Repair', o: 'Remove', m: 'Mend', f: 'Refill' };
-const summary = ['Weight 17 kg', 'Wheels 2', 'Cargo 5 L', 'Pedal power', 'Condition 72%'];
+const summary = ['Mass: 17 kg', 'Wheels: 2', 'Cargo 5 L', 'Safe/Top Speed: 16/27 km/h', 'Status: dented',
+  'Air drag: 0.42', 'Rolling drag: 0.19', 'Static drag: 0', 'Acceleration: 0 km/h/s', 'Offroad: 40%'];
+const overview = [
+  { heading: 'Engines: Safe 0.1 kW · Max 0.2 kW', lines: ['Pedals · muscle · enabled'] },
+  { heading: 'Seats · Crew', lines: ['Saddle (+0,+0) · unassigned'] },
+];
 
 async function check(browser, engine, width, height) {
   const tag = engine + '-' + width + 'x' + height;
@@ -48,7 +53,7 @@ async function check(browser, engine, width, height) {
     const list = { id: panel, title: 'Vehicle inspection', rows: [] };
     if (editing) list.edit = { editor: 'vehicle/name', text: name, label: 'Vehicle name', limit: 64 };
     else {
-      list.vehicle_plan = { name, mounts, summary };
+      list.vehicle_plan = { name, mounts, summary, overview };
       list.rows = mounts.map(({ row }) => ({ id: row, enabled: true, selected: selected === row, command: pick(row) }));
       list.actions = Object.entries(actions).map(([key, label]) => ({ key, label, pick: pick(selected, key) }));
     }
@@ -127,7 +132,7 @@ async function check(browser, engine, width, height) {
     const [top, max] = await pane.evaluate(el => [el.scrollTop, el.scrollHeight - el.clientHeight]);
     assert.equal(top, 0);
     const first = pane.locator(label).first();
-    const heading = await hit(pane.locator('.vehicle-section-title'));
+    const heading = await hit(pane.locator('.vehicle-section-title').first());
     assert.ok((await hit(first)).y >= heading.y + heading.height - 1);
     if (max <= 0) return;
     for (let n = 0; n < Math.ceil(max / 32); n++) await press(down);
@@ -155,7 +160,17 @@ async function check(browser, engine, width, height) {
     for (const key of ['modal', 'plan', 'parts', 'summary']) assert.ok(dimensions[key][2] <= dimensions[key][0] + 1, key);
     assert.ok(dimensions.modal[3] <= dimensions.modal[1] + 1);
     await checkPane('.vehicle-parts', '.vehicle-part-name', '=', '-');
-    await checkPane('.vehicle-summary', '.list-detail', ']', '[');
+    const compact = await locate('.vehicle-data').evaluate(el => el.clientHeight > 0);
+    await checkPane(compact ? '.vehicle-data' : '.vehicle-summary', '.list-detail', ']', '[');
+    const equipmentPane = locate('.vehicle-overview');
+    assert.match(await equipmentPane.textContent(), /Safe.*muscle.*Seats.*unassigned/);
+    if (!compact) {
+      const drawing = await locate('.vehicle-drawing').boundingBox();
+      const equipment = await equipmentPane.boundingBox();
+      const parts = await locate('.vehicle-parts').boundingBox();
+      assert.ok(drawing.x + drawing.width <= equipment.x && equipment.x + equipment.width <= parts.x);
+      await hit(equipmentPane.locator('.list-detail').last());
+    }
     const front = await mount(72).boundingBox();
     const rear = await mount(91).boundingBox();
     assert.ok(front.y < initial.y && initial.y < rear.y && front.x === initial.x && rear.x === initial.x);

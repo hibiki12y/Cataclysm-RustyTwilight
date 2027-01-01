@@ -46,6 +46,7 @@ const SYSTEMS: &[System] = &[
     super::stains::BLOOD,
     super::labels::LABEL,
     super::labels::CUSTOM_NAME,
+    super::looks::SHAPE,
     super::loot::ROW,
     super::rack::ROW,
     super::links::SUMMONED,
@@ -243,6 +244,13 @@ pub struct PartSystems {
     /// Stains, in BN units.
     #[serde(default, skip_serializing_if = "unstained")]
     pub(in crate::world) blood: u32,
+    /// An alternate appearance of this part. Its physical definition never changes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) shape: Option<String>,
     /// What somebody wrote on this mount.
     #[serde(
         default,

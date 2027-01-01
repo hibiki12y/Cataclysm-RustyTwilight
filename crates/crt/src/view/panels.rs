@@ -289,7 +289,8 @@ impl ListPanel {
                 || self.id == "talk" && crate::controls::community::Aside::key(key).is_some()
                 || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
                     && self.id == crate::controls::look::LIST_ITEMS.id
-                || matches!(key, 'r' | 's' | '<' | '>') && self.id == "vehicle-inspection"
+                || matches!(key, 'r' | 's' | 'w' | 'p' | '<' | '>')
+                    && self.id == "vehicle-inspection"
                 || matches!(key, 'p' | 'w' | 'T' | 'G')
                     && self.id == crate::controls::look::EXAMINE.id,
             "{key:?} cannot name an action"

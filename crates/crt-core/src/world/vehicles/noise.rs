@@ -546,7 +546,7 @@ fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
 }
 
 /// What the alternators give while the engine idles or rolls.
-fn alternator_watts(v: &Vehicle, data: &VehicleCatalog) -> Option<u64> {
+pub(super) fn alternator_watts(v: &Vehicle, data: &VehicleCatalog) -> Option<u64> {
     if !v.engine_on || !acoustics::charging(v, data) {
         return None;
     }

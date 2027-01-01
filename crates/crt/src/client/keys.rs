@@ -186,12 +186,12 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
                 None => None,
             };
         }
-        // Vehicle repair and siphon must never restart or scroll the game, and
-        // the keys of stairs change the deck.
-        Input::Char(action @ ('r' | 's' | '<' | '>'))
-            if game
-                .panel()
-                .is_some_and(|menu| menu.id == crate::controls::INSPECTION.id) =>
+        // Only the offered work may use the keys of save, restart, scrolling
+        // or stairs on a vehicle plan. Submenus keep normal list navigation.
+        Input::Char(action @ ('r' | 's' | 'w' | 'p' | '<' | '>'))
+            if game.panel().is_some_and(|menu| {
+                menu.id == crate::controls::INSPECTION.id && menu.pages.len() == 1
+            }) =>
         {
             return panels::current(game, Default::default())?
                 .actions

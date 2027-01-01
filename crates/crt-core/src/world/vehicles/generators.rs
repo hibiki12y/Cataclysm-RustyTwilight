@@ -46,6 +46,11 @@ pub(super) struct Generator {
 }
 
 impl Generator {
+    /// A partly spent charge cannot be removed as a fresh cell.
+    pub(super) fn partial_charge(&self) -> bool {
+        self.used_j != 0
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         *self == Self::default()
     }

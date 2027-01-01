@@ -867,6 +867,31 @@ impl Language {
             .unwrap_or_else(|| self.part_fallback(raw, context))
     }
 
+    /// Prefer the installed translation, then the built-in description for
+    /// this exact part or its underlying item. Mods may change either text.
+    pub(crate) fn vehicle_part_description(self, world: &World, id: &str) -> Option<String> {
+        let text = world.vehicle_part_description(id)?;
+        if self
+            .find(
+                &crate::translate::Text {
+                    one: text,
+                    context: None,
+                },
+                None,
+            )
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Some(self.translate_block(text, None));
+        }
+        let part = self.built_in("vehicle_part_description", text);
+        let shown = if part == text {
+            self.built_in("item_description", text)
+        } else {
+            part
+        };
+        Some(Self::En.translate_block(shown, None))
+    }
+
     /// A part without a name of its own has that of its item.
     fn part_fallback<'a>(self, raw: &'a str, context: Option<&str>) -> &'a str {
         match self.built_in("vehicle_part", raw) {

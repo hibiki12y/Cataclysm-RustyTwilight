@@ -144,6 +144,15 @@ fn rows() -> Vec<Row<'static>> {
             let context = context.map(str::to_owned);
             all.push(("vehicle_part", text.to_owned(), context, Box::new(show)));
         }
+        if let Some(text) = fleet.parts()[id].description() {
+            let show = move |lang: Language| lang.vehicle_part_description(world, id).unwrap();
+            all.push((
+                "vehicle_part_description",
+                text.to_owned(),
+                None,
+                Box::new(show),
+            ));
+        }
     }
     for id in fleet.prototypes().keys() {
         if let Some(text) = world.vehicle_prototype_name(id) {
@@ -392,7 +401,13 @@ fn no_name_with_a_korean_translation_stays_english() {
 #[test]
 fn groups_that_were_missed_once_are_korean_without_files() {
     let bundled = Tongue::bundled_korean();
-    for group in ["dream", "map_extra", "species", "statistic"] {
+    for group in [
+        "dream",
+        "map_extra",
+        "species",
+        "statistic",
+        "vehicle_part_description",
+    ] {
         let all: Vec<_> = rows().into_iter().filter(|row| row.0 == group).collect();
         assert!(all.len() > 20, "{group}: {}", all.len());
         let english: Vec<_> = (all.iter())

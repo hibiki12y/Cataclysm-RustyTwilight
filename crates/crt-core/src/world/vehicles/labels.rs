@@ -80,8 +80,21 @@ impl World<'_> {
     /// Reading a vehicle does not authorize a change of someone else's labels.
     /// A remote control link does not put the survivor beside the vehicle.
     pub fn can_label_vehicle(&self, id: u32) -> bool {
+        self.scenario_origin().is_some() && self.can_edit_vehicle(id)
+    }
+
+    /// The vehicle must be visible, in reach and ours to work on. Unlike a
+    /// running inspection, changes to the fittings require a stopped vehicle.
+    pub fn can_service_vehicle(&self, id: u32) -> bool {
+        self.can_edit_vehicle(id)
+            && !self.conjured_vehicle(id)
+            && self
+                .vehicle(id)
+                .is_some_and(|v| self.lead_deck(v).speed == 0)
+    }
+
+    fn can_edit_vehicle(&self, id: u32) -> bool {
         self.in_wave(gates::B_VEHICLE_PARTS)
-            && self.scenario_origin().is_some()
             && self.hp > 0
             && self.vehicle_claimant(id).is_none()
             && self.vehicle(id).is_some_and(|v| {
