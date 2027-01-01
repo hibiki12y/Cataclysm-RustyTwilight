@@ -92,6 +92,54 @@ fn safe_mode_warns_on_the_map_and_in_history_without_a_turn() {
     assert!(restored.mission.world.elapsed_moves() > 0);
 }
 
+/// A gracken in a new shelter should start warning as soon as the survivor
+/// is watched. Save the creature and effect, then compare the map and history
+/// with the nearby name in both languages after a blocked step.
+#[test]
+fn a_watched_survivor_is_warned_about_the_gracken_after_reload() {
+    let mut game = shelter(42);
+    let world = &mut game.mission.world;
+    assert!(world.unlock_debug_menu());
+    world.debug_spawn_monster("mon_gracke", false).unwrap();
+    assert!(!game.safe_mode_warns());
+    game.mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "attention",
+            seconds: 3600,
+            intensity: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut game = reload(&game);
+    let here = position(&game);
+    let mut table = Table::new(&game);
+    table.press(Input::Down, &mut game);
+    assert_eq!(position(&game), here);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.safe_mode_warns());
+    for language in [Language::En, crate::translate::Tongue::bundled_korean()] {
+        let frame = Snapshot::for_web(&game, Default::default(), language);
+        let actor = frame
+            .nearby
+            .iter()
+            .find(|m| m.name == language.text("그라켄", "gracken"))
+            .unwrap();
+        assert_eq!(
+            (actor.attitude, actor.watches),
+            ("hostile", Some("hostile"))
+        );
+        let warning = &frame.messages.last().unwrap().text;
+        assert!(warning.contains(&actor.name));
+        assert!(warning.contains(language.text("입력 !", "Press !")));
+        assert!(warning.contains(language.text("입력 '", "Press '")));
+        assert_eq!(
+            crate::view::screen::plain(frame.screen.notice.as_ref().unwrap()).trim(),
+            warning
+        );
+    }
+}
+
 /// A rule on the other side of the map boundary must use the same name as
 /// the threat check. Exercise the keyboard, a translated button, a reload
 /// and replay without disturbing wildcard or short-range hostile rules.

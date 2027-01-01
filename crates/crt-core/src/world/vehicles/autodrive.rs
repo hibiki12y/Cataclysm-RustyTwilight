@@ -173,7 +173,7 @@ impl<'a> FootprintCache<'a> {
                 && ridden != Some(m.spawn_index)
                 && vehicle.mount_at(m.position).is_some()
                 && world.mount_has(m.position, "BOARDABLE")
-                && m.attitude(world.player) != MonsterAttitude::Attack;
+                && world.monster_attitude(m) != MonsterAttitude::Attack;
             if !stowaway {
                 tile_state[usize::from(m.position.y) * w_usize + usize::from(m.position.x)] = 2;
             }
@@ -521,7 +521,7 @@ impl World<'_> {
     fn visible_hostile(&self) -> bool {
         self.zombies.iter().any(|m| {
             m.hp > 0
-                && m.attitude(self.player) == MonsterAttitude::Attack
+                && self.monster_attitude(m) == MonsterAttitude::Attack
                 && self.map.sees(self.player, m.position)
         })
     }

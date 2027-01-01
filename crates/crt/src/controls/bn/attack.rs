@@ -15,7 +15,7 @@ pub(super) fn target(world: &World, dir: Direction) -> bool {
         m.position == at
             && m.hp > 0
             && world.can_see_monster(m)
-            && m.attitude(world.player()) == MonsterAttitude::Attack
+            && world.monster_attitude(m) == MonsterAttitude::Attack
     }) || world
         .npc_at(at)
         .is_some_and(|n| n.hostile && world.can_see(at))

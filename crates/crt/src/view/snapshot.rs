@@ -2030,7 +2030,11 @@ fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyE
     let mut list = Vec::new();
     for monster in world.monsters() {
         if monster.hp > 0 && seen.gaze().sees_creature(monster) {
-            let entry = monster_entry(monster, monster.attitude(here), local(monster.position));
+            let entry = monster_entry(
+                monster,
+                world.monster_attitude(monster),
+                local(monster.position),
+            );
             list.push(NearbyEntity {
                 watches: world
                     .watching_monster(seen.gaze(), monster)

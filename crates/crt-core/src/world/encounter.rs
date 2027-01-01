@@ -1,5 +1,5 @@
 //! Convert validated mapgen placements to physical items and live monsters.
-use super::{items::has_flag, Item, Monster, World};
+use super::{gates, items::has_flag, Item, Monster, World};
 use crate::{
     Catalog, Cell, GeneratedMap, Map, MonsterAttitude, MonsterDefinition, Point, Spawn, SpawnKind,
     ZombieKind,
@@ -22,6 +22,48 @@ impl MonsterDefinition {
 }
 
 impl World<'_> {
+    /// A monster's current attitude to the survivor, including Being Watched.
+    pub fn monster_attitude(&self, monster: &Monster<'_>) -> MonsterAttitude {
+        self.monster_attitude_from(monster, self.player)
+    }
+
+    /// Looking through a peephole changes the distance but not the survivor's effects.
+    pub(super) fn monster_attitude_from(
+        &self,
+        monster: &Monster<'_>,
+        from: Point,
+    ) -> MonsterAttitude {
+        self.monster_attitude_at_distance(monster, monster.distance_from(from))
+    }
+
+    pub(super) fn monster_attitude_at_distance(
+        &self,
+        monster: &Monster<'_>,
+        distance: u16,
+    ) -> MonsterAttitude {
+        if self.in_wave(gates::MONSTER_ATTENTION) {
+            self.combat_attitude_at_distance(monster, distance)
+        } else {
+            monster.attitude_at_distance(distance, false)
+        }
+    }
+
+    /// Older games already applied attention during pursuit and attacks.
+    pub(super) fn combat_attitude(&self, monster: &Monster<'_>) -> MonsterAttitude {
+        self.combat_attitude_at_distance(monster, monster.distance_from(self.player))
+    }
+
+    pub(super) fn combat_attitude_at_distance(
+        &self,
+        monster: &Monster<'_>,
+        distance: u16,
+    ) -> MonsterAttitude {
+        // BN resolves friendly before NETHER_ATTENTION, even for an imported pet.
+        let attention = self.has_attention()
+            && (!self.in_wave(gates::MONSTER_ATTENTION) || !monster.bn_friendly());
+        monster.attitude_at_distance(distance, attention)
+    }
+
     /// Whether a monster of `def` can stand on `p` without overlapping a
     /// vehicle, disallowed water depth, or an unsupported tile.
     pub(in crate::world) fn can_monster_stand(
@@ -167,21 +209,15 @@ impl Monster<'_> {
         None
     }
 
-    /// The survivor's actual position matters for monsters that keep their distance.
-    pub fn attitude(&self, player: Point) -> MonsterAttitude {
-        self.attitude_with_attention(player, false)
+    /// Attitude at a point without character effects. For the survivor use
+    /// [`World::monster_attitude`].
+    pub fn attitude(&self, at: Point) -> MonsterAttitude {
+        self.attitude_at_distance(self.distance_from(at), false)
     }
 
-    pub(in crate::world) fn attitude_with_attention(
-        &self,
-        player: Point,
-        attention: bool,
-    ) -> MonsterAttitude {
-        let distance = player
-            .x
-            .abs_diff(self.position.x)
-            .max(player.y.abs_diff(self.position.y));
-        self.attitude_at_distance(distance, attention)
+    fn distance_from(&self, at: Point) -> u16 {
+        at.x.abs_diff(self.position.x)
+            .max(at.y.abs_diff(self.position.y))
     }
 
     /// Across a map boundary the survivor may be west or north of coordinate
@@ -218,12 +254,7 @@ impl Monster<'_> {
             if mood.friendly {
                 return MonsterAttitude::Friend;
             }
-            let distance =
-                at.x.abs_diff(self.position.x)
-                    .max(at.y.abs_diff(self.position.y));
-            if super::mood::nether_attack(def, false) {
-                return MonsterAttitude::Attack;
-            }
+            let distance = self.distance_from(at);
             let remembered = if faction == "player" {
                 mood.player_anger
             } else {

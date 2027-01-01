@@ -28,7 +28,7 @@ impl World<'_> {
             let (x, y) = self.melee_delta(p);
             let distance = x.abs().max(y.abs()) as u16;
             if primary.spawn_index == other.spawn_index
-                || other.attitude_at_distance(distance, false) != MonsterAttitude::Attack
+                || self.monster_attitude_at_distance(other, distance) != MonsterAttitude::Attack
                 || self.npc_at(p).is_some()
                 || self.vehicle_at(p).is_some()
                 || self.zones.edge.is_none() && !self.sees(self.player, p)

@@ -367,7 +367,7 @@ impl View {
         let hostile_near = world.monsters().iter().any(|m| {
             near(m.position)
                 && world.can_see_monster(m)
-                && m.attitude(here) == crt_core::MonsterAttitude::Attack
+                && world.monster_attitude(m) == crt_core::MonsterAttitude::Attack
         }) || world.npcs().any(|n| {
             n.alive()
                 && n.hostile

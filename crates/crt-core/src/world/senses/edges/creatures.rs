@@ -164,7 +164,7 @@ impl<'a> World<'a> {
                 if objects.monster == Some(monster.kind)
                     && objects.monster_slot == Some(monster.spawn_index())
                 {
-                    let attitude = monster.attitude_at_distance(dx.max(dy), false);
+                    let attitude = self.monster_attitude_at_distance(monster, dx.max(dy));
                     result.push(sighting(
                         EdgeSubject::Monster {
                             zone,

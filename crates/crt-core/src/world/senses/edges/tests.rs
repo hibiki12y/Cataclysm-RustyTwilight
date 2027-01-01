@@ -525,6 +525,37 @@ fn low_light_hides_colors_across_a_border() -> Result<()> {
     Ok(())
 }
 
+/// A gracken on a parked map must see the same survivor effects as a
+/// local one. Look back west across the boundary before and after a dose.
+#[test]
+fn gracken_beyond_the_west_edge_tracks_attention() -> Result<()> {
+    use crate::{MonsterAttitude, Rank};
+    let west = Point { x: 119, y: 60 };
+    let east = Point { x: 0, y: 60 };
+    let (mut world, next, maps) = rooms(Point { x: 118, y: 60 }, Some(Point { x: 117, y: 60 }))?;
+    world.enable_wave(Wave::CURRENT)?;
+    world.enable_injuries()?;
+    world.enable_needs()?;
+    world.enable_disease_progression()?;
+    world.enable_parasites()?;
+    world.enable_senses(Calendar::new(15, 12, 42)?)?;
+    world.spawn_monster(west, "mon_gracke")?;
+    world.enter_zone_at("east", Some(World::new(next, east)?), east)?;
+    let check = |w: &World<'_>, rank| {
+        let visible = w.visible_edge_creatures(maps);
+        let foe = visible.iter().find(|m| m.at == [-1, 60]).unwrap();
+        assert_eq!(foe.rank, Some(rank));
+        let EdgeSubject::Monster { attitude, .. } = foe.subject else {
+            panic!("expected the parked gracken");
+        };
+        assert_eq!(attitude == MonsterAttitude::Attack, rank == Rank::Hostile);
+    };
+    check(&world, Rank::Neutral);
+    world.apply_timed("attention", 3600, 1);
+    check(&world, Rank::Hostile);
+    Ok(())
+}
+
 /// What: Two `mon_zombie` actors receive distinct deterministic `visual_seed`s
 /// that stay identical across movement steps and zone-edge projection.
 /// Why: Frontend sprite selection and facing rely on a stable per-actor seed

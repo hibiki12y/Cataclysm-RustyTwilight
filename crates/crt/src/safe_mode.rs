@@ -497,10 +497,10 @@ impl SafeMode {
                     |def| lang.monster_name(def),
                 )
             };
-            // History stores both texts before a browser chooses a language.
-            // Use the scenario's bundled name without changing the rule key.
-            let korean = if scenario {
-                crate::translate::Tongue::bundled_korean()
+            // Match the names enabled by Languages::enable_names_of on
+            // both new and imported BN maps. Rules keep the original name.
+            let korean = if scenario || mission.imported_world() {
+                crate::translate::Tongue::message_korean()
             } else {
                 Language::Ko
             };
@@ -551,7 +551,7 @@ impl SafeMode {
             monster_threat(
                 zone,
                 monster,
-                monster.attitude(player),
+                world.monster_attitude(monster),
                 distance(monster.position),
             )
         });

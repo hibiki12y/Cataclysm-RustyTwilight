@@ -89,7 +89,7 @@ impl View {
     ) -> (char, u8, &'a str) {
         let (symbol, tint, name) = self.enemy(game, monster.kind);
         let color = if monster.definition.is_some() {
-            self.reaction(monster.attitude(game.world.player())).0
+            self.reaction(game.world.monster_attitude(monster)).0
         } else {
             tint
         };
@@ -120,7 +120,7 @@ impl View {
 
     fn monster_threat(&self, game: &Mission, monster: &Monster) -> Threat {
         let (glyph, _, name) = self.live_monster(game, monster);
-        let (tint, mood) = self.reaction(monster.attitude(game.world.player()));
+        let (tint, mood) = self.reaction(game.world.monster_attitude(monster));
         let mood = if monster.is_docile() {
             self.language.text("온순", "Docile")
         } else {

@@ -142,7 +142,7 @@ impl<'a> World<'a> {
     fn left_alone(&self, m: &Monster<'_>) -> bool {
         m.timers.struck_until <= self.elapsed_moves
             && matches!(
-                m.attitude_at_distance(1, false),
+                self.monster_attitude_at_distance(m, 1),
                 MonsterAttitude::Ignore | MonsterAttitude::Flee
             )
     }

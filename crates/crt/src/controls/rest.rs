@@ -83,7 +83,7 @@ impl Halt {
             let here = world.player();
             let far = |at: Point| at.x.abs_diff(here.x).max(at.y.abs_diff(here.y));
             let monsters = world.monsters().iter().filter(|m| {
-                let mood = m.attitude(here);
+                let mood = world.monster_attitude(m);
                 world.can_see_monster(m)
                     && matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow)
             });
@@ -486,7 +486,7 @@ impl Enemies {
             if !world.can_see_monster(m) {
                 return None;
             }
-            let mood = m.attitude(world.player());
+            let mood = world.monster_attitude(m);
             matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow).then_some((
                 m.position,
                 mood == MonsterAttitude::Attack,

@@ -868,7 +868,7 @@ impl World<'_> {
         let zone = self.active_zone();
         let monsters = self.zombies.iter().filter(|m| {
             matches!(
-                m.attitude(self.player),
+                self.monster_attitude(m),
                 MonsterAttitude::Attack | MonsterAttitude::Follow
             ) && sees(m)
         });

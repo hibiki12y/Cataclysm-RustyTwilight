@@ -601,8 +601,7 @@ impl<'a> World<'a> {
         Option<Option<crate::world::chase::targets::Quarry>>,
     ) {
         let actor = &self.zombies[index];
-        let attention = self.has_attention();
-        let attitude = actor.attitude_with_attention(self.player, attention);
+        let attitude = self.combat_attitude(actor);
         if attitude == MonsterAttitude::Friend {
             if actor.is_docile() {
                 return (None, None);
@@ -613,8 +612,7 @@ impl<'a> World<'a> {
                 .iter()
                 .filter(|other| {
                     other.spawn_index != actor.spawn_index
-                        && other.attitude_with_attention(self.player, attention)
-                            == MonsterAttitude::Attack
+                        && self.combat_attitude(other) == MonsterAttitude::Attack
                         && gap(other) <= 8
                         && self.sees_actor_at(actor, other.position, 100, now)
                 })

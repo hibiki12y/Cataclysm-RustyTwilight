@@ -651,7 +651,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                     .monsters()
                     .iter()
                     .find(|m| m.position == at)
-                    .map(|m| m.attitude(game.mission.world.player()));
+                    .map(|m| game.mission.world.monster_attitude(m));
                 let (ko, en) = match attitude {
                     Some(crt_core::MonsterAttitude::Friend) => ("우호", "friendly"),
                     Some(crt_core::MonsterAttitude::Attack) => ("적대", "hostile"),
