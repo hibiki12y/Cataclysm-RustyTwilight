@@ -50,6 +50,19 @@ and the client's version, then exports the data from that release. Without this 
 it also exports and builds the earlier sources. On a machine with a separate build
 volume, set `CARGO_TARGET_DIR` and `TMPDIR` there before running the checks.
 
+On Linux hosts compatible with the Debian image, reuse the client built by
+`just check-images` for the same revision and features. The following commands
+export the private image's default-feature client and test it with the bundled mods.
+
+```sh
+docker build --target client-export --build-arg CRT_FEATURES= --output type=local,dest=out/client .
+python3 crates/scripts/mod-starts.py out/client/crt
+```
+
+Omit `--build-arg CRT_FEATURES=` to get the local runtime's Lua, SQLite and SIMD build.
+Docker uses memory for Cargo's intermediate files. Web assets are copied separately,
+so a CSS or JavaScript change alone reuses the compiled client.
+
 The [workflow](../.github/workflows/rust.yml) also checks Windows x64 and macOS ARM64 targets,
 optional features, API docs, an SDL window under Xvfb, terminal input, sample imports, and
 guest play, browser saves and access revocation in Chrome, Firefox and WebKit. It uses read-only repository
