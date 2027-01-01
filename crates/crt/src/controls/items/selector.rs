@@ -791,10 +791,9 @@ impl Session<'_> {
             .drop
             .as_mut()
             .is_some_and(|drop| drop.quantity.take().is_some())
+            || self.menu.compare.as_mut().is_some_and(CompareMenu::back)
         {
-            // The typed amount goes away before the list does.
-        } else if self.menu.compare.as_mut().is_some_and(CompareMenu::back) {
-            // The two windows close before the list does.
+            // Escape dismisses a typed amount or a comparison before the list.
         } else if matches!(selector, Selector::InventoryItem { .. }) {
             self.menu.selector = Some(Selector::Inventory);
         } else {
