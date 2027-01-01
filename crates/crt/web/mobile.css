@@ -30,9 +30,10 @@
   bottom: var(--mobile-dock-h);
 }
 
-/* Dialogue has its own touch targets. The floating pad would cover the
-   page number in portrait and the last shortcut in landscape. */
-.viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min) {
+/* The dialogue and examine menus have their own touch targets. The pad
+   would cover reply shortcuts and the filter button on a narrow phone. */
+.viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min),
+.viewport-pane:has(> [data-panel="examine"]:not([hidden]) > .examine-dialog) :is(.mobile-dpad, .mobile-dpad-min) {
   display: none;
 }
 
@@ -340,9 +341,9 @@
     grid-template-rows: minmax(0, 1fr) var(--hud-height);
   }
 
-  /* Reserve space for the wrapped aim prompt and a finger above the
-     reticle. Keep the sidebar's toolbar reachable on the shortest phones. */
-  .app-shell.has-mobile-controls .main-grid:has(.aim-actions) {
+  /* Leave room for the wrapped prompt and the row above the cursor.
+     Keep the toolbar toggle reachable on the shortest phones. */
+  .app-shell.has-mobile-controls .main-grid:has(.aim-actions, .adjacent-prompt) {
     grid-template-rows: minmax(0, 1fr) clamp(38px, 100% - 360px, var(--hud-height));
   }
 
@@ -352,8 +353,8 @@
   }
 }
 
-/* Compact landscape phones (e.g. 844x390): shrink D-pad & dock slightly so map center stays clear. */
-@media (max-height: 460px) and (orientation: landscape) {
+/* Short phones need a smaller pad and dock to keep the map center clear. */
+@media (max-height: 460px) and (orientation: landscape), (max-width: 420px) and (max-height: 540px) {
   .app-shell.has-mobile-controls {
     --mobile-dock-h: calc(76px + env(safe-area-inset-bottom, 0px));
   }
@@ -402,45 +403,45 @@
   }
 }
 
-/* Put the controls alongside the direction pad on short screens, so the
-   toolbar and firing buttons never stack over the two central aim tiles. */
-@media (max-height: 460px) {
-  .viewport-pane:has(.aim-actions) {
+/* Put the prompt beside the pad on short screens. Stacking it below
+   the toolbar would cover the row above the survivor. */
+@media (max-height: 460px), (max-width: 420px) and (max-height: 540px) {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) {
     display: grid;
     grid-template-areas: "tools tools pad" "info . pad" "shots shots pad" "note note pad";
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
   }
-  .app-shell[data-mobile-dock="left"] .viewport-pane:has(.aim-actions) {
+  .app-shell[data-mobile-dock="left"] .viewport-pane:has(.aim-actions, .adjacent-prompt) {
     grid-template-areas: "pad tools tools" "pad . info" "pad shots shots" "pad note note";
   }
-  .viewport-pane:has(.aim-actions) :is(.mobile-dpad, .mobile-dpad-min) {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) :is(.mobile-dpad, .mobile-dpad-min) {
     grid-area: pad;
     position: static;
     align-self: end;
     margin: 3px;
   }
-  .viewport-pane:has(.aim-actions) .utility-strip {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) .utility-strip {
     grid-area: tools;
     min-width: 0;
   }
   /* Native selects can otherwise catch a tap on the tile just below. */
-  .viewport-pane:has(.aim-actions) .control-select {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) .control-select {
     height: 26px;
     color-scheme: dark;
   }
-  .viewport-pane:has(.aim-actions) .viewport-footer {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) .viewport-footer {
     position: static;
     grid-area: note;
     min-width: 0;
   }
-  .viewport-pane:has(.aim-actions) .look-overlay {
+  .viewport-pane:has(.aim-actions, .adjacent-prompt) .look-overlay {
     grid-area: info;
     position: static;
     align-self: end;
     max-width: min(30vw, 18ch);
   }
-  .cursor-banner:has(.aim-actions) {
+  .cursor-banner:has(.aim-actions, .adjacent-prompt) {
     grid-area: shots;
     width: 100%;
     min-width: 0;
@@ -449,9 +450,47 @@
     gap: 2px;
     padding: 1px 3px;
   }
-  .cursor-banner:has(.aim-actions) > :first-child {
+  .cursor-banner:has(.aim-actions) > :first-child,
+  .cursor-banner .adjacent-prompt {
     max-height: 2.6em;
     overflow-y: auto;
   }
   .cursor-banner .aim-actions > button { min-height: 32px; }
+  .cursor-banner:has(.adjacent-prompt) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* A floating pad can cover the southeast or southwest square at 64px
+   zoom. Dock it beside the HUD, above the toolbar when that is open. */
+@media (max-width: 420px) and (max-height: 760px) {
+  .app-shell.has-mobile-controls .main-grid:has(.mobile-dpad[data-mode="spatial"]:not([hidden])):has(.cursor-banner[hidden], .adjacent-prompt) {
+    --pad-gutter: 140px;
+    grid-template-rows: minmax(0, 1fr) max(170px, var(--hud-height));
+  }
+  .viewport-pane:has(> .cursor-banner[hidden]):has(> .utility-strip:not([hidden])) {
+    --pad-lift: var(--toolbar-height);
+  }
+  .viewport-pane:has(> .cursor-banner[hidden], .adjacent-prompt) .mobile-dpad[data-mode="spatial"] {
+    position: fixed;
+    bottom: calc(var(--mobile-dock-h) + var(--pad-lift, 0px) + 3px);
+    margin: 0;
+  }
+  .app-shell.has-mobile-controls .sidebar {
+    width: calc(100% - var(--pad-gutter, 0px));
+    container-type: inline-size;
+  }
+  .app-shell[data-mobile-dock="left"] .sidebar { justify-self: end; }
+}
+
+@container (max-width: 248px) {
+  .sidebar :is(.bn-limbs, .bn-char, .bn-stats) {
+    grid-template-columns: repeat(auto-fit, minmax(12ch, 1fr));
+  }
+  .sidebar :is(.bn-carry, .bn-needs, .bn-mana) {
+    grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr));
+  }
+  .sidebar .bn-loc-block, .sidebar .bn-hint-meta { flex-wrap: wrap; }
+  .sidebar .bn-loc-lines { flex-basis: 18ch; }
 }
