@@ -12990,6 +12990,7 @@ npc_class	cook	요리사
 npc_class	food guard	식료품 경비병
 npc_class	former cop	전직 경찰관
 npc_class	intercom	인터콤
+overmap	cargo ship	화물선
 profession	AV-8 Fighter Pilot	AV-8 전투기 조종사
 profession	F-15E Fighter Pilot	F-15E 전투기 조종사
 quality	anvil	모루
