@@ -1398,10 +1398,10 @@ Defeat the prototype at the scene to recover its I/O recorder. Pick up the recor
 
 ## Ride Daisy into town
 
-Run `python3 crates/scripts/demo-worlds.py demo` first. Bring the clay back with Eddie. Fit Daisy's saddle near the eastern exit, mount her and cross into town.
+Run `python3 crates/scripts/demo-worlds.py demo` first. Return 1,000 lumps of clay to Eddie. Daisy appears one square northwest of you. Fit her saddle with `_7h`, mount her with `_7m` and ride through the eastern exit into town.
 
 ```sh
-cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay '"a."f.adg>>>>>>>>"c._8h_8msd' --save rider-v109.json
+cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay-file crates/docs/ride-daisy.keys --save rider-v109.json
 cargo run --quiet --locked -- --load rider-v109.json --replay a
 ```
 
