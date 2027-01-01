@@ -1,16 +1,21 @@
 //! BN `fire`: what the fire key does depends on the hands. A gun is aimed, a
-//! long weapon reaches out, and empty hands may draw from a worn holster.
+//! long weapon reaches out, and empty hands can draw a gun or lift one from a strap.
 use anyhow::{ensure, Context, Result};
-use crt_core::QuickDraw;
+use crt_core::{Action, FireChoice, Outcome};
 
 use super::{After, Deed, ListPanel, Mode, PanelDef, PanelRow, Session, Step};
 use crate::controls::gear::{self, Choice, Verb};
 
-fn row(draw: &QuickDraw) -> Option<u64> {
+fn row(choice: FireChoice) -> Option<u64> {
+    // Physical ids start at one. Keep every historical holster row unchanged.
+    let (host, other) = match choice {
+        FireChoice::Draw(draw) => (draw.holster, draw.gun),
+        FireChoice::Wield { gun, .. } => (0, gun),
+    };
     Choice {
         verb: Verb::Draw,
-        host: draw.holster,
-        other: draw.gun,
+        host,
+        other,
         extra: 0,
     }
     .row()
@@ -21,7 +26,7 @@ impl Session<'_> {
         let world = &self.mission.world;
         if world.wielded_ranged().is_some() {
             self.begin_aim(None)
-        } else if world.weapon_instance().is_none() && !world.quick_draws().is_empty() {
+        } else if world.weapon_instance().is_none() && world.fire_choices().next().is_some() {
             self.open_panel(FIRE.id)
         } else if world.reaches_squares() {
             self.begin_reach()
@@ -45,19 +50,29 @@ pub(in crate::controls) const FIRE: PanelDef = PanelDef {
             && !game.mission.phase.finished()
             && world.wielded_ranged().is_none()
             && world.weapon_instance().is_none()
-            && !world.quick_draws().is_empty()
+            && world.fire_choices().next().is_some()
     },
     open: |_| Step::Free,
     content: |game, _, lang| {
         let world = &game.mission.world;
         let mut list = ListPanel::new(FIRE.id, lang.text("무엇을 할까요?", "Do what?"));
-        for draw in world.quick_draws() {
-            let Some(row) = row(&draw) else { continue };
+        for choice in world.fire_choices() {
+            let Some(row) = row(choice) else { continue };
             let name = |id| crate::view::gear::name(lang, world, id);
-            let (gun, holster, rounds) = (name(draw.gun), name(draw.holster), draw.rounds);
-            let korean = format!("뽑기: {holster}의 {gun} ({rounds})");
-            let english = format!("Draw: {gun} from {holster} ({rounds})");
-            let text = lang.text(&korean, &english).to_owned();
+            let text = match choice {
+                FireChoice::Draw(draw) => {
+                    let (gun, holster, rounds) = (name(draw.gun), name(draw.holster), draw.rounds);
+                    lang.text(
+                        &format!("뽑기: {holster}의 {gun} ({rounds})"),
+                        &format!("Draw: {gun} from {holster} ({rounds})"),
+                    )
+                    .to_owned()
+                }
+                FireChoice::Wield { gun, rounds } => {
+                    let verb = lang.text("손에 들기", "Wield");
+                    format!("{verb}: {} ({rounds})", name(gun))
+                }
+            };
             // BN assigns digits before filtering. Keep the holster and gun
             // in the row id so changing the visible order cannot redirect it.
             list.rows.push(PanelRow {
@@ -70,12 +85,28 @@ pub(in crate::controls) const FIRE: PanelDef = PanelDef {
     },
     choose: |game, chosen, deed| {
         ensure!(*deed == Deed::Act('.'), "choose a weapon");
-        let draws = game.mission.world.quick_draws();
-        draws
-            .iter()
-            .find(|draw| row(draw) == Some(chosen))
-            .context("the weapon is no longer in its holster")?;
-        gear::choose(game, chosen, deed)?;
+        let choice = game
+            .mission
+            .world
+            .fire_choices()
+            .find(|&choice| row(choice) == Some(chosen))
+            .context("the weapon is no longer available")?;
+        match choice {
+            FireChoice::Draw(_) => {
+                gear::choose(game, chosen, deed)?;
+            }
+            FireChoice::Wield { gun, .. } => {
+                ensure!(
+                    matches!(game.mission.world.wield_change(gun), Outcome::Wielded(_)),
+                    "cannot wield this gun"
+                );
+                game.mission.apply(Action::Wield(gun));
+                ensure!(
+                    game.mission.world.weapon_instance() == Some(gun),
+                    "could not wield the selected gun"
+                );
+            }
+        }
         // The drawn gun is aimed at once.
         Ok(Step::Then(After::Aim))
     },

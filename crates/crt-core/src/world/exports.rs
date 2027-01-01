@@ -150,6 +150,7 @@ pub use super::items::CookerState;
 pub use super::items::CookerVision;
 pub use super::items::DeviceNote;
 pub use super::items::DropPlan;
+pub use super::items::FireChoice;
 pub use super::items::FoodState;
 pub use super::items::FoodStorage;
 pub use super::items::FoodTemperature;

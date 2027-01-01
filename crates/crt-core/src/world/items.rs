@@ -73,7 +73,7 @@ pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(in crate::world) use resident_guns::CargoSupply;
 mod quickdraw;
-pub use quickdraw::QuickDraw;
+pub use quickdraw::{FireChoice, QuickDraw};
 mod shedding;
 pub use shedding::{BagDrop, DropPlan, PlannedDrop};
 pub(super) mod snapshot;
