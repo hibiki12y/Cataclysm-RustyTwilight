@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     client::{
-        tests::{assert_same, shelter, shelter_of, Table},
+        tests::{assert_same, shelter, shelter_of, shelter_rules, shelter_with_rules, Table},
         Input,
     },
     controls::{
@@ -269,8 +269,7 @@ fn a_tool_with_one_action_starts_from_the_inventory() {
 }
 
 /// The new game of a seed with a device in the bag and a full cell beside.
-fn device_game(seed: u64, item: &str) -> (Session<'static>, u64) {
-    let mut game = shelter_of(seed);
+fn device_game(mut game: Session<'static>, item: &str) -> (Session<'static>, u64) {
     let world = &mut game.mission.world;
     let mut give = |id: &str| {
         let kind = world.map().catalog().item_kind(id).unwrap();
@@ -302,7 +301,8 @@ fn kind_of<'a>(game: &'a Session, item: u64) -> &'a str {
 #[test]
 fn a_radio_finds_the_station_and_the_antenna_its_direction() {
     let start = || {
-        let (mut game, radio) = device_game(3, "radio");
+        // Seed 3 has a broadcasting station on the original shelter map.
+        let (mut game, radio) = device_game(shelter_with_rules(3, shelter_rules()), "radio");
         let world = &mut game.mission.world;
         let kind = world.map().catalog().item_kind("directional_antenna");
         let antenna = world.give_starting_item(kind.unwrap()).unwrap();
@@ -396,7 +396,7 @@ fn a_device_without_power_names_the_charge() {
 /// it on, wait, read the log in both languages, switch it off and wait.
 #[test]
 fn a_noise_emitter_screams_until_it_is_off() {
-    let (mut game, emitter) = device_game(42, "noise_emitter");
+    let (mut game, emitter) = device_game(shelter_of(42), "noise_emitter");
     let mut table = Table::new(&game);
     apply(&mut game, emitter, "NOISE_EMITTER_OFF");
     assert_eq!(kind_of(&game, emitter), "noise_emitter_on");

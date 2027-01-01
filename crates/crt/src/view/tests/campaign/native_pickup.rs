@@ -39,7 +39,7 @@ fn an_imported_survivor_is_asked_about_a_difficult_pickup() {
             ("소지품에 넣기", "Store in inventory"),
             ("물건 버리기", "Drop item"),
             ("착용하기", "Wear item"),
-            ("ankle sheath에 넣기", "Store in ankle sheath"),
+            ("ankle sheath (왼쪽)에 넣기", "Store in ankle sheath (left)"),
         ],
     );
     press(&mut game, "4");

@@ -1010,11 +1010,11 @@ mod tests {
             "LAW_Packed",
             "wrapped_rad_badge",
             "compbow",
-            // The goggles run now; the cooling mask still cannot start.
+            // Before active relic tools, this cooling mask could only turn off.
             "thermal_cooling_mask_on",
             "atomic_lamp",
         ];
-        let (mut game, ids) = game(CampaignRules::default(), &items);
+        let (mut game, ids) = game(CampaignRules::of_release("0.258.0").unwrap(), &items);
         game.open_panel(PANEL.id).unwrap();
         let text = |ko: &str, en: &str, language: Language| language.text(ko, en).to_owned();
         let badge = row_of(&game, ids[1], "transform");
