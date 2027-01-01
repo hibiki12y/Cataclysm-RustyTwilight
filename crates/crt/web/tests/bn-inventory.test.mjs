@@ -628,7 +628,7 @@ test('selected highlights keep legible contrast and tabs clear the speed badge',
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(css, /\.inventory-sheet \.inventory-row\.selected > \.inventory-bn \* \{ color: inherit; \}/);
   assert.match(css, /\.dialogue-options \.selected \.dialogue-key \{ color: var\(--bn-white\); \}/);
-  assert.match(css, /\.viewport-modal > :is\(\.recipe-categories, \.construction-tabs\) \{ margin-right: calc\(var\(--header\) \+ 1ch\); border-right: 1px solid var\(--bn-dgray\); \}/);
+  assert.match(css, /\.viewport-modal > \.construction-tabs \{[^}]*margin-right: calc\(var\(--header\) \+ 1ch\); border-right: 1px solid var\(--bn-dgray\);/);
   assert.match(css, /:is\(\.recipe-categories \.recipe-tab, \.construction-tab\)\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); \}/);
 });
 
@@ -644,9 +644,9 @@ test('character sheet and crafting tabs reserve room for KO bionics and full tab
   assert.match(css, /"skills bionics \." minmax\(0, 1fr\) \/ 29ch 34ch 27ch;/);
   assert.match(css, /\.is-scenario > \.char-sheet-grid > \.cs-box \{[^}]*padding-bottom: 4px;/);
   assert.match(css, /\.cs-notes \{[^}]*padding: 4px 1ch;/);
-  assert.match(css, /\.viewport-modal:has\(> \.recipe-categories\) \{ --header: 22ch; \}/);
-  assert.match(css, /\.viewport-modal > \.recipe-categories \{ gap: 1ch; padding: 0 1ch; \}/);
-  assert.match(css, /\.recipe-subcategories \{ gap: 0\.5ch; margin-right: 39ch; padding: 0 0\.5ch; border: 0; \}/);
+  assert.match(css, /\.recipe-header \{ flex-wrap: wrap;/);
+  assert.match(css, /\.viewport-modal > \.recipe-categories \{\s*gap: 1ch; padding: 0 1ch;/);
+  assert.match(css, /\.recipe-subcategories \{ gap: 0\.5ch; padding: 0 0\.5ch; border: 0; \}/);
   assert.match(css, /\.recipe-subcategories \.recipe-tab\[aria-pressed=true\] \{ background: var\(--bn-select\); color: var\(--bn-white\); box-shadow: none; \}/);
 });
 
