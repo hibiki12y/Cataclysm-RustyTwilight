@@ -749,12 +749,9 @@ export function renderSidebar(els, state, handlers = {}) {
     }
   }
 
-  // 2) Char block (`draw_char_wide`: Sound/Mood/Focus and Stam/Speed/Move)
+  // Sound has its own panel and visibility switch.
   if (els.bnChar) {
     els.bnChar.textContent = '';
-    const sndNode = hud?.deaf
-      ? el('span', 'bn-val bn-fg-red', tr(lang, '귀먹음!', 'Deaf!'))
-      : el('span', 'bn-val bn-fg-gray', `${hud?.sound ?? 0}`);
     const moraleVal = typeof hud?.morale === 'number' ? hud.morale : 0;
     const mInfo = moodFace(moraleVal);
     const moodNode = el('span', `bn-val ${mInfo.cls}`, mInfo.face);
@@ -766,7 +763,6 @@ export function renderSidebar(els, state, handlers = {}) {
     const pace = moveModeBadge(hud);
     const moveCost = typeof hud?.move_cost === 'number' ? hud.move_cost : 0;
 
-    els.bnChar.appendChild(kvCell(tr(lang, '소리:', 'Sound:'), '', '', sndNode));
     els.bnChar.appendChild(kvCell(tr(lang, '기분 :', 'Mood :'), '', '', moodNode));
     els.bnChar.appendChild(kvCell(tr(lang, '집중:', 'Focus:'), `${focus}`, focusClass(focus)));
     els.bnChar.appendChild(kvCell(tr(lang, '지구 :', 'Stam :'), '', '', stamNode));
