@@ -497,7 +497,7 @@ def examples(minor):
         yield (
             "carried_cat",
             ["--import-bn-world", "demo/cats_road/test.sav"],
-            *(chase("cats_road") if minor >= 210 else out),
+            *(chase("cats_road", minor) if minor >= 210 else out),
         )
         yield (
             "forest_pack",
@@ -538,7 +538,7 @@ def examples(minor):
         yield (
             "original_cat",
             ["--import-bn-world", "demo/cats_assigned/test.sav"],
-            *(chase("cats_assigned") if minor >= 210 else out),
+            *(chase("cats_assigned", minor) if minor >= 210 else out),
         )
     if minor >= 179:
         # Only the pet grows at midnight. Its friendly sibling stays a puppy.
@@ -956,8 +956,18 @@ def permit_route_219(minor):
 SEEDS = {"wolves": "0", "original_cat": "0"}
 
 
-def chase(name):
+def chase(name, minor):
     """Give the keys of import-smoke.py for a cat, which flees since 0.210."""
+    # Keep the original pursuit keys for earlier releases. At 0.273 both
+    # chases end near the southeast corner and require fresh approaches.
+    if minor < 273:
+        release = '"eh."el."c.'
+        if name == "cats_road":
+            return (
+                '"a.' + "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5,
+                "w" * 10 + "a" * 299 + release,
+            )
+        return "!" + "d" * 300 + "w" * 10 + '"eu.', "s" * 10 + "a" * 300 + release
     script = runpy.run_path(str(GENERATOR.with_name("import-smoke.py")))
     return script["CASES"][name][:2]
 

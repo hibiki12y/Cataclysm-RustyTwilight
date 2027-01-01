@@ -1805,11 +1805,11 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 ## 고양이를 닭장에 담아 데려오기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 갑니다. 첫 시도에서 고양이가 달아나면 다시 시도해 남동쪽 고양이를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장에서 고양이들을 쫓아 네 번째 시도에 한 마리를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
-cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
+cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/retry-cat-home.keys --save claire-v175.json
 cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
 ```
 
@@ -1840,11 +1840,11 @@ cargo run --quiet --locked -- --load dog-trip-v177.json --replay-file crates/doc
 
 ## 이미 받은 고양이 의뢰 이어가기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 273칸, 남쪽으로 10칸 걸어가서 그 고양이를 잡은 뒤 저장합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 300칸, 남쪽으로 11칸 이동해 여덟 번째 시도에 고양이를 잡고 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 42 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
-cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bring-cat.keys --save claire-v178.json
+cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 0 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
+cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/cage-cat-home.keys --save claire-v178.json
 ```
 
 두 번째 명령은 북쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.

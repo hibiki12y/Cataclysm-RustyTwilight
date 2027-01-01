@@ -22,9 +22,12 @@ from tempfile import TemporaryDirectory
 
 GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 
-# The giver stands immediately west. Try that occupied square once,
-# release to the east, then report the rescue.
-CAT_RELEASE = '"eh."el."c.'
+
+def guide_keys(name):
+    """Play the exact rescue and return routes shipped with the guides."""
+    path = GENERATOR.parents[1] / "docs" / f"{name}.keys"
+    return path.read_text(encoding="utf-8").rstrip("\n")
+
 
 # Basic attacks alone: a technique of the weapon would change an exact blow.
 BASIC = "@t1."
@@ -76,19 +79,16 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        # The litter flees into the southeast corner. The marked cat escapes
-        # four times there.
-        '"a.' + "d" * 290 + "ddsddssdsddssssdssd" + '"ej.' * 5,
-        "w" * 10 + "a" * 299 + CAT_RELEASE,
+        guide_keys("retry-cat"),
+        guide_keys("retry-cat-home"),
         ["--seed", "42"],
     ),
     "cats_assigned": (
-        # The cat flees into the northeast corner and is caught at once.
-        "!" + "d" * 300 + "w" * 10 + '"eu.',
-        "s" * 10 + "a" * 300 + CAT_RELEASE,
+        guide_keys("cage-cat"),
+        guide_keys("cage-cat-home"),
         ["--seed", "0"],
     ),
-    "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
+    "cats_caged": ("", guide_keys("bring-cat"), ["--seed", "42"]),
     "wolves": ('"m', '"d"mc."n', ["--seed", "0"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
@@ -2418,10 +2418,10 @@ def check_world(binary, data, directory, source, log=print):
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
         # The new offer takes a turn to accept and another on each failed
         # attempt. Capture, a blocked square and release are free. After ten
-        # minutes the cold slows the survivor: 24 steps back cost 125 each.
+        # minutes the cold slows the survivor: 25 steps back cost 125 each.
         elapsed, return_moves, (east, south), caught = {
-            "cats_road": (31400, 100 * (299 + 10 + 1) + 24 * 25, (299, 10), (0, 1)),
-            "cats_assigned": (25500, 100 * (300 + 10 + 1), (300, -10), (1, -1)),
+            "cats_road": (31400, 100 * (300 + 10 + 1) + 25 * 25, (300, 10), (1, 0)),
+            "cats_assigned": (26300, 100 * (300 + 11 + 1), (300, 11), (0, 1)),
             "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]
         (cat,) = continued["monsters"]
