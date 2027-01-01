@@ -325,6 +325,9 @@
   Walk out of reach and verify both a safe reply and a locked trade.
   Check C then o with two followers and a posted guard. Reopen a full
   128-character draft, replace it in one command and reject stale edits.
+  Paste a final emoji in speech, vehicle names and nearby priority rules.
+  Count it as one character and reject an extra character without truncating
+  the draft to the HTML input's UTF-16 limit.
   Inspect both full and incremental watcher frames for unsent speech.
   Restart a solo container with both slots present and verify it offers
   Continue before loading either one.

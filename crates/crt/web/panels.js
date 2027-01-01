@@ -2591,7 +2591,9 @@ function appendListEditor(listModal, snapshot, canMutate, lang, handlers, keepVa
     input.type = 'text';
     input.className = 'edit-input';
     const diary = typeof list.edit.editor === 'string' && list.edit.editor.startsWith('diary:');
-    input.maxLength = list.edit.char_limit ?? (diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_CHARS);
+    // HTML counts UTF-16 units. Use the outer bound from planEditSubmission
+    // so bindEditor can validate the full draft in Unicode scalars and bytes.
+    input.maxLength = diary ? MAX_DIARY_EDIT_BYTES : MAX_EDIT_CHARS * 2;
     input.value = keepValue !== null ? keepValue : list.edit.text;
     input.disabled = !canMutate;
     input.setAttribute('aria-label', list.edit.label);

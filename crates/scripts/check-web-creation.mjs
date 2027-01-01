@@ -691,12 +691,16 @@ async function checkShelter(page, messages, initial) {
       const blank = messages.length;
       const text = '한'.repeat(127) + '😀';
       await input.fill(text);
+      assert.equal(await input.inputValue(), text);
       assert.equal(await dialog.locator('.edit-count').textContent(), '128/128');
       assert.equal(await input.getAttribute('aria-invalid'), 'false');
       await input.dispatchEvent('compositionstart');
+      assert(await dialog.locator('.btn-accent').isDisabled());
       await input.press('Enter');
       await input.dispatchEvent('compositionend');
+      assert(await dialog.locator('.btn-accent').isEnabled());
       await input.fill(text + '글');
+      assert.equal(await dialog.locator('.edit-count').textContent(), '129/128');
       assert.equal(await input.getAttribute('aria-invalid'), 'true');
       assert(await dialog.locator('.btn-accent').isDisabled());
       await input.press('Enter');
@@ -911,6 +915,14 @@ async function checkShelterInteractions(page, messages) {
     await step(key, 'panel');
     assert(current().list.edit.editor.endsWith(':nearby-' + priority));
     assert.equal(current().list.edit.char_limit, 256);
+    // A full rule can occupy 512 UTF-16 units. Keep an extra character
+    // visible as an error instead of silently accepting a truncated rule.
+    const full = '🔧'.repeat(256);
+    await filter.fill(full);
+    assert.equal(await filter.inputValue(), full);
+    assert.equal(await filter.getAttribute('aria-invalid'), 'false');
+    await filter.fill(full + '못');
+    assert.equal(await filter.getAttribute('aria-invalid'), 'true');
     await filter.fill(name);
     await step('Enter', 'panel');
     assert(current().list.nearby[priority + '_priority']);
