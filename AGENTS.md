@@ -67,9 +67,11 @@ consumer from a fresh checkout. CI validates local builds only.
 
 ## Deployment
 
-The owner decided on 2026-12-30, while the game is an alpha: deploy and push each finished fix
-at once. Do not ask again, wait for a quiet hour or collect fixes. Guest worlds may start anew.
-First its tests pass and the image plays in a trial container on loopback. Keep the image that
+The owner authorized alpha deployments on 2026-12-30 and requested fewer builds on 2027-01-01.
+Test each fix, combine ready patches and build each release artifact once per configuration.
+Use non-SSD storage for build output and scratch files when available. Clean up temporary worktrees.
+Check upgrades and bundled mods on the integrated revision. Play the image in a trial container
+on loopback and deploy that same image. Guest worlds may start anew. Keep the image that
 ran before as `rollback-*`, look at the public site after the swap, then push. Ask the owner first
 about secrets, access, paid services, saved data that is not a guest world and pull requests of
 strangers.

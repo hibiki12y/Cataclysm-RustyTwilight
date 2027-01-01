@@ -43,7 +43,7 @@ keeps private data and links to Bright Nights issues out, and hides the words of
    screen in a browser if the screen changes. It answers with the commit, the proof and what it did not check.
    After two failed attempts use `human` or `release`, and say what was tried.
 5. **Join.** One agent merges the branches and runs `cargo fmt`, Clippy, `check-web.sh` and `test-parallel.py`. Then use
-   `fixed` with the results. Remove the worktrees and build folders of this round.
+   `fixed` with the results. Build once for the integrated patches and reuse the tested image for an authorized deployment. Remove the worktrees and build folders of this round.
 6. **Search.** Only if nothing is `agent:ready`: one subagent compares one area with Bright Nights and files what it can
    prove. Take the next area each time: movement and sight, items, combat, crafting and construction, vehicles,
    residents and missions, body and medicine, windows and keys, Korean text, small screens, speed.
