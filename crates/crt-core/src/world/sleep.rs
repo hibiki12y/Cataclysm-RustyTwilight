@@ -1234,9 +1234,11 @@ impl World<'_> {
             let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
                 .into_iter()
                 .any(|part| stats.covers_on(part, None));
+            if !covers || def.volume_ml <= 250 {
+                return None;
+            }
             let insulation = id.map_or(def.warmth, |id| self.garment_warmth(id, def));
-            (covers && def.volume_ml > 250)
-                .then(|| 60 * i64::from(insulation) * def.volume_ml / 2500)
+            Some(60 * i64::from(insulation) * def.volume_ml / 2500)
         };
         // BN floor_item_warmth never reaches through a chassis to the ground.
         let items: i64 = if let Some(bed) = bed.filter(|_| self.in_wave(super::gates::VEH_BEDDING))
