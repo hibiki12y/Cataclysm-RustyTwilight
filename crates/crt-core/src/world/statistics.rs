@@ -81,8 +81,13 @@ impl World<'_> {
 
     /// Seconds that the survivor was played, the time in BN included.
     pub fn seconds_played(&self) -> u64 {
+        self.seconds_played_at(self.elapsed_moves)
+    }
+
+    /// Seconds played at a specific world move count without double rounding (#336).
+    pub(in crate::world) fn seconds_played_at(&self, moves: u64) -> u64 {
         let before = self.statistics().map_or(0, |s| s.played_before);
-        (self.elapsed_moves / u64::from(MOVES_PER_TURN)).saturating_add(before)
+        (moves / u64::from(MOVES_PER_TURN)).saturating_add(before)
     }
 
     /// The movement mode of the next step.

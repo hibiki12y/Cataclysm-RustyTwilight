@@ -414,7 +414,14 @@ fn run_room_with_paths<'a>(
     let started_epoch = unix_now();
     let started = Instant::now();
     // What happens in the tutorial is nobody's history.
-    let mut recorded_morgue = tutorial_player(&room_id).is_some();
+    let is_tutorial = tutorial_player(&room_id).is_some();
+    let mut recorded_morgue = is_tutorial;
+    let mut recorded_victory = is_tutorial
+        || session
+            .mission
+            .world
+            .victory()
+            .is_some_and(|w| !w.sacrificed);
 
     let slot = checkpoint::Slot {
         path: manual_path,
@@ -1370,6 +1377,30 @@ fn run_room_with_paths<'a>(
                                             &mut storage,
                                         );
                                     }
+                                    if !is_tutorial && session.mission.world.victory().is_none() {
+                                        recorded_victory = false;
+                                    }
+                                    if should_record_living_victory(
+                                        recorded_victory,
+                                        session.mission.phase,
+                                        session.mission.world.victory(),
+                                    ) {
+                                        recorded_victory = true;
+                                        let summary = RunInfo::new(&session, &survivor, labels);
+                                        let won_turns = session
+                                            .mission
+                                            .world
+                                            .seconds_to_victory()
+                                            .unwrap_or(summary.turns);
+                                        p.lobby.record_morgue(MorgueEntry {
+                                            player: player_name.clone(),
+                                            survivor: survivor.clone(),
+                                            outcome: "victory".to_owned(),
+                                            turns: won_turns,
+                                            place: summary.place,
+                                            ended_epoch: unix_now(),
+                                        });
+                                    }
                                     if !recorded_morgue
                                         && matches!(
                                             session.mission.phase,
@@ -1427,4 +1458,86 @@ fn run_room_with_paths<'a>(
         });
     }
     p.player_connected.store(false, Ordering::Release);
+}
+
+/// Record a living Central Lab portal win once in lobby History so a later
+/// saved exit or death preserves the earlier victory (#382).
+fn should_record_living_victory(
+    recorded_victory: bool,
+    phase: Phase,
+    victory: Option<crt_core::Victory>,
+) -> bool {
+    !recorded_victory && phase == Phase::Exploring && victory.is_some_and(|won| !won.sacrificed)
+}
+
+#[cfg(test)]
+mod victory_history_tests {
+    use super::should_record_living_victory;
+    use crate::mission::Phase;
+
+    /// What: `should_record_living_victory` records a surviving portal win
+    /// once during `Phase::Exploring`, skipping sacrifices, already-recorded
+    /// wins, and non-victory turns (#382).
+    /// Why: lobby History previously recorded only terminal exits/deaths, so
+    /// saving after a living Central Lab win hid the victory.
+    /// How: assert all combinations of `recorded_victory`, `Phase`, and
+    /// `Option<Victory>` built via `World::snapshot` round-trip.
+    #[test]
+    fn living_victory_records_once_and_skips_sacrifice() {
+        let data = crt_core::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"white","move_cost":2},
+                {"type":"terrain","id":"t_dimensional_portal","name":"portal","symbol":"O","color":"magenta","move_cost":2}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".O"],
+            "fill_ter": "t_floor",
+            "terrain": {"O": "t_dimensional_portal"}
+        }))
+        .unwrap();
+        let mut live =
+            crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 })
+                .unwrap();
+        live.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let mut sac = live.clone();
+        let mut live_snap = serde_json::to_value(live.snapshot().unwrap()).unwrap();
+        live_snap["features"]["victory"] = serde_json::json!({"at": 0, "sacrificed": false});
+        live.restore_snapshot(
+            &serde_json::from_value(live_snap).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        let mut sac_snap = serde_json::to_value(sac.snapshot().unwrap()).unwrap();
+        sac_snap["features"]["victory"] = serde_json::json!({"at": 0, "sacrificed": true});
+        sac.restore_snapshot(
+            &serde_json::from_value(sac_snap).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+
+        assert!(should_record_living_victory(
+            false,
+            Phase::Exploring,
+            live.victory()
+        ));
+        assert!(!should_record_living_victory(
+            true,
+            Phase::Exploring,
+            live.victory()
+        ));
+        assert!(!should_record_living_victory(
+            false,
+            Phase::Exploring,
+            sac.victory()
+        ));
+        assert!(!should_record_living_victory(
+            false,
+            Phase::Dead,
+            live.victory()
+        ));
+        assert!(!should_record_living_victory(false, Phase::Exploring, None));
+    }
 }
