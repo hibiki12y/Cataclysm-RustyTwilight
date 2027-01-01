@@ -78,9 +78,10 @@
 // Release 0.275.0 ended at 5842978b8c6c81e2a271495994bcba0d1b413058.
 // Release 0.276.0 ended at 54cb7e2fea4c44cb96d98990a293f44d4376aaf7.
 // Release 0.277.0 ended at 3d7e83af9b0e9848d99104cf77ca9b04086ae3ac.
+// Release 0.278.0 ended at a42517a90391a324f31c286f6cc6fbe7fc81d0bc.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 71;
+pub const OPEN: u16 = 72;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -414,7 +415,7 @@ pub const SM_IMPORT_BODY: u16 = 3; // M02
 pub const SM_ITEM_USE: u16 = 3; // S02
 pub const SM_MARLOSS: u16 = 3; // M03
 pub const SM_MUTATION_BODY_POWERS: u16 = 3; // M07
-pub const SM_MUTATION_NEWS: u16 = OPEN; // #552 announce each mutation gained from a dose
+pub const SM_MUTATION_NEWS: u16 = 71; // #552 announce each mutation gained from a dose
 pub const SM_MUTATION_SPAWN_POWERS: u16 = 3; // M07
 pub const SM_ACTION_SOUND: u16 = 25; // Keep peak heard sound of a long action past ACOUSTIC_WINDOW
 pub const SM_NATURAL_BODY: u16 = 3; // M06
