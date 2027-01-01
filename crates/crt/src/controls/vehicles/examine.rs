@@ -158,10 +158,28 @@ impl Session<'_> {
             .boarded_vehicle()
             .map_or(true, |aboard| aboard.id == id);
         if accessible && working("CONTROLS") {
-            if v.speed != 0 && world.boarded_vehicle().is_some() && !world.passenger_only() {
+            if !world.passenger_only() {
                 option('h', tr("핸드 브레이크 당기기", "Pull handbrake"));
             }
             option('v', tr("차량 조종", "Control vehicle"));
+        }
+        if accessible && world.brake_hold_enabled() && !world.passenger_only() {
+            let on = world.vehicle_brake_hold(v.id);
+            option(
+                'b',
+                tr(
+                    if on {
+                        "브레이크 고정: 켬"
+                    } else {
+                        "브레이크 고정: 끔"
+                    },
+                    if on {
+                        "Brake hold: on"
+                    } else {
+                        "Brake hold: off"
+                    },
+                ),
+            );
         }
         if accessible && working("CTRL_ELECTRONIC") && devices(&self.mission, v).next().is_some() {
             option(
@@ -264,6 +282,14 @@ impl Session<'_> {
             'e' => self.inspect_vehicle(),
             'g' | 'i' => self.begin_vehicle_pickup(Some(at), None, key == 'g'),
             'v' | 'h' | 'f' => {
+                if key == 'h' && v.speed == 0 {
+                    self.observe_message(crate::messages::Message::new(
+                        crate::view::marks::Tone::Plain,
+                        "이미 정지해 있습니다.",
+                        "Already stopped.",
+                    ));
+                    return Ok(());
+                }
                 let index = VehicleMenu::nearby(&self.mission.world)
                     .iter()
                     .position(|v| v.id == id)
@@ -275,6 +301,12 @@ impl Session<'_> {
                     'f' => self.vehicle_key(VehicleInput::Fold.key()),
                     _ => Ok(()),
                 }
+            }
+            'b' => {
+                let row = device_id(v, &BRAKE_HOLD, None);
+                self.begin(DEVICE_LIST.id, row, Deed::Act('.'))?;
+                self.cancel();
+                Ok(())
             }
             'E' => {
                 self.open_panel(DEVICE_LIST.id)?;

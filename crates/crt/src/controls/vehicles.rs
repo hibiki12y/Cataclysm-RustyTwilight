@@ -1593,6 +1593,102 @@ pub(super) const CRUISE: Device = Device {
     },
 };
 
+/// Toggle parking brake hold on a vehicle (`#247`, BN `brake_hold`).
+pub(super) const BRAKE_HOLD: Device = Device {
+    number: 193,
+    moving: true,
+    mounts: |game, v| {
+        let accessible = game.world.boarded_vehicle().map_or(true, |b| b.id == v.id)
+            && !game.world.passenger_only()
+            || game.world.vehicle_remote_controlled(v.id);
+        (game.world.brake_hold_enabled() && accessible)
+            .then_some(None)
+            .into_iter()
+            .collect()
+    },
+    row: |game, v, _, lang| {
+        let on = game.world.vehicle_brake_hold(v.id);
+        DeviceRow {
+            name: lang.text("브레이크 고정", "Brake hold").into(),
+            state: lang
+                .text(if on { "켬" } else { "끔" }, if on { "on" } else { "off" })
+                .into(),
+            detail: lang
+                .text(
+                    "시동이 꺼진 주차 상태에서 차량을 밀기 어렵게 고정합니다.",
+                    "Resists pushing or rolling while parked with the engine off.",
+                )
+                .into(),
+            enabled: true,
+        }
+    },
+    act: |game, id, _, deed| {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        game.world.toggle_vehicle_brake_hold(id)?;
+        Ok(Step::Changed)
+    },
+};
+
+/// Set an explicit cruise target speed (`-2..=4` squares/turn, `#247`).
+pub(super) const CRUISE_SPEED: Device = Device {
+    number: 194,
+    moving: true,
+    mounts: |game, v| {
+        let at_wheel = game.world.is_aboard(v.id) && !game.world.passenger_only()
+            || game.world.vehicle_remote_controlled(v.id);
+        (game.world.cruise_enabled() && at_wheel)
+            .then_some(None)
+            .into_iter()
+            .collect()
+    },
+    row: |game, v, _, lang| {
+        let state = match game.world.vehicle_cruise(v.id) {
+            Some(speed) => format!("{speed:+}"),
+            None => lang.text("끔", "off").into(),
+        };
+        DeviceRow {
+            name: lang
+                .text("자동 주행 속도 조정", "Adjust autodrive speed")
+                .into(),
+            state,
+            detail: lang
+                .text(
+                    "-2~4 칸/턴 목표 속도를 입력합니다 (0 또는 비우면 끔).",
+                    "Enter target speed -2..=4 tiles/turn (0 or empty turns off).",
+                )
+                .into(),
+            enabled: true,
+        }
+    },
+    act: |game, id, _, deed| match deed {
+        Deed::Act('.') => Ok(Step::Text {
+            field: "cruise-speed",
+            label: (
+                "목표 속도 (-2~4 칸/턴, 0=끔)",
+                "Target speed (-2..=4 tiles/turn, 0=off)",
+            ),
+            text: game
+                .world
+                .vehicle_cruise(id)
+                .map_or_else(String::new, |s| s.to_string()),
+            limit: 3,
+        }),
+        Deed::Text { field, text } if field == "cruise-speed" => {
+            let trimmed = text.trim();
+            let target = if trimmed.is_empty() || trimmed == "0" {
+                None
+            } else {
+                let n: i8 = trimmed.parse().context("enter a speed from -2 to 4")?;
+                ensure!((-2..=4).contains(&n), "enter a speed from -2 to 4");
+                (n != 0).then_some(n)
+            };
+            game.world.set_vehicle_cruise(id, target)?;
+            Ok(Step::Changed)
+        }
+        _ => bail!("no such action"),
+    },
+};
+
 /// Toggle autopilot mode on a vehicle with AUTOPILOT + electronics.
 /// On Wave 19 (`VEH_PATROL`), cycles Off -> Follow -> Patrol -> Off when a
 /// `VEHICLE_PATROL` zone lies within 60 squares.
