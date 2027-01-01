@@ -304,3 +304,218 @@ fn chris_mission_bearing_updates_across_valley_tower_and_cabin() {
         assert!(frame.contains(expected), "{frame}");
     }
 }
+
+fn carlos_at_cabin(rules: CampaignRules) -> Session<'static> {
+    let mut game = opening(rules, false);
+    game.replay("\"a.").unwrap();
+    east(&mut game);
+    walk(&mut game, Some(2));
+    game.replay("\"i.").unwrap();
+    assert_eq!(game.mission.region_name(), "cabin_isherwood");
+    assert!(game.mission.world.quest_ready(1));
+    game
+}
+
+/// After delivering the anvil, visit Chris and take both ramps to Barry.
+/// Reload the repaired cabin before taking the first report back to Carlos.
+#[test]
+fn carlos_keeps_the_smithy_and_chris_leads_to_barry() {
+    use super::solar_array::walk_to;
+    use crt_core::overmap::RegionCoord;
+    let mut game = carlos_at_cabin(CampaignRules::default());
+    assert_eq!(game.mission.region_exit(Direction::South), None);
+    game.replay("\"a.").unwrap();
+    let mut game = resume(&game);
+    let route = &game.mission.campaign.as_ref().unwrap().field_route;
+    assert_eq!(route[&RegionCoord::new(1, 0)].id, "cabin_isherwood");
+    assert_eq!(route[&RegionCoord::new(2, 0)].id, "horse_farm_isherwood_4");
+    assert_eq!(game.mission.world.npc(2).unwrap().duty, Duty::Follow);
+    assert!(game.mission.world.quest_ready(1));
+    assert_eq!(
+        route.get(&RegionCoord::new(1, 1)).map(|b| b.id.as_str()),
+        Some("Mi-Go Scout Tower")
+    );
+
+    let gate = game.mission.region_exit(Direction::South).unwrap();
+    walk_to(&mut game, gate);
+    // Wait for Chris to get within two squares of the crossing.
+    for _ in 0..12 {
+        let chris = game.mission.world.npc(2).unwrap().position;
+        if chris.x.abs_diff(gate.x).max(chris.y.abs_diff(gate.y)) <= 2 {
+            break;
+        }
+        game.key('.').unwrap();
+    }
+    game.key('s').unwrap();
+    assert_eq!(game.mission.region_name(), "Mi-Go Scout Tower");
+    assert_eq!(
+        game.mission.region_exit(Direction::North),
+        Some(game.mission.world.player())
+    );
+    let mut landings = Vec::new();
+    for z in 0..=2 {
+        let world = &mut game.mission.world;
+        assert_eq!(world.elevation(), z);
+        assert_eq!(world.npc(2).unwrap().zone, world.active_zone());
+        // Keep combat out of this journey. The crossings, conversations
+        // and mission rewards all use the ordinary controls.
+        while let Some(enemy) = world.monsters().first() {
+            assert!(world.kill_test_monster(enemy.position));
+        }
+        if z > 0 {
+            landings.push(world.player());
+        }
+        if z < 2 {
+            walk_to(
+                &mut game,
+                Point {
+                    x: 5,
+                    y: 8 + z as u16,
+                },
+            );
+            game.key(']').unwrap();
+        }
+    }
+    let mut game = resume(&game);
+    let barry = game
+        .mission
+        .world
+        .npcs()
+        .find(|n| n.template == "isherwood_barry")
+        .unwrap()
+        .id;
+    assert!(game.mission.world.quest_contact(barry));
+    walk_to(&mut game, Point { x: 16, y: 13 });
+    assert!(game
+        .mission
+        .world
+        .in_talking_range(game.mission.world.npc(barry).unwrap()));
+    game.key('"').unwrap();
+    if game.community.selected(&game.mission.world).unwrap().id != barry {
+        game.key(']').unwrap();
+    }
+    assert_eq!(
+        game.community.selected(&game.mission.world).unwrap().id,
+        barry
+    );
+    game.replay("i.").unwrap();
+    assert!(game.mission.world.quest_ready(2));
+    walk(&mut game, Some(2));
+    game.replay("\"c.").unwrap();
+    assert!(game
+        .mission
+        .world
+        .npc(2)
+        .unwrap()
+        .completed
+        .contains("MISSION_ISHERWOOD_CHRIS_1"));
+    let mut game = resume(&game);
+    for landing in landings.into_iter().rev() {
+        walk_to(&mut game, landing);
+        game.key('[').unwrap();
+    }
+    let gate = game.mission.region_exit(Direction::North).unwrap();
+    walk_to(&mut game, gate);
+    game.key('w').unwrap();
+    assert_eq!(game.mission.region_name(), "cabin_isherwood");
+    let mut game = resume(&game);
+    let world = &game.mission.world;
+    assert!(world.quest_ready(1));
+    assert_eq!(
+        world
+            .monsters()
+            .iter()
+            .filter(|m| m.kind.id() == "mon_horse")
+            .count(),
+        1
+    );
+    assert_eq!(
+        world
+            .vehicles()
+            .filter(|v| v.prototype == "uncovered_wagon")
+            .count(),
+        1
+    );
+    assert_eq!(
+        world
+            .map()
+            .at(Point { x: 6, y: 15 })
+            .unwrap()
+            .furniture
+            .unwrap()
+            .id,
+        "f_workbench"
+    );
+    turn_in(&mut game, "MISSION_ISHERWOOD_CARLOS_2", 0);
+}
+
+/// Resuming a pre-rescue campaign must keep the original two sites and
+/// the accepted quest without changing its saved world or rules.
+#[test]
+fn earlier_carlos_campaign_keeps_the_original_farm_route() {
+    let rules = CampaignRules::of_release("0.274.0").unwrap();
+    let mut game = carlos_at_cabin(rules);
+    game.replay("\"a.").unwrap();
+    let game = resume(&game);
+    assert_eq!(game.mission.campaign.as_ref().unwrap().field_route.len(), 2);
+    assert!(game.mission.world.quest_ready(1));
+    assert_eq!(game.mission.world.npc(2).unwrap().duty, Duty::Follow);
+}
+
+/// A resident met on a job can offer another one away from the shelter.
+/// Check that the mission panel points to the tower from Carlos's cabin.
+#[test]
+fn chris_points_south_after_the_visit_from_carlos() {
+    let mut game = carlos_at_cabin(CampaignRules::default());
+    game.replay("\"a.\"m").unwrap();
+    for (language, expected) in [
+        (Language::En, "South  Talk to Barry"),
+        (Language::Ko, "남쪽  대화 Barry"),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = view.frame(&game, cols, rows);
+            assert!(frame.contains(expected), "{frame}");
+        }
+    }
+}
+
+/// A new game that skips the anvil delivery can still reach the rescue.
+/// Resume each offer by ID and compare the cabin and tower positions.
+#[test]
+fn direct_isherwood_starts_do_not_grant_the_smithy() {
+    let (data, maps) = checkout();
+    for (id, cabin, tower) in [
+        (
+            "MISSION_ISHERWOOD_CARLOS_2",
+            RegionCoord::new(1, 0),
+            RegionCoord::new(1, 1),
+        ),
+        (
+            "MISSION_ISHERWOOD_CHRIS_1",
+            RegionCoord::new(2, 0),
+            RegionCoord::new(1, 0),
+        ),
+    ] {
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                quest_id: Some(id),
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        game.replay("\"a.").unwrap();
+        let game = resume(&game);
+        let route = &game.mission.campaign.as_ref().unwrap().field_route;
+        assert_eq!(route.len(), 2);
+        assert_eq!(route[&cabin].id, "cabin_isherwood");
+        assert_eq!(route[&tower].id, "Mi-Go Scout Tower");
+    }
+}

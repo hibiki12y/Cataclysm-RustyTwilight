@@ -2597,8 +2597,12 @@ impl View {
                                 Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
                             ))
                             && session.mission.campaign.as_ref().is_some_and(|c| {
+                                // A resident met en route can send the survivor to
+                                // another building, as Chris does from the cabin.
                                 c.quest_site.is_some()
-                                    && c.quest_giver.as_ref() == Some(&npc.template)
+                                    && (c.quest_giver.as_ref() == Some(&npc.template)
+                                        || matches!(&def.goal, Goal::Person {site: Some(id), ..}
+                                            if c.field_route.values().any(|site| &site.id == id)))
                             })
                         {
                             format!(

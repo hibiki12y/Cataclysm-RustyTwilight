@@ -346,6 +346,7 @@ pub const NPC_FOLLOW_ALLY: u16 = 7; // talk_function::follow, stop_guard, assign
 pub const NPC_HUB_TRANSPORT: u16 = 3; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = 3; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = 3; // N04
+pub const NPC_ISHERWOOD_RESCUE: u16 = OPEN; // #342 Chris can lead Carlos's visitor to the tower
 pub const NPC_KOREAN_NAMES: u16 = 13; // data/names/ko.json for the residents with a rolled name
 pub const NPC_MISSION_COLLAPSE: u16 = 3; // N03
 pub const NPC_MISSION_DAYS: u16 = 4; // Mission days since the cataclysm

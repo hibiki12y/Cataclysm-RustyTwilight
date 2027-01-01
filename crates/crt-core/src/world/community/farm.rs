@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
 const CARLOS: &str = "MISSION_ISHERWOOD_CARLOS_1";
+const VISIT: &str = "MISSION_ISHERWOOD_CARLOS_2";
 const CHRIS: &str = "MISSION_ISHERWOOD_CHRIS_1";
 const EDDIE: &str = "MISSION_ISHERWOOD_EDDIE_1";
 const SMITHY: &str = "horse_farm_isherwood_4";
@@ -99,6 +100,47 @@ impl Kilns {
 }
 
 impl CommunityCatalog {
+    /// Carlos sends the survivor to Chris at the first cabin. His son's
+    /// separate rescue repairs that same cabin, without granting the anvil.
+    pub fn with_cabin_rescue(
+        mut self,
+        selected: Option<&str>,
+        data: &Catalog,
+        maps: &MapLibrary,
+        seed: u64,
+    ) -> Result<Self> {
+        if !matches!(selected, Some(CARLOS | VISIT)) {
+            return Ok(self);
+        }
+        let rules = Arc::make_mut(&mut self.0);
+        let visit = rules
+            .missions
+            .get_mut(VISIT)
+            .context("missing visit to Chris")?;
+        ensure!(
+            matches!(&visit.goal, Goal::Person { action: super::PersonGoal::Talk, template, map, .. }
+                if template == "isherwood_chris" && map == CABIN),
+            "unexpected visit to Chris"
+        );
+        visit.enable_chain_route();
+        let job = rules
+            .missions
+            .get_mut(CHRIS)
+            .context("missing rescue by Chris")?;
+        let raw = job
+            .site
+            .farm_update
+            .take()
+            .context("missing cabin repair")?;
+        job.prepare_cabin(data, maps, seed, raw, RegionCoord::new(1, 0))?;
+        Ok(self)
+    }
+
+    pub(crate) fn rescue_from_cabin(&self) -> Option<&MissionDefinition> {
+        let job = self.missions().get(CHRIS)?;
+        (job.farm_destination()?.1 == RegionCoord::new(1, 0)).then_some(job)
+    }
+
     /// Resolve only the selected opening. Starting a later family job never
     /// grants the result of a delivery from a different campaign.
     pub fn with_farm_worksites(
@@ -115,7 +157,7 @@ impl CommunityCatalog {
         let job = rules.missions.get_mut(id).context("missing farm job")?;
         let raw = job.site.farm_update.take().context("missing farm update")?;
         if id == CHRIS {
-            job.prepare_cabin(data, maps, seed, raw)?;
+            job.prepare_cabin(data, maps, seed, raw, RegionCoord::new(2, 0))?;
             return Ok(self);
         }
         let [update] = <[Update; 1]>::deserialize(&raw)?;
@@ -123,7 +165,7 @@ impl CommunityCatalog {
             ensure!(
                 matches!(&job.goal, Goal::ItemGroup {group,count:1,choices}
                     if group == "anvils_any" && choices == &["anvil", "anvil_bronze"])
-                    && job.followup.as_deref() == Some("MISSION_ISHERWOOD_CARLOS_2")
+                    && job.followup.as_deref() == Some(VISIT)
                     && update.place_nested.is_empty(),
                 "unexpected anvil assignment"
             );
@@ -207,6 +249,7 @@ impl MissionDefinition {
         maps: &MapLibrary,
         seed: u64,
         raw: Value,
+        region: RegionCoord,
     ) -> Result<()> {
         ensure!(
             matches!(&self.goal, Goal::Person { action: super::PersonGoal::Talk, template,
@@ -267,7 +310,7 @@ impl MissionDefinition {
         self.site.report = Some(raw);
         self.site.worksites.push(Worksite {
             map: CABIN.into(),
-            region: RegionCoord::new(2, 0),
+            region,
             z: 0,
             order: 0,
             tiles,
