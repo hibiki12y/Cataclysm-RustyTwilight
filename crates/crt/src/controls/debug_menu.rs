@@ -290,11 +290,16 @@ fn content(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 ),
                 format!("items: {}", info.item_count),
                 format!(
-                    "light: {}  rad: {}  temp: {}  weather: {}",
+                    "light: {}  rad: {}  temp: {}  {}: {}",
                     info.light,
                     info.radiation,
                     info.temperature_c
                         .map_or_else(|| "?".into(), |t| format!("{t:.1}C")),
+                    if info.omt_coords[2] < 0 {
+                        "surface_weather"
+                    } else {
+                        "weather"
+                    },
                     info.weather_id.unwrap_or_else(|| "none".into())
                 ),
                 format!(

@@ -694,6 +694,51 @@ fn debug_item_and_monster_wish_filters_match_korean_and_english_names() {
     assert!(zed.terms.iter().any(|t| t == en_mon), "{:?}", zed.terms);
 }
 
+/// What: `debug_mapgen_info` and `PAGE_INSPECT` report `local_temperature_c()`
+/// and label underground weather as `surface_weather:`.
+/// Why: underground sites previously displayed outdoor weather temperature
+/// (e.g. `2.8C` inside sub-zero ice labs) under a plain `weather:` label.
+/// How: inspect `PAGE_INSPECT` at `Z=0`, step down to `Z=-1`, and compare both
+/// `DebugMapgenInfo::temperature_c` and the rendered inspector line.
+#[test]
+fn mapgen_inspector_reports_local_temp_and_surface_weather_underground() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    let mut inspect_menu = game.panel.clone();
+    inspect_menu.pages.push(crate::controls::panels::Page {
+        key: super::PAGE_INSPECT,
+        row: 0,
+    });
+    let surface_page = super::content(&game, &inspect_menu, Language::En);
+    let surface_line = surface_page
+        .rows
+        .iter()
+        .find_map(|r| r.cells.first().filter(|c| c.contains("temp:")))
+        .expect("surface temp row");
+    assert!(surface_line.contains("  weather: "), "{surface_line}");
+
+    game.mission.debug_step_z(-1).unwrap();
+    let info = game.mission.debug_mapgen_info();
+    assert_eq!(info.omt_coords[2], -1);
+    let local = game.mission.world.local_temperature_c();
+    let surface = game.mission.world.weather().map(|w| w.temperature_c);
+    assert_eq!(info.temperature_c, local);
+    assert_ne!(local, surface);
+
+    let under_page = super::content(&game, &inspect_menu, Language::En);
+    let under_line = under_page
+        .rows
+        .iter()
+        .find_map(|r| r.cells.first().filter(|c| c.contains("temp:")))
+        .expect("underground temp row");
+    assert!(under_line.contains("  surface_weather: "), "{under_line}");
+    let expected_temp = format!("{:.1}C", local.unwrap());
+    assert!(
+        under_line.contains(&expected_temp),
+        "expected {expected_temp} in {under_line}"
+    );
+}
+
 /// What: panel `/` filtering matches names translated only in a mod `ko.po`
 /// catalog scoped through `Tongue::with_message_korean` (#539).
 /// Why: `view/panels.rs` previously passed `Tongue::bundled_korean()` instead
