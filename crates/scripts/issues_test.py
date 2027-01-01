@@ -2,7 +2,11 @@
 """Check the rules of issues.py without a network."""
 
 import datetime
+import io
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import issues
 
@@ -61,6 +65,39 @@ class Issues(unittest.TestCase):
         self.assertEqual(issues.holder([comment("<!-- agent-claim old -->", 1), second], NOW), "b")
         self.assertEqual(issues.holder([first, comment("<!-- agent-release -->", 11)], NOW), None)
         self.assertEqual(issues.holder([comment("<!-- agent-claim x -->", 10, "NONE")], NOW), None)
+
+    def test_status_returns_abandoned_work_to_the_queue(self):
+        """A working label lasts past the six-hour claim. A newer trusted claim keeps it
+        reserved, and only a working label requires a comment lookup."""
+        expired = comment("<!-- agent-claim old -->", 6)
+        current = comment("<!-- agent-claim new -->", 11)
+        with patch.object(issues, "comments_of", return_value=[expired, current]) as read:
+            self.assertEqual(issues.queue_state(issue("agent:fixed"), NOW), "agent:fixed")
+            self.assertEqual(issues.queue_state(issue("agent:ready"), NOW), "agent:ready")
+            self.assertEqual(issues.queue_state(issue(who="NONE"), NOW), "outside")
+            read.assert_not_called()
+            working = issue("agent:working", number=14)
+            self.assertEqual(issues.queue_state(working, NOW), "agent:working")
+            read.assert_called_once_with(14)
+            read.return_value = [expired, comment("<!-- agent-claim x -->", 11, "NONE")]
+            self.assertEqual(issues.queue_state(working, NOW), "agent:ready")
+            self.assertEqual(issues.group(working), "agent:working")
+
+    def test_show_and_status_agree_on_an_unclaimed_working_label(self):
+        """An interrupted worker can leave the label alone. Both commands should use
+        the same queue and show should use its comments just once."""
+        abandoned = dict(issue("agent:working"), title="Old task", state="open", body="Details")
+        out = io.StringIO()
+        with patch.object(issues, "comments_of", return_value=[]) as read, redirect_stdout(out):
+            with patch.object(issues, "issues", return_value=[abandoned]):
+                issues.cmd_status(None)
+            read.assert_called_once_with(1)
+            read.reset_mock()
+            with patch.object(issues, "api", return_value=abandoned):
+                issues.cmd_show(SimpleNamespace(number=1))
+            read.assert_called_once_with(1)
+        self.assertIn("agent:ready: 1", out.getvalue())
+        self.assertIn("state: open agent:ready", out.getvalue())
 
     def test_a_late_list_does_not_hide_a_duplicate(self):
         """GitHub shows a new issue some seconds late, so two agents can file one finding. The list
