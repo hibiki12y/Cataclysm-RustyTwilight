@@ -124,6 +124,9 @@ pub(crate) struct Passive {
     /// BN `immune_effects` status effect IDs blocked while this passive applies.
     #[serde(skip)]
     pub(crate) immune_effects: BTreeSet<String>,
+    /// BN `flags` enchantment flag IDs (e.g. `FIRE_FIELD_IMMUNE`) active with this passive.
+    #[serde(skip)]
+    pub(crate) flags: BTreeSet<String>,
     /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
     #[serde(skip)]
     pub(crate) effects: BTreeMap<String, i32>,
@@ -416,6 +419,16 @@ fn one(effect: &Value) -> Passive {
             passive.immune_effects.insert(id.to_owned());
         }
     }
+    for flag in effect["flags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !flag.is_empty() {
+            passive.flags.insert(flag.to_owned());
+        }
+    }
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -465,6 +478,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.intermittent.extend(next.intermittent);
                 same.emitters.extend(next.emitters);
                 same.immune_effects.extend(next.immune_effects);
+                same.flags.extend(next.flags);
                 for (id, intensity) in next.effects {
                     same.effects
                         .entry(id)
