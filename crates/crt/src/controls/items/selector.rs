@@ -963,6 +963,9 @@ impl Session<'_> {
                     'w' => wield_key(world, it.id),
                     'W' | 'T' => wear_key(world, it.id),
                     't' => '@',
+                    'd' if super::drop_needs_review(world, it) => {
+                        return self.preview_bag_drop(it.id);
+                    }
                     'd' => '.',
                     'D' => 'z',
                     'f' => 'o',

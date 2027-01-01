@@ -675,6 +675,15 @@ impl View {
             show_food,
         } = ItemLayout::new(session, items, rows);
         let start = index.unwrap_or(0) / page * page;
+        // BN marks the items that leave with a bag even when the player
+        // only selected the bag. Keep their marks separate from manual ones.
+        let automatic: std::collections::BTreeSet<_> = menu
+            .drop
+            .iter()
+            .flat_map(|drop| drop.plan(world).drops)
+            .filter(|entry| entry.automatic)
+            .map(|entry| entry.id)
+            .collect();
         for i in start..start + page {
             let Some((it, stack)) = items.get(i).zip(stacks.get(i)) else {
                 lines.push(
@@ -725,6 +734,7 @@ impl View {
                 .drop
                 .as_ref()
                 .map_or(compared, |drop| match drop.marked(stack) {
+                    0 if stack.items().iter().any(|it| automatic.contains(&it.id)) => '\\',
                     0 => '-',
                     n if n < stack.drop_units(world) => '#',
                     _ => '+',
@@ -775,6 +785,16 @@ impl View {
         if let Some(it) = selected
             .filter(|it| menu.confirm_meal && crate::controls::asks_before_undressing(world, it.id))
         {
+            if crate::controls::items::drop_needs_review(world, it) {
+                let review = tr(
+                    "공간 부족. 함께 내려놓을 물품을 볼까요?",
+                    "No room. Review other items to drop?",
+                );
+                lines.push(self.paint(AMBER, line(review)));
+                lines.push(line(answers));
+                lines.push(line(shortcuts));
+                return lines;
+            }
             let name = self.name_of(&session.mission, Some(it.id), it.kind);
             lines.push(self.paint(
                 AMBER,
@@ -946,6 +966,12 @@ impl View {
             };
             lines.push(self.paint(AMBER, line(&help)));
             if menu.drop_selector() && !menu.editing && !menu.aiming {
+                if !automatic.is_empty() {
+                    lines.push(self.paint(
+                        AMBER,
+                        line(tr("\\ 함께 내려놓을 물품", "\\ Also dropped with the bag")),
+                    ));
+                }
                 lines.push(line(if menu.drop.is_some() {
                     tr(
                         "→ 고르기   , 모두   숫자 수량   +/− 조절",
