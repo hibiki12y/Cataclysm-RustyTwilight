@@ -25,6 +25,20 @@ pub(crate) fn spiral(center: Pos, radius: i32) -> Vec<Pos> {
     result
 }
 
+fn filter_start_candidates(
+    grid: &Grid,
+    target: &TerrainTarget,
+    skip_roof: bool,
+    candidates: &mut Vec<Tile>,
+) {
+    if skip_roof
+        && !target.name.contains("roof")
+        && candidates.iter().any(|&p| !grid.label(p).contains("_roof"))
+    {
+        candidates.retain(|&p| !grid.label(p).contains("_roof"));
+    }
+}
+
 impl ScenarioMap {
     #[cfg(test)]
     pub(crate) fn find(
@@ -56,6 +70,7 @@ impl ScenarioMap {
         let codex_links = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_B2);
         let codex_w2_b1 = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B1);
         let codex_w2_b2 = wave.reaches(crate::world::gates::W_CODEX_MAPGEN_W2_B2);
+        let skip_roof = wave.reaches(crate::world::gates::W_START_SKIP_ROOF);
         let origin = location.absolute_place_location;
         let center = [origin.x, origin.y];
         ensure!(!location.targets.is_empty(), "missing starting terrain");
@@ -120,6 +135,7 @@ impl ScenarioMap {
             }
             let mut candidates = grid.matching(std::slice::from_ref(target));
             candidates.retain(usable);
+            filter_start_candidates(&grid, target, skip_roof, &mut candidates);
             if !candidates.is_empty() {
                 let selected = candidates[rng.index(candidates.len())];
                 return choose(grid, selected);
@@ -143,10 +159,11 @@ impl ScenarioMap {
             if !specials::place(Arc::make_mut(&mut grid), rng, plan, &source.sites) {
                 return None;
             }
-            let at = grid
-                .matching(std::slice::from_ref(target))
+            let mut candidates = grid.matching(std::slice::from_ref(target));
+            candidates.retain(usable);
+            filter_start_candidates(&grid, target, skip_roof, &mut candidates);
+            let at = candidates
                 .into_iter()
-                .filter(usable)
                 .min_by_key(|[x, y, z]| (x - SIZE / 2).pow(2) + (y - SIZE / 2).pow(2) + z.pow(2))?;
             Some((grid, at))
         };
@@ -241,5 +258,39 @@ mod tests {
             49
         );
         assert_eq!(order.last(), Some(&[2, -2]));
+    }
+
+    /// `sloc_hospital` (`PREFIX: "hospital"`) must land on a ground-floor
+    /// hospital ward rather than `hospital_*_roof` on current waves, while
+    /// preserving pre-gate seed 42 placement and explicit roof starts (#545).
+    #[test]
+    fn hospital_start_skips_roof_tiles_and_respects_wave() -> Result<()> {
+        let (data, _) = crate::catalog::checkout::checkout();
+        let characters = data.character_catalog()?;
+        let hospital = characters.start_location("sloc_hospital").unwrap();
+        let pre = ScenarioMap::find_for_wave(
+            data,
+            42,
+            hospital,
+            false,
+            crate::Wave::of_release("0.267.0").unwrap(),
+            true,
+        )?;
+        assert_eq!(pre.start[2], 1);
+        assert!(pre.label(pre.start).unwrap().contains("_roof"));
+
+        let cur =
+            ScenarioMap::find_for_wave(data, 42, hospital, false, crate::Wave::CURRENT, true)?;
+        assert_eq!(cur.start[2], 0);
+        assert!(cur.label(cur.start).unwrap().starts_with("hospital_"));
+        assert!(!cur.label(cur.start).unwrap().contains("_roof"));
+
+        let roof = characters
+            .start_location("sloc_mall_loading_area_roof")
+            .unwrap();
+        let roof_plan =
+            ScenarioMap::find_for_wave(data, 42, roof, false, crate::Wave::CURRENT, true)?;
+        assert!(roof_plan.label(roof_plan.start).unwrap().contains("_roof"));
+        Ok(())
     }
 }
