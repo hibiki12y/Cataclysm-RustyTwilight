@@ -53,7 +53,7 @@ LABEL org.opencontainers.image.title="Cataclysm: Rusty Twilight" \
       org.opencontainers.image.description="Headless web server for Cataclysm: Rusty Twilight (pure-Rust HTTP/WebSocket client)" \
       org.opencontainers.image.source="https://github.com/hibiki12y/Cataclysm-RustyTwilight" \
       org.opencontainers.image.licenses="CC-BY-SA-3.0" \
-      org.opencontainers.image.version="0.268.0"
+      org.opencontainers.image.version="0.269.0"
 
 RUN set -eu; \
     groupadd --gid 10001 crt; \
