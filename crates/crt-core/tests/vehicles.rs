@@ -86,8 +86,8 @@ fn reject(w: &mut World<'_>, id: u32, action: VehicleAction) {
     assert_eq!(bytes(w), before);
 }
 
-/// Load the checkout, resolve every blueprint and list mount, and validate
-/// that each nonempty vehicle can be saved and restored on a clear road.
+/// Resolve every checkout model and round-trip each vehicle available
+/// under the original rules. Later multi-deck models must stay unavailable.
 #[test]
 fn checkout_models_round_trip() {
     let data = checkout().1;
@@ -97,14 +97,14 @@ fn checkout_models_round_trip() {
             data.prototypes().len(),
             data.groups().len()
         ),
-        (827, 267, 79)
+        (827, 268, 79)
     );
     assert_eq!(
         data.prototypes()
             .values()
             .map(|p| p.parts.len())
             .sum::<usize>(),
-        27764
+        29681
     );
     assert_eq!(data.parts()["frame_vertical_2"].symbol, 'H');
     assert_eq!(data.parts()["solar_panel_v3"].epower, 480);
@@ -114,14 +114,53 @@ fn checkout_models_round_trip() {
     for (name, model) in data.prototypes() {
         let mut w = fresh.clone();
         let spawned = w.spawn_vehicle(name, p(32, 32), South, 77);
-        // A game of the first rules knows no vehicle with several decks.
-        if name == "none" || name == "bus_double_decker" {
-            assert!(spawned.is_err());
+        if name == "none" {
+            assert_eq!(spawned.unwrap_err().to_string(), "empty vehicle");
+            continue;
+        }
+        if !model.decks.is_empty() {
+            assert_eq!(
+                spawned.unwrap_err().to_string(),
+                "unknown vehicle",
+                "{name}"
+            );
             continue;
         }
         let id = spawned.unwrap_or_else(|e| panic!("{name} {e}"));
         assert_eq!(w.vehicle(id).unwrap().parts.len(), model.parts.len());
         resume(fresh.clone(), &w);
+    }
+}
+
+/// The wide valley has no upper floors. Use the next region to check that
+/// every deck from the bus blueprint and the ship's part list survives a save.
+#[test]
+fn checkout_multi_deck_models_round_trip() {
+    let mut fresh = plain(p(9, 9), None);
+    fresh.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    fresh
+        .enable_vehicles(checkout().1, Calendar::default())
+        .unwrap();
+    for (name, counts) in [
+        ("bus_double_decker", &[164, 210][..]),
+        ("cargo_ship", &[1917, 1472, 284][..]),
+    ] {
+        let mut w = fresh.clone();
+        w.enter_zone(
+            &RegionCoord::new(1, 0).zone_id(),
+            Some(plain(p(9, 9), None)),
+        )
+        .unwrap();
+        let id = w.spawn_vehicle(name, p(32, 32), South, 77).unwrap();
+        let restored = resume(fresh.clone(), &w);
+        assert_eq!(
+            restored
+                .decks(id)
+                .map(|deck| deck.parts.len())
+                .collect::<Vec<_>>(),
+            counts,
+            "{name}"
+        );
     }
 }
 

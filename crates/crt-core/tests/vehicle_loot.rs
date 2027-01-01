@@ -87,14 +87,15 @@ fn resume(mut fresh: World<'static>, w: &World<'_>) -> World<'static> {
     fresh
 }
 
-/// Every row of the 159 models with loot is read, 1,746 of them, and names
-/// only known ids and groups on a compartment of its mount. A row that is
-/// not read would leave a car empty without a sign.
+/// Check every loot row against a compartment on its own deck. The cargo
+/// ship has holds at the same coordinates on different decks, so checking
+/// the lowest deck alone could silently lose the upper cargo.
 #[test]
 fn every_row_of_the_checkout_is_read() {
     let cars = data().vehicle_catalog().unwrap();
     let (mut models, mut rows, mut items, mut groups, mut neither) = (0, 0, 0, 0, 0);
     let (mut both, mut ammo, mut magazine) = (0, 0, 0);
+    let mut ship_rows = [0; 3];
     for (id, prototype) in cars.prototypes() {
         let loot = prototype.loot().unwrap();
         models += usize::from(!loot.is_empty());
@@ -110,19 +111,25 @@ fn every_row_of_the_checkout_is_read() {
                 assert_eq!(id, "animalctrl");
             }
             assert!(entry.items.iter().all(|i| data().has_item(i)), "{id}");
+            // All checkout prototypes start at z = 0.
+            let level = u8::try_from(entry.z).unwrap();
+            if id == "cargo_ship" {
+                ship_rows[usize::from(level)] += 1;
+            }
             assert!(
                 prototype
-                    .parts
+                    .deck(level)
                     .iter()
                     .any(|m| m.offset == entry.offset
                         && cars.parts()[&m.part].flags.contains("CARGO")),
-                "{id} {:?}",
+                "{id} deck {level} {:?}",
                 entry.offset
             );
         }
     }
-    assert_eq!((cars.prototypes().len(), models, rows), (267, 160, 1754));
-    assert_eq!((items, groups, neither, both), (967, 784, 4, 1));
+    assert_eq!(ship_rows, [13, 12, 4]);
+    assert_eq!((cars.prototypes().len(), models, rows), (268, 161, 1783));
+    assert_eq!((items, groups, neither, both), (968, 812, 4, 1));
     assert_eq!((ammo, magazine), (49, 25));
 }
 
