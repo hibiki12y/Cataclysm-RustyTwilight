@@ -19,7 +19,6 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Health was limited to the range of BN.", "건강 수치를 BN의 범위로 맞췄습니다."),
     ("Mood entries of unknown types or about unknown items were omitted.", "종류를 알 수 없거나 알 수 없는 물품에 관한 의욕 항목은 제외했습니다."),
     ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 의욕 항목은 제외했습니다."),
-    ("The hands-free combat preference is not imported.", "맨손 전투 우선 설정은 가져오지 않습니다."),
     ("Unknown martial arts were omitted.", "알 수 없는 무술은 제외했습니다."),
     ("Meals of unknown types were left out of the food record.", "알 수 없는 음식은 식사 기록에서 제외했습니다."),
     ("Unavailable martial style was deselected.", "쓸 수 없는 무술의 선택을 해제했습니다."),
@@ -196,6 +195,7 @@ const WARNINGS: &[(&str, &str)] = &[
 
 /// Warnings of earlier releases, which their saves still show.
 const RETIRED: &[(&str, &str)] = &[
+    ("The hands-free combat preference is not imported.", "맨손 전투 우선 설정은 가져오지 않습니다."),
     ("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
     ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 상체 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
@@ -490,6 +490,10 @@ mod tests {
             assert_eq!(en.matches("{}").count(), ko.matches("{}").count(), "{en}");
         }
         for (warning, expected) in [
+            (
+                "The hands-free combat preference is not imported.",
+                "맨손 전투 우선 설정은 가져오지 않습니다.",
+            ),
             ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
             (
                 "Ground that BN never saved is drawn from the overmap when you reach it.",
