@@ -14,7 +14,6 @@ use crate::{
     world::{
         actor_state::Slot,
         combat::Target,
-        death::KillCredit,
         gates,
         lifecycle::{BirthCause, Newborn, Side},
     },
@@ -163,17 +162,6 @@ impl World<'_> {
                 }
             }
         }
-    }
-
-    /// BN's formblob and leech_spawner spend the creature's own life.
-    /// Older replays awarded that death to the survivor.
-    fn swarm_sacrifice(&mut self, index: usize) {
-        let credit = if self.in_wave(gates::COMBAT_SWARM_SACRIFICE) {
-            KillCredit::Other
-        } else {
-            KillCredit::Survivor
-        };
-        self.apply_monster_hit(index, u32::from(self.zombies[index].hp), credit);
     }
 
     fn zone_monster_cap(&self) -> usize {
@@ -349,7 +337,7 @@ pub(in crate::world) static FORMBLOB: NamedAttack = NamedAttack {
                             if brain_hp < brain_max / 2 {
                                 world.zombies[other].hp =
                                     brain_hp.saturating_add(my_speed).min(brain_max);
-                                world.swarm_sacrifice(i);
+                                world.sacrifice_monster(i, gates::COMBAT_SWARM_SACRIFICE);
                                 return Performed::Yes;
                             }
                             continue;
@@ -736,7 +724,7 @@ pub(in crate::world) static LEECH_SPAWNER: NamedAttack = NamedAttack {
         }
         if !is_queen {
             if let Some(me) = find_actor(world, turn.slot) {
-                world.swarm_sacrifice(me);
+                world.sacrifice_monster(me, gates::COMBAT_SWARM_SACRIFICE);
             }
         }
         if spawned > 0 || !is_queen {

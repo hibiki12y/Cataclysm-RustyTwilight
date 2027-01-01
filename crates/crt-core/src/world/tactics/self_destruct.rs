@@ -168,7 +168,7 @@ fn perform_suicide(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performe
     let Some(index) = world.monster_index(turn.slot) else {
         return Performed::No;
     };
-    if world.kill_monster(index) {
+    if world.sacrifice_monster(index, gates::COMBAT_SELF_DESTRUCT_CREDIT) {
         Performed::Saying(AttackText::new("자폭합니다!", "self-destructs!"))
     } else {
         Performed::No
@@ -212,7 +212,7 @@ fn perform_kamikaze(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Perform
         let bomb = fuse.bomb.clone();
         world.detonate_monster_bomb(&bomb, pos, turn.slot, turn.now, 0);
         if let Some(idx) = world.monster_index(turn.slot) {
-            world.kill_monster(idx);
+            world.sacrifice_monster(idx, gates::COMBAT_SELF_DESTRUCT_CREDIT);
         }
         return Performed::Saying(AttackText::new("폭발합니다!", "detonates!"));
     }
@@ -535,17 +535,14 @@ mod tests {
 
         // SUICIDE kills at range 2.
         let mut s = arena(Wave::CURRENT);
-        s.spawn_enemy(
-            Point { x: 4, y: 3 },
-            crate::ZombieKind::Dynamic("mon_gasbomb_hack"),
-        )
-        .unwrap();
+        s.spawn_monster(Point { x: 4, y: 3 }, GASBAG).unwrap();
         let s_slot = s.zombies[0].spawn_index;
+        let gasbag = s.zombies[0].definition.unwrap();
         let s_turn = Turn {
             slot: s_slot,
             now: s.elapsed_moves,
             foe: Some(crate::world::combat::Target::Player),
-            attack: &decl,
+            attack: &gasbag.tactics.declared["SUICIDE"],
         };
         let s_plan = prepare_suicide(&s, &s_turn).expect("within range 2");
         assert!(matches!(
@@ -553,6 +550,104 @@ mod tests {
             Performed::Saying(_)
         ));
         assert!(s.monster_index(s_slot).is_none());
+    }
+
+    const GASBAG: &str = "mon_zombie_gasbag_immobile";
+    const FLASH: &str = "mon_flashbang_hack";
+    const GAS: &str = "mon_gasbomb_hack";
+    const NEXT: Point = Point { x: 3, y: 3 };
+
+    fn ready_attacker(wave: Wave, id: &str) -> World<'static> {
+        let mut w = arena(wave);
+        let noon = crate::Calendar::new(0, 12, 30).unwrap();
+        w.seed_combat(301);
+        w.enable_settlement(noon).unwrap();
+        w.enable_environment(noon, 301).unwrap();
+        w.enable_senses(noon).unwrap();
+        w.enable_lifecycle(301).unwrap();
+        w.enable_death_effects().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(NEXT, id).unwrap();
+        let attack = if id == GASBAG { "SUICIDE" } else { "KAMIKAZE" };
+        w.set_attack_wait(w.zombies[0].slot(), attack, 0, 0);
+        w
+    }
+
+    fn wait_for_burst(id: &str, seconds: u64) {
+        for (wave, credit) in [
+            (Wave::CURRENT, 0),
+            (Wave::of_release("0.276.0").unwrap(), 1),
+        ] {
+            let start = ready_attacker(wave, id);
+            let mut w = start.clone();
+            for _ in 1..seconds {
+                assert_eq!(w.apply(Action::Wait), crate::Outcome::Waited);
+            }
+            assert_eq!(w.monsters().len(), 1);
+            assert_eq!(w.kills(), 0);
+            let mut resumed = start.clone();
+            resumed
+                .restore_snapshot(&w.snapshot().unwrap(), |_| panic!("one map"))
+                .unwrap();
+            for game in [&mut w, &mut resumed] {
+                assert_eq!(game.apply(Action::Wait), crate::Outcome::Waited);
+                assert_eq!(game.elapsed_moves(), seconds * SECOND);
+                assert!(game.monsters().is_empty());
+                assert_eq!(game.creature_deaths(), 1);
+                match id {
+                    GASBAG => assert!(game.field_at(NEXT, crate::FieldKind::ToxicGas) > 0),
+                    GAS => assert!(game.field_at(NEXT, crate::FieldKind::TearGas) > 0),
+                    FLASH => assert!(game
+                        .blast_sights()
+                        .iter()
+                        .any(|s| s.kind == crate::BlastKind::Flash)),
+                    _ => unreachable!(),
+                }
+                assert_eq!(game.kills(), credit, "{id}");
+                assert_eq!(game.survivor_kills(), u64::from(credit), "{id}");
+            }
+            let mut after = start;
+            after
+                .restore_snapshot(&w.snapshot().unwrap(), |_| panic!("one map"))
+                .unwrap();
+            let snapshot =
+                |world: &World<'_>| serde_json::to_value(world.snapshot().unwrap()).unwrap();
+            assert_eq!(snapshot(&after), snapshot(&resumed));
+        }
+    }
+
+    /// The stationary gasbag releases gas without a survivor kill. Wait on
+    /// seed 301 and reload either side of its second turn under both rules.
+    #[test]
+    fn suicide_releases_gas_without_a_survivor_kill() {
+        wait_for_burst(GASBAG, 2);
+    }
+
+    /// A drone spends its own life when its fuse expires. Wait beside a
+    /// flashbang and a gas carrier and replay the last second from a save.
+    #[test]
+    fn kamikaze_detonates_without_a_survivor_kill() {
+        wait_for_burst(FLASH, 6);
+        wait_for_burst(GAS, 6);
+    }
+
+    /// Striking the attacker before it self-destructs still earns a kill.
+    /// Check the species and total after restoring each kind of attacker.
+    #[test]
+    fn striking_a_live_attacker_still_earns_a_kill() {
+        for id in [GASBAG, FLASH] {
+            let mut w = ready_attacker(Wave::CURRENT, id);
+            let mut restored = w.clone();
+            assert_eq!(w.finish_strike(0, 10), crate::Outcome::Killed);
+            restored
+                .restore_snapshot(&w.snapshot().unwrap(), |_| panic!("one map"))
+                .unwrap();
+            assert_eq!(restored.kills(), 1);
+            assert_eq!(
+                restored.statistics().unwrap().kills().collect::<Vec<_>>(),
+                [(id, 1)]
+            );
+        }
     }
 
     /// What: `DETONATE` reads live `actor.ammunition()` instead of species defaults.
