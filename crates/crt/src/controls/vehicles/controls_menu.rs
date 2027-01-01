@@ -259,7 +259,12 @@ pub(super) fn controls_list(session: &Session, _: &PanelMenu, lang: Language) ->
         };
         push('e', label, String::new(), "", true);
     }
-    if driving && !stopped {
+    if driving
+        && (!stopped
+            || world
+                .cruise_pedal_target(v.id)
+                .is_some_and(|speed| speed != 0))
+    {
         push(
             'h',
             tr("핸드 브레이크 당기기", "Pull handbrake"),
@@ -639,7 +644,7 @@ impl Session<'_> {
             }
             'c' => {
                 let row_id = device_id(v, &CRUISE, None);
-                self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))?;
+                self.begin(DEVICE_LIST.id, row_id, Deed::Act('c'))?;
                 self.cancel();
                 Ok(())
             }
@@ -797,6 +802,86 @@ mod tests {
         (session, id)
     }
 
+    /// The tutorial car shows both speeds before it moves. Two forward presses
+    /// set 12 km/h for free, then two turns reach it after a save or replay.
+    #[test]
+    fn cruise_pedals_set_the_target_before_the_car_moves() {
+        let (mut game, id) = drive_chapter();
+        let mut table = Table::new(&game);
+        table.done(
+            Command::Action {
+                id: "control_vehicle".into(),
+            },
+            &mut game,
+        );
+        let speeds = |game: &Session| {
+            let hud = crate::view::snapshot::Snapshot::for_web(
+                game,
+                crate::client::status::Status::default(),
+                Language::En,
+            )
+            .hud
+            .vehicle_hud
+            .unwrap();
+            (hud.speed, hud.cruise)
+        };
+        let start = game.mission.world.elapsed_moves();
+        let origin = game.mission.world.vehicle(id).unwrap().origin;
+        assert_eq!(speeds(&game), (0, Some(0)));
+        for target in [1, 2] {
+            table.press(Input::Up, &mut game);
+            assert_eq!(speeds(&game), (0, Some(target)));
+            assert_eq!(game.mission.world.elapsed_moves(), start);
+            assert_eq!(game.mission.world.vehicle(id).unwrap().origin, origin);
+        }
+        assert_eq!(speeds(&reload(&game)), (0, Some(2)));
+        assert_eq!(speeds(&replayed(&game)), (0, Some(2)));
+        for (speed, offset) in [(1, 1), (2, 3)] {
+            table.press(Input::Char('.'), &mut game);
+            assert_eq!(speeds(&game), (speed, Some(2)));
+            assert_eq!(
+                game.mission.world.vehicle(id).unwrap().origin.x,
+                origin.x + offset
+            );
+        }
+        table.press(Input::Down, &mut game);
+        assert_eq!(speeds(&game), (2, Some(1)));
+        table.press(Input::Char('.'), &mut game);
+        assert_eq!(speeds(&game), (1, Some(1)));
+        table.press(Input::Char('X'), &mut game);
+        assert_eq!(speeds(&game), (0, Some(0)));
+        assert_eq!(speeds(&reload(&game)), (0, Some(0)));
+        assert_eq!(speeds(&replayed(&game)), (0, Some(0)));
+    }
+
+    /// Switching off a queued target must cancel motion. Toggle the tutorial
+    /// car via the real popup, reload, and compare immediate pedal response.
+    #[test]
+    fn disabling_cruise_survives_reload_and_replay() {
+        let (mut game, id) = drive_chapter();
+        let mut table = Table::new(&game);
+        let controls = Command::Action {
+            id: "control_vehicle".into(),
+        };
+        table.done(controls.clone(), &mut game);
+        table.press(Input::Up, &mut game);
+        table.press(Input::Up, &mut game);
+        table.done(controls.clone(), &mut game);
+        table.press(Input::Char('c'), &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.mission.world.vehicle_cruise(id), None);
+        assert_eq!(reload(&game).mission.world.vehicle_cruise(id), None);
+        assert_eq!(replayed(&game).mission.world.vehicle_cruise(id), None);
+        let start = game.mission.world.elapsed_moves();
+        table.press(Input::Up, &mut game);
+        assert_eq!(game.mission.world.vehicle(id).unwrap().speed, 1);
+        assert!(game.mission.world.elapsed_moves() > start);
+        table.done(controls, &mut game);
+        table.press(Input::Char('c'), &mut game);
+        assert_eq!(game.mission.world.vehicle_cruise(id), Some(2));
+        assert_eq!(replayed(&game).mission.world.vehicle_cruise(id), Some(2));
+    }
+
     /// What: pressing BN's smash key (`'s'` -> `'X'`) while driving pulls the
     /// handbrake (#391), and `Notice::Kept` warnings appear in web `screen.notice`
     /// while `Mode::Panel` or `Mode::Vehicle` is open (#395). Why: BN routes
@@ -815,6 +900,7 @@ mod tests {
             &mut game,
         );
         table.press(Input::Char('w'), &mut game);
+        table.press(Input::Char('.'), &mut game);
         let moving = game.mission.world.vehicle(id).unwrap().speed;
         assert!(moving > 0, "expected car to accelerate");
         table.press(Input::Char('X'), &mut game);
@@ -969,10 +1055,10 @@ mod tests {
 
     /// What: a bicycle (`MUSCLE_LEGS`) takes the wheel cleanly via `^` without
     /// failing `start_engine` and without claiming a motor engine started;
-    /// pressing `w` accelerates immediately on the live map.
+    /// pressing `w` sets the target for the next turn on the live map.
     /// Why: engine-less/muscle vehicles must stay seamless under 1-key `^`.
     /// How: spawn a `bicycle`, place survivor on its saddle, trigger
-    /// `control_vehicle`, verify KO/EN feedback and immediate `w` driving.
+    /// `control_vehicle`, verify KO/EN feedback and drive with `w.`.
     #[test]
     fn control_vehicle_boards_bicycle_without_motor_message() {
         let (mut game, id) = scenario_lot("bicycle", true);
@@ -986,6 +1072,8 @@ mod tests {
         .frame(&game, 80, 24);
         assert!(!ko.contains("시동을 걸고"), "{ko}");
         game.key('w').unwrap();
+        assert_eq!(game.mission.world.vehicle_cruise(id), Some(1));
+        game.key('.').unwrap();
         assert!(game.mission.world.vehicle(id).unwrap().speed > 0);
     }
 
@@ -1038,11 +1126,11 @@ mod tests {
         };
         assert_eq!(label(&en, 'e').trim(), "[e] Turn off the engine");
         assert_eq!(label(&en, 'l').trim(), "[l] Turn on headlights");
-        assert_eq!(label(&en, 'c').trim(), "[c] Enable cruise control");
+        assert_eq!(label(&en, 'c').trim(), "[c] Disable cruise control +0 km/h");
         let ko = panels::current(&game, Language::Ko).unwrap();
         assert_eq!(label(&ko, 'e').trim(), "[e] 시동 끄기");
         assert_eq!(label(&ko, 'l').trim(), "[l] 전조등 켜기");
-        assert_eq!(label(&ko, 'c').trim(), "[c] 순항 제어 켜기");
+        assert_eq!(label(&ko, 'c').trim(), "[c] 순항 제어 끄기 +0 km/h");
     }
 
     /// What: a hitched `covered_wagon` (`yoke_harness`, `power: 0`,
@@ -1333,6 +1421,7 @@ mod tests {
         initial.world = world;
         initial.campaign.as_mut().unwrap().scenario_world = true;
         let mut game = Session::new(initial);
+        assert_eq!(game.mission.world.vehicle_cruise(id), None);
         game.replay("$<").unwrap();
         assert!(game
             .mission

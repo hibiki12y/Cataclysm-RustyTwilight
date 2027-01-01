@@ -92,13 +92,7 @@ impl Frontier {
         action: VehicleAction,
         gates: impl Fn(RegionCoord) -> Option<[Option<Point>; 4]>,
     ) -> Result<VehicleReport> {
-        ensure!(
-            matches!(
-                action,
-                VehicleAction::Drive { .. } | VehicleAction::Brake | VehicleAction::Climb { .. }
-            ),
-            "expected driving input"
-        );
+        ensure!(action.drives(), "expected driving input");
         let id = world.boarded_vehicle().context("no driver")?.id;
         let route = Roads {
             plan: self,
@@ -132,13 +126,7 @@ impl World<'_> {
         maps: Option<&MapLibrary>,
     ) -> Result<VehicleReport> {
         ensure!(
-            self.map.native.is_some()
-                && matches!(
-                    action,
-                    VehicleAction::Drive { .. }
-                        | VehicleAction::Brake
-                        | VehicleAction::Climb { .. }
-                ),
+            self.map.native.is_some() && action.drives(),
             "expected driving input on a saved BN map"
         );
         let vehicle = self.boarded_vehicle().context("no driver")?;

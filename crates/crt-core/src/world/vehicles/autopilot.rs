@@ -46,9 +46,12 @@ fn is_zero_u64(n: &u64) -> bool {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Autopilot {
-    /// Target speed in CRT squares per turn (-2..=4). `None` turns cruise off.
+    /// Explicit target in squares per turn. New ground vehicles start at zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cruise: Option<i8>,
+    /// A driver who switched cruise off keeps the old target for reactivation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_cruise: Option<i8>,
     #[serde(default, skip_serializing_if = "is_off")]
     pub(super) mode: AutopilotMode,
     /// Chebyshev distance kept behind the survivor when following.
@@ -75,6 +78,7 @@ pub(super) struct Autopilot {
 impl Autopilot {
     pub(super) fn is_empty(&self) -> bool {
         self.cruise.is_none()
+            && self.paused_cruise.is_none()
             && self.mode == AutopilotMode::Off
             && self.follow_distance == 0
             && self.patrol_zone.is_none()
@@ -180,9 +184,17 @@ impl Vehicle {
         }
     }
 
+    pub(super) fn aim_cruise(&mut self, speed: i8, second: u64) {
+        let a = self.systems.autopilot.get_or_insert_with(Default::default);
+        a.cruise = Some(speed);
+        a.paused_cruise = None;
+        a.last_second = second;
+    }
+
     pub(super) fn clear_cruise(&mut self) {
         if let Some(a) = &mut self.systems.autopilot {
             a.cruise = None;
+            a.paused_cruise = a.paused_cruise.map(|_| 0);
             if a.is_empty() {
                 self.systems.autopilot = None;
             }
@@ -303,10 +315,20 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         return Ok(());
     };
     ensure!(!a.is_empty(), "empty autopilot record");
+    // A folded bicycle can remember the driver's switch, but cannot
+    // carry a live cruise target, autonomous mode or remote connection.
     ensure!(
-        case.vehicle.folded_item.is_none(),
+        case.vehicle.folded_item.is_none() || a.paused_cruise.is_some() && !a.controls_unattended(),
         "autopilot on a folded vehicle"
     );
+    if let Some(speed) = a.paused_cruise {
+        ensure!(
+            case.world.in_wave(gates::VEH_CRUISE_PEDALS)
+                && a.cruise.is_none()
+                && (-2..=4).contains(&speed),
+            "invalid paused cruise target"
+        );
+    }
     if let Some(speed) = a.cruise {
         ensure!((-2..=4).contains(&speed), "invalid cruise speed");
     }
@@ -421,7 +443,7 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
     if world
         .vehicle(id)
         .and_then(|v| v.systems.autopilot.as_ref())
-        .is_none()
+        .map_or(true, |a| a.cruise.is_none() && !a.controls_unattended())
     {
         return;
     }
@@ -629,10 +651,10 @@ fn tick_vehicle(world: &mut World<'_>, id: u32, second: u64) -> bool {
     }
     // The autopilot is detached during this pass, so check its remote
     // flag here before applying the ground vehicle's wheel limit.
-    let limit = if !world.vehicle_hazards_enabled() || (a.remote && v.has_drone_rotors(&data)) {
+    let limit = if a.remote && v.has_drone_rotors(&data) {
         4
     } else {
-        world.rolling_limit(&v, &data)
+        world.cruise_limit(&v, &data)
     };
     if limit == 0 {
         v.speed = 0;
@@ -703,8 +725,10 @@ pub(in crate::world) struct BnAutopilot {
     pub follow: bool,
     /// 0 takes BN's distance for the size of the vehicle.
     pub follow_distance: u16,
-    /// BN `cruise_velocity` with `cruise_on`, or 0.
+    /// BN `cruise_velocity` in cm/s, remembered even when switched off.
     pub cruise_velocity: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cruise_off: bool,
     /// BN `is_patrolling`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub patrol: bool,
@@ -714,6 +738,7 @@ pub(in crate::world) struct BnAutopilot {
 pub(in crate::world) struct ImportedAutopilot {
     pub engine_on: bool,
     pub cruise: Option<i8>,
+    pub paused_cruise: Option<i8>,
     pub mode: AutopilotMode,
     pub follow_distance: u16,
     pub patrol_zone: Option<[Point; 2]>,
@@ -742,7 +767,57 @@ impl World<'_> {
     }
 
     pub fn vehicle_cruise(&self, id: u32) -> Option<i8> {
-        self.lowest_deck(id)?.systems.autopilot.as_ref()?.cruise
+        let v = self.lowest_deck(id)?;
+        if let Some(a) = &v.systems.autopilot {
+            if a.cruise.is_some() || a.paused_cruise.is_some() {
+                return a.cruise;
+            }
+        }
+        self.cruise_pedals(v).then_some(0)
+    }
+
+    /// Aircraft use their own throttle and lift limits. Keep the default
+    /// implicit so a parked fleet needs no timers or extra save records.
+    pub(super) fn cruise_pedals(&self, v: &Vehicle) -> bool {
+        self.in_wave(gates::VEH_CRUISE_PEDALS)
+            && self
+                .fleet
+                .as_ref()
+                .is_some_and(|fleet| !v.has_lift(&fleet.data))
+    }
+
+    pub(super) fn cruise_limit(&self, v: &Vehicle, data: &VehicleCatalog) -> i8 {
+        if !self.vehicle_hazards_enabled()
+            || self.in_wave(gates::VEH_CRUISE_PEDALS) && self.is_watercraft_ready(v, data)
+        {
+            4
+        } else {
+            self.rolling_limit(v, data)
+        }
+    }
+
+    /// The driver's speed keys set this target immediately. The vehicle
+    /// responds on the next turn. Aircraft and older games use direct throttle.
+    pub fn cruise_pedal_target(&self, id: u32) -> Option<i8> {
+        let v = self.lowest_deck(id)?;
+        if self.cruise_pedals(v) {
+            self.vehicle_cruise(id)
+        } else {
+            None
+        }
+    }
+
+    /// BN toggles the switch without losing the speed the driver selected.
+    pub fn toggle_vehicle_cruise(&mut self, id: u32) -> Result<()> {
+        let v = self.lowest_deck(id).context("unknown vehicle")?;
+        let target = self.vehicle_cruise(id).is_none().then(|| {
+            v.systems
+                .autopilot
+                .as_ref()
+                .and_then(|a| a.paused_cruise)
+                .unwrap_or(0)
+        });
+        self.set_vehicle_cruise(id, target)
     }
 
     pub fn vehicle_autopilot_mode(&self, id: u32) -> AutopilotMode {
@@ -867,9 +942,10 @@ impl World<'_> {
         let now_sec = self.elapsed_moves / u64::from(MOVES_PER_TURN);
         let mut next = v;
         if let Some(speed) = target {
+            next.aim_cruise(speed, now_sec);
+        } else if self.cruise_pedals(&next) {
             let a = next.systems.autopilot.get_or_insert_with(Default::default);
-            a.cruise = Some(speed);
-            a.last_second = now_sec;
+            a.paused_cruise = a.cruise.take().or(a.paused_cruise).or(Some(0));
         } else {
             next.clear_cruise();
         }
@@ -1114,15 +1190,16 @@ impl World<'_> {
             .then(|| self.bn_patrol_box(v.origin))
             .flatten();
             // Only the boarded vehicle has kept its engine by now.
-            let cruise =
-                (!follow && patrol_zone.is_none() && v.engine_on && record.cruise_velocity != 0)
-                    .then(|| {
-                        let catalog = self.map.catalog();
-                        v.native_speed(&data, catalog, record.cruise_velocity)
-                    })
-                    .filter(|&speed| speed != 0)
-                    .map(|speed| speed.clamp(-2, 4));
-            if !follow && patrol_zone.is_none() && cruise.is_none() {
+            let target = || v.native_speed(&data, self.map.catalog(), record.cruise_velocity);
+            let paused_cruise = (record.cruise_off && self.cruise_pedals(v)).then(target);
+            let cruise = (!record.cruise_off
+                && !follow
+                && patrol_zone.is_none()
+                && v.engine_on
+                && record.cruise_velocity != 0)
+                .then(target)
+                .filter(|&speed| speed != 0);
+            if !follow && patrol_zone.is_none() && cruise.is_none() && paused_cruise.is_none() {
                 continue;
             }
             let engine_on = follow || patrol_zone.is_some() || v.engine_on;
@@ -1131,6 +1208,7 @@ impl World<'_> {
                 ImportedAutopilot {
                     engine_on,
                     cruise,
+                    paused_cruise,
                     mode: if follow {
                         AutopilotMode::Follow
                     } else if patrol_zone.is_some() {
@@ -1179,6 +1257,7 @@ impl World<'_> {
         let now_sec = self.elapsed_moves / u64::from(MOVES_PER_TURN);
         let a = Autopilot {
             cruise: saved.cruise,
+            paused_cruise: saved.paused_cruise,
             mode: saved.mode,
             follow_distance,
             patrol_zone,
@@ -1257,6 +1336,7 @@ mod tests {
             ImportedAutopilot {
                 engine_on: true,
                 cruise: Some(1),
+                paused_cruise: None,
                 mode: AutopilotMode::Follow,
                 follow_distance: 4,
                 patrol_zone: None,

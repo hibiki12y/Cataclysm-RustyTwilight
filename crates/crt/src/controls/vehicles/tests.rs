@@ -141,7 +141,7 @@ fn a_vehicle_without_devices_shows_no_list() {
         assert_eq!(labels.iter().any(|item| item.label == "Devices"), found);
         game.key('$').unwrap();
         for frame in frames(game) {
-            let hint = ["장치 5: Esc→9/F1", "Devices 5: Esc→9/F1"];
+            let hint = ["장치 7: Esc→9/F1", "Devices 7: Esc→9/F1"];
             assert_eq!(
                 hint.iter().any(|text| frame.contains(text)),
                 found,
@@ -169,8 +169,8 @@ fn every_device_fits_on_the_smallest_screen() {
         .zip(screens.chunks(2))
     {
         let rows = rows(&game, lang);
-        // The scooter also has a horn and a headlight of its own.
-        assert_eq!(rows.len(), 5);
+        // Alongside the three test rows are the horn, light, brake hold and motor.
+        assert_eq!(rows.len(), 7);
         for screen in screens {
             for text in rows.iter().flat_map(|(_, cells, _)| cells) {
                 assert!(screen.contains(text.as_str()), "{text}\n{screen}");
@@ -239,7 +239,7 @@ fn a_device_obeys_the_motion_and_the_rules_of_the_game() {
     let index = list.iter().position(|v| v.id == id).unwrap();
     game.replay(&format!("${}b", "]".repeat(index))).unwrap();
     game.replay("$e").unwrap();
-    let moved = ["$w", "$s"].into_iter().any(|keys| {
+    let moved = ["$w$.", "$s$."].into_iter().any(|keys| {
         game.replay(keys).is_ok() && game.mission.world.boarded_vehicle().unwrap().speed != 0
     });
     assert!(moved);
@@ -252,7 +252,8 @@ fn a_device_obeys_the_motion_and_the_rules_of_the_game() {
     let world = &game.mission.world;
     assert_eq!(world.wave(), Some(Wave::CURRENT));
     let v = world.vehicle(id).unwrap();
-    assert_eq!(devices(&game.mission, v).count(), 6);
+    // The wheel adds both the cruise switch and the target speed prompt.
+    assert_eq!(devices(&game.mission, v).count(), 9);
     let older = stocked(CampaignRules::Wave(Wave::of_release("0.208.0").unwrap()));
     assert_eq!(devices(&older.mission, v).count(), 2);
 }

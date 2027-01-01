@@ -956,7 +956,12 @@ impl BnSave {
         if links {
             let corner = vehicles::bubble_corner(&body);
             for current in std::iter::once(&mut area).chain(&mut floors) {
-                current.join_vehicle_links(corner, &mut inventory)?;
+                current.join_vehicle_links(
+                    corner,
+                    save.wave
+                        .is_some_and(|wave| wave.reaches(crate::world::gates::VEH_CRUISE_PEDALS)),
+                    &mut inventory,
+                )?;
             }
         }
         let mut monsters = Budget::new(ImportLimit::Monsters);
