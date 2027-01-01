@@ -303,4 +303,77 @@ mod tests {
         cur.drop_item(cid, 1, Point { x: 1, y: 1 });
         assert!(cur.active_emitters().is_empty());
     }
+
+    /// What: `arcana_react_evil_mimic` applies `arcana_evil_mimic` through
+    /// `cast_intermittent_effect` with its `base_mods` stat shifts (`+2 STR`,
+    /// `+1 DEX`, `-1 INT`, `-1 PER`), stays unlearnable as a player spell, and
+    /// stays inactive on pre-gate `0.267.0`.
+    /// Why: fixes `#544` where `stormbringer_on` and `bloodscourge` silently
+    /// dropped `arcana_react_evil_mimic` over 1,800 s.
+    /// How: load `arcana_evil_mimic` + `arcana_react_evil_mimic` through
+    /// `load_spells` and `enable_spell_effects`, then invoke
+    /// `cast_intermittent_effect` on `0.267.0` vs `Wave::CURRENT`.
+    #[test]
+    fn arcana_react_evil_mimic_applies_in_current_wave_and_stays_unlearnable() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"effect_type","id":"arcana_evil_mimic","rating":"bad","max_duration":"100 h","max_intensity":25,
+                 "int_dur_factor":"1 h",
+                 "base_mods":{"str_mod":[2],"dex_mod":[1],"int_mod":[-1],"per_mod":[-1],"fatigue_tick":[1800],"fatigue_chance":[6,12]}},
+                {"type":"effect_type","id":"arcana_evil_mimic_active","max_duration":"4 s"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("crt-b36-mimic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spells = json!([{
+            "type":"SPELL","id":"arcana_react_evil_mimic","name":{"str":"React: Addicted To The Power"},
+            "description":"x","flags":["NO_EXPLOSION_VFX","SILENT","RANDOM_DURATION"],
+            "valid_targets":["self"],"effect":"target_attack","effect_str":"arcana_evil_mimic",
+            "min_duration":150000,"max_duration":210000
+        }]);
+        std::fs::write(dir.join("spells.json"), spells.to_string()).unwrap();
+        data.load_spells(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        data.enable_spell_effects(&root.join("mods/MagicalNights"))
+            .unwrap();
+        assert!(data
+            .playable_spell("arcana_react_evil_mimic", |_| true)
+            .is_none());
+
+        let make = |wave: Wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_magic(8, &[]).unwrap();
+            w
+        };
+
+        let mut old = make(Wave::of_release("0.267.0").unwrap());
+        let mut rolls = crate::random::Random(1);
+        old.cast_intermittent_effect("arcana_react_evil_mimic", 0, 1, &mut rolls);
+        assert!(!old.has_spell_effect("arcana_evil_mimic"));
+
+        let mut cur = make(Wave::CURRENT);
+        let base = cur.spell_survivor().unwrap();
+        let base_int = cur.spell_intelligence();
+        let base_per = cur.perception();
+        let mut rolls = crate::random::Random(1);
+        cur.cast_intermittent_effect("arcana_react_evil_mimic", 0, 1, &mut rolls);
+        assert!(cur.has_spell_effect("arcana_evil_mimic"));
+        let after = cur.spell_survivor().unwrap();
+        assert_eq!(after.strength, base.strength + 2);
+        assert_eq!(after.dexterity, base.dexterity + 1);
+        assert_eq!(cur.spell_intelligence(), base_int - 1);
+        assert_eq!(cur.perception(), base_per - 1);
+    }
 }

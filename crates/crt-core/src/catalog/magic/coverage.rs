@@ -268,12 +268,18 @@ impl Roster {
                         })
                     })
                 });
-        if spell.supported() || !list && !exertion && spell.original.get("min_accuracy").is_none() {
+        let evil_mimic = !list
+            && !exertion
+            && spell.original.get("min_accuracy").is_none()
+            && spell.original["effect_str"].as_str() == Some("arcana_evil_mimic");
+        if spell.supported()
+            || !list && !exertion && !evil_mimic && spell.original.get("min_accuracy").is_none()
+        {
             return Ok(());
         }
         let later = match resolve(spell, pack, None) {
             Ok(later) => later,
-            Err(_) if exertion => return Ok(()),
+            Err(_) if exertion || evil_mimic => return Ok(()),
             Err(e) => return Err(e),
         };
         let mut children = Vec::new();
@@ -333,7 +339,9 @@ impl Roster {
             }
             ensure!(known, "extra spell {} cannot be cast", step.id);
         }
-        let since = if exertion && needs_sign_profs {
+        let since = if evil_mimic {
+            crate::world::gates::MAGIC_ARCANA_EVIL_MIMIC
+        } else if exertion && needs_sign_profs {
             crate::world::gates::MAGIC_ARCANA_SIGN_PROFS
         } else if exertion {
             crate::world::gates::MAGIC_ARCANA_EXERTION
@@ -345,7 +353,7 @@ impl Roster {
                 self.insert(since, false, child);
             }
         }
-        self.insert(since, true, later);
+        self.insert(since, !evil_mimic, later);
         Ok(())
     }
 
