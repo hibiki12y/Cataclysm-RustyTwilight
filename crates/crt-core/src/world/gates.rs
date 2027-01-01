@@ -191,6 +191,7 @@ pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const EFFECT_BASE_ENCHANTMENTS: u16 = 38; // #397 effect_type base_enchantments values and hit effects
 pub const EFFECT_IMMUNITY_FLAGS: u16 = 58; // BN EFFECT_*_IMMUNE and EFFECT_FEATHER_FALL effect flags
+pub const EFFECT_VISION_FLAGS: u16 = OPEN; // BN EFFECT_INVISIBLE and EFFECT_NIGHT_VISION effect flags
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code

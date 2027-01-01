@@ -178,6 +178,17 @@ impl<'a> World<'a> {
         self.has_effect_with_flag("EFFECT_FEATHER_FALL")
     }
 
+    /// BN `Character::is_invisible` `EFFECT_INVISIBLE` (`src/character.cpp:7756`).
+    pub(in crate::world) fn effect_invisible(&self) -> bool {
+        self.in_wave(gates::EFFECT_VISION_FLAGS) && self.has_effect_with_flag("EFFECT_INVISIBLE")
+    }
+
+    /// BN `Character::night_vision_sight_range` `EFFECT_NIGHT_VISION`
+    /// (`src/character.cpp:2077`).
+    pub(in crate::world) fn effect_night_vision(&self) -> bool {
+        self.in_wave(gates::EFFECT_VISION_FLAGS) && self.has_effect_with_flag("EFFECT_NIGHT_VISION")
+    }
+
     /// Intensity of status effect `id` if currently granted by an active relic.
     pub fn relic_effect_intensity(&self, id: &str) -> Option<i32> {
         self.relic_granted_effects().get(id).copied()
@@ -385,5 +396,68 @@ mod tests {
         assert!(!w.effect_immunity(crate::DamageType::Heat));
         assert!(!w.shock_proof());
         assert!(!w.effect_feather_fall());
+    }
+
+    /// What: `EFFECT_INVISIBLE` hides the survivor from monsters (`> 1` tile)
+    /// and residents (and sets the speculative invisibility key bit), and
+    /// `EFFECT_NIGHT_VISION` grants BN's `10.0` night vision bonus, dropping
+    /// immediately on drop and staying inactive on pre-gate `0.266.0`.
+    /// Why: `Arcana_BN` (`arcana_invis_lesser` / `robe_shadow_on`,
+    /// `spell_revelation`) and `MagicalNights` (`invisibility`, `night_vision`)
+    /// rely on these BN effect flags (`src/character.cpp:2077,7756`).
+    /// How: carry a test relic granting both flagged effects across
+    /// `Wave::CURRENT` and `0.266.0`, verify `effect_invisible`, `vision_bonus`,
+    /// and monster line-of-sight, then drop it.
+    #[test]
+    fn effect_invisible_and_night_vision_flags_apply_and_respect_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"effect_type","id":"arcana_invis_lesser","name":["Lesser Illusion Cloak"],
+                 "flags":["EFFECT_INVISIBLE"]},
+                {"type":"effect_type","id":"spell_revelation","name":["Revelation"],
+                 "flags":["EFFECT_NIGHT_VISION"]},
+                {"type":"MONSTER","id":"spotter","name":"spotter","symbol":"s","color":"green",
+                 "hp":10,"speed":100,"vision_day":20,"vision_night":20,"flags":["SEES"]},
+                {"type":"TOOL","id":"shadow_cloak","name":"shadow cloak","symbol":"[","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],"ench_effects":[
+                        {"effect":"arcana_invis_lesser","intensity":1},
+                        {"effect":"spell_revelation","intensity":1}
+                    ]}
+                 ]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |wave: Wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["....."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.spawn_monster(Point { x: 3, y: 0 }, "spotter").unwrap();
+            let id = w
+                .give_starting_item(data.item_kind("shadow_cloak").unwrap())
+                .unwrap();
+            (w, id)
+        };
+
+        let (old, _) = make(Wave::of_release("0.266.0").unwrap());
+        assert!(!old.effect_invisible());
+        assert!(!old.effect_night_vision());
+        assert_eq!(old.vision_bonus(), 0.0);
+
+        let (mut cur, cid) = make(Wave::CURRENT);
+        assert!(cur.effect_invisible());
+        assert!(cur.effect_night_vision());
+        assert_eq!(cur.vision_bonus(), 10.0);
+        assert!(!cur.sees_survivor(&cur.zombies[0], cur.elapsed_moves));
+
+        cur.drop_item(cid, 1, Point { x: 0, y: 0 });
+        assert!(!cur.effect_invisible());
+        assert!(!cur.effect_night_vision());
+        assert_eq!(cur.vision_bonus(), 0.0);
+        assert!(cur.sees_survivor(&cur.zombies[0], cur.elapsed_moves));
     }
 }
