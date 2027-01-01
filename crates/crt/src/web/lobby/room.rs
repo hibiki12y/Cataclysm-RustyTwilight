@@ -1232,6 +1232,8 @@ fn run_room_with_paths<'a>(
                             } else {
                                 Ok(command)
                             };
+                            let prev_moves = session.mission.world.elapsed_moves();
+                            let prev_phase = session.mission.phase;
                             let resets_world = command.as_ref().is_ok_and(|cmd| {
                                 SnapshotCache::command_resets_world(cmd, &session, &slots)
                             });
@@ -1389,6 +1391,16 @@ fn run_room_with_paths<'a>(
                                     } else {
                                         snapshot_cache.clear();
                                     }
+                                    if restarted_after_recorded_run(
+                                        recorded_morgue,
+                                        tutorial_player(&room_id).is_some(),
+                                        prev_moves,
+                                        prev_phase,
+                                        session.mission.world.elapsed_moves(),
+                                        session.mission.phase,
+                                    ) {
+                                        recorded_morgue = false;
+                                    }
                                     let victory_open = victory_panel_open(&session);
                                     let urgent_phase = urgent_watcher_update(
                                         code == ReplyCode::Quit,
@@ -1498,4 +1510,89 @@ fn run_room_with_paths<'a>(
         });
     }
     p.player_connected.store(false, Ordering::Release);
+}
+
+/// Reset per-run History tracking only when a confirmed restart starts a new
+/// run (never on a canceled restart, save, reconnect, or tutorial) (#380).
+fn restarted_after_recorded_run(
+    recorded_morgue: bool,
+    is_tutorial: bool,
+    prev_moves: u64,
+    prev_phase: Phase,
+    next_moves: u64,
+    next_phase: Phase,
+) -> bool {
+    recorded_morgue
+        && !is_tutorial
+        && !matches!(
+            next_phase,
+            Phase::Dead | Phase::Transmitted | Phase::TimedOut
+        )
+        && (next_moves < prev_moves
+            || matches!(
+                prev_phase,
+                Phase::Dead | Phase::Transmitted | Phase::TimedOut
+            ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restarted_after_recorded_run;
+    use crate::mission::Phase;
+
+    /// What: `restarted_after_recorded_run` resets `recorded_morgue` after a
+    /// confirmed restart from death or sacrifice (including at move 0), while
+    /// keeping it set on canceled restarts, repeated terminal checks, and
+    /// tutorials (#380).
+    /// Why: lobby History dropped subsequent deaths and saved exits after a
+    /// confirmed restart in the same room.
+    /// How: assert all combinations of `recorded_morgue`, `is_tutorial`,
+    /// elapsed moves, and before/after `Phase`.
+    #[test]
+    fn restarted_after_recorded_run_resets_only_on_fresh_non_tutorial_run() {
+        assert!(restarted_after_recorded_run(
+            true,
+            false,
+            5400,
+            Phase::Dead,
+            0,
+            Phase::Exploring
+        ));
+        // Even a death at move 0 resets cleanly when the new run starts.
+        assert!(restarted_after_recorded_run(
+            true,
+            false,
+            0,
+            Phase::Dead,
+            0,
+            Phase::Exploring
+        ));
+        // Canceled restart stays dead and keeps recorded_morgue true.
+        assert!(!restarted_after_recorded_run(
+            true,
+            false,
+            5400,
+            Phase::Dead,
+            5400,
+            Phase::Dead
+        ));
+        // Reconnect/save during an active run never resets recorded_morgue.
+        assert!(!restarted_after_recorded_run(
+            true,
+            false,
+            5400,
+            Phase::Exploring,
+            5400,
+            Phase::Exploring
+        ));
+        // Tutorials stay excluded from History.
+        assert!(!restarted_after_recorded_run(
+            true,
+            true,
+            5400,
+            Phase::Dead,
+            0,
+            Phase::Exploring
+        ));
+    }
 }
