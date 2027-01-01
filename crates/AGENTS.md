@@ -639,6 +639,9 @@
 - Check field missions on the live return route. The inbound path from
   the dairy can trigger a grab off the walking line. Escape before the
   next step and send a trained fighter for a marked bandit in the cabin.
+- Check a rescue both as the opening job and as an offer from a resident
+  met during another mission. Take both ramps to Barry, report to Chris
+  and reload the repaired cabin while Carlos still awaits his report.
 - When a workspace version matches a dependency version, update only
   the three workspace package records (`crt-core`, `crt-kernel`, `crt`)
   in Cargo.lock. Keep SDL and its bindings at the versions resolved by

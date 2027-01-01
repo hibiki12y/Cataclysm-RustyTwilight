@@ -61,6 +61,11 @@ impl<'a> Mission<'a> {
         } else {
             rules
         };
+        let rules = if self.world.in_wave(crt_core::gates::NPC_ISHERWOOD_RESCUE) {
+            rules.with_cabin_rescue(selected, data, campaign.maps, initial_seed)?
+        } else {
+            rules
+        };
         let rules = if campaign.rules >= super::CampaignRules::LumbermillWorksites {
             rules.with_lumbermill_worksites(selected, data, campaign.maps)?
         } else {
@@ -205,6 +210,11 @@ impl<'a> Mission<'a> {
                     let region = crt_core::overmap::RegionCoord::new(x, 0);
                     let section = std::sync::Arc::new(area);
                     if region == Building::REGION {
+                        if let Some((at, tower)) =
+                            section.cabin_rescue(data, campaign.maps, &rules)?
+                        {
+                            campaign.field_route.insert(at, std::sync::Arc::new(tower));
+                        }
                         campaign.quest_site = Some(section.clone());
                     }
                     campaign.field_route.insert(region, section);

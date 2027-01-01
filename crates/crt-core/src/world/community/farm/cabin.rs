@@ -38,21 +38,22 @@ impl Cabin {
 }
 
 impl World<'_> {
-    fn earned_cabin(&self, state: &State) -> Option<&Cabin> {
+    fn earned_cabin(&self, state: &State) -> Option<(RegionCoord, &Cabin)> {
         let job = self.mission_definition(CHRIS)?;
         let cabin = job.site.cabin.as_ref()?;
         state
             .npcs
             .iter()
             .any(|n| n.completed.contains(CHRIS))
-            .then_some(cabin)
+            .then_some((job.farm_destination()?.1, cabin))
     }
 
     pub(in crate::world::community) fn needs_cabin_stock(&self, state: &State) -> bool {
         !state.cabin_stocked
             && self.map.section.as_ref().is_some_and(|s| s.map == CABIN)
-            && self.active_zone() == RegionCoord::new(2, 0).zone_id()
-            && self.earned_cabin(state).is_some()
+            && self
+                .earned_cabin(state)
+                .is_some_and(|(at, _)| self.active_zone() == at.zone_id())
     }
 
     pub(in crate::world::community) fn stock_cabin(&mut self) -> Result<()> {
@@ -62,6 +63,7 @@ impl World<'_> {
         let stock = self
             .earned_cabin(&self.community.as_ref().expect("community").state)
             .expect("earned cabin")
+            .1
             .clone();
         let section = self.map.section.clone().expect("cabins are standalone");
         for mut spawn in stock.goods {
@@ -120,10 +122,10 @@ impl World<'_> {
         let Some(state) = saved.filter(|s| s.cabin_stocked) else {
             return Ok(0);
         };
-        let cabin = self
+        let (region, cabin) = self
             .earned_cabin(state)
             .context("unearned cabin supplies")?;
-        let zone = RegionCoord::new(2, 0).zone_id();
+        let zone = region.zone_id();
         ensure!(state.populated.contains(&zone), "unvisited cabin");
         let floor = zones.get_mut(zone.as_str()).context("missing cabin")?;
         let section = floor

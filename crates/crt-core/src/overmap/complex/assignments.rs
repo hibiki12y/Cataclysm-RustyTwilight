@@ -3,7 +3,7 @@
 use super::{gate, gate_near, Building, Floor, SIDES};
 use crate::{
     community::{FieldSite, Goal, MissionDefinition, Objective},
-    overmap::SiteCatalog,
+    overmap::{RegionCoord, SiteCatalog},
     Catalog, Cell, Direction, Map, MapLibrary, Point, World,
 };
 use anyhow::{ensure, Context, Result};
@@ -359,16 +359,7 @@ impl<'a> Building<'a> {
                     );
                 }
             } else if let Some(tower) = step.rescue_tower() {
-                // Keep the entire tower and its paired ramps. Barry is
-                // assigned on z=2, well above the existing western entrance.
-                let building = Self::new(&sites, data, maps, tower, seed)?;
-                ensure!(
-                    building
-                        .sections(2)
-                        .is_some_and(|s| s.iter().any(|p| p.map == "mi-go_scout_tower_3")),
-                    "missing prison floor"
-                );
-                route.push(building);
+                route.push(Self::scout_tower(&sites, data, maps, tower, seed)?);
             } else if matches!(step.goal, Goal::Assignment(_)) {
                 route.push(Self::assignment(data, maps, &sites, step, seed)?);
                 if let Some(region) = rules.permission_region() {
@@ -429,6 +420,48 @@ impl<'a> Building<'a> {
             "disconnected mission route"
         );
         Ok(route)
+    }
+
+    fn scout_tower(
+        sites: &SiteCatalog,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        tower: &str,
+        seed: u64,
+    ) -> Result<Self> {
+        // Keep all floors and the paired ramps to Barry's prison on z=2.
+        let building = Self::new(sites, data, maps, tower, seed)?;
+        ensure!(
+            building
+                .sections(2)
+                .is_some_and(|s| s.iter().any(|p| p.map == "mi-go_scout_tower_3")),
+            "missing prison floor"
+        );
+        Ok(building)
+    }
+
+    /// Carlos's smithy has no eastern exit. Reserve the south gate of the
+    /// cabin for the rescue, and open the tower when Chris takes the lead.
+    pub fn cabin_rescue(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        rules: &crate::community::CommunityCatalog,
+    ) -> Result<Option<(RegionCoord, Self)>> {
+        let Some(job) = rules.rescue_from_cabin() else {
+            return Ok(None);
+        };
+        let tower = job.rescue_tower().context("missing rescue destination")?;
+        let mut tower = Self::scout_tower(&data.site_catalog()?, data, maps, tower, self.seed)?;
+        ensure!(
+            self.id == "cabin_isherwood"
+                && self.gate(Direction::South).is_some()
+                && tower.gate(Direction::North).is_some(),
+            "disconnected cabin rescue"
+        );
+        let at = RegionCoord::new(1, 1);
+        tower.encounter = Some((at, Some(job.id.clone())));
+        Ok(Some((at, tower)))
     }
 
     fn solar_center(
