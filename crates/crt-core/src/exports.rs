@@ -510,6 +510,7 @@ pub use crate::world::ShotAim;
 pub use crate::world::ShotEffect;
 pub use crate::world::ShotLine;
 pub use crate::world::ShotStop;
+pub use crate::world::SightView;
 pub use crate::world::Sighting;
 pub use crate::world::SignKind;
 pub use crate::world::SiteReport;

@@ -29,8 +29,8 @@ const BEAM: f32 = 3.;
 /// `sunlight_passes`: daylight spreads this many squares into a building.
 const SPREAD: usize = 16;
 const SIDES: [[i32; 2]; 4] = [[0, -1], [-1, 0], [1, 0], [0, 1]];
-/// The maps of the rules and of the view, on two floors.
-const KEPT: usize = 4;
+/// The maps of the rules and of the view across a multi-story column (#445).
+const KEPT: usize = 12;
 /// An area with its neighbours, and the floor above.
 const PLANS: usize = 12;
 /// Where the survivor stood, stands and peeks.

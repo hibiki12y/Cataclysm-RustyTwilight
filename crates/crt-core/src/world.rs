@@ -77,6 +77,7 @@ mod recreation;
 mod rules;
 mod save_fault;
 mod senses;
+pub use senses::SightView;
 mod settings;
 pub use settings::WorldSetting;
 mod settlement;
