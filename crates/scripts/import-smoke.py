@@ -230,7 +230,7 @@ CASES = {
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
     "bike_border": ("$b$ewwww" + "." * 16 + "5", "5s.", ["--seed", "42"]),
     "rider": (
-        '"a."f.adg>>>>>>>>wa"c._8h_8mssdd',
+        guide_keys("ride-daisy"),
         "a",
         ["--quest-id", "MISSION_ISHERWOOD_EDDIE_3", "--seed", "42"],
     ),
@@ -420,6 +420,9 @@ def check_mounted_travel(initial, continued):
             state["active_zone"] == zone
             and len(pets) == len(ridden) == 1
             and pets[0]["name"] == "Daisy"
+            and pets[0]["id"] == ridden[0]["id"] == "mon_cow"
+            and pets[0]["hp"] == ridden[0]["hp"]
+            and [pets[0]["at"][key] for key in ("x", "y")] == state["player"]
             and ridden[0]["position"] == state["player"]
             and ridden[0]["saddled"]
             and ridden[0]["animal_care"]["removable"]

@@ -1115,6 +1115,9 @@
 - In `terminal-smoke.py`, match translated vehicle part names in both
   languages. Replay the same cat rescue keys as `import-smoke.py` and
   still check the cage, blocked release, mission reward and turn cost.
+  Keep a single key file for a guide and its import check. For Daisy,
+  check Eddie's position after the fight and the new cow's direction
+  before riding to the east exit.
 - Test vehicle arrows by sending real terminal keys. On the drive screen
   the arrows send W, A, S and D and never change the freezer or power
   settings. A drive takes time. An arrow is refused without time only

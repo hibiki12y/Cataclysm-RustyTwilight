@@ -1822,16 +1822,16 @@ cargo run --quiet --locked -- --load prototype-v108.json --replay ''
 
 ## 데이지를 타고 도시로 가기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만든 뒤 에디와 함께 점토를 찾아옵니다. 동쪽 출구에서 데이지에게 안장을 얹고 올라타 도시로 건너갑니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만든 뒤 에디에게 점토 1,000개를 전달합니다. 북서쪽 한 칸에 나타난 데이지에게 `_7h`로 안장을 얹고 `_7m`으로 올라탑니다. 동쪽 출구를 지나 도시로 건너갑니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay '"a."f.adg>>>>>>>>"c._8h_8msd' --save rider-v109.json
+cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay-file crates/docs/ride-daisy.keys --save rider-v109.json
 cargo run --quiet --locked -- --load rider-v109.json --replay a
 ```
 
 저장 파일을 불러와 **A**를 누르면 데이지를 탄 채 계곡으로 돌아옵니다.
 
-시드 42에서 점토 1,000개를 제출하면 데이지를 받습니다. **_8H**로 북쪽의 데이지에게 안장을 얹고 **_8M**으로 탑니다. 왕복 후 `mission_pets`와 `monsters`에서 같은 동물의 이름과 출신 지역, 체력, 안장 번호를 확인할 수 있습니다. 이 예제에서는 안장 번호가 17입니다.
+시드 42로 왕복한 뒤 `mission_pets`와 `monsters`에서 같은 동물의 이름과 출신 지역, 체력, 안장 번호를 확인할 수 있습니다. 이 예제에서는 안장 번호가 17입니다.
 
 ## 기계 고장 뒤에 다시 쏘기
 

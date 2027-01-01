@@ -1396,10 +1396,10 @@ cargo run --quiet --locked -- --load prototype-v108.json --replay ''
 
 ## 데이지를 타고 도시로 가기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만든 뒤 에디와 함께 점토를 찾아옵니다. 동쪽 출구에서 데이지에게 안장을 얹고 올라타 도시로 건너갑니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만든 뒤 에디에게 점토 1,000개를 전달합니다. 북서쪽 한 칸에 나타난 데이지에게 `_7h`로 안장을 얹고 `_7m`으로 올라탑니다. 동쪽 출구를 지나 도시로 건너갑니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay '"a."f.adg>>>>>>>>"c._8h_8msd' --save rider-v109.json
+cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay-file crates/docs/ride-daisy.keys --save rider-v109.json
 cargo run --quiet --locked -- --load rider-v109.json --replay a
 ```
 
