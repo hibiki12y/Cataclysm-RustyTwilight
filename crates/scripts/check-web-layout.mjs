@@ -172,7 +172,7 @@ async function lobbyMenuPosition(browser, dir) {
       return [rect('bn-title-hero').top, rect('bn-menu-bar').top,
         rect('bn-submenu-stage').height, rect('bn-footer').top, window.scrollY];
     });
-    for (const view of [desk, { width: 390, height: 844 }, phone]) {
+    for (const view of [desk, { width: 390, height: 844 }, phone, { width: 568, height: 320 }]) {
       await page.setViewportSize(view);
       for (const lang of ['ko', 'en']) {
         await language(page, lang);
@@ -181,6 +181,9 @@ async function lobbyMenuPosition(browser, dir) {
         await page.locator('#creation-list button').first().waitFor();
         const start = await position();
         const where = view.width + 'px ' + lang;
+        // Focusing a wrapped button must not pull the whole page up.
+        assert(await menu.evaluate(bar => bar.getBoundingClientRect().bottom <= innerHeight), where);
+        assert.equal(start[4], 0, where);
         const visited = new Set();
         const count = await menu.locator('button:visible').count();
         for (let i = 0; i < count; i++) {
