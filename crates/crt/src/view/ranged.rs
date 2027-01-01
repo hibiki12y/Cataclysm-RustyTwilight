@@ -1085,7 +1085,9 @@ impl View {
                 }
             }
         } else if let Some(gun) = world.wielded_ranged() {
-            let firing_id = world.firing_weapon_id();
+            // Integrated weapons use id zero for their mode, but have no
+            // physical instance with fitted parts or a condition to inspect.
+            let firing_id = world.firing_weapon_id().filter(|&id| id != 0);
             let name = self.name_of(game, firing_id, gun.weapon);
             rows.push(self.paint(PALE, name.fit(width)));
             let mut ammo = self.ammo_text(world, &gun, false);

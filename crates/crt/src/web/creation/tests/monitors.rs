@@ -392,8 +392,9 @@ fn shotgun_arm_uses_the_professions_real_shells_and_fire_modes() {
         let equipped = web.hud.wielded.unwrap();
         assert_eq!(equipped.name, name);
         assert_eq!(equipped.ammo.as_deref(), Some("8/8"));
-        assert_eq!(equipped.fire_mode.as_deref(), Some("AUTO"));
-        assert_eq!(web.aim.unwrap().fire_mode.as_deref(), Some("AUTO"));
+        let mode = language.text("연사", "AUTO");
+        assert_eq!(equipped.fire_mode.as_deref(), Some(mode));
+        assert_eq!(web.aim.unwrap().fire_mode.as_deref(), Some(mode));
         let view = View {
             language,
             color: false,
@@ -402,7 +403,7 @@ fn shotgun_arm_uses_the_professions_real_shells_and_fire_modes() {
             let frame = view.frame(&game, cols, rows);
             assert!(frame.contains(name), "{frame}");
             assert!(
-                frame.contains("8/8") && frame.contains("AUTO ×4"),
+                frame.contains("8/8") && frame.contains(&format!("{mode} ×4")),
                 "{frame}"
             );
         }
