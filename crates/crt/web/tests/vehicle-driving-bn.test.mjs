@@ -119,3 +119,17 @@ test('auto-travel cadence constants match 28 ms backend stride pacing', () => {
   assert.equal(STRIDE_INTERVAL_MS, 28);
   assert.equal(MAX_UNANSWERED_STRIDES, 10);
 });
+
+test('uppercase K tracks a vehicle while lowercase k only moves the cursor', () => {
+  for (const panel of ['examine', 'vehicle-controls']) {
+    const popup = {
+      ...scenarioBase, map: false, mode: 'panel',
+      list: { id: panel, rows: [{ id: 75, shortcut: 'K', enabled: true }] },
+    };
+    assert.deepEqual(translateDomKey({ key: 'K', shiftKey: true }, popup, bn), {
+      kind: 'command', command: { cmd: 'choose', panel, row: 75, action: '.' },
+    });
+    assert.notEqual(translateDomKey({ key: 'k' }, popup, bn)?.command?.cmd, 'choose');
+    assert.notEqual(translateDomKey({ key: 'K', repeat: true }, popup, bn)?.command?.cmd, 'choose');
+  }
+});

@@ -80,6 +80,9 @@
   the RV's outer corner at 45 degrees and an off-axis seat after reloading an older game.
 - When changing autopilot, check the boarded, nearby and remote cases after
   reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
+- Check vehicle tracking with `K` at a parked wheel and in the driving menu. Lowercase
+  `k` moves the cursor. Cross an overmap boundary and verify that only the player
+  receives the new marker.
 - With cruise on, `w` changes the target without advancing time. Replay
   `w.` to drive one turn. In the browser, `5` drives and Space brakes.
   Check the speed and target before and after the first turn.

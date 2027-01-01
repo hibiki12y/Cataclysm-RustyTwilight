@@ -3862,6 +3862,7 @@ function markChart(chart, sheet, showNotes, travel, tiles) {
       }
     }
   }
+  for (const at of bare ? [] : sheet.vehicles?.at ?? []) mark(at, { fg: 6, text: 'c' });
   if (!bare && !tiles?.view?.no_hordes) {
     for (const horde of tiles?.hordes ?? []) {
       mark(horde.at, { fg: 2, text: horde.size > 6 ? 'Z' : 'z' });
@@ -4581,6 +4582,7 @@ function overmapSidebar(modal, snapshot, tools, lang, handlers) {
   const line = (cls, text) => side.appendChild(el('div', cls, text));
   if (tiles.place) line('bn-fg-white', tiles.place);
   else line('bn-fg-dgray', t('# 조사되지 않음', '# Unexplored'));
+  for (const name of sheet.vehicles?.names ?? []) line('bn-fg-cyan', name);
   // The waypoint has its own line beside the controls, as in BN.
   const target = tiles.mission;
   if (target) {
@@ -5983,6 +5985,11 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const chart = scenario ? scenarioChart(prepared.rows) : null;
   const noteButtons = chart && showNotes ? noteTools(screenModal, snapshot, role, lang, handlers, chart) : null;
   const searching = noteButtons && snapshot.map_notes.search;
+  // The CRT keymap has no note tools but still has the vehicle menus.
+  const vehicles = canMutate && chart && !snapshot.chart_tiles?.view?.bare && snapshot.map_notes?.vehicles;
+  if (vehicles && !noteButtons) {
+    markChart(chart, { ...snapshot.map_notes, path: [], explored: [] }, false);
+  }
   if (!chart) {
     // A changed terminal layout can leave only the raw rows. A server
     // question must still be answerable on that fallback screen.
@@ -6073,6 +6080,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       location.appendChild(el('div', 'bn-fg-white', chart ? `@ ${name}` : name));
       location.appendChild(el('div', 'bn-fg-gray', `X:${place.x} Y:${place.y} Z:${place.z}`));
     }
+    for (const name of vehicles?.names ?? []) location.appendChild(el('div', 'bn-fg-cyan', name));
     if (place?.z < 0) {
       location.appendChild(el('div', 'bn-fg-gray', tr(lang, '지하', 'Underground')));
     } else if (snapshot.hud?.env?.weather) {

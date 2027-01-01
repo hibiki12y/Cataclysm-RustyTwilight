@@ -135,6 +135,8 @@ impl World<'_> {
         let fuel = 50 + rolls.below(31) as u8;
         let mut vehicle = self.instantiate_vehicle(&plan.prototype, at, Direction::East, fuel)?;
         vehicle.zone = zone.to_owned();
+        // BN registers the profession vehicle as soon as it is parked.
+        vehicle.systems.tracking_on = self.in_wave(crate::world::gates::VEH_TRACKING);
         let count = self
             .fleet
             .as_ref()

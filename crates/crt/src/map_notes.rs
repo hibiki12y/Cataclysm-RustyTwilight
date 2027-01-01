@@ -155,8 +155,24 @@ pub(crate) struct NoteSheet {
     path: Vec<[i32; 3]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     mark_cells: Vec<MarkCell>,
+    #[serde(skip_serializing_if = "VehicleMarks::is_empty")]
+    pub vehicles: VehicleMarks,
     #[serde(skip_serializing_if = "Option::is_none")]
     waypoint: Option<[i32; 3]>,
+}
+
+/// Several tracked vehicles can share a tile. Only the selected square
+/// needs names, and no vehicle id or exact local square leaves the server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct VehicleMarks {
+    pub at: std::collections::BTreeSet<[i32; 3]>,
+    pub names: Vec<String>,
+}
+
+impl VehicleMarks {
+    fn is_empty(&self) -> bool {
+        self.at.is_empty()
+    }
 }
 
 /// Terrain glyphs are not unique. Only the marked squares in this view need
@@ -198,6 +214,7 @@ impl NoteSheet {
         let [x, y, z] = self.center;
         let mut marked = self.explored.clone();
         marked.extend_from_slice(&self.path);
+        marked.extend(&self.vehicles.at);
         // BN draws an up/down arrow on other floors, but only where the
         // survivor knows the terrain on the floor currently in view.
         marked.extend(self.travel.path.iter().filter_map(|&[px, py, _]| {
@@ -543,6 +560,7 @@ impl MapNotes {
             explored: visible_marks(&self.explored, center, size).collect(),
             path: visible_marks(&self.path, center, size).collect(),
             mark_cells: Vec::new(),
+            vehicles: VehicleMarks::default(),
             waypoint,
         })
     }

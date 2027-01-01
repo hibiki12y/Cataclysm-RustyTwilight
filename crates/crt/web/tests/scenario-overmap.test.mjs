@@ -1186,3 +1186,28 @@ test('private danger warnings and pending note controls never reach a watcher', 
   stale.handlers.keydown({ key: 'Enter', stopPropagation() {} });
   assert.deepEqual(sent.map(cmd => cmd.action.op), ['locate', 'locate']);
 });
+
+test('tracked vehicles share a marker, list names at the cursor and respect private overlays', t => {
+  const modal = documentFor(t)();
+  const snapshot = pannedMap();
+  const at = dx => [dx, 4, 0];
+  snapshot.map_notes = {
+    center: at(0), player: at(-1), explored: [], path: [], entries: [],
+    vehicles: { at: [-1, 0, 1, 2, 3].map(at), names: ['My bicycle', 'Cart'] },
+    mark_cells: [-1, 0, 1, 2, 3].map(dx => ({ at: at(dx), known: dx !== 1, target: dx === 2 })),
+  };
+  snapshot.chart_tiles = { center: at(0), size: [63, 29], view: {} };
+  const render = (role, keymap) => {
+    renderScreenModal(modal, snapshot, role, 'en', { keymap });
+    return text(find(modal, 'om-wide').children[14]).slice(30, 35);
+  };
+  for (const keymap of ['bn', 'crt']) {
+    assert.equal(render('player', keymap), '#c##c');
+    assert.match(text(find(modal, 'om-location')), /My bicycleCart/);
+    assert.equal(render('watch', keymap), '#####');
+    assert.doesNotMatch(text(modal), /My bicycle|Cart/);
+  }
+  snapshot.chart_tiles.view.bare = true;
+  assert.equal(render('player', 'bn'), '#####');
+  assert.doesNotMatch(text(modal), /My bicycle|Cart/);
+});

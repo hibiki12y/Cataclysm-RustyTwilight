@@ -12,7 +12,7 @@ pub(crate) const INSPECTION: PanelDef = PanelDef {
     available: |game| game.mission.scenario_world() && !game.mission.phase.finished(),
     open: |_| Step::Free,
     content: inspection,
-    choose: change_text,
+    choose: apply_inspection,
 };
 
 /// Coordinates on the blueprint, in squares, with the front pointing up.
@@ -198,11 +198,50 @@ impl PanelMenu {
 pub(crate) const TEXT_CHARS: usize = 100;
 const TEXT_BYTES: usize = 4 * TEXT_CHARS;
 
-fn change_text(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+/// Both BN menus remember a physical vehicle, even when it has no controls.
+/// Record the id alone, as the action needs neither a mount nor a device.
+pub(super) fn tracking_label(world: &World, id: u32, lang: Language) -> Option<&'static str> {
+    Some(if world.vehicle_tracking(id)? {
+        lang.text("차량 위치 잊기", "Forget vehicle position")
+    } else {
+        lang.text("차량 위치 기억하기", "Remember vehicle position")
+    })
+}
+
+impl Session<'_> {
+    pub(super) fn track_vehicle(&mut self, id: u32) -> Result<()> {
+        self.begin(INSPECTION.id, u64::from(id), Deed::Act('t'))?;
+        self.cancel();
+        Ok(())
+    }
+}
+
+fn apply_inspection(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     ensure!(
         game.panel.edge_vehicle_page().is_none(),
         "cross the boundary before editing this vehicle"
     );
+    if *deed == Deed::Act('t') {
+        // Unlike using a device, observing someone else's vehicle is not theft.
+        let on = game
+            .mission
+            .world
+            .toggle_vehicle_tracking(u32::try_from(row)?)?;
+        game.tell(if on {
+            Message::new(
+                Tone::Good,
+                "이 차량의 위치를 추적합니다.",
+                "You start keeping track of this vehicle's position.",
+            )
+        } else {
+            Message::new(
+                Tone::Plain,
+                "차량 위치 추적을 중단합니다.",
+                "You stop keeping track of the vehicle position.",
+            )
+        });
+        return Ok(Step::Changed);
+    }
     let (id, index) = mount(game, row)
         .filter(|_| row & NEW_DECK == 0)
         .context("no such vehicle mount in reach")?;

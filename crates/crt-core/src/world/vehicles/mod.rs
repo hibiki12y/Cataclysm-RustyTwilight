@@ -97,6 +97,7 @@ pub use systems::{PartSystems, VehicleSystems};
 mod tanks;
 pub use tanks::TankLiquid;
 mod towing;
+mod tracking;
 mod transfer;
 pub use transfer::{FluidPumpDest, FluidPumpOption, TankOption};
 mod travel;

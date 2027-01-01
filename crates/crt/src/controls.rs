@@ -1445,6 +1445,10 @@ impl<'a> Session<'a> {
         if let Some(row) = self.sleep_shortcut(key) {
             return self.pick(sleep::PANEL.id, row, '.');
         }
+        // K tracks the vehicle. Lowercase k still moves the selection up.
+        if key == 'K' && self.panel().is_some_and(|p| p.id == vehicles::CONTROLS.id) {
+            return self.panel_key(key);
+        }
         if let Some(row) = self.examine_shortcut(key) {
             if !row.enabled {
                 return Ok(());

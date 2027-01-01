@@ -154,6 +154,9 @@ impl Session<'_> {
             }
         };
         option('e', tr("차량 조사", "Examine vehicle"));
+        if let Some(label) = inspection::tracking_label(world, id, language) {
+            option('K', label);
+        }
         let accessible = world
             .boarded_vehicle()
             .map_or(true, |aboard| aboard.id == id);
@@ -280,6 +283,7 @@ impl Session<'_> {
             .context("that vehicle is out of reach")?;
         match key {
             'e' => self.inspect_vehicle(),
+            'K' => self.track_vehicle(id),
             'g' | 'i' => self.begin_vehicle_pickup(Some(at), None, key == 'g'),
             'v' | 'h' | 'f' => {
                 if key == 'h' && v.speed == 0 {

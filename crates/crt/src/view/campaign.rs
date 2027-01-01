@@ -129,6 +129,33 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
             .collect()
     }
 
+    /// Like BN's overmap, show tracked vehicles only on known surface
+    /// squares. Resolve names at the cursor so a rename is visible at once.
+    pub(super) fn vehicle_marks(
+        &self,
+        lang: Language,
+        center: [i32; 3],
+        [width, height]: [u16; 2],
+    ) -> crate::map_notes::VehicleMarks {
+        let mut marks = crate::map_notes::VehicleMarks::default();
+        if center[2] != 0 || self.view.bare {
+            return marks;
+        }
+        let world = &self.game.world;
+        for (at, v) in world.tracked_vehicles() {
+            if at[0].abs_diff(center[0]) <= u32::from(width / 2)
+                && at[1].abs_diff(center[1]) <= u32::from(height / 2)
+                && self.known_id(at).is_some()
+            {
+                marks.at.insert(at);
+                if at == center {
+                    marks.names.push(lang.vehicle_name(world, v).into_owned());
+                }
+            }
+        }
+        marks
+    }
+
     /// A custom waypoint takes priority in the sidebar. It does not change
     /// which tiles a mission has revealed.
     pub(super) fn with_mission_markers(mut self, show: bool) -> Self {
@@ -596,16 +623,30 @@ impl View {
         } else {
             String::new()
         };
-        let header = format!(
-            "{}   ({x},{y}) Z{z:+}{step}  {}",
-            lang.text("지역 지도", "OVERMAP"),
-            focus.name,
-        );
-        let mut lines = vec![self.paint(AMBER, fit_name(&header, usize::from(cols)))];
         // Reserve twenty columns for the legend, three rows for the frame
         // header, one for the cursor and one for the controls.
         let radius_x = i32::from(cols.saturating_sub(21) / 2).min(127);
         let radius_y = i32::from(rows.saturating_sub(6) / 2).min(90);
+        // Private web overlays travel separately from the public text grid.
+        let vehicles = if path.is_some() {
+            atlas.vehicle_marks(
+                lang,
+                center,
+                [(radius_x * 2 + 1) as u16, (radius_y * 2 + 1) as u16],
+            )
+        } else {
+            Default::default()
+        };
+        let mut header = format!(
+            "{}   ({x},{y}) Z{z:+}{step}  {}",
+            lang.text("지역 지도", "OVERMAP"),
+            focus.name,
+        );
+        if !vehicles.names.is_empty() {
+            header.push_str(" · ");
+            header.push_str(&vehicles.names.join(", "));
+        }
+        let mut lines = vec![self.paint(AMBER, fit_name(&header, usize::from(cols)))];
         let mut legend = vec![
             AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
             unseen,
@@ -691,6 +732,15 @@ impl View {
                         tile.glyph = wglyph;
                         tile.fg = wfg;
                         tile.bg = wbg;
+                    }
+                }
+                if vehicles.at.contains(&at) && tile.glyph != '@' && !tile.target {
+                    tile.glyph = 'c';
+                    tile.fg = 6;
+                    tile.bg = None;
+                    let label = lang.text("추적 차량", "Tracked vehicle");
+                    if !legend.iter().any(|entry| entry.name == label) {
+                        legend.insert(1, AtlasTile::marker(label, 'c', 6));
                     }
                 }
                 if let Some(&size) = hordes.get(&at).filter(|_| known.is_some()) {

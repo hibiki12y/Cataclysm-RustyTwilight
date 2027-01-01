@@ -3220,8 +3220,9 @@ impl Snapshot {
             public_chart,
             map_notes: (web && game.scenario_chart_open()).then(|| {
                 let grid = game.web_overmap_grid();
-                let atlas = super::campaign::ScenarioAtlas::new(&game.mission);
-                game.map_notes
+                let atlas = super::campaign::ScenarioAtlas::charted(game);
+                let mut sheet = game
+                    .map_notes
                     .sheet(
                         game.overmap_center(),
                         game.overmap_player(),
@@ -3229,7 +3230,9 @@ impl Snapshot {
                         game.overmap_waypoint,
                         language,
                     )
-                    .with_travel(&game.map_travel)
+                    .with_travel(&game.map_travel);
+                sheet.vehicles = atlas.vehicle_marks(language, game.overmap_center(), grid);
+                sheet
                     .with_mark_cells(grid, |at| {
                         atlas.tile_at(language, at, 0, 0).map(|tile| tile.target)
                     })

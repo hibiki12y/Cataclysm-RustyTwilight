@@ -669,3 +669,46 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
         .flat_map(|m| m["parts"].as_array().unwrap())
         .any(|p| !p["detail"].as_str().unwrap_or("").is_empty()));
 }
+
+/// Remember a parked bicycle from its front wheel, then forget it from the
+/// adjacent controls. Neither tracking nor checking the parked brake costs time.
+#[test]
+fn tracking_from_examine_and_controls_targets_the_same_bicycle() {
+    let mut game = open_floor();
+    let seat = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::North)
+        .unwrap();
+    game.mission
+        .world
+        .spawn_vehicle("bicycle", seat, Direction::East, 0)
+        .unwrap();
+    let before = game.mission.world.elapsed_moves();
+    let offers = |game: &Session, key, label: &str| {
+        let list = current(game, Language::En).unwrap();
+        assert!(
+            list.rows
+                .iter()
+                .any(|row| row.shortcut == Some(key) && row.cells.join(" ").contains(label)),
+            "{label} missing in {:?}",
+            list.rows
+        );
+    };
+    examine(&mut game, Direction::North);
+    offers(&game, 'h', "Pull handbrake");
+    game.key('h').unwrap();
+    game.cancel();
+    examine(&mut game, Direction::NorthEast);
+    offers(&game, 'K', "Remember vehicle position");
+    game.key('K').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    game.scenario_action("control_vehicle").unwrap();
+    offers(&game, 'K', "Forget vehicle position");
+    game.key('K').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    examine(&mut game, Direction::North);
+    offers(&game, 'K', "Remember vehicle position");
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
