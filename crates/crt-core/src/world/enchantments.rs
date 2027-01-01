@@ -727,6 +727,12 @@ impl World<'_> {
             && self.visit_active_effect_passives(|p| p.immune_effects.contains(id), |_| true)
     }
 
+    /// Whether `RELIC_IMMUNE_EFFECTS` currently blocks status effect `id`
+    /// through an active relic, installed bionic, or active effect passive.
+    pub fn relic_blocks_effect(&self, id: &str) -> bool {
+        self.in_wave(gates::RELIC_IMMUNE_EFFECTS) && self.enchantment_immune_effect(id)
+    }
+
     /// The parts of this item's passive effects that have no rule yet, for the
     /// item information. Empty in a game without the relic rules.
     pub fn unsupported_relic_values(&self, id: u64) -> Vec<&str> {

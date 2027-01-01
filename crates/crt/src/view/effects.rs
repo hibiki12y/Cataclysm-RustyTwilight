@@ -378,6 +378,7 @@ pub(crate) fn extra_relic_effects(world: &crt_core::World) -> Vec<(String, i32)>
         .filter(|(id, intensity)| {
             !is_hidden(id)
                 && has_display_name(data, id, *intensity)
+                && !world.relic_blocks_effect(id)
                 && !world.native_modifiers().any(|m| m.id == id)
         })
         .collect()
@@ -572,5 +573,58 @@ mod tests {
         );
         assert_eq!(relic_name(Language::En, &data, "zapped", 1), "Zapped");
         assert_eq!(relic_name(Language::Ko, &data, "zapped", 1), "감전됨");
+    }
+
+    /// What: `extra_relic_effects` hides relic-granted effects blocked by
+    /// `immune_effects` (e.g. `architect_cube` declaring both `blind` and
+    /// `immune_effects: ["blind"]`) in `RELIC_IMMUNE_EFFECTS`, while leaving
+    /// unblocked grants (`debug_clairvoyance`) visible and pre-gate `0.268.0`
+    /// unchanged.
+    /// Why: resolves the `#1031` display contradiction observed in `case106h`.
+    /// How: hold a minimal `architect_cube` item in `Wave::of_release("0.268.0")`
+    /// vs `Wave::CURRENT` and inspect `extra_relic_effects`.
+    #[test]
+    fn self_immune_relic_effect_is_hidden_in_current_wave() {
+        let data = crt_core::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"effect_type","id":"blind","name":["Blind"],"rating":"bad","max_duration":"1 h"},
+                {"type":"effect_type","id":"debug_clairvoyance","name":["Debug Clairvoyance"],"max_duration":"1 h"},
+                {"type":"TOOL","id":"cube","name":"cube","symbol":"]","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],"ench_effects":[{"effect":"debug_clairvoyance","intensity":1}]},
+                    {"ench_effects":[{"effect":"blind","intensity":1}],"immune_effects":["blind"]}
+                 ]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let make = |wave: crt_core::Wave| {
+            let mut w =
+                crt_core::World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 })
+                    .unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(crt_core::Survivor::new(&data)).unwrap();
+            w.give_starting_item(data.item_kind("cube").unwrap())
+                .unwrap();
+            w
+        };
+
+        let old = make(crt_core::Wave::of_release("0.268.0").unwrap());
+        assert_eq!(
+            extra_relic_effects(&old),
+            vec![
+                ("blind".to_owned(), 1),
+                ("debug_clairvoyance".to_owned(), 1),
+            ]
+        );
+
+        let cur = make(crt_core::Wave::CURRENT);
+        assert_eq!(
+            extra_relic_effects(&cur),
+            vec![("debug_clairvoyance".to_owned(), 1)]
+        );
     }
 }
