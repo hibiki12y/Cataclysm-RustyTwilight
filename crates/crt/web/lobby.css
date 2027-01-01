@@ -986,3 +986,16 @@ button {
 @media (max-height: 610px) {
   #lobby-app .bn-title-hero .crt-horizon { display: none; }
 }
+
+/* On short landscape screens a wrapped menu must still fit below the panel.
+   Keep the version on one line and let long panels scroll inside the frame. */
+@media (max-height: 440px) and (orientation: landscape) {
+  #lobby-app { padding-block: 4px; }
+  #lobby-app .bn-title-hero { width: 100%; }
+  #lobby-app .bn-version-line { margin-bottom: 0; }
+  #lobby-app .bn-front-stage { gap: 12px; padding-block: 0 4px; }
+  #bn-submenu-stage { min-height: 120px; }
+  #bn-menu-bar { row-gap: 2px; }
+  #bn-menu-bar .bn-menu-btn { padding-block: 6px; }
+  #bn-footer { min-height: 0; padding-block: 4px 0; }
+}

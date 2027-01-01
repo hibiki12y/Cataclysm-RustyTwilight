@@ -30,7 +30,8 @@
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
 - Check lobby menu changes with `crates/scripts/check-web-layout.mjs` in both languages.
   Keep the title, menu and footer in place through Esc. Try the last choice on a
-  small phone. The solo start page shares the styles and has its own Continue row.
+  small phone. At 568×320, check that the last menu row is visible before
+  changing focus. The solo start page shares the styles and has its own Continue row.
 - Check the seed 42 conversation in `crates/scripts/web-bn-dialogue.mjs`.
   Keep speaker names and quotes in the shared view, leaving actions and
   narration unquoted. Test the Y confirmation separately from a real yell.
