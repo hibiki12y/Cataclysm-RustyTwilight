@@ -9,7 +9,7 @@ const playwright = createRequire(import.meta.url)(process.env.CRT_PLAYWRIGHT_DIR
 const web = process.argv[2] || fileURLToPath(new URL('../crt/web/', import.meta.url));
 const engines = process.argv.length > 3 ? process.argv.slice(3) : ['chromium'];
 const screens = [[1280, 800], [320, 568], [568, 300]];
-const assets = new Set(['index.html', 'style.css', 'mobile.css', 'mobile.js', 'atlas.js', 'app.js', 'renderer.js', 'audio.js', 'panels.js', 'protocol.js',
+const assets = new Set(['index.html', 'style.css', 'mobile.css', 'mobile.js', 'atlas.js', 'app.js', 'renderer.js', 'audio.js', 'goals.js', 'panels.js', 'protocol.js',
   'sidebar.js', 'fonts/terminus.woff2', 'fonts/unifont-ko.woff2']);
 const origin = 'https://vehicle.invalid';
 const panel = 'vehicle-inspection';
@@ -140,6 +140,8 @@ async function check(browser, engine, width, height) {
     await page.goto(origin + '/?role=player');
     await locate('#list-modal[data-panel="vehicle-inspection"] .vehicle-grid').waitFor();
     await shot('start');
+    const pad = locate('#mobile-dpad');
+    if (touch) assert(await pad.isHidden(), tag + ' pad covers the vehicle plan');
     const initial = await chosen(center);
     const dimensions = await page.evaluate(() => {
       const size = name => {
@@ -177,6 +179,10 @@ async function check(browser, engine, width, height) {
       await chosen(row);
       assert.deepEqual(commands.pop(), pick(row));
     }
+    // On narrow touch screens the basket used to be under the direction pad.
+    await activate(mount(25));
+    await chosen(25);
+    assert.deepEqual(commands.pop(), pick(25));
     await activate(mount(91));
     await chosen(91);
     assert.deepEqual(commands.pop(), pick(91));
@@ -200,6 +206,7 @@ async function check(browser, engine, width, height) {
     await input.waitFor();
     assert.deepEqual(commands.pop(), pick(center, 'e'));
     await shot('edit');
+    if (touch) assert(await pad.isHidden(), tag + ' pad covers the vehicle editor');
     await hit(input);
     await hit(locate('.vehicle-editor .btn-accent'));
     assert.ok(await input.evaluate(el => document.activeElement === el));
@@ -220,6 +227,7 @@ async function check(browser, engine, width, height) {
     assert.equal(await locate('.vehicle-header .modal-title').textContent(), '자전거 zZ');
     await press('Escape');
     await modal.waitFor({ state: 'hidden' });
+    if (touch) await pad.waitFor();
     assert.deepEqual(commands.pop(), { cmd: 'press', key: 'esc' });
     assert.equal(await mapZoom(), '32px');
     open = true;
@@ -227,6 +235,7 @@ async function check(browser, engine, width, height) {
     await zoom(100);
     await activate(locate('.vehicle-header .control-btn'));
     await modal.waitFor({ state: 'hidden' });
+    if (touch) await pad.waitFor();
     assert.deepEqual(commands.pop(), { cmd: 'back' });
     await press('z');
     assert.notEqual(await mapZoom(), '32px');

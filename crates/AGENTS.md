@@ -304,6 +304,9 @@
   movement. Check that the pad leaves the examine filter reachable.
   Select Resume with End, rotate to portrait and landscape, then tap it.
   Both the menu and its last row must clear the mobile dock.
+- Check the basket, name editor and Close button on both phone layouts in
+  `crates/scripts/web-bn-vehicle-layout.mjs`. Keep its routed assets in sync
+  with the app imports. The direction pad must return on the map.
   Compare the first tap on a survivor's
   wound entry with w and read a disabled row's reason without acting.
   With a damaged bicycle, check both the saddle and the pedals. A working

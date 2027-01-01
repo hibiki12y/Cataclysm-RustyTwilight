@@ -35,6 +35,7 @@ body:has(> .app-shell.has-mobile-controls) {
    Direction prompts and menus that depend on arrow keys still need it. */
 .app-shell:has(~ :is(.overlay-menu, .overlay-actions):not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
+.viewport-pane:has(> [data-panel="vehicle-inspection"]:not([hidden]) > :is(.vehicle-header, .vehicle-editor)) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-nearby="true"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="examine"]:not([hidden]) > .examine-dialog) :is(.mobile-dpad, .mobile-dpad-min) {
