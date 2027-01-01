@@ -74,20 +74,28 @@ impl World<'_> {
         self.known_spells()
             .any(|(s, lv)| supports(self, s, lv, id, level, 8))
             || self.in_wave(crate::gates::ITEMS_CAST_SPELL)
-                && self.map.catalog().item_definitions().any(|def| {
-                    // A scroll or its last dose can be gone by the time a
-                    // saved effect is checked. Bound it by the actual actor.
-                    def.uses.values().any(|action| {
-                        let crate::UseRule::CastSpell(spec) = &action.rule else {
-                            return false;
-                        };
-                        self.spell(&spec.spell_id).is_some_and(|spell| {
-                            let lv = spec.level.clamp(0, i32::from(spell.level_cap)) as u8;
-                            spell.supported() && supports(self, spell, lv, id, level, 8)
-                        })
-                    })
-                })
+                && self
+                    .item_spell_sources()
+                    .any(|(s, lv)| supports(self, s, lv, id, level, 8))
     }
+
+    /// A scroll or its last dose can be gone by the time a saved effect
+    /// is checked. Bound it by the spell and level of an actual actor.
+    pub(super) fn item_spell_sources(&self) -> impl Iterator<Item = (&Spell, u8)> + '_ {
+        self.map
+            .catalog()
+            .item_definitions()
+            .flat_map(|def| def.uses.values())
+            .filter_map(|action| {
+                let crate::UseRule::CastSpell(spec) = &action.rule else {
+                    return None;
+                };
+                let spell = self.spell(&spec.spell_id).filter(|s| s.supported())?;
+                let level = spec.level.clamp(0, i32::from(spell.level_cap)) as u8;
+                Some((spell, level))
+            })
+    }
+
     pub(super) fn spell_weapon_damage(&self, spell: &Spell) -> Vec<DamageUnit> {
         let Some(kinds) = spell
             .rules

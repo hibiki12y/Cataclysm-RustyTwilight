@@ -468,3 +468,52 @@ fn a_destruction_scroll_can_hit_without_a_settlement() {
     assert_eq!(w.count(kind), 0);
     assert_eq!(w.count(data.item_kind("scroll_blank").unwrap()), 1);
 }
+
+/// Divine Seal renews the eastern grass before cleansing the western
+/// resin. Restore both scans in effect order and refuse a reversed record.
+#[test]
+fn a_seal_replays_two_terrain_scans_in_one_cast() {
+    let data = catalog(&["Arcana"]);
+    let mut w = caster(&data);
+    let resin = Point { x: 9, y: 10 };
+    let grass = Point { x: 10, y: 10 };
+    for (p, name) in [(resin, "t_floor_resin"), (grass, "t_grass_dead")] {
+        w.map.rebuild_tile(
+            p,
+            Cell {
+                terrain: data.terrain(name).unwrap(),
+                furniture: None,
+            },
+        );
+    }
+    let charm = w
+        .give_starting_item(data.item_kind("divine_sealing_charm").unwrap())
+        .unwrap();
+    w.set_initial_charge(charm, 1).unwrap();
+    let mut fresh = w.clone();
+    assert!(matches!(w.toggle_instance(charm), crate::Outcome::Worn(_)));
+    let report = w
+        .cast_spell_from_item(charm, spell_slot(&w, charm), w.player())
+        .unwrap();
+    assert!(report.success);
+    let save = w.snapshot().unwrap();
+    let mut bad = serde_json::to_value(&save).unwrap();
+    let scans = bad["magic"]["terrain"]["valley"].as_array_mut().unwrap();
+    assert_eq!(scans.len(), 2);
+    scans.reverse();
+    let error = fresh
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid terrain spell history"),
+        "{error:#}"
+    );
+    fresh.restore_snapshot(&save, |_| unreachable!()).unwrap();
+    assert_eq!(
+        fresh.map.at(resin).unwrap().terrain.id,
+        "t_rock_floor_no_roof"
+    );
+    let grown = &fresh.map.at(grass).unwrap().terrain.id;
+    assert!(matches!(grown.as_str(), "t_grass" | "t_moss"));
+    assert_eq!(grown, &w.map.at(grass).unwrap().terrain.id);
+}
