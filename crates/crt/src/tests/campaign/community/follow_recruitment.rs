@@ -8,7 +8,7 @@ use crate::{
 };
 use crt_core::{
     community::{Duty, NpcAction, Order, OrderRefusal, QuestStatus},
-    Point, Wave,
+    Direction, Wave,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -107,7 +107,7 @@ fn assert_follow_shown(game: &Session) {
 /// checking only faction likes let players bypass persuasion and quest progression.
 /// How: Start `evacuee`/`unemployed` (`sloc_shelter`, seed 42), check menu visibility,
 /// reject `"f.` and forged selections, verify `"g.` does not grant companion obedience,
-/// and confirm Terrell stays on guard at `(65, 57)` with his quest still offered.
+/// and confirm Terrell stays on guard one tile northwest with his quest still offered.
 #[test]
 fn evac_shelter_unrecruited_npc_cannot_be_forced_to_follow() {
     let mut game = scenario_session(
@@ -124,7 +124,10 @@ fn evac_shelter_unrecruited_npc_cannot_be_forced_to_follow() {
         .find(|n| n.template == "scenario_starting_npc")
         .expect("evac shelter starting NPC")
         .clone();
-    assert_eq!(terrell.position, Point { x: 65, y: 57 });
+    assert_eq!(
+        Some(terrell.position),
+        game.mission.world.player().neighbor(Direction::NorthWest)
+    );
     assert_eq!(terrell.duty, Duty::Guard);
     assert_eq!(
         terrell.quest.as_ref().map(|q| (q.id.as_str(), q.status)),
@@ -165,7 +168,7 @@ fn evac_shelter_unrecruited_npc_cannot_be_forced_to_follow() {
 
     let after = game.mission.world.npc(terrell.id).unwrap();
     assert_eq!(after.duty, Duty::Guard);
-    assert_eq!(after.position, Point { x: 65, y: 57 });
+    assert_eq!(after.position, terrell.position);
     assert_eq!(
         after.quest.as_ref().map(|q| q.status),
         Some(QuestStatus::Offered)
@@ -312,7 +315,8 @@ fn recruited_ally_can_still_guard_and_follow_again() {
     game.cancel();
 
     let start_pos = game.mission.world.npc(id).unwrap().position;
-    game.replay("\"f.saaaaaa").unwrap();
+    // Walk east along the clear aisle, away from the western wall.
+    game.replay("\"f.wwdddddd").unwrap();
     assert_eq!(game.mission.world.npc(id).unwrap().duty, Duty::Follow);
     assert_ne!(game.mission.world.npc(id).unwrap().position, start_pos);
     let reloaded = resume(&game);

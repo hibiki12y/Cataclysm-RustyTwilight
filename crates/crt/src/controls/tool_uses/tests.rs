@@ -108,8 +108,9 @@ fn an_axe_cuts_the_only_tree_and_asks_where_it_falls() {
     assert!(frames(&game).iter().all(|frame| frame.contains("Esc")));
     let mut loaded = reload(&game);
     assert_same(&loaded, &game, "saved question");
-    table.press(Input::Right, &mut loaded);
-    table.press(Input::Right, &mut game);
+    // Fell the tree north along the aisle, clear of the stairs to the east.
+    table.press(Input::Up, &mut loaded);
+    table.press(Input::Up, &mut game);
     assert_same(&loaded, &game, "felled");
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(terrain(&game, Direction::East), "t_stump");

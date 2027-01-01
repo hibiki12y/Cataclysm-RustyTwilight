@@ -43,7 +43,7 @@ mod tests {
     use super::*;
     use crate::{
         client::{
-            tests::{assert_same, shelter, Table},
+            tests::{assert_same, shelter, window_shelter, Table},
             Button, Command, Input,
         },
         controls::{
@@ -57,7 +57,7 @@ mod tests {
     /// commit exactly the same single blow as the original site command.
     #[test]
     fn smash_direction_strikes_once_and_replays_the_chosen_square() {
-        let mut game = shelter();
+        let mut game = window_shelter();
         let mut table = Table::new(&game);
         let here = game.mission.world.player();
         let east = here.neighbor(Direction::East).unwrap();
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn a_blow_prints_the_sound_of_the_tile() {
         use crate::{client::status::Status, view::snapshot::Snapshot};
-        let mut game = shelter();
+        let mut game = window_shelter();
         let mut table = Table::new(&game);
         for _ in 0..40 {
             table.press(Input::Char('X'), &mut game);

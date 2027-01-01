@@ -224,13 +224,8 @@ fn dropping_and_picking_up_a_favorite_across_overmap_boundary_uses_item_tile() {
         world.set_item_favorite(id, true).unwrap();
         id
     };
-    for _ in 0..7 {
-        game.key('1').unwrap();
-    }
-    game.key('3').unwrap();
-    for _ in 0..10 {
-        game.key('6').unwrap();
-    }
+    // Take the generated route to the road, including any shelter doors.
+    travel::walk_to(&mut game, Point { x: 71, y: 63 });
     let here = game.mission.world.player();
     let east = here.neighbor(crt_core::Direction::East).unwrap();
     let [px, py] = game.mission.world.atlas_tile(here);

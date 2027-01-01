@@ -2442,7 +2442,8 @@ mod tests {
                 bordered: false,
                 map_extra: None,
                 survivor: crate::Survivor::new(data),
-                wave: Wave::CURRENT,
+                // The last map before floating cargo ships changed site selection.
+                wave: Wave::of_release("0.238.0").unwrap(),
             },
         )?;
         let calendar = Calendar::new(15, 8, 30).unwrap();

@@ -431,6 +431,22 @@ fn sheets(armed: bool, count: usize) -> (Session<'static>, Point, u64, Vec<u64>)
     (game, here, knife, sheets)
 }
 
+/// Tear down the actual east curtain with a knife ready for the sheets.
+fn curtain_materials() -> Session<'static> {
+    let mut game = shelter_with_rules(42, crate::client::tests::shelter_rules());
+    let w = &mut game.mission.world;
+    assert!(w.manual_pickup());
+    let knife = w
+        .instances()
+        .find(|it| it.position.is_none() && w.item_id(it.kind) == "pockknife")
+        .unwrap()
+        .id;
+    w.wield_starting_item(knife).unwrap();
+    w.tear_down_curtains(w.player().neighbor(Direction::East).unwrap())
+        .unwrap();
+    game
+}
+
 fn mark_sheets(game: &mut Session<'static>, desk: &mut Table) {
     desk.done(action("pickup"), game);
     desk.press(Input::Right, game);
@@ -986,11 +1002,8 @@ fn terminal_pickup_groups_and_marks_the_same_rows_as_the_browser() {
 /// one sheet, filter it out and take two nails after a save in the number.
 #[test]
 fn terminal_pickup_keeps_partial_charges_and_hidden_marks_on_resume() {
-    let (mut game, _, _, _) = sheets(true, 0);
-    let w = &mut game.mission.world;
-    let window = w.player().neighbor(Direction::East).unwrap();
-    w.tear_down_curtains(window).unwrap();
-    let before = w.elapsed_moves();
+    let mut game = curtain_materials();
+    let before = game.mission.world.elapsed_moves();
     let mut replay = reload(&game);
     let mut desk = Table::new(&game);
     desk.press(Input::Char('g'), &mut game);

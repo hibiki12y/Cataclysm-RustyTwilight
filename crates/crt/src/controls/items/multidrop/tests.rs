@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     checkpoint,
     client::{
-        tests::{assert_same, checkout, encode, shelter, Table},
+        tests::{assert_same, checkout, encode, shelter, window_shelter, Table},
         Command, Input,
     },
     controls::gear_testing::{check_frames, give, reload},
@@ -227,7 +227,7 @@ fn a_direction_comes_before_the_list_of_an_adjacent_drop() {
 #[test]
 fn dropping_one_curtain_nail_keeps_the_other() {
     for key in [Input::Right, Input::Enter] {
-        let mut run = shelter();
+        let mut run = window_shelter();
         let mut desk = Table::new(&run);
         act(&mut desk, &mut run, "examine_manual");
         desk.press(Input::Right, &mut run);
@@ -282,7 +282,7 @@ fn dropping_one_curtain_nail_keeps_the_other() {
         assert_eq!(shown["chosen"]["load"]["weight_mg"], world.load().weight_mg);
         assert_eq!(shown["chosen"]["load"]["volume_ml"], world.load().volume_ml);
         assert_same(&copy, &reload(&copy), "one nail dropped");
-        let mut replay = shelter();
+        let mut replay = window_shelter();
         replay.replay(copy.commands()).unwrap();
         assert_same(&copy, &replay, "one nail replayed");
     }
@@ -514,7 +514,7 @@ fn log(run: &Session) -> Vec<(u32, [String; 2])> {
 #[test]
 fn items_dropped_in_one_turn_share_a_line() {
     let start = || {
-        let mut run = shelter();
+        let mut run = window_shelter();
         let ids = ["hammer", "hammer", "rag", "rock", "rock"].map(|id| give(&mut run, id));
         run.mission.world.apply(Action::ToggleInstance(ids[0]));
         assert_eq!(run.mission.world.weapon_instance(), Some(ids[0]));

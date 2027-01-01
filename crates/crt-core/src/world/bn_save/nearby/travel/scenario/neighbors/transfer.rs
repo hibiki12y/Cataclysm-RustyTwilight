@@ -141,7 +141,7 @@ fn scenario_transfer_reaches_only_stationary_cargo_on_the_exact_square() -> Resu
     w.enable_vehicle_refrigeration()?;
     // A cart on the original map must not have its cargo temperatures
     // evaluated in the temporary view of the far side.
-    w.spawn_vehicle("shopping_cart", Point { x: 117, y: 4 }, East, 0)?;
+    w.spawn_vehicle("shopping_cart", EAST_PARKING, East, 0)?;
     let id = w.place_single_by_id(EDGE, "rag")?;
     w.apply(Action::Wait);
     w.player = EDGE;

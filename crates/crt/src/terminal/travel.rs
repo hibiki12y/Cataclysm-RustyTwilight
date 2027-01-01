@@ -194,7 +194,7 @@ pub(super) mod tests {
     use super::*;
     use crate::client::{
         status::Status,
-        tests::{encode, shelter, Table},
+        tests::{encode, shelter, window_shelter, Table},
         Refused,
     };
     use crate::view::snapshot::Snapshot;
@@ -213,7 +213,10 @@ pub(super) mod tests {
 
     impl Play {
         pub fn new() -> Self {
-            let game = shelter();
+            Self::from_game(shelter())
+        }
+
+        fn from_game(game: Session<'static>) -> Self {
             Self {
                 table: Table::new(&game),
                 game,
@@ -289,7 +292,7 @@ pub(super) mod tests {
     /// road must preview and ask before Y starts a walk without taking a turn.
     #[test]
     fn a_terminal_walk_starts_only_after_a_preview_and_an_answer() {
-        let mut play = Play::new();
+        let mut play = Play::from_game(window_shelter());
         let before = encode(&play.game);
         play.keys(&[KeyCode::Char('m'), KeyCode::Down]);
         let destination = play.game.overmap_center();
@@ -326,7 +329,7 @@ pub(super) mod tests {
         assert_eq!(play.wait(Instant::now()), Some(Duration::ZERO));
         assert!(before == encode(&play.game));
 
-        let mut manual = shelter();
+        let mut manual = window_shelter();
         let mut table = Table::new(&manual);
         let mut count = 0;
         while let Some(walk) = &play.keyboard.walk {

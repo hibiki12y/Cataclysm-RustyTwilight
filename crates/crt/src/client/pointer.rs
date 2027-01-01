@@ -342,7 +342,9 @@ mod aim_tests {
 
 #[cfg(test)]
 mod click_tests {
-    use super::super::tests::{assert_same, campaign, checkout, encode, shelter, Table};
+    use super::super::tests::{
+        assert_same, campaign, checkout, encode, shelter, window_shelter, Table,
+    };
     use super::super::{Refused, Reply};
     use super::*;
     use crate::{
@@ -369,7 +371,7 @@ mod click_tests {
     /// click must examine the chosen curtain exactly as e and Right do.
     #[test]
     fn secondary_examines_the_clicked_curtain_without_auto_selection() {
-        let mut game = shelter();
+        let mut game = window_shelter();
         let mut typed = Session::new(game.initial.clone());
         let mut table = Table::new(&game);
         let curtain = beside(&game, 1, 0);

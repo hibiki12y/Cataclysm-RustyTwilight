@@ -808,7 +808,7 @@ mod tests {
         Survivor, Wave,
     };
 
-    fn shelter() -> Result<World<'static>> {
+    fn shelter(wave: Wave) -> Result<World<'static>> {
         let (data, maps) = checkout();
         let (mut world, _) = World::new_scenario(
             data,
@@ -822,7 +822,7 @@ mod tests {
                 bordered: false,
                 map_extra: None,
                 survivor: Survivor::new(data),
-                wave: Wave::CURRENT,
+                wave,
             },
         )?;
         world.enable_settlement(Calendar::default())?;
@@ -834,7 +834,8 @@ mod tests {
     /// removes the peek option, and taking them down must yield supplies only once.
     #[test]
     fn shelter_curtains_and_peepholes_follow_the_terrain() -> Result<()> {
-        let mut world = shelter()?;
+        // Seed 42 had the east-facing window through 0.238.
+        let mut world = shelter(Wave::of_release("0.238.0").unwrap())?;
         let data = world.map().catalog();
         let at = world.player().neighbor(Direction::East).unwrap();
         let offer = |w: &World<'_>, job: &str| {
@@ -882,7 +883,7 @@ mod tests {
     /// an unlocked safe for free, and operates a lamp once for 200 moves.
     #[test]
     fn examining_furniture_uses_only_the_cost_of_its_action() -> Result<()> {
-        let mut world = shelter()?;
+        let mut world = shelter(Wave::CURRENT)?;
         let data = world.map().catalog();
         let at = world.player().neighbor(Direction::East).unwrap();
         for (from, to, job, cost) in [
@@ -920,7 +921,7 @@ mod tests {
     /// change, and each side must use its own text with the same saved order.
     #[test]
     fn bench_transform_uses_the_original_prompt_and_message() -> Result<()> {
-        let mut world = shelter()?;
+        let mut world = shelter(Wave::CURRENT)?;
         let data = world.map().catalog();
         let at = world.player().neighbor(Direction::East).unwrap();
         let bench = data.furniture("f_bench").unwrap();
