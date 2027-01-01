@@ -168,7 +168,7 @@ fn an_imported_world_has_the_look_window() {
     assert_eq!(here[0], "road");
     assert_eq!(sheet["lines"][0]["right"][0], "Move cost: 100");
     assert_eq!(here[1], "sidewalk");
-    assert!(here.contains(&"You"), "{here:?}");
+    assert!(here.contains(&"You (Kai)"), "{here:?}");
 
     table.press(Input::Right, &mut game);
     table.press(Input::Char('f'), &mut game);

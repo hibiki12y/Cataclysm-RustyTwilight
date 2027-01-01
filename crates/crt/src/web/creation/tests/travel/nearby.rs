@@ -81,7 +81,9 @@ fn nearby_creature_rule_for_humans_keeps_the_look_cursor() {
     table.press(Input::Right, &mut game);
     let cursor = game.look_cursor().unwrap();
     creatures(&mut table, &mut game);
-    table.type_keys("/neighbor", &mut game);
+    let name = &npc.cells[1];
+    assert!(!name.is_empty());
+    table.type_keys(&format!("/{name}"), &mut game);
     table.press(Input::Enter, &mut game);
     table.done(choose(npc.id, SELECT), &mut game);
     let selected = frame(&game).list.unwrap();
@@ -95,7 +97,7 @@ fn nearby_creature_rule_for_humans_keeps_the_look_cursor() {
     let offset = game.commands().len();
     game = reload(&game);
     let shown = frame(&game).list.unwrap();
-    assert_eq!(shown.filter, "neighbor");
+    assert_eq!(&shown.filter, name);
     assert_eq!(button(&shown, 'r'), choose(npc.id, 'r'));
     table.press(Input::Char('r'), &mut game);
     assert_eq!(game.safe_mode, before);
