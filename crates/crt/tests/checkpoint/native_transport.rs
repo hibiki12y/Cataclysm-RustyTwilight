@@ -74,7 +74,7 @@ fn resume(crt: &Sandbox, keys: &str) -> Value {
 fn underground_driver_passenger_and_cargo_reverse_together() {
     let crt = Sandbox::new("");
     route(&crt, -1, true);
-    let before = edge(&crt, &format!("$b$ew{}", ".".repeat(58)));
+    let before = edge(&crt, &format!("$b$ew{}", ".".repeat(59)));
     assert_eq!(before["bn_import"]["current_position"], json!([-2, -6, -1]));
     assert_eq!(before["vehicles"][0]["cargo"], json!([ROCK_ID]));
     let east = resume(&crt, ".");
@@ -86,17 +86,16 @@ fn underground_driver_passenger_and_cargo_reverse_together() {
     // each held step burns 250 J (1 * 1000 + 61 * 250 = 16250 J; 250000 - 16250).
     assert_eq!(east["vehicles"][0]["battery_j"], 233750);
     assert_eq!(east["npcs"][0]["position"], json!({"x":1,"y":67}));
-    let west = resume(&crt, "5s");
+    let west = resume(&crt, "5s.");
     assert_eq!(west["active_zone"], "valley");
     assert_eq!(
         west["bn_import"]["current_position"],
         before["bn_import"]["current_position"]
     );
     assert_eq!(west["vehicles"][0]["speed"], -1);
-    // `5s` brakes (0 J) then reverses 0 -> -1 across 3 steps; `drive_load`
-    // passes `electric = false` (`decks/engines.rs:99`, `acoustics.rs:316`),
-    // so each step burns 600 J (233750 - 3 * 600 = 231950).
-    assert_eq!(west["vehicles"][0]["battery_j"], 231950);
+    // Brake, set reverse, then drive. Each of the three steps across
+    // the boundary draws the electric motor's full 1 kJ accelerating load.
+    assert_eq!(west["vehicles"][0]["battery_j"], 230750);
     for s in [&before, &east, &west] {
         assert_eq!(s["vehicles"].as_array().unwrap().len(), 1);
         assert_eq!(s["boarded_vehicle"], 1);
@@ -172,6 +171,8 @@ fn native_boarding_resumes_a_running_bike_without_replaying_board_or_start() {
     let bike = &mut map[0]["vehicles"][0];
     bike["engine_on"] = json!(true);
     bike["velocity"] = json!(100);
+    bike["cruise_on"] = json!(true);
+    bike["cruise_velocity"] = json!(100);
     for (index, id) in [(1, 1), (6, 2)] {
         bike["parts"][index]["flags"] = json!(1);
         bike["parts"][index]["passenger_id"] = json!(id);
