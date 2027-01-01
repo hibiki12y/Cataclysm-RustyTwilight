@@ -1738,10 +1738,10 @@ impl<'a> World<'a> {
                     }
                     cost = self.attack_cost();
                     self.strike_npc(target, &mut cost)
-                } else if npc.is_some() && self.swimming() {
-                    // Exchanging places must not strand a companion in deep water.
-                    return Outcome::Blocked;
-                } else if walking && self.fixed_friend(direction).is_some() {
+                } else if (npc.is_some() && self.swimming())
+                    || (walking && self.fixed_friend(direction).is_some())
+                {
+                    // Do not strand a companion in deep water or move a fixed friend.
                     return Outcome::Blocked;
                 } else if let Some(index) = self
                     .zombies
