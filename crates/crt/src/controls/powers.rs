@@ -114,6 +114,9 @@ pub struct PowersMenu {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) duration: Option<SpellPracticeDuration>,
     pub(super) typing: bool,
+    /// The highlighted generator is waiting for its start threshold.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) choosing_start: bool,
     #[serde(skip)]
     pub blocked: bool,
     #[serde(skip)]
@@ -506,6 +509,13 @@ impl PowersMenu {
             && w.bionics_enabled()
             && PowersPage::available(w).contains(&self.page)
             && self.index < count.max(1)
+            && (!self.choosing_start
+                || (self.page == PowersPage::Implants
+                    && !self.typing
+                    && w.installed_bionics().nth(self.index).is_some_and(|(b, _)| {
+                        w.bionic_fuel_saving(&b.id).is_some()
+                            && w.bionic_auto_start(&b.id).is_none()
+                    })))
             && self.aim.map_or(true, |p| self.ground_target(w, p))
             && self.duration.map_or(true, |duration| {
                 !self.typing
@@ -911,6 +921,11 @@ impl Session<'_> {
         let menu = &mut self.powers;
         menu.blocked = false;
         menu.blocked_reason = None;
+        if menu.page == PowersPage::Implants
+            && (menu.choosing_start || matches!(key, 'S' | 'H' | 'A'))
+        {
+            return self.bionic_setting(key);
+        }
         // P is reserved for saving in both live clients. Preserve the old
         // selection key and canonical command spelling in replay files.
         let key = if key == 'y' {

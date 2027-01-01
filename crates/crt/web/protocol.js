@@ -1809,6 +1809,9 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     return event.repeat || BARE_MODIFIERS.has(key) ? local('noop') : local('power_' + name);
   }
   if (snapshot.powers && !snapshot.list && !['Escape', 'Enter'].includes(key)) {
+    if (snapshot.powers.kind === 'bionics' && /^[SHAs]$/.test(key)) {
+      return event.repeat ? null : local('power_' + key);
+    }
     const move = { ArrowUp: 'up', ArrowDown: 'down', Tab: 'tab', '!': 'examine' }[key];
     if (move) return local('power_' + move);
     if (!snapshot.powers.aiming) {
@@ -2570,6 +2573,7 @@ export function sanitizePreferences(raw) {
   if (hidden) prefs.hidden_panels = hidden;
   const letters = cleanPowerLetters(raw.power_letters);
   if (letters) prefs.power_letters = letters;
+  if (['p', 'n', 'i', 'o'].includes(raw.bionic_sort)) prefs.bionic_sort = raw.bionic_sort;
   const colors = cleanColors(raw.colors);
   if (colors) prefs.colors = colors;
   if (raw.mobile_controls === 'on' || raw.mobile_controls === 'off') {

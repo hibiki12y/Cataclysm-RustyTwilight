@@ -134,6 +134,14 @@ impl Language {
 pub(super) fn blocked_text(reason: Option<&str>, language: Language) -> &'static str {
     let tr = |ko, en| language.text(ko, en);
     match reason {
+        Some("fuel_saving") => tr(
+            "연료를 쓰지 않는 바이오닉은 연료 절약 모드를 전환할 수 없습니다.",
+            "You can't toggle fuel saving mode on a non-fueled CBM.",
+        ),
+        Some("auto_start") => tr(
+            "연료를 쓰지 않는 바이오닉은 자동 시동 모드를 전환할 수 없습니다.",
+            "You can't toggle auto start mode on a non-fueled CBM.",
+        ),
         Some("passive") => tr(
             "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
             "Action unavailable. Passive implant. No time spent.",
@@ -982,6 +990,15 @@ impl View {
                 }
             }
             Implants => {
+                if menu.choosing_start {
+                    details.push(
+                        tr(
+                            "자동 시동 기준  o 0%  t 25%  f 50%  s 75%  a 99%",
+                            "Auto start  o 0%  t 25%  f 50%  s 75%  a 99%",
+                        )
+                        .into(),
+                    );
+                }
                 for (i, (b, n)) in w.installed_bionics().enumerate() {
                     let state = if w.bionic_use(&b.id).is_some() {
                         tr("발동", "Use")
@@ -999,6 +1016,30 @@ impl View {
                         self.language.bionic_name(data, &b.id)
                     ));
                     if i == menu.index {
+                        if !menu.choosing_start {
+                            let shown = if w.bionic_sprite_visible(&b.id) {
+                                tr("표시", "shown")
+                            } else {
+                                tr("숨김", "hidden")
+                            };
+                            let mut line = format!("H {} {shown}", tr("외형", "sprite"));
+                            if let Some(saving) = w.bionic_fuel_saving(&b.id) {
+                                let auto = w
+                                    .bionic_auto_start(&b.id)
+                                    .map_or_else(|| tr("끔", "off").into(), |n| format!("{n}%"));
+                                let mode = if saving {
+                                    tr("켬", "on")
+                                } else {
+                                    tr("끔", "off")
+                                };
+                                line.push_str(&format!(
+                                    "  S {} {mode}  A {} {auto}",
+                                    tr("절약", "save fuel"),
+                                    tr("시동", "start")
+                                ));
+                            }
+                            details.push(line);
+                        }
                         if b.id == "bio_remote" {
                             let target = if w.bionic_active(&b.id) {
                                 w.remote_vehicle()

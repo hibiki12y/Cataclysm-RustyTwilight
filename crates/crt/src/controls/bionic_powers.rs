@@ -5,8 +5,66 @@
 use anyhow::{Context, Result};
 use crt_core::{BionicAim, Point, World};
 
-use super::powers::{PowersMenu, PowersPage, PowersReport};
+use super::{
+    powers::{PowersMenu, PowersPage, PowersReport},
+    Session,
+};
 use crate::mission::Mission;
+
+impl Session<'_> {
+    /// BN keeps the window open. Each recorded change also leaves it so the
+    /// following action replays from the map regardless of cursor movement.
+    pub(super) fn bionic_setting(&mut self, key: char) -> Result<()> {
+        let menu = &mut self.powers;
+        let w = &mut self.mission.world;
+        let Some((b, _)) = w.installed_bionics().nth(menu.index) else {
+            return Ok(());
+        };
+        let id = &b.id;
+        let choosing = menu.choosing_start;
+        if choosing {
+            let percent = match key {
+                '0' => {
+                    menu.choosing_start = false;
+                    return Ok(());
+                }
+                'o' => 0,
+                't' => 25,
+                'f' => 50,
+                's' => 75,
+                'a' => 99,
+                _ => anyhow::bail!("choose a start threshold"),
+            };
+            w.set_bionic_auto_start(id, Some(percent))?;
+            menu.choosing_start = false;
+        } else if key == 'H' {
+            w.toggle_bionic_sprite(id)?;
+        } else if w.bionic_fuel_saving(id).is_none() {
+            menu.blocked = true;
+            menu.blocked_reason = Some(if key == 'S' {
+                "fuel_saving"
+            } else {
+                "auto_start"
+            });
+            anyhow::bail!("not a fueled implant");
+        } else if key == 'S' {
+            w.toggle_bionic_fuel_saving(id)?;
+        } else if w.bionic_auto_start(id).is_some() {
+            w.set_bionic_auto_start(id, None)?;
+        } else {
+            menu.typing = false;
+            menu.choosing_start = true;
+            return Ok(());
+        }
+        menu.typing = false;
+        self.commands.truncate(self.committed);
+        let prompt = if choosing { "A" } else { "" };
+        self.commands
+            .push_str(&format!("0b{}{prompt}{key}0", menu.index + 1));
+        self.commit_setting();
+        Ok(())
+    }
+}
 
 impl PowersMenu {
     /// The implant of the chosen row, when it takes a target.

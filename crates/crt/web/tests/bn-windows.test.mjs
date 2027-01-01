@@ -594,3 +594,113 @@ test('safe mode switches scope, tests patterns and edits the category', t => {
   assert.equal(root.all('frame-tab').length, 0);
   assert.notEqual(press(preview, 's')?.command?.key?.char, 't');
 });
+
+// The empty shelter needs BN's zero-power readout and all four header keys.
+// Sort remains usable with no implants, and a watcher cannot change anything.
+test('the bionics header keeps the empty power bank and its controls', t => {
+  const root = withDocument(t)();
+  const powers = { ...bionics, at: 0, rows: [], power: ['0J', '0kJ'] };
+  const state = { ...scenario, mode: 'powers', powers, actions: [] };
+  const actions = [];
+  const handlers = { keymap: 'bn', onLocal: action => actions.push(action) };
+  renderScreenModal(root, state, 'player', 'en', handlers);
+  assert.match(root.textContent, /Bionic Power: 0J\/0kJ/);
+  const header = root.all('power-key').slice(-4);
+  assert.deepEqual(header.map(button => button.textContent.trim()), [
+    '[S] Toggle fuel saving mode', '[H] Toggle sprite visibility', '[A] Toggle auto start mode', '[s] Sort: Power usage',
+  ]);
+  assert(header.slice(0, 3).every(button => button.disabled));
+  assert(!header.at(-1).disabled);
+  header.at(-1).handlers.click();
+  assert.deepEqual(actions, ['power_s']);
+  renderScreenModal(root, state, 'watch', 'ko', handlers);
+  assert(root.all('power-key').every(button => button.disabled));
+  assert.match(root.textContent, /생체공학 전력: 0J\/0kJ/);
+  assert.match(root.textContent, /\[s\] 정렬: 전력 사용량/);
+});
+
+// Menu keys must never fire the CBM, even when a previous preference used a
+// reserved letter. The threshold popup owns its letters, arrows and Escape.
+test('fuel, sprite and auto-start use distinct commands and preserve the target', t => {
+  const root = withDocument(t)();
+  const keep = { saved: { Alarm: 'S', Ethanol_Burner: 'H' } };
+  const state = { ...scenario, mode: 'powers', powers: bionics, actions: [] };
+  const input = key => translateDomKey({ key }, state, { keymap: 'bn', powers: powerInput(root, state.powers, keep) });
+  const send = key => powerKey(root, state.powers, input(key).action.slice(6), keep);
+  const command = key => [{ cmd: 'key', key }];
+  const sent = [];
+  const handlers = { keymap: 'bn', powerLetters: keep, onLocal: action => sent.push(action) };
+  const show = (role = 'player') => renderScreenModal(root, state, role, 'en', handlers);
+  show();
+  assert.equal(powerInput(root, bionics, keep).letters, 'ab');
+  for (const key of 'SHA') {
+    assert.deepEqual(send(key), command(key));
+    assert.equal(press(state, key, { repeat: true }), null);
+    const button = root.all('power-key').find(b => b.textContent.includes('[' + key + ']'));
+    assert(!button.disabled);
+    button.handlers.click();
+  }
+  assert.deepEqual(sent, ['power_S', 'power_H', 'power_A']);
+  state.powers = { ...bionics, choosing_start: true };
+  show();
+  assert.match(root.textContent, /Choose Start Power Level Threshold.*No Power Left.*25 %.*50 %.*75 %.*99 %/);
+  for (const key of 'otfsa') assert.deepEqual(send(key), command(key));
+  assert.equal(send('ArrowUp'), null);
+  assert.deepEqual(send('Enter'), command('a'));
+  assert.deepEqual(send('Escape'), command('0'));
+  assert.equal(send('H'), null);
+  show('watch');
+  assert(root.all('power-letter').every(button => button.disabled));
+  assert(root.all('power-row').every(button => button.disabled));
+  state.powers = { ...bionics, kind: 'mutations', rows: [row(0, 'Wings', true, 'a')] };
+  show();
+  assert.doesNotMatch(root.textContent, /Toggle fuel|Toggle sprite|Toggle auto|Sort:/);
+  assert.equal(input('S').command.key.char, 's');
+});
+
+// The same sort changes the visual list and arrow navigation. No menu choice
+// should issue an activation or select a different server row by accident.
+test('bionic sorting keeps server row numbers under all four modes', t => {
+  const root = withDocument(t)();
+  const keep = { saved: { Alarm: 'b', Burner: 'c', Lamp: 'a' }, sort: 'p', sortBy: key => { keep.sort = key; } };
+  const powers = {
+    ...bionics, at: 0, rows: [
+      { ...row(0, 'Alarm', true), sort_power: 2000 },
+      { ...row(1, 'Lamp', true), sort_power: 10 },
+      { ...row(2, 'Burner', true), sort_power: -500 },
+    ],
+  };
+  const state = { ...scenario, mode: 'powers', powers, actions: [
+    { key: 'v', label: 'Traits' }, { key: 'd', label: 'Doses' }, { key: 's', label: 'Spells' },
+  ] };
+  const key = action => powerKey(root, powers, action, keep);
+  const show = () => renderScreenModal(root, state, 'player', 'en', { keymap: 'bn', powerLetters: keep, onLocal: a => key(a.slice(6)) });
+  const order = () => root.all('power-row').map(button => button.textContent.slice(2));
+  for (const [mode, label, names, step] of [
+    ['p', 'Power usage', ['Burner', 'Lamp', 'Alarm'], 2],
+    ['n', 'Name', ['Alarm', 'Burner', 'Lamp'], 2],
+    ['i', 'Manual (shortcut)', ['Lamp', 'Alarm', 'Burner'], 2],
+    ['o', 'None', ['Alarm', 'Lamp', 'Burner'], 1],
+  ]) {
+    assert.equal(key('s'), null);
+    assert.equal(powerInput(root, powers, keep).prompt, true);
+    show();
+    root.all('power-letter').find(button => button.textContent.startsWith('[' + mode + ']')).handlers.click();
+    assert.equal(powerInput(root, powers, keep).prompt, false);
+    show();
+    assert.deepEqual(order(), names);
+    assert(root.textContent.includes('[s] Sort: ' + label));
+    assert.doesNotMatch(root.textContent, /Traits|Doses|Spells/);
+    assert.deepEqual(key('down'), [{ cmd: 'scroll', rows: step }]);
+    assert.deepEqual(key('c'), [{ cmd: 'scroll', rows: 2 }, { cmd: 'key', key: '.' }]);
+    assert.equal(sanitizePreferences({ bionic_sort: mode }).bionic_sort, mode);
+  }
+  assert.equal(sanitizePreferences({ bionic_sort: 'z' }).bionic_sort, undefined);
+  key('s');
+  key('cancel');
+  assert.equal(keep.sort, 'o');
+  key('s');
+  key('down');
+  key('confirm');
+  assert.equal(keep.sort, 'p');
+});

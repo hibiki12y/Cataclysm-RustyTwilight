@@ -2230,6 +2230,8 @@ button.cs-box-title {
 .power-letters { display: flex; flex-wrap: wrap; margin-top: 8px; }
 .power-letter { min-width: 32px; min-height: 32px; padding: 0 1ch; border: 0; background: transparent; color: var(--bn-lgreen); font: inherit; cursor: pointer; }
 .power-letter:hover { background: var(--bn-select); }
+.power-options .power-letter { display: block; width: 100%; text-align: left; }
+.power-options .selected { background: var(--bn-select); color: var(--bn-white); }
 .power-rows { flex: 1 1 0; min-width: 0; overflow: auto; padding: 8px 1ch; }
 .power-row {
   display: block;

@@ -260,6 +260,105 @@ fn missions_and_map_tiles_are_for_the_player_only() {
     assert!(watch.get("journal").is_none());
 }
 
+/// Change a generator at turn zero through the implant menu. Its settings
+/// must survive repeated replay, retain the selected row and spend no power.
+#[test]
+fn bionic_settings_follow_the_selected_module_and_replay() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Jin".into()),
+        scenario: "evacuee".into(),
+        profession: "unemployed".into(),
+        bionics: vec!["bio_batteries".into(), "bio_power_storage".into()],
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let initial = start(data, 42, &options).build(data, Some(maps)).unwrap();
+    let state = |s: &Session| serde_json::to_value(s.mission.world.snapshot().unwrap()).unwrap();
+    let replayed = |s: &Session| {
+        let mut same = Session::new(initial.clone());
+        same.replay(s.commands()).unwrap();
+        assert_eq!(s.commands(), same.commands());
+        assert_eq!(state(s), state(&same));
+    };
+    let resume = |s: &Session| {
+        let saved = checkpoint::encode(data, s).unwrap();
+        let loaded = checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+        assert_eq!(s.commands(), loaded.commands());
+        assert_eq!(s.powers, loaded.powers);
+        assert!(saved == checkpoint::encode(data, &loaded).unwrap());
+        loaded
+    };
+    let mut s = Session::new(initial.clone());
+    let mut player = Table::new(&s);
+    player.done(
+        Command::Action {
+            id: "bionics".into(),
+        },
+        &mut s,
+    );
+    let snapshot = |s: &Session| Snapshot::for_web(s, Default::default(), Language::En);
+    let index = s.powers.index;
+    let before = state(&s);
+    assert!(snapshot(&s)
+        .scene
+        .ids
+        .iter()
+        .any(|id| id == "mutation_bio_batteries"));
+    player.type_keys("A0", &mut s);
+    assert!(s.commands().is_empty());
+    for key in ['S', 'H', 'A', 't'] {
+        player.done(Command::Key { key }, &mut s);
+        assert_eq!(s.powers.choosing_start, key == 'A');
+        if key == 'A' {
+            s = resume(&s);
+        }
+        assert_eq!(s.powers.index, index);
+        assert_eq!(s.mode, crate::controls::Mode::Powers);
+    }
+    let snap = snapshot(&s);
+    assert!(!snap
+        .scene
+        .ids
+        .iter()
+        .any(|id| id == "mutation_bio_batteries"));
+    let shown = snap.powers.unwrap();
+    assert_eq!(shown.rows[index].sort_power, Some(-1000));
+    for language in [Language::Ko, Language::En] {
+        let view = crate::view::View {
+            language,
+            color: false,
+        };
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let screen = view.frame(&s, cols, rows);
+            assert!(
+                screen.contains(language.text("시동 25%", "start 25%")),
+                "{screen}"
+            );
+        }
+    }
+    let (_, watch) = wires(&s);
+    assert!(watch.get("powers").is_none());
+    let notes = &shown.rows[index].notes;
+    assert!(notes.iter().any(|n| n == "(hidden)"), "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n == "(auto start < 25 %)"),
+        "{notes:?}"
+    );
+    assert!(!notes.iter().any(|n| n == "(fuel saving ON)"));
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    assert!(!s.mission.world.bionic_active("bio_batteries"));
+    assert_ne!(before, state(&s));
+    replayed(&s);
+    s = resume(&s);
+    player.type_keys("ASH", &mut s);
+    assert_eq!(before, state(&s));
+    player.done(Command::Back {}, &mut s);
+    player.type_keys(".", &mut s);
+    replayed(&s);
+}
+
 /// What: the bionics window. Why: BN splits switches from passive modules and
 /// lists what each one costs; its state is private. How: a survivor with a
 /// battery and a switch opens the page, and every row leads to its implant.

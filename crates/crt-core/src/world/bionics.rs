@@ -5,6 +5,7 @@ mod defense;
 pub use defense::ShieldNote;
 mod fuel;
 mod generators;
+pub(super) use generators::fueled;
 use generators::Devices;
 mod monitor;
 mod neurology;
@@ -112,6 +113,8 @@ pub(super) struct Bionics {
     devices: Option<Devices>,
     installed: BTreeMap<String, u16>,
     active: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden: BTreeSet<String>,
     power: u64,
     #[serde(skip)]
     capacity: u64,
@@ -218,6 +221,7 @@ impl Bionics {
         let mut next = self.clone();
         next.installed.clear();
         next.active.clear();
+        next.hidden.clear();
         next.power = 0;
         next.filtered = false;
         next.sign = None;
@@ -297,6 +301,10 @@ impl Bionics {
     }
 
     fn validate(&mut self, data: &Catalog) -> Result<()> {
+        ensure!(
+            self.hidden.iter().all(|id| self.installed.contains_key(id)),
+            "hidden sprite of missing implant"
+        );
         if let Some(def) = self.defense {
             def.validate(self.wave)?;
         }
@@ -429,6 +437,7 @@ impl Bionics {
                         && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
                     || if rules.surgical {
                         data.surgical_switch(b)
+                            || data.implant_rules() && generators::cable(b)
                             || b.taste_blocker()
                             || data.added_bionic(b, wave) == Some(Kind::Switch)
                     } else {
@@ -455,7 +464,7 @@ impl Bionics {
         if self.surgery.is_some() {
             b.surgical_switch()
                 || b.taste_blocker()
-                || self.devices.is_some() && b.advanced_switch()
+                || self.devices.is_some() && (b.advanced_switch() || generators::cable(b))
                 || self.devices.is_some() && crate::catalog::added_kind(&b.id) == Some(Kind::Switch)
         } else {
             b.switchable()
@@ -576,6 +585,7 @@ impl<'a> World<'a> {
             shotgun: Default::default(),
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
+            hidden: BTreeSet::new(),
             power: power_j,
             capacity: 0,
             slots: BTreeMap::new(),
@@ -700,6 +710,20 @@ impl<'a> World<'a> {
     pub fn bionic_active(&self, id: &str) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.active.contains(id))
     }
+    /// H changes only the survivor's overlay, including for a passive CBM.
+    pub fn bionic_sprite_visible(&self, id: &str) -> bool {
+        self.bionics
+            .as_ref()
+            .is_some_and(|s| s.installed.contains_key(id) && !s.hidden.contains(id))
+    }
+    pub fn toggle_bionic_sprite(&mut self, id: &str) -> Result<()> {
+        ensure!(self.has_bionic(id), "missing implant");
+        let s = self.bionics.as_mut().expect("installed");
+        if !s.hidden.remove(id) {
+            s.hidden.insert(id.into());
+        }
+        Ok(())
+    }
     /// Extended weapons are references to the BN fake item. They cannot
     /// become transferable inventory objects or leave a copy when retracted.
     pub fn implant_weapon(&self) -> Option<crate::Item> {
@@ -756,6 +780,7 @@ impl<'a> World<'a> {
             state.power = state.power.saturating_sub(u64::from(cost));
             state.installed.remove(id);
             state.active.remove(id);
+            state.hidden.remove(id);
         }
     }
 
@@ -799,7 +824,7 @@ impl<'a> World<'a> {
                 "implant weapon requires an empty hand"
             );
         }
-        if on && b.generator() && self.implant_fuel().is_some() {
+        if on && fueled(b) && self.implant_fuel().is_some() {
             ensure!(
                 self.generator_ready(b),
                 "generator needs a compatible fuel source"

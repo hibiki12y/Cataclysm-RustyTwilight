@@ -529,6 +529,11 @@ function storePreferences() {
 function powerLetters() {
   return {
     saved: prefs.power_letters,
+    sort: prefs.bionic_sort ?? 'p',
+    sortBy: key => {
+      prefs.bionic_sort = key;
+      storePreferences();
+    },
     store: letters => {
       prefs.power_letters = { ...prefs.power_letters, ...letters };
       storePreferences();

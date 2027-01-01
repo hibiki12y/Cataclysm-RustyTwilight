@@ -1713,18 +1713,50 @@ function listFrame(list, snapshot, handlers) {
 const powerNotes = new WeakMap();
 // What `=` waits for: 'pick' for an entry, then the id of that entry.
 const powerPrompts = new WeakMap();
+// A sort is local to the browser. The game owns a pending start threshold.
+const powerChoices = new WeakMap();
+const bionicSorts = [
+  ['p', '전력 사용량', 'Power usage'], ['n', '이름', 'Name'],
+  ['i', '수동 (단축키)', 'Manual (shortcut)'], ['o', '없음', 'None'],
+];
+const bionicStarts = [
+  ['o', '전력 소진 시', 'No Power Left'], ['t', '25% 미만', 'Below 25 %'],
+  ['f', '50% 미만', 'Below 50 %'], ['s', '75% 미만', 'Below 75 %'], ['a', '99% 미만', 'Below 99 %'],
+];
+
+function powerChoice(root, sheet) {
+  if (sheet.kind !== 'bionics') return null;
+  const choice = powerChoices.get(root);
+  if (sheet.choosing_start) return { options: bionicStarts, at: choice?.start ?? 0 };
+  return choice?.sort != null ? { options: bionicSorts, at: choice.sort } : null;
+}
+
+function answerPowerChoice(root, sheet, action, keep, { options, at }) {
+  if (action === 'up' || action === 'down') {
+    const next = (at + (action === 'up' ? -1 : 1) + options.length) % options.length;
+    powerChoices.set(root, sheet.choosing_start ? { start: next } : { sort: next });
+    return null;
+  }
+  const key = action === 'confirm' ? options[at][0] : action;
+  const cancel = key === 'cancel' || key === ' ';
+  if (!cancel && !options.some(([letter]) => letter === key)) return null;
+  powerChoices.delete(root);
+  if (sheet.choosing_start) return [{ cmd: 'key', key: cancel ? '0' : key }];
+  if (!cancel) keep.sortBy(key);
+  return null;
+}
 
 /**
  * BN gives a letter to each trait and to each bionic that can be switched
  * (`add_bionic`), except the letters that the bionics window reads as actions.
  */
-function powerOrder(sheet, saved) {
+function powerOrder(sheet, { saved, sort = 'p' } = {}) {
   const bionics = sheet.kind === 'bionics';
   const letters = new Map();
   const used = new Set();
   for (const row of sheet.rows) {
     const letter = saved?.[row.id];
-    if (!letter || used.has(letter) || letter === ' ' && !bionics) continue;
+    if (!letter || used.has(letter) || letter === ' ' && !bionics || bionics && 'sSHA'.includes(letter)) continue;
     letters.set(row, letter);
     if (letter !== ' ') used.add(letter);
   }
@@ -1732,17 +1764,24 @@ function powerOrder(sheet, saved) {
   for (const row of sheet.rows) {
     if (!letters.has(row)) letters.set(row, (bionics && !row.active ? null : free.shift()) ?? ' ');
   }
-  // BN sorts the bionics by name, and the traits by their letter.
-  const rows = [...sheet.rows].sort((a, b) => a.active - b.active || (bionics
-    ? a.name.localeCompare(b.name) : POWER_CHARS.indexOf(letters.get(a)) - POWER_CHARS.indexOf(letters.get(b))));
+  // Only the presentation changes. Commands still use the server's row.
+  const compare = (a, b) => {
+    if (!bionics) return POWER_CHARS.indexOf(letters.get(a)) - POWER_CHARS.indexOf(letters.get(b));
+    if (sort === 'o') return a.at - b.at;
+    if (sort === 'i') return letters.get(a).charCodeAt(0) - letters.get(b).charCodeAt(0);
+    const power = sort === 'p' ? (a.sort_power ?? 0) - (b.sort_power ?? 0) : 0;
+    return power || a.name.localeCompare(b.name);
+  };
+  const rows = [...sheet.rows].sort((a, b) => a.active - b.active || compare(a, b));
   const selected = rows.find(row => row.page === sheet.page && row.at === sheet.at) ?? null;
-  return { rows, letters, selected, active: Boolean(selected?.active) };
+  return { rows, letters, selected, active: selected?.active ?? true };
 }
 
 /** What the keyboard needs to know: the letters in use, and an open prompt. */
 export function powerInput(root, sheet, keep) {
-  const { letters } = powerOrder(sheet, keep?.saved);
-  return { prompt: powerPrompts.has(root), letters: [...letters.values()].filter(letter => letter !== ' ').join('') };
+  const { letters } = powerOrder(sheet, keep);
+  const prompt = powerPrompts.has(root) || Boolean(powerChoice(root, sheet));
+  return { prompt, letters: [...letters.values()].filter(letter => letter !== ' ').join('') };
 }
 
 /** The answers to `=`: an entry, then its new letter. */
@@ -1758,6 +1797,7 @@ function powerAnswer(root, sheet, action, keep, { rows, letters, selected }) {
   if (row && action !== 'cancel') {
     // A key that is no letter leaves the question open.
     if (action.length !== 1 || action !== ' ' && !POWER_CHARS.includes(action)) return null;
+    if (sheet.kind === 'bionics' && 'sSHA'.includes(action)) return null;
     const other = action !== ' ' && rows.find(entry => entry !== row && letters.get(entry) === action);
     if (other) letters.set(other, letters.get(row));
     letters.set(row, action);
@@ -1783,7 +1823,9 @@ function powerSteps(sheet, row) {
 
 /** A key of the bionics or mutations window. Returns the commands to send. */
 export function powerKey(root, sheet, action, keep) {
-  const order = powerOrder(sheet, keep?.saved);
+  const choice = powerChoice(root, sheet);
+  if (choice) return answerPowerChoice(root, sheet, action, keep, choice);
+  const order = powerOrder(sheet, keep);
   const { rows, letters, selected, active } = order;
   if (action === 'reassign') {
     powerPrompts.set(root, 'pick');
@@ -1792,6 +1834,14 @@ export function powerKey(root, sheet, action, keep) {
   const moving = ['up', 'down', 'tab'].includes(action);
   if (powerPrompts.has(root) && !(moving && powerPrompts.get(root) === 'pick')) {
     return powerAnswer(root, sheet, action, keep, order);
+  }
+  if (sheet.kind === 'bionics') {
+    if (action === 's') {
+      const sort = bionicSorts.findIndex(([letter]) => letter === keep?.sort);
+      powerChoices.set(root, { sort: Math.max(0, sort) });
+      return null;
+    }
+    if (/^[SHA]$/.test(action)) return selected ? [{ cmd: 'key', key: action }] : [];
   }
   if (action === 'examine') {
     powerNotes.set(root, !powerNotes.get(root));
@@ -1817,14 +1867,15 @@ export function powerKey(root, sheet, action, keep) {
 }
 
 /** BN's popup for the new letter, with the letters to touch. */
-function powerLetterPrompt(row, can, lang, act) {
+function powerLetterPrompt(row, can, lang, act, bionics) {
   const box = el('div', 'power-prompt');
   box.setAttribute('role', 'dialog');
   box.appendChild(el('div', '', tr(lang,
     `${row.name}; 할당할 새 키를 누르세요. 스페이스 바를 누르면 초기화되며, Esc 키를 누르면 취소됩니다.`,
     `${row.name}; enter new letter.  Space to clear.  Esc to cancel.`)));
   const keys = el('div', 'power-letters');
-  for (const [action, label] of [...[...POWER_CHARS].map(letter => [letter, letter]),
+  const letters = [...POWER_CHARS].filter(letter => !(bionics && 'sSHA'.includes(letter)));
+  for (const [action, label] of [...letters.map(letter => [letter, letter]),
     [' ', tr(lang, '초기화', 'Clear')], ['cancel', tr(lang, '취소', 'Cancel')]]) {
     const button = el('button', 'power-letter', label);
     button.type = 'button';
@@ -1836,13 +1887,35 @@ function powerLetterPrompt(row, can, lang, act) {
   return box;
 }
 
+function powerChoicePrompt(choice, can, lang, act) {
+  const box = el('div', 'power-prompt power-options');
+  box.setAttribute('role', 'dialog');
+  box.appendChild(el('div', 'bn-fg-white', choice.options === bionicSorts
+    ? tr(lang, '바이오닉 정렬 기준', 'Sort bionics by:')
+    : tr(lang, '자동 시동 전력 기준', 'Choose Start Power Level Threshold')));
+  choice.options.forEach(([key, ko, en], index) => {
+    const button = el('button', 'power-letter' + (choice.at === index ? ' selected' : ''), '[' + key + '] ' + tr(lang, ko, en));
+    button.type = 'button';
+    button.disabled = !can;
+    button.addEventListener('click', act(key));
+    box.appendChild(button);
+  });
+  const cancel = el('button', 'power-letter', tr(lang, '[Esc] 취소', '[Esc] Cancel'));
+  cancel.type = 'button';
+  cancel.disabled = !can;
+  cancel.addEventListener('click', act('cancel'));
+  box.appendChild(cancel);
+  return box;
+}
+
 /** `bionics_ui.cpp` and `mutation_ui.cpp`. */
 function renderPowers(root, snapshot, role, lang, handlers) {
   const sheet = snapshot.powers;
-  const can = canSendCommand(role);
+  const choice = powerChoice(root, sheet);
+  const can = canSendCommand(role) && !choice;
   const bionics = sheet.kind === 'bionics';
   const examining = Boolean(powerNotes.get(root));
-  const { rows, letters, selected, active } = powerOrder(sheet, handlers.powerLetters?.saved);
+  const { rows, letters, selected, active } = powerOrder(sheet, handlers.powerLetters);
   const waiting = powerPrompts.get(root);
   const renamed = waiting && rows.find(row => row.id === waiting);
   if (waiting && waiting !== 'pick' && !renamed) powerPrompts.delete(root);
@@ -1863,14 +1936,21 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   } else {
     help.appendChild(el('span', examining ? 'bn-fg-lblue' : 'bn-fg-green',
       examining ? tr(lang, '확인중', 'Examining') : tr(lang, '활성화', 'Activating')));
+    const [, ko, en] = bionicSorts.find(([key]) => key === handlers.powerLetters?.sort) ?? bionicSorts[0];
     for (const [key, label, action] of [
       ['!', examining ? tr(lang, '사용하기', 'Activate') : tr(lang, '조사', 'Examine'), 'examine'],
       ['=', tr(lang, '재배정', 'Reassign'), 'reassign'],
-      ...(bionics ? [['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab']] : []),
+      ...(bionics ? [
+        ['TAB', tr(lang, '탭 전환', 'Switch tabs'), 'tab'],
+        ['S', tr(lang, '연료 절약 모드 전환', 'Toggle fuel saving mode'), 'S'],
+        ['H', tr(lang, '스프라이트 표시 전환', 'Toggle sprite visibility'), 'H'],
+        ['A', tr(lang, '자동 시동 모드 전환', 'Toggle auto start mode'), 'A'],
+        ['s', tr(lang, '정렬: ', 'Sort: ') + tr(lang, ko, en), 's'],
+      ] : []),
     ]) {
       const button = el('button', 'power-key', ' [');
       button.type = 'button';
-      button.disabled = !can;
+      button.disabled = !can || !selected && /^[SHA]$/.test(key);
       button.appendChild(el('span', 'bn-fg-yellow', key));
       button.appendChild(el('span', '', `] ${label}`));
       button.addEventListener('click', act(action));
@@ -1889,7 +1969,7 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   }
   root.appendChild(head);
   const send = action => () => {
-    const steps = powerKey(root, sheet, action);
+    const steps = powerKey(root, sheet, action, handlers.powerLetters);
     if (steps) steps.forEach(step => handlers.onCommand(step));
   };
   if (bionics) {
@@ -1943,13 +2023,16 @@ function renderPowers(root, snapshot, role, lang, handlers) {
   }
   root.appendChild(body);
   if (examining && !bionics) root.appendChild(el('div', 'power-detail power-under bn-fg-lblue', sheet.detail));
-  if (renamed) root.appendChild(powerLetterPrompt(renamed, can, lang, act));
-  const legendSnap = bionics ? snapshot : {
+  if (renamed) root.appendChild(powerLetterPrompt(renamed, can, lang, act, bionics));
+  if (choice) root.appendChild(powerChoicePrompt(choice, canSendCommand(role), lang, act));
+  const omit = bionics ? ['v', 'd', 'a', 'y', 's'] : ['i', 'f', 'x', 'g'];
+  const visible = item => !omit.includes(String(item?.key ?? '').toLowerCase());
+  const legendSnap = {
     ...snapshot,
-    actions: (snapshot.actions ?? []).filter(item => !['i', 'f', 'x', 'g'].includes(String(item?.key ?? '').toLowerCase())),
+    actions: (snapshot.actions ?? []).filter(visible),
     list: snapshot.list ? {
       ...snapshot.list,
-      actions: (snapshot.list.actions ?? []).filter(item => !['i', 'f', 'x', 'g'].includes(String(item?.key ?? '').toLowerCase())),
+      actions: (snapshot.list.actions ?? []).filter(visible),
     } : snapshot.list,
   };
   root.appendChild(menuLegend(legendSnap, can, lang, handlers));
@@ -5941,6 +6024,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   if (notes?.confirming && notes.dialog?.open) notes.dialog.close();
   if (!showNotes) mapNotes.delete(screenModal);
   if (snapshot?.mode !== 'character' || !snapshot.character_sheet) sheetNav.delete(screenModal);
+  if (snapshot?.powers?.kind !== 'bionics' || snapshot.map || snapshot.list) powerChoices.delete(screenModal);
   if (!snapshot || snapshot.map || snapshot.list) {
     powerPrompts.delete(screenModal);
     screenModal.hidden = true;
