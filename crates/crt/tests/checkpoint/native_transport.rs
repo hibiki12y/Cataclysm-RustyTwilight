@@ -82,7 +82,9 @@ fn underground_driver_passenger_and_cargo_reverse_together() {
     assert_eq!(east["bn_import"]["current_position"], json!([1, -6, -1]));
     assert_eq!(east["vehicle_report"]["moved"], 3);
     assert_eq!(east["vehicle_report"]["moves"], 300);
-    assert_eq!(east["vehicles"][0]["battery_j"], 188000);
+    // Wave 45 `VEH_FUEL_LOAD_SCALING` (`#460`): speed-1 accel burns 1000 J and
+    // each held step burns 250 J (1 * 1000 + 61 * 250 = 16250 J; 250000 - 16250).
+    assert_eq!(east["vehicles"][0]["battery_j"], 233750);
     assert_eq!(east["npcs"][0]["position"], json!({"x":1,"y":67}));
     let west = resume(&crt, "5s");
     assert_eq!(west["active_zone"], "valley");
@@ -91,7 +93,10 @@ fn underground_driver_passenger_and_cargo_reverse_together() {
         before["bn_import"]["current_position"]
     );
     assert_eq!(west["vehicles"][0]["speed"], -1);
-    assert_eq!(west["vehicles"][0]["battery_j"], 185000);
+    // `5s` brakes (0 J) then reverses 0 -> -1 across 3 steps; `drive_load`
+    // passes `electric = false` (`decks/engines.rs:99`, `acoustics.rs:316`),
+    // so each step burns 600 J (233750 - 3 * 600 = 231950).
+    assert_eq!(west["vehicles"][0]["battery_j"], 231950);
     for s in [&before, &east, &west] {
         assert_eq!(s["vehicles"].as_array().unwrap().len(), 1);
         assert_eq!(s["boarded_vehicle"], 1);
@@ -188,7 +193,8 @@ fn native_boarding_resumes_a_running_bike_without_replaying_board_or_start() {
     assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
     let moved = resume(&crt, ".");
     assert_eq!(moved["bn_import"]["current_position"], json!([-60, -6, -1]));
-    assert_eq!(moved["vehicles"][0]["battery_j"], 249000);
+    // Wave 45 `VEH_FUEL_LOAD_SCALING` (`#460`): holding speed 1 burns 250 J.
+    assert_eq!(moved["vehicles"][0]["battery_j"], 249750);
     assert_eq!(moved["npcs"][0]["position"], json!({"x":60,"y":67}));
     let unloaded = resume(&crt, "5$e$b$t1.");
     assert!(unloaded["boarded_vehicle"].is_null());
