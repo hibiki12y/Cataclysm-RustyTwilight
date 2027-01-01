@@ -15,6 +15,7 @@ use crate::{
 use crt_core::TransferPlace as Place;
 
 mod books;
+mod salvage;
 mod vehicles;
 
 const RAGS: usize = 30;
