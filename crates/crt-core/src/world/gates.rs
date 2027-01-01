@@ -184,6 +184,7 @@ pub const COMBAT_REMOTE_TRAP_HALT: u16 = 63; // ignore remote trap hits on non-p
 pub const COMBAT_RESIDENT_ROUNDS: u16 = 5; // rounds of residents that stun or poison
 pub const COMBAT_RESIDENT_TARGETS: u16 = 3; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
+pub const COMBAT_SELF_DESTRUCT_CREDIT: u16 = OPEN; // #561 a gasbag or bomb carrier that destroys itself gives no kill credit
 pub const COMBAT_SHOT_GRADING: u16 = 3; // C04, C20
 pub const COMBAT_SHOT_PATHS: u16 = 3; // C20, C21
 pub const COMBAT_SPELL_TARGETS: u16 = 5; // mon_spellcasting_actor

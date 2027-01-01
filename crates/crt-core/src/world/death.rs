@@ -147,6 +147,16 @@ impl World<'_> {
         self.hurt_monster(index, self.zombies[index].hp) == Outcome::Killed
     }
 
+    /// A special attack can cost its user its life. Keep the survivor
+    /// credit that older saves recorded until the gate for that attack.
+    pub(super) fn sacrifice_monster(&mut self, index: usize, gate: u16) -> bool {
+        if !self.in_wave(gate) {
+            return self.kill_monster(index);
+        }
+        let hp = u32::from(self.zombies[index].hp);
+        self.apply_monster_hit(index, hp, KillCredit::Other) == Outcome::Killed
+    }
+
     /// Client tests cut up a body without a fight for it.
     #[cfg(feature = "test-fixtures")]
     #[doc(hidden)]

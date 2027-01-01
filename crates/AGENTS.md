@@ -1536,6 +1536,9 @@
 - After a pod hatches or a blob heals a brain, check both the kill total
   and the survivor's statistics. Reload the death and the offspring, then
   compare with a survivor who killed the pod before it hatched.
+- Resume a gasbag and a bomb carrier one second before they self-destruct.
+  Check gas or flash effects as well as the kill count. Use a real SUICIDE
+  gasbag for the range test. A tear gas drone has KAMIKAZE instead.
 - Deaths by fire, fields or another monster's blast have no player credit.
   Check saved mission targets against all creature deaths, not `kills`.
 - Put a rule that changes old results behind a campaign marker such as
