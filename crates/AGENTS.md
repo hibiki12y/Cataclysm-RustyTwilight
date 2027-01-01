@@ -60,6 +60,9 @@
 - Check `thread_local!` initializers with both the minimum and current Rust versions.
   Rust 1.75 accepts the macro's `const { ... }` form. Verify that turn overrides
   restore nested settings and leave batch workers and other threads unchanged.
+- Use the campaign's mount rotation for the vehicle, its decks, route planning and wrecks.
+  A diagonal shear must be undone in reverse order. Check the F-35 nose at 135 degrees,
+  the RV's outer corner at 45 degrees and an off-axis seat after reloading an older game.
 - When changing autopilot, check the boarded, nearby and remote cases after
   reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
 - With cruise on, `w` changes the target without advancing time. Replay

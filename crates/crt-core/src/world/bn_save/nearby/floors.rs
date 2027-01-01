@@ -318,7 +318,11 @@ impl BnSave {
                     i == 0 && self.includes_floors(),
                     "unexpected BN vehicle occupants"
                 );
-                record.validate(area, self.position.context("missing driver position")?)?;
+                record.validate(
+                    area,
+                    self.position.context("missing driver position")?,
+                    self.wave(),
+                )?;
             }
             if let Some(grab) = area.grab {
                 ensure!(

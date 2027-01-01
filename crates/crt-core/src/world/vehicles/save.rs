@@ -78,7 +78,14 @@ impl World<'_> {
         self.validate_pet_leashes(&mut cargo)?;
         self.validate_pet_bags(&mut cargo)?;
         self.validate_pet_armor(&mut cargo)?;
-        if let Some(state) = saved {
+        // Resolve even the first saved grab against this campaign's footprint.
+        // The wave belongs to the world and is not serialized per vehicle.
+        let mut restored = saved.cloned();
+        if let Some(state) = &mut restored {
+            let rotation = super::MountRotation::of(self.wave());
+            for v in &mut state.vehicles {
+                v.rotation = rotation;
+            }
             self.validate_vehicle_grab(state)?;
         }
         self.validate_mechs(&mut cargo)?;
@@ -105,32 +112,24 @@ impl World<'_> {
                 "invalid resident equipment"
             );
         }
-        let (Some(saved), Some(fleet)) = (saved, self.fleet.as_ref()) else {
+        let (Some(mut restored), Some(fleet)) = (restored, self.fleet.as_ref()) else {
             ensure!(
                 saved.is_none() && self.fleet.is_none() && self.items.cargo.len() == cargo.len(),
                 "vehicle rule mismatch"
             );
             return Ok(());
         };
-        let joined;
-        let saved = if saved.vehicles.iter().any(super::Vehicle::has_decks) {
-            let mut state = saved.clone();
-            state.join_decks();
-            joined = state;
-            &joined
-        } else {
-            saved
-        };
+        if restored.vehicles.iter().any(super::Vehicle::has_decks) {
+            restored.join_decks();
+        }
         // Recover saves produced while `stock_turrets` attached guns to broken
         // turrets (`hp == 0`, #484), validating each gun before discarding it.
-        let repaired;
-        let has_broken_turret = self.has_broken_stocked_turret(saved);
+        let has_broken_turret = self.has_broken_stocked_turret(&restored);
         let data_clone = has_broken_turret.then(|| fleet.data.clone());
-        let saved = if let Some(data) = data_clone {
-            let mut state = saved.clone();
+        if let Some(data) = data_clone {
             let mut to_discard = BTreeSet::new();
             let mut seen = BTreeSet::new();
-            for v in &mut state.vehicles {
+            for v in &mut restored.vehicles {
                 let manual_offsets: BTreeSet<[i16; 2]> = v
                     .parts
                     .iter()
@@ -182,11 +181,8 @@ impl World<'_> {
             for gun in to_discard {
                 self.discard_cargo_item(gun);
             }
-            repaired = state;
-            &repaired
-        } else {
-            saved
-        };
+        }
+        let saved = &restored;
         let fleet = self.fleet.as_ref().expect("enabled");
         let rides = self.in_wave(crate::world::gates::VEH_ACCESS_SEATS);
         // Who came from BN on an upper deck went back up before time passed.
@@ -651,14 +647,14 @@ impl World<'_> {
         }
         // Cargo can include a folded vehicle, whose volume comes from its
         // own saved mounts. Check sizes after resolving all package links.
-        let mut restored = saved.clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         for v in &mut restored.vehicles {
             v.sync_part_ids(&data);
         }
         self.fleet.as_mut().expect("enabled").state = restored;
-        let data = &self.fleet.as_ref().expect("enabled").data;
-        for v in &saved.vehicles {
+        let fleet = self.fleet.as_ref().expect("enabled");
+        let data = &fleet.data;
+        for v in &fleet.state.vehicles {
             if let Some(id) = v.folded_item {
                 ensure!(
                     self.folded_dimensions(id).is_some() || v.converts_to.is_some(),

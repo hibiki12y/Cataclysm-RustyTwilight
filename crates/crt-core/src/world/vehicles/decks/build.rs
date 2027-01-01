@@ -115,6 +115,7 @@ impl World<'_> {
         })?;
         let mut deck = Vehicle::new(0, "none", "", top.origin, top.facing);
         deck.zone = zone;
+        deck.rotation = top.rotation;
         deck.systems.deck = Some(super::Deck {
             base: top.base(),
             level,

@@ -77,6 +77,8 @@ mod refrigeration;
 pub(in crate::world) use refrigeration::HoldSnapshot;
 pub use refrigeration::{CargoHold, Cooling, CoolingUnit};
 mod riders;
+mod rotation;
+pub(crate) use rotation::MountRotation;
 mod save;
 mod seats;
 pub(super) use seats::RiderStep;
@@ -207,6 +209,9 @@ pub struct Vehicle {
     pub zone: String,
     pub origin: Point,
     pub facing: Direction,
+    /// Derived from the campaign wave before resolving any saved mount.
+    #[serde(skip)]
+    pub(super) rotation: MountRotation,
     /// Signed squares travelled by one driving action.
     pub speed: i8,
     pub engine_on: bool,
@@ -329,6 +334,7 @@ impl Vehicle {
     ) -> Self {
         Self {
             identity: None,
+            rotation: MountRotation::of(Some(crate::Wave::CURRENT)),
             id,
             prototype: prototype.into(),
             zone: zone.into(),
@@ -347,8 +353,8 @@ impl Vehicle {
             systems: VehicleSystems::default(),
         }
     }
-    pub fn position(&self, [x, y]: [i16; 2]) -> Option<Point> {
-        let (dx, dy) = turned([i32::from(x), i32::from(y)], self.facing);
+    pub fn position(&self, mount: [i16; 2]) -> Option<Point> {
+        let (dx, dy) = self.rotation.to_world(mount, self.facing);
         Some(Point {
             x: (i32::from(self.origin.x) + dx).try_into().ok()?,
             y: (i32::from(self.origin.y) + dy).try_into().ok()?,
@@ -360,9 +366,7 @@ impl Vehicle {
             i32::from(at.x) - i32::from(self.origin.x),
             i32::from(at.y) - i32::from(self.origin.y),
         ];
-        let k = FACINGS.iter().position(|&f| f == self.facing)?;
-        let (x, y) = turned(d, FACINGS[(8 - k) % 8]);
-        Some([x.try_into().ok()?, y.try_into().ok()?])
+        self.rotation.to_mount(d, self.facing)
     }
     /// Mapgen put several vehicles into each other. BN calls the result "Wreckage".
     pub fn is_wreck(&self) -> bool {
@@ -452,23 +456,6 @@ impl Vehicle {
             .map(|p| data.part_def(p))
             .filter(|d| d.flag_bits.has(PartFlags::CARGO))
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
-    }
-}
-/// Turn a mount by the facing. Each square ring advances by eighths, which unlike independent
-/// rounding of sin/cos is a bijection on integer mount points.
-pub(crate) fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
-    let r = x.abs().max(y.abs());
-    let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
-    use Direction::*;
-    match facing {
-        East => (x, y),
-        SouthEast => (a, b),
-        South => (-y, x),
-        SouthWest => (-b, a),
-        West => (-x, -y),
-        NorthWest => (-a, -b),
-        North => (y, -x),
-        NorthEast => (b, -a),
     }
 }
 /// Dry ground with a floor, for whoever cannot float. A driving vehicle asks
@@ -1113,6 +1100,7 @@ impl World<'_> {
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
         let mut vehicle = Vehicle::new(0, prototype, self.active_zone(), origin, facing);
+        vehicle.rotation = MountRotation::of(self.wave());
         ensure!(self.has_deck_room(&vehicle), "no room for the upper decks");
         self.furnish_mounts(&mut vehicle, &template.parts, fuel_pct)?;
         Ok(vehicle)

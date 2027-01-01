@@ -1,6 +1,6 @@
 //! What a vehicle is for a monster: which mount blocks, who rides on it, how
 //! heavy it is and how it moves one square without an engine.
-use super::{damage::Blow, turned, PartDefinition, Vehicle, VehiclePart, World};
+use super::{damage::Blow, PartDefinition, Vehicle, VehiclePart, World};
 use crate::{
     catalog::flags::PartFlags, random::Random, world::gates, DamageType, Direction, Point,
 };
@@ -40,7 +40,7 @@ impl Vehicle {
     /// Imported vehicles may have their mounts relative to another pivot, so
     /// the held square decides where the origin lies.
     pub(super) fn turn_about(&mut self, part: usize, facing: Direction, held: Point) -> Option<()> {
-        let (x, y) = turned(self.parts.get(part)?.offset.map(i32::from), facing);
+        let (x, y) = self.rotation.to_world(self.parts.get(part)?.offset, facing);
         self.origin = Point {
             x: (i32::from(held.x) - x).try_into().ok()?,
             y: (i32::from(held.y) - y).try_into().ok()?,
@@ -58,7 +58,7 @@ impl Vehicle {
         held: Point,
         at: Point,
     ) -> Option<[i16; 2]> {
-        let on = |offset: [i16; 2]| turned(offset.map(i32::from), facing);
+        let on = |offset: [i16; 2]| self.rotation.to_world(offset, facing);
         let pivot = on(self.parts.get(part)?.offset);
         let gap = (
             i32::from(at.x) - i32::from(held.x),

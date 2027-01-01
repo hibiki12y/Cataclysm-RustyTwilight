@@ -479,6 +479,7 @@ impl World<'_> {
             let mut deck = Vehicle {
                 zone,
                 identity: v.identity.clone(),
+                rotation: v.rotation,
                 ..Vehicle::new(0, &v.prototype, "", v.origin, v.facing)
             };
             let fuel = match finish {

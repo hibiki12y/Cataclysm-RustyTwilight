@@ -4,7 +4,7 @@ use super::super::{Abs, Inventory, Nearby, Point, SUB};
 use super::Parked;
 use crate::{
     map::conditions::TileState,
-    world::vehicles::{road, turned},
+    world::vehicles::{road, MountRotation},
     Map,
 };
 use anyhow::Result;
@@ -55,11 +55,12 @@ impl Parked {
     /// or west of the floor. Several parts can share a mount.
     fn footprint(&self, corner: Abs) -> HashSet<Abs> {
         let [x, y, z] = absolute(corner, self.origin);
+        let rotation = MountRotation::of(Some(crate::Wave::CURRENT));
         (z..)
             .zip(self.all_decks())
             .flat_map(|(z, deck)| {
                 deck.parts.iter().map(move |part| {
-                    let (dx, dy) = turned(part.offset.map(i32::from), deck.facing);
+                    let (dx, dy) = rotation.to_world(part.offset, deck.facing);
                     [x + dx, y + dy, z]
                 })
             })
