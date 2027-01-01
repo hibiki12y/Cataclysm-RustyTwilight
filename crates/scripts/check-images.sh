@@ -20,17 +20,21 @@ check_contexts() (
     probe=$(mktemp -d "$scratch/context.XXXXXXXX")
     trap 'rm -rf -- "$probe"' EXIT
     mkdir -p "$probe/web"/{crates/scripts/ci/node_modules,lang/po,lang/mo/ko/LC_MESSAGES,data/json} "$probe/gateway"
+    mkdir -p "$probe/web"/crates/crt/{data,src/web,tests,web/tests} "$probe/web"/crates/crt-core/examples
     cp .dockerignore "$probe/web/"
     cp docker/gateway/.dockerignore "$probe/gateway/"
     cd "$probe"
     touch web/{Cargo.toml,.env,crates/.env.local,crates/scripts/ci/node_modules/test.js,data/json/test.pem}
+    touch web/crates/{README.md,crt-core/examples/test.rs,crt/tests/test.rs,crt/web/tests/app.test.mjs}
+    touch web/crates/crt/{Cargo.toml,src/web/http.rs,data/relay.json,web/index.html}
     touch web/lang/po/{ko.po,cataclysm-bn.pot,ko.po.bak} web/lang/mo/ko/LC_MESSAGES/{cataclysm-bn.mo,test.mo}
     touch gateway/{go.mod,go.sum,main.go,.env,access.json,server.key}
     for context in web gateway; do
         printf 'FROM scratch\nCOPY . /\n' > "$context/Dockerfile"
         docker build --network none --output "type=local,dest=$context-files" "$context"
     done
-    diff -u <(printf '%s\n' Cargo.toml lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo lang/po/ko.po) \
+    diff -u <(printf '%s\n' Cargo.toml crates/crt/{Cargo.toml,data/relay.json,src/web/http.rs,web/index.html} \
+        lang/mo/ko/LC_MESSAGES/cataclysm-bn.mo lang/po/ko.po) \
         <(find web-files -type f -printf '%P\n' | LC_ALL=C sort)
     diff -u <(printf '%s\n' go.mod go.sum main.go) \
         <(find gateway-files -type f -printf '%P\n' | LC_ALL=C sort)
