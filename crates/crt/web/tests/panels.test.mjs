@@ -59,6 +59,28 @@ test('switching language updates toolbar names, tooltips and both states of safe
   }
 });
 
+test('only the sound panel reports noise or deafness, and its switch hides both', t => {
+  const { element, text } = withDocument(t);
+  for (const [language, label, deafLabel] of [['en', 'Sound:', 'Deaf!'], ['ko', '소리:', '귀먹음!']]) {
+    for (const sidebar_style of ['labels', 'classic', 'compact', 'narrow']) {
+      for (const deaf of [false, true]) {
+        for (const hidden of [false, true]) {
+          const els = { bnChar: element(), bnSound: element() };
+          const prefs = { language, sidebar_style, hidden_panels: { [sidebar_style]: hidden ? ['sound'] : [] } };
+          renderSidebar(els, { snapshot: { hud: { sound: 3, deaf } }, prefs });
+          assert.equal(text(els.bnChar).includes(label), false);
+          assert.equal(els.bnSound.hidden, hidden);
+          assert.equal(els.bnSound.children.length, 1);
+          const [name, value] = els.bnSound.children[0].children;
+          assert.equal(name.textContent, label);
+          assert.equal(value.textContent, deaf ? deafLabel : '3');
+          assert.ok(value.className.includes(deaf ? 'bn-fg-red' : 'bn-fg-yellow'));
+        }
+      }
+    }
+  }
+});
+
 test('the scenario compass uses the same directional sectors as nearby creatures', (t) => {
   const { element } = withDocument(t);
   const headings = kind => {
