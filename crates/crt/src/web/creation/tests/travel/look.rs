@@ -276,11 +276,22 @@ fn scenario_nearby_look_restores_the_filtered_list_and_its_original_cursor() {
     if frame(&game).list.unwrap().title == "Nearby items" {
         table.press(Input::Char('t'), &mut game);
     }
-    table.type_keys("/neighbor", &mut game);
+    let resident = frame(&game)
+        .list
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| matches!(Key::read(row.id), Some(Key::Npc(_))))
+        .expect("visible shelter resident");
+    let name = &resident.cells[1];
+    assert!(!name.is_empty());
+    table.type_keys(&format!("/{name}"), &mut game);
     table.press(Input::Enter, &mut game);
     let shown = frame(&game).list.unwrap();
     assert_eq!(shown.title, "Nearby creatures");
     let selected = shown.rows.iter().find(|r| r.selected).unwrap();
+    assert_eq!(selected.id, resident.id);
+    assert_eq!(&shown.filter, name);
     for fact in ["Wielding:", "Wearing:", "Is neutral."] {
         assert!(selected.detail.contains(fact), "{}", selected.detail);
     }
@@ -308,7 +319,7 @@ fn scenario_nearby_look_restores_the_filtered_list_and_its_original_cursor() {
     if frame(&game).list.unwrap().title == "Nearby items" {
         table.press(Input::Char('t'), &mut game);
     }
-    table.type_keys("/neighbor", &mut game);
+    table.type_keys(&format!("/{name}"), &mut game);
     table.press(Input::Enter, &mut game);
     let shown = frame(&game).list.unwrap();
     let show = shown
