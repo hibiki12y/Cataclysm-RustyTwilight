@@ -266,6 +266,8 @@ pub struct Transform {
     #[serde(skip)]
     pub message: Option<String>,
     #[serde(skip)]
+    pub message_context: Option<String>,
+    #[serde(skip)]
     pub need_charges_message: Option<String>,
     #[serde(skip)]
     pub need_fire_message: Option<String>,
@@ -610,6 +612,7 @@ impl Transform {
             need_dry: flag("need_dry")?,
             qualities: field(value, "qualities_needed")?.unwrap_or_default(),
             message: text(value, "msg"),
+            message_context: value["msg"]["ctxt"].as_str().map(str::to_owned),
             need_charges_message: text(value, "need_charges_msg"),
             need_fire_message: text(value, "need_fire_msg"),
         };
@@ -653,6 +656,7 @@ pub(crate) fn renamed(id: &str, action: &str) -> Option<Transform> {
         need_dry,
         qualities: BTreeMap::new(),
         message: None,
+        message_context: None,
         need_charges_message: None,
         need_fire_message: None,
     })

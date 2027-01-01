@@ -868,6 +868,121 @@ mod tests {
         assert_eq!(snapshot(&copy), snapshot(&played));
     }
 
+    /// A mod can give the same sentence different meanings when a tool opens
+    /// and closes. Use the menu twice and read both logs with the original names.
+    #[test]
+    fn transform_messages_use_the_mod_context_and_name_before_the_change() {
+        use crate::translate::Tongue;
+        use crt_core::{Catalog, MapSpec};
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        let data = DATA.get_or_init(|| {
+            Catalog::from_json(
+                r#"[
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"GENERIC","id":"closed","name":"folded fan","volume":"15 ml","weight":"5 g",
+                 "use_action":{"type":"transform","target":"open","menu_text":"Unfold",
+                    "msg":{"str":"You flip your %s.","ctxt":"open fan"}}},
+                {"type":"GENERIC","id":"open","copy-from":"closed","name":"open fan",
+                 "use_action":{"type":"transform","target":"closed","menu_text":"Fold",
+                    "msg":{"str":"You flip your %s.","ctxt":"close fan"}}}
+            ]"#,
+            )
+            .unwrap()
+        });
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        let fan = world
+            .give_starting_item(data.item_kind("closed").unwrap())
+            .unwrap();
+        let mut start = game(CampaignRules::default(), &[]).0.mission;
+        start.world = world;
+        let mut game = Session::new(start.clone());
+        let mut table = Table::new(&game);
+        let ko = Tongue::from_po(
+            "ko_KR",
+            r#"msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
+
+msgid "folded fan"
+msgstr "접힌 부채"
+
+msgid "open fan"
+msgstr "펼친 부채"
+
+msgctxt "open fan"
+msgid "You flip your %s."
+msgstr "%1$s를 펼칩니다."
+
+msgctxt "close fan"
+msgid "You flip your %s."
+msgstr "%s를 접습니다."
+"#,
+        );
+        let ja = Tongue::from_po(
+            "ja_JP",
+            r#"msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
+
+msgid "folded fan"
+msgstr "扇子"
+
+msgctxt "open fan"
+msgid "You flip your %s."
+msgstr "%sを開いた。"
+"#,
+        );
+        send(
+            &mut table,
+            json!({"cmd":"panel","id":"use-item"}),
+            &mut game,
+        );
+        for (korean, english, japanese) in [
+            (
+                "접힌 부채를 펼칩니다.",
+                "You flip your folded fan.",
+                "扇子を開いた。",
+            ),
+            (
+                "펼친 부채를 접습니다.",
+                "You flip your open fan.",
+                "You flip your open fan.",
+            ),
+        ] {
+            let row = row_of(&game, fan, "transform");
+            Tongue::with_message_korean(ko, || {
+                send(
+                    &mut table,
+                    json!({"cmd":"choose","panel":"use-item","row":row,"action":"."}),
+                    &mut game,
+                );
+            });
+            for (language, expected) in [
+                (ko, korean),
+                (ja, japanese),
+                (Language::Ko, english),
+                (Language::En, english),
+            ] {
+                let snapshot = Snapshot::new(&game, Status::default(), language);
+                assert_eq!(snapshot.messages.last().unwrap().text, expected);
+                for (cols, rows) in [(56, 21), (80, 24)] {
+                    let frame = View {
+                        language,
+                        color: false,
+                    }
+                    .frame(&game, cols, rows);
+                    assert!(frame.contains(expected), "{frame}");
+                }
+            }
+        }
+        send(&mut table, json!({"cmd":"back"}), &mut game);
+        let mut copy = Session::new(start);
+        copy.replay(game.commands()).unwrap();
+        assert_same(&game, &copy, "replay without a Korean catalog");
+    }
+
     /// Open the menu and expand a baton by JSON commands alone. The menu says
     /// what will happen, the notice says what did, and the save in between and
     /// the replay of the history end in the same game.

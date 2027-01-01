@@ -1234,7 +1234,7 @@ impl View {
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
         let faded = self.ended(game, since);
         let (mut wound, guard) = self.hurt(game);
-        let text = plain(&report.line(self.language));
+        let text = plain(&report.line(&game.world, self.language));
         let room = usize::from(cols).saturating_sub(1 + faded.width());
         let taken = game.world.damage_taken();
         if taken > 0 && text.width() + wound.width() + guard.width() > room {

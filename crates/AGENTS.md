@@ -1623,6 +1623,10 @@
   Set `CRT_PLAYWRIGHT_DIR` to a local Playwright package with installed browsers.
   Use the live Esc menu and F3 slot cards. A player's role badge is hidden.
   Verify that resuming an autosave preserves slot 1 until a manual save or load.
+- For a transform notice, save the original item and action key with static
+  fallback text. Resolve the translated message with its JSON context before
+  substituting the old item name. Compare saves from English and Korean
+  clients and open each in the other language.
 - Display translation (`crates/crt/src/translate.rs`, `view/names.rs`,
   `view/effects.rs`) is strictly view-layer and offline-only (reads local repo
   and mod `lang/` `.po`/`.mo` files; zero network requests). Never print raw

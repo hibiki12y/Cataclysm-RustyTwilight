@@ -89,9 +89,10 @@ impl View {
     pub(super) fn notice(&self, game: &Mission, notice: &Notice) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         match *notice {
-            Notice::Kept(ref message) => {
-                told(message.tone(), format!(" {}", message.text(self.language)))
-            }
+            Notice::Kept(ref message) => told(
+                message.tone(),
+                format!(" {}", message.display(&game.world, self.language)),
+            ),
             Notice::Saved => told(Tone::Good, tr(" 저장했습니다.", " Game saved.")),
             Notice::MaskPrepared { worn } => told(
                 Tone::Good,
