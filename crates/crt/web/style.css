@@ -3510,6 +3510,7 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 
 /* BN crafting keeps the two tab strips visible while recipes and their
    component alternatives scroll independently. */
+.recipe-header { flex-wrap: wrap; row-gap: 2px; }
 .recipe-header .modal-title { flex: 1 1 auto; }
 .recipe-header .modal-meta { flex: none; }
 .recipe-header .recipe-filter { color: var(--bn-lcyan); font-size: var(--t, 13px); }
@@ -3623,6 +3624,12 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 
 @media (pointer: coarse) {
   .recipe-tab, .recipe-filter, .recipe-list .screen-row, .recipe-start { min-height: 36px; }
+}
+
+/* Keep one recipe row between the two tab strips and the command bar. */
+@media (max-height: 400px) {
+  .recipe-tabs { padding-block: 0; }
+  .viewport-modal:has(> .recipe-tabs) .scenario-controls { max-height: 38px; }
 }
 
 /* Scenario inventory. The keyboard cursor determines both the visible page
@@ -4565,32 +4572,31 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
     position: absolute; inset: 0 auto 0 50%; transform: translateX(-50%);
     width: min(max(80ch, 66.7vw), calc(100% - 16px));
   }
-  .viewport-modal > .recipe-categories, .viewport-modal > .construction-tabs {
-    gap: 2ch; padding: 0 2ch; border-bottom: 1px solid var(--bn-gray); scrollbar-width: none;
+  /* The speed and hidden count vary with the current recipe and language.
+     Give them a row of their own so all category tabs keep their full width. */
+  .viewport-modal:has(> .recipe-tabs) > .recipe-header {
+    gap: 2px 1ch; padding: 0 1ch; min-height: 24px; border: 0;
   }
-  .viewport-modal > .construction-tabs {
-    gap: 1ch; padding: 0 1ch; scrollbar-width: thin;
+  .viewport-modal > .recipe-categories {
+    gap: 1ch; padding: 0 1ch; scrollbar-width: none; border-bottom: 1px solid var(--bn-gray);
   }
-  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
-    position: absolute; top: 8px; right: 1ch; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
-  }
-  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) .modal-title { display: none; }
-  /* The filter counter stands beside the tabs; the hidden-recipe line spans row 2 (.recipe-subcategories margin-right: 39ch). */
-  .viewport-modal:has(> .recipe-categories) { --header: 22ch; }
   .viewport-modal:has(> .construction-tabs) { --header: 32ch; }
-  .viewport-modal > .recipe-categories { gap: 1ch; padding: 0 1ch; }
-  .viewport-modal > :is(.recipe-categories, .construction-tabs) { margin-right: calc(var(--header) + 1ch); border-right: 1px solid var(--bn-dgray); }
-  .viewport-modal > .modal-header:is(:has(~ .recipe-tabs), :has(~ .construction-tabs)) {
-    right: 4px; width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
+  .viewport-modal > .construction-tabs {
+    gap: 1ch; padding: 0 1ch; scrollbar-width: thin; border-bottom: 1px solid var(--bn-gray);
+    margin-right: calc(var(--header) + 1ch); border-right: 1px solid var(--bn-dgray);
   }
-  .recipe-hidden { position: absolute; top: 24px; right: 0; white-space: nowrap; padding: 0 1ch; line-height: 16px; background: var(--bn-black); }
+  .viewport-modal > .modal-header:has(~ .construction-tabs) {
+    position: absolute; top: 8px; right: 4px; z-index: 2; margin: 0; padding: 0 1ch; border: 0; min-height: 0; background: var(--bn-black);
+    width: var(--header); height: 25px; justify-content: flex-end; border-bottom: 1px solid var(--bn-gray);
+  }
+  .viewport-modal > .modal-header:has(~ .construction-tabs) .modal-title { display: none; }
   .recipe-categories .recipe-tab, .construction-tab {
     position: relative; overflow: visible; min-height: 24px; padding: 0 0.5ch; border: 1px solid var(--bn-gray); border-bottom: 0; font-weight: 400;
   }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true] { background: var(--bn-select); color: var(--bn-white); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::before { content: "<"; position: absolute; right: calc(100% + 1px); background: var(--bn-select); }
   :is(.recipe-categories .recipe-tab, .construction-tab)[aria-pressed=true]::after { content: ">"; position: absolute; left: calc(100% + 1px); background: var(--bn-select); }
-  .recipe-subcategories { gap: 0.5ch; margin-right: 39ch; padding: 0 0.5ch; border: 0; }
+  .recipe-subcategories { gap: 0.5ch; padding: 0 0.5ch; border: 0; }
   .recipe-subcategories .recipe-tab { padding: 0 0.5ch; }
   .recipe-subcategories .recipe-tab[aria-pressed=true] { background: var(--bn-select); color: var(--bn-white); box-shadow: none; }
   :is(.recipe-list, .construction-projects) .screen-row { min-height: 16px; padding-block: 0; line-height: 16px; }

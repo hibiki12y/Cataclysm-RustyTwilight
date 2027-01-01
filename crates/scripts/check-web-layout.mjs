@@ -11,8 +11,9 @@ const phone = { width: 320, height: 568 };
 const desk = { width: 1280, height: 800 };
 
 /** Give `exercise` the page of a new game with the default character. */
-async function game(browser, dir, view, exercise) {
+async function game(browser, dir, view, exercise, mods) {
   const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', '42', '--save', join(dir, 'game.json')];
+  if (mods) args.push('--mods', mods);
   await withServer(browser, dir, args, async ({ context, origin }) => {
     const page = await context.newPage();
     const errors = [];
@@ -97,10 +98,29 @@ async function pauseAboveDock(browser, dir) {
   });
 }
 
-/// What: the counter and the speed of the building and crafting windows never
-/// cover a tab, and the chosen tab is always in sight. Why: they stand in the
-/// row of the tabs, and English has the longer names. How: go through all tabs
-/// and compare the box of the row with the box of the header.
+// Check the actual controls. A fixed header box could stay clear of the
+// strip while its filter and speed overflowed onto the last category.
+async function checkRecipeTabs(page) {
+  const covered = await page.locator('#screen-modal').evaluate(async modal => {
+    await document.fonts.ready;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const categories = innerWidth >= 1280 ? '.recipe-categories button' : '.recipe-categories [aria-pressed=true]';
+    const nodes = modal.querySelectorAll(categories + ', .recipe-subcategories [aria-pressed=true], ' +
+      '.recipe-header > :is(.recipe-filter, .pace, .recipe-hidden, .modal-meta)');
+    return [...nodes].filter(node => {
+      const box = node.getBoundingClientRect();
+      const row = (node.closest('.recipe-tabs') ?? modal).getBoundingClientRect();
+      if (!box.width || !box.height || box.left < row.left - 1 || box.right > row.right + 1 ||
+          box.top < row.top - 1 || box.bottom > row.bottom + 1) return true;
+      return [0.1, 0.5, 0.9].some(f =>
+        !node.contains(document.elementFromPoint(box.x + f * box.width, box.y + box.height / 2)));
+    }).map(node => node.textContent);
+  });
+  assert.deepEqual(covered, [], 'covered crafting controls at ' + page.viewportSize().width);
+}
+
+/// Cycle all unmodded tabs. Construction puts the counter beside the strip,
+/// while crafting shares the header row between the filter and speed.
 async function tabsBesideHeader(browser, dir) {
   await game(browser, dir, desk, async page => {
     for (const lang of ['ko', 'en']) {
@@ -110,6 +130,7 @@ async function tabsBesideHeader(browser, dir) {
         const tabs = page.locator(name);
         await tabs.waitFor();
         const count = await tabs.locator('button').count();
+        if (key === '&') assert.equal(count, 9);
         for (let i = 0; i < count; i++) {
           const place = await tabs.evaluate(row => {
             const box = node => { const { left, right } = node.getBoundingClientRect(); return { left, right }; };
@@ -118,7 +139,8 @@ async function tabsBesideHeader(browser, dir) {
               header: box(row.parentElement.querySelector('.modal-header')) };
           });
           const said = lang + ' ' + JSON.stringify(place);
-          assert(place.row.right <= place.header.left + 1, said);
+          if (key === '&') await checkRecipeTabs(page);
+          else assert(place.row.right <= place.header.left + 1, said);
           assert(place.chosen.left >= place.row.left - 1 && place.chosen.right <= place.row.right + 1, said);
           await page.keyboard.press('Tab');
           await page.waitForFunction(([name, old]) =>
@@ -129,6 +151,40 @@ async function tabsBesideHeader(browser, dir) {
       }
     }
   });
+}
+
+/// Arcana adds a tenth category. Click it after a recipe adds its speed
+/// label, rotate the phone with it selected and open the actual filter.
+async function modRecipeTabs(browser, dir) {
+  await game(browser, dir, desk, async page => {
+    const tabs = page.locator('.recipe-categories button');
+    const filter = page.locator('.recipe-filter');
+    for (const lang of ['en', 'ko']) {
+      await page.setViewportSize(desk);
+      await language(page, lang);
+      await page.keyboard.press('&');
+      await tabs.first().waitFor();
+      assert.equal(await tabs.count(), 10);
+      assert.match(await tabs.last().textContent(), lang === 'en' ? /^ARCANA/ : /^신비학/);
+      await checkRecipeTabs(page);
+      await tabs.nth(1).click();
+      await page.locator('.recipe-categories button:nth-child(2)[aria-pressed=true]').waitFor();
+      await page.locator('.recipe-header .pace').waitFor();
+      await checkRecipeTabs(page);
+      await tabs.last().click();
+      await page.locator('.recipe-categories button:last-child[aria-pressed=true]').waitFor();
+      for (const size of [desk, { width: 1100, height: 521 }, phone, { width: 568, height: 300 }]) {
+        await page.setViewportSize(size);
+        await checkRecipeTabs(page);
+      }
+      await filter.click();
+      await page.locator('.recipe-search').waitFor();
+      await page.keyboard.press('Escape');
+      await filter.waitFor();
+      await page.keyboard.press('Escape');
+      await tabs.first().waitFor({ state: 'detached' });
+    }
+  }, 'bn,Arcana');
 }
 
 /// What: every sidebar layout fits its column. Why: compact and narrow labels
@@ -314,7 +370,7 @@ async function liveGamesOnPhone(browser, dir) {
   });
 }
 
-const checks = [newestMessage, pauseAboveDock, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyMenuPosition, guestMenuPosition, lobbyRefusal, liveGamesOnPhone];
+const checks = [newestMessage, pauseAboveDock, tabsBesideHeader, modRecipeTabs, languageInWindows, languageInQuestion, sidebarLayouts, lobbyMenuPosition, guestMenuPosition, lobbyRefusal, liveGamesOnPhone];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));

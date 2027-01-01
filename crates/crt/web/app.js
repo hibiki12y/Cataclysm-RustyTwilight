@@ -3127,6 +3127,12 @@ window.addEventListener('resize', () => {
     els.listModal?.querySelector(':scope[data-nearby="true"] .list-row.selected, .vehicle-mount.selected') ??
     (!els.screenModal?.hidden ? els.screenModal?.querySelector('.cs-box.cs-focused [aria-current="true"]') : null);
   selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  // Each crafting strip scrolls independently when a phone rotates.
+  if (snapshot?.mode === 'crafting' && !els.screenModal.hidden) {
+    for (const tab of els.screenModal.querySelectorAll('.recipe-tabs [aria-pressed="true"]')) {
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
 });
 
 if (typeof ResizeObserver === 'function') {
