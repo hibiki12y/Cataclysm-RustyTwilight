@@ -84,9 +84,22 @@ fn go_on(game: &mut Session, paused: &Paused, answer: Answer, budget: u32) -> Re
         };
         return begin(game, job.id, order, budget);
     }
-    run(game, job, &order.target, |world| {
-        world.continue_work(budget)
-    })
+    run(game, job, &order.target, |world| resume(world, budget))
+}
+
+/// A cut is lost as soon as time passes on anything else. Its start therefore
+/// measures the whole salvage, even across questions and automatic retries.
+/// Other jobs can wait in the backlog, so keep their command time.
+fn resume(world: &mut World, budget: u32) -> Result<WorkReport> {
+    let cut = world
+        .current_work()
+        .filter(|work| matches!(work.job.as_str(), "cut_up" | "cut_up_all"))
+        .map(|work| work.started);
+    let mut report = world.continue_work(budget)?;
+    if let Some(start) = cut.filter(|_| report.end == WorkEnd::Finished) {
+        report.moves = u32::try_from(world.elapsed_moves() - start).unwrap_or(u32::MAX);
+    }
+    Ok(report)
 }
 
 fn ground<'a>(world: &'a World, p: Point) -> Option<(&'a str, Option<&'a str>)> {
@@ -162,7 +175,7 @@ pub(crate) fn proceed(game: &mut Session) -> Result<bool> {
     let work = game.mission.world.current_work();
     let work = work.context("no paused work")?.clone();
     let job = Job::named(&work.job).context("unknown job")?;
-    let act = |world: &mut World| world.continue_work(u32::MAX);
+    let act = |world: &mut World| resume(world, u32::MAX);
     carry_out(game, job, &work.order.target, act)
 }
 
