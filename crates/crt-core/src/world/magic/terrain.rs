@@ -228,6 +228,24 @@ impl<'a> World<'a> {
         true
     }
 
+    /// Each transformation scans the map from the start. The next
+    /// effect may return to an earlier tile or change the same tile again.
+    fn ordered_alterations(&self, first: &Alteration, next: &Alteration) -> bool {
+        if first.at != next.at {
+            return first.at < next.at;
+        }
+        if first.spell == next.spell || !self.in_wave(crate::gates::ITEMS_SPELL_TARGETS) {
+            return (first.tile.y, first.tile.x) < (next.tile.y, next.tile.x);
+        }
+        // A second scan in the same cast must follow the item's declaration.
+        first.center == next.center
+            && self.item_spell_sources().any(|(spell, _)| {
+                let children = spell.rules.iter().flat_map(|r| &r.followups);
+                let mut sequence = std::iter::once(&spell.id).chain(children.map(|step| &step.id));
+                sequence.any(|id| id == &first.spell) && sequence.any(|id| id == &next.spell)
+            })
+    }
+
     pub(in crate::world) fn restore_spell_terrain(
         &self,
         id: &str,
@@ -243,13 +261,12 @@ impl<'a> World<'a> {
         );
         let mut previous = None;
         for change in changes {
-            let key = (change.at, change.tile.y, change.tile.x);
             ensure!(
-                previous.map_or(true, |p| p < key),
+                previous.map_or(true, |p| self.ordered_alterations(p, change)),
                 "invalid terrain spell history"
             );
             self.replay_alteration(change, map, paused)?;
-            previous = Some(key);
+            previous = Some(change);
         }
         Ok(())
     }
