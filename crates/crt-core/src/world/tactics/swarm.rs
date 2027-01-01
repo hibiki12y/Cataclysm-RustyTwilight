@@ -14,6 +14,7 @@ use crate::{
     world::{
         actor_state::Slot,
         combat::Target,
+        death::KillCredit,
         gates,
         lifecycle::{BirthCause, Newborn, Side},
     },
@@ -162,6 +163,17 @@ impl World<'_> {
                 }
             }
         }
+    }
+
+    /// BN's formblob and leech_spawner spend the creature's own life.
+    /// Older replays awarded that death to the survivor.
+    fn swarm_sacrifice(&mut self, index: usize) {
+        let credit = if self.in_wave(gates::COMBAT_SWARM_SACRIFICE) {
+            KillCredit::Other
+        } else {
+            KillCredit::Survivor
+        };
+        self.apply_monster_hit(index, u32::from(self.zombies[index].hp), credit);
     }
 
     fn zone_monster_cap(&self) -> usize {
@@ -337,7 +349,7 @@ pub(in crate::world) static FORMBLOB: NamedAttack = NamedAttack {
                             if brain_hp < brain_max / 2 {
                                 world.zombies[other].hp =
                                     brain_hp.saturating_add(my_speed).min(brain_max);
-                                world.kill_monster(i);
+                                world.swarm_sacrifice(i);
                                 return Performed::Yes;
                             }
                             continue;
@@ -724,7 +736,7 @@ pub(in crate::world) static LEECH_SPAWNER: NamedAttack = NamedAttack {
         }
         if !is_queen {
             if let Some(me) = find_actor(world, turn.slot) {
-                world.kill_monster(me);
+                world.swarm_sacrifice(me);
             }
         }
         if spawned > 0 || !is_queen {
@@ -943,6 +955,61 @@ mod tests {
         copy
     }
 
+    const POD: &str = "mon_leech_pod_cluster";
+
+    fn ready_pod(wave: Wave) -> World<'static> {
+        let mut world = arena_of(wave, 12, 12);
+        world.enable_monster_tactics().unwrap();
+        world
+            .enable_senses(Calendar::new(0, 12, 14).unwrap())
+            .unwrap();
+        world.spawn_monster(Point { x: 5, y: 5 }, POD).unwrap();
+        world.set_attack_wait(world.zombies[0].slot(), "LEECH_SPAWNER", 0, 0);
+        world
+    }
+
+    /// A pod spends its own life, so waiting must leave both kill counts
+    /// alone. Replay the hatch from a checkpoint under each release's rules.
+    #[test]
+    fn a_hatching_pod_is_not_a_survivor_kill() {
+        for (wave, credit) in [
+            (Wave::CURRENT, 0),
+            (Wave::of_release("0.275.0").unwrap(), 1),
+        ] {
+            let mut world = ready_pod(wave);
+            let mut replay = restore_from(ready_pod(wave), &world);
+            for game in [&mut world, &mut replay] {
+                assert_eq!(game.apply(crate::Action::Wait), crate::Outcome::Waited);
+                assert!(!game.monsters().is_empty());
+                assert!(game
+                    .monsters()
+                    .iter()
+                    .all(|m| matches!(m.kind.id(), LEECH_DRONE | LEECH_RUNNER)));
+                assert_eq!(game.creature_deaths(), 1);
+                assert_eq!(game.corpses().next().unwrap().monster, POD);
+                assert_eq!(game.kills(), credit);
+                assert_eq!(game.survivor_kills(), u64::from(credit));
+            }
+            let restored = restore_from(ready_pod(wave), &world);
+            let snapshot = |w: &World<'_>| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            assert_eq!(snapshot(&restored), snapshot(&replay));
+        }
+    }
+
+    /// A strike that kills a pod before it hatches still belongs to the
+    /// survivor. Verify the total and the species in the restored ledger.
+    #[test]
+    fn striking_a_pod_still_counts_as_a_kill() {
+        let mut world = ready_pod(Wave::CURRENT);
+        assert_eq!(world.finish_strike(0, 40), crate::Outcome::Killed);
+        let restored = restore_from(ready_pod(Wave::CURRENT), &world);
+        assert_eq!(restored.kills(), 1);
+        assert_eq!(
+            restored.statistics().unwrap().kills().collect::<Vec<_>>(),
+            [(POD, 1)]
+        );
+    }
+
     /// Checks: `FORMBLOB` (speed feed, morph, brain heal + sacrifice removal),
     /// `CALLBLOBS`, and `BRAINBLOB` death release all survive snapshot/restore.
     #[test]
@@ -1004,6 +1071,8 @@ mod tests {
             Performed::Yes
         );
         assert!(w.zombies.len() < before);
+        assert_eq!(w.kills(), 0);
+        assert_eq!(w.survivor_kills(), 0);
         assert!(w.zombies.iter().all(|m| m.hp > 0));
         let brain_i = w.monster_index(brain_slot).unwrap();
         assert!(w.zombies[brain_i].hp > 10);

@@ -191,6 +191,7 @@ pub const COMBAT_STEALTH_AND_GLOW: u16 = 3; // C11, C30
 pub const COMBAT_STRANGE_TRAPS: u16 = 3; // C16
 pub const COMBAT_SUPPORT_ATTACKS: u16 = 3; // C10
 pub const COMBAT_SWARM_ATTACKS: u16 = 3; // C03, C10
+pub const COMBAT_SWARM_SACRIFICE: u16 = OPEN; // #379 pods and blobs that sacrifice themselves give no kill credit
 pub const COMBAT_RATKING_CURSE: u16 = 55; // RATKING applies 3m rat effect within 10 tiles and clears on death (#493)
 pub const COMBAT_TEMPLE_TRAPS: u16 = 3; // C16
 pub const COMBAT_TIMED_SUMMONS: u16 = 3; // C06, C09
