@@ -124,6 +124,9 @@
   Keep new-rule tests on the current map. In the Korean browser tests,
   seed 181 has the east curtain and a resident northwest. Step south,
   open the curtain and window, and climb northeast before heading east.
+  In English Play Now, seed 214 starts on an empty floor with the curtain
+  east and the resident southwest. Check both ends of the last nearby item
+  row for touch input after rotating the phone.
   Count the four nail charges, take two and verify the two left after saving.
   Delay the reply to Apply in the pickup quantity dialog. Press Enter,
   Escape and Down once its controls are disabled. Only the quantity command

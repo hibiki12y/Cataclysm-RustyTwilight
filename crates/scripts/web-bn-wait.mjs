@@ -1,4 +1,4 @@
-// The seed 42 evacuee carries an alarm clock. Run after the other shelter
+// The Play Now evacuee carries an alarm clock. Run after the other shelter
 // checks because these choices advance the clock through real world turns.
 import assert from 'node:assert/strict';
 import { waitFor } from './web-browser.mjs';

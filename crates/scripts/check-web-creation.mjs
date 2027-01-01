@@ -719,8 +719,8 @@ async function checkShelter(page, messages, initial) {
   await checkBnTravel(page, messages);
 }
 
-// The east window at this shelter has closed curtains. The bench and
-// resident give e more than one candidate. The floor initially has no loot.
+// Seed 214 puts an empty floor beside the east window. The curtains
+// and southwest resident give e more than one candidate.
 async function checkShelterInteractions(page, messages) {
   const current = () => messages.at(-1).snapshot;
   const start = current();
@@ -882,9 +882,10 @@ async function checkShelterInteractions(page, messages) {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = button.getBoundingClientRect();
       const bounds = button.parentElement.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
       return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
-        button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    }), 'selected V row outside the list at ' + page.viewportSize().width);
+        [0.1, 0.5, 0.9].every(f => button.contains(document.elementFromPoint(rect.x + rect.width * f, y)));
+    }), 'selected V row clipped or covered at ' + page.viewportSize().width);
   };
   for (const size of [{ width: 320, height: 568 }, { width: 568, height: 300 }, originalSize]) {
     await page.setViewportSize(size);
@@ -1136,7 +1137,8 @@ async function checkNearbyPlaces(page, messages, step) {
 async function playNow(browser, dir) {
   for (const [key, scenario] of [['d', 'evacuee'], ['o', 'alone']]) {
     const save = join(dir, key + '.json');
-    const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', '42', '--save', save];
+    const worldSeed = key === 'd' ? '214' : '42';
+    const args = ['--web', '127.0.0.1:0', '--lang', 'en', '--seed', worldSeed, '--save', save];
     const auto = join(dir, automatic);
     if (key === 'o') args.push('--autosave', auto);
     await withServer(browser, dir, args, async ({ context, origin, stop }) => {
@@ -1171,7 +1173,7 @@ async function playNow(browser, dir) {
       const { character, seed } = starts[0];
       assert.equal(character.scenario, scenario);
       if (key === 'd') assert.equal(character.location, 'sloc_shelter');
-      assert.equal(seed, '42');
+      assert.equal(seed, worldSeed);
       if (key === 'o') {
         await page.locator('.cg-feedback.cg-bad').filter({ hasText: 'Could not save' }).waitFor();
         assert(!existsSync(save));
@@ -1193,7 +1195,8 @@ async function playNow(browser, dir) {
       if (key === 'd') {
         const restored = load(save);
         assert.equal(restored.pickup, 'manual');
-        assert.equal(restored.actions.match(/pickup-rules/g)?.length, 11);
+        // Include both mode taps, both scope changes and the final column edit.
+        assert.equal(restored.actions.match(/\{pickup-rules:/g)?.length, 15);
         assert.doesNotMatch(restored.actions, /nearby-(high|low)/);
         assert.equal(restored.state.scenario_controls?.nearby_high, undefined);
         assert.equal(restored.state.scenario_controls?.nearby_low, undefined);
