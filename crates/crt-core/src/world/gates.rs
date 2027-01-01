@@ -84,9 +84,10 @@
 // Release 0.281.0 ended at e9783d16b5dfebd8ad6a60af62d3cf438958d860.
 // Release 0.282.0 ended at 92c1929b24dd99a7dc112a435c821ef68f2abb1d.
 // Release 0.283.0 ended at ed1616f1c0d3a495259c7329bc6f329ec4ecc210.
+// Release 0.284.0 ended at a5b06fa98ac3381f69cd3fecba79fff5c27df9cd.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 77;
+pub const OPEN: u16 = 78;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -335,7 +336,7 @@ pub const MISC_SCORES_MEMORIAL: u16 = 3; // X01
 pub const MISC_STATISTICS_EVENTS: u16 = 3; // X01
 pub const MISC_STATISTICS_GOALS: u16 = 3; // X01
 pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
-pub const PAINTER_SETTINGS: u16 = OPEN; // X02
+pub const PAINTER_SETTINGS: u16 = 77; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
