@@ -20,6 +20,38 @@ use crate::controls::Session;
 use crate::mission::Mission;
 
 impl Language {
+    /// One line per group so the recipe editor can keep live results on a
+    /// 56-column screen. The web client wraps the same groups on phones.
+    fn recipe_filter_help(self) -> &'static [&'static str] {
+        if self.korean() {
+            &[
+                "완성품 이름 검색   , 조건 추가   - 제외",
+                "= > < >= <=   dt>15   s:재봉<6,Q:절단>=1",
+                "c:재료   t:도구   b:부산물   d:완성품 설명",
+                "Q:필요한 도구 기능   q:완성품의 기능",
+                "s:관련 기술   p:주 기술",
+                "m:예 배운 제작법   r:예 분해 가능   (예/아니요)",
+                "피해   dt 합계   db 타격   dc 절단   dp 관통",
+                "방어   pb 타격   pc 절단   pbl 총탄",
+                "방어   pa 산성   pf 화염   pe 환경",
+                "w 보온   st 수납 (L)   en 방해도",
+            ]
+        } else {
+            &[
+                "Search by result name   , combine   - exclude",
+                "= > < >= <=   dt>15   s:tailoring<6,Q:cutting>=1",
+                "c:component   t:tool   b:byproduct   d:description",
+                "Q:required quality   q:result quality",
+                "s:any skill   p:primary skill",
+                "m:yes memorized   r:yes reversible   (yes/no)",
+                "Damage   dt total   db bash   dc cut   dp pierce",
+                "Protection   pb bash   pc cut   pbl ballistic",
+                "Protection   pa acid   pf fire   pe environmental",
+                "w warmth   st storage (L)   en encumbrance",
+            ]
+        }
+    }
+
     fn product<'a>(self, mission: &'a Mission, recipe: &'a Recipe) -> &'a str {
         self.result_name(&mission.world, recipe)
     }
@@ -599,7 +631,15 @@ impl View {
         ];
         // Four list entries and three requirement rows fit in 56 x 21. The
         // line about speed takes the place of one entry.
-        let fixed = if world.in_wave(2) { 18 } else { 17 };
+        let help = (menu.browsing() && menu.editing).then(|| self.language.recipe_filter_help());
+        let fixed = if let Some(help) = help {
+            // Header, prompt and rules take seven lines, then Enter/Esc.
+            8 + help.len() as u16
+        } else if world.in_wave(2) {
+            18
+        } else {
+            17
+        };
         let page = usize::from(rows.saturating_sub(fixed)).max(1);
         let start = cursor / page * page;
         // The book that explains a recipe the survivor does not know.
@@ -661,6 +701,14 @@ impl View {
             }
         }
         lines.push(rule.clone());
+        if let Some(help) = help {
+            lines.extend(help.iter().map(|s| line(s)));
+            lines.push(self.paint(
+                AMBER,
+                line(tr("Enter 검색   Esc 취소", "Enter Search   Esc Cancel")),
+            ));
+            return lines;
+        }
         if let Some(recipe) = selected {
             let data = world.map().catalog();
             let amount = recipe
@@ -759,16 +807,7 @@ impl View {
             }
         }
         lines.push(rule);
-        if menu.browsing() && menu.editing {
-            lines.push(line(tr(
-                "재료 c:   도구 t:   기술 s:   제외 -",
-                "Part c:   Tool t:   Skill s:   Exclude -",
-            )));
-            lines.push(line(tr(
-                "Enter 검색   Esc 취소",
-                "Enter Search   Esc Cancel",
-            )));
-        } else if menu.browsing() {
+        if menu.browsing() {
             lines.push(self.paint(
                 AMBER,
                 line(tr(

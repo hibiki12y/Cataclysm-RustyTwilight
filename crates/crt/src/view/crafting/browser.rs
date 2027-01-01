@@ -211,6 +211,8 @@ pub(crate) struct RecipeSheet {
     subcategories: Vec<RecipeTab>,
     personal: bool,
     filter: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter_help: Option<&'static [&'static str]>,
     show_all: bool,
     batch: bool,
     result: bool,
@@ -583,6 +585,7 @@ impl View {
             subcategories,
             personal,
             filter: menu.filter.clone(),
+            filter_help: menu.editing.then(|| lang.recipe_filter_help()),
             show_all: menu.shows_unavailable(),
             batch,
             result: menu.inspecting_result(),

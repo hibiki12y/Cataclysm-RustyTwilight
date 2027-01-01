@@ -604,6 +604,19 @@ test('Esc exposes rule managers before saving and never runs game commands for a
   assert(watch.some(row => row.key === '2' && !row.disabled));
 });
 
+// The recipe prompt shares its syntax with the native clients. Preserve
+// both lines verbatim, including the two meanings of Q and the operators.
+test('the recipe editor reads all filter help from the active sheet', t => {
+  const { element, text } = withDocument(t);
+  const help = ['Q:required quality  q:result quality', 's:재봉<6,Q:절단>=1'];
+  const recipes = { tabs: [], subcategories: [], rows: [], filter: '', total: 0, filter_help: help };
+  for (const editing of [true, false]) {
+    const modal = element();
+    renderScreenModal(modal, { mode: 'crafting', map: false, editing, recipes }, 'player', 'en', {});
+    for (const line of help) assert.equal(text(modal).includes(line), editing);
+  }
+});
+
 test('crafting separates selection from confirmation and locks stale picks in a filter or watch view', t => {
   const { element, text } = withDocument(t);
   const chosen = [];

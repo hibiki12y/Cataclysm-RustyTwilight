@@ -256,6 +256,81 @@ msgstr \"こんにちは、奥様。どのようなご用件ですか？\"
     )
 }
 
+/// The shelter recipe editor used to list only a few prefixes. Compare
+/// the entire web guide with both terminal sizes and try its example.
+#[test]
+fn recipe_filter_help_covers_the_search_syntax() {
+    use crate::client::{
+        tests::{shelter, Table},
+        Command, Input,
+    };
+
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    desk.done(Command::Action { id: "craft".into() }, &mut game);
+    for language in [
+        Language::En,
+        Language::Ko,
+        cjk_fixture_ko(),
+        cjk_fixture_ja(),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let sheet = |game: &Session| serde_json::to_value(view.recipe_sheet(game)).unwrap();
+        assert!(sheet(&game)["filter_help"].is_null());
+        desk.press(Input::Char('/'), &mut game);
+        let example = language.text("s:재봉<6,Q:절단>=1", "s:tailoring<6,Q:cutting>=1");
+        let help: Vec<String> = serde_json::from_value(sheet(&game)["filter_help"].take()).unwrap();
+        let text = help.join(" ");
+        for key in "c t b d Q q s p m r".split_whitespace() {
+            assert!(text.contains(&format!("{key}:")), "{key}: {text}");
+        }
+        for key in "dt db dc dp pb pc pbl pa pf pe w st en".split_whitespace() {
+            assert!(
+                text.split_whitespace().any(|word| word == key),
+                "{key}: {text}"
+            );
+        }
+        for part in [
+            "= > < >= <=",
+            "dt>15",
+            example,
+            language.text("- 제외", "- exclude"),
+            language.text("수납 (L)", "storage (L)"),
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        desk.done(
+            Command::Text {
+                text: example.into(),
+            },
+            &mut game,
+        );
+        assert!(game
+            .crafting
+            .display_rows(&game)
+            .iter()
+            .any(|r| r.id == "sheet"));
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = assert_frame_fits(&game, language, cols, rows);
+            for line in &help {
+                assert!(frame.contains(line), "{line}\n{frame}");
+            }
+            assert!(
+                frame.contains(language.text("Esc 취소", "Esc Cancel")),
+                "{frame}"
+            );
+        }
+        desk.press(Input::Esc, &mut game);
+        assert!(sheet(&game)["filter_help"].is_null());
+        assert!(game.crafting.filter.is_empty());
+    }
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
 /// What: repo PO/MO files (`data/mods/Arcana_BN/lang/ko.{po,mo}`) and fixture
 /// `ko_KR`/`ja_JP` PO catalogs localize items (with `msgctxt` & plurals),
 /// monsters, traits/mutations (+ descriptions), bionics (+ descriptions),

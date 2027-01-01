@@ -309,6 +309,9 @@
   At 1280×800 check all crafting tabs with and without Arcana. Select a
   recipe to show its speed and check the actual filter and counters in both
   languages. Rotate a phone with the last category selected and open Filter.
+  Keep the crafting filter guide in sync with the parser. Test its examples
+  through the editor. At 568×300 scroll to the last hint with room left for
+  the live results, then cancel and check the previous filter.
 - Check the basket, name editor and Close button on both phone layouts in
   `crates/scripts/web-bn-vehicle-layout.mjs`. Keep its routed assets in sync
   with the app imports. The direction pad must return on the map.

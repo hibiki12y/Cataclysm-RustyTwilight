@@ -3564,6 +3564,21 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   overflow-wrap: anywhere;
 }
 
+/* Keep the editor and live matches visible on a short phone. */
+.recipe-filter-help {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 50ch), 1fr));
+  gap: 2px 1ch;
+  max-height: 32%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  line-height: 1.4;
+  word-break: keep-all;
+  white-space: pre-wrap;
+}
+.recipe-filter-help > :first-child,
+.recipe-filter-help > :nth-child(2) { color: var(--bn-lcyan); }
+
 .recipe-split {
   grid-template-columns: minmax(0, 42%) minmax(0, 58%);
   grid-template-rows: minmax(0, 1fr);
@@ -3629,6 +3644,8 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
 /* Keep one recipe row between the two tab strips and the command bar. */
 @media (max-height: 400px) {
   .recipe-tabs { padding-block: 0; }
+  /* The tabs are disabled while editing. Leave room for live matches. */
+  .recipe-categories:has(~ .recipe-filter-help) { display: none; }
   .viewport-modal:has(> .recipe-tabs) .scenario-controls { max-height: 38px; }
 }
 
