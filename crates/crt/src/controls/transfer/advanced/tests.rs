@@ -415,3 +415,31 @@ fn the_terminal_shows_both_panes_and_their_loads() {
     assert!(after[0].contains("Inventory"), "{after:?}");
     assert_ne!(before[0], after[0]);
 }
+
+/// A carried rock already has a global default. Toggle auto pickup twice
+/// through advanced inventory and verify only its character rule changes.
+#[test]
+fn inventory_auto_pickup_leaves_global_defaults_alone() {
+    let (mut game, _) = bag();
+    game.mission
+        .world
+        .add_global_pickup_rule(PickupRule {
+            pattern: "rock".into(),
+            enabled: true,
+            exclude: false,
+        })
+        .unwrap();
+    let mut table = open(&mut game);
+    press(&mut game, &mut table, 'l');
+    filter(&mut game, &mut table, "rock");
+    for count in [2, 1] {
+        press(&mut game, &mut table, 'n');
+        let world = &game.mission.world;
+        assert_eq!(world.global_pickup_rule_count(), 1);
+        assert_eq!(world.pickup_rules().len(), count);
+        assert!(world
+            .pickup_rules()
+            .iter()
+            .all(|rule| rule.pattern == "rock"));
+    }
+}

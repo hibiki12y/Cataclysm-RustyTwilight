@@ -96,6 +96,23 @@ pub(crate) struct ListTabs {
     pub active: usize,
 }
 
+impl ListTabs {
+    fn heading(&self) -> String {
+        self.labels
+            .iter()
+            .enumerate()
+            .map(|(i, &label)| {
+                if i == self.active {
+                    format!("[{label}]")
+                } else {
+                    label.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
@@ -258,19 +275,9 @@ impl ListPanel {
             .iter()
             .map(|&(ko, en)| language.text(ko, en))
             .collect();
-        self.title = labels
-            .iter()
-            .enumerate()
-            .map(|(i, &label)| {
-                if i == active {
-                    format!("[{label}]")
-                } else {
-                    label.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("  ");
-        self.tabs = Some(ListTabs { labels, active });
+        let tabs = ListTabs { labels, active };
+        self.title = tabs.heading();
+        self.tabs = Some(tabs);
         self.tab_actions(language);
     }
 
@@ -752,7 +759,14 @@ fn finalize_list(
     }
     // Enter confirms the chosen row. Without one it would do nothing.
     if selected.is_none() {
-        list.actions.retain(|item| item.key != Some('.'));
+        // Searching the rules can leave no targets. Do not turn row
+        // actions into whole-list commands on an empty result.
+        if id == crate::controls::pickup_rules::PANEL.id {
+            list.actions
+                .retain(|item| item.key.is_some_and(|key| list.whole.contains(&key)));
+        } else {
+            list.actions.retain(|item| item.key != Some('.'));
+        }
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
     let ejecting = menu.ejection_pair().is_some() && list.transfer.is_none() && confirms;
@@ -1438,7 +1452,15 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             text_row(line(head, Some(color)))
         })
     });
-    let panes: Vec<_> = panes.collect();
+    let mut panes: Vec<_> = panes.collect();
+    // The automatic pickup heading carries the option state, so its two
+    // tabs need their own line even on a narrow terminal.
+    if list.id == crate::controls::pickup_rules::PANEL.id {
+        if let Some(tabs) = &list.tabs {
+            let title = tabs.heading();
+            panes.push(text_row(line(indent(title), Some(PALE))));
+        }
+    }
     let room = usize::from(rows)
         .saturating_sub(1.max(asked.len()) + panes.len() + full.len() + detail.len() + below.len())
         .max(1);

@@ -858,7 +858,7 @@ test('construction tabs and placement use their own keys without restarting or b
 // global switch from a row's enabled bit and the rule test from removal.
 test('auto pickup manager dispatches advertised BN actions only once', () => {
   const keys = {
-    SWITCH_AUTO_PICKUP_OPTION: 'o', ADD_RULE: 'a', REMOVE_RULE: 'x', COPY_RULE: 'c',
+    SWITCH_AUTO_PICKUP_OPTION: 'o', ADD_RULE: 'a', REMOVE_RULE: 'x', COPY_RULE: 'c', SWAP_RULE_GLOBAL_CHAR: 'g',
     ENABLE_RULE: 'e', DISABLE_RULE: 'd', MOVE_RULE_UP: 'u', MOVE_RULE_DOWN: 'n', TEST_RULE: 'v',
   };
   const actions = Object.values(keys).map(key => ({
@@ -876,7 +876,7 @@ test('auto pickup manager dispatches advertised BN actions only once', () => {
   }
   for (const key of 'xunvo') assert.equal(input(key, state), null);
   const empty = { ...state, list: { ...state.list, actions: actions.slice(0, 2) } };
-  for (const key of 'rRcCtTeEdD+-') assert.equal(input(key, empty), null);
+  for (const key of 'rRcCmMtTeEdD+-') assert.equal(input(key, empty), null);
   for (const actions of [[], [{ key: '.' }]]) {
     const child = { ...state, list: { ...state.list, actions } };
     for (const key of 'sSrR') assert.equal(input(key, child), null);

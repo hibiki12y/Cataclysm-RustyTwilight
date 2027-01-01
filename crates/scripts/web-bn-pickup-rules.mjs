@@ -42,7 +42,15 @@ export async function checkBnPickupRules(page, messages) {
     await modal.waitFor();
     assert(manager());
     assert.equal(list().title, 'Auto pickup OFF');
+    assert.deepEqual(list().tabs, { labels: ['Global', 'Character'], active: 0 });
     assert.deepEqual(list().rows, []);
+    assert(await modal.evaluate(root => root.querySelector('.rules-scope').getBoundingClientRect().bottom <=
+      root.querySelector('.modal-footer').getBoundingClientRect().top), 'Esc overlaps the pickup scope help');
+    for (const key of ['c', 'g', 'v', 'e', 'd', 'x']) {
+      const button = modal.locator(`.rules-hint[data-key="${key}"]`);
+      await button.waitFor();
+      assert(await button.isDisabled());
+    }
   };
 
   await open();
@@ -87,9 +95,44 @@ export async function checkBnPickupRules(page, messages) {
   assert.match(list().title, /no include rules$/);
   await press('e', true);
   assert.equal(selected().cells[3], 'Enabled');
+  // The floating movement pad and the mobile dock must leave a tappable
+  // rule even in landscape. A second tap restores the original policy.
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 568, height: 320 });
+  const mode = modal.locator('button.rules-row.selected > span:last-child');
+  for (const policy of ['Exclude', 'Include']) {
+    const before = current().action;
+    await mode.click();
+    await waitFor(() => selected()?.cells[2] === policy, 'tap pickup mode ' + policy);
+    assert.equal(current().action, before + 1);
+    assert.equal(await mode.locator('span').evaluate(value => value.getClientRects().length), 1);
+    unchangedWorld();
+  }
+  await page.setViewportSize(viewport);
+  await page.keyboard.press('ArrowLeft');
   await press('c', true);
   assert.equal(list().rows.length, 2);
+  // M moves to the other scope. Inclusion remains editable in its column.
   await press('m', true);
+  assert.equal(list().tabs.active, 1);
+  assert.deepEqual(selected().cells, ['1', '*rock*', 'Include', 'Enabled']);
+  const beforeTabs = current().action;
+  await modal.locator('.frame-tab').first().click();
+  await waitFor(() => list()?.tabs?.active === 0, 'global pickup tab');
+  assert.equal(current().action, beforeTabs);
+  assert.equal(list().rows.length, 1);
+  await press('Shift+Tab');
+  assert.equal(list().tabs.active, 1);
+  await press('Tab');
+  assert.equal(list().tabs.active, 0);
+  await press('Tab');
+  assert.equal(list().tabs.active, 1);
+  await modal.locator('.rules-hint[data-key="g"]').click();
+  await waitFor(() => list()?.tabs?.active === 0 && list().rows.length === 2, 'move rule back to Global');
+  assert.equal(current().action, beforeTabs + 1);
+  await page.keyboard.press('ArrowRight');
+  await press('Enter', true);
+  await page.keyboard.press('ArrowLeft');
   assert.deepEqual(selected().cells, ['2', '*rock*', 'Exclude', 'Enabled']);
   await press('-', true);
   assert.deepEqual(selected().cells, ['1', '*rock*', 'Exclude', 'Enabled']);

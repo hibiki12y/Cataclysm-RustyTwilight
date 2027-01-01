@@ -9,7 +9,7 @@ use super::{
 };
 use crate::view::{
     gear::kind_name,
-    panels::{ListPanel, PanelRow},
+    panels::{ListPanel, ListTabs, PanelRow},
     Language,
 };
 
@@ -26,6 +26,10 @@ const LOWER: char = 'n';
 const ENABLE: char = 'e';
 const DISABLE: char = 'd';
 const COPY: char = 'c';
+/// Keep 'm' for previously recorded include/exclude changes.
+pub(super) const MOVE: char = 'g';
+/// A recorded Add from item needs a scope even with the panel closed.
+const GLOBAL_ITEM: char = 'l';
 const EDIT: char = '.';
 /// BN's thief mode: what to do with other people's things.
 const THIEF: char = 'h';
@@ -38,6 +42,7 @@ const MATCHES_PAGE: u64 = 2;
 const ITEM_ROWS: u64 = 1 << 32;
 /// The text field of a new pattern.
 const FIELD: &str = "pattern";
+const GLOBAL_FIELD: &str = "global_pattern";
 const EDIT_FIELD: &str = "edit";
 /// Bytes of one pattern, as the core accepts them.
 const LIMIT: usize = 128;
@@ -71,10 +76,11 @@ pub(crate) fn toggle_favorite(world: &mut World<'_>, id: u64) -> anyhow::Result<
     world.set_item_favorite(id, next)
 }
 
-/// The rule that names exactly this type of item.
+/// The inventory shortcut only edits character rules, even if a global
+/// rule already names this exact item.
 pub(super) fn rule_of(world: &World, kind: Item) -> Option<usize> {
     let id = world.item_id(kind);
-    world.pickup_rules().iter().position(|it| it.pattern == id)
+    scope(world, false).find(|&index| world.pickup_rules()[index].pattern == id)
 }
 
 impl Session<'_> {
@@ -196,14 +202,33 @@ fn switchable_panel(world: &World, language: Language) -> ListPanel {
     list
 }
 
+/// Keep the row id in the combined, saved order. Only the displayed
+/// ordinal starts over at one in the Character tab.
+fn scope(world: &World, global: bool) -> std::ops::Range<usize> {
+    let count = world.global_pickup_rule_count();
+    if global {
+        0..count
+    } else {
+        count..world.pickup_rules().len()
+    }
+}
+
 fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let rules = world.pickup_rules();
+    let global = menu.global_pickup();
+    let range = scope(world, global);
     let mut list = switchable_panel(world, language);
-    if rules.is_empty() {
+    list.tabs = Some(ListTabs {
+        labels: vec![tr("전역", "Global"), tr("캐릭터", "Character")],
+        active: usize::from(!global),
+    });
+    list.tab_actions(language);
+    if range.is_empty() {
         list.empty = Some(tr("규칙을 추가하세요.", "Add a rule to get started.").into());
     }
-    for (rule, id) in rules.iter().zip(1_u64..) {
+    for (ordinal, index) in range.clone().enumerate() {
+        let rule = &world.pickup_rules()[index];
+        let id = index as u64 + 1;
         let mode = if rule.exclude {
             tr("제외", "Exclude")
         } else {
@@ -217,7 +242,7 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         let mut row = PanelRow::new(
             id,
             [
-                id.to_string(),
+                (ordinal + 1).to_string(),
                 shown(world, language, &rule.pattern),
                 mode.into(),
                 state.into(),
@@ -226,20 +251,28 @@ fn manager(world: &World, menu: &PanelMenu, language: Language) -> ListPanel {
         row.terms.push(rule.pattern.clone());
         row.tone = (!rule.enabled).then_some(crate::view::marks::Tone::Muted);
         row.detail = tr(
-            "여러 규칙에 일치하면 아래쪽 규칙을 따릅니다.",
-            "When several rules match, the last one wins.",
+            "전역 규칙은 이 저장 파일에서만 사용합니다. 전역 규칙 다음에 캐릭터 규칙을 적용하며 마지막으로 일치한 규칙이 우선합니다.",
+            "Global rules apply only to this save. They run before Character rules. The last match wins.",
         )
         .into();
         list.rows.push(row);
     }
     list.whole_action(ADD, tr("규칙 추가", "Add rule"));
     list.whole_action(FROM_ITEM, tr("물품에서 추가", "Add from item"));
-    if index(world, menu.row.unwrap_or(1)).is_some() {
+    if !range.is_empty() {
         list.action(EDIT, tr("규칙 편집", "Edit rule"));
         list.action(MODE, tr("포함/제외", "Include/exclude"));
         list.action(ENABLE, tr("활성화", "Enable"));
         list.action(DISABLE, tr("비활성화", "Disable"));
         list.action(COPY, tr("복사", "Copy"));
+        list.action(
+            MOVE,
+            if global {
+                tr("캐릭터로 이동", "Move to Character")
+            } else {
+                tr("전역으로 이동", "Move to Global")
+            },
+        );
         list.action(DELETE, tr("삭제", "Remove"));
         list.action(HIGHER, tr("우선순위 높이기", "Raise priority"));
         list.action(LOWER, tr("우선순위 낮추기", "Lower priority"));
@@ -323,6 +356,24 @@ fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
 }
 
 impl PanelMenu {
+    /// A missing tab in a pre-manager save means Character, including
+    /// unfinished editors and previews. New managers open on Global.
+    pub(super) fn global_pickup(&self) -> bool {
+        self.tab == Some(1)
+    }
+
+    /// Encode the scope of a new rule once, before recording the command.
+    /// Replaying it does not depend on which tab (if any) is open.
+    pub(super) fn scope_pickup_deed(&self, row: u64, deed: &mut Deed) {
+        if self.global_pickup() {
+            match deed {
+                Deed::Text { field, .. } if field == FIELD => *field = GLOBAL_FIELD.into(),
+                Deed::Act(EDIT) if row >= ITEM_ROWS => *deed = Deed::Act(GLOBAL_ITEM),
+                _ => {}
+            }
+        }
+    }
+
     /// Only a live rule can own an edit or a test page. Restoring a
     /// result must never treat its catalog position as a rule number.
     pub(super) fn valid_pickup_rules(&self, game: &Session) -> bool {
@@ -334,10 +385,12 @@ impl PanelMenu {
         }
         let world = &game.mission.world;
         let row = self.row.unwrap_or(0);
+        let in_scope =
+            |id| index(world, id).filter(|at| scope(world, self.global_pickup()).contains(at));
         let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
         match self.pages.as_slice() {
             [] => {
-                (row == 0 || index(world, row).is_some())
+                (row == 0 || in_scope(row).is_some())
                     && edit.map_or(true, |edit| {
                         edit.limit == LIMIT
                             && edit.field == if row == 0 { FIELD } else { EDIT_FIELD }
@@ -348,7 +401,7 @@ impl PanelMenu {
                     && (row == 0 || items(game, Language::En).rows.iter().any(|it| it.id == row))
             }
             [page] if page.key == MATCHES_PAGE => {
-                let Some(source) = index(world, page.row) else {
+                let Some(source) = in_scope(page.row) else {
                     return false;
                 };
                 let rule = &world.pickup_rules()[source];
@@ -362,16 +415,42 @@ impl PanelMenu {
 /// BN keeps the changed rule selected. The replay records the original
 /// row so that moving a rule never changes which one the command refers to.
 pub(super) fn next_row(world: &World, row: u64, deed: &Deed) -> u64 {
-    let last = world.pickup_rules().len() as u64;
+    let global = world.global_pickup_rule_count() as u64;
+    let total = world.pickup_rules().len() as u64;
+    let (first, last) = if row <= global {
+        (1, global)
+    } else {
+        (global + 1, total)
+    };
     match deed {
-        Deed::Text { field, text } if field == FIELD && !text.trim().is_empty() => last + 1,
+        Deed::Text { field, text } if !text.trim().is_empty() && field == FIELD => total + 1,
+        Deed::Text { field, text } if !text.trim().is_empty() && field == GLOBAL_FIELD => {
+            global + 1
+        }
         Deed::Act(COPY) => last + 1,
+        Deed::Act(MOVE) => {
+            if row <= global {
+                total
+            } else {
+                global + 1
+            }
+        }
+        Deed::Act(DELETE) if first == last => 0,
         Deed::Act(DELETE) => row.min(last.saturating_sub(1)),
-        // BN MOVE_RULE_UP ('+') increases priority. The last matching rule wins.
+        // BN MOVE_RULE_UP ('+') increases priority. Never cross scopes.
         Deed::Act(HIGHER) => row.saturating_add(1).min(last),
-        Deed::Act(LOWER) => row.saturating_sub(1).max(1),
+        Deed::Act(LOWER) => row.saturating_sub(1).max(first),
         _ => row,
     }
+}
+
+fn append(world: &mut World, global: bool, rule: PickupRule) -> Result<Step> {
+    if global {
+        world.add_global_pickup_rule(rule)?;
+    } else {
+        world.add_pickup_rule(rule)?;
+    }
+    Ok(Step::Changed)
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
@@ -380,15 +459,19 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let selected = index(world, row);
     if let Some(item) = row.checked_sub(ITEM_ROWS) {
-        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        let global = scenario && matches!(deed, Deed::Act(GLOBAL_ITEM));
+        ensure!(global || matches!(deed, Deed::Act(EDIT)), "no such action");
         let kind = world.instance(item).context("no such item")?.kind;
         let pattern = world.item_id(kind).to_owned();
-        world.add_pickup_rule(PickupRule {
-            pattern,
-            exclude: false,
-            enabled: true,
-        })?;
-        return Ok(Step::Changed);
+        return append(
+            world,
+            global,
+            PickupRule {
+                pattern,
+                exclude: false,
+                enabled: true,
+            },
+        );
     }
     match deed {
         Deed::Act(OPTION) if has_option && row == 0 => {
@@ -421,7 +504,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         }
         Deed::Act(COPY) if scenario => {
             let rule = world.pickup_rules()[selected.context("no such rule")?].clone();
-            world.add_pickup_rule(rule)?;
+            append(world, row <= world.global_pickup_rule_count() as u64, rule)
+        }
+        Deed::Act(MOVE) if scenario => {
+            world.move_pickup_rule(selected.context("no such rule")?)?;
             Ok(Step::Changed)
         }
         Deed::Act(key @ (ENABLE | DISABLE)) if scenario => {
@@ -450,18 +536,23 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             text: String::new(),
             limit: LIMIT,
         }),
-        Deed::Text { field, text } if field == FIELD => {
+        Deed::Text { field, text }
+            if row == 0 && (field == FIELD || scenario && field == GLOBAL_FIELD) =>
+        {
             let pattern = text.trim();
             if scenario && pattern.is_empty() {
                 return Ok(Step::Free);
             }
             ensure!(!pattern.is_empty(), "no pattern");
-            world.add_pickup_rule(PickupRule {
-                pattern: pattern.to_owned(),
-                exclude: false,
-                enabled: true,
-            })?;
-            Ok(Step::Changed)
+            append(
+                world,
+                field == GLOBAL_FIELD,
+                PickupRule {
+                    pattern: pattern.to_owned(),
+                    exclude: false,
+                    enabled: true,
+                },
+            )
         }
         Deed::Act(THIEF) => {
             let next = match world.thief_mode() {

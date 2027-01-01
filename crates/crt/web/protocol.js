@@ -1135,7 +1135,7 @@ export const ZONE_KEYS = Object.freeze({
 // These aliases keep old replay commands separate from BN's manager keys.
 // Only dispatch an action advertised by the current page of the list.
 export const PICKUP_RULE_KEYS = Object.freeze({
-  o: 's', a: 'a', x: 'r', c: 'c', e: 'e', d: 'd', u: '+', n: '-', v: 't', m: 'm', h: 'h', i: 'i',
+  o: 's', a: 'a', x: 'r', c: 'c', e: 'e', d: 'd', u: '+', n: '-', v: 't', g: 'm', m: '', h: 'h', i: 'i',
 });
 // The attitude, distance and list columns have no letter in BN: the cursor
 // picks the column and Enter changes it.
@@ -2035,6 +2035,10 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
         !['ArrowUp', 'ArrowDown', 'j', 'k', 'PageUp', 'PageDown', 'Backspace'].includes(key)) return local('noop');
   }
   if (key === 'Tab') {
+    if (snapshot.list?.id === 'pickup-rules' && snapshot.list.tabs) {
+      const tab = snapshot.list.actions?.find(item => item.key === (event.shiftKey ? 'b' : 't'));
+      return !event.repeat && tab?.pick ? command(tab.pick) : local('noop');
+    }
     const page = event.shiftKey ? '[' : ']';
     if (snapshot.navigation?.some(item => item.key === page) || snapshot.list?.passage) {
       return character(page);
