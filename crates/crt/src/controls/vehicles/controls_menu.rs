@@ -7,7 +7,7 @@ use crt_core::{vehicles::Vehicle, Direction, Point, ThiefMode, World};
 
 use super::{
     device_id, examine::working_at, handling, inspection::INSPECTION, Mode, PanelDef, PanelMenu,
-    Session, VehicleInput, VehicleMenu, CRUISE, DEVICE_LIST, REMOTE,
+    Session, VehicleInput, VehicleMenu, BRAKE_HOLD, CRUISE, CRUISE_SPEED, DEVICE_LIST, REMOTE,
 };
 use crate::{
     controls::{
@@ -285,6 +285,36 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
             None => (tr("순항 제어 켜기", "Enable cruise control"), String::new()),
         };
         push('c', label, state, "", true);
+        push(
+            '1',
+            tr("자동 주행 속도 조정", "Adjust vehicle autodrive speed"),
+            world
+                .vehicle_cruise(v.id)
+                .map_or_else(String::new, |s| format!("{:+} km/h", speed_kmh(s))),
+            "",
+            true,
+        );
+    }
+    if world.brake_hold_enabled() && (driving || !world.passenger_only()) {
+        let on = world.vehicle_brake_hold(v.id);
+        push(
+            'b',
+            tr(
+                if on {
+                    "브레이크 고정: 켬"
+                } else {
+                    "브레이크 고정: 끔"
+                },
+                if on {
+                    "Brake hold: on"
+                } else {
+                    "Brake hold: off"
+                },
+            ),
+            String::new(),
+            "",
+            true,
+        );
     }
     if aboard_driving
         && world.autodrive_enabled()
@@ -595,6 +625,17 @@ impl Session<'_> {
             }
             'c' => {
                 let row_id = device_id(v, &CRUISE, None);
+                self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))?;
+                self.cancel();
+                Ok(())
+            }
+            '1' => {
+                let row_id = device_id(v, &CRUISE_SPEED, None);
+                self.open_panel(DEVICE_LIST.id)?;
+                self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))
+            }
+            'b' => {
+                let row_id = device_id(v, &BRAKE_HOLD, None);
                 self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))?;
                 self.cancel();
                 Ok(())
@@ -1280,5 +1321,31 @@ mod tests {
         assert!(shortcuts.contains(&'q'), "{shortcuts:?}");
         assert!(shortcuts.contains(&'e'), "{shortcuts:?}");
         assert!(shortcuts.contains(&'c'), "{shortcuts:?}");
+    }
+
+    /// What: `^` exposes `[1]` Adjust vehicle autodrive speed and `[b]` Brake
+    /// hold on a stationary car, and toggling `b` flips brake hold state and
+    /// label (`#247`). Why: BN `vehicle_use.cpp:788-795` shows both while
+    /// stopped. How: board a `car` via `scenario_lot`, open `^`, verify `[1]`
+    /// and `[b]`, trigger `b`, reopen `^`, and verify `Brake hold: on`.
+    #[test]
+    fn controls_menu_exposes_autodrive_speed_and_brake_hold() {
+        let (mut game, id) = scenario_lot("car", true);
+        game.scenario_action("control_vehicle").unwrap();
+        game.scenario_action("control_vehicle").unwrap();
+        let panel = panels::current(&game, Language::En).unwrap();
+        let label = |p: &panels::ListPanel, key| {
+            p.rows
+                .iter()
+                .find(|r| r.shortcut == Some(key))
+                .map(|r| r.cells.join(" "))
+        };
+        assert!(label(&panel, '1').is_some_and(|s| s.contains("Adjust vehicle autodrive speed")));
+        assert!(label(&panel, 'b').is_some_and(|s| s.contains("Brake hold: off")));
+        game.key('b').unwrap();
+        assert!(game.mission.world.vehicle_brake_hold(id));
+        game.scenario_action("control_vehicle").unwrap();
+        let after = panels::current(&game, Language::En).unwrap();
+        assert!(label(&after, 'b').is_some_and(|s| s.contains("Brake hold: on")));
     }
 }

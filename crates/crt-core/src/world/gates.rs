@@ -479,6 +479,7 @@ pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WATER_START: u16 = 28; // starting.rs: require is_in_water for water spawns
 pub const VEH_WATER_START_DEEP: u16 = 30; // starting.rs: prefer deep, fully submerged hulls over marsh puddles
 pub const VEH_WIND_ENGINE: u16 = 28; // WIND_POWERED sails operate without liquid fuel
+pub const VEH_BRAKE_HOLD: u16 = OPEN; // BN brake_hold parking brake toggle and parked drag
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
 pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and the winch
