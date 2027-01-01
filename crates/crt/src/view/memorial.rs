@@ -5,7 +5,11 @@ use std::collections::BTreeMap;
 
 use crt_core::{gates, BodyPart, ScoreLine};
 
-use super::{panels::ListPanel, panels::PanelRow, statistics::ROWS, victory, Language, View};
+use super::{
+    panels::{ListPanel, PanelRow, Passage},
+    statistics::ROWS,
+    victory, Language, View,
+};
 use crate::{
     controls::{
         panels::{Deed, PanelDef, Step},
@@ -58,8 +62,17 @@ fn scores(game: &Session, language: Language) -> anyhow::Result<Vec<String>> {
     Ok(lines.into_iter().map(text).collect())
 }
 
+/// Plain-language scope of BN's movement score counters (#408).
+pub(super) fn movement_score_note(language: Language) -> &'static str {
+    language.text(
+        "이동 점수는 수영과 층 이동만 셉니다. 같은 마른 바닥에서의 걷기·달리기는 포함되지 않습니다.",
+        "Movement scores count swimming and floor changes only; dry-floor walking/running does not count.",
+    )
+}
+
 fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let mut list = ListPanel::new("scores", language.text("점수", "Scores"));
+    list.passage = Some(Passage::marked(language, movement_score_note(language)));
     list.rows = score_rows(game, language);
     list
 }
@@ -337,6 +350,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
 
     let lines = scores(game, language).unwrap_or_default();
     section(&mut out, tr("점수", "Scores"), lines);
+    out.push(format!("  {}", movement_score_note(language)));
 
     if let Some(stats) = world.statistics() {
         let mut marloss = Vec::new();

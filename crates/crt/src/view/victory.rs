@@ -67,7 +67,10 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     };
     list.passage = Some(Passage::marked(
         language,
-        &format!("{won}\n<color_{color}>{fate}</color>\n{took}"),
+        &format!(
+            "{won}\n<color_{color}>{fate}</color>\n{took}\n{}",
+            super::memorial::movement_score_note(language)
+        ),
     ));
     list.rows = score_rows(game, language);
     // The row says it all, so the browser needs no second column.

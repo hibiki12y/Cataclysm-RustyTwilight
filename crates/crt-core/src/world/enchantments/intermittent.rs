@@ -376,4 +376,81 @@ mod tests {
         assert_eq!(cur.spell_intelligence(), base_int - 1);
         assert_eq!(cur.perception(), base_per - 1);
     }
+
+    /// What: `arcana_react_evil_mimic` applies `arcana_evil_mimic` through
+    /// `ModifierRule` (`PLAYED`) even in standalone `bn,Arcana` without
+    /// `MagicalNights` / `enable_spell_effects`, applying `+2 STR`, `+1 DEX`,
+    /// `-1 INT`, `-1 PER` and staying inactive on `0.270.0`.
+    /// Why: fixes `#547` caught live on `0.271.0` (`case113g`), where
+    /// `PowerOptions::prepare_mod_magic` omits `enable_spell_effects` without
+    /// `MagicalNights` so `hit_effects.rs:224` skipped `arcana_react_evil_mimic`.
+    /// How: load the shipped `Arcana_BN` `arcana_evil_mimic` effect +
+    /// `arcana_react_evil_mimic` spell without `enable_spell_effects`, enable
+    /// ailments (`enable_parasites`), and run `cast_intermittent_effect`.
+    #[test]
+    fn arcana_react_evil_mimic_applies_without_magical_nights_in_current_wave() {
+        let mut data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"effect_type","id":"arcana_evil_mimic","resist_effects":["arcana_evil_mimic_active"],
+                 "apply_message":"You feel an evil presence…","rating":"bad","max_duration":"100 h","max_intensity":25,
+                 "int_dur_factor":"1 h",
+                 "base_mods":{"str_mod":[2],"dex_mod":[1],"int_mod":[-1],"per_mod":[-1],"fatigue_tick":[1800],"fatigue_chance":[6,12]},
+                 "scaling_mods":{"str_mod":[-0.24,0.12],"dex_mod":[-0.2,0.12],"int_mod":[-0.24],"per_mod":[-0.2],"stamina_min":[2.5],"fatigue_min":[0.25]}},
+                {"type":"effect_type","id":"arcana_evil_mimic_active","max_duration":"4 s"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("crt-b40-mimic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let spells = json!([{
+            "type":"SPELL","id":"arcana_react_evil_mimic","name":{"str":"React: Addicted To The Power"},
+            "description":"x","flags":["NO_EXPLOSION_VFX","SILENT","RANDOM_DURATION"],
+            "valid_targets":["self"],"effect":"target_attack","effect_str":"arcana_evil_mimic",
+            "min_duration":150000,"max_duration":210000
+        }]);
+        std::fs::write(dir.join("spells.json"), spells.to_string()).unwrap();
+        data.load_spells(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!data.spell_progression());
+        assert_eq!(
+            data.effect_rule("arcana_evil_mimic").map(|r| r.wave),
+            Some(crate::world::gates::MAGIC_ARCANA_EVIL_MIMIC_STANDALONE)
+        );
+
+        let make = |wave: Wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            assert!(w.ailments_enabled());
+            assert!(!w.spell_progression());
+            w
+        };
+
+        let mut old = make(Wave::of_release("0.270.0").unwrap());
+        let mut rolls = crate::random::Random(1);
+        old.cast_intermittent_effect("arcana_react_evil_mimic", 0, 0, &mut rolls);
+        assert!(!old.native_modifiers().any(|m| m.id == "arcana_evil_mimic"));
+
+        let mut cur = make(Wave::CURRENT);
+        let base = cur.effective_attributes().unwrap();
+        let mut rolls = crate::random::Random(1);
+        cur.cast_intermittent_effect("arcana_react_evil_mimic", 0, 0, &mut rolls);
+        assert!(cur.native_modifiers().any(|m| m.id == "arcana_evil_mimic"));
+        assert!(!cur.has_spell_effect("arcana_evil_mimic"));
+        let after = cur.effective_attributes().unwrap();
+        assert_eq!(after.strength, base.strength + 2);
+        assert_eq!(after.dexterity, base.dexterity + 1);
+        assert_eq!(after.intelligence, base.intelligence - 1);
+        assert_eq!(after.perception, base.perception - 1);
+    }
 }
