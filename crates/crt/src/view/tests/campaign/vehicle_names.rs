@@ -73,3 +73,55 @@ fn the_list_finds_a_vehicle_by_both_names() {
         replays(&game, parked());
     }
 }
+
+/// A mod can omit a model's name or leave only whitespace. Inspect both
+/// carts and a named one to catch raw prototype ids without renaming models.
+#[test]
+fn inspecting_an_unnamed_vehicle_keeps_its_prototype_private() {
+    let mounts = json!([{"x":0,"y":0,"part":"frame"}]);
+    let cars = crt_core::vehicles::VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"frame","item":"frame","durability":40},
+            {"type":"vehicle","id":"cart_missing","parts":mounts},
+            {"type":"vehicle","id":"cart_blank","name":"   ","parts":mounts},
+            {"type":"vehicle","id":"cart_named","name":"Field cart","parts":mounts}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let mut mission = campaign(None).mission;
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":vec![".".repeat(16);16], "fill_ter":"t_pavement"
+    }))
+    .unwrap();
+    let map = spec.build(&populated_catalog().0).unwrap();
+    let mut world = World::new(map, Point { x: 8, y: 8 }).unwrap();
+    world
+        .enable_vehicles(&cars, mission.calendar().unwrap())
+        .unwrap();
+    let carts = [("cart_missing", 7), ("cart_blank", 8), ("cart_named", 9)];
+    for (model, x) in carts {
+        world
+            .spawn_vehicle(model, Point { x, y: 7 }, Direction::East, 0)
+            .unwrap();
+    }
+    mission.world = world;
+    for language in [Language::En, Language::Ko, Tongue::bundled_korean()] {
+        let view = View {
+            language,
+            color: false,
+        };
+        for (model, x) in carts {
+            let label = view.inspect(&mission, Point { x, y: 7 });
+            let expected = if model == "cart_named" {
+                "Field cart"
+            } else {
+                language.text("이름 없는 차량", "Unnamed vehicle")
+            };
+            assert!(
+                label.contains(expected) && !label.contains(model),
+                "{label}"
+            );
+        }
+    }
+}
