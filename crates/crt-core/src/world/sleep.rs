@@ -584,16 +584,25 @@ impl World<'_> {
         let furniture = cell.furniture;
         let terrain = cell.terrain.id.as_str();
         // BN takes the best of an item and what it holds.
+        let bedding = self.in_wave(super::gates::VEH_BEDDING);
         let aid = |id: u64, kind: crate::Item| {
             let data = self.map.catalog();
             let quality = |item| {
-                data.definition_for_item(item)
+                let level = data
+                    .definition_for_item(item)
                     .and_then(|d| data.recipe_catalog().ok()?.quality(&d.id, "SLEEP_AID"))
-                    .map_or(0, i32::from)
+                    .map(i32::from);
+                if bedding {
+                    level.filter(|&q| q >= 0)
+                } else {
+                    // Older games gave every ordinary item quality zero.
+                    Some(level.unwrap_or(0))
+                }
             };
             self.nested(id)
-                .map(|held| quality(held.kind))
-                .fold(quality(kind), i32::max)
+                .filter_map(|held| quality(held.kind))
+                .chain(quality(kind))
+                .max()
         };
         if self.has_mutation("CHLOROMORPH") {
             let plant = if furniture.is_some() || self.vehicle_at(here).is_some() {
@@ -613,10 +622,18 @@ impl World<'_> {
             return if web >= 3 { 10 } else { -999 };
         }
         let walk = i32::from(cell.move_cost().unwrap_or(0));
+        let mut used_cargo_aid = false;
         let mut sum = if self.mutation_powered("SHELL2") {
             4
-        } else if let Some(vehicle) = self.vehicle_comfort() {
-            vehicle
+        } else if let Some(bed) = self.vehicle_bed() {
+            let mut comfort = bed.comfort;
+            for item in bed.items().filter_map(|id| self.cargo_item(id)) {
+                if let Some(quality) = aid(item.id, item.kind) {
+                    used_cargo_aid = true;
+                    comfort = comfort.saturating_add(quality);
+                }
+            }
+            comfort
         } else if let Some(f) = furniture {
             i32::from(f.comfort)
         } else if self.has_mutation("WEB_WALKER") && web >= 3 {
@@ -638,37 +655,35 @@ impl World<'_> {
         } else {
             -walk
         };
-        if !self.items_at(here).is_empty() {
-            sum += self
-                .instances()
-                .filter(|item| item.position == Some(here))
-                .map(|item| aid(item.id, item.kind))
-                .sum::<i32>();
+        // A pillow on the ground can help only if the hold supplied no aid.
+        if !used_cargo_aid && !self.items_at(here).is_empty() {
+            sum = sum.saturating_add(
+                self.instances()
+                    .filter(|item| item.position == Some(here))
+                    .filter_map(|item| aid(item.id, item.kind))
+                    .fold(0_i32, i32::saturating_add),
+            );
         }
         let mut bare = true;
         for id in self.worn_armor_ids() {
             let Some(item) = self.instance(id).map(|i| i.kind) else {
                 continue;
             };
-            sum += aid(id, item);
+            sum = sum.saturating_add(aid(id, item).unwrap_or(0));
             bare &= self
                 .item_definition(item)
                 .is_some_and(|d| d.flags.contains("SKINTIGHT") || d.flags.contains("OVERSIZE"));
         }
-        sum += i32::from(bare);
+        sum = sum.saturating_add(i32::from(bare));
         let wielded = self.weapon_instance().and_then(|id| self.instance(id));
-        sum += wielded.map_or(0, |item| 2 * aid(item.id, item.kind));
+        sum =
+            sum.saturating_add(wielded.map_or(0, |item| 2 * aid(item.id, item.kind).unwrap_or(0)));
         let fungal = self.has_mutation("M_SKIN3") && self.on_fungus();
         let water = self.has_mutation("WATERSLEEP") && cell.terrain.flags.contains("SWIMMABLE");
         if fungal || water {
-            sum += 10;
+            sum = sum.saturating_add(10);
         }
         sum
-    }
-
-    /// Vehicle seats have their own comfort, which CRT does not read yet.
-    fn vehicle_comfort(&self) -> Option<i32> {
-        self.vehicle_at(self.player).map(|_| 0)
     }
 
     pub(super) fn on_fungus(&self) -> bool {
@@ -1201,31 +1216,41 @@ impl World<'_> {
         let Some(cell) = self.map.at(self.player) else {
             return 0;
         };
+        let bed = self.vehicle_bed();
         let bedding = if let Some(f) = cell.furniture {
             f.bedding_warmth
         } else if let Some((_, warmth)) = self.resting_trap() {
             warmth
-        } else if self.vehicle_at(self.player).is_some() {
-            0
+        } else if let Some(warmth) = bed.as_ref().and_then(|bed| bed.warmth) {
+            warmth
         } else if cell.terrain.id == "t_improvised_shelter" {
             -500
         } else {
             -2000
         };
-        let items: i64 = self
-            .items_at(self.player)
-            .iter()
-            .filter_map(|&(item, count)| {
-                let def = self.item_definition(item)?;
-                let stats = self.armor_stats(item)?;
-                let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
-                    .into_iter()
-                    .any(|part| stats.covers_on(part, None));
-                (covers && def.volume_ml > 250)
-                    .then(|| 60 * i64::from(def.warmth) * def.volume_ml / 2500 * i64::from(count))
-            })
-            .sum::<i64>()
-            + self.bedding_mod_warmth(self.player);
+        let warmth = |item, id: Option<u64>| {
+            let def = self.item_definition(item)?;
+            let stats = self.armor_stats(item)?;
+            let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
+                .into_iter()
+                .any(|part| stats.covers_on(part, None));
+            let insulation = id.map_or(def.warmth, |id| self.garment_warmth(id, def));
+            (covers && def.volume_ml > 250)
+                .then(|| 60 * i64::from(insulation) * def.volume_ml / 2500)
+        };
+        // BN floor_item_warmth never reaches through a chassis to the ground.
+        let items: i64 = if let Some(bed) = bed.filter(|_| self.in_wave(super::gates::VEH_BEDDING))
+        {
+            bed.items()
+                .filter_map(|id| warmth(self.cargo_item(id)?.kind, Some(id)))
+                .sum()
+        } else {
+            self.items_at(self.player)
+                .iter()
+                .filter_map(|&(item, count)| Some(warmth(item, None)? * i64::from(count)))
+                .sum::<i64>()
+                + self.bedding_mod_warmth(self.player)
+        };
         let fur: i32 = self
             .mutations()
             .map(|m| m.traits.values.bodytemp_sleep)
@@ -1235,7 +1260,9 @@ impl World<'_> {
         } else {
             bedding
         };
-        items.clamp(-1_000_000_000, 1_000_000_000) as i32 + bedding + fur
+        (items.clamp(-1_000_000_000, 1_000_000_000) as i32)
+            .saturating_add(bedding)
+            .saturating_add(fur)
     }
 
     /// The bonus of the bed in hundredths of a degree, while trying or asleep.
@@ -1262,12 +1289,15 @@ impl Needs {
 }
 
 #[cfg(test)]
+mod vehicle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Calendar, Catalog, MapSpec, Survivor};
     use std::path::Path;
 
-    fn catalog() -> Catalog {
+    pub(super) fn catalog() -> Catalog {
         Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     }
 

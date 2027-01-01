@@ -68,7 +68,69 @@ fn dark(vehicle: &mut Vehicle) {
     }
 }
 
+/// A sleeping surface and the cargo compartment directly under the sleeper.
+/// Broken seats lose their padding, but BN still searches their contents.
+pub(in crate::world) struct VehicleBed<'a> {
+    pub comfort: i32,
+    pub warmth: Option<i32>,
+    vehicle: &'a Vehicle,
+    hold: Option<usize>,
+}
+
+impl VehicleBed<'_> {
+    pub fn items(&self) -> impl Iterator<Item = u64> + '_ {
+        self.vehicle
+            .cargo
+            .iter()
+            .zip(&self.vehicle.cargo_parts)
+            .filter(move |(_, index)| Some(**index) == self.hold)
+            .map(|(&id, _)| id)
+    }
+}
+
 impl World<'_> {
+    pub(in crate::world) fn vehicle_bed(&self) -> Option<VehicleBed<'_>> {
+        let vehicle = self.vehicle_at(self.player)?;
+        if !self.in_wave(gates::VEH_BEDDING) {
+            return Some(VehicleBed {
+                comfort: 0,
+                warmth: Some(0),
+                vehicle,
+                hold: None,
+            });
+        }
+        let data = self.parts_data();
+        let mut seat = None;
+        let mut hold = None;
+        for (i, part) in vehicle.parts.iter().enumerate() {
+            if vehicle.position(part.offset) != Some(self.player) {
+                continue;
+            }
+            let def = data.part_def(part);
+            if part.hp > 0 && seat.is_none() && def.has_flag("BOARDABLE") {
+                seat = def.bedding;
+            }
+            if hold.is_none() && def.has_flag("CARGO") {
+                hold = Some(i);
+            }
+        }
+        let comfort = seat.map_or_else(
+            || {
+                -i32::from(
+                    self.vehicle_foothold(&self.map, vehicle, self.player)
+                        .unwrap_or(0),
+                )
+            },
+            |(comfort, _)| comfort,
+        );
+        Some(VehicleBed {
+            comfort,
+            warmth: seat.map(|(_, warmth)| warmth),
+            vehicle,
+            hold,
+        })
+    }
+
     /// Toggle the `SPACE_HEATER`, `COOLER`, or `CAMERA` units of the kind at
     /// `part_index`. BN switches all working units of a kind together.
     /// Switching on needs vehicle power.

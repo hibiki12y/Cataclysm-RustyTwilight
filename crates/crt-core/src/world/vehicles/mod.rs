@@ -519,6 +519,12 @@ impl World<'_> {
         if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
             reads.extend(["damage_reduction", "rotor_diameter"]);
         }
+        if self.in_wave(super::gates::VEH_BEDDING) {
+            for (id, part) in data.parts() {
+                ensure!(part.bedding.is_some(), "invalid vehicle bedding for {id}");
+            }
+            reads.extend(data::BEDDING);
+        }
         if !reads.is_empty() {
             data.record_extra(&mut hash, &reads)?;
         }

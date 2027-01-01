@@ -160,6 +160,10 @@ pub struct PartDefinition {
     #[serde(skip)]
     pub(super) looks: Vec<String>,
     pub durability: u16,
+    /// Comfort and floor insulation (2 m°C per unit). Invalid mod values
+    /// matter only in campaigns which have enabled vehicle bedding.
+    #[serde(skip)]
+    pub(super) bedding: Option<(i32, i32)>,
     // Independently fingerprinted in campaigns with wheel hazards.
     #[serde(skip)]
     pub bash_resist: u16,
@@ -275,6 +279,25 @@ fn text(v: &Value) -> &str {
         .or_else(|| v["str_sp"].as_str())
         .unwrap_or_default()
 }
+
+pub(super) const BEDDING: [&str; 2] = ["comfort", "floor_bedding_warmth"];
+
+/// Like BN assign(int), apply each modifier to the parent's value once.
+/// Leave bad values for the wave that uses them to reject.
+fn resolve_bedding(parent: &Value, row: &mut Value) {
+    for key in BEDDING {
+        let base = || parent.get(key).map_or(Some(0), Value::as_i64);
+        if let Some(delta) = row["relative"].get(key) {
+            row[key] = json!(base().and_then(|n| n.checked_add(delta.as_i64()?)));
+        } else if let Some(scale) = row["proportional"].get(key) {
+            row[key] = json!(base().and_then(|n| {
+                let scale = scale.as_f64()?;
+                (scale > 0.0 && scale != 1.0).then_some((n as f64 * scale) as i64)
+            }));
+        }
+    }
+}
+
 fn apply_edits(row: &mut Value) -> Result<()> {
     let mut flags = BTreeSet::new();
     for (v, remove) in [
@@ -318,7 +341,7 @@ fn apply_edits(row: &mut Value) -> Result<()> {
     let scaled = row["proportional"].as_object().cloned();
     for (field, factor) in scaled.into_iter().flatten() {
         if let (false, Some(factor), Some(n)) = (
-            PART_FIELDS.contains(&field.as_str()),
+            PART_FIELDS.contains(&field.as_str()) || BEDDING.contains(&field.as_str()),
             factor.as_f64(),
             row[&field].as_f64(),
         ) {
@@ -332,6 +355,7 @@ fn apply_edits(row: &mut Value) -> Result<()> {
     Ok(())
 }
 fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
+    resolve_bedding(parent, child);
     let mut base = parent.clone();
     let object = base
         .as_object_mut()
@@ -453,6 +477,7 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         size_ml,
         folded_ml,
         durability,
+        bedding: integer(BEDDING[0]).ok().zip(integer(BEDDING[1]).ok()),
         fuels,
         power: integer("power")?,
         epower: integer("epower")?,
@@ -630,6 +655,7 @@ impl VehicleCatalog {
             match row["type"].as_str() {
                 Some("vehicle_part") => {
                     if row.get("copy-from").is_none() {
+                        resolve_bedding(&Value::Null, &mut row);
                         apply_edits(&mut row)?;
                     }
                     ensure!(overlay || !raw.contains_key(&id), "duplicate vehicle part");
