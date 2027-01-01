@@ -83,7 +83,7 @@
 // Release 0.280.0 ended at 26274968f660b5a83ee294fcd416bae3dc48452d.
 // Release 0.281.0 ended at e9783d16b5dfebd8ad6a60af62d3cf438958d860.
 // Release 0.282.0 ended at 92c1929b24dd99a7dc112a435c821ef68f2abb1d.
-// Release 0.283.0 ended at 6f79db466be91281eb18a1d6468eedf284057cfc.
+// Release 0.283.0 ended at ed1616f1c0d3a495259c7329bc6f329ec4ecc210.
 
 /// The wave that the next release opens.
 pub const OPEN: u16 = 77;
