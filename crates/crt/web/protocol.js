@@ -1861,7 +1861,8 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
   if (!map && mode === 'panel' && snapshot.list?.id === 'vehicle-controls') {
     if (event.repeat) return local('noop');
     if (key === 'Escape' || key === ' ') return press('esc');
-    const row = snapshot.list.rows?.find(entry => entry.shortcut === key.toLowerCase());
+    const row = snapshot.list.rows?.find(entry => entry.shortcut === key)
+      ?? snapshot.list.rows?.find(entry => entry.shortcut === key.toLowerCase());
     if (row) return row.enabled ? command({ cmd: 'choose', panel: 'vehicle-controls', row: row.id, action: '.' }) : local('noop');
     if (['q', 'Q'].includes(key)) return press('esc');
     if (['ArrowUp', 'ArrowDown', 'Enter', 'j', 'k'].includes(key)) return pressDomKey(key);

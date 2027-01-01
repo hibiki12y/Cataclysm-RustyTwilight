@@ -34,6 +34,8 @@ pub(in crate::world) struct Imported {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub alarm: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tracking_on: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
     /// BN `summon_time_limit`, in turns.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +98,7 @@ impl Imported {
 
     pub(in crate::world) fn is_empty(&self) -> bool {
         !self.alarm
+            && !self.tracking_on
             && !self.locked
             && !self.loose
             && self.summon.is_none()
@@ -337,6 +340,7 @@ impl World<'_> {
         // `first` is the fleet index of the first vehicle of the same floor.
         for (i, (_, record)) in records.iter().enumerate() {
             let v = fleet.get_mut(i).context("unknown linked vehicle")?;
+            v.systems.tracking_on = self.in_wave(gates::VEH_TRACKING) && record.tracking_on;
             if ignition && (record.alarm || record.locked) {
                 super::ignition::keep(v, record.locked, record.alarm);
             }

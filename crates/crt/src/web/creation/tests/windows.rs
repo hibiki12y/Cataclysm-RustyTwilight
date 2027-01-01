@@ -26,6 +26,55 @@ fn texts(lines: &Value) -> Vec<&str> {
     lines.iter().filter_map(|l| l["text"].as_str()).collect()
 }
 
+/// The biker's starting motorcycle is private to its owner. Check both
+/// languages and floors through the map keys, then reload a pre-tracking start.
+#[test]
+fn tracked_starter_is_private_and_respects_older_saves() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Rider".into()),
+        scenario: "wilderness".into(),
+        profession: "biker".into(),
+        location: Some("sloc_field".into()),
+        map_start: true,
+        freeform: true,
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    round_trip(&mut game);
+    let mut table = Table::new(&game);
+    table.press(Input::Char('m'), &mut game);
+    let (player, watch) = wires(&game);
+    assert_eq!(
+        player["map_notes"]["vehicles"]["names"],
+        serde_json::json!(["Motorcycle"])
+    );
+    assert!(watch.get("map_notes").is_none());
+    assert!(!watch["screen"].to_string().contains("Motorcycle"));
+    let ko = Snapshot::for_web(&game, Status::default(), Language::Ko);
+    assert_eq!(ko.map_notes.unwrap().vehicles.names, ["오토바이"]);
+    for (key, expected) in [('O', false), ('O', true), ('>', false), ('<', true)] {
+        table.press(Input::Char(key), &mut game);
+        let shown = wires(&game).0["map_notes"].get("vehicles").is_some();
+        assert_eq!(shown, expected, "{key}");
+    }
+
+    let mut old = start(data, 42, &options);
+    old.campaign_rules =
+        crate::mission::CampaignRules::Wave(crt_core::Wave::of_release("0.284.0").unwrap());
+    let mut old = Session::new(old.build(data, Some(maps)).unwrap());
+    assert!(old
+        .mission
+        .world
+        .vehicles()
+        .any(|v| v.prototype == "motorcycle"));
+    assert_eq!(old.mission.world.tracked_vehicles().count(), 0);
+    assert!(!String::from_utf8(checkpoint::encode(data, &old).unwrap())
+        .unwrap()
+        .contains("tracking_on"));
+    round_trip(&mut old);
+}
+
 /// What: `$` asks before the survivor lies down, and an alarm sets the hours.
 /// Why: it once slept at the first key. How: answer no, then set an alarm,
 /// and replay the commands from the start.

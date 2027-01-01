@@ -36,6 +36,7 @@ const SYSTEMS: &[System] = &[
     super::faults::ROW,
     super::seats::COAST,
     BRAKE_HOLD,
+    super::tracking::ROW,
     super::autopilot::ROW,
     super::autodrive::ROW,
     STOWAWAYS,
@@ -143,6 +144,9 @@ pub struct VehicleSystems {
     /// Parking brake hold (`#247`, BN `brake_hold`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) brake_hold: bool,
+    /// BN remembers the vehicle as a whole, even while it moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) tracking_on: bool,
     /// Cruise control, autopilot and remote control.
     #[serde(
         default,

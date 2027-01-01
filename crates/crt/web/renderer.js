@@ -2561,6 +2561,11 @@ export class MapRenderer {
     }
     const here = snapshot.map_notes?.player;
     const { notes = [], marked = [], path = [] } = overlay.bare ? {} : overlay;
+    for (const at of overlay.bare ? [] : snapshot.map_notes?.vehicles?.at ?? []) {
+      if (at[2] !== z || !shown(at)) continue;
+      if (sprite('overmap_remembered_vehicle', at) || sprite('note_c_cyan', at)) continue;
+      this.drawCenteredText(square(at[0], at[1]), 'c', xtermColor(6) ?? PALETTE.cyan, 0.8);
+    }
     if (!overlay.bare && !chart.view?.no_hordes) {
       for (const horde of chart.hordes ?? []) {
         if (!Array.isArray(horde?.at) || horde.at[2] !== z || !shown(horde.at)) continue;

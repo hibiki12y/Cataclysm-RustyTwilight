@@ -604,3 +604,30 @@ fn boarding_beside_resting_or_ordered_follower_saves_cleanly() {
         }
     }
 }
+
+/// A tracked BN vehicle shares a negative overmap tile with an untracked one.
+/// Check the physical identities through import, forgetting and reloading.
+#[test]
+fn tracking_survives_bn_import_and_forgetting() {
+    let mut marked = vehicle(6, 5, vec![frame(0, 0)]);
+    marked["tracking_on"] = json!(true);
+    marked["name"] = json!("My cart");
+    let other = vehicle(4, 5, vec![frame(0, 0)]);
+    let save = source(vec![marked, other]).load().unwrap();
+    let mut w = resume(&save, &game(&save));
+    let tracked = |w: &World| {
+        w.tracked_vehicles()
+            .map(|(at, v)| (at, v.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tracked(&w), vec![([-1, -1, 0], 1)]);
+    assert_eq!(w.vehicle_tracking(1), Some(true));
+    assert_eq!(w.vehicle_tracking(2), Some(false));
+    assert!(w.toggle_vehicle_tracking(2).unwrap());
+    assert!(!w.toggle_vehicle_tracking(1).unwrap());
+    let w = resume(&save, &w);
+    assert_eq!(tracked(&w), vec![([-1, -1, 0], 2)]);
+    assert!(snapshot(&w)["vehicles"]["vehicles"][0]["systems"]
+        .get("tracking_on")
+        .is_none());
+}

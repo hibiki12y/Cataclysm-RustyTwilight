@@ -507,6 +507,7 @@ pub const VEH_REVERSE_STEER: u16 = 19; // BN vehicle::turn reverses steering whe
 pub const VEH_RACK: u16 = 3; // V10
 pub const VEH_SHOVE: u16 = 3; // V08, V13
 pub const VEH_TOW: u16 = 3; // V04
+pub const VEH_TRACKING: u16 = OPEN; // #247 remember the vehicle on the overmap
 pub const VEH_TURRET_AUTO: u16 = 3; // V03
 pub const VEH_TURRET_MANUAL: u16 = 3; // V03
 pub const VEH_WATERCRAFT: u16 = 3; // V07

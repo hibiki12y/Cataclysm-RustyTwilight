@@ -248,3 +248,29 @@ fn braking_can_stop_on_the_last_saved_tile_or_cross_a_clear_border() {
         assert_eq!(w.player(), Point { x: 66, y: 118 });
     }
 }
+
+/// Driving a tracked car across the origin and reversing moves one marker
+/// between overmap tiles. A failed crossing must not move it.
+#[test]
+fn tracking_follows_the_chassis_across_a_saved_border() {
+    let mut w = car_border(Some(
+        json!([{"version":30,"coordinates":[0,-1,0],"terrain":[["t_floor",144]]}]),
+    ));
+    let tracked = |w: &World| {
+        w.tracked_vehicles()
+            .map(|(at, v)| (at, v.id))
+            .collect::<Vec<_>>()
+    };
+    assert!(w.toggle_vehicle_tracking(1).unwrap());
+    assert_eq!(tracked(&w), vec![([-1, -1, 0], 1)]);
+    let mut local = w.clone();
+    assert_eq!(local.vehicle_action(1, drive(1)).unwrap().moved, 0);
+    assert_eq!(tracked(&local), tracked(&w));
+    w.drive_native_vehicle(drive(1)).unwrap();
+    assert_eq!(tracked(&w), vec![([0, -1, 0], 1)]);
+    w.drive_native_vehicle(Brake).unwrap();
+    w.drive_native_vehicle(drive(-1)).unwrap();
+    assert_eq!(tracked(&w), vec![([-1, -1, 0], 1)]);
+    assert!(!w.toggle_vehicle_tracking(1).unwrap());
+    assert!(tracked(&w).is_empty());
+}

@@ -176,6 +176,16 @@ test('overmap canvas draws horde markers and weather overlay', () => {
   const clip = { x: 0, y: 0, w: 48, h: 48 };
   renderer.drawOvermap(canvas, { cell: 16, dpr: 1, clip }, chart, { map_notes: { explored: [] } }, {});
   assert.ok(drawn.includes('overmap_horde_7'));
+  const sheet = { map_notes: { vehicles: { at: [[0, 1, 0]] } } };
+  renderer.drawOvermap(canvas, { cell: 16, dpr: 1, clip }, chart, sheet, {});
+  assert.ok(drawn.includes('overmap_remembered_vehicle'));
+  assert.ok(drawn.includes('note_c_cyan'));
+  assert.ok(texts.some(t => t.glyph === 'c'));
+  drawn.length = 0;
+  texts.length = 0;
+  renderer.drawOvermap(canvas, { cell: 16, dpr: 1, clip }, chart, sheet, { bare: true });
+  assert.ok(!drawn.includes('overmap_remembered_vehicle'));
+  assert.ok(!texts.some(t => t.glyph === 'c'));
   assert.ok(drawn.includes('city_label'));
 
   drawn.length = 0;

@@ -32,6 +32,7 @@ pub(in crate::world::bn_save::nearby) fn bubble_corner(body: &Value) -> [i32; 2]
 #[serde(default)]
 pub(super) struct Raw {
     is_alarm_on: bool,
+    tracking_on: bool,
     summon_time_limit: Option<i64>,
     zones: Vec<Value>,
     other_tow_point: Option<Abs>,
@@ -77,6 +78,7 @@ pub(super) fn read(
     inventory: &mut Inventory<'_>,
 ) -> Result<()> {
     parked.links.alarm = raw.is_alarm_on;
+    parked.links.tracking_on = raw.tracking_on;
     parked.links.locked = locked;
     parked.links.summon = raw.summon_time_limit;
     let cruise_velocity = if raw.cruise_on.unwrap_or(true) {

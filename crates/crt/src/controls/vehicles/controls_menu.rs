@@ -321,6 +321,9 @@ pub(super) fn controls_list(session: &Session, _: &PanelMenu, lang: Language) ->
             true,
         );
     }
+    if let Some(label) = super::inspection::tracking_label(world, v.id, lang) {
+        push('K', label, String::new(), "", true);
+    }
     if aboard_driving
         && world.autodrive_enabled()
         && engine_on
@@ -653,6 +656,7 @@ impl Session<'_> {
                 self.open_panel(DEVICE_LIST.id)?;
                 self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))
             }
+            'K' => self.track_vehicle(id),
             'b' => {
                 let row_id = device_id(v, &BRAKE_HOLD, None);
                 self.begin(DEVICE_LIST.id, row_id, Deed::Act('.'))?;
@@ -852,6 +856,56 @@ mod tests {
         assert_eq!(speeds(&game), (0, Some(0)));
         assert_eq!(speeds(&reload(&game)), (0, Some(0)));
         assert_eq!(speeds(&replayed(&game)), (0, Some(0)));
+    }
+
+    /// Remember the tutorial car via the driving popup. Reload and replay
+    /// the physical choice, then forget it without moving the car or the clock.
+    #[test]
+    fn tracking_in_controls_survives_a_checkpoint_and_replay() {
+        let (mut game, id) = drive_chapter();
+        let mut table = Table::new(&game);
+        let controls = Command::Action {
+            id: "control_vehicle".into(),
+        };
+        table.done(controls.clone(), &mut game);
+        let before = game.mission.world.elapsed_moves();
+        table.done(controls.clone(), &mut game);
+        table.press(Input::Char('k'), &mut game);
+        assert_eq!(game.mission.world.vehicle_tracking(id), Some(false));
+        table.press(Input::Char('K'), &mut game);
+        assert_eq!(game.mode, Mode::Move);
+        for mut copy in [reload(&game), replayed(&game)] {
+            assert_eq!(copy.mission.world.vehicle_tracking(id), Some(true));
+            let mut table = Table::new(&copy);
+            table.press(Input::Char('m'), &mut copy);
+            let web = crate::view::snapshot::Snapshot::for_web(
+                &copy,
+                crate::client::status::Status::default(),
+                Language::En,
+            );
+            let vehicles = web.map_notes.unwrap().vehicles;
+            assert_eq!(
+                vehicles.at.into_iter().collect::<Vec<_>>(),
+                [copy.overmap_player()]
+            );
+            assert_eq!(vehicles.names, ["Car"]);
+            for (i, frame) in frames(&copy).iter().enumerate() {
+                let name = if i < 2 { "자동차" } else { "Car" };
+                assert!(frame.contains(name), "{frame}");
+            }
+            table.press(Input::Esc, &mut copy);
+            table.done(controls.clone(), &mut copy);
+            table.press(Input::Char('K'), &mut copy);
+            assert_eq!(copy.mission.world.elapsed_moves(), before);
+            assert_eq!(
+                reload(&copy).mission.world.vehicle_tracking(id),
+                Some(false)
+            );
+            assert_eq!(
+                replayed(&copy).mission.world.vehicle_tracking(id),
+                Some(false)
+            );
+        }
     }
 
     /// Switching off a queued target must cancel motion. Toggle the tutorial
