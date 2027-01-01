@@ -1527,6 +1527,9 @@
   direct hits. `apply_monster_hit` does this itself; a caller of `hit_in`
   passes its own queue and looks the actor up again by its spawn slot. A
   death blast can also kill the survivor, so stop later shots and strikes.
+- After a pod hatches or a blob heals a brain, check both the kill total
+  and the survivor's statistics. Reload the death and the offspring, then
+  compare with a survivor who killed the pod before it hatched.
 - Deaths by fire, fields or another monster's blast have no player credit.
   Check saved mission targets against all creature deaths, not `kills`.
 - Put a rule that changes old results behind a campaign marker such as
