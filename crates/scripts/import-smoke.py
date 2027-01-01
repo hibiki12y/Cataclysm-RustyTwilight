@@ -152,7 +152,7 @@ CASES = {
     "wounds": ("", ".", []),
     "badge": ('."n', "c.", []),
     "circuit": ("", ".|w*4", []),
-    "wheel": ("$b$ew", "$b", ["--seed", "8"]),
+    "wheel": ("$b$ew.", "$b", ["--seed", "8"]),
     "pantry": ("", ".;11!", []),
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
@@ -228,7 +228,7 @@ CASES = {
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
-    "bike_border": ("$b$ewwww" + "." * 12 + "5", "5s", ["--seed", "42"]),
+    "bike_border": ("$b$ewwww" + "." * 16 + "5", "5s.", ["--seed", "42"]),
     "rider": (
         '"a."f.adg>>>>>>>>wa"c._8h_8mssdd',
         "a",

@@ -96,6 +96,43 @@ fn an_engine_upstairs_moves_the_bus() {
     }
 }
 
+/// Only an enabled motor lifts the reverse limit. Add an electric motor
+/// upstairs on a diesel bus and toggle it from the controls below.
+#[test]
+fn reverse_load_uses_enabled_motors_on_every_deck() {
+    use crate::world::vehicles::VehiclePart;
+
+    let mut w = bus(&[]);
+    let reverse = |w: &World<'_>| w.drive_load(w.vehicle(1).unwrap(), 0, -1);
+    start(&mut w);
+    assert_eq!(reverse(&w), 600);
+
+    let data = w.parts_data().clone();
+    let motor = "engine_electric_tiny";
+    let upper = w.vehicle_mut(2);
+    let index = upper.parts.len();
+    let mount = upper.parts[0].offset;
+    upper.parts.push(VehiclePart::new(
+        motor,
+        mount,
+        data.parts()[motor].durability,
+    ));
+    upper.sync_part_ids(&data);
+    assert_eq!(w.vehicle(2).unwrap().battery_j, 0);
+    assert!(w.vehicle(1).unwrap().battery_j > 0);
+    assert_eq!(reverse(&w), 1000);
+
+    assert!(!w.toggle_vehicle_engine(1, 2, index).unwrap());
+    assert_eq!(reverse(&w), 600);
+    assert!(w.toggle_vehicle_engine(1, 2, index).unwrap());
+    assert_eq!(reverse(&w), 1000);
+    // BN checks the switch even when the diesel engine must pay for the move.
+    w.vehicle_mut(1).battery_j = 0;
+    assert_eq!(reverse(&w), 1000);
+    w.vehicle_mut(2).parts[index].hp = 0;
+    assert_eq!(reverse(&w), 600);
+}
+
 /// What: the alternator upstairs fills the battery below. Why: the batteries
 /// of all decks are one store. How: empty the battery, idle for a minute and
 /// read the charge from either deck.

@@ -676,15 +676,16 @@ mod tests {
     #[test]
     fn fuel_load_scaling_reduces_slow_cruise_demand_and_respects_gate() {
         let mut w = test_world();
-        assert_eq!(w.drive_load(0, 1), 1000);
-        assert_eq!(w.drive_load(1, 1), 250);
-        assert_eq!(w.drive_load(2, 2), 500);
-        assert_eq!(w.drive_load(3, 3), 750);
-        assert_eq!(w.drive_load(4, 4), 1000);
-
         let id = w
             .spawn_vehicle("ev_test", Point { x: 4, y: 5 }, East, 100)
             .unwrap();
+        let ev = w.vehicle(id).unwrap();
+        assert_eq!(w.drive_load(ev, 0, 1), 1000);
+        assert_eq!(w.drive_load(ev, 1, 1), 250);
+        assert_eq!(w.drive_load(ev, 2, 2), 500);
+        assert_eq!(w.drive_load(ev, 3, 3), 750);
+        assert_eq!(w.drive_load(ev, 4, 4), 1000);
+
         let data = w.fleet.as_ref().unwrap().data.clone();
         w.vehicle_mut(id).battery_j = 1_000;
         let full = w
@@ -706,7 +707,42 @@ mod tests {
         assert_eq!(cruise_j, 100);
 
         w.wave = Some(Wave::try_from(gates::VEH_FUEL_LOAD_SCALING - 1).unwrap());
-        assert_eq!(w.drive_load(1, 1), 1000);
+        assert_eq!(w.drive_load(w.vehicle(id).unwrap(), 1, 1), 1000);
+    }
+
+    /// BN exempts electric motors from the reverse reduction. Drive the same
+    /// 400 W EV backward once under old and new rules, then maintain speed.
+    #[test]
+    fn an_electric_motor_uses_full_reverse_thrust_only_in_new_games() {
+        let old = Wave::try_from(gates::VEH_ELECTRIC_REVERSE - 1).unwrap();
+        for (wave, skill, acceleration, cruise) in [
+            (old, 0, 240, 100),
+            (Wave::CURRENT, 0, 400, 100),
+            (Wave::CURRENT, 4, 360, 90),
+        ] {
+            let mut w = test_world();
+            w.wave = Some(wave);
+            let mut profile =
+                crate::character::CharacterProfile::valley(Survivor::new(w.map.catalog()), 0);
+            profile.skills.insert("driving".into(), skill);
+            w.enable_training(&profile).unwrap();
+            let id = w
+                .spawn_vehicle("ev_test", Point { x: 4, y: 5 }, East, 100)
+                .unwrap();
+            w.vehicle_mut(id).battery_j = 10_000;
+            w.vehicle_action(id, VehicleAction::Board).unwrap();
+            w.vehicle_action(id, VehicleAction::Start).unwrap();
+            for (throttle, cost) in [(-1, acceleration), (0, cruise)] {
+                let before = w.vehicle(id).unwrap().battery_j;
+                let report = w
+                    .vehicle_action(id, VehicleAction::Drive { steer: 0, throttle })
+                    .unwrap();
+                assert_eq!(report.moved, 1);
+                let ev = w.vehicle(id).unwrap();
+                assert_eq!(ev.speed, -1);
+                assert_eq!(before - ev.battery_j, cost, "{wave:?}, throttle {throttle}");
+            }
+        }
     }
 
     /// What: driving diagonally into a native BN zone border returns

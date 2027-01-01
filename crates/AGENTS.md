@@ -805,6 +805,9 @@
   vehicle. Split a wait immediately before the battery runs out. Compare
   every food age and joule on an inactive map and check the electric
   drive reserve after reloading a truck crossing a map boundary.
+- Check reverse acceleration with and without an enabled electric motor.
+  Keep the motor upstairs and the battery below in a multi-deck test.
+  The `bike_border` import spends 3,000 J on three squares in reverse.
 - Compare a loose VARSIZE item and a newly crafted one. Preserve the
   fit of recovered segmented clothing such as a T-shirt, even when the
   armor portions cannot yet be worn. Reinforcement protects the garment
