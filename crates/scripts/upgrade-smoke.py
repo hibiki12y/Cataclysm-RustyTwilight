@@ -254,7 +254,7 @@ def examples(minor):
             [*skilled, "--quest-id", "MISSION_BEGGAR_2_PERMISSION"],
             permit_approval() if minor >= 219 else keys("dave-approval"),
             (
-                permit_route_219()
+                permit_route_219(minor)
                 if minor >= 219
                 else permit_route() if minor >= 210 else keys("dave-report") + keys("dave-roof")
             ),
@@ -936,12 +936,16 @@ def permit_route():
     return back[: back.index("14447888")] + '1414"c.66' + keys("dave-roof")[7:]
 
 
-def permit_route_219():
+def permit_route_219(minor):
     """Return to Dave after permit_approval() and climb to the roof since 0.219."""
     back = keys("dave-report").replace("@g", "")
+    # On the 0.273.0 route Dave waits at (101, 78). The old approach
+    # stops at (101, 80), one step short of conversation range.
+    approach = "14147888" if minor >= 273 else "1414788"
     return (
         back[: back.index("14447888")]
-        + '1414788"c.>>>>>>>>d>>>>>>>>d>222'
+        + approach
+        + '"c.>>>>>>>>d>>>>>>>>d>222'
         + "4" * 18
         + "7" * 7
         + "]3323222"
@@ -1169,6 +1173,12 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "permit" and version(old) >= 273:
+        reported = any(
+            "MISSION_BEGGAR_2_PERMISSION" in npc["completed"] for npc in expected["npcs"]
+        )
+        if not reported or expected["active_zone"] != "level/2/0/1":
+            raise RuntimeError("the survivor did not report to Dave and reach the shelter roof")
     if case in WAVE_RULES and wave_rule(case, expected) != WAVE_RULES[case][0]:
         raise RuntimeError(f"the old campaign got {wave_rule(case, expected)}")
     if case == "old_blast":
