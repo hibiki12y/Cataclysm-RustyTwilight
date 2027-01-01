@@ -2339,7 +2339,7 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 ## 고양이를 닭장에 담아 데려오기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 가서 구석으로 달아난 고양이들을 쫓습니다. 의뢰의 고양이는 네 번 빠져나가고 다섯 번째에 잡힙니다. 그 뒤 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장에서 고양이들을 쫓아 네 번째 시도에 한 마리를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
@@ -2351,7 +2351,7 @@ cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed
 
 [현장 선택 시험](crt-core/tests/bn_world/native_packs.rs)은 첫 사냥과 산장의 거리 8~20, 두 번째 사냥의 거리 15~20, 정확한 지형과 네 구획을 검사합니다. 두 사냥이 같은 숲을 쓰더라도 [무리별 배치](crt-core/src/world/community/events/horde/packs.rs)와 의뢰 번호는 독립적입니다. 늑대 한 마리를 처치해 보고하면 안장과 다음 의뢰를 받습니다. 폴립 한 마리를 처치해 보고하면 제시가 말 Steve를 줍니다. 주변 세 칸 안에 말이 들어설 자리가 없으면 임무만 완료됩니다.
 
-[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [재시도 입력](docs/retry-cat.keys)과 [귀환 입력](docs/retry-cat-home.keys)을 나눠 재개해도 63,000 행동점에 같은 결과가 나옵니다.
+[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [재시도 입력](docs/retry-cat.keys)과 [귀환 입력](docs/retry-cat-home.keys)을 나눠 재개해도 63,125 행동점에 같은 결과가 나옵니다.
 
 ## 도시에서 의뢰 대상 찾기
 
@@ -2388,16 +2388,16 @@ cargo run --quiet --locked -- --load dog-trip-v177.json --replay-file crates/doc
 
 ## 이미 받은 고양이 의뢰 이어가기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 300칸, 북쪽으로 10칸 달려가서 구석으로 달아난 고양이를 잡은 뒤 저장합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 300칸, 남쪽으로 11칸 이동해 여덟 번째 시도에 고양이를 잡고 저장합니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 0 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
 cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/cage-cat-home.keys --save claire-v178.json
 ```
 
-두 번째 명령은 남쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
+두 번째 명령은 북쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
 
-[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/cage-cat-home.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,600 행동점이 듭니다.
+[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/cage-cat-home.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 57,500 행동점이 듭니다.
 
 BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 방향을 고르지 않으면 포획 대상과 방생 위치는 자동으로 정해집니다.
 

@@ -1809,11 +1809,11 @@ The third command reports the living cats to Claire for her herbal remedies jour
 
 ## Bring a cat back to Claire
 
-Run `python3 crates/scripts/demo-worlds.py demo`. Claire gives you a chicken cage when you accept her request. The first command walks to the cabin. One cat escapes the first attempt. The second attempt catches the cat to the southeast, then saves. The second takes it back to Claire, releases it and reports the rescue.
+Run `python3 crates/scripts/demo-worlds.py demo`. Claire gives you a chicken cage when you accept her request. The first command follows the cats at the cabin, catches one on the fourth attempt and saves. The second takes it back to Claire, releases it and reports the rescue.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
-cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
+cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/retry-cat-home.keys --save claire-v175.json
 cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
 ```
 
@@ -1844,11 +1844,11 @@ The second command leads the same dog across three area boundaries and reports b
 
 ## Resume an assigned cat rescue
 
-Run `python3 crates/scripts/demo-worlds.py demo`. Claire has already given you a chicken cage. There is one cat at the cabin. The first command walks 273 squares east and 10 south, catches that cat and saves.
+Run `python3 crates/scripts/demo-worlds.py demo`. Claire has already given you a chicken cage. There is one cat at the cabin. The first command takes you 300 squares east and 11 south, catches the cat on the eighth attempt and saves.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 42 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
-cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bring-cat.keys --save claire-v178.json
+cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 0 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
+cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/cage-cat-home.keys --save claire-v178.json
 ```
 
 The second command takes the cat north and west, releases it and reports back. Claire gives you a book of herbal remedies. You keep the cage. If you drop it on the way, pick up the same cage to continue.
