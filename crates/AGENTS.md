@@ -28,6 +28,9 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Check lobby menu changes with `crates/scripts/check-web-layout.mjs` in both languages.
+  Keep the title, menu and footer in place through Esc. Try the last choice on a
+  small phone. The solo start page shares the styles and has its own Continue row.
 - Exercise a changed wait prompt in `crates/scripts/web-bn-wait.mjs`.
   Check the clock when the question opens and again after the answer.
 - Test the documented gateway setup with disposable certificates. Check that a failed

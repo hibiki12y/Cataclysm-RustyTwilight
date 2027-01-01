@@ -259,8 +259,8 @@ button {
   width: min(490px, 100%);
 }
 
-/* Leave enough room for Continue or for the temporary save notice. */
-.bn-popup-menu:has(> #creation-list, > #guest-notice:not([hidden])) {
+/* A solo game can have a sixth row for Continue and no inner scroller. */
+.bn-popup-menu:has(> #creation-list) {
   max-height: none;
 }
 
@@ -274,7 +274,6 @@ button {
 
 .bn-popup-table {
   width: min(1020px, 94vw);
-  height: 320px;
 }
 
 .bn-frame-title {
@@ -713,8 +712,6 @@ button {
   list-style: none;
   margin: 0;
   padding: 6px 4px;
-  min-height: 150px;
-  max-height: 250px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -815,7 +812,7 @@ button {
 }
 
 .guest-notice {
-  margin: 0;
+  margin: 0 0 6px;
   padding: 2px 8px;
   border-left: 2px solid var(--bn-lcyan);
   color: var(--text);
@@ -872,14 +869,6 @@ button {
   .choice-item { padding-block: 6px; }
 }
 
-/* Leave space below the menu for the public spectator notice on laptops. */
-@media (min-width: 650px) and (max-height: 900px) {
-  #lobby-app .bn-title-hero { width: min(80vw, 66vh); }
-  #lobby-app .bn-ascii-title { font-size: min(1.6vw, 1.34vh); }
-  #lobby-app .bn-front-stage { gap: 16px; padding-block: 8px 12px; }
-  #lobby-app .choice-item { padding-block: 6px; }
-}
-
 @media (max-width: 990px) {
   .bn-menu-bar { gap: 5px; }
   .bn-menu-btn { font-size: 13px; padding: 8px 6px; }
@@ -887,7 +876,6 @@ button {
 
 @media (max-width: 650px) {
   .bn-front-stage { gap: clamp(24px, 4.5vh, 40px); padding-block: 18px; }
-  #lobby-app .bn-front-stage { gap: clamp(18px, 3vh, 32px); }
   .bn-menu-bar { gap: 5px 10px; }
   .bn-menu-btn { padding: 9px 5px; }
   .bn-version-line { font-size: 11px; }
@@ -930,4 +918,71 @@ button {
   .bn-title-hero .crt-horizon, .bn-ascii-title { display: none; }
   .bn-front-stage { gap: 15px; padding-block: 0 10px; }
   .bn-version-line { margin-bottom: 7px; }
+}
+
+/* The lobby keeps the same space for every page, even when Esc closes it.
+   Solo creation shares the menu styles but has no navigation bar below. */
+#lobby-app {
+  height: 100vh;
+  height: 100dvh;
+}
+
+#lobby-app .bn-title-hero,
+#bn-footer {
+  flex: none;
+}
+
+#bn-submenu-stage {
+  flex: 1 1 0;
+  min-height: 160px;
+  max-height: 400px;
+}
+
+#bn-submenu-stage > .bn-popup {
+  height: 100%;
+  max-height: none;
+}
+
+#auth-guest-view,
+#auth-user-view {
+  overflow-y: auto;
+}
+
+#bn-tip-line {
+  height: 1lh;
+  overflow-y: auto;
+}
+
+@media (max-height: 930px) {
+  #lobby-app .bn-title-hero { width: min(100%, 52vh); }
+  #lobby-app .bn-ascii-title { font-size: min(1.64vw, 1.1vh); }
+  #lobby-app .bn-front-stage { gap: 15px; padding-block: 6px 10px; }
+}
+
+@media (min-width: 650px) and (max-height: 930px) {
+  #lobby-app .choice-item { padding-block: 6px; }
+}
+
+@media (max-width: 900px) {
+  #bn-tip-line { height: 2lh; }
+}
+
+@media (max-width: 650px) {
+  #lobby-app .bn-title-hero { width: min(88%, 37vh); }
+  #lobby-app .choice-item { padding-block: 9px; }
+  #lobby-app .tutorial-offer { font-size: 13px; gap: 5px; padding: 5px 8px; }
+}
+
+@media (max-width: 430px) {
+  #bn-tip-line { height: 3lh; }
+}
+
+@media (max-height: 670px) {
+  #lobby-app .bn-title-hero { width: min(100%, 43vh); }
+  #lobby-app .bn-ascii-title { font-size: min(1.64vw, 0.9vh); }
+  #lobby-app .bn-front-stage { gap: 14px; padding-block: 4px 6px; }
+}
+
+@media (max-height: 610px) {
+  #lobby-app .bn-title-hero .crt-horizon { display: none; }
 }
