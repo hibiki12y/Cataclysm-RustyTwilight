@@ -13,14 +13,13 @@ pub(super) const ENGINES: Device = Device {
     number: 195,
     moving: true,
     mounts: |game, v| {
-        if !game.world.engine_toggle_enabled() {
+        if !game.world.engine_toggle_enabled() || game.world.passenger_only() {
             return Vec::new();
         }
         let accessible = game
             .world
             .boarded_vehicle()
             .map_or(true, |b| b.base() == v.base())
-            && !game.world.passenger_only()
             || game.world.vehicle_remote_controlled(v.id);
         if !accessible {
             return Vec::new();

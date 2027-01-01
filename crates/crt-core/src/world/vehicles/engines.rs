@@ -116,6 +116,7 @@ impl World<'_> {
                 data.part_def(part).has_flag("ENGINE"),
                 "part is not an engine"
             );
+            ensure!(part.hp > 0, "cannot toggle a broken engine");
         }
         let mut next = self.clone();
         let enabled = {
@@ -127,10 +128,18 @@ impl World<'_> {
             let base_copy = next.vehicle(base_id).expect("checked").clone();
             if base_copy.engine_on && next.drive_source(&base_copy, &data, 2).is_none() {
                 ensure!(
+                    !next
+                        .aloft(&base_copy, &data)
+                        .is_some_and(|f| f.needs_rotors()),
+                    super::drive::DriveRefusal::RotorsAloft
+                );
+                ensure!(
                     base_copy.speed == 0,
                     "stop the vehicle before turning off the last engine"
                 );
-                next.vehicle_mut(base_id).engine_on = false;
+                let hull = next.vehicle_mut(base_id);
+                hull.engine_on = false;
+                hull.stop_autopilot_if_active();
             }
         }
         *self = next;
@@ -279,6 +288,12 @@ mod tests {
             .unwrap());
         assert!(!w.vehicle(id).unwrap().engine_on);
         assert!(w.drive_source(w.vehicle(id).unwrap(), &data, 2).is_none());
+        let start_err = w.vehicle_action(id, VehicleAction::Start).unwrap_err();
+        assert_ne!(
+            start_err.downcast_ref::<super::super::drive::DriveRefusal>(),
+            Some(&super::super::drive::DriveRefusal::OutOfFuel)
+        );
+        assert!(start_err.to_string().contains("engine unavailable"));
 
         // Non-engine part with `engine_off: true` fails save validation.
         let mut bad_val = serde_json::to_value(&snap).unwrap();

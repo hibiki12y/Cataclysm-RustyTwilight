@@ -187,8 +187,9 @@ impl Vehicle {
         self.source_with_flags(data, tile_cost, wind, false)
     }
     pub(super) fn has_working_engine(&self, data: &VehicleCatalog, animal: bool) -> bool {
-        self.working(data).any(|(_, d)| {
-            d.flags.contains("ENGINE")
+        self.working(data).any(|(p, d)| {
+            !p.systems.engine_off
+                && d.flags.contains("ENGINE")
                 && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
         })
     }
@@ -252,7 +253,10 @@ impl Vehicle {
     /// engine.
     pub(super) fn belt_broken_at(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
         self.working(data).any(|(e, d)| {
-            e.offset == offset && d.flags.contains("ENGINE") && super::faults::belt_broken(e)
+            e.offset == offset
+                && !e.systems.engine_off
+                && d.flags.contains("ENGINE")
+                && super::faults::belt_broken(e)
         })
     }
     pub(super) fn run_engine(
