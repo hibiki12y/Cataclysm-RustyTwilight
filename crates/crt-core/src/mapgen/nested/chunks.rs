@@ -44,10 +44,12 @@ pub(in crate::mapgen) struct Library {
     owner: Option<Arc<()>>,
 }
 
+type Wave28Keys = BTreeMap<String, BTreeSet<String>>;
+
 #[derive(Default, Debug)]
 struct Palettes {
     records: Vec<Body>,
-    ready: OnceLock<(BTreeMap<String, Palette>, BTreeSet<String>)>,
+    ready: OnceLock<(BTreeMap<String, Palette>, Wave28Keys)>,
 }
 
 /// The chunks that the current one was requested by, innermost first.
@@ -158,7 +160,7 @@ impl Library {
         let (table, wave28) = palettes
             .ready
             .get_or_init(|| palettes.read(catalog, self.ruled));
-        spec.spec.palette.uses_any(table, wave28)
+        spec.spec.palette.uses_any(table, wave28, &spec.spec.rows)
     }
 
     #[cfg(feature = "lua")]
@@ -266,17 +268,16 @@ impl Library {
 
 impl Palettes {
     /// Skip a palette without a projection. An earlier one of that id remains.
-    fn read(
-        &self,
-        catalog: &Catalog,
-        ruled: bool,
-    ) -> (BTreeMap<String, Palette>, BTreeSet<String>) {
+    fn read(&self, catalog: &Catalog, ruled: bool) -> (BTreeMap<String, Palette>, Wave28Keys) {
         let mut result = BTreeMap::new();
-        let mut wave28 = BTreeSet::new();
+        let mut wave28 = Wave28Keys::new();
         for body in &self.records {
             let mut value = body.value();
-            let redirected_w28 =
-                ruled && crate::mapgen::library::redirect_rooms_tagged(&mut value).1;
+            let keys = if ruled {
+                crate::mapgen::library::redirect_palette_rooms(&mut value)
+            } else {
+                BTreeSet::new()
+            };
             let Some(fixtures) =
                 start::project(&mut value, ruled).filter(|f| f.coordinates.is_empty())
             else {
@@ -287,16 +288,16 @@ impl Palettes {
                 palette.fixtures = fixtures.symbols;
                 palette.removals = fixtures.removals;
                 palette.placed = fixtures.placed.symbols;
-                if redirected_w28 {
-                    wave28.insert(id.clone());
-                } else {
+                if keys.is_empty() {
                     wave28.remove(&id);
+                } else {
+                    wave28.insert(id.clone(), keys);
                 }
                 result.insert(id, palette);
             }
         }
         result.retain(|_, palette: &mut Palette| palette.validate(Known::at_load(catalog)).is_ok());
-        wave28.retain(|id| result.contains_key(id));
+        wave28.retain(|id, _| result.contains_key(id));
         (result, wave28)
     }
 }

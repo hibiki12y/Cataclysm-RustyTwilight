@@ -362,7 +362,8 @@ impl Palette {
     pub(super) fn uses_any(
         &self,
         palettes: &BTreeMap<String, Palette>,
-        targets: &BTreeSet<String>,
+        targets: &BTreeMap<String, BTreeSet<String>>,
+        rows: &[String],
     ) -> bool {
         if targets.is_empty() {
             return false;
@@ -371,10 +372,16 @@ impl Palette {
         let mut seen = BTreeSet::new();
         while let Some(palette) = pending.pop() {
             for id in palette.palettes.iter().flat_map(Selection::values) {
-                if targets.contains(id) {
-                    return true;
-                }
                 if seen.insert(id) {
+                    if let Some(keys) = targets.get(id) {
+                        if rows
+                            .iter()
+                            .flat_map(|row| row.graphemes(true))
+                            .any(|key| keys.contains(key))
+                        {
+                            return true;
+                        }
+                    }
                     if let Some(next) = palettes.get(id) {
                         pending.push(next);
                     }

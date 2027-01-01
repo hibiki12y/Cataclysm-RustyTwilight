@@ -335,6 +335,28 @@ fn the_records_left_out_are_counted_and_named() {
     assert!(maps.start_ids(data).all(|id| ruled.contains(id)));
 }
 
+/// The convention center shares its gun-show palette between floors.
+/// Only the ground floor uses those rooms. Check the stairs upstairs
+/// in each rotation against the seed 42 layout of 0.234.0.
+#[test]
+fn the_convention_balcony_turns_without_the_gun_show() {
+    let (data, maps) = checkout();
+    assert!(!maps.has_ruled(data, "convention_2_1_0"));
+    for (turns, stairs) in [
+        (0, [(16, 0), (18, 0)]),
+        (1, [(23, 16), (23, 18)]),
+        (2, [(5, 23), (7, 23)]),
+        (3, [(0, 5), (0, 7)]),
+    ] {
+        let tile = maps
+            .build_on(data, "convention_2_1_1", 42, &Neighbors::default(), turns)
+            .unwrap();
+        for (x, y) in stairs {
+            assert_eq!(terrain_at(&tile.map, x, y), "t_stairs_down", "{turns}");
+        }
+    }
+}
+
 /// The first bridgehead of a game, its water and the second bridgehead.
 fn crossing(plan: &Frontier) -> [RegionCoord; 3] {
     let found = (4i32..60)
