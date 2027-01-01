@@ -669,6 +669,13 @@ body {
   flex-direction: column;
 }
 
+/* The compact map leaves less than a line for a full English date. */
+.bn-env-lines .bn-loc-row {
+  align-items: baseline;
+  white-space: normal;
+  text-wrap: balance;
+}
+
 .bn-overmap {
   display: grid;
   gap: 0;
