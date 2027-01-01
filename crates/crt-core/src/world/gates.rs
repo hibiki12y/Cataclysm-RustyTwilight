@@ -542,6 +542,7 @@ pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_NECROPOLIS_CLEARANCE: u16 = 55; // CPT/SFC clearance works in standard games too (#482)
+pub const W_RESCUE_CARRIER: u16 = OPEN; // track fresh-campaign rescued animals in physical carriers (#332)
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)

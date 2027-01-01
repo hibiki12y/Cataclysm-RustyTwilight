@@ -117,7 +117,7 @@ impl<'a> World<'a> {
 
     /// The weight of the body and of what it carries, BN's `get_weight` and
     /// `get_carried_weight`.
-    fn creature_weight(&self, m: &Monster<'_>) -> u64 {
+    pub(in crate::world) fn creature_weight(&self, m: &Monster<'_>) -> u64 {
         let body = self
             .monster_definition(m.kind)
             .map_or(0, |def| def.life.weight_mg);
@@ -222,7 +222,7 @@ impl<'a> World<'a> {
         if self.ridden_animal().is_some() {
             return Err(CarrierDenial::Mounted);
         }
-        if self.caged_cat(item).is_some() {
+        if self.caged_cat(item).is_some() || self.is_rescued_carrier(item) {
             return Err(CarrierDenial::QuestCage);
         }
         if self.conjured_seconds(item).is_some() {
@@ -279,6 +279,9 @@ impl<'a> World<'a> {
         let targets = self.carrier_targets(item);
         if targets.as_ref().is_ok_and(|t| t.iter().any(|t| t.at == at)) {
             return None;
+        }
+        if self.is_rescued_carrier(item) {
+            return Some(CarrierDenial::QuestCage);
         }
         if self.carriers.contains_key(&item) {
             return Some(CarrierDenial::NoRoom);
@@ -450,6 +453,9 @@ impl<'a> World<'a> {
     /// Ask before a blow destroys a carrier. A creature that cannot get out
     /// keeps the carrier together. BN loses the creature with the item.
     pub(in crate::world) fn release_before_breaking(&mut self, item: u64) -> bool {
+        if self.is_rescued_carrier(item) {
+            return false;
+        }
         if let Some((uid, _)) = self.caged_cat(item) {
             return self.spill_caged_cat(uid).is_some();
         }
