@@ -29,6 +29,9 @@ keeps private data and links to Bright Nights issues out, and hides the words of
 | `needs-human`   | A person has to decide                            | leave it                           |
 | `outside`       | A stranger wrote it and no maintainer accepted it | leave it, name it in the report    |
 
+`status` and `show` list an expired claim as `agent:ready` without changing labels.
+Use `claim` to check the latest comments and reserve the issue before starting work.
+
 ## Round
 
 1. **Look.** Run `issues.py status`. Close each `agent:fixed` issue whose commit is on GitHub.
