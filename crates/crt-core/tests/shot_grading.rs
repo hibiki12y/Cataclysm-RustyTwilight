@@ -326,31 +326,41 @@ fn grazes_and_weaker_hits_scale_the_damage() {
     assert!(grazes > 20 && others > 20, "{grazes} {others}");
 }
 
-/// A thrown stone of 9 bash against no armor: 14 for a critical head or
-/// torso (1.5) and 11 for a limb (1.25). Throwing costs stamina first.
+/// At 500 g and speed 3 the stone adds 2 bash to its 7 once. A critical
+/// hit is 1.25× or 1.5× that damage. Replay the same shots with the extra
+/// 2 bash that campaigns through 0.284.0 used to add.
 #[test]
 fn thrown_items_are_graded_too() {
-    let mut w = start().fresh();
-    let stone = take(&mut w, "stone");
-    w.spawn_monster(p(1), "plain").unwrap();
-    let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..100 {
-        let mut copy = w.clone();
-        copy.seed_combat(seed);
-        assert_eq!(
-            copy.apply(Throw {
-                id: stone,
-                target: p(1)
-            }),
-            Outcome::Thrown
-        );
-        for a in attacks(&copy) {
-            if a.result == HitResult::Critical {
-                seen.insert(dealt(&a));
+    for (wave, expected) in [
+        (Wave::of_release("0.284.0").unwrap(), [14, 17]),
+        (Wave::CURRENT, [11, 14]),
+    ] {
+        let mut w = Start {
+            wave: Some(wave),
+            ..start()
+        }
+        .fresh();
+        let stone = take(&mut w, "stone");
+        w.spawn_monster(p(1), "plain").unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..100 {
+            let mut copy = w.clone();
+            copy.seed_combat(seed);
+            assert_eq!(
+                copy.apply(Throw {
+                    id: stone,
+                    target: p(1)
+                }),
+                Outcome::Thrown
+            );
+            for a in attacks(&copy) {
+                if a.result == HitResult::Critical {
+                    seen.insert(dealt(&a));
+                }
             }
         }
+        assert_eq!(seen, expected.into(), "{wave:?}");
     }
-    assert_eq!(seen, [14, 17].into());
 }
 
 /// BN divides stamina as integers: one point below the maximum gives the wide

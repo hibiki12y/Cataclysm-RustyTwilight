@@ -27,12 +27,21 @@ pub use turret::{TurretReport, TurretShot};
 use anyhow::{ensure, Result};
 use serde::Serialize;
 
-use super::{Action, Item, ItemInstance, Outcome, World};
+use super::{gates, Action, Item, ItemInstance, Outcome, World};
 use crate::{random::Random, BodyPart, Distance, ExplosionStats, Point, ShotStats, Side};
 
 const MAX_RECOIL: f64 = 3000.0;
 const RANGED_SEED: u64 = 0x7261_6e67_6564_726e;
 const PULSE_SEED: u64 = 0x656d_705f_7075_6c73;
+
+/// A projectile before the shatter roll, flight, hit quality and armor.
+struct ThrowLaunch {
+    speed: u16,
+    skill: u8,
+    damage: Vec<crate::DamageUnit>,
+    stamina: u32,
+    assisted: bool,
+}
 
 /// BN's target-independent throw figures for the item window.
 pub struct ThrowEstimate {
@@ -717,31 +726,109 @@ impl World<'_> {
         }
         let item = self.instance(id)?;
         let (weight, volume) = self.thrown_dimensions(item);
-        Some(self.throw_reach(
-            item.kind,
-            self.throw_assist().unwrap_or(self.survivor?.strength),
-            weight,
-            volume,
-        ))
+        Some(
+            self.throw_reach(
+                item.kind,
+                self.throw_assist()
+                    .unwrap_or(self.spell_survivor()?.strength),
+                weight,
+                volume,
+            ),
+        )
     }
 
     /// BN ranged::throw_cost scales only the second half by throwing skill.
-    fn throw_moves(
-        &self,
-        profile: crate::Survivor,
-        weight: u64,
-        volume: u64,
-        hands: u32,
-        skill: u8,
-    ) -> u32 {
+    fn throw_moves(&self, profile: crate::Survivor, weight: u64, volume: u64, hands: u32) -> u32 {
+        let current = self.in_wave(gates::COMBAT_THROW_COST_AND_DAMAGE);
+        let skill = if current {
+            self.skill("throw").min(10)
+        } else {
+            0
+        };
         let encumbrance = self.clothing_encumbrance(BodyPart::Torso) + hands / 2;
         let half = (65 + weight / 60_000 + volume.saturating_mul(2) / 125) / 2;
         let fatigue = 1.0 + ((0.25 - profile.stamina_ratio(self.stamina_max())) * 4.0).max(0.0);
         let effort = ((half + u64::from(encumbrance)) as f32 * fatigue) as u64;
         let cost = effort
-            .saturating_add(half * u64::from(20 - skill.min(10)) / 20)
+            .saturating_add(half * u64::from(20 - skill) / 20)
             .saturating_sub(u64::from(profile.dexterity));
-        u32::try_from(cost).unwrap_or(u32::MAX)
+        let cost = u32::try_from(cost).unwrap_or(u32::MAX);
+        if current {
+            ((cost as f32 * self.mutation_effects().attackcost_modifier) as u32).max(25)
+        } else {
+            cost.max(25)
+        }
+    }
+
+    /// BN ranged::throw_item. Only projectile speed and penetration use
+    /// the reduced skill when downed. The mech replaces the throwing arm.
+    fn throw_launch(&self, kind: Item, weight: u64) -> ThrowLaunch {
+        let current = self.in_wave(gates::COMBAT_THROW_COST_AND_DAMAGE);
+        let shot_paths = self.in_wave(gates::COMBAT_SHOT_PATHS);
+        let data = self.map.catalog();
+        let trained = self.skill("throw");
+        let skill = if current {
+            trained
+                .min(10)
+                .saturating_sub(if self.downed_at(self.elapsed_moves) {
+                    5
+                } else {
+                    0
+                })
+        } else {
+            trained
+        };
+        let assist = self.throw_assist();
+        let strength = assist.unwrap_or_else(|| {
+            let arm = if current {
+                self.spell_survivor()
+            } else {
+                self.survivor
+            }
+            .expect("ranged survivor")
+            .strength;
+            if self.railgun_throws(kind) {
+                arm.saturating_mul(2)
+            } else {
+                arm
+            }
+        });
+        let speed = if shot_paths {
+            spread::throw_speed(skill, strength)
+        } else {
+            strength.ilog2() as u16
+        };
+        let damage = if current {
+            data.throw_damage_at_speed(kind, u64::from(speed), weight)
+        } else {
+            // Waves 3–77 applied the strength term first, then an extra
+            // term using a fractional speed, only to an existing bash unit.
+            let mut damage = data.throw_damage_with_weight(kind, strength, weight);
+            if shot_paths {
+                if let Some(unit) = damage
+                    .iter_mut()
+                    .find(|u| u.kind == crate::DamageType::Bash)
+                {
+                    unit.amount = unit
+                        .amount
+                        .saturating_add(spread::legacy_throw_bonus(weight, trained, strength));
+                }
+            }
+            damage
+        };
+        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+        let stamina = if assist.is_some() {
+            0
+        } else {
+            spread::throw_stamina_cost(weight, arms, if shot_paths { trained } else { 0 })
+        };
+        ThrowLaunch {
+            speed,
+            skill,
+            damage,
+            stamina,
+            assisted: assist.is_some(),
+        }
     }
 
     /// Inspect a throw without choosing a target. Use the mass of this
@@ -749,25 +836,16 @@ impl World<'_> {
     pub fn throw_estimate(&self, id: u64) -> Option<ThrowEstimate> {
         let range = self.throw_range(id).filter(|&r| r > 0)?;
         let item = self.instance(id)?;
-        let mut profile = self.spell_survivor()?;
-        if let Some(body) = self.controlled_companion() {
-            profile.strength = body.stats.strength;
-            profile.dexterity = body.stats.dexterity;
-        }
+        let profile = self.spell_survivor()?;
         let (weight, volume) = self.thrown_dimensions(item);
         let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
-        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
-        let skill = self.skill("throw");
-        let speed = spread::throw_speed(skill, profile.strength);
-        let data = self.map.catalog();
-        let moves = self.throw_moves(profile, weight, volume, hands, skill);
-        let moves = (moves as f32 * self.mutation_effects().attackcost_modifier) as u32;
+        let launch = self.throw_launch(item.kind, weight);
         Some(ThrowEstimate {
-            base: data.base_throw_damage(item.kind),
-            damage: data.throw_damage_at_speed(item.kind, u64::from(speed), weight),
+            base: self.map.catalog().base_throw_damage(item.kind),
+            damage: launch.damage,
             range,
-            moves: moves.max(25),
-            stamina: spread::throw_stamina_cost(weight, arms, skill),
+            moves: self.throw_moves(profile, weight, volume, hands),
+            stamina: launch.stamina,
         })
     }
 
@@ -792,8 +870,7 @@ impl World<'_> {
         }
         let distance = self.check_target(target, range)?;
         let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
-        // Existing campaigns charge the original unskilled move cost.
-        let cost = self.throw_moves(profile, weight, volume, hands, 0).max(25);
+        let cost = self.throw_moves(profile, weight, volume, hands);
         let difficulty = 1000
             + volume.saturating_sub(1000)
             + (weight / 1000).saturating_sub(u64::from(profile.strength) * 100);

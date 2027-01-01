@@ -643,6 +643,9 @@
 - Check that a thrown weapon lands at least two squares away. A normal drop
   must still reject that square. Verify the inventory and identity at impact,
   since a successful combat report alone does not prove the item moved.
+  Compare the launch damage with the item card before grading the hit.
+  A bat at strength 9 and throwing 3 has integer speed 4 and 36 bash.
+  Keep a wave 77 replay for its old 44 bash and undiscounted move cost.
 - For an overloaded shooter, compare reload and shot previews with
   `elapsed_cost` before the action. At strength 20 even the ATGM launcher
   and its ammunition can exceed the normal carrying limit.

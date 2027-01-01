@@ -193,3 +193,42 @@ fn a_headshot_follows_bn_miss_after_the_dodge() {
     dodged.contacts[0].result = HitResult::Dodge;
     assert!(dodged.shot_to_head() && !dodged.throw_to_head());
 }
+
+/// A light dart keeps its stab damage and gains a new bash unit at speed 6.
+/// Knock the thrower down so that only speed and penetration lose five skill.
+#[test]
+fn downed_throwing_changes_the_projectile_but_not_the_price() {
+    use crate::{character::CharacterProfile, DamageType, Survivor, Wave};
+    let data = Catalog::from_json(&json!([
+        {"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+        {"type":"GENERIC","id":"dart","weight":"100 g","volume":"50 ml",
+            "thrown_damage":[{"damage_type":"stab","amount":9}]}
+    ]).to_string()).unwrap();
+    let mut w = world(&data, &[]);
+    let survivor = Survivor::new(&data);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(survivor).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_ranged().unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("throw".into(), 8);
+    w.enable_training(&profile).unwrap();
+    let kind = data.item_kind("dart").unwrap();
+    let id = w.give_starting_item(kind).unwrap();
+    let check = |w: &World<'_>, skill, speed, expected: &[(DamageType, u16)]| {
+        let launch = w.throw_launch(kind, 100_000);
+        assert_eq!((launch.skill, launch.speed), (skill, speed));
+        let card = w.throw_estimate(id).unwrap();
+        assert_eq!(card.damage, launch.damage);
+        assert_eq!((card.moves, card.stamina), (44, 48));
+        let units: Vec<_> = card.damage.iter().map(|u| (u.kind, u.amount)).collect();
+        assert_eq!(units, expected);
+    };
+    check(&w, 8, 6, &[(DamageType::Stab, 9), (DamageType::Bash, 1)]);
+    w.force_downed_silent(0, 1);
+    check(&w, 3, 4, &[(DamageType::Stab, 9)]);
+}

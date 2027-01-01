@@ -13,7 +13,7 @@ use crate::{
         gates,
     },
     AttackReport, AttackSource, Combatant, DamageType, DamageUnit, HitResult, MonsterAttitude,
-    Outcome, Point, ShotStats, Side, World,
+    Outcome, Point, ShotStats, World,
 };
 
 impl Dispersion {
@@ -1731,31 +1731,15 @@ impl World<'_> {
         self.take_off_worn(id);
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
-        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
         let shot_paths = self.in_wave(gates::COMBAT_SHOT_PATHS);
-        let throw_skill = self.skill("throw");
-        let stamina = if shot_paths {
-            super::spread::throw_stamina_cost(weight, arms, throw_skill)
-        } else {
-            u32::try_from(weight / 16_000 + u64::from(arms) * 2 + 50).unwrap_or(u32::MAX)
-        };
         let survivor = self.survivor.expect("ranged survivor");
-        let assist = self.throw_assist();
-        let strength = assist.unwrap_or(if self.railgun_throws(item.kind) {
-            survivor.strength.saturating_mul(2)
-        } else {
-            survivor.strength
-        });
-        let mut damage = self
-            .map
-            .catalog()
-            .throw_damage_with_weight(item.kind, strength, weight);
-        if shot_paths {
-            let bonus = super::spread::throw_bash_bonus(weight, throw_skill, strength);
-            if let Some(unit) = damage.iter_mut().find(|u| u.kind == DamageType::Bash) {
-                unit.amount = unit.amount.saturating_add(bonus);
-            }
-        }
+        let super::ThrowLaunch {
+            speed,
+            skill,
+            mut damage,
+            stamina,
+            assisted,
+        } = self.throw_launch(item.kind, weight);
         let dispersion = Dispersion {
             weapon: f64::from(preview.dispersion),
             linear: [0.0; 5],
@@ -1764,11 +1748,7 @@ impl World<'_> {
         // A throw pays its stamina before the projectile flies.
         let graded = self.grades_shots();
         let by = graded.then(|| {
-            let rested = if assist.is_some() {
-                survivor.stamina
-            } else {
-                survivor.stamina.saturating_sub(stamina)
-            } >= self.stamina_max();
+            let rested = survivor.stamina.saturating_sub(stamina) >= self.stamina_max();
             self.marksman(self.skill("throw"), rested, false)
         });
         let thrown = self
@@ -1814,11 +1794,6 @@ impl World<'_> {
                 None => {}
             }
         }
-        let speed = if shot_paths {
-            super::spread::throw_speed(throw_skill, strength)
-        } else {
-            strength.ilog2() as u16
-        };
         let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let delta = dispersion.roll(&mut rolls);
         let (aim_target, line_delta) = if shot_paths && delta.abs() >= 1.0 && preview.distance > 0 {
@@ -1860,7 +1835,7 @@ impl World<'_> {
                 range: None,
                 aimed: false,
                 carries: true,
-                energy: Energy::of_throw(&damage, self.skill("throw"), tags),
+                energy: Energy::of_throw(&damage, skill, tags),
                 base: None,
             };
             // What the throw meets is hit on the way.
@@ -1896,7 +1871,7 @@ impl World<'_> {
             return Err(Outcome::CannotThrow);
         }
         self.ranged_state().rolls = rolls;
-        if assist.is_some() {
+        if assisted {
             self.spend_mech_power(3);
         } else {
             self.survivor.as_mut().expect("ranged survivor").stamina =
