@@ -244,7 +244,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         .history
         .rows()
         .take(MESSAGES)
-        .map(|(_, entry)| entry.message.text(language).to_owned())
+        .map(|(_, entry)| entry.message.display(world, language))
         .collect();
     messages.reverse();
     section(&mut out, tr("마지막 메시지", "Final messages"), messages);

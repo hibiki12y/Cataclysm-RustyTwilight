@@ -215,6 +215,7 @@ impl<'a> World<'a> {
             need_dry: false,
             qualities: Default::default(),
             message: None,
+            message_context: None,
             need_charges_message: None,
             need_fire_message: None,
         };

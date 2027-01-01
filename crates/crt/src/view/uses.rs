@@ -1087,6 +1087,29 @@ pub(crate) fn heating_toggled(world: &World, item: Item, on: bool) -> Message {
     Message::new(Tone::Good, &ko, &en)
 }
 
+/// Resolve the original action even after the item is changed or gone.
+/// A mod may give two actions with the same msgid different contexts.
+pub(crate) fn transform_translation(
+    world: &World,
+    language: Language,
+    item: &str,
+    action: &str,
+) -> Option<String> {
+    let data = world.map().catalog();
+    let def = data.item_definition(item)?;
+    let rule = change(&def.uses.get(action)?.rule)?;
+    let text = rule.message.as_deref()?;
+    let key = crate::translate::Text {
+        one: text,
+        context: rule.message_context.as_deref(),
+    };
+    let translated = crate::translate::strip_markup(language.find(&key, None)?);
+    if translated.trim().is_empty() || translated.contains(super::screen::unprintable) {
+        return None;
+    }
+    Some(filled(&translated, language.item_name(def)))
+}
+
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);
@@ -1166,6 +1189,31 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     if let UseRule::RevealMap(map) = &action.rule {
         return Message::new(Tone::Good, map_read(&map.message), &map.message);
     }
+    if let Some(rule) = change(&action.rule) {
+        if let Some(text) = rule.message.as_deref() {
+            // Save the two static fallbacks. The reader can supply a mod catalog later.
+            let [ko, en] = said_languages();
+            let korean = match rule.message_context {
+                None => bn_message(text).unwrap_or(text),
+                Some(_) => text,
+            };
+            let mut message = Message::new(
+                Tone::Good,
+                &filled(korean, ko.item_name_of(world, report.before)),
+                &filled(text, en.item_name_of(world, report.before)),
+            );
+            if let Some(def) = world.item_definition(report.before) {
+                if let Some((key, _)) = def
+                    .uses
+                    .iter()
+                    .find(|(_, used)| std::ptr::eq(*used, action))
+                {
+                    message = message.for_transform(&def.id, key);
+                }
+            }
+            return message;
+        }
+    }
     let (ko_before, ko_after) = (
         said_name(Language::Ko, world, report.before),
         said_name(Language::Ko, world, report.after),
@@ -1184,13 +1232,7 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let english = format!("You unpack the {en_before} and drop its contents on the ground.");
         return Message::new(Tone::Good, &korean, &english);
     }
-    // Both languages say what BN prints for this change.
-    let text = change(&action.rule).and_then(|rule| rule.message.as_deref());
-    let english = text.map(|text| filled(text, en_before));
-    let english = english.unwrap_or_else(|| format!("{en_before} → {en_after}"));
-    if let Some(korean) = text.and_then(bn_message) {
-        return Message::new(Tone::Good, &filled(korean, ko_before), &english);
-    }
+    let english = format!("{en_before} → {en_after}");
     let korean = match action.label.as_deref() {
         Some(text) => format!("{}: {ko_before} → {ko_after}", label(Language::Ko, text)),
         None => format!("{ko_before} → {ko_after}"),

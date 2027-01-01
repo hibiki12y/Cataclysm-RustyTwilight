@@ -38,6 +38,24 @@ pub(crate) struct Message {
     /// Retain the source of a zone report so ownership can be checked after loading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zone: Option<u64>,
+    /// Look up an item's original use_action when displaying a saved message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transform: Option<Box<TransformSource>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransformSource {
+    item: String,
+    action: String,
+}
+
+impl TransformSource {
+    fn valid(&self) -> bool {
+        [&self.item, &self.action]
+            .into_iter()
+            .all(|id| !id.is_empty() && id.len() <= LIMIT && !id.contains(unprintable))
+    }
 }
 
 /// Names from mods can hold anything and have any length.
@@ -67,6 +85,7 @@ impl Message {
             ko: fitted(ko),
             en: fitted(en),
             zone: None,
+            transform: None,
         }
     }
 
@@ -92,7 +111,19 @@ impl Message {
             ko: format!("“{text}” 하고 외칩니다."),
             en: format!("{YELL_PREFIX}{text}\""),
             zone: None,
+            transform: None,
         }
+    }
+
+    pub(crate) fn for_transform(mut self, item: &str, action: &str) -> Self {
+        let source = TransformSource {
+            item: item.to_owned(),
+            action: action.to_owned(),
+        };
+        if source.valid() {
+            self.transform = Some(Box::new(source));
+        }
+        self
     }
 
     pub(crate) fn for_zone(mut self, id: u64) -> Self {
@@ -109,6 +140,13 @@ impl Message {
     }
 
     pub fn valid(&self) -> bool {
+        if self
+            .transform
+            .as_ref()
+            .is_some_and(|source| !source.valid())
+        {
+            return false;
+        }
         // Keep the existing save format. Only an exact rendering of the
         // same valid sentence in both languages may exceed the normal limit.
         if self.ko.len() > LIMIT || self.en.len() > LIMIT {
@@ -131,9 +169,24 @@ impl Message {
         language.text(&self.ko, &self.en)
     }
 
-    pub fn line(&self, language: Language) -> Line {
+    /// Keep the bilingual checkpoint independent of the reader's catalogs.
+    pub fn display(&self, world: &crt_core::World, language: Language) -> String {
+        if let Some(source) = &self.transform {
+            if let Some(text) = crate::view::uses::transform_translation(
+                world,
+                language,
+                &source.item,
+                &source.action,
+            ) {
+                return fitted(&text);
+            }
+        }
+        self.text(language).to_owned()
+    }
+
+    pub fn line(&self, world: &crt_core::World, language: Language) -> Line {
         vec![Span {
-            text: self.text(language).to_owned(),
+            text: self.display(world, language),
             fg: Some(self.tone.ink()),
             bg: None,
         }]

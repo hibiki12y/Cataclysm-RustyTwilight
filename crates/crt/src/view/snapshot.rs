@@ -2128,7 +2128,7 @@ fn build_messages(game: &Session, language: Language) -> Vec<LogEntry> {
             count: entry.count,
             tone: entry.message.tone(),
             age: Age::of(entry.at, began, now),
-            text: entry.message.text(language).to_owned(),
+            text: entry.message.display(&game.mission.world, language),
         })
         .collect();
     // `main_menu::new_character_tab`: a new game opens with its scenario.
@@ -3105,7 +3105,7 @@ impl Snapshot {
                 && game.refused.flatten().is_none()
                 && message.tone() == Tone::Warn
             {
-                screen.notice = Some(message.line(language));
+                screen.notice = Some(message.line(&game.mission.world, language));
             }
         }
         let actions = language.choices_with(game, prepared.list.as_ref());

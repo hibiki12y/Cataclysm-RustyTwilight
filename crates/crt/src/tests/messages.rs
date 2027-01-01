@@ -770,6 +770,17 @@ fn an_edited_history_is_refused() {
     ] {
         assert!(set(path, value.clone()).is_none(), "{path}: {value}");
     }
+    for source in [
+        json!({"item":"baton","action":""}),
+        json!({"item":"x".repeat(LIMIT + 1),"action":"transform"}),
+        json!({"item":"baton","action":"transform\u{1b}"}),
+        json!({"item":"baton","action":"transform","extra":1}),
+    ] {
+        assert!(edited(&game, |file| {
+            file["state"]["messages"]["entries"][0]["message"]["transform"] = source.clone();
+        })
+        .is_none());
+    }
     let zero = edited(&game, |file| {
         file["state"]["messages"]["entries"][0]["count"] = json!(0);
     });

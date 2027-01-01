@@ -967,14 +967,14 @@ pub(crate) fn list(session: &Session, _: &PanelMenu, language: Language) -> List
         .visible_messages()
         .map(|(id, entry)| {
             let [time, date] = time(game, entry.at, language);
-            let text = entry.message.text(language);
+            let text = entry.message.display(&game.world, language);
             let count = if entry.count > 1 {
                 format!("×{}", entry.count)
             } else {
                 String::new()
             };
             let kind = kind(entry.message.tone(), language);
-            let mut row = PanelRow::new(id, [time, text.to_owned(), count]);
+            let mut row = PanelRow::new(id, [time, text.clone(), count]);
             row.detail = format!("{date}  {kind}  {text}");
             row.terms
                 .extend(former_kind(entry.message.tone()).map(String::from));
