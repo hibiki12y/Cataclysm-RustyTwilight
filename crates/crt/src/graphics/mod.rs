@@ -98,7 +98,9 @@ enum Request {
 
 /// The open text field takes every letter, so the input method is on.
 fn composing(game: &Session) -> bool {
-    game.mobility.pet_name.is_some() || game.text_field().is_some()
+    game.mobility.pet_name.is_some()
+        || game.text_field().is_some()
+        || game.community.trade_query().is_some()
 }
 
 /// Physical keys only. Their meaning comes from the shared table in client/keys.rs.
@@ -420,6 +422,12 @@ impl Client {
             Keycode::HOME => return Some(Request::Window(Center)),
             Keycode::F5 => return Some(Request::Window(ToggleCamera)),
             Keycode::F6 => return Some(Request::Window(Tiles)),
+            Keycode::TAB if !self.settings && session.mode == Mode::Community => {
+                let backwards = modifiers.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                return keys::trade_tab(session, backwards).map(Request::Game);
+            }
+            // Page the trade list or its open item description, not the map.
+            Keycode::PAGEUP | Keycode::PAGEDOWN if !self.settings && session.trade_window() => {}
             Keycode::PAGEUP => return Some(Request::Window(Zoom(1))),
             Keycode::PAGEDOWN => return Some(Request::Window(Zoom(-1))),
             _ => {}
@@ -1288,6 +1296,62 @@ mod keyboard_tests {
         });
         let text = "목록이 바뀌었습니다. 다시 고르세요.";
         assert_eq!(client.error.as_deref(), Some(text));
+    }
+
+    /// Exercise physical SDL keys in a real shelter trade. Paging belongs
+    /// to the list or item description and a Korean filter is composed once.
+    #[test]
+    fn sdl_trade_keys_stay_with_the_open_inventory() {
+        let mut client = client();
+        let mut session = crate::client::tests::shelter();
+        let mut table = Table::new(&session);
+        assert_eq!(client.keyboard(Keycode::TAB, Mod::empty(), &session), None);
+        assert_eq!(
+            client.keyboard(Keycode::PAGEUP, Mod::empty(), &session),
+            Some(Request::Window(Command::Zoom(1)))
+        );
+        table.type_keys("\"b", &mut session);
+        assert_eq!(
+            client.keyboard(Keycode::TAB, Mod::empty(), &session),
+            key(']')
+        );
+        assert_eq!(
+            client.keyboard(Keycode::TAB, Mod::LSHIFTMOD, &session),
+            key('[')
+        );
+        assert_eq!(
+            client.keyboard(Keycode::PAGEDOWN, Mod::empty(), &session),
+            key('>')
+        );
+        assert_eq!(
+            client.keyboard(Keycode::SEMICOLON, Mod::empty(), &session),
+            key(';')
+        );
+        assert_eq!(
+            client.keyboard(Keycode::EQUALS, Mod::empty(), &session),
+            key('=')
+        );
+        table.press(Input::Char('e'), &mut session);
+        assert_eq!(client.keyboard(Keycode::TAB, Mod::empty(), &session), None);
+        assert_eq!(
+            client.keyboard(Keycode::PAGEUP, Mod::empty(), &session),
+            key('<')
+        );
+        table.press(Input::Esc, &mut session);
+        table.press(Input::Char('/'), &mut session);
+        assert!(composing(&session));
+        for code in [Keycode::TAB, Keycode::PAGEDOWN, Keycode::E] {
+            assert_eq!(client.keyboard(code, Mod::empty(), &session), None);
+        }
+        table.done(
+            client::Command::Text {
+                text: "육포".into(),
+            },
+            &mut session,
+        );
+        table.press(Input::Enter, &mut session);
+        assert_eq!(session.community.trade_filter(), "육포");
+        assert!(!composing(&session));
     }
 
     /// Assigned keys apply to letters on the map alone. Lists, the arrows

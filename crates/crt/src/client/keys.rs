@@ -45,6 +45,16 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     }
 }
 
+/// Both native clients receive a physical Tab, unlike a replay's brackets.
+/// Switching panes must never insert a bracket in a search or close a detail.
+pub(crate) fn trade_tab(game: &Session, backwards: bool) -> Option<Command> {
+    (game.trade_window() && !game.editing() && game.community.trade_info.is_none()).then_some(
+        Command::Key {
+            key: if backwards { '[' } else { ']' },
+        },
+    )
+}
+
 /// The answer to an open question. Only Y agrees. None stands for a key
 /// without an [`Input`], which cancels like any other.
 pub(crate) fn answer(key: Option<Input>) -> Command {
@@ -280,11 +290,7 @@ fn jump(key: Input, game: &Session) -> Option<Command> {
         };
         return Some(Command::Key { key });
     }
-    if game.mission.scenario_world()
-        && game.community.drafting(&game.mission.world)
-        && !game.editing()
-        && matches!(key, Input::PageUp | Input::PageDown)
-    {
+    if game.trade_window() && !game.editing() && matches!(key, Input::PageUp | Input::PageDown) {
         let key = if key == Input::PageUp { '<' } else { '>' };
         return Some(Command::Key { key });
     }

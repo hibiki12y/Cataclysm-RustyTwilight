@@ -1558,10 +1558,7 @@ impl Language {
                 }
             } else if game.mode == Mode::Crafting && scrollable(game) {
                 commands.extend([('[', tr("수량−", "Batch −")), (']', tr("수량+", "Batch +"))]);
-            } else if game.mode == Mode::Community
-                && game.mission.scenario_world()
-                && game.community.drafting(&game.mission.world)
-            {
+            } else if game.trade_window() {
                 let other = if game.community.input == CommunityInput::Buy {
                     tr("판매 목록", "Your goods")
                 } else {

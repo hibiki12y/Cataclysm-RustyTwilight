@@ -272,6 +272,8 @@
   in a category and record the deal in the original unfiltered row order.
   Check exact change and an insufficient offer against real quotes, then
   tap a price and the trade controls in both phone orientations.
+  Test real Tab and Shift+Tab events in both native clients. Typing
+  replay brackets alone cannot check the physical key mapping.
   For a test survivor without pockets, collect a pack before equipping it.
   A successful supply grant may leave that pack on the ground.
   Close a peek and verify that an item behind the curtain disappears

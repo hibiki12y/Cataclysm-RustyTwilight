@@ -386,19 +386,24 @@ impl Mission<'_> {
 }
 
 impl Session<'_> {
+    /// Only a live scenario draft exposes both inventories. The lesson
+    /// and confrontation prompts reserve their own keys.
+    pub(crate) fn trade_window(&self) -> bool {
+        self.mode == crate::controls::Mode::Community
+            && self.mission.scenario_world()
+            && self.community.drafting(&self.mission.world)
+            && !self.community.confirm
+            && self.community.accost.is_none()
+            && !self.conversation_prompt()
+    }
+
     /// A click can focus a visible good on either side. Only the ordinary
     /// selection keys change the offer and only confirmation can spend it.
     pub(in crate::controls) fn trade_pick(&mut self, pick: &str) -> Result<()> {
         let world = &self.mission.world;
         let menu = &self.community;
         ensure!(
-            self.mode == crate::controls::Mode::Community
-                && self.mission.scenario_world()
-                && menu.drafting(world)
-                && menu.trade_query().is_none()
-                && menu.trade_info.is_none()
-                && !menu.confirm
-                && menu.accost.is_none(),
+            self.trade_window() && menu.trade_query().is_none() && menu.trade_info.is_none(),
             "no trade list"
         );
         let npc = menu.selected(world).context("no adjacent survivor")?;
