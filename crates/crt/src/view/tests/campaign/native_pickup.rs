@@ -236,34 +236,56 @@ fn w_in_the_pickup_window_takes_the_whole_pile() {
     }
 }
 
-/// What: the terminal pickup window shows the contained drink inside vessels
-/// in both English and Korean. Why: #400 showed bare container names without
-/// distinguishing clean water from plain water. How: place plastic bottles
-/// holding `water_clean` and `water` on the floor, open `g`, and inspect both
-/// rendered frames.
+/// Open pickup over four bottles from a BN save. Both clients must distinguish
+/// clean water, plain water, a labelled bottle and an empty one before pickup.
 #[test]
 fn pickup_window_shows_liquid_identity_in_vessels() {
+    use crate::view::snapshot::Snapshot;
+
     let ground = json!([
-        {"typeid": "bottle_plastic", "contents": {"items": [{"typeid": "water_clean", "charges": 2}]}},
-        {"typeid": "bottle_plastic", "contents": {"items": [{"typeid": "water", "charges": 2}]}}
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"water_clean","charges":2}]}},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"water","charges":1}]}},
+        {"typeid":"bottle_plastic","item_vars":{"item_label":"Ada"},
+         "contents":{"items":[{"typeid":"water_clean","charges":1}]}},
+        {"typeid":"bottle_plastic"}
     ]);
     let mut game = start("backpack", ground);
     press(&mut game, "g");
     assert!(game.menu.pickup.is_some());
 
-    let en = crate::view::View {
-        language: Language::En,
-        color: false,
+    for lang in [Language::En, Tongue::bundled_korean()] {
+        let web = Snapshot::for_web(&game, Default::default(), lang);
+        let sheet = serde_json::to_value(web.inventory.unwrap()).unwrap();
+        let rows = sheet["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        let screen = sized_frame(&game, lang, 80, 24);
+        let narrow = sized_frame(&game, lang, MIN_COLS, MIN_ROWS);
+        for (name, amount) in [
+            (
+                lang.text("깨끗한 물 (플라스틱 병)", "clean water (plastic bottle)"),
+                "2/2",
+            ),
+            (
+                lang.text("물 (플라스틱 병)", "water (plastic bottle)"),
+                "1/2",
+            ),
+            (lang.text("깨끗한 물 (Ada)", "clean water (Ada)"), "1/2"),
+            (lang.text("플라스틱 병", "plastic bottle"), "×1"),
+        ] {
+            let row = rows
+                .iter()
+                .find(|r| r["name"] == name)
+                .unwrap_or_else(|| panic!("{name} missing from {rows:?}"));
+            assert_eq!(row["selection"]["units"], 1);
+            assert_eq!(row["quantity"], amount);
+            assert!(
+                screen
+                    .lines()
+                    .any(|line| line.contains(&format!("- {name} ")) && line.contains(amount)),
+                "{screen}"
+            );
+            let first = name.split_once(" (").map_or(name, |(drink, _)| drink);
+            assert!(narrow.contains(&format!("- {first} ")), "{narrow}");
+        }
     }
-    .frame(&game, 80, 24);
-    assert!(en.contains("clean water (plastic bottle)"), "{en}");
-    assert!(en.contains("water (plastic bottle)"), "{en}");
-
-    let ko = crate::view::View {
-        language: Language::Ko,
-        color: false,
-    }
-    .frame(&game, 80, 24);
-    assert!(ko.contains("깨끗한 물 (플라스틱 병)"), "{ko}");
-    assert!(ko.contains("물 (플라스틱 병)"), "{ko}");
 }

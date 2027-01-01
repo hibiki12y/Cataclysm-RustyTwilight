@@ -276,7 +276,13 @@ impl View {
         if !world.instance(id).is_some_and(|it| it.kind == kind) {
             return plain;
         }
-        let mut name = self.own_name(world, id, &plain);
+        self.name_with_drink(world, id, &plain)
+    }
+
+    /// Name a nearby vessel from its own map, including cargo. The drink
+    /// goes before the label, while the pickup count still describes vessels.
+    fn name_with_drink(&self, world: &World, id: u64, plain: &str) -> String {
+        let mut name = self.own_name(world, id, plain);
         if let Some((drink, servings)) = vessel_drink(world, id) {
             name.fill(&self.language.counted_item(world, drink, servings.into()));
         }

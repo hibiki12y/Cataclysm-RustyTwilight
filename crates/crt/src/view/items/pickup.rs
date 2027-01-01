@@ -185,11 +185,7 @@ impl View {
             let right = format!("  {amount:>6}  {measurements:>14}");
             let space = width.saturating_sub(left.width() + right.width());
             let plain = self.item(&session.mission, it.kind).1;
-            let mut item_name = self.own_name(source, it.id, plain);
-            if let Some((drink, servings)) = super::vessel_drink(source, it.id) {
-                item_name.fill(&self.language.counted_item(source, drink, servings.into()));
-            }
-            let mut name = item_name.to_string();
+            let mut name = self.name_with_drink(source, it.id, plain);
             if amount != detail && !detail.starts_with('×') {
                 name.push_str(&format!(" ({detail})"));
             }
