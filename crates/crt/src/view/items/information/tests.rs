@@ -40,11 +40,15 @@ fn a_knife_tells_its_figures_in_the_order_of_bright_nights() {
          Category: WEAPONS\n\
          Weapon Category: Knives\n--\nText.\n--\n\
          Melee damage: Bash: 2  Pierce: 18  To-hit bonus: +1\n\
-         Moves per attack: 82\nStamina Cost: 84\n--\n\
-         Techniques when wielded: Rapid Strike\n--\n\
+         Moves per attack: 82\nStamina Cost: 84\n\
+         Typical damage per second:\nBest: 13.20  Vs. Agile: 5.77  Vs. Armored: 0.56\n--\n\
+         Techniques when wielded: Rapid Strike: 75% movecost\n--\n\
+         Average melee damage:\nCritical hit chance 7% - 24%\n\
+         Bashing: 4  Critical bash: 6\nPiercing: 12  Critical pierce: 12\n\
+         Moves per attack: 74\n--\n\
          Base throw damage: Pierce: 14\n\
          Throw damage: Bash: 2  Pierce: 14\n\
-         Throw range: 16\n--\n\
+         Throw range: 16\nMoves per throw: 74\nStamina cost: 84\n--\n\
          Used on:\n  Category: [Submachine Guns] or [Rifles] or [Machine Guns] \
          or [Gatling Guns] or [Shotguns] or [Crossbows]\nLocation: underbarrel\n--\n\
          Has level 19 butchering quality.\n\
@@ -83,19 +87,87 @@ fn garments_tell_what_they_cover_and_how_they_protect() {
     assert!(told("mask_dust", Language::Ko).contains("부위: 입.\n착용 방식:보통.\n"));
 }
 
-/// What: throwable items show BN's `Base throw damage`, `Throw damage`, and
-/// `Throw range` block in both English and Korean. Why: #253 omitted the throw
-/// section on weapons such as baseball bats. How: inspect `bat` in EN and KO.
+/// Examine a bat on the seed-42 starter. Keep its raw figures apart from
+/// the survivor's average and the three BN reference opponents, in both locales.
 #[test]
-fn throwable_weapons_show_base_projected_damage_and_range() {
+fn a_bat_shows_its_typical_damage_and_the_cost_of_a_throw() {
     let en = told("bat", Language::En);
-    assert!(en.contains("Base throw damage: Bash: "), "{en}");
-    assert!(en.contains("Throw damage: Bash: "), "{en}");
-    assert!(en.contains("Throw range: "), "{en}");
+    assert!(
+        en.contains("Best: 11.82  Vs. Agile: 6.68  Vs. Armored: 1.80"),
+        "{en}"
+    );
+    assert!(
+        en.contains("Techniques when wielded: Block: Medium blocking ability"),
+        "{en}"
+    );
+    assert!(
+        en.contains("Average melee damage:\nCritical hit chance 9% - 30%"),
+        "{en}"
+    );
+    assert!(en.contains("Base throw damage: Bash: 27\nThrow damage: Bash: 32\nThrow range: 6\nMoves per throw: 102\nStamina cost: 120"), "{en}");
     let ko = told("bat", Language::Ko);
-    assert!(ko.contains("기본 투척 피해: 타격 피해: "), "{ko}");
-    assert!(ko.contains("투척 피해: 타격 피해: "), "{ko}");
-    assert!(ko.contains("투척 사거리: "), "{ko}");
+    assert!(ko.contains("기본 투척 피해: 타격 피해: 27"), "{ko}");
+    assert!(ko.contains("투척 피해: 타격 피해: 32"), "{ko}");
+    assert!(ko.contains("투척 사거리: 6"), "{ko}");
+}
+
+/// Reproduce the BN bat card with a strong, dexterous thrower. The same
+/// copy costs 111 moves before the survivor's swing adjustments.
+#[test]
+fn a_practiced_thrower_sees_the_bn_bat_figures() {
+    use crate::controls::gear_testing::game_as;
+    use crt_core::character::{Attributes, CharacterOptions};
+    let character = CharacterOptions {
+        // No starting gear. A pack or long shirt also changes the numbers.
+        profession: "naked".into(),
+        stats: Attributes {
+            strength: 9,
+            dexterity: 11,
+            perception: 9,
+            ..Default::default()
+        },
+        skills: [("throw".into(), 3)].into(),
+        freeform: true,
+        ..Default::default()
+    };
+    let (run, ids) = game_as(
+        CampaignRules::default(),
+        Default::default(),
+        Some(&character),
+        &["bat"],
+    );
+    let en = told_in(&run, ids[0], Language::En);
+    for block in [
+        "Weapon Category: Clubs",
+        "Moves per attack: 111",
+        "Typical damage per second:\nBest: 13.44  Vs. Agile: 7.62  Vs. Armored: 2.53",
+        "Average melee damage:\nCritical hit chance 10% - 32%\nBashing: 13  Critical bash: 19\nMoves per attack: 88",
+        "Base throw damage: Bash: 27\nThrow damage: Bash: 36\nThrow range: 7\nMoves per throw: 90\nStamina cost: 117",
+    ] {
+        assert!(en.contains(block), "{block}: {en}");
+    }
+    let ko = told_in(&run, ids[0], Tongue::bundled_korean());
+    for block in [
+        "예상 DPS:\n최적: 13.44  재빠른 적 상대: 7.62  보호구를 입은 적 상대: 2.53",
+        "장비 시 기술: 막기: 중급 방어기능",
+        "치명타 확률 10% - 32%",
+        "투척당 행동력 소모: 90\n지구력 소모량: 117",
+    ] {
+        assert!(ko.contains(block), "{block}: {ko}");
+    }
+}
+
+/// A wearable without a melee attack still has a throw cost. A load over
+/// the strength limit has no throw section, even when it has a melee attack.
+#[test]
+fn item_estimates_omit_unavailable_actions() {
+    let briefs = told("briefs", Language::En);
+    assert!(!briefs.contains("Typical damage per second:"), "{briefs}");
+    assert!(!briefs.contains("Average melee damage:"), "{briefs}");
+    assert!(briefs.contains("Moves per throw: "), "{briefs}");
+    let heavy = told("anvil", Language::En);
+    assert!(!heavy.contains("Throw range:"), "{heavy}");
+    assert!(!heavy.contains("Moves per throw:"), "{heavy}");
 }
 
 /// Food, containers and lifting tools have sections of their own.

@@ -13483,6 +13483,19 @@ technique	Wrap Attack	휘감기 공격
 technique	disarm	무장 해제
 technique	phasing strike	위상 공격
 technique	slow strike	느린 강타
+technique_description	75% movecost	이동력 75%
+technique_description	Attack adjacent enemies	인접한 주변의 적 공격
+technique_description	Attack in a wide arc, hitting multiple targets	넓게 휘둘러 다수의 적 공격
+technique_description	Attack target and another one behind it	목표와 목표 뒤쪽의 적을 동시에 공격
+technique_description	Cut damage multiply by 99, crit only	치명타시 베기 피해가 99배
+technique_description	Down 2 turns	넘어트림 2턴
+technique_description	High blocking ability	상급 방어기능
+technique_description	Medium blocking ability	중급 방어기능
+technique_description	Stun 1 turn, knockback 1 tile, crit only	기절 1턴, 밀어내기 1타일, 치명타시
+technique_description	Stun 2 turns	기절 2턴
+technique_description	Stun 2 turns, crit only	기절 2턴, 치명타시
+technique_description	Unwield target's weapon	목표의 무장 해제
+technique_description	Very high blocking ability	최상급 방어기능
 trait	4 Tentacles	4개의 촉수
 trait	8 Tentacles	8개의 촉수
 trait	A photophore has grown under the skin of your cheeks; you can make them glow softly.  This will make you very visible in the dark, ideal for attracting a partner during mating season.	뺨 피부 안쪽에 발광세포가 자라났습니다. 원한다면 은은한 빛을 발하는데 쓸 수 있습니다. 어둠 속에서 매우 눈에 띄게 되어, 짝짓기철에 이성을 유혹하는 용도로 완벽합니다.

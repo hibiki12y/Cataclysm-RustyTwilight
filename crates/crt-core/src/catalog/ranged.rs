@@ -730,10 +730,16 @@ impl Catalog {
         strength: u8,
         weight_mg: u64,
     ) -> Vec<DamageUnit> {
+        let speed = u64::from(strength.max(1).ilog2());
+        self.throw_damage_at_speed(item, speed, weight_mg)
+    }
+
+    /// Template damage before adding the kinetic part of a throw.
+    pub(crate) fn base_throw_damage(&self, item: Item) -> Vec<DamageUnit> {
         let Some(def) = self.definition_for_item(item) else {
             return Vec::new();
         };
-        let mut damage = self.thrown_damage(item).map_or_else(
+        self.thrown_damage(item).map_or_else(
             || {
                 let bash = i64::from(def.bashing).saturating_add(def.weight_mg / 1_000_000);
                 vec![DamageUnit {
@@ -743,8 +749,17 @@ impl Catalog {
                 }]
             },
             <[_]>::to_vec,
-        );
-        let speed = u64::from(strength.max(1).ilog2());
+        )
+    }
+
+    /// Projectiles carry an integer speed. Mass is truncated to grams first.
+    pub(crate) fn throw_damage_at_speed(
+        &self,
+        item: Item,
+        speed: u64,
+        weight_mg: u64,
+    ) -> Vec<DamageUnit> {
+        let mut damage = self.base_throw_damage(item);
         let kinetic = (weight_mg / 1000).saturating_mul(speed * speed) / 2000;
         let kinetic = u16::try_from(kinetic).unwrap_or(u16::MAX);
         if let Some(bash) = damage.iter_mut().find(|d| d.kind == DamageType::Bash) {

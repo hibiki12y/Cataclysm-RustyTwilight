@@ -315,6 +315,9 @@
   320×568 in Korean and English. With the toolbar open at 64 px zoom,
   tap the diagonal next to the pad on each side and verify the actual
   movement. Check that the pad leaves the examine filter reachable.
+  Check a bat with STR 9, DEX 11, PER 9, throwing 3 and no worn gear.
+  Compare its base moves with the survivor's moves. Keep the armor and
+  Rapid Strike cases separate and verify that reading a card takes no turn.
   Rotate with a carried item selected and tap Examine. Keep both the pad
   and its restore button clear of the card, then check their state on the map.
   Select Resume with End, rotate to portrait and landscape, then tap it.

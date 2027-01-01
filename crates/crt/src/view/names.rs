@@ -794,6 +794,19 @@ impl Language {
             .unwrap_or_else(|| self.creation_fallback("technique", raw, false))
     }
 
+    /// The effect text belongs to the technique, including mod context.
+    pub(super) fn technique_description(self, data: &Catalog, id: &str) -> Option<String> {
+        let technique = data.technique(id)?;
+        let text = &technique.description;
+        if text.is_empty() {
+            return None;
+        }
+        Some(match technique.description_context.as_deref() {
+            Some(context) => self.translate_block(text, Some(context)),
+            None => self.creation_description("technique_description", text, None, false),
+        })
+    }
+
     /// Localized martial art buff display name.
     pub(super) fn buff_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         let Some((raw, context)) = data.martial_buff_name(id) else {

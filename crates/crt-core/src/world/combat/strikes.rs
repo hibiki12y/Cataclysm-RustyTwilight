@@ -1,5 +1,8 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
+mod estimate;
+pub use estimate::MeleeEstimate;
+
 use super::{combined, AttackReport, Combatant, Contact, DamageReport, HitResult, Lesson, Target};
 use crate::world::community::{bleeds, Swing};
 use crate::world::enchantments::MeleeRelic;
@@ -490,6 +493,18 @@ impl<'a> World<'a> {
         weapon: Option<Item>,
         profile: Option<&'a crate::MeleeAttack>,
     ) -> Weapon<'a> {
+        let id = weapon.and_then(|k| self.preferred_gear_id(k));
+        self.melee_weapon_at(weapon, profile, id)
+    }
+
+    /// Inspect a specific copy without equipping it or borrowing the wear
+    /// and enchantments of a different weapon of the same kind.
+    fn melee_weapon_at(
+        &self,
+        weapon: Option<Item>,
+        profile: Option<&'a crate::MeleeAttack>,
+        id: Option<u64>,
+    ) -> Weapon<'a> {
         let current = self.martial_conditions_enabled();
         let mut condition_multiplier = 1.;
         if current {
@@ -502,7 +517,6 @@ impl<'a> World<'a> {
                 condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
             }
         }
-        let id = weapon.and_then(|k| self.preferred_gear_id(k));
         let mut relic = self.relic_melee(id);
         let coated = self.in_wave(crate::world::gates::ITEMS_RELIC_ACTIVE)
             && id.is_some_and(|id| self.is_diamond_coated(id));
@@ -574,8 +588,7 @@ impl<'a> World<'a> {
         } else {
             profile
         };
-        let condition = self
-            .preferred_gear_id(kind)
+        let condition = id
             .filter(|_| !implant)
             .and_then(|id| self.weapon_condition(id));
         let level = condition.map_or(0, |state| state.level);

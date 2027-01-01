@@ -2,7 +2,7 @@
 //! words and the colour marks of BN. A line without data is left out.
 use crt_core::{
     ArmorLayer, ArmorStats, BodyPart, CoverPart, DamageType, DamageUnit, Figure, FigureKind, Item,
-    ItemDefinition, ItemInstance, Named, Side, World,
+    ItemDefinition, ItemInstance, MeleeEstimate, Named, Side, World,
 };
 
 use super::View;
@@ -103,9 +103,13 @@ impl View {
         all.push(food);
         all.push(container_lines(lang, def));
         all.extend(self.content_sections(game, it));
-        all.extend(melee_sections(lang, &figures));
+        let estimate = world.melee_estimate(it);
+        all.extend(melee_sections(lang, &figures, estimate.as_ref()));
         all.push(technique_lines(world, lang, def));
-        all.push(throw_lines(world, lang, it, def));
+        if let Some(estimate) = estimate {
+            all.push(average_melee_lines(lang, &estimate));
+        }
+        all.push(throw_lines(world, lang, it));
         all.push(self.magazine_lines(world, it.kind));
         all.push(self.round_lines(game, it, &figures));
         all.push(self.gun_lines(game, it, &figures));
@@ -528,7 +532,11 @@ fn container_lines(lang: Language, def: &ItemDefinition) -> Section {
 }
 
 /// The attacks of `item::combat_info`, one section for each.
-fn melee_sections(lang: Language, figures: &[Figure]) -> Vec<Section> {
+fn melee_sections(
+    lang: Language,
+    figures: &[Figure],
+    estimate: Option<&MeleeEstimate>,
+) -> Vec<Section> {
     use FigureKind::*;
     let mut all = Vec::new();
     let mut out = Section::default();
@@ -563,6 +571,16 @@ fn melee_sections(lang: Language, figures: &[Figure]) -> Vec<Section> {
             Stamina => {
                 let label = lang.text("지구력 소모량: ", "Stamina Cost: ");
                 out.line(format!("{label}{value}"));
+                if let Some(dps) = estimate.and_then(|e| e.dps.get(all.len())) {
+                    out.line(lang.text("예상 DPS:", "Typical damage per second:").into());
+                    let [best, agile, armored] = dps.map(decimal);
+                    out.line(format!(
+                        "{}: {best}  {}: {agile}  {}: {armored}",
+                        lang.text("최적", "Best"),
+                        lang.text("재빠른 적 상대", "Vs. Agile"),
+                        lang.text("보호구를 입은 적 상대", "Vs. Armored")
+                    ));
+                }
                 all.push(std::mem::take(&mut out));
                 continue;
             }
@@ -575,6 +593,44 @@ fn melee_sections(lang: Language, figures: &[Figure]) -> Vec<Section> {
     all
 }
 
+/// BN shows the survivor's adjusted cost below the average, separately
+/// from the item's base attack time above the techniques.
+fn average_melee_lines(lang: Language, estimate: &MeleeEstimate) -> Section {
+    let mut out = Section::default();
+    out.line(
+        lang.text(
+            "<bold>평균 근접 피해</bold>:",
+            "<bold>Average melee damage</bold>:",
+        )
+        .into(),
+    );
+    let [low, high] = estimate.critical;
+    let label = lang.text("치명타 확률", "Critical hit chance");
+    out.line(format!("{label} <neutral>{low}% - {high}%</neutral>"));
+    for &(kind, [ordinary, critical]) in &estimate.damage {
+        let (normal, crit) = match kind {
+            DamageType::Bash => (
+                lang.text("타격 피해:", "Bashing: "),
+                lang.text("치명타 타격 피해:", "Critical bash: "),
+            ),
+            DamageType::Cut => (
+                lang.text("베기 피해:", "Cutting: "),
+                lang.text("치명타 베기 피해:", "Critical cut: "),
+            ),
+            DamageType::Stab => (
+                lang.text("관통 피해:", "Piercing: "),
+                lang.text("치명타 관통 피해:", "Critical pierce: "),
+            ),
+            _ => continue,
+        };
+        out.join(format!("{normal}{}", number(ordinary.into())));
+        out.end(format!("{crit}{}", number(critical.into())));
+    }
+    let label = lang.text("공격 당 행동력 소모: ", "Moves per attack: ");
+    out.line(format!("{label}{}", number(estimate.moves.into())));
+    out
+}
+
 /// `item::combat_info` technique lines (`Techniques when worn/wielded`).
 fn technique_lines(world: &World<'_>, lang: Language, def: &ItemDefinition) -> Section {
     let mut out = Section::default();
@@ -582,24 +638,27 @@ fn technique_lines(world: &World<'_>, lang: Language, def: &ItemDefinition) -> S
         return out;
     }
     let data = world.map().catalog();
+    let describe = |id: &str| {
+        let name = lang.technique_name(data, id);
+        let mut text = format!("<stat>{name}</stat>");
+        if let Some(description) = lang.technique_description(data, id) {
+            text.push_str(&format!(": <info>{description}</info>"));
+        }
+        text
+    };
     if def.flags.contains("BLOCK_WHILE_WORN") {
         let block = ["WBLOCK_3", "WBLOCK_2", "WBLOCK_1"]
             .into_iter()
             .find(|id| def.techniques.contains(*id));
         if let Some(id) = block {
-            let name = lang.technique_name(data, id);
             let label = lang.text(
                 "<bold>착용 시 기술</bold>: ",
                 "<bold>Techniques when worn</bold>: ",
             );
-            out.line(format!("{label}<stat>{name}</stat>"));
+            out.line(format!("{label}{}", describe(id)));
         }
     }
-    let names: Vec<_> = def
-        .techniques
-        .iter()
-        .map(|id| format!("<stat>{}</stat>", lang.technique_name(data, id)))
-        .collect();
+    let names: Vec<_> = def.techniques.iter().map(|id| describe(id)).collect();
     let label = lang.text(
         "<bold>장비 시 기술</bold>: ",
         "<bold>Techniques when wielded</bold>: ",
@@ -631,48 +690,29 @@ fn format_throw_damage(lang: Language, units: &[DamageUnit]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("  "))
 }
 
-/// `item::throw_info`: base damage, kinetic throw damage, and throw range.
-fn throw_lines(
-    world: &World<'_>,
-    lang: Language,
-    it: ItemInstance,
-    def: &ItemDefinition,
-) -> Section {
+/// BN item::throw_info omits the entire section when range is zero.
+fn throw_lines(world: &World<'_>, lang: Language, it: ItemInstance) -> Section {
     let mut out = Section::default();
-    let Some(range) = world.throw_range(it.id).filter(|&r| r > 0) else {
+    let Some(estimate) = world.throw_estimate(it.id) else {
         return out;
     };
-    let data = world.map().catalog();
-    let strength = world
-        .controlled_companion()
-        .map(|b| b.stats.strength)
-        .or_else(|| world.effective_attributes().map(|s| s.strength))
-        .unwrap_or(8);
-    let base: Vec<DamageUnit> = data.thrown_damage(it.kind).map_or_else(
-        || {
-            let bash = i64::from(def.bashing).saturating_add(def.weight_mg / 1_000_000);
-            vec![DamageUnit {
-                kind: DamageType::Bash,
-                amount: bash.clamp(0, i64::from(u16::MAX)) as u16,
-                penetration: 0,
-            }]
-        },
-        <[_]>::to_vec,
-    );
-    if let Some(dmg) = format_throw_damage(lang, &base) {
+    if let Some(dmg) = format_throw_damage(lang, &estimate.base) {
         let label = lang.text(
             "<bold>기본 투척 피해</bold>: ",
             "<bold>Base throw damage</bold>: ",
         );
         out.line(format!("{label}{dmg}"));
     }
-    let projected = data.throw_damage(it.kind, strength);
-    if let Some(dmg) = format_throw_damage(lang, &projected) {
+    if let Some(dmg) = format_throw_damage(lang, &estimate.damage) {
         let label = lang.text("<bold>투척 피해</bold>: ", "<bold>Throw damage</bold>: ");
         out.line(format!("{label}{dmg}"));
     }
     let label = lang.text("투척 사거리: ", "Throw range: ");
-    out.line(format!("{label}{}", number(f64::from(range))));
+    out.line(format!("{label}{}", number(estimate.range.into())));
+    let label = lang.text("투척당 행동력 소모: ", "Moves per throw: ");
+    out.line(format!("{label}{}", number(estimate.moves.into())));
+    let label = lang.text("지구력 소모량: ", "Stamina cost: ");
+    out.line(format!("{label}{}", number(estimate.stamina.into())));
     out
 }
 

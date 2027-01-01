@@ -34,6 +34,15 @@ const MAX_RECOIL: f64 = 3000.0;
 const RANGED_SEED: u64 = 0x7261_6e67_6564_726e;
 const PULSE_SEED: u64 = 0x656d_705f_7075_6c73;
 
+/// BN's target-independent throw figures for the item window.
+pub struct ThrowEstimate {
+    pub base: Vec<crate::DamageUnit>,
+    pub damage: Vec<crate::DamageUnit>,
+    pub range: u16,
+    pub moves: u32,
+    pub stamina: u32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct RangedPreview {
     pub range: u16,
@@ -716,6 +725,52 @@ impl World<'_> {
         ))
     }
 
+    /// BN ranged::throw_cost scales only the second half by throwing skill.
+    fn throw_moves(
+        &self,
+        profile: crate::Survivor,
+        weight: u64,
+        volume: u64,
+        hands: u32,
+        skill: u8,
+    ) -> u32 {
+        let encumbrance = self.clothing_encumbrance(BodyPart::Torso) + hands / 2;
+        let half = (65 + weight / 60_000 + volume.saturating_mul(2) / 125) / 2;
+        let fatigue = 1.0 + ((0.25 - profile.stamina_ratio(self.stamina_max())) * 4.0).max(0.0);
+        let effort = ((half + u64::from(encumbrance)) as f32 * fatigue) as u64;
+        let cost = effort
+            .saturating_add(half * u64::from(20 - skill.min(10)) / 20)
+            .saturating_sub(u64::from(profile.dexterity));
+        u32::try_from(cost).unwrap_or(u32::MAX)
+    }
+
+    /// Inspect a throw without choosing a target. Use the mass of this
+    /// copy, including its contents, or one charge for a stack.
+    pub fn throw_estimate(&self, id: u64) -> Option<ThrowEstimate> {
+        let range = self.throw_range(id).filter(|&r| r > 0)?;
+        let item = self.instance(id)?;
+        let mut profile = self.spell_survivor()?;
+        if let Some(body) = self.controlled_companion() {
+            profile.strength = body.stats.strength;
+            profile.dexterity = body.stats.dexterity;
+        }
+        let (weight, volume) = self.thrown_dimensions(item);
+        let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
+        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+        let skill = self.skill("throw");
+        let speed = spread::throw_speed(skill, profile.strength);
+        let data = self.map.catalog();
+        let moves = self.throw_moves(profile, weight, volume, hands, skill);
+        let moves = (moves as f32 * self.mutation_effects().attackcost_modifier) as u32;
+        Some(ThrowEstimate {
+            base: data.base_throw_damage(item.kind),
+            damage: data.throw_damage_at_speed(item.kind, u64::from(speed), weight),
+            range,
+            moves: moves.max(25),
+            stamina: spread::throw_stamina_cost(weight, arms, skill),
+        })
+    }
+
     pub fn throw_preview(&self, id: u64, target: Point) -> Result<RangedPreview, Outcome> {
         if !self.ranged_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
@@ -737,14 +792,8 @@ impl World<'_> {
         }
         let distance = self.check_target(target, range)?;
         let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
-        let encumbrance = self.clothing_encumbrance(BodyPart::Torso) + hands / 2;
-        let half = (65 + weight / 60_000 + volume.saturating_mul(2) / 125) / 2;
-        let fatigue = 1.0 + ((0.25 - profile.stamina_ratio(self.stamina_max())) * 4.0).max(0.0);
-        let effort = ((half + u64::from(encumbrance)) as f32 * fatigue) as u64;
-        let cost = effort
-            .saturating_add(half)
-            .saturating_sub(u64::from(profile.dexterity))
-            .max(25);
+        // Existing campaigns charge the original unskilled move cost.
+        let cost = self.throw_moves(profile, weight, volume, hands, 0).max(25);
         let difficulty = 1000
             + volume.saturating_sub(1000)
             + (weight / 1000).saturating_sub(u64::from(profile.strength) * 100);
@@ -783,7 +832,7 @@ impl World<'_> {
             burst_penalty: 0,
             range,
             distance,
-            move_cost: u32::try_from(cost).unwrap_or(u32::MAX),
+            move_cost: cost,
             aim_cost: 0,
             dispersion: u32::try_from(dispersion).unwrap_or(u32::MAX),
             blocked_at: self.blocked_at(target),
