@@ -177,6 +177,15 @@ impl Speech {
     pub fn is_empty(&self) -> bool {
         self.text().is_empty()
     }
+
+    /// The mark that `finish` dropped from the front of the line: `&` for a
+    /// line that nobody speaks, `*` for one about the speaker. None for a
+    /// spoken line, and for a line without a scene, which keeps its marks.
+    pub fn leading_mark(&self) -> Option<char> {
+        let mark = self.phrases.first()?.text.chars().next()?;
+        let named = self.speaker.as_deref().is_some_and(|name| !name.is_empty());
+        (named && matches!(mark, '&' | '*')).then_some(mark)
+    }
 }
 
 /// `&` starts a line that nobody speaks, and `*` one about the speaker. A

@@ -15,6 +15,7 @@
 import {
   autoNoteChoice,
   bnAction,
+  dialogueQuickActions,
   editableBinding,
   examineUilist,
   rebindGameplay,
@@ -3045,14 +3046,14 @@ function dialogueChoices(list) {
   });
   const current = replies.find(entry => entry.row.selected);
   const confirm = current?.pick && current.row.enabled && current.row.danger && control('y', current.row.id);
-  return { replies, current, confirm, leave: control('x', 0) };
+  return { replies, current, confirm, leave: control('x', 0), quick: dialogueQuickActions(list) };
 }
 
 // BN keeps the conversation and the possible replies in separate panes.
 // Scrolling the dialogue must never displace the selected response.
 function renderDialogue(modal, list, canMutate, lang, handlers) {
   const t = (ko, en) => tr(lang, ko, en);
-  const { replies, current, confirm, leave } = dialogueChoices(list);
+  const { replies, current, confirm, leave, quick } = dialogueChoices(list);
   const button = (cls, pick) => {
     const btn = el('button', cls);
     btn.type = 'button';
@@ -3080,6 +3081,15 @@ function renderDialogue(modal, list, canMutate, lang, handlers) {
     exit.textContent = '[Esc] ' + leave.label;
     header.appendChild(exit);
   }
+  if (quick.length) {
+    const shortcuts = el('div', 'dialogue-shortcuts');
+    for (const { key, label, pick } of quick) {
+      const shortcut = button('control-btn dialogue-quick', pick);
+      shortcut.textContent = '[' + key + '] ' + label;
+      shortcuts.appendChild(shortcut);
+    }
+    header.appendChild(shortcuts);
+  }
   dialogue.appendChild(header);
 
   const body = el('div', 'dialogue-body');
@@ -3090,16 +3100,23 @@ function renderDialogue(modal, list, canMutate, lang, handlers) {
   if (previous.length) {
     const you = t('당신', 'You');
     history.appendChild(el('div', 'dialogue-past', previous.map(turn =>
-      list.title + ': ' + turn.speech + '\n' + you + ': ' + turn.reply).join('\n\n')));
+      turn.speech + '\n' + you + ': ' + turn.reply).join('\n\n')));
   }
-  const speech = el('div', 'dialogue-speech',
-    `${list.title}: "${list.passage.paragraphs.join('\n\n')}"`);
+  // The same formatted line as the text client, including unquoted actions.
+  const speech = el('div', 'dialogue-speech', list.passage.paragraphs.join('\n\n'));
   history.appendChild(speech);
   body.appendChild(history);
 
   const answers = el('section', 'dialogue-answers');
   const heading = el('h3', 'dialogue-title', t('대답:', 'Your response:'));
   if (list.filter) heading.appendChild(el('span', 'bn-fg-yellow', ' / ' + list.filter));
+  const pages = list.passage.pages ?? [];
+  const index = list.rows.findIndex(row => row.selected);
+  const page = pages.findIndex(range => range.start <= index && index < range.end);
+  if (page >= 0) {
+    const word = list.passage.words?.[1] ?? t('쪽', 'Page');
+    heading.appendChild(el('span', 'dialogue-page', `< ${word} ${page + 1}/${pages.length} >`));
+  }
   answers.appendChild(heading);
   const options = el('div', 'dialogue-options');
   let selected;
@@ -6356,13 +6373,14 @@ function screenBindings(lang, snapshot, projection) {
     ];
   }
   if (snapshot.list?.id === 'talk' && snapshot.list.passage && !snapshot.list.edit && !snapshot.editing) {
-    const { replies, current, confirm, leave } = dialogueChoices(snapshot.list);
+    const { replies, current, confirm, leave, quick } = dialogueChoices(snapshot.list);
     const rows = [
       ['↑ / ↓', tr(lang, '답변 선택', 'Select a response')],
       ['PgUp / PgDn', tr(lang, '이전 / 다음 쪽', 'Previous / next page')],
       ['/', tr(lang, '답변 검색', 'Filter responses')],
     ];
     if (current?.pick?.action === '.') rows.push(['Enter', tr(lang, '선택한 답변 말하기', 'Say the selected response')]);
+    for (const item of quick) rows.push([item.key, item.label]);
     if (confirm) rows.push(['Y', confirm.label]);
     if (leave) rows.push(['Esc', leave.label]);
     for (const { row, key, pick } of replies) {

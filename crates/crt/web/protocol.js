@@ -1597,6 +1597,15 @@ function chatKey(key, event, list) {
 const dialogueReplies = list => list?.id === 'talk' && Boolean(list.passage);
 const DIALOGUE_SCROLL = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 
+// The header, keyboard and help share the same live, whole-list choices.
+// A selected warning reserves uppercase Y for its explicit confirmation.
+export function dialogueQuickActions(list) {
+  const warning = list.rows?.some(row => row.selected && row.danger);
+  return [...'LSYO'].filter(key => key !== 'Y' || !warning).map(key =>
+    list.actions?.find(item => item.key === key && item.pick?.cmd === 'choose' &&
+      item.pick.panel === 'talk' && item.pick.row === 0 && item.pick.action === key)).filter(Boolean);
+}
+
 function dialogueKey(key, event, list) {
   if (DIALOGUE_SCROLL.has(key)) return pressDomKey(key);
   if (event.repeat) return null;
@@ -1608,6 +1617,8 @@ function dialogueKey(key, event, list) {
   const row = key === 'Enter' || key === 'Y' ? list.rows?.find(item => item.selected)
     : /^[a-z]$/.test(key) && list.rows?.find(item => item.shortcut === key);
   if (key === 'Escape' || (key === 'x' && !row)) return action('x', 0);
+  const quick = dialogueQuickActions(list).find(item => item.key === key);
+  if (quick) return command(quick.pick);
   if (!row || !Number.isSafeInteger(row.id) || row.id <= 0) return null;
 
   // A direct shortcut can highlight a locked or dangerous reply. Only

@@ -21,7 +21,7 @@ function conversation(active = 0) {
     mode: 'panel', map: false, overmap_mini: { kind: 'scenario' },
     list: {
       id: 'talk', title: 'Avery', rows, actions,
-      passage: { paragraphs: ['<Hello!>', 'A long story. '.repeat(90)] },
+      passage: { paragraphs: ['Avery: "<Hello!>', 'A long story. '.repeat(90) + '"'] },
     },
   };
 }
@@ -70,7 +70,7 @@ test('dialogue renders complete exchanges and sends the exact reply under the po
   const state = conversation();
   show(state);
   assert.equal(modal.all('dialogue-speech')[0].textContent,
-    `${state.list.title}: "${state.list.passage.paragraphs.join('\n\n')}"`);
+    'Avery: "<Hello!>\n\n' + 'A long story. '.repeat(90) + '"');
   assert.equal(modal.all('dialogue-past').length, 0);
   assert.equal(modal.all('dialogue-history')[0].scrollTop, undefined);
   assert.equal(modal.all('dialogue-reply')[0].textContent, state.list.rows[0].cells[0]);
@@ -84,10 +84,10 @@ test('dialogue renders complete exchanges and sends the exact reply under the po
   for (const row of rows) row.handlers.click();
   modal.all('dialogue-exit')[0].handlers.click();
   assert.deepEqual(sent, [...state.list.rows.map(row => row.command), pick(0, 'x')]);
-  state.list.passage.history = [{ speech: '누구세요?', reply: '생존자입니다.' }, { speech: '혼자요?', reply: '네.' }];
+  state.list.passage.history = [{ speech: 'Avery: "누구세요?"', reply: '생존자입니다.' }, { speech: 'Avery: "혼자요?"', reply: '네.' }];
   show(state, 'player', 'ko');
   assert.equal(modal.all('dialogue-past')[0].textContent,
-    'Avery: 누구세요?\n당신: 생존자입니다.\n\nAvery: 혼자요?\n당신: 네.');
+    'Avery: "누구세요?"\n당신: 생존자입니다.\n\nAvery: "혼자요?"\n당신: 네.');
   assert.match(modal.textContent, /답변/);
 });
 
@@ -215,4 +215,48 @@ test('the examine menu says the place of the choice under the rows', t => {
   row.cells = ['Peek'];
   show(state);
   assert.equal(modal.all('list-detail').length, 0);
+});
+
+/// Use the server's reply ranges, including filtered lists and the last
+/// partial page. Every header button sends its exact action only once.
+test('dialogue header and help follow the offered quick keys and current page', t => {
+  const { show, sent, modal, help } = fixture(t);
+  const state = conversation(3);
+  const actions = [...'LSYO'].map((key, i) => ({
+    key, label: ['Look at', 'Size up stats', 'Yell', 'Check opinion'][i], pick: pick(0, key),
+  }));
+  state.list.actions.push(...actions);
+  state.list.passage.pages = [{ start: 0, end: 3 }, { start: 3, end: 4 }];
+  show(state);
+  const buttons = modal.all('dialogue-quick');
+  assert.deepEqual(buttons.map(btn => btn.textContent), actions.map(item => '[' + item.key + '] ' + item.label));
+  const bindings = help(state);
+  for (const item of actions) assert.equal(bindings.get(item.key), item.label);
+  for (const btn of buttons) {
+    btn.handlers.click();
+    btn.handlers.click();
+  }
+  assert.deepEqual(sent, actions.map(item => item.pick));
+  assert.equal(modal.all('dialogue-page')[0].textContent, '< Page 2/2 >');
+  state.list.rows = state.list.rows.slice(3);
+  state.list.passage.pages = [{ start: 0, end: 1 }];
+  show(state, 'watch', 'ko');
+  assert.equal(modal.all('dialogue-page')[0].textContent, '< 쪽 1/1 >');
+  for (const button of modal.all('button')) {
+    assert(button.disabled);
+    assert.equal(button.handlers.click, undefined);
+  }
+  show(state);
+  assert.equal(modal.all('dialogue-page')[0].textContent, '< Page 1/1 >');
+  state.list.rows[0].danger = true;
+  state.list.rows[0].command = pick(id + 3, ' ');
+  state.list.actions.push({ key: 'y', label: 'Say it anyway', pick: pick(id + 3, 'y') });
+  actions[0].pick = pick(2, 'L');
+  show(state);
+  assert.deepEqual(modal.all('dialogue-quick').map(b => b.textContent), ['[S] Size up stats', '[O] Check opinion']);
+  assert.equal(help(state).get('Y'), 'Say it anyway');
+  state.list.rows = [];
+  state.list.passage.pages = [];
+  show(state);
+  assert.equal(modal.all('dialogue-page').length, 0);
 });

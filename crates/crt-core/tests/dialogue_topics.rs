@@ -1877,3 +1877,37 @@ fn a_tough_resident_has_more_health() {
     assert_eq!(w.npc(ID).unwrap().max_hp(), plain);
     old.resume(&w);
 }
+
+/// A guide's opinion and the precision of the estimate change when they
+/// join. Read both before and after that reply without altering either save.
+#[test]
+fn sizing_up_a_guide_uses_their_current_allegiance() {
+    let rules = camp(json!([topic(json!([
+        {"text":"join", "topic":"TALK_GUIDE", "effect":"follow",
+         "opinion":{"trust":3, "fear":-1, "value":6, "anger":-2}},
+        {"text":"bye", "topic":"TALK_DONE"}
+    ]))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let before = state(&w);
+    let estimate = w.size_up_resident(ID).unwrap();
+    let strength = i32::from(w.npc(ID).unwrap().strength);
+    let range = estimate.stats[0].as_ref().unwrap();
+    // Per 8 and Int 8 give ability 32, a three-point interval for Str.
+    assert!(range.contains(&strength));
+    assert_eq!(range.end - range.start, 3);
+    assert!(estimate.stats[1..].iter().all(Option::is_none));
+    assert_eq!(estimate.fatigue, None);
+    assert_eq!(w.resident_opinion(ID), Some([0; 4]));
+    assert_eq!(state(&w), before);
+    say(&mut w, "join");
+    let w = setup.resume(&w);
+    let before = state(&w);
+    let estimate = w.size_up_resident(ID).unwrap();
+    assert_eq!(estimate.stats[0], Some(strength..strength + 1));
+    assert_eq!(estimate.stats.map(|r| r.unwrap().len()), [1, 1, 2, 2]);
+    assert_eq!(estimate.fatigue, Some(0));
+    assert_eq!(w.resident_opinion(ID), Some([3, -1, 6, -2]));
+    assert_eq!(state(&w), before);
+}

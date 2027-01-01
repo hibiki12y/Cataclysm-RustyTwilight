@@ -31,6 +31,10 @@
 - Check lobby menu changes with `crates/scripts/check-web-layout.mjs` in both languages.
   Keep the title, menu and footer in place through Esc. Try the last choice on a
   small phone. The solo start page shares the styles and has its own Continue row.
+- Check the seed 42 conversation in `crates/scripts/web-bn-dialogue.mjs`.
+  Keep speaker names and quotes in the shared view, leaving actions and
+  narration unquoted. Test the Y confirmation separately from a real yell.
+  Return from an aside to the same filtered reply, including after reload.
 - Exercise a changed wait prompt in `crates/scripts/web-bn-wait.mjs`.
   Check the clock when the question opens and again after the answer.
 - Test the documented gateway setup with disposable certificates. Check that a failed

@@ -260,6 +260,8 @@ pub struct PanelMenu {
     /// and actual choices are saved separately by the simulation.
     #[serde(skip)]
     pub(crate) exchanges: Vec<super::community::Exchange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) aside: Option<super::community::DialogueAside>,
 }
 
 fn is_zero(read: &u16) -> bool {
@@ -526,6 +528,13 @@ impl PanelMenu {
                 self.id == super::look::PANEL.id && saved.row != NO_ROW && saved.menu().valid()
             })
             && (self.tab.is_none() || self.tabbed_panel())
+            && self.aside.as_ref().map_or(true, |aside| {
+                self.id == super::community::TALK.id
+                    && self.pages.is_empty()
+                    && self.cursor.is_none()
+                    && aside.read <= READ_LIMIT
+                    && plain_text(&aside.filter, FILTER_LIMIT)
+            })
             && self.read <= READ_LIMIT
             && plain_text(&self.filter, FILTER_LIMIT)
             && self.edit.as_ref().map_or(true, |edit| {
@@ -607,6 +616,7 @@ impl PanelMenu {
             && self.valid_pickup_rules(game)
             && self.valid_layers(game)
             && self.valid_chat(game)
+            && (self.aside.is_none() || game.mission.scenario_world() && game.mission.world.talking_to().is_some())
             && self.valid_look_window(game)
             && self.return_nearby.as_ref().map_or(true, |saved| {
                 game.mission.scenario_world() && saved.menu().valid_look_window(game)
@@ -861,6 +871,16 @@ impl Session<'_> {
         {
             bail!(Gone("the filter hides this weapon"));
         }
+        if panel == super::community::TALK.id && super::community::Aside::key(action).is_some() {
+            // A stale Y button must never confirm a warning, or yell after a
+            // dangerous response has taken over the key.
+            let offered = data::current(self, Language::default())
+                .is_some_and(|list| list.actions.iter().any(|item| item.key == Some(action)));
+            if row != NO_ROW || !offered {
+                bail!(Gone("this dialogue shortcut is no longer available"));
+            }
+            return self.dialogue_aside(row, action);
+        }
         if panel == super::community::TALK.id && self.mission.scenario_world() && row != NO_ROW {
             if !menu.filter.is_empty() && !data::visible(self).contains(&row) {
                 bail!(Gone("the filter hides this reply"));
@@ -1043,6 +1063,9 @@ impl Session<'_> {
         }
         if menu.tabbed_panel() && matches!(action, 't' | 'b') {
             return self.change_tab(action == 't');
+        }
+        if enabled && panel == super::community::TALK.id && menu.aside.is_some() {
+            return self.dialogue_aside(row, action);
         }
         if enabled && panel == super::bn::CHAT.id && action == '.' {
             return self.chat_choice(row);
@@ -1475,6 +1498,7 @@ impl Session<'_> {
             return self.pick(super::vehicles::CONTROLS.id, row.id, '.');
         }
         match key {
+            '\u{1b}' if self.panel.aside.is_some() => return self.dialogue_aside(0, 'x'),
             '\u{1b}' if self.panel.dispose.is_some() => self.leave_disposal()?,
             '\u{1b}' if self.panel.issuing_temporary_orders() => {
                 return self.finish_temporary_orders()

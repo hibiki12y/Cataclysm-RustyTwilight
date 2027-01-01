@@ -139,3 +139,128 @@ fn an_answer_uses_its_displayed_letter_and_cannot_bypass_reach() {
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert_same(&game, &replayed(&game), "story without trade");
 }
+
+/// Read three quick topics at the shelter, then go back to the same filtered
+/// reply. Browsing must survive a save without adding a turn or a reply.
+#[test]
+fn the_dialogue_quick_topics_return_to_the_original_reply() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut game, &mut table);
+    select(&mut game, &mut table, 't');
+    let list = talk(&game);
+    for (key, label) in [
+        ('L', "Look at"),
+        ('S', "Size up stats"),
+        ('Y', "Yell"),
+        ('O', "Check opinion"),
+    ] {
+        let action = list
+            .actions
+            .iter()
+            .find(|a| a.key == Some(key))
+            .expect(label);
+        assert_eq!(action.label, label);
+        assert_eq!(
+            action.pick,
+            Command::Choose {
+                panel: TALK.id.into(),
+                row: 0,
+                action: key
+            }
+        );
+    }
+    assert_eq!(
+        list.passage.as_ref().unwrap().paragraphs,
+        [format!("{}: \"At least we've got shelter.\"", list.title)]
+    );
+    for frame in frames(&game) {
+        for key in ["1/1", "L ", "S ", "Y ", "O "] {
+            assert!(frame.contains(key), "{frame}");
+        }
+    }
+    table.refused(
+        Command::Choose {
+            panel: TALK.id.into(),
+            row: list.rows[0].id,
+            action: 'Y',
+        },
+        &mut game,
+        Refused::Gone,
+    );
+    table.press(Input::Char('/'), &mut game);
+    table.done(
+        Command::Text {
+            text: "tips".into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Enter, &mut game);
+    let filtered = talk(&game);
+    assert_eq!(filtered.rows.len(), 1);
+    assert_eq!(filtered.rows[0].shortcut, Some('b'));
+    let before = reload(&game);
+    table.press(Input::Char('L'), &mut game);
+    let look = talk(&game);
+    assert!(look.passage.unwrap().paragraphs[0].starts_with(&format!("{}, ", list.title)));
+    assert_eq!(look.rows[0].cells, ["Okay"]);
+    assert!(game.pick(TALK.id, filtered.rows[0].id, '.').is_err());
+    table.press(Input::Char('S'), &mut game);
+    assert!(talk(&game).passage.unwrap().paragraphs[0].starts_with("Str "));
+    let action = list.actions.iter().find(|a| a.key == Some('O')).unwrap();
+    table.done(action.pick.clone(), &mut game);
+    let opinion = talk(&game);
+    let line = &opinion.passage.as_ref().unwrap().paragraphs[0];
+    for word in ["Trust: 0", "Fear: 0", "Value: 0", "Anger: 0"] {
+        assert!(line.contains(word), "{line}");
+    }
+    let mut saved = reload(&game);
+    assert_eq!(talk(&saved), opinion);
+    table.press(Input::Esc, &mut saved);
+    table.done(opinion.rows[0].command.clone(), &mut game);
+    for back in [&saved, &game] {
+        assert_eq!(talk(back), filtered);
+        assert_same(&before, back, "no new reply or simulation change");
+    }
+}
+
+/// Y in an open seed-42 conversation makes one real shout. Compare the
+/// clock, sound, replay and checkpoint with the normal shout action.
+#[test]
+fn yelling_in_dialogue_is_one_audible_turn() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    open(&mut game, &mut table);
+    select(&mut game, &mut table, 't');
+    let id = game.mission.world.talking_to();
+    let mut reference = reload(&game);
+    reference.cancel();
+    reference.key('&').unwrap();
+    let before = game.mission.world.elapsed_moves();
+    table.press(Input::Char('Y'), &mut game);
+    let world = &game.mission.world;
+    assert_eq!(world.talking_to(), id);
+    assert!(world.elapsed_moves() > before);
+    assert_eq!(
+        world.elapsed_moves(),
+        reference.mission.world.elapsed_moves()
+    );
+    let volume = world.sound_at(world.player());
+    assert!(volume > 0);
+    assert_eq!(volume, reference.mission.world.sound_at(world.player()));
+    assert_eq!(game.commands(), reference.commands());
+    assert_eq!(talk(&game).passage.unwrap().paragraphs, ["You yell."]);
+    let mut saved = reload(&game);
+    assert_eq!(talk(&game), talk(&saved));
+    table.press(Input::Enter, &mut saved);
+    assert_eq!(
+        saved.mission.world.elapsed_moves(),
+        reference.mission.world.elapsed_moves()
+    );
+    leave(&mut saved, &mut table);
+    assert_same(
+        &saved,
+        &replayed(&saved),
+        "one shout between greeting and goodbye",
+    );
+}

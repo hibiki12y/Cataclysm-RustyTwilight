@@ -141,6 +141,18 @@ struct Regard {
     anger: i64,
 }
 
+/// What an observer can make out about a resident during a conversation.
+/// Ranges are the lower and upper bounds shown in BN, in Str/Dex/Int/Per order.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SizeUp {
+    pub stats: [Option<std::ops::Range<i32>>; 4],
+    pub fatigue: Option<i32>,
+    /// Estimated seconds before needing sleep or water. Zero means thirsty now.
+    pub sleep_in: Option<i64>,
+    pub water_in: Option<i64>,
+    pub hungry: bool,
+}
+
 /// What the player takes from one conversation to the next.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1384,6 +1396,99 @@ impl<'d> World<'d> {
             return None;
         }
         Some(self.spoken_scene(id)?.view(open))
+    }
+
+    /// What a resident thinks of the player for every reason together:
+    /// trust, fear, value and anger. Reading it changes nothing.
+    pub fn resident_opinion(&self, id: u32) -> Option<[i64; 4]> {
+        let regard = self.scene(id)?.regard();
+        Some([regard.trust, regard.fear, regard.value, regard.anger])
+    }
+
+    /// Exclude private traits, mission flags and inventory from a casual look.
+    pub fn visible_resident_traits(&self, id: u32) -> Vec<&str> {
+        let Some(scene) = self.scene(id) else {
+            return Vec::new();
+        };
+        let learned = scene.talk().into_iter().flat_map(|t| &t.traits);
+        let earned = scene.rewards().into_iter().flat_map(|r| &r.traits);
+        let native = scene.npc.profile().into_iter().flat_map(|p| {
+            p.mutations
+                .iter()
+                .filter(|(_, m)| m.current)
+                .map(|(id, _)| id)
+        });
+        scene
+            .traits()
+            .iter()
+            .chain(learned)
+            .chain(earned)
+            .chain(native)
+            .filter_map(|id| self.map.catalog().mutation(id))
+            .filter(|m| m.player_display && !m.name.is_empty() && m.traits.values.visibility > 0)
+            .map(|m| m.id.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// BN TALK_SIZE_UP uses the observer's current attributes. Reading the
+    /// same resident repeatedly must not draw from the simulation's RNG.
+    pub fn size_up_resident(&self, id: u32) -> Option<SizeUp> {
+        let scene = self.scene(id)?;
+        let base = self.training().map_or(8, |t| t.stats.intelligence);
+        let skill = 3 * i32::from(self.perception()) + i32::from(self.effective_intelligence(base));
+        if skill <= 10 {
+            return None;
+        }
+        let skill = if self.is_player_ally(id) {
+            100
+        } else {
+            skill.min(100)
+        };
+        let seed = self.community.as_ref()?.teacher_seed.unwrap_or(0);
+        let (int, per) = scene.instructor().map_or((8, 8), |i| i.stats(seed, id));
+        let range = |value, scale| {
+            let span = scale / skill;
+            let low = value / span * span;
+            low..low + span
+        };
+        let stats = [
+            Some(range(i32::from(scene.npc.strength), 100)),
+            (skill >= 40).then(|| range(self.resident_dexterity(id), 160)),
+            (skill >= 50).then(|| range(i32::from(int), 200)),
+            (skill >= 60).then(|| range(i32::from(per), 240)),
+        ];
+        let needs = &scene.npc.needs;
+        let fatigue = (skill >= 100 - needs.fatigue / 10).then_some(needs.fatigue);
+        let rates = self.map.catalog().needs_rates();
+        let seconds = |amount: i32, rate: f32| {
+            if skill == 100 && rate > 0.0 {
+                Some((300.0 * amount as f32 / rate) as i64)
+            } else {
+                None
+            }
+        };
+        let sleep_in = (191 >= needs.fatigue)
+            .then(|| seconds(191 - needs.fatigue, rates.fatigue))
+            .flatten();
+        let food = skill == 100 && self.map.catalog().resident_food();
+        let water_in = if !food {
+            None
+        } else if needs.thirst >= 120 {
+            Some(0)
+        } else {
+            // Residents use a quarter of the human thirst rate.
+            seconds(120 - needs.thirst, rates.thirst * 0.25).filter(|&s| s > 3600)
+        };
+        let hungry = food && needs.healthy_kcal - needs.stored_kcal >= 500;
+        Some(SizeUp {
+            stats,
+            fatigue,
+            sleep_in,
+            water_in,
+            hungry,
+        })
     }
 
     /// The resident with whom the player is talking and can go on talking.

@@ -33,6 +33,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
                 || menu.return_look.is_some()
                 || menu.companion_armor.is_some()
                 || menu.dispose.is_some()
+                || menu.aside.is_some()
         })
         || game.autodriving().is_some()
         || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)

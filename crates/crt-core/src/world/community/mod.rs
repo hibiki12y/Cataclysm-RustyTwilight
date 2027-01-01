@@ -98,7 +98,9 @@ pub(in crate::world) use survival::healing_rate;
 pub use survival::{Deed, ResidentDeed};
 mod talk;
 pub use talk::dialogue_mission_gaps;
-pub use talk::{Piece, Speech, TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
+pub use talk::{
+    Piece, SizeUp, Speech, TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView,
+};
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
 pub use teachers::{TeacherSkill, TeacherSpell, TeacherStyle};
