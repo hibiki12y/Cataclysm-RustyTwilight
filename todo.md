@@ -2008,7 +2008,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 | 비활성 층과 구역의 몬스터 계산 (C19:floors)                   | 완료(`combat-offscreen-floors`): 가까운 구역만, 절대 시각에 맞춘 간격으로, 정한 상한 안에서 계산한다.                                      |
 | 유물 발동, 재충전과 legacy artifact (I14:active, X03:enchant) | 완료(`items-relic-active`): 가져온 유물과 데이터에 정의된 유물만 쓴다. 새 게임에서 무작위로 만들지 않는다.                                 |
 | 물품·차량 소유권과 절도 목격 (I22)                            | 완료(`items-ownership`): BN handle_theft_witnesses의 목격 판정과 반응을 따른다.                                                            |
-| 튜토리얼 (X04:tutorial)                                       | BN의 튜토리얼 대신 CRT의 새 튜토리얼([설계](docs/notes/tutorial/design.md))을 쓴다. 웹 로비, SDL 제목 화면, `--tutorial`로 연다.          |
+| 튜토리얼 (X04:tutorial)                                       | BN의 튜토리얼 대신 CRT의 새 튜토리얼([설계](docs/notes/tutorial/design.md))을 쓴다. 웹 로비, SDL 제목 화면, `--tutorial`로 연다.           |
 | 절차적 다층 배치 (W09:levels)                                 | 완료(`w-mapgen-levels`): 하수도, 지하철, 동굴 순서로 만들고 오버맵 한 칸을 24×24 구역 하나로 둔다.                                         |
 | 열린 공간으로 다른 층 보기 (W10:view)                         | 완료(`w-open-view`): 멈춘 층은 마지막 상태로 보이고, 만들지 않은 층은 빈 공간으로 표시한다.                                                |
 | 무작위 주민 생성 (N11)                                        | 완료(`npc-random`): BN처럼 기본으로 끄고(`--random-npcs`), 시드와 생성 시각을 저장해 복원한다.                                             |
