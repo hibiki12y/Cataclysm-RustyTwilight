@@ -13,7 +13,8 @@
 
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
-- Keep one re-export per line in both `crt-core` exports files. Git merges these lists
+- Keep helper functions in the parent module and one re-export per line in both
+  `crt-core` exports files. Git merges these lists
   with `merge=union`. Check the exported paths and aliases before and after splitting
   a group, then run `outputs/crt-port/tests/prepare_trunk_test.py` to exercise a merge.
 - Those commands leave out the optional features. After a change in a file such as
