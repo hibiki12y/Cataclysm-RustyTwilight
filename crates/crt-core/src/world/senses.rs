@@ -1364,7 +1364,7 @@ impl World<'_> {
             .is_some_and(|(v, _)| v >= threshold)
     }
 
-    pub(in crate::world) fn refresh_stale_sounds(&mut self) {
+    pub(in crate::world) fn refresh_stale_sounds(&mut self, now: u64) {
         if !self.in_wave(super::gates::MONSTER_SHIPBOARD) {
             return;
         }
@@ -1374,12 +1374,11 @@ impl World<'_> {
             .as_ref()
             .is_some_and(|s| !s.here.sounds.is_empty() && s.sound_topology != Some(topo))
         {
-            self.rebuild_sounds();
+            self.rebuild_sounds(now);
         }
     }
 
-    fn rebuild_sounds(&mut self) {
-        let now = self.elapsed_moves;
+    fn rebuild_sounds(&mut self, now: u64) {
         let (overlay, topo) = self.sound_overlay_and_epoch();
         let Some(s) = &mut self.senses else { return };
         s.sound_topology = topo;
@@ -1411,7 +1410,7 @@ impl World<'_> {
         if volume == 0 || self.senses.is_none() {
             return;
         }
-        self.refresh_stale_sounds();
+        self.refresh_stale_sounds(at);
         let (overlay, _) = self.sound_overlay_and_epoch();
         let field = Arc::new(Signal::Sound.spread_with_loss(
             &self.map,
@@ -1919,7 +1918,7 @@ impl World<'_> {
             return;
         }
         self.fit_sight_shape();
-        self.refresh_stale_sounds();
+        self.refresh_stale_sounds(self.elapsed_moves);
         self.update_passage_light();
         self.update_edge_light();
         self.refresh_scent();

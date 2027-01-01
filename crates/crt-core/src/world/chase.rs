@@ -29,7 +29,8 @@ impl World<'_> {
     }
 
     fn advance_creature_turns(&mut self, mut remaining: u32, end: u64) {
-        let first_second = (self.elapsed_moves - u64::from(remaining)) / SCALE;
+        let action_start = end - u64::from(remaining);
+        let first_second = action_start / SCALE;
         if self.zombies.is_empty()
             && self.active_explosives().is_empty()
             && !self.has_active_npcs()
@@ -44,7 +45,9 @@ impl World<'_> {
             }
             return;
         }
-        self.refresh_stale_sounds();
+        // The clock has already paid for the entire action. A topology
+        // change must not expire noises before the first creature turn.
+        self.refresh_stale_sounds(action_start);
         // An armed actor chooses a shot on a world turn, independently
         // of how many short player actions crossed that turn boundary.
         let gunners = self.monster_guns_enabled()

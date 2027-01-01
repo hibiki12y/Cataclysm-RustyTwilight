@@ -1525,6 +1525,9 @@
   actor health at `BnSave::load_world` and separately at checkpoint
   restore. A native small blob can have 48 HP at speed 48 even though
   its definition has 40 HP. Keep a non-blob control in the same test.
+- After a stair landing, compare an immediate long action with the same
+  action after reloading. Invalidate the sound paths in the continuous
+  case and check what monsters heard on the first turn and when it fades.
 - Check a long action from both whole and partial seconds against split
   waits and a reload at the fatal tick. New creatures earn moves only
   after birth. Keep ordinary movement decisions independent of calendar
