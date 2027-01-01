@@ -3,7 +3,7 @@
 use super::{fold, nested_mark, CommunityMenu, Session, TradeRow, View, World};
 use crate::{
     client::Command,
-    controls::{CommunityInput, Mode},
+    controls::CommunityInput,
     translate::strip_markup,
     view::{fit_name, fit_tail, panels, AMBER, DANGER, DIM, MINT, RUST, WATER},
 };
@@ -124,12 +124,7 @@ impl View {
     pub(crate) fn trade_sheet(&self, session: &Session) -> Option<TradeSheet> {
         let main = &session.community;
         let world = &session.mission.world;
-        if session.mode != Mode::Community
-            || !session.mission.scenario_world()
-            || !main.drafting(world)
-            || main.confirm
-            || main.accost.is_some()
-        {
+        if !session.trade_window() {
             return None;
         }
         let npc = main.selected(world)?;

@@ -373,6 +373,10 @@ fn request(
             _ => None,
         };
     }
+    if session.mode == Mode::Community && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+        let backwards = key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
+        return keys::trade_tab(session, backwards);
+    }
     if key.modifiers == KeyModifiers::CONTROL
         && key.code == KeyCode::Char('u')
         && session.panel().is_some_and(|menu| {
@@ -1022,6 +1026,45 @@ mod tests {
         game.key('/').unwrap();
         assert!(tab(&game, KeyCode::Tab).is_none());
         assert!(tab(&game, KeyCode::BackTab).is_none());
+    }
+
+    /// Physical Tab and BackTab must switch the two shelter inventories.
+    /// Pass real terminal events through the client, including during a filter.
+    #[test]
+    fn terminal_tabs_switch_only_the_trade_lists() {
+        use crate::client::tests::{shelter, Table};
+        use crate::controls::CommunityInput;
+
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        let tab = |game: &Session, code, modifiers| {
+            request(
+                KeyEvent::new(code, modifiers),
+                &mut None,
+                game,
+                Language::En,
+                (MIN_COLS, MIN_ROWS),
+            )
+        };
+        table.type_keys("\"b1", &mut game);
+        let initial = game.community.draft();
+        for (code, modifiers, side) in [
+            (KeyCode::Tab, KeyModifiers::NONE, CommunityInput::Sell),
+            (KeyCode::BackTab, KeyModifiers::SHIFT, CommunityInput::Buy),
+            (KeyCode::Tab, KeyModifiers::SHIFT, CommunityInput::Sell),
+        ] {
+            table.done(tab(&game, code, modifiers).unwrap(), &mut game);
+            assert_eq!(game.community.input, side);
+            assert_eq!(game.community.draft(), initial);
+        }
+        for key in ['e', '/'] {
+            table.press(Input::Char(key), &mut game);
+            assert!(tab(&game, KeyCode::Tab, KeyModifiers::NONE).is_none());
+            assert!(tab(&game, KeyCode::BackTab, KeyModifiers::SHIFT).is_none());
+            table.press(Input::Esc, &mut game);
+            assert_eq!(game.community.input, CommunityInput::Sell);
+        }
+        assert!(game.commands().is_empty());
     }
 
     /// Ctrl+U clears only the V draft. Esc after clearing must restore
