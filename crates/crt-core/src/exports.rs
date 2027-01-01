@@ -430,6 +430,7 @@ pub use crate::world::OvermapNote;
 pub use crate::world::OxygenEffect;
 pub use crate::world::Pace;
 pub use crate::world::PageText;
+pub use crate::world::PaintLayer;
 pub use crate::world::PartFate;
 pub use crate::world::PartHealth;
 pub use crate::world::PeekBlock;

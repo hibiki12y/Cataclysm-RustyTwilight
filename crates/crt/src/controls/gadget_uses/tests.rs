@@ -785,3 +785,84 @@ fn a_sampler_asks_for_a_drive_and_an_arrow_catches_fire() {
     assert!(game.mission.world.instance(ids[3]).is_none());
     replayed(&game, start().0);
 }
+
+/// An ordinary can goes straight to the layer choices. Cancel without
+/// spending a turn, then tint only the foreground through the real use menu.
+#[test]
+fn ordinary_spray_selects_only_a_layer_and_can_cancel() {
+    let start = || game(&["spray_can"]);
+    let (mut game, ids) = start();
+    let can = ids[0];
+    let before = game.mission.world.elapsed_moves();
+    let (at, way) = beside(&game.mission.world);
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let configure = row_of(&game, can, "paint_stuff_cfg");
+    act(&mut table, &mut game, configure, '.');
+    check_frames(&game, said("칠할 부분 선택", "Paint Which Layer"));
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.rows.len(), 3);
+    assert_eq!(list.rows[0].cells[2], "*");
+    keys(&mut table, &mut game, "\u{1b}");
+    assert_eq!(
+        game.mission.world.painter_layer(can),
+        crt_core::PaintLayer::Both
+    );
+    act(&mut table, &mut game, configure, '.');
+    let fg = page_row(&game, "Foreground");
+    act(&mut table, &mut game, fg, '.');
+    assert_eq!(
+        game.mission.world.painter_layer(can),
+        crt_core::PaintLayer::Foreground
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    open(&mut table, &mut game);
+    let paint = row_of(&game, can, "paint_stuff");
+    act(&mut table, &mut game, paint, '.');
+    keys(&mut table, &mut game, &format!("{way}."));
+    let blue = page_row(&game, "blue");
+    act(&mut table, &mut game, blue, '.');
+    let mark = game.mission.world.tile_mark(at).unwrap();
+    assert_eq!(mark.paint_layers(), (Some("blue"), None));
+    assert_same(&game, &reload(&game), "painted foreground");
+    replayed(&game, start().0);
+}
+
+/// A CMHP-9000 can mix a named color. Reopen the picker after a save and
+/// verify that the chosen swatch drives the next stroke and its replay.
+#[test]
+fn painter_restores_the_swatch_menu_and_uses_the_selected_color() {
+    let start = || {
+        let (mut game, ids) = game(&["super_spray_can"]);
+        cell(&mut game, "light_battery_cell", 4);
+        (game, ids[0])
+    };
+    let (mut game, can) = start();
+    let (at, way) = beside(&game.mission.world);
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let configure = row_of(&game, can, "paint_stuff_cfg");
+    act(&mut table, &mut game, configure, '.');
+    check_frames(&game, said("색 변경", "Change Color"));
+    let color = page_row(&game, "Change Color");
+    act(&mut table, &mut game, color, '.');
+    check_frames(&game, said("색 선택", "Choose Color"));
+    let red = page_row(&game, "Cataclysm Red");
+    act(&mut table, &mut game, red, SELECT);
+    let restored = reload(&game);
+    assert_same(&game, &restored, "palette");
+    game = restored;
+    table = Table::new(&game);
+    act(&mut table, &mut game, red, '.');
+    assert_eq!(game.mission.world.painter_color(can), Some("#622625ff"));
+    open(&mut table, &mut game);
+    let paint = row_of(&game, can, "paint_stuff");
+    act(&mut table, &mut game, paint, '.');
+    keys(&mut table, &mut game, &format!("{way}."));
+    let chosen = page_row(&game, "Cataclysm Red");
+    act(&mut table, &mut game, chosen, '.');
+    let mark = game.mission.world.tile_mark(at).unwrap();
+    assert_eq!(mark.paint.as_deref(), Some("#622625ff"));
+    assert_same(&game, &reload(&game), "mixed color");
+    replayed(&game, start().0);
+}

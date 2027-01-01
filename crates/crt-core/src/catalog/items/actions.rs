@@ -77,6 +77,10 @@ pub enum UseRule {
     CastSpell(Box<CastSpellActor>),
     /// `change_scent`: cover the own smell with another.
     ChangeScent(Box<ChangeScent>),
+    /// `paint_stuff_cfg` always offers the layer. Some tools also mix paint.
+    ConfigurePaint {
+        color_swap: bool,
+    },
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -472,6 +476,9 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "explosion" => UseRule::Bomb(Box::new(BombActor::read(value))),
         "pocket_dimension" => UseRule::PocketDimension(Box::new(PocketDimension::read(value)?)),
         "cast_spell" => UseRule::CastSpell(Box::new(CastSpellActor::read(value)?)),
+        "paint_stuff_cfg" => UseRule::ConfigurePaint {
+            color_swap: field(value, "color_swap")?.unwrap_or(false),
+        },
         _ => UseRule::Untyped,
     })
 }
@@ -893,6 +900,7 @@ mod tests {
                     | UseRule::Bomb(_)
                     | UseRule::PocketDimension(_)
                     | UseRule::CastSpell(_)
+                    | UseRule::ConfigurePaint { .. }
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)

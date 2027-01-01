@@ -335,6 +335,7 @@ pub const MISC_SCORES_MEMORIAL: u16 = 3; // X01
 pub const MISC_STATISTICS_EVENTS: u16 = 3; // X01
 pub const MISC_STATISTICS_GOALS: u16 = 3; // X01
 pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
+pub const PAINTER_SETTINGS: u16 = OPEN; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once

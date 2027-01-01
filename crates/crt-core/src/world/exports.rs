@@ -178,6 +178,7 @@ pub use super::items::NearbyPlace;
 pub use super::items::NestDenial;
 pub use super::items::NestReport;
 pub use super::items::NestedItem;
+pub use super::items::PaintLayer;
 pub use super::items::PartFate;
 pub use super::items::PickupRule;
 pub use super::items::PlaceLoad;

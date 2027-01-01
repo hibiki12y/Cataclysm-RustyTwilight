@@ -17,6 +17,7 @@ mod body;
 #[cfg(test)]
 pub(crate) mod checkout;
 mod clothing_mods;
+mod colors;
 pub use clothing_mods::{ClothingMod, ClothingModType, ClothingMods};
 mod combat;
 mod construction;
@@ -378,6 +379,7 @@ pub struct CatalogData {
     pub(crate) late: Late,
     /// Lab notes and recordings of terminals.
     pub(crate) terminal_texts: Snippets,
+    named_colors: BTreeMap<u32, String>,
     /// Shared with the map library that was read together with this catalog.
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
@@ -1298,6 +1300,7 @@ struct Sources {
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
     terminal_texts: Snippets,
+    named_colors: BTreeMap<u32, String>,
 }
 
 impl Sources {
@@ -1595,6 +1598,10 @@ impl Sources {
                 }
                 return Ok(());
             }
+            "named_color" => {
+                colors::add(&mut self.named_colors, text)?;
+                return Ok(());
+            }
             "snippet" => {
                 if crate::world::TERMINAL_TEXTS
                     .iter()
@@ -1839,6 +1846,7 @@ impl Sources {
             files: None,
             late: Late::default(),
             terminal_texts: self.terminal_texts,
+            named_colors: self.named_colors,
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
