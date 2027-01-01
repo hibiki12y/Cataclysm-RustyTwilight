@@ -53,7 +53,15 @@ impl View {
         let undress = crate::controls::asks_before_undressing(world, it.id);
         let kind = if undress { it.kind } else { food };
         let name = self.name_of(&game.mission, Some(it.id), kind);
-        let (title, detail) = if undress {
+        let (title, detail) = if undress && crate::controls::items::drop_needs_review(world, it) {
+            let ko = format!("{name}을(를) 벗을 때 함께 내려놓을 물품을 확인할까요?");
+            let en = format!("Review what would drop with your {name}?");
+            let why = tr(
+                "벗으면 소지품을 담을 공간이 부족합니다.",
+                "Your remaining pockets can't hold everything.",
+            );
+            (self.language.text(&ko, &en).to_owned(), why.to_owned())
+        } else if undress {
             let ko = format!("{name}을(를) 바닥에 놓을까요?");
             let en = format!("No room in inventory for your {name}.  Drop it?");
             let why = tr("소지품에 넣을 공간이 없습니다.", "");

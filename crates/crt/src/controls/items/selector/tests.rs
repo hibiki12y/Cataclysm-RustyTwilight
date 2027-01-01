@@ -110,6 +110,102 @@ fn item_filters_and_case_preserve_physical_equipment() {
     assert_same(&run, &replayed, "equipment history");
 }
 
+/// Stripping the six shelter garments leaves a loaded messenger bag. The
+/// take-off list must still offer it and let us review or cancel the drop.
+#[test]
+fn full_messenger_bag_stays_in_the_take_off_list() {
+    let start = || {
+        let mut mission = crate::client::tests::shelter_of(116).mission;
+        mission.world.set_manual_pickup(true);
+        Session::new(mission)
+    };
+    let mut run = start();
+    let mut desk = Table::new(&run);
+    let world = &run.mission.world;
+    let mut garments: Vec<_> = world.worn_armor_ids().collect();
+    garments.sort_unstable();
+    let bag = garments
+        .iter()
+        .position(|&id| world.item_id(world.instance(id).unwrap().kind) == "mbag")
+        .unwrap();
+    let bag = garments.remove(bag);
+    assert_eq!(garments.len(), 6);
+    for id in garments {
+        select(&mut desk, &mut run, "take_off", id);
+        desk.press(Input::Enter, &mut run);
+    }
+    let world = &run.mission.world;
+    assert_eq!(world.worn_armor_ids().collect::<Vec<_>>(), [bag]);
+    let it = world.instance(bag).unwrap();
+    assert_eq!(world.item_id(it.kind), "mbag");
+    assert_eq!(world.dress_change(bag), Outcome::NoStorage);
+    assert_eq!(world.drop_cost(bag, 1), Err(Outcome::NoStorage));
+    let before = run.commands().to_owned();
+    let elapsed = world.elapsed_moves();
+    let load = world.load();
+    select(&mut desk, &mut run, "take_off", bag);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.menu.confirm_meal);
+    check_frames(&run, |lang| {
+        vec![
+            lang.text("함께 내려놓을 물품", "Review other items to drop?")
+                .into(),
+            lang.text("[아니오]", "[No]").into(),
+        ]
+    });
+    for lang in [Language::En, Tongue::bundled_korean()] {
+        let view = View {
+            language: lang,
+            color: false,
+        };
+        let prompt = view.meal_question(&run).unwrap();
+        assert_eq!(prompt.chosen, Some(1));
+        assert!(prompt
+            .title
+            .contains(lang.item_name_of(&run.mission.world, it.kind)));
+        assert!(prompt
+            .detail
+            .contains(lang.text("공간이 부족", "can't hold everything")));
+    }
+    assert_same(&run, &reload(&run), "take-off question");
+    desk.press(Input::Enter, &mut run);
+    assert!(!run.menu.confirm_meal);
+    assert_eq!(run.item_action(), Some("take_off"));
+    assert_eq!(run.menu.id, Some(bag));
+    desk.press(Input::Enter, &mut run);
+    desk.done(Command::Answer { yes: true }, &mut run);
+    assert_eq!(run.item_action(), Some("drop"));
+    let plan = run.menu.drop.as_ref().unwrap().plan(&run.mission.world);
+    assert!(plan.bags.contains_key(&bag));
+    assert!(plan.drops.iter().any(|entry| entry.automatic));
+    check_frames(&run, |lang| {
+        vec![lang
+            .text("\\ 함께 내려놓을 물품", "\\ Also dropped with the bag")
+            .into()]
+    });
+    let mut copy = reload(&run);
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.mission.world.instance(bag), Some(it));
+    assert_eq!(run.mission.world.load(), load);
+    assert_eq!(run.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(run.commands(), before);
+    inspect(&mut desk, &mut run, bag);
+    desk.press(Input::Char('d'), &mut run);
+    assert_same(&run, &copy, "drop from item details");
+    desk.press(Input::Enter, &mut copy);
+    let world = &copy.mission.world;
+    for item in plan.drops {
+        assert_eq!(
+            world.instance(item.id).unwrap().position,
+            Some(world.player())
+        );
+    }
+    assert!(world.worn_armor_ids().next().is_none());
+    let mut replayed = start();
+    replayed.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replayed, "take off a loaded bag");
+}
+
 /// R in the examine menu reads the selected book. Lowercase r reloads
 /// the wielded gun. Neither one should reach the global restart command.
 #[test]

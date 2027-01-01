@@ -153,6 +153,16 @@ fn column(line: &ItemStack) -> bool {
 }
 
 impl Session<'_> {
+    /// A loaded bag may take other items with it. Show the whole plan before
+    /// committing it, just as if the player had marked this bag in Multidrop.
+    pub(super) fn preview_bag_drop(&mut self, id: u64) -> Result<()> {
+        self.drop_at(self.mission.world.player())?;
+        if self.menu.drop.is_some() {
+            self.toggle_drop(id)?;
+        }
+        Ok(())
+    }
+
     /// A click or the letter of an item: mark it, or take the mark away.
     pub(super) fn toggle_drop(&mut self, id: u64) -> Result<()> {
         let line = self.line_of(id)?;

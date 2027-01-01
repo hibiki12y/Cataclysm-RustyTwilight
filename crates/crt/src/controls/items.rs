@@ -132,14 +132,19 @@ pub(crate) fn asks_before_eating(world: &World, id: u64) -> bool {
             .is_some_and(|meal| !meal.warnings.is_empty())
 }
 
-/// BN `Character::takeoff`: a worn item that does not fit in the bags can
-/// only go to the ground, and BN asks for that first.
+/// A single drop would leave no space for some of the remaining gear.
+pub(crate) fn drop_needs_review(world: &World, it: ItemInstance) -> bool {
+    world.drop_cost(it.id, it.count) == Err(Outcome::NoStorage)
+}
+
+/// BN `Character::takeoff`: ask before putting a worn item on the ground.
+/// A loaded bag can come off with the things the remaining pockets cannot hold.
 pub(crate) fn asks_before_undressing(world: &World, id: u64) -> bool {
     world.instance(id).is_some_and(|it| {
         it.equipped
             && world.worn_armor_ids().any(|worn| worn == id)
             && world.dress_change(id) == Outcome::NoStorage
-            && world.drop_cost(id, it.count).is_ok()
+            && world.can_plan_drop(id)
     })
 }
 
@@ -759,6 +764,9 @@ impl Session<'_> {
                 if asks_before_undressing(world, it.id) {
                     let position = world.player();
                     self.menu.confirm_meal = false;
+                    if drop_needs_review(world, it) {
+                        return self.preview_bag_drop(it.id);
+                    }
                     return self.request_item(
                         key,
                         Action::Drop {
