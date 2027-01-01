@@ -1285,6 +1285,8 @@
   spell. Loading an older game must leave its powers and commands unchanged.
 - A new warning in `crt-core/src/world/bn_save` needs its Korean text in
   `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
+  When an import starts handling the value, move the old warning to
+  `RETIRED` and run the client tests in `compat::warnings`.
 - Give a refusal that a player can cause a type in `crt-core`, such as
   `Misfit` or `OptionMisfit`, and explain it in both languages in
   `crt/src/compat/notice.rs`. Say what to do about it.
