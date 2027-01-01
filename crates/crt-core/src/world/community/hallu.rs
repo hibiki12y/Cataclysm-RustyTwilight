@@ -224,7 +224,7 @@ impl World<'_> {
                 at.x.abs_diff(self.player.x)
                     .max(at.y.abs_diff(self.player.y));
             if self.can_see(at) || dist <= u16::from(loudness) {
-                self.tell_news(WorldNews::Hallu(HalluNews::NpcSay(pick)));
+                self.tell_news_at(second * SECOND, WorldNews::Hallu(HalluNews::NpcSay(pick)));
             }
         }
     }
