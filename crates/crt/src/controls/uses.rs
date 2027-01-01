@@ -165,8 +165,11 @@ impl Session<'_> {
                 menu.cursor.is_some_and(|cursor| !cursor.area)
                     && [PANEL.id, actions::PANEL.id].contains(&menu.id.as_str())
                     && menu.row.map_or(true, |row| {
-                        // BN looks around for the target of an artifact.
-                        used_action(&self.mission.world, row) != Some("ARTIFACT")
+                        // Ranged uses need the map cursor, not one direction.
+                        !matches!(
+                            used_action(&self.mission.world, row),
+                            Some("ARTIFACT" | "cast_spell")
+                        )
                     })
             })
     }
@@ -386,8 +389,16 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
         }
     }
     if action.action == "cast_spell" {
-        ensure!(*deed == Deed::Act('.'), "no such action");
-        if game.mission.world.cast_spell_needs_target(item, slot) {
+        if world.item_uses_translocator(item, slot) {
+            ensure!(
+                *deed == Deed::Act('.') && world.cast_spell_item_denial(item, slot).is_none(),
+                "no gateway here"
+            );
+            return Ok(Step::Switch(super::translocator::ID));
+        }
+        let aimed = world.cast_spell_needs_target(item, slot);
+        if aimed && !world.in_wave(crt_core::gates::ITEMS_SPELL_TARGETS) {
+            ensure!(*deed == Deed::Act('.'), "no such action");
             game.tell(Message::new(
                 Tone::Plain,
                 "이 아이템의 주문은 대상을 지정해야 합니다.",
@@ -395,11 +406,17 @@ fn run(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> 
             ));
             return Ok(Step::Free);
         }
-        let player = game.mission.world.player();
-        let report = game
-            .mission
-            .world
-            .cast_spell_from_item(item, slot, player)?;
+        let target = match *deed {
+            Deed::Act('.') if aimed => {
+                return Ok(Step::Square {
+                    from: world.player(),
+                })
+            }
+            Deed::Act('.') => world.player(),
+            Deed::Square(at) if aimed => at,
+            _ => bail!("no such action"),
+        };
+        let report = world.cast_spell_from_item(item, slot, target)?;
         if report.success {
             game.tell(Message::new(
                 Tone::Good,
@@ -784,6 +801,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A scenario direction must move the fireball cursor several squares.
+    /// Cancel once and replay the confirmed shot with the selected wand.
+    #[test]
+    fn aimed_item_spell_uses_the_map_cursor_before_spending_a_charge() {
+        use crt_core::{Catalog, MapSpec};
+        use std::{path::Path, sync::OnceLock};
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        let data = DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+            let index = crt_core::mods::ModIndex::discover(&root).unwrap();
+            let plan = index.resolve_existing(&["MagicalNights"]).unwrap();
+            let mut data = plan.load_for_mission().unwrap();
+            crate::mission::PowerOptions::prepare_mod_magic(&mut data, Some(&plan)).unwrap();
+            data
+        });
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(25);25],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 12, y: 12 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.seed_combat(42);
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_magic(8, &[]).unwrap();
+        let kind = data.item_kind("wand_disp_fireball_minor").unwrap();
+        let wand = world.give_starting_item(kind).unwrap();
+        world.wield_starting_item(wand).unwrap();
+        let mut start = game(CampaignRules::default(), &[]).0.mission;
+        start.campaign.as_mut().unwrap().scenario_world = true;
+        start.world = world;
+        let mut played = Session::new(start.clone());
+        let mut table = Table::new(&played);
+        played.activate_item(wand).unwrap();
+        assert!(!played.choosing_use_square());
+        for lang in [Language::En, Language::Ko] {
+            let shown = crate::view::uses::list(&played, &played.panel, lang);
+            assert_eq!(
+                shown.title,
+                lang.text("주문을 어디에 시전합니까?", "Cast spell where?")
+            );
+        }
+        send(&mut table, json!({"cmd":"key","key":"6"}), &mut played);
+        played.key('\u{1b}').unwrap();
+        assert_eq!(played.mission.world.tool_charges(wand), Some(20));
+        assert_eq!(played.mission.world.elapsed_moves(), 0);
+        played.activate_item(wand).unwrap();
+        for _ in 0..8 {
+            send(&mut table, json!({"cmd":"key","key":"6"}), &mut played);
+        }
+        assert_eq!(
+            played.panel().unwrap().cursor.unwrap().at,
+            Point { x: 20, y: 12 }
+        );
+        assert_eq!(played.mission.world.tool_charges(wand), Some(20));
+        send(&mut table, json!({"cmd":"key","key":"."}), &mut played);
+        assert_eq!(played.mission.world.tool_charges(wand), Some(19));
+        assert_eq!(played.mission.world.hp(), start.world.hp());
+        let mut copy = Session::new(start);
+        copy.replay(played.commands()).unwrap();
+        let snapshot =
+            |s: &Session| serde_json::to_value(s.mission.world.snapshot().unwrap()).unwrap();
+        assert_eq!(snapshot(&copy), snapshot(&played));
     }
 
     /// Open the menu and expand a baton by JSON commands alone. The menu says

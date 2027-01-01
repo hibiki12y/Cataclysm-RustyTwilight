@@ -18,7 +18,7 @@ pub struct SpellStatus {
     pub spell: String,
     pub level: u8,
     pub seconds: u32,
-    pub intensity: u8,
+    pub intensity: u16,
 }
 
 impl SpellStatus {
@@ -134,6 +134,8 @@ impl World<'_> {
                     && (r.status.is_some() || !exact && r.damage_per_turn(e.level) > 0)
                     && if own {
                         spell.effect == Some(SpellEffect::Enchant)
+                            || self.in_wave(crate::gates::ITEMS_SPELL_TARGETS)
+                                && spell.effect == Some(SpellEffect::Heal)
                     } else {
                         matches!(spell.effect, Some(SpellEffect::Attack(_)))
                             || exact && spell.effect == Some(SpellEffect::Enchant) && r.speed > 0

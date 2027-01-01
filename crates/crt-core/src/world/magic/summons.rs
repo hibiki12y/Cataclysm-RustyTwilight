@@ -147,7 +147,8 @@ impl<'a> World<'a> {
                 && s.cast_at <= zone_clock
                 && s.until > self.elapsed_moves
                 && if spell.flags.contains("PERMANENT") {
-                    self.map.catalog().extended_spells() && s.until == u64::MAX
+                    (self.map.catalog().extended_spells() || self.standalone_item_spells())
+                        && s.until == u64::MAX
                 } else {
                     s.cast_at
                         .checked_add(u64::from(rules.duration(s.level)) * 100)

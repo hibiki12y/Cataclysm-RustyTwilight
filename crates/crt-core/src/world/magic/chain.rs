@@ -24,6 +24,13 @@ impl World<'_> {
             .collect()
     }
     pub(super) fn valid_spell_chain(&self, spell: &Spell) -> bool {
+        self.available_effects(spell, 8, &mut 64)
+    }
+    fn available_effects(&self, spell: &Spell, depth: u8, remaining: &mut u16) -> bool {
+        if !spell.supported() || depth == 0 || *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
         let Some(rules) = &spell.rules else {
             return true;
         };
@@ -45,23 +52,41 @@ impl World<'_> {
             ) || self.needs.is_some())
             && rules.followups.iter().all(|s| {
                 self.spell(&s.id)
-                    .is_some_and(|child| self.valid_spell_chain(child))
+                    .is_some_and(|child| self.available_effects(child, depth - 1, remaining))
             })
     }
-    pub(super) fn knows_effect_source(&self, id: &str, level: u8) -> bool {
-        fn supports(w: &World, spell: &Spell, lv: u8, id: &str, level: u8) -> bool {
+    pub(in crate::world) fn knows_effect_source(&self, id: &str, level: u8) -> bool {
+        fn supports(w: &World, spell: &Spell, lv: u8, id: &str, level: u8, depth: u8) -> bool {
+            if depth == 0 {
+                return false;
+            }
             if spell.id == id {
                 return lv >= level;
             }
             spell.rules.as_ref().is_some_and(|r| {
                 r.followups.iter().any(|effect| {
-                    w.spell(&effect.id)
-                        .is_some_and(|child| supports(w, child, effect.level(lv, child), id, level))
+                    w.spell(&effect.id).is_some_and(|child| {
+                        supports(w, child, effect.level(lv, child), id, level, depth - 1)
+                    })
                 })
             })
         }
         self.known_spells()
-            .any(|(s, lv)| supports(self, s, lv, id, level))
+            .any(|(s, lv)| supports(self, s, lv, id, level, 8))
+            || self.in_wave(crate::gates::ITEMS_CAST_SPELL)
+                && self.map.catalog().item_definitions().any(|def| {
+                    // A scroll or its last dose can be gone by the time a
+                    // saved effect is checked. Bound it by the actual actor.
+                    def.uses.values().any(|action| {
+                        let crate::UseRule::CastSpell(spec) = &action.rule else {
+                            return false;
+                        };
+                        self.spell(&spec.spell_id).is_some_and(|spell| {
+                            let lv = spec.level.clamp(0, i32::from(spell.level_cap)) as u8;
+                            spell.supported() && supports(self, spell, lv, id, level, 8)
+                        })
+                    })
+                })
     }
     pub(super) fn spell_weapon_damage(&self, spell: &Spell) -> Vec<DamageUnit> {
         let Some(kinds) = spell

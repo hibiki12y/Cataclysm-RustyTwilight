@@ -883,7 +883,7 @@ impl<'w, 'a> Look<'w, 'a> {
             world.skill("survival"),
         )
         .unwrap_or_else(|| name.clone());
-        let place = FieldKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+        let place = kind as usize;
         let line = u8::try_from(16 + place).unwrap_or(u8::MAX);
         (line, vec![tr("지대", "Field"), name], detail)
     }

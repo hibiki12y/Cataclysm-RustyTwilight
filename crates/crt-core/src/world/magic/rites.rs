@@ -51,7 +51,7 @@ fn corrosion_chance(stored: u32) -> u64 {
 impl<'a> World<'a> {
     /// Rule wave 1 with the extended spell pack.
     pub(in crate::world) fn exact_spells(&self) -> bool {
-        self.in_wave(1) && self.map.catalog().extended_spells()
+        self.in_wave(1) && (self.map.catalog().extended_spells() || self.standalone_item_spells())
     }
 
     /// The definition of a spell in this campaign.
@@ -202,6 +202,17 @@ impl<'a> World<'a> {
         let error = spell
             .accuracy(cast.level)
             .map_or(0., |percent| f64::from(100 - percent) / 100.);
+        // BN counts the occupants before the first hit. A death must not
+        // redistribute damage among the remaining creatures.
+        let divisor = if spell.flags.contains("DIVIDE_DAMAGE") {
+            cells
+                .iter()
+                .filter(|&&p| self.occupant(p).is_some())
+                .count()
+                .max(1) as i32
+        } else {
+            1
+        };
         let mut first = Some(power);
         for &p in cells {
             // An earlier victim can burst, end the cast with its caster or
@@ -216,7 +227,7 @@ impl<'a> World<'a> {
                 Some(power) => power,
                 None => self.spell_roll(cast.power),
             };
-            let raw = power.clamp(0, i32::from(u16::MAX)) as u16;
+            let raw = (power / divisor).clamp(0, i32::from(u16::MAX)) as u16;
             let timed = spell.rules.as_ref().is_some_and(|r| r.status.is_some());
             if raw == 0 && !timed {
                 continue;
@@ -235,6 +246,9 @@ impl<'a> World<'a> {
                 }
                 Occupant::Npc(id, _) => self.strike_npc_with(id, hit, result),
             }
+        }
+        if spell.flags.contains("DAMAGE_TERRAIN") {
+            self.bash_spell_cells(spell, cast, power, cells, 0.);
         }
         Ok(())
     }
@@ -421,7 +435,12 @@ impl<'a> World<'a> {
             };
             let amount = power.unsigned_abs().min(u32::from(u16::MAX)) as u16;
             let healed = match who {
-                Occupant::Caster if heals => self.heal_spell(amount),
+                Occupant::Caster if heals => {
+                    if spell.rules.as_ref().is_some_and(|r| r.status.is_some()) {
+                        staged.enchantments.push((spell.id.clone(), cast.level));
+                    }
+                    self.heal_spell(amount)
+                }
                 Occupant::Caster => {
                     staged.enchantments.push((spell.id.clone(), cast.level));
                     0

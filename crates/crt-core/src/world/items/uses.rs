@@ -523,6 +523,7 @@ const LATE: &[&str] = &[
     SPLICER,
     "install_bionic",
     "pocket_dimension",
+    "cast_spell",
 ];
 
 /// One line of the use menu.
@@ -1089,8 +1090,12 @@ impl<'a> World<'a> {
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
             // Skipping the late actions keeps the 0.210.0 saves that carry such
             // an item compatible with `item_rules`.
+            // 0.257.0 shipped cast_spell before it was listed in LATE.
+            // Those saves already bind the actor. Earlier waves never did.
+            let recorded_cast = matches!(action.rule, UseRule::CastSpell(_))
+                && self.in_wave(gates::ITEMS_CAST_SPELL);
             if usable
-                && !LATE.contains(&action.action.as_str())
+                && (recorded_cast || !LATE.contains(&action.action.as_str()))
                 && (job || self.use_rule(action).is_some())
             {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
@@ -1297,6 +1302,36 @@ mod tests {
         assert_eq!(recorded.count(), 61, "add the new action to `LATE`");
         for late in LATE {
             assert!(RULES.iter().any(|rule| rule.action == *late), "{late}");
+        }
+    }
+
+    /// A carried caster first entered item_rules in 0.257.0. The same
+    /// one-tile world at 83a99619d5 and 3f37cda2b1 produced these hashes.
+    #[test]
+    fn a_caster_keeps_the_item_rules_of_both_releases() {
+        use serde_json::json;
+        let data = crate::Catalog::from_json(&json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"TOOL","id":"caster","name":"caster","weight":"200 g","volume":"250 ml",
+             "initial_charges":10,"max_charges":10,"charges_per_use":5,
+             "use_action":{"type":"cast_spell","spell_id":"potion_mana","no_fail":true,"need_wielding":true,"level":0}}
+        ]).to_string()).unwrap();
+        for (release, expected) in [
+            ("0.256.0", 17_239_561_956_238_113_191_u64),
+            ("0.257.0", 15_579_960_147_431_808_850_u64),
+        ] {
+            let spec: crate::MapSpec =
+                serde_json::from_value(json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+            let mut w =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::of_release(release).unwrap()).unwrap();
+            w.give_starting_item(data.item_kind("caster").unwrap())
+                .unwrap();
+            assert_eq!(w.item_rules().unwrap(), expected, "{release}");
+            let mut old = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+            old["item_rules"] = expected.into();
+            w.restore_snapshot(&serde_json::from_value(old).unwrap(), |_| unreachable!())
+                .unwrap();
         }
     }
 

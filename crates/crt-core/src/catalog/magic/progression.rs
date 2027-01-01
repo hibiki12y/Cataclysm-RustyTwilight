@@ -51,7 +51,7 @@ pub struct SpellRules {
     pub product: Option<String>,
     pub(crate) speed: i16,
     pub(crate) speed_step: i16,
-    pub(crate) intensity_cap: u8,
+    pub(crate) intensity_cap: u16,
     pub(crate) strength: i16,
     pub(crate) dexterity: i16,
     pub(crate) perception: i16,
@@ -87,6 +87,10 @@ impl PhysicalEffect {
             let amount = base[format!("{stat}_min")][0].as_i64();
             let chance = base[format!("{stat}_chance")][0].as_u64();
             let tick = base[format!("{stat}_tick")][0].as_u64();
+            if amount == Some(0) && tick == Some(0) {
+                // BN uses a zero first entry for an effect that ticks only on resisted targets.
+                continue;
+            }
             if let Some(interval) = tick.filter(|_| chance.is_none()) {
                 ensure!(interval > 0, "invalid effect tick");
                 ticks.push((
@@ -245,6 +249,7 @@ impl Catalog {
             arcana: arcana.then_some(&*self),
             extended,
             later: false,
+            items: false,
         };
         for (id, original) in &self.magic.spells {
             let mut spell = Spell::read(&original.original)?;
@@ -279,6 +284,7 @@ impl Catalog {
                 arcana: Some(&*self),
                 extended,
                 later: true,
+                items: false,
             };
             let later = Roster::new(self, &spells, &pack);
             self.magic.later = later;
@@ -291,18 +297,22 @@ impl Catalog {
         } else {
             1
         });
+        if extended {
+            self.resolve_item_spells();
+        }
         Ok(())
     }
 }
 
 /// The parts of a pack that spells refer to, and the rules they may use.
 pub(super) struct Expansion<'a> {
-    effects: &'a BTreeMap<String, Value>,
-    recipes: &'a RecipeCatalog,
-    arcana: Option<&'a Catalog>,
-    extended: bool,
+    pub(super) effects: &'a BTreeMap<String, Value>,
+    pub(super) recipes: &'a RecipeCatalog,
+    pub(super) arcana: Option<&'a Catalog>,
+    pub(super) extended: bool,
+    pub(super) items: bool,
     /// Accept the rules that came after the extended pack.
-    later: bool,
+    pub(super) later: bool,
 }
 
 impl Spell {
@@ -313,6 +323,7 @@ impl Spell {
             arcana,
             extended,
             later,
+            items,
         } = pack;
         let row = &self.original;
         self.effect = None;
@@ -337,12 +348,12 @@ impl Spell {
         // A conjured vehicle that stays (BN `spawn_summoned_vehicle`).
         let conjures = matches!(self.rite, Some(crate::Rite::Vehicle(_)));
         let permanent = extended
-            && self.scale_int
+            && (self.scale_int || items)
             && name == "summon"
             && self.flags.contains("HOSTILE_SUMMON")
             && self.flags.contains("PERMANENT");
         if !extended && row.get("extra_effects").is_some()
-            || row.get("targeted_monster_ids").is_some() && !swap
+            || row.get("targeted_monster_ids").is_some() && !swap && !items
             || self.flags.contains("RANDOM_TARGET")
                 && !(later || extended && self.id == "manatouched_seeker_bolts")
             || !melee
@@ -351,14 +362,11 @@ impl Spell {
             || ["spell_components", "effect_filter"]
                 .iter()
                 .any(|k| row.get(*k).is_some())
-            || [
-                "RANDOM_AOE",
-                "MOD_MELEE_DAMAGE",
-                "DIVIDE_DAMAGE",
-                "DAMAGE_TERRAIN",
-            ]
-            .iter()
-            .any(|k| self.flags.contains(*k))
+            || ["RANDOM_AOE", "MOD_MELEE_DAMAGE"]
+                .iter()
+                .any(|k| self.flags.contains(*k))
+            || !items
+                && (self.flags.contains("DIVIDE_DAMAGE") || self.flags.contains("DAMAGE_TERRAIN"))
             || self.flags.contains("SWAP_POS") && !blink && !swap
             || self.flags.contains("PERMANENT") && !creates && !permanent && !conjures
             || (self.energy.base < 0 || self.time.base < 0) && !melee
@@ -368,8 +376,12 @@ impl Spell {
         }
         let field = if let Some(id) = row.get("field_id") {
             // More supported spells would change the lessons of older games.
-            let kind = id.as_str().and_then(FieldKind::from_id);
-            let Some(kind) = kind.filter(|kind| kind.classic()) else {
+            let kind = id.as_str().and_then(if items {
+                FieldKind::spell_field
+            } else {
+                FieldKind::from_id
+            });
+            let Some(kind) = kind.filter(|kind| items || kind.classic()) else {
                 return Ok(());
             };
             if arcana.is_none()
@@ -481,9 +493,11 @@ impl Spell {
         let mut product = None;
         let effect = match row["effect"].as_str() {
             // Its own effect never runs: the list of extra spells replaces it.
-            _ if later && self.flags.contains("WONDER") => {
-                (power != 0 && row.get("extra_effects").is_some()).then_some(SpellEffect::Wonder)
-            }
+            _ if later && self.flags.contains("WONDER") => (power != 0
+                && row["extra_effects"]
+                    .as_array()
+                    .is_some_and(|r| !r.is_empty()))
+            .then_some(SpellEffect::Wonder),
             _ if self.rite.is_some() => Some(SpellEffect::Rite),
             Some("directed_push")
                 if extended
@@ -498,7 +512,10 @@ impl Spell {
             Some("target_attack") if swap && power == 0 => Some(SpellEffect::Swap),
             Some("ter_transform")
                 if self.targets.contains("ground")
-                    && arcana.and_then(|d| d.spell_transform(effect_str)).is_some() =>
+                    && arcana.is_some_and(|d| {
+                        d.magic.transformations.contains_key(effect_str)
+                            || items && d.magic.item_transforms.contains_key(effect_str)
+                    }) =>
             {
                 product = Some(effect_str.to_owned());
                 Some(SpellEffect::Transform)
@@ -526,7 +543,7 @@ impl Spell {
             }
             Some("teleport_random")
                 if arcana.is_some()
-                    && self.targets.contains("none")
+                    && (self.targets.contains("none") || items && own)
                     && !self.flags.contains("UNSAFE_TELEPORT") =>
             {
                 Some(SpellEffect::Teleport)
@@ -583,6 +600,9 @@ impl Spell {
                                 .get(effect_str)
                                 .context("missing later self effect")?;
                         }
+                        _ if items && effects.contains_key(effect_str) => {
+                            mods = &effects[effect_str];
+                        }
                         _ => return Ok(()),
                     }
                     if duration.base >= 100 {
@@ -591,23 +611,35 @@ impl Spell {
                 }
                 if power < 0
                     && (own || arcana.is_some() && self.targets.contains("ally"))
-                    && status.is_none()
+                    && (status.is_none() || items)
                 {
                     Some(SpellEffect::Heal)
-                } else if (hostile || extended && own && power > 0)
+                } else if items
+                    && own
+                    && power == 0
+                    && self.power.limit == 0
+                    && effect_str.is_empty()
+                    && field.is_none()
+                {
+                    // Arcana uses a silent, zero-power attack as a weighted empty WONDER entry.
+                    Some(SpellEffect::Attack(crate::DamageType::True))
+                } else if (hostile || extended && own && power > 0 || items && field.is_some())
                     && (power > 0
                         || self.power.limit > 0
                         || status.is_some()
                         || later && field.is_some())
                 {
                     damage(row["damage_type"].as_str().unwrap_or("true")).map(SpellEffect::Attack)
-                } else if own && status.is_some() && power == 0 {
+                } else if (own || items && self.targets.contains("ally"))
+                    && status.is_some()
+                    && power == 0
+                {
                     Some(SpellEffect::Enchant)
                 } else {
                     None
                 }
             }
-            Some("recover_energy") if own => match effect_str {
+            Some("recover_energy") if own || items => match effect_str {
                 "PAIN" => Some(SpellEffect::Recover(SpellEnergy::Pain)),
                 "FATIGUE" => Some(SpellEffect::Recover(SpellEnergy::Fatigue)),
                 s => energy(s)
@@ -633,16 +665,17 @@ impl Spell {
             melee_types,
             modifiers: (extended
                 && !mods.is_null()
-                && matches!(
-                    effect_str,
-                    "bio_boost"
-                        | "blademaster_repose"
-                        | "mana_fatigue"
-                        | "bio_weave"
-                        | "adventure_cure"
-                        | "biomancer_visceral_side_effects"
-                        | "magic_sign_exertion"
-                ))
+                && (items
+                    || matches!(
+                        effect_str,
+                        "bio_boost"
+                            | "blademaster_repose"
+                            | "mana_fatigue"
+                            | "bio_weave"
+                            | "adventure_cure"
+                            | "biomancer_visceral_side_effects"
+                            | "magic_sign_exertion"
+                    )))
             .then(|| PhysicalEffect::read(mods).map(Box::new))
             .transpose()?,
             targets: row
@@ -657,7 +690,7 @@ impl Spell {
                 .unwrap_or_default(),
             speed: modifier("base_mods", "speed_mod"),
             speed_step: modifier("scaling_mods", "speed_mod"),
-            intensity_cap: u8::try_from(mods["max_intensity"].as_u64().unwrap_or(1))?.max(1),
+            intensity_cap: u16::try_from(mods["max_intensity"].as_u64().unwrap_or(1))?.max(1),
             strength: modifier("base_mods", "str_mod"),
             dexterity: modifier("base_mods", "dex_mod"),
             perception: modifier("base_mods", "per_mod"),

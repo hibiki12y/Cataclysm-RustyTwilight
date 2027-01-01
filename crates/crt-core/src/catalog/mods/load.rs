@@ -375,6 +375,7 @@ impl ModPlan {
         catalog.files = data;
         catalog.mod_sources.clone_from(&self.ordered);
         catalog.mod_hash = Some(hash.finish());
+        catalog.resolve_item_spells();
         maps.finish(&catalog);
         Ok((catalog, maps))
     }
