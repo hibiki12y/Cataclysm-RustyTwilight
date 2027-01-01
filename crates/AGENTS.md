@@ -28,8 +28,9 @@
 - A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
   file, add `#[path = "../NAME.rs"]` and `mod NAME;` to the suite whose first comment fits, in
   alphabetical order. Do not add a `[[test]]` entry: each executable compiles and links by itself.
-  Run one file with `cargo test -p crt-core --test SUITE NAME::`, for example
-  `--test fighting reach::`. `--test suites` fails when a file is in no suite or in two.
+  Run one file with `cargo test --locked --workspace --test SUITE NAME::`, for example
+  `--test fighting reach::`. This keeps the workspace's `test-fixtures` feature
+  so Cargo can reuse the engine. `--test suites` fails when a file is in no suite or in two.
   The files of a suite share one process, so give temporary directories the name of the file.
 - Reading or writing a type with serde_json is generic code, which each test crate and the client
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
