@@ -156,6 +156,59 @@ async function languageInQuestion(browser, dir) {
   });
 }
 
+/// The menu must stay under the pointer when a different panel opens.
+/// Cycle through the real panels, wrap the selection in a short window,
+/// and dismiss the panel. Solo creation shares this stylesheet.
+async function lobbyMenuPosition(browser, dir) {
+  const args = ['--lobby', '127.0.0.1:0', '--lobby-dir', dir, '--lang', 'ko'];
+  await withServer(browser, dir, args, async ({ context, origin }) => {
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.locator('#conn-badge.status-live').waitFor();
+    const menu = page.locator('#bn-menu-bar');
+    const open = page.locator('#bn-submenu-stage > section:visible');
+    const position = () => page.evaluate(() => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      return [rect('bn-title-hero').top, rect('bn-menu-bar').top,
+        rect('bn-submenu-stage').height, rect('bn-footer').top, window.scrollY];
+    });
+    for (const view of [desk, { width: 390, height: 844 }, phone]) {
+      await page.setViewportSize(view);
+      for (const lang of ['ko', 'en']) {
+        await language(page, lang);
+        const play = menu.locator('[data-menu=play]');
+        if (await play.getAttribute('aria-pressed') !== 'true') await play.click();
+        await page.locator('#creation-list button').first().waitFor();
+        const start = await position();
+        const where = view.width + 'px ' + lang;
+        const visited = new Set();
+        const count = await menu.locator('button:visible').count();
+        for (let i = 0; i < count; i++) {
+          visited.add(await open.getAttribute('id'));
+          assert.deepEqual(await position(), start, where);
+          assert(Math.abs((await open.boundingBox()).height - start[2]) < 0.1, where);
+          if (i + 1 < count) await page.keyboard.press('ArrowRight');
+        }
+        assert.equal(visited.size, count, where);
+        await play.click();
+        await page.keyboard.press('1');
+        await page.keyboard.press('ArrowUp');
+        const last = page.locator('#creation-list button:last-child:focus');
+        await last.waitFor();
+        assert(await last.evaluate(button => {
+          const b = button.getBoundingClientRect();
+          const pane = button.closest('.popup-scroll').getBoundingClientRect();
+          return b.top >= pane.top - 1 && b.bottom <= pane.bottom + 1 &&
+            button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        }), where);
+        await page.keyboard.press('Escape');
+        assert.equal(await open.count(), 0);
+        assert.deepEqual(await position(), start, where);
+      }
+    }
+  });
+}
+
 /// What: a refusal of the lobby follows the language of the page. Why: it kept
 /// the words of the moment it appeared, and the server only knows English.
 /// How: have the page and then the server refuse, and change the language.
@@ -218,7 +271,7 @@ async function liveGamesOnPhone(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyRefusal, liveGamesOnPhone];
+const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyMenuPosition, lobbyRefusal, liveGamesOnPhone];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
