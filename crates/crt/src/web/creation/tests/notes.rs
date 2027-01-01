@@ -449,6 +449,8 @@ fn auto_notes_manager_opens_and_switches_without_panicking() {
     );
     for language in [Language::En, Language::Ko] {
         let list = crate::view::panels::current(&game, language).unwrap();
+        assert_eq!(list.switched, Some(true));
+        assert!(list.rows.is_empty());
         let keys: Vec<_> = list.actions.iter().filter_map(|a| a.key).collect();
         assert_eq!(keys, vec!['e', 'd', 't']);
     }
@@ -457,4 +459,41 @@ fn auto_notes_manager_opens_and_switches_without_panicking() {
     assert!(game.scenario_controls.auto_notes.off);
     table.press(Input::Char('t'), &mut game);
     assert!(!game.scenario_controls.auto_notes.off);
+}
+
+/// Open the manager at the helicopter crash. Only its discovered row should
+/// change when disabled, and the global setting must stay separate after load.
+#[test]
+fn auto_notes_manager_keeps_the_crash_and_global_switch_separate() {
+    let mut game = play("heli_crash", "assassin");
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Panel {
+            id: "auto_notes".into(),
+        },
+        &mut game,
+    );
+    let list = |game: &Session, lang| crate::view::panels::current(game, lang).unwrap();
+    let shown = list(&game, Language::En);
+    assert_eq!(shown.switched, Some(true));
+    assert_eq!(shown.rows.len(), 1);
+    assert_eq!(shown.rows[0].cells, ["Helicopter Crash", "X", "yes"]);
+    let disable = shown.actions.iter().find(|a| a.key == Some('d')).unwrap();
+    table.done(disable.pick.clone(), &mut game);
+    let mut game = reload(&game);
+    let mut table = Table::new(&game);
+    let disabled = list(&game, Language::En);
+    assert_eq!(disabled.switched, Some(true));
+    assert_eq!(disabled.rows[0].cells[2], "no");
+    assert_eq!(disabled.rows[0].tone, Some(crate::view::marks::Tone::Muted));
+    assert!(disabled.rows[0].enabled);
+    table.press(Input::Char('t'), &mut game);
+    let off = list(&game, Language::Ko);
+    assert_eq!(off.switched, Some(false));
+    assert_eq!(off.rows[0].cells[2], "아니오");
+    table.done(off.rows[0].command.clone(), &mut game);
+    let on = list(&game, Language::Ko);
+    assert_eq!(on.switched, Some(false));
+    assert_eq!(on.rows[0].cells[2], "예");
+    assert_eq!(on.rows[0].tone, None);
 }

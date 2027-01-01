@@ -2098,6 +2098,50 @@ button.cs-box-title {
 .rules-cursor { white-space: pre; }
 .rules-current { background: var(--bn-select); }
 [data-frame="rules"] .frame-empty { padding: 16px 2ch; color: var(--bn-white); white-space: pre-line; }
+/* BN auto_note.cpp leaves the three columns in place even before a discovery. */
+[data-panel="auto_notes"] .rules-head { flex-wrap: wrap; }
+[data-panel="auto_notes"] .rules-hint:disabled { cursor: default; opacity: .55; }
+.auto-notes-wrap {
+  --symbol-width: 9ch;
+  --state-width: 17ch;
+  min-height: 0;
+  border-top: 1px solid var(--bn-gray);
+  background:
+    linear-gradient(var(--bn-gray) 0 0) right calc(var(--state-width) - 1px) top / 1px 100% no-repeat,
+    linear-gradient(var(--bn-gray) 0 0) right calc(var(--state-width) + var(--symbol-width) - 1px) top / 1px 100% no-repeat;
+}
+.auto-notes-table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: var(--bn-white);
+  text-align: left;
+}
+.auto-notes-table :is(th, td) { padding: 0 1ch; overflow-wrap: anywhere; font-weight: normal; }
+.auto-notes-table :is(th, td):nth-child(2) { width: var(--symbol-width); text-align: center; }
+.auto-notes-table :is(th, td):nth-child(3) { width: var(--state-width); }
+.auto-notes-table th { position: sticky; top: 0; z-index: 1; background: var(--bn-black); }
+.auto-notes-table th + th { border-left: 1px solid var(--bn-gray); }
+[data-frame="rules"] .auto-notes-table .frame-empty { padding: 0 1ch; background: var(--bn-black); }
+.auto-note-row { position: relative; }
+.auto-note-name {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.auto-note-name:not(:disabled)::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
+.auto-note-detail { padding: 0 1ch; color: var(--bn-gray); overflow-wrap: anywhere; }
+@media (max-width: 1080px), (max-height: 520px) {
+  /* The touch pad would cover the headings and switches in landscape.
+     The manager has dedicated row and navigation buttons for touch. */
+  .viewport-modal[data-panel="auto_notes"][data-frame="rules"] { z-index: 63; }
+  .auto-notes-wrap { --state-width: 10ch; }
+  .auto-note-name { min-height: 40px; }
+}
 /* The help: a menu of topics, then one long text. */
 .frame-title.help-title { padding: 0 1ch; background: var(--bn-gray); color: var(--bn-black); }
 .help-topics { display: block; overflow: auto; padding: 0 1ch; }
@@ -4451,6 +4495,9 @@ button.help-row:hover, button.help-row:focus-visible, button.help-row[aria-press
   [data-frame="rules"] .rules-head { min-height: 32px; }
   [data-frame="rules"] .rules-option { width: 23ch; }
   [data-frame="rules"] :is(.rules-hint, .rules-row) { min-height: 16px; line-height: 16px; }
+  [data-panel="auto_notes"][data-frame="rules"] .rules-head { min-height: 16px; }
+  [data-panel="auto_notes"][data-frame="rules"] .rules-option { width: auto; }
+  .viewport-modal[data-panel="auto_notes"][data-frame="rules"] { padding: 0 9px 16px; }
   [data-frame="rules"] .rules-table { border-width: 1px 0 0; }
   /* `select_crafting_recipe` and `construction_menu`: framed windows with boxed tabs. */
   .viewport-modal:is(:has(> .recipe-tabs), :has(> .construction-tabs)) {

@@ -289,6 +289,77 @@ test('a rules manager changes the column under the cursor', t => {
   assert.equal(node.dataset.frame, '');
 });
 
+// The evacuee knows no extras. A crash survivor can change the discovered
+// marker without switching off the whole manager or acting as a watcher.
+test('auto notes shows the map extra table and only acts on discovered rows', t => {
+  const node = withDocument(t);
+  const root = node();
+  const sent = [];
+  const handlers = { keymap: 'bn', onCommand: pick => sent.push(pick), onBack() {} };
+  const pick = (action, row) => ({ cmd: 'choose', panel: 'auto_notes', row, action });
+  const state = row => ({
+    ...scenario, mode: 'panel',
+    list: {
+      id: 'auto_notes', title: 'Auto notes manager · Auto notes enabled: True', switched: true,
+      rows: row ? [row] : [], empty: 'Discover more special encounters to populate this list',
+      actions: (row ? ['.', 'e', 'd', 't'] : ['e', 'd', 't']).map(key =>
+        ({ key, label: key, pick: pick(key, key === 't' ? 0 : row?.id ?? 0) })),
+    },
+  });
+  const show = (snapshot, role = 'player', lang = 'en') =>
+    renderListModal(root, node(), snapshot, role, lang, handlers);
+  const empty = state();
+  show(empty);
+  assert.equal(root.dataset.frame, 'rules');
+  assert.equal(root.all('list-detail-pane').length, 0);
+  assert.match(root.textContent, /AUTO NOTES MANAGER.*Auto notes enabled:TrueSwitch/);
+  assert.deepEqual(root.all('rules-caption')[0].children.map(cell => cell.textContent), ['Map Extra', 'Symbol', 'Enabled']);
+  assert.equal(root.all('frame-empty')[0].textContent, empty.list.empty);
+  assert.equal(root.all('auto-note-row').length, 0);
+  const button = key => root.all('rules-hint').find(el => el.attributes['data-key'] === key);
+  assert(button('e').disabled && button('d').disabled);
+  for (const key of ['E', 'd', 'Enter']) assert.equal(press(empty, key), null);
+  button('t').handlers.click();
+  assert.deepEqual(sent.pop(), pick('t', 0));
+
+  const row = { id: 17, selected: true, enabled: true, cells: ['Helicopter Crash', 'X', 'yes'],
+    command: pick('.', 17), detail: 'A helicopter crashed here.' };
+  const crash = state(row);
+  show(crash);
+  assert.equal(root.all('frame-empty').length, 0);
+  const line = root.all('auto-note-row')[0];
+  assert.deepEqual(line.children.map(cell => cell.textContent), ['>> Helicopter Crash', 'X', 'yes']);
+  assert(root.textContent.includes(row.detail));
+  line.all('auto-note-name')[0].handlers.click();
+  button('d').handlers.click();
+  button('e').handlers.click();
+  button('.').handlers.click();
+  assert.deepEqual(sent, [row.command, pick('d', 17), pick('e', 17), row.command]);
+  for (const [key, action] of [['e', 'e'], ['E', 'e'], ['d', 'd'], ['D', 'd'], ['Enter', '.'], ['s', 't'], ['S', 't']]) {
+    assert.deepEqual(press(crash, key).command, pick(action, action === 't' ? 0 : 17), key);
+    assert.equal(press(crash, key, { repeat: true }), null);
+  }
+  for (const key of ['t', '.']) assert.equal(press(crash, key), null);
+  const filtered = { ...crash, list: { ...crash.list, rows: [], filter: 'other', empty: 'Nothing found.' } };
+  show(filtered);
+  assert.equal(root.all('frame-empty')[0].textContent, 'Nothing found.');
+  assert.equal(root.all('auto-note-row').length, 0);
+  assert(button('e').disabled && button('d').disabled && button('.').disabled);
+  assert.equal(press(filtered, 'Enter'), null);
+  assert.deepEqual(press(filtered, 's').command, pick('t', 0));
+  const disabled = state({ ...row, cells: ['헬리콥터 추락사고', 'X', '아니오'], tone: 'muted' });
+  disabled.list.switched = false;
+  show(disabled, 'player', 'ko');
+  assert.match(root.textContent, /자동 메모 관리자.*자동 메모 설정:끔/);
+  assert.deepEqual(root.all('rules-caption')[0].children.map(cell => cell.textContent), ['특이한 지역', '기호', '활성화']);
+  assert.equal(root.all('auto-note-row')[0].children[2].textContent, '아니오');
+  assert.equal(root.all('auto-note-name')[0].disabled, false);
+  assert.equal(root.all('auto-note-name')[0].attributes['aria-pressed'], 'false');
+  show(disabled, 'watch', 'ko');
+  assert(root.all('rules-hint').every(item => item.disabled));
+  assert(root.all('auto-note-name')[0].disabled);
+});
+
 // What: the zones manager and its menus. Why: BN keeps the map in view, so
 // the manager is a side panel, but its type and edit menus are plain menus;
 // `+` moves a zone down the list there. How: the frame, the text and a click.
