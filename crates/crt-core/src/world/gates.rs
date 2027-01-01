@@ -75,9 +75,10 @@
 // Release 0.272.0 ended at 77f3003df609def612b17eba52a15856f4163ec0.
 // Release 0.273.0 ended at c2f03ec806d8ec7b4237343222ade9c207207c60.
 // Release 0.274.0 ended at 8ccba73209678bb739856d3fcb024637c05d99a0.
+// Release 0.275.0 ended at 5842978b8c6c81e2a271495994bcba0d1b413058.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 68;
+pub const OPEN: u16 = 69;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -257,7 +258,7 @@ pub const ITEMS_NESTED_STORAGE_USE: u16 = 3; // I09
 pub const ITEMS_OWNERSHIP: u16 = 3; // I22
 pub const ITEMS_PACKAGES: u16 = 3; // I17
 pub const ITEMS_POCKET_DIMENSION: u16 = 19; // BN iuse_pocket_dimension / pocket_dimension_key
-pub const ITEMS_SPELL_TARGETS: u16 = OPEN; // #502 aim item spells and spend charges on success
+pub const ITEMS_SPELL_TARGETS: u16 = 68; // #502 aim item spells and spend charges on success
 pub const ITEMS_CAST_SPELL: u16 = 50; // #502 BN cast_spell_actor item use_action
 pub const ITEMS_EMBEDDED_TOOL_RELOAD: u16 = 56; // #529 reload embedded-charge non-battery TOOL/TOOL_ARMOR items
 pub const ITEMS_DEFAULT_MAG_COUNT: u16 = 67; // #387 load standalone magazines with default ammo count on ground spawn
@@ -464,17 +465,17 @@ pub const VEH_BOAT_DRY_DRAG: u16 = 47; // nudge.rs: allow grabbing and dragging 
 pub const VEH_BOAT_UNBEACH: u16 = 31; // drive.rs: allow half-grounded boats to slide off dry shore into water
 pub const VEH_COMFORT: u16 = 3; // V10
 pub const VEH_CRUISE: u16 = 3; // V02
-pub const VEH_CRUISE_PEDALS: u16 = OPEN; // #392 speed keys set a target before the next turn
+pub const VEH_CRUISE_PEDALS: u16 = 68; // #392 speed keys set a target before the next turn
 pub const VEH_DECKS: u16 = 16; // B09, vehicles of several decks (BN 10803)
 pub const VEH_BOAT_DECK_WALK: u16 = 33; // decks.rs: floating watercraft decks are walkable over deep water (#330)
 pub const VEH_BOAT_DECK_DRY: u16 = 36; // mobility.rs, ablaze.rs: floating boardable boat decks are dry over water (#377)
 pub const VEH_SAFE_EXIT: u16 = 41; // riders.rs: exit_square requires reachable interior path without crossing hostiles and prefers clear exits (#414)
 pub const VEH_DOOR_FITTINGS: u16 = 3; // V01
-pub const VEH_ELECTRIC_REVERSE: u16 = OPEN; // #560 an enabled electric motor gives full reverse thrust
+pub const VEH_ELECTRIC_REVERSE: u16 = 68; // #560 an enabled electric motor gives full reverse thrust
 pub const VEH_FARM: u16 = 3; // V10
 pub const VEH_FLUID_PUMP: u16 = 19; // vehicle-to-vehicle, vehicle-to-grid, and source/grid-to-vehicle pumping
 pub const VEH_FUEL_LEAK: u16 = 3; // V17
-pub const VEH_IDLE_CRUISE_LOAD: u16 = OPEN; // Check the next cruise step after idle fuel is consumed.
+pub const VEH_IDLE_CRUISE_LOAD: u16 = 68; // Check the next cruise step after idle fuel is consumed.
 pub const VEH_FUEL_LOAD_SCALING: u16 = 45; // power.rs, drive.rs, save.rs: scale drive fuel demand by acoustics::load and driving skill (#460)
 pub const VEH_GENERATORS: u16 = 3; // V18
 pub const VEH_HARNESS: u16 = 3; // V12
