@@ -250,7 +250,19 @@ impl World<'_> {
     }
 
     pub(super) fn step_moves(&self, target: Point, base: u32, diagonal: bool) -> u32 {
-        if self.mobility_enabled() && self.deep(target) {
+        self.step_moves_into(self, target, base, diagonal)
+    }
+
+    /// The landing decides whether to swim. Price the stride with the
+    /// survivor and road at departure, even when the target is on another map.
+    pub(super) fn step_moves_into(
+        &self,
+        destination: &Self,
+        target: Point,
+        base: u32,
+        diagonal: bool,
+    ) -> u32 {
+        if self.mobility_enabled() && destination.deep(target) {
             let cost = self.swim_cost().expect("swimmer");
             if diagonal && self.distance == Distance::Circular {
                 (f64::from(cost) * std::f64::consts::SQRT_2) as u32

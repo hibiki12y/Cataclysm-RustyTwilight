@@ -10,6 +10,9 @@
 - When planning a walk for a swimmer who will sink, verify both a dry
   detour and an unavoidable crossing. Follow the eastern guide on seed
   212 with full shelter supplies, escapes from grabs and a return trip.
+- Compare imported border steps with an ordinary step after reloading at
+  the edge. Check the road under the departing skater, deep water at the
+  landing and the last running step before stamina recovers.
 
 - For a checkpoint test with an imported character, call `Start::prepare`,
   `compat::activate` with the parsed save and `activate_start`. Otherwise the

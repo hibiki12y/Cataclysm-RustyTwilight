@@ -731,16 +731,18 @@ impl World<'_> {
         next.enter_zone_at(&id, None, to)?;
         next.vacate_return_square(self.active_zone())?;
         let scenario = self.scenario_origin().is_some();
-        let cost = if scenario {
-            // Price the destination on its own map, so an edge through a
-            // river uses the actual swimming cost, including diagonal moves.
-            let cost = next.step_moves(to, base, diagonal);
+        let charge_step = scenario || self.in_wave(crate::world::gates::B_IMPORT_BORDER_STEP);
+        let cost = if charge_step {
+            // Generated scenarios have always priced the stride after arrival.
+            // A saved BN crossing uses the same departure as a local step.
+            let walker: &Self = if scenario { &next } else { self };
+            let cost = walker.step_moves_into(&next, to, base, diagonal);
             next.advance_stamina(crate::Outcome::Moved, cost, 0, self.load(), false);
             cost
         } else {
             base
         };
-        let stopped = scenario && self.running && next.stopped_running;
+        let stopped = charge_step && self.running && next.stopped_running;
         // Held furniture has its own price, without the breath of the walk.
         let effort = next.finish_drag();
         next.advance_travel(self.elapsed_cost(cost.saturating_add(effort)))?;

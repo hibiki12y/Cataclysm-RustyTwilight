@@ -56,6 +56,150 @@ fn approach(w: &mut World) {
     assert_eq!(w.map().absolute_position(w.player()), Some([-1, -7, 0]));
 }
 
+fn footpath(from: &str, to: &str) -> Files {
+    let files = border();
+    // The last square is (11, 5). One step north and one step east arrive
+    // on matching terrain, but only east switches the active map.
+    files.map(&json!([
+        {"version":30,"coordinates":[-2,-1,0],"terrain":[["t_floor",144]]},
+        {"version":30,"coordinates":[-1,-1,0],
+            "terrain":[["t_floor",59],to,["t_floor",11],from,["t_floor",72]]}
+    ]));
+    fs::write(
+        files.0.join("maps/0.-1.0/0.-1.0.map"),
+        json!([{"version":30,"coordinates":[0,-1,0],"terrain":[["t_floor",60],to,["t_floor",83]]}])
+            .to_string(),
+    )
+    .unwrap();
+    files
+}
+
+fn on_foot(save: &BnSave) -> World<'static> {
+    let mut w = save.build_nearby(data()).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.seed_combat(42);
+    w.enable_mobility(0).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    w
+}
+
+fn gait(w: &World) -> (u64, u32, bool, bool) {
+    (
+        w.elapsed_moves(),
+        w.survivor().unwrap().stamina,
+        w.is_running(),
+        w.stopped_running(),
+    )
+}
+
+/// The same twenty floor steps must cost the same on both sides of a saved
+/// border. Reload at the edge and compare each crossing with the local route.
+#[test]
+fn imported_border_matches_local_walk_and_run() {
+    use Direction::{East, West};
+    let save = footpath("t_floor", "t_floor").load().unwrap();
+    let mut initial = on_foot(&save);
+    approach(&mut initial);
+    assert_eq!(gait(&initial), (6000, 8420, false, false));
+    let edge = initial.snapshot().unwrap();
+    for (run, moves, stamina) in [(false, 8000, 8560), (true, 7000, 6780)] {
+        let mut across = on_foot(&save);
+        across.restore_snapshot(&edge, |_| unreachable!()).unwrap();
+        let mut local = across.clone();
+        if run {
+            assert_eq!(local.apply(Action::ToggleRun), Outcome::Running);
+            assert_eq!(across.apply(Action::ToggleRun), Outcome::Running);
+        }
+        for _ in 0..10 {
+            for (out, back) in [(East, West), (West, East)] {
+                assert_eq!(local.apply(Action::Step(back)), Outcome::Moved);
+                across.travel_native_horizontal(out).unwrap();
+                assert_eq!(gait(&across), gait(&local));
+            }
+        }
+        assert_eq!(gait(&across), (moves, stamina, run, false));
+        assert_eq!(
+            across.map().absolute_position(across.player()),
+            Some([-1, -7, 0])
+        );
+    }
+}
+
+/// A replay of 0.284.0 must keep its original crossing cost. Load an older
+/// normalized import and restore its checkpoint at the last floor square.
+#[test]
+fn imported_border_keeps_the_old_crossing_on_reload() {
+    let mut import = serde_json::to_value(footpath("t_floor", "t_floor").load().unwrap()).unwrap();
+    rewind(&mut import, "0.284.0");
+    let save = serde_json::from_value(import).unwrap();
+    let mut w = on_foot(&save);
+    approach(&mut w);
+    assert_eq!(w.apply(Action::ToggleRun), Outcome::Running);
+    let mut loaded = on_foot(&save);
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    loaded.travel_native_horizontal(Direction::East).unwrap();
+    assert_eq!(gait(&loaded), (6100, 8440, true, false));
+}
+
+/// Running out of breath must both end the run and report it. Approach the
+/// edge at low stamina, then compare a crossing with an ordinary step.
+#[test]
+fn imported_border_reports_exhaustion_during_a_run() {
+    let files = footpath("t_floor", "t_floor");
+    edit_native(&files, "test.sav", |s| s["player"]["stamina"] = json!(300));
+    let mut w = on_foot(&files.load().unwrap());
+    approach(&mut w);
+    assert_eq!(w.apply(Action::ToggleRun), Outcome::Running);
+    let mut local = w.clone();
+    assert_eq!(local.apply(Action::Step(Direction::West)), Outcome::Moved);
+    assert!(!local.is_running() && local.stopped_running());
+    w.travel_native_horizontal(Direction::East).unwrap();
+    assert_eq!(gait(&w), gait(&local));
+    w.travel_native_horizontal(Direction::West).unwrap();
+    assert!(!w.is_running() && !w.stopped_running());
+}
+
+/// Swimming depends on the landing and skates on the departure. Compare
+/// adjacent targets at speed 83 so only elapsed time gets the speed adjustment.
+#[test]
+fn imported_border_prices_the_actual_terrain_on_each_side() {
+    for (from, to, skates) in [
+        ("t_floor", "t_water_dp", false),
+        ("t_pavement", "t_grass", true),
+        ("t_grass", "t_pavement", true),
+        ("t_floor", "t_grass", false),
+    ] {
+        let files = footpath(from, to);
+        edit_native(&files, "test.sav", |s| {
+            s["player"]["speed"] = json!(83);
+            if skates {
+                s["player"]["worn"] = json!([{"typeid":"roller_blades"}]);
+            }
+        });
+        let mut across = on_foot(&files.load().unwrap());
+        approach(&mut across);
+        assert_eq!(across.speed(), 83);
+        assert_eq!(across.worn_armor_ids().count(), usize::from(skates));
+        if !skates && to == "t_grass" {
+            across.set_posture(crt_core::Posture::Crouching).unwrap();
+        }
+        let mut local = across.clone();
+        for (step, crossing) in [
+            (Direction::North, Direction::East),
+            (Direction::South, Direction::West),
+        ] {
+            assert_eq!(local.apply(Action::Step(step)), Outcome::Moved);
+            across.travel_native_horizontal(crossing).unwrap();
+            assert_eq!(gait(&across), gait(&local), "{from} to {to}, {crossing:?}");
+            assert_eq!(across.swimming(), local.swimming());
+        }
+    }
+}
+
 /// Walk over the signed origin, use stairs in the new column, and restore
 /// a snapshot without BN. A revisit must recover the same physical stack.
 #[test]
