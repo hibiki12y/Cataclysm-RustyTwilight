@@ -2,13 +2,13 @@
 """Run the tests of the Rust workspace in many processes at the same time.
 
 `cargo test` runs one test program after the other, so a single slow test keeps
-the remaining cores idle. This script builds every test program first and then
-shares their tests out in small batches. The build has the checks of `cargo test`
-but is optimized: the long simulations take many times longer without that.
+the remaining cores idle. This script asks Cargo for the selected test
+programs once and shares their tests out in small batches. Use the same profile
+as `cargo test` to reuse the binaries. A name filter applies after the build.
 
     crates/scripts/test-parallel.py                    every test
     crates/scripts/test-parallel.py evolution zones    names with one of the words
-    crates/scripts/test-parallel.py -p crt-core --cargo-arg=--test=equipment
+    crates/scripts/test-parallel.py -p crt-core --test equipment
     crates/scripts/test-parallel.py --cargo-arg=--features=graphics
 """
 
@@ -105,14 +105,24 @@ def main():
     parser.add_argument("--profile", default="test", help="Cargo profile (default: test)")
     parser.add_argument("-p", "--package", action="append", default=[],
                         help="build one package, repeat for more (default: whole workspace)")
+    parser.add_argument("--lib", action="store_true", help="build library tests")
+    parser.add_argument("--bin", action="append", default=[], help="build tests for this binary")
+    parser.add_argument("--test", action="append", default=[], help="build this integration suite")
     parser.add_argument("--ignored", action="store_true", help="run only the ignored tests")
     parser.add_argument("--jobs", type=int, help="test programs at the same time")
     parser.add_argument("--batch", type=int, default=12, help="tests for one program")
     parser.add_argument("--cargo-arg", action="append", default=[], help="option for cargo")
     options = parser.parse_args()
+    if options.batch < 1:
+        parser.error("--batch must be positive")
+    if options.jobs is not None and options.jobs < 0:
+        parser.error("--jobs must be nonnegative (0 selects automatically)")
 
     packages = [f"--package={name}" for name in options.package] or ["--workspace"]
-    programs = build([*packages, f"--profile={options.profile}", *options.cargo_arg])
+    targets = ["--lib"] if options.lib else []
+    targets.extend(f"--bin={name}" for name in options.bin)
+    targets.extend(f"--test={name}" for name in options.test)
+    programs = build([*packages, *targets, f"--profile={options.profile}", *options.cargo_arg])
     jobs = options.jobs or workers()
     start = shown = time.monotonic()
     totals, failures, times = [0, 0, 0], [], []

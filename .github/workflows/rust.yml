@@ -62,6 +62,7 @@ jobs:
           python3 crates/scripts/issues_test.py
           python3 crates/scripts/korean_names_test.py
           python3 crates/scripts/random_play_smoke_test.py
+          python3 crates/scripts/test_parallel_test.py
           python3 crates/scripts/upgrade_history_test.py
       - name: Check port records and merge shared Rust lists in temporary clones
         env:
