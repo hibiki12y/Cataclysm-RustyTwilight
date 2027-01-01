@@ -5,17 +5,7 @@
     "om_terrain": [ [ "floating_cargo_ship_a", "floating_cargo_ship_b", "floating_cargo_ship_c" ] ],
     "object": {
       "fill_ter": "t_water_dp",
-      "place_vehicles": [
-        {
-          "vehicle": "cargo_ship",
-          "x": 36,
-          "y": 12,
-          "rotation": 0,
-          "chance": 100,
-          "fuel": 85,
-          "status": 0
-        }
-      ]
+      "place_vehicles": [ { "vehicle": "cargo_ship", "x": 36, "y": 12, "rotation": 0, "chance": 100, "fuel": 85, "status": 0 } ]
     }
   }
 ]
