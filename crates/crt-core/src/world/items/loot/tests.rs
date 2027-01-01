@@ -115,22 +115,29 @@ fn load(ammo: &str, rounds: u16) -> Option<(String, u16)> {
     Some((ammo.into(), rounds))
 }
 
-/// Every explicit id and group of the vehicle data can be drawn and listed as
-/// objects, with no liquid that lacks a vessel, so no row is lost silently.
+/// Draw every vehicle item and group before and after the cargo ship arrived.
+/// Keep both seeded draws so a new group cannot hide a loose liquid in an old one.
 #[test]
 fn every_row_can_be_made() {
+    let cars = data().vehicle_catalog().unwrap();
+    let before = Wave::try_from(crate::gates::W_FLOATING_CARGO_SHIP - 1).unwrap();
+    check_rows(cars.of_wave(Some(before)), (232, 118));
+    check_rows(cars, (233, 136));
+}
+
+fn check_rows(cars: &crate::vehicles::VehicleCatalog, expected: (usize, usize)) {
     let data = data();
     let (mut ids, mut groups) = (
         std::collections::BTreeSet::new(),
         std::collections::BTreeSet::new(),
     );
-    for prototype in data.vehicle_catalog().unwrap().prototypes().values() {
+    for prototype in cars.prototypes().values() {
         for entry in prototype.loot().unwrap() {
             ids.extend(entry.items);
             groups.extend(entry.groups);
         }
     }
-    assert_eq!((ids.len(), groups.len()), (232, 118));
+    assert_eq!((ids.len(), groups.len()), expected);
     let mut rng = Random(3);
     let mut pieces = Vec::new();
     for id in &ids {
@@ -146,8 +153,17 @@ fn every_row_can_be_made() {
         let mut puts = Vec::new();
         super::separate(data, &piece, None, &mut puts);
         for put in puts {
-            assert!(!put.loose, "{}", put.gear.id);
             assert!(data.item_kind(&put.gear.id).is_some(), "{}", put.gear.id);
+            // A chemical tank is a magazine. Vehicle loading extracts its
+            // ammunition before separating the remaining package contents.
+            if put.loose {
+                let mut w = now();
+                let ids = stow(&mut w, piece.clone(), (0, 0), &mut room(BIG), &mut rng);
+                assert_eq!(ids.len(), 1, "{piece:?}");
+                let tank = describe(&w, ids[0]);
+                assert_eq!(tank.item, "pressurized_tank_chem");
+                assert_eq!(tank.load, load(&put.gear.id, 800));
+            }
         }
     }
 }
