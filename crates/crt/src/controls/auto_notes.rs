@@ -50,10 +50,12 @@ fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         }
     );
     let mut list = ListPanel::new(PANEL.id, title);
+    list.switched = Some(on);
     let data = game.mission.world.map().catalog();
     if let Some((id, _)) = discovered(&game.mission) {
         if let Some(label) = data.extra_label(id) {
-            let state = if notes.notes_extra(&game.mission, id) {
+            let enabled = notes.notes_extra(&game.mission, id);
+            let state = if enabled {
                 tr("예", "yes")
             } else {
                 tr("아니오", "no")
@@ -61,6 +63,8 @@ fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             let name = language.map_extra(&label.name);
             let sign = label.symbol.map_or_else(String::new, String::from);
             let mut row = PanelRow::new(1, [name, sign, state.to_owned()]);
+            // A disabled note is still a selectable row in the manager.
+            row.tone = (!enabled).then_some(crate::view::marks::Tone::Muted);
             row.detail = language.map_extra(&label.description);
             list.rows.push(row);
         }

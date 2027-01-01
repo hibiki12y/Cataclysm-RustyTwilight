@@ -13,6 +13,7 @@
  */
 
 import {
+  autoNoteChoice,
   bnAction,
   editableBinding,
   examineUilist,
@@ -1246,7 +1247,7 @@ function listHeading(list, canMutate, handlers) {
 
 // Windows that BN draws in the middle of the terminal, with a white frame.
 const FRAMES = { 'armor-layers': 'armor', scoreboard: 'scores', factions: 'columns', morale: 'morale',
-  safe_mode: 'rules', 'pickup-rules': 'rules', zones: 'zones', help: 'help', 'world-mods': 'mods' };
+  safe_mode: 'rules', 'pickup-rules': 'rules', auto_notes: 'rules', zones: 'zones', help: 'help', 'world-mods': 'mods' };
 
 // BN `draw_tabs`: boxes that stand on the frame, the open one between < and >.
 function frameTabs(labels, active, choose) {
@@ -1373,6 +1374,77 @@ export function ruleColumnKey(root, list, action) {
   const next = action === 'left' ? (column === 1 ? last : column - 1) : column === last ? 1 : column + 1;
   ruleColumns.set(root, { id: list.id, column: next });
   return null;
+}
+
+// BN auto_note_manager_gui keeps the global switch available before the
+// first discovery. Row actions always refer to a visible, selected extra.
+function renderAutoNotes(root, snapshot, canMutate, lang, handlers, keepValue) {
+  const { list } = snapshot;
+  const can = canMutate && !list.edit;
+  const title = tr(lang, '자동 메모 관리자', 'AUTO NOTES MANAGER');
+  root.appendChild(el('div', 'frame-title rules-title bn-fg-lred', title));
+  const hint = shortcutHints(list, can, lang, handlers, autoNoteChoice);
+  const head = el('div', 'rules-head');
+  const hints = el('div', 'rules-hints');
+  hint(hints, 'e', 'E', '활성화', 'nable');
+  hint(hints, 'd', 'D', '비활성화', 'isable');
+  hint(hints, '.', 'Enter', '전환', ' - Toggle');
+  head.appendChild(hints);
+  const option = el('div', 'rules-option');
+  option.appendChild(el('span', 'bn-fg-white', tr(lang, '자동 메모 설정:', 'Auto notes enabled:')));
+  option.appendChild(el('span', list.switched ? 'bn-fg-lgreen' : 'bn-fg-lred',
+    list.switched ? tr(lang, '켬', 'True') : tr(lang, '끔', 'False')));
+  hint(option, 't', 'S', '전환', 'witch');
+  head.appendChild(option);
+  root.appendChild(head);
+
+  const rows = list.rows ?? [];
+  const selected = rows.findIndex(row => row.selected);
+  const wrap = el('div', 'frame-rows auto-notes-wrap');
+  const table = el('table', 'auto-notes-table');
+  table.setAttribute('aria-label', title);
+  const header = el('thead');
+  const caption = el('tr', 'rules-caption');
+  for (const label of [tr(lang, '특이한 지역', 'Map Extra'), tr(lang, '기호', 'Symbol'), tr(lang, '활성화', 'Enabled')]) {
+    const column = el('th', '', label);
+    column.setAttribute('scope', 'col');
+    caption.appendChild(column);
+  }
+  header.appendChild(caption);
+  table.appendChild(header);
+  const body = el('tbody');
+  if (!rows.length) {
+    const empty = el('tr');
+    const cell = el('td', 'frame-empty', list.empty);
+    cell.colSpan = 3;
+    empty.appendChild(cell);
+    body.appendChild(empty);
+  }
+  for (const row of windowedSlice(rows, selected, MAX_MODAL_DOM_ROWS)) {
+    const line = el('tr', 'auto-note-row' + (row.selected ? ' selected' : ''));
+    const name = el('td');
+    const button = el('button', 'auto-note-name');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(row.tone !== 'muted'));
+    button.dataset.rowId = String(row.id);
+    button.disabled = !can || !row.enabled || !row.command;
+    button.appendChild(el('span', 'rules-cursor bn-fg-yellow', row.selected ? '>> ' : '   '));
+    button.appendChild(el('span', row.selected ? 'rules-current' : '', row.cells[0]));
+    if (!button.disabled) button.addEventListener('click', () => handlers.onCommand(row.command));
+    name.appendChild(button);
+    line.appendChild(name);
+    line.appendChild(el('td', 'bn-fg-lblue', row.cells[1]));
+    line.appendChild(el('td', row.tone === 'muted' ? 'bn-fg-red' : 'bn-fg-green', row.cells[2]));
+    body.appendChild(line);
+  }
+  table.appendChild(body);
+  wrap.appendChild(table);
+  root.appendChild(wrap);
+  if (rows[selected]?.detail) root.appendChild(el('div', 'auto-note-detail', rows[selected].detail));
+  if (list.filter) root.appendChild(el('div', 'bn-fg-yellow', '/ ' + list.filter));
+  appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
+  root.appendChild(menuLegend({ ...snapshot, list: { ...list, actions: [] } }, can, lang, handlers));
+  wrap.querySelector('.selected')?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
@@ -1592,18 +1664,20 @@ function renderZones(root, snapshot, canMutate, lang, handlers, keepValue) {
 }
 
 // BN prints "<A>dd" with a green A; Korean puts the key before the word.
-function shortcutHints(list, can, lang, handlers) {
+function shortcutHints(list, can, lang, handlers, choice) {
   return (into, action, key, ko, en) => {
     const item = list.actions?.find(entry => entry.key === action);
-    if (!item) return;
+    // Auto notes keeps unavailable row shortcuts visible on an empty list.
+    if (!item && !choice) return;
+    const pick = choice ? choice(list, action) : item.pick;
     const button = el('button', 'rules-hint');
     button.type = 'button';
-    button.disabled = !can;
+    button.disabled = !can || !pick;
     button.setAttribute('data-key', action);
-    labelControl(button, item.label);
+    if (item?.label) labelControl(button, item.label);
     button.appendChild(el('span', 'bn-fg-lgreen', key));
-    button.appendChild(el('span', '', lang === 'ko' ? ' ' + ko : en));
-    button.addEventListener('click', () => handlers.onCommand(item.pick));
+    button.appendChild(el('span', '', tr(lang, ' ' + ko, en)));
+    if (!button.disabled) button.addEventListener('click', () => handlers.onCommand(pick));
     into.appendChild(button);
   };
 }
@@ -1614,7 +1688,7 @@ function listFrame(list, snapshot, handlers) {
   // The type picker and the editor of a zone are plain menus in BN.
   if (list.id === 'zones' && !zoneManager(list)) return '';
   // Neither have the item pages of the pickup rules.
-  if (['safe_mode', 'pickup-rules'].includes(list.id) && list.switched == null) return '';
+  if (['safe_mode', 'pickup-rules', 'auto_notes'].includes(list.id) && list.switched == null) return '';
   return handlers.keymap === 'bn' && snapshot.overmap_mini?.kind === 'scenario' && FRAMES[list.id] || '';
 }
 
@@ -2129,6 +2203,10 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   }
   if (frame === 'zones') {
     renderZones(listModal, snapshot, canMutate, lang, handlers, keepValue);
+    return;
+  }
+  if (frame === 'rules' && list.id === 'auto_notes') {
+    renderAutoNotes(listModal, snapshot, canMutate, lang, handlers, keepValue);
     return;
   }
   if (frame === 'rules') {
@@ -6178,6 +6256,7 @@ function contextKey(key, snapshot, projection) {
       if (['m', 'l', 'e'].includes(key)) return '';
     }
   }
+  if (snapshot.list?.id === 'auto_notes' && key === 't') return 's / S';
   if (snapshot.list?.id === 'zones' && snapshot.list.actions?.some(item => item.key === 'a') &&
       Object.hasOwn(ZONE_KEYS, key)) return ZONE_KEYS[key];
   if (snapshot.list?.id === 'armor-layers') {

@@ -1149,6 +1149,16 @@ export const ARMOR_KEYS = Object.freeze({
   v: 'H', a: 'r', e: 'e', f: 'E', g: 'F1', y: 'y', n: 'n',
 });
 
+// Auto notes uses row zero for the global switch only. A filtered or
+// undiscovered extra cannot be enabled, disabled or toggled.
+export function autoNoteChoice(list, action) {
+  if (list?.id !== 'auto_notes' || list.edit) return null;
+  const row = action === 't' ? 0 : list.rows?.find(item => item.selected && item.enabled)?.id;
+  const pick = list.actions?.find(item => item.key === action)?.pick;
+  return row != null && pick?.cmd === 'choose' && pick.panel === list.id &&
+    pick.action === action && pick.row === row ? pick : null;
+}
+
 /** The key table of a rules manager, or null on its other pages. */
 export function ruleManagerKeys(list) {
   const offers = key => list?.actions?.some(item => item.key === key);
@@ -2070,6 +2080,15 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
       if (shortcut) return null;
     }
     if (id === 'help' && /^[a-z0-9]$/i.test(key)) return null;
+    if (id === 'auto_notes') {
+      // Only S and Enter may issue the server's 't' and '.' commands.
+      if (key === 't' || key === '.') return null;
+      if (key === 'Enter' || /^[eds]$/i.test(key)) {
+        const action = key === 'Enter' ? '.' : key.toLowerCase() === 's' ? 't' : key.toLowerCase();
+        const pick = autoNoteChoice(snapshot.list, action);
+        return pick && !event.repeat ? command(pick) : null;
+      }
+    }
     if (id === 'zones') {
       const actions = snapshot.list.actions ?? [];
       const manager = actions.some(item => item.key === 'a');
