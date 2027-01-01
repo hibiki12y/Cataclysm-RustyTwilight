@@ -34,30 +34,41 @@ async function language(page, lang) {
   await page.locator(`html[lang=${lang}]`).waitFor();
 }
 
-/// What: the newest message is on the first screen of a phone. Why: the pane
-/// under the map shows only a part of the sidebar, and a player who has to
-/// swipe misses what an action did. How: start to run, which adds a line below the
-/// story, then ask the page which element stands at the middle of that line.
+/// The latest action must stay visible above the touch controls. Translate a
+/// real movement message and rotate the phone without scrolling the sidebar.
 async function newestMessage(browser, dir) {
   await game(browser, dir, phone, async page => {
-    const lines = page.locator('#message-log > li');
-    await lines.first().waitFor({ state: 'attached' });
-    // The pace goes round. One of its steps is to run.
-    for (let i = 0; i < 4 && await lines.count() < 2; i++) {
-      await page.keyboard.press('"');
-      await page.waitForTimeout(500);
-    }
-    assert(await lines.count() > 1, 'a message below the story');
-    for (const lang of ['ko', 'en']) {
-      await language(page, lang);
-      const place = await page.locator('#message-log').evaluate(log => {
-        const line = log.lastElementChild;
-        const box = line.getBoundingClientRect();
-        const x = box.left + 8;
-        const y = box.top + Math.min(box.height, 16) / 2;
-        return { seen: line.contains(document.elementFromPoint(x, y)), y, screen: innerHeight, text: line.textContent };
-      });
-      assert(place.seen && place.y < place.screen, lang + ' newest message: ' + JSON.stringify(place));
+    await page.keyboard.press('"');
+    await page.locator('#list-modal[data-panel="movement-mode"]').waitFor();
+    await page.keyboard.press('r');
+    for (const size of [phone, { width: 568, height: 320 }]) {
+      await page.setViewportSize(size);
+      for (const toolbar of [false, true]) {
+        if (toolbar) await page.locator('#utility-toggle').tap();
+        for (const [lang, message] of [['ko', '달리기 시작합니다.'], ['en', 'You start running.']]) {
+          await language(page, lang);
+          // F2 sets html.lang before the translated snapshot arrives. The
+          // sidebar then finishes scrolling on the next render.
+          const place = await page.waitForFunction(message => {
+            const log = document.querySelector('#message-log');
+            const line = log.lastElementChild;
+            if (line?.textContent !== message || log.scrollHeight - log.clientHeight - log.scrollTop > 1) return;
+            const box = line.getBoundingClientRect();
+            const strip = document.querySelector('#utility-strip');
+            const controls = strip.hidden ? document.querySelector('#mobile-dock') : strip;
+            const hit = document.elementFromPoint(box.left + 8, box.top + box.height / 2);
+            const actions = document.querySelector('#btn-actions');
+            const button = actions.getBoundingClientRect();
+            const reachable = actions.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+            return { seen: line.contains(hit), reachable, bottom: box.bottom, limit: controls.getBoundingClientRect().top,
+              count: log.childElementCount, toolbar: !strip.hidden };
+          }, message);
+          const row = await place.jsonValue();
+          assert(row.toolbar === toolbar && row.count > 1 && row.seen && row.reachable && row.bottom <= row.limit,
+            size.width + ' ' + message + ' ' + JSON.stringify(row));
+        }
+        if (toolbar) await page.locator('#utility-toggle').tap();
+      }
     }
   });
 }
