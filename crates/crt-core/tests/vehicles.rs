@@ -132,6 +132,48 @@ fn checkout_models_round_trip() {
     }
 }
 
+/// The BN capture predates decks. Compare the 0.210.0 and current catalogs
+/// to keep the original bus and frame while isolating newer parts and recipes.
+#[test]
+fn recorded_bn_catalogs_precede_vehicle_decks() {
+    let (_, vehicles, recipes, _) = checkout();
+    let wave = Some(crt_core::Wave::of_release("0.210.0").unwrap());
+    let old = vehicles.of_wave(wave);
+    assert_eq!(old.parts()["frame_vertical_2"].durability, 400);
+    assert!(old.prototypes().contains_key("bus"));
+    for id in ["bus_double_decker", "cargo_ship"] {
+        assert!(vehicles.prototypes().contains_key(id), "{id}");
+        assert!(!old.prototypes().contains_key(id), "{id}");
+    }
+    for (id, item, up, down) in [
+        ("vehicle_ladder", "vehicle_ladder", true, true),
+        ("vehicle_ladder_wood", "vehicle_ladder_wood", true, true),
+        ("vehicle_stairs", "vehicle_stairs", true, false),
+        ("vehicle_stair_landing", "vehicle_stairs", false, true),
+    ] {
+        let part = &vehicles.parts()[id];
+        assert_eq!(part.item, item, "{id}");
+        assert_eq!(part.flags.contains("VEHICLE_STAIRS_UP"), up, "{id}");
+        assert_eq!(part.flags.contains("VEHICLE_STAIRS_DOWN"), down, "{id}");
+        assert!(!old.parts().contains_key(id), "{id}");
+    }
+    let old_recipes = recipes.of_wave(wave);
+    assert!(old_recipes.get("frame").is_some());
+    assert!(old_recipes.disassembly("frame").is_some());
+    for (id, moves) in [
+        ("vehicle_ladder", 270_000),
+        ("vehicle_ladder_wood", 36_000),
+        ("vehicle_stairs", 270_000),
+    ] {
+        assert_eq!(recipes.get(id).unwrap().time_moves, moves, "{id}");
+        assert_eq!(recipes.disassembly(id).unwrap().time_moves, moves, "{id}");
+        assert!(
+            old_recipes.get(id).is_none() && old_recipes.disassembly(id).is_none(),
+            "{id}"
+        );
+    }
+}
+
 /// The wide valley has no upper floors. Use the next region to check that
 /// every deck from the bus blueprint and the ship's part list survives a save.
 #[test]
