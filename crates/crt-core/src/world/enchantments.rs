@@ -706,6 +706,27 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Whether an active relic, installed bionic, or active effect passive
+    /// declares `immune_effects` blocking `id` (BN `src/enchantments/enchantment.cpp:322`).
+    pub(in crate::world) fn enchantment_immune_effect(&self, id: &str) -> bool {
+        if self.relics_count()
+            && self.visit_carried_relics(
+                |p| p.immune_effects.contains(id),
+                |item| {
+                    self.item_passives(item)
+                        .any(|p| p.immune_effects.contains(id))
+                },
+            )
+        {
+            return true;
+        }
+        if self.visit_installed_bionic_passives(|p| p.immune_effects.contains(id), |_, _| true) {
+            return true;
+        }
+        self.effect_enchantments_enabled()
+            && self.visit_active_effect_passives(|p| p.immune_effects.contains(id), |_| true)
+    }
+
     /// The parts of this item's passive effects that have no rule yet, for the
     /// item information. Empty in a game without the relic rules.
     pub fn unsupported_relic_values(&self, id: u64) -> Vec<&str> {
@@ -720,6 +741,7 @@ impl World<'_> {
         let hit_ok = self.in_wave(gates::RELIC_HIT_EFFECTS);
         let inter_ok = self.in_wave(gates::RELIC_INTERMITTENT_ACTIVATION);
         let emit_ok = self.in_wave(gates::RELIC_EMITTER);
+        let immune_ok = self.in_wave(gates::RELIC_IMMUNE_EFFECTS);
         let move_ok = self.in_wave(gates::ENCHANTMENT_MOVE_COST);
         let clair_ok = self.in_wave(gates::ENCHANTMENT_CLAIRVOYANCE);
         let names: BTreeSet<&str> = passives
@@ -736,6 +758,9 @@ impl World<'_> {
                             && *name == "intermittent_activation"
                             && !passive.intermittent.is_empty())
                         && !(emit_ok && *name == "emitter" && !passive.emitters.is_empty())
+                        && !(immune_ok
+                            && *name == "immune_effects"
+                            && !passive.immune_effects.is_empty())
                         && !(move_ok && *name == "MOVE_COST" && passive.bonus.has("MOVE_COST"))
                         && !(clair_ok && *name == "CLAIRVOYANCE" && passive.clairvoyance > 0)
                 })
@@ -1328,5 +1353,91 @@ mod tests {
             .unwrap();
         assert!(old.unsupported_relic_values(oeye).contains(&"CLAIRVOYANCE"));
         assert_eq!(old.relic_clairvoyance(), 0);
+    }
+
+    /// What: enchantment `immune_effects` blocks matching timed effects via
+    /// `wards_off` / `dose_at` (`DoseOutcome::Immune`), clears `"immune_effects"`
+    /// from `unsupported_relic_values`, lifts immediately on drop, and stays
+    /// inert on pre-gate `0.265.0`.
+    /// Why: `architect_cube` (`blind`) and `TEST_DATA/relics.jsonc`
+    /// (`antitoxin`) rely on `immune_effects` (BN `src/enchantments/enchantment.cpp:322`).
+    /// How: carry a relic granting `immune_effects: ["blind", "deaf"]` across
+    /// `Wave::CURRENT` and `0.265.0`, call `wards_off` and `dose_at`, then drop.
+    #[test]
+    fn immune_effects_blocks_timed_doses_and_respects_wave() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"effect_type","id":"blind","name":["Blind"],"max_duration":"10 m"},
+                {"type":"effect_type","id":"deaf","name":["Deaf"],"max_duration":"10 m"},
+                {"type":"TOOL","id":"ward_charm","name":"ward charm","symbol":";","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],"immune_effects":["blind","deaf"]}
+                 ]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |wave: Wave| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            let id = w
+                .give_starting_item(data.item_kind("ward_charm").unwrap())
+                .unwrap();
+            (w, id)
+        };
+
+        let (mut old, oid) = make(Wave::of_release("0.265.0").unwrap());
+        assert_eq!(old.unsupported_relic_values(oid), vec!["immune_effects"]);
+        assert!(!old.wards_off("deaf"));
+        let res = old
+            .dose_at(
+                crate::Dose {
+                    id: "blind",
+                    seconds: 30,
+                    part: None,
+                    intensity: 1,
+                },
+                0,
+            )
+            .unwrap();
+        assert_ne!(res, crate::DoseOutcome::Immune);
+
+        let (mut cur, cid) = make(Wave::CURRENT);
+        assert!(cur.unsupported_relic_values(cid).is_empty());
+        assert!(cur.wards_off("deaf"));
+        let res = cur
+            .dose_at(
+                crate::Dose {
+                    id: "blind",
+                    seconds: 30,
+                    part: None,
+                    intensity: 1,
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(res, crate::DoseOutcome::Immune);
+        cur.drop_item(cid, 1, Point { x: 0, y: 0 });
+        assert!(!cur.wards_off("deaf"));
+        let after = cur
+            .dose_at(
+                crate::Dose {
+                    id: "blind",
+                    seconds: 30,
+                    part: None,
+                    intensity: 1,
+                },
+                0,
+            )
+            .unwrap();
+        assert_ne!(after, crate::DoseOutcome::Immune);
     }
 }

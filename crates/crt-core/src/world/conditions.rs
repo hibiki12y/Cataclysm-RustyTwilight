@@ -989,6 +989,9 @@ impl World<'_> {
 
     /// Who keeps a timed effect away, as BN's `Character::is_immune_effect`.
     pub(super) fn wards_off(&self, id: &str) -> bool {
+        if self.in_wave(gates::RELIC_IMMUNE_EFFECTS) && self.enchantment_immune_effect(id) {
+            return true;
+        }
         let worn = |flags: &[&str]| {
             self.worn_armor_ids().any(|item| {
                 self.instance(item)
