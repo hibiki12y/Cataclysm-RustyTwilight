@@ -170,6 +170,7 @@ pub const COMBAT_MONSTER_VEHICLES: u16 = 3; // C04, C24
 pub const COMBAT_OFFSCREEN_FLOORS: u16 = 3; // C19
 pub const COMBAT_PLANT_ATTACKS: u16 = 3; // C03, C08
 pub const COMBAT_REACH_SQUARES: u16 = 5; // Character::reach_attack
+pub const COMBAT_REMOTE_TRAP_HALT: u16 = OPEN; // ignore remote trap hits on non-player/non-follower targets in survivor_fought (#541)
 pub const COMBAT_RESIDENT_ROUNDS: u16 = 5; // rounds of residents that stun or poison
 pub const COMBAT_RESIDENT_TARGETS: u16 = 3; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
