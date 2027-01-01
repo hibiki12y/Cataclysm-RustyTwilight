@@ -4851,6 +4851,7 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     return button;
   };
   const oldInput = matchingEditor(modal.querySelector('.recipe-search'), sheet);
+  const helpTop = modal.querySelector('.recipe-filter-help')?.scrollTop ?? 0;
   if (canMutate && snapshot.editing && composingDraft(oldInput, snapshot)) return;
   const retainDraft = oldInput && document.activeElement === oldInput;
   const restore = keepTextPlace(modal, ['recipe', sheet.result, sheet.batch || sheet.selected, info?.name, info?.detail]);
@@ -4920,9 +4921,15 @@ function renderRecipeSheet(modal, snapshot, role, lang, handlers) {
     row.appendChild(counter);
     row.appendChild(apply);
     modal.appendChild(row);
-    modal.appendChild(el('div', 'recipe-hint bn-fg-gray', title(
-      'c:재료  t:도구  Q:기능  s:기술  p:주 기술  m:습득 여부  -제외',
-      'c:component  t:tool  Q:quality  s:skill  p:primary skill  m:memorized  -exclude')));
+    if (sheet.filter_help?.length) {
+      const help = el('div', 'recipe-hint recipe-filter-help bn-fg-gray');
+      help.id = 'recipe-filter-help';
+      help.tabIndex = 0;
+      input.setAttribute('aria-describedby', help.id);
+      for (const line of sheet.filter_help) help.appendChild(el('div', '', line));
+      modal.appendChild(help);
+      help.scrollTop = helpTop;
+    }
     if (canMutate && !snapshot.question) queueMicrotask(() => input.focus?.());
   } else if (!sheet.result && sheet.filter) {
     modal.appendChild(el('div', 'recipe-hint bn-fg-lcyan', title('필터', 'Filter') + ' · ' + sheet.filter));

@@ -190,6 +190,20 @@ async function modRecipeTabs(browser, dir) {
       }
       await filter.click();
       await page.locator('.recipe-search').waitFor();
+      const help = page.locator('.recipe-filter-help');
+      assert.match(await help.innerText(), lang === 'en' ? /q:result quality/ : /q:완성품의 기능/);
+      for (const size of [{ width: 568, height: 300 }, phone, desk]) {
+        await page.setViewportSize(size);
+        const readable = await help.evaluate(async box => {
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          box.scrollTop = box.scrollHeight;
+          const last = box.lastElementChild.getBoundingClientRect();
+          const end = document.elementFromPoint(last.x + 5, last.bottom - 5);
+          return box.lastElementChild.contains(end) && box.scrollWidth <= box.clientWidth + 1
+            && document.querySelector('.recipe-split').clientHeight >= 16;
+        });
+        assert(readable, lang + ' recipe filter help or results clipped at ' + size.width);
+      }
       await page.keyboard.press('Escape');
       await filter.waitFor();
       await page.keyboard.press('Escape');
