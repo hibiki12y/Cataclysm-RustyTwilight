@@ -70,9 +70,10 @@
 // Release 0.267.0 ended at e5049f07421917f9e9aa0881d44921e575741398.
 // Release 0.268.0 ended at 73671713fd87c71b7d1c68a568db0d568d12026d.
 // Release 0.269.0 ended at ebda55f9a764bd105492d5590de7bd14444d96bf.
+// Release 0.270.0 ended at 0f1c5a73a7327fa5bbae8d257eca99933f074b58.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 63;
+pub const OPEN: u16 = 64;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -173,7 +174,7 @@ pub const COMBAT_MONSTER_VEHICLES: u16 = 3; // C04, C24
 pub const COMBAT_OFFSCREEN_FLOORS: u16 = 3; // C19
 pub const COMBAT_PLANT_ATTACKS: u16 = 3; // C03, C08
 pub const COMBAT_REACH_SQUARES: u16 = 5; // Character::reach_attack
-pub const COMBAT_REMOTE_TRAP_HALT: u16 = OPEN; // ignore remote trap hits on non-player/non-follower targets in survivor_fought (#541)
+pub const COMBAT_REMOTE_TRAP_HALT: u16 = 63; // ignore remote trap hits on non-player/non-follower targets in survivor_fought (#541)
 pub const COMBAT_RESIDENT_ROUNDS: u16 = 5; // rounds of residents that stun or poison
 pub const COMBAT_RESIDENT_TARGETS: u16 = 3; // C23
 pub const COMBAT_SELF_DESTRUCT: u16 = 3; // C03, C09
@@ -195,7 +196,7 @@ pub const COMBAT_ZOMBIFIED_CORPSES: u16 = 3; // C28
 pub const DEBUG_DREAM_MENU: u16 = 35; // #331 hidden debug menu unlocked by dreamjourneymazitenshi!!!
 pub const EFFECT_BASE_ENCHANTMENTS: u16 = 38; // #397 effect_type base_enchantments values and hit effects
 pub const EFFECT_IMMUNITY_FLAGS: u16 = 58; // BN EFFECT_*_IMMUNE and EFFECT_FEATHER_FALL effect flags
-pub const EFFECT_VISION_FLAGS: u16 = OPEN; // BN EFFECT_INVISIBLE and EFFECT_NIGHT_VISION effect flags
+pub const EFFECT_VISION_FLAGS: u16 = 63; // BN EFFECT_INVISIBLE and EFFECT_NIGHT_VISION effect flags
 pub const FURNITURE_GRAB: u16 = 5; // game::grabbed_furn_move
 pub const FURNITURE_ZONES: u16 = 17; // game::grabbed_furn_move over a border and a ramp
 pub const F_NATIVE_CASES: u16 = 3; // shared code
@@ -303,6 +304,7 @@ pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/reg
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MAGIC_ARCANA_EXERTION: u16 = 54; // #519 magic_sign_exertion aftermath and Arcana sign spells
 pub const MAGIC_ARCANA_SIGN_PROFS: u16 = 57; // #519 hardened_senses and capacitance (zapped + mod_moves) Arcana signs
+pub const MAGIC_ARCANA_EVIL_MIMIC: u16 = OPEN; // #544 arcana_react_evil_mimic intermittent effect on stormbringer/bloodscourge
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)
@@ -317,7 +319,7 @@ pub const MISC_SURFACE_TOOLS: u16 = 3; // X02
 pub const MISC_TUTORIAL: u16 = 3; // X04
 pub const MISC_TUTORIAL_DOSES: u16 = 7; // tutorial_game::post_action ACTION_EAT
 pub const MISC_TUTORIAL_STOCK: u16 = 7; // mapgen_tutorial spawns each item once
-pub const MUTATION_FAKE_ITEMS: u16 = OPEN; // BN mut_enchantments fake_items tool qualities (Arcana dragon claws, burrowing)
+pub const MUTATION_FAKE_ITEMS: u16 = 63; // BN mut_enchantments fake_items tool qualities (Arcana dragon claws, burrowing)
 pub const MUTATION_HIT_EFFECTS: u16 = 34; // #354 mutation enchantments hit_you_effect and hit_me_effect triggers
 pub const MUTATION_NO_CBM_ON_BP: u16 = 30; // #276 mutation no_cbm_on_bp blocks CBM installation on listed body parts
 pub const MUTATION_WATER_WEAKNESS: u16 = 30; // #275 mutation weakness_to_water damages wet body parts per minute
@@ -479,7 +481,7 @@ pub const VEH_WATERCRAFT: u16 = 3; // V07
 pub const VEH_WATER_START: u16 = 28; // starting.rs: require is_in_water for water spawns
 pub const VEH_WATER_START_DEEP: u16 = 30; // starting.rs: prefer deep, fully submerged hulls over marsh puddles
 pub const VEH_WIND_ENGINE: u16 = 28; // WIND_POWERED sails operate without liquid fuel
-pub const VEH_BRAKE_HOLD: u16 = OPEN; // BN brake_hold parking brake toggle and parked drag
+pub const VEH_BRAKE_HOLD: u16 = 63; // BN brake_hold parking brake toggle and parked drag
 pub const VEH_WORKSHOP: u16 = 3; // V09, V11
 pub const SMASH_SOUNDS: u16 = 3; // the sound of a blow, and one on a solid tile
 pub const LOST_WORK_ASKS: u16 = 11; // and so do books, lessons, the starter and the winch
@@ -543,6 +545,7 @@ pub const W_PAYMENT: u16 = 3; // W07
 pub const W_VENDING_EMPTY_WRAPPERS: u16 = 45; // hide $0.00 empty unpacked wrappers in vending_stock (#343)
 pub const W_CHART_DEPTH: u16 = 49; // record z on underground charts and match linear OterMatch::Type shapes (#464)
 pub const W_CLI_SCENARIO_MAP_START: u16 = 61; // enable map_start when CLI --campaign passes --scenario (#535)
+pub const W_START_SKIP_ROOF: u16 = OPEN; // skip _roof tiles for non-roof start targets when non-roof matches exist (#545)
 pub const W_NERVE_CLUSTER: u16 = 3; // iexamine::migo_nerve_cluster
 pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)

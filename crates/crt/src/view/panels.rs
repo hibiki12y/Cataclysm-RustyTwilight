@@ -802,11 +802,16 @@ fn finalize_list(
         });
         paginate(list, both, SMALL.1 - news[0].max(news[1]));
     }
-    // Enter does not say a dangerous reply.
+    // Enter does not say a dangerous reply or run a dangerous command (#543).
     if list.rows.iter().any(|row| row.selected && row.danger) {
         for item in list.actions.iter_mut().filter(|a| a.key == Some('.')) {
             item.key = Some('y');
-            item.label = language.text("그래도 말하기", "Say it anyway").to_owned();
+            item.label = if list.id == "talk" {
+                language.text("그래도 말하기", "Say it anyway")
+            } else {
+                language.text("그래도 실행", "Run anyway")
+            }
+            .to_owned();
         }
     }
     for item in &mut list.actions {
@@ -2074,6 +2079,55 @@ mod tests {
             let dead = view.list_keys(&game);
             assert!(!dead.contains(save_hint), "{dead}");
             assert!(dead.contains(close_hint), "{dead}");
+        }
+    }
+
+    /// What: dangerous `[Y]` confirmation actions show `"그래도 말하기"` /
+    /// `"Say it anyway"` only in dialogue (`talk`), and `"그래도 실행"` /
+    /// `"Run anyway"` on terminals and other panels (#543).
+    /// Why: `view/panels.rs` previously rewrote every panel's dangerous `.`
+    /// action to dialogue phrasing, including missile silo `miss_disarm`.
+    /// How: call `finalize_list` on stub `talk` and `terminal` lists carrying
+    /// a selected `danger` row in both languages.
+    #[test]
+    fn danger_confirm_label_matches_panel_kind() {
+        let game = crate::controls::panels::tests::game();
+        let menu = PanelMenu::default();
+        let stub = |id: &'static str| {
+            let mut list = ListPanel::new(id, id);
+            let mut row = PanelRow::new(1, ["danger"]);
+            row.selected = true;
+            row.danger = true;
+            list.rows.push(row);
+            list.actions.push(ActionItem {
+                key: Some('.'),
+                label: "Confirm".to_owned(),
+                pick: Command::Key { key: '.' },
+            });
+            list
+        };
+        let def = PanelDef {
+            id: "stub",
+            key: None,
+            label: ("stub", "stub"),
+            available: |_| true,
+            open: |_| crate::controls::panels::Step::Free,
+            content: |_, _, _| ListPanel::new("stub", "stub"),
+            choose: |_, _, _| Ok(crate::controls::panels::Step::Free),
+        };
+        for (lang, talk_want, term_want) in [
+            (Language::En, "Say it anyway", "Run anyway"),
+            (Language::Ko, "그래도 말하기", "그래도 실행"),
+        ] {
+            let mut talk = stub("talk");
+            finalize_list(&mut talk, &def, &game, &menu, &menu, lang, None, None);
+            assert_eq!(talk.actions[0].key, Some('y'));
+            assert_eq!(talk.actions[0].label, talk_want);
+
+            let mut terminal = stub("terminal");
+            finalize_list(&mut terminal, &def, &game, &menu, &menu, lang, None, None);
+            assert_eq!(terminal.actions[0].key, Some('y'));
+            assert_eq!(terminal.actions[0].label, term_want);
         }
     }
 }
