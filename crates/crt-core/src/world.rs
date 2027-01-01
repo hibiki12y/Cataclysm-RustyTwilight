@@ -713,7 +713,7 @@ pub struct World<'a> {
     /// An EMP took bionic power in this action.
     pulse_drained: bool,
     /// See [`World::take_news`].
-    news: Vec<news::WorldNews>,
+    news: Vec<(u64, news::WorldNews)>,
     /// The overmap of an imported world and what was drawn from it.
     unsaved: Option<Box<bn_save::Unsaved>>,
     /// Hits that can still split a slimespring off, see [`World::split_slimes`].

@@ -206,24 +206,29 @@ pub enum HalluNews {
 
 impl World<'_> {
     pub(in crate::world) fn drop_news(&mut self, news: &WorldNews) {
-        self.news.retain(|line| line != news);
+        self.news.retain(|(_, line)| line != news);
     }
 
     pub(in crate::world) fn tell_news(&mut self, news: WorldNews) {
+        self.tell_news_at(self.elapsed_moves, news);
+    }
+
+    /// Some rules process several turns together after the clock has advanced.
+    pub(in crate::world) fn tell_news_at(&mut self, at: u64, news: WorldNews) {
         if self.news.len() < MOST {
-            self.news.push(news);
+            self.news.push((at, news));
         }
     }
 
     /// Whether this line already waits for the client.
     pub(in crate::world) fn has_news(&self, news: &WorldNews) -> bool {
-        self.news.contains(news)
+        self.news.iter().any(|(_, line)| line == news)
     }
 
     /// Hand over only what happened to the held furniture, oldest first.
     pub fn take_furniture_news(&mut self) -> Vec<FurnitureNews> {
         let mut furniture = Vec::new();
-        self.news.retain(|news| match news {
+        self.news.retain(|(_, news)| match news {
             WorldNews::Furniture(news) => {
                 furniture.push(news.clone());
                 false
@@ -235,8 +240,16 @@ impl World<'_> {
 
     /// Hand over what happened since the last call, oldest first.
     pub fn take_news(&mut self) -> Vec<WorldNews> {
+        self.take_timed_news()
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    /// As in [`Self::take_news`], with the elapsed moves at the time of each event.
+    pub fn take_timed_news(&mut self) -> Vec<(u64, WorldNews)> {
         let news = std::mem::take(&mut self.news);
-        for line in &news {
+        for (_, line) in &news {
             if let WorldNews::OpenGround(id) = line {
                 self.told_open_ground(id);
             }

@@ -120,3 +120,74 @@ fn reject_invalid_dates_and_wait_keys() {
         assert!(!crt.dir.join(SAVE).exists());
     }
 }
+
+/// Let a soldier with a watch take the shelter tablet. Each phase belongs to
+/// its own second even if the wait is split by a save or ends in danger.
+#[test]
+fn a_long_wait_logs_symptoms_on_their_own_turns() {
+    let crt = Sandbox::new("");
+    // The usual pinned release predates hallucinations and the shelter tablet.
+    let start = [
+        "--rules",
+        "0.276.0",
+        "--campaign",
+        "--seed",
+        "42",
+        "--profession",
+        "soldier",
+        "--shelter-item",
+        "lsd",
+        "--save",
+        SAVE,
+        "--replay",
+    ];
+    let read = || {
+        let file: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+        file["game"]["state"].clone()
+    };
+    let phases = |state: &Value| {
+        let rows = state["messages"]["entries"].as_array().unwrap();
+        rows.iter()
+            .filter(|row| {
+                row["message"]["en"].as_str().is_some_and(|text| {
+                    matches!(
+                        text,
+                        "You feel a little strange."
+                            | "Something feels very, very wrong."
+                            | "Fractal patterns dance across your vision."
+                    )
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let report = crt.replay(&[&start[..], &[",12!~3"]].concat());
+    assert_eq!(report["elapsed_moves"], 138_300);
+    let single = read();
+    let symptoms = phases(&single);
+    assert_eq!(
+        symptoms
+            .iter()
+            .map(|row| row["at"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [18_000, 36_000, 72_000]
+    );
+    let entries = single["messages"]["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["at"], 350);
+    assert_eq!(entries.last().unwrap()["at"], 138_300);
+    assert!(entries.last().unwrap()["message"]["en"]
+        .as_str()
+        .unwrap()
+        .contains("Wait stopped"));
+    assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
+
+    crt.replay(&[&start[..], &[",12!~2"]].concat());
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "~2~2~3", "--save", SAVE]);
+    let split = read();
+    assert_eq!(resumed, report);
+    assert_eq!(split["world"], single["world"]);
+    assert_eq!(phases(&split), symptoms);
+
+    crt.replay(&[&start[..], &[",12!~z8"]].concat());
+    assert_eq!(phases(&read()), symptoms);
+}

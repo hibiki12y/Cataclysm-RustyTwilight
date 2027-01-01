@@ -1205,6 +1205,9 @@
   slots and the code of the last refusal. Pass the last reply that was not
   `Ignored` to `client::status::status`; a test without a front end passes
   `Status::default()`. The SDL painter gets no `Session`.
+- For messages during a long wait or sleep, compare the event times with
+  individual turns and a reload in between. Keep the end time on the action
+  result and use the event times when merging repeated messages.
 - A recorded action that takes no time and leaves `mission.last` alone calls
   `commit_setting`. Otherwise the message log writes the old result again.
 - An action for an animal or a robot is an `AnimalAction` and an entry in

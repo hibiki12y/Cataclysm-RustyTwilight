@@ -184,24 +184,27 @@ impl<'a> World<'a> {
             }
         } else {
             if remaining > total * 8 / 10 && remaining < comeup {
-                self.trip_stomach(&mut rolls);
+                self.trip_stomach(second, &mut rolls);
             }
             self.tick_hallucinations(remaining, total, &mut rolls);
             return;
         };
-        self.tell_news(WorldNews::Hallu(line));
+        self.tell_news_at(second * u64::from(MOVES_PER_TURN), WorldNews::Hallu(line));
     }
 
     /// BN's upset stomach on the way up: only with food in it, and one time
     /// in six it comes up.
-    fn trip_stomach(&mut self, rolls: &mut Random) {
+    fn trip_stomach(&mut self, second: u64, rolls: &mut Random) {
         if !self.needs.as_ref().is_some_and(|n| n.stomach_kcal > 0) {
             return;
         }
         if rolls.below(1200) != 0 && rolls.below(300) != 0 {
             return;
         }
-        self.tell_news(WorldNews::Hallu(HalluNews::Sick));
+        self.tell_news_at(
+            second * u64::from(MOVES_PER_TURN),
+            WorldNews::Hallu(HalluNews::Sick),
+        );
         let up = rolls.below(6) == 0;
         if let Some(needs) = &mut self.needs {
             needs.charge_needs(-20, 0, 0);
@@ -307,7 +310,7 @@ impl<'a> World<'a> {
             }
             if near {
                 let id = self.zombies[index].kind.id().to_owned();
-                self.tell_news(WorldNews::PhantomHit(id));
+                self.tell_news_at(now, WorldNews::PhantomHit(id));
                 if rolls.below(7) == 0 {
                     self.vanish_hallucination(index);
                     return;
