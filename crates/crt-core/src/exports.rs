@@ -499,15 +499,16 @@ pub use crate::world::WheelHit;
 pub use crate::world::WieldDenial;
 pub use crate::world::WirePlan;
 pub use crate::world::WorkSpan;
+pub use crate::world::DEBUG_REVEAL_RADIUS;
+pub use crate::world::DEBUG_UNLOCK_PHRASE;
 pub use crate::world::{
     build_pocket_map, play_portable_game, pocket_zone_seed, PocketEntry, PocketOutcome,
     PortableGame, PortableGameOutcome, POCKET_PREFIX, POCKET_SIZE, PORTABLE_GAMES,
 };
-pub use crate::world::DEBUG_REVEAL_RADIUS;
-pub use crate::world::DEBUG_UNLOCK_PHRASE;
 pub fn portable_game_from_pick(pick: &str) -> Option<&'static str> {
     PortableGame::from_pick(pick).map(PortableGame::pick)
 }
+pub use crate::world::BrokenPart;
 pub use crate::world::World;
 pub use crate::world::WorldSnapshot;
 pub use crate::world::Wreckage;
@@ -534,7 +535,6 @@ pub use crate::world::{Before, Fertilizer, Taint};
 pub use crate::world::{BlastKind, BlastSight, BombCry, BombSound};
 pub use crate::world::{BloodDraw, OxygenEffect, TileMark, TowelOutcome};
 pub use crate::world::{BodyNews, Comfort, DreamText, Drowse, Outlook, SleepReport, Wake};
-pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{Collapse, FoodStation, Nerves, Struck};
