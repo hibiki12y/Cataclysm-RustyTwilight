@@ -54,9 +54,10 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
    human-written code is discouraged. Name the model in a commit trailer, and report only checks
    that ran.
    File and read issues only with `python3 crates/scripts/issues.py` ([issue-round](./.agents/skills/issue-round/SKILL.md)). Never write to Bright Nights: no push, PR, issue, comment or link to its issues or PRs. Write `BN 1234` instead.
-8. Deployment, a decision of the owner on 2026-12-30 while the game is an alpha: deploy and push each finished fix at once, so that testing goes on with the newest game.
-   - Do not ask again, wait for a quiet hour or collect fixes for a release. Guest worlds may start anew.
-   - First the change compiles, its tests and the tests of the code around it pass, a new game starts with each bundled mod (`crates/scripts/mod-starts.py CRT`), and the image starts and plays in a trial container. The whole suite runs beside the deployment; repair or roll back what it finds.
+8. During the alpha, the owner authorized deployment on 2026-12-30 and requested fewer builds on 2027-01-01.
+   - Test each fix and the code around it. Combine ready patches before building the release and its images. Keep each fix in its own commit.
+   - Reuse the same binary for checks of the same revision, target and features. Put `CARGO_TARGET_DIR` and `TMPDIR` on a non-SSD volume when available. Set `CARGO_INCREMENTAL=0` for one-off builds. Remove finished worktrees and disposable build outputs.
+   - Run the full suite once on the integrated changes. Start each bundled mod with `crates/scripts/mod-starts.py CRT`, check upgrades and play in a trial container. Deploy the tested image without rebuilding it. Guest worlds may start anew. Repair or roll back any failure that the parallel suite finds.
    - Keep the image that ran before as `rollback-*`, look at the public site after the swap, then push and close the issues.
    - Saves of older releases must still open. Ask the owner first about secrets, access, paid services, deleting saved data that is not a guest world, and pull requests of strangers.
 9. If you find a mistake, fix it and update the applicable guidance for the next contributor.
