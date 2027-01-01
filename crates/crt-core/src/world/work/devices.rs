@@ -107,6 +107,11 @@ fn crank(world: &World<'_>, id: u64) -> Option<Crank> {
         let open = cells.iter().position(|it| it.level < it.capacity);
         return (!cells.is_empty()).then(|| cells.swap_remove(open.unwrap_or(0)));
     }
+    // Older campaigns recorded the cell or rechargeable tool itself as
+    // the work target, including in paused jobs and replay commands.
+    if world.in_wave(gates::ITEMS_HAND_CRANK_CHARGER) {
+        return None;
+    }
     let (level, capacity) = crank_capacity(world, id)?;
     Some(Crank {
         cell: id,
@@ -188,9 +193,8 @@ fn parse_scan(value: &Value) -> Result<ScanNotes> {
     serde_json::from_value(value.clone()).context("invalid book scan notes")
 }
 
-/// BN `ACT_HAND_CRANK`: charges a carried battery or tool by 1 charge per 144s
-/// while adding 1 fatigue and subtracting 36 stamina; stops when full or dead
-/// tired.
+/// BN `ACT_HAND_CRANK`: turn the charger every 144 seconds to fill a
+/// compatible cell. Stop when the cell is full or the worker is exhausted.
 pub(in crate::world) const HAND_CRANK: Job = Job {
     id: "hand_crank",
     wave: gates::MISC_ACTIVITIES,
@@ -222,8 +226,8 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
         }
         match *target {
             Target::Item(id)
-                if crank(world, id).is_some_and(|it| it.level < it.capacity)
-                    || charger(world, id) =>
+                if charger(world, id)
+                    || crank(world, id).is_some_and(|it| it.level < it.capacity) =>
             {
                 vec![Choice::default()]
             }
@@ -588,11 +592,57 @@ mod tests {
         w.set_cell_level(id, (level + added).min(capacity));
     }
 
-    /// Checks that `HAND_CRANK` charges a battery by 1 per 144s, adds fatigue,
-    /// drains stamina, stops when full or exhausted, and round-trips cleanly.
+    /// Rechargeable cells and tools cannot generate power. Check both
+    /// direct orders and the nearby menu before and after adding a charger.
+    #[test]
+    fn only_the_charger_offers_hand_crank_work() {
+        let mut w = yard();
+        for kind in [
+            "light_battery_cell",
+            "light_disposable_cell",
+            "smart_phone",
+            "elec_jackhammer",
+        ] {
+            let id = w
+                .give_starting_item(data().item_kind(kind).unwrap())
+                .unwrap();
+            let order = Order {
+                worker: Worker::Survivor,
+                target: Target::Item(id),
+                pick: String::new(),
+                tool: None,
+                answer: Answer::None,
+            };
+            let error = w.start_work("hand_crank", order, 60_000).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "the job has no such choice here",
+                "{kind}"
+            );
+        }
+        let offers = |w: &World<'_>| {
+            w.nearby_offers()
+                .into_iter()
+                .filter(|offer| offer.job.id == "hand_crank")
+                .map(|offer| offer.order.target)
+                .collect::<Vec<_>>()
+        };
+        assert!(offers(&w).is_empty());
+        assert_eq!(w.elapsed_moves(), 0);
+        let charger = w
+            .give_starting_item(data().item_kind(CHARGER).unwrap())
+            .unwrap();
+        assert_eq!(offers(&w), [Target::Item(charger)]);
+    }
+
+    /// Crank a charger with a cell one charge below capacity to check
+    /// fatigue, exhaustion, the final partial charge and checkpoint restore.
     #[test]
     fn hand_crank_charges_tool_spends_fatigue_and_stops_when_full() {
         let mut w = yard();
+        let charger = w
+            .give_starting_item(data().item_kind(CHARGER).unwrap())
+            .unwrap();
         let cell_kind = data().item_kind("light_battery_cell").unwrap();
         let cell = w.give_starting_item(cell_kind).unwrap();
         let (cur, cap) = crank_capacity(&w, cell).unwrap();
@@ -605,7 +655,7 @@ mod tests {
 
         let order = Order {
             worker: Worker::Survivor,
-            target: Target::Item(cell),
+            target: Target::Item(charger),
             pick: String::new(),
             tool: None,
             answer: Answer::None,
@@ -637,7 +687,7 @@ mod tests {
         w.needs.as_mut().unwrap().fatigue = CRANK_FATIGUE_LIMIT;
         let order2 = Order {
             worker: Worker::Survivor,
-            target: Target::Item(cell),
+            target: Target::Item(charger),
             pick: String::new(),
             tool: None,
             answer: Answer::None,

@@ -245,6 +245,7 @@ pub const ITEMS_GUN_SLINGS: u16 = 9; // IS_ARMOR gunmods (shoulder_strap, pistol
 pub const ITEMS_GUN_UPKEEP_CLOG: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_REPAIR: u16 = 3; // I21, I24, I26
 pub const ITEMS_GUN_UPKEEP_WEAPONS: u16 = 3; // I21, I24, I26
+pub const ITEMS_HAND_CRANK_CHARGER: u16 = OPEN; // #381 only a carried charger can power hand-crank work
 pub const ITEMS_HAND_REACH: u16 = 7; // item::obtain, avatar::wield and w/W of the pickup list, also from cargo
 pub const ITEMS_FILL_BUCKETS: u16 = 5; // allow_bucket of get_remaining_capacity_for_liquid
 pub const ITEMS_HOLSTERS: u16 = 3; // I02
