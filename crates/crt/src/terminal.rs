@@ -383,6 +383,15 @@ fn request(
     }
     let code = match key.code {
         KeyCode::Tab | KeyCode::BackTab
+            if session.mission.scenario_world()
+                && session.panel().is_some_and(|menu| {
+                    menu.rule_manager() && menu.pages.is_empty() && menu.edit.is_none()
+                }) =>
+        {
+            let back = key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
+            KeyCode::Char(if back { '[' } else { ']' })
+        }
+        KeyCode::Tab | KeyCode::BackTab
             if !session.editing()
                 && session.menu.pickup.as_ref().is_some_and(|p| {
                     p.choose_cargo().is_none() && p.overflow.is_none() && p.extended.is_none()
@@ -912,6 +921,57 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Scope changes must leave the toggle and any drafts alone. Enter
+    /// the real shelter manager and use terminal events on its two tabs.
+    #[test]
+    fn terminal_safe_mode_tabs_and_defaults() {
+        use crate::client::tests::{shelter, Table};
+        use crate::controls::gear_testing::check_frames;
+        let mut game = shelter();
+        let mut table = Table::new(&game);
+        table.done(
+            Command::Panel {
+                id: crate::safe_mode::PANEL.id.into(),
+            },
+            &mut game,
+        );
+        let key = |game: &Session, code| {
+            request(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                &mut None,
+                game,
+                Language::En,
+                (MIN_COLS, MIN_ROWS),
+            )
+        };
+        check_frames(&game, |lang| {
+            vec![
+                lang.text("[전역] 캐릭터", "[Global] Character").into(),
+                lang.text("~ 키", "Press ~ to add").into(),
+            ]
+        });
+        let before = game.action_number();
+        table.done(key(&game, KeyCode::Tab).unwrap(), &mut game);
+        assert_eq!(game.action_number(), before);
+        table.done(key(&game, KeyCode::Char('~')).unwrap(), &mut game);
+        check_frames(&game, |lang| {
+            vec![
+                lang.text("전역 [캐릭터]", "Global [Character]").into(),
+                lang.text("허용 소리", "Whitelist Sound").into(),
+            ]
+        });
+        assert_eq!(game.action_number(), before + 1);
+        assert!(game.safe_mode.enabled);
+        assert_eq!(game.safe_mode.global_count, 0);
+        table.done(key(&game, KeyCode::BackTab).unwrap(), &mut game);
+        assert!(game.panel().unwrap().global_rules());
+        table.press(Input::Char('a'), &mut game);
+        assert!(key(&game, KeyCode::Tab).is_none());
+        assert!(key(&game, KeyCode::BackTab).is_none());
+        table.press(Input::Char('~'), &mut game);
+        assert_eq!(game.text_field().unwrap().text, "~");
     }
 
     /// Tab and Backtab turn pickup pages. Exercise the actual terminal

@@ -532,3 +532,65 @@ test('R triggers restart while scenario Victory panel is open', async () => {
     null,
   );
 });
+
+// Open both scopes of the BN manager. Tab must not change safe mode, and the
+// Cat cell, Move and Test must target the selected physical rule, even in Korean.
+test('safe mode switches scope, tests patterns and edits the category', t => {
+  const node = withDocument(t);
+  const root = node();
+  const sent = [];
+  const handlers = { keymap: 'bn', onBack() {}, onCommand: pick => sent.push(pick) };
+  const pick = (action, row = 0) => ({ cmd: 'choose', panel: 'safe_mode', action, row });
+  const action = (key, row) => ({ key, label: key, pick: pick(key, row) });
+  const empty = {
+    ...scenario, mode: 'panel',
+    list: {
+      id: 'safe_mode', title: 'Safe mode ON', switched: true,
+      tabs: { labels: ['Global', 'Character'], active: 0 },
+      actions: ['a', 't', 'f', 'l', 'o'].map(key => action(key, 0)),
+      empty: 'Press ~ to add a default ruleset to get started.', rows: [],
+    },
+  };
+  const render = (snapshot, role = 'player', lang = 'en') =>
+    renderListModal(root, node(), snapshot, role, lang, handlers);
+  render(empty);
+  assert.deepEqual(root.all('frame-tab').map(tab => tab.textContent), ['Global', 'Character']);
+  assert.match(root.textContent, /Tab-Switch Page/);
+  assert.match(root.textContent, /Press ~ to add/);
+  assert.deepEqual(root.all('rules-caption')[0].children.map(c => c.textContent), ['#', 'Rules', 'Attitude', 'Dist', 'B/W', 'Cat']);
+  const hint = key => root.all('rules-hint').find(el => el.attributes['data-key'] === key);
+  assert(hint('y').disabled);
+  assert(hint('0').disabled);
+  assert.equal(press(empty, 'T'), null);
+  assert.deepEqual(press(empty, 'Tab').command, pick('l'));
+  assert.deepEqual(press(empty, 'Tab', { shiftKey: true }).command, pick('o'));
+  assert.notEqual(press(empty, 'Tab', { repeat: true })?.kind, 'command');
+  root.all('frame-tab')[1].handlers.click();
+  assert.deepEqual(sent.pop(), pick('l'));
+  const row = { selected: true, enabled: true, id: 9, cells: ['1', 'z*', 'Hostile', '0', 'Blacklist', 'Hostile'],
+    command: pick('.', 9) };
+  const snapshot = { ...empty, list: { ...empty.list, rows: [row],
+    actions: [...empty.list.actions, ...['.', 'b', 'm', 'h', 'z', '0', 'y'].map(key => action(key, row.id))] } };
+  render(snapshot);
+  for (const [key, action] of [['T', 'y'], ['t', 'y'], ['m', '0'], ['M', '0'], ['S', 't']]) {
+    assert.deepEqual(press(snapshot, key).command, pick(action, action === 't' ? 0 : row.id));
+    assert.notEqual(press(snapshot, key, { repeat: true })?.kind, 'command');
+  }
+  hint('y').handlers.click();
+  hint('0').handlers.click();
+  ruleColumnKey(root, snapshot.list, 'left');
+  assert.deepEqual(ruleColumnKey(root, snapshot.list, 'edit'), pick('z', row.id));
+  root.all('rules-row')[1].children[5].handlers.click({ stopPropagation() {} });
+  assert.deepEqual(sent, [pick('y', row.id), pick('0', row.id), pick('z', row.id)]);
+  render(snapshot, 'watch', 'ko');
+  assert(root.textContent.includes('분류'));
+  assert(root.all('rules-hint').every(button => button.disabled));
+  assert(root.all('frame-tab').every(tab => tab.disabled));
+  // The preview shares the panel id, but cannot run a rule or change tabs.
+  const preview = { ...snapshot, list: { id: 'safe_mode', title: '1 monster matches: zombie',
+    rows: [{ id: 1, selected: true, cells: ['1', 'zombie'] }], actions: [] } };
+  render(preview);
+  assert.equal(root.dataset.frame, '');
+  assert.equal(root.all('frame-tab').length, 0);
+  assert.notEqual(press(preview, 's')?.command?.key?.char, 't');
+});

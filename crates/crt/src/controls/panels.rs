@@ -405,7 +405,7 @@ impl Edit {
     pub(crate) fn editor(&self, menu: &PanelMenu, game: &Session) -> String {
         let id = format!("{}:{}:{}", menu.id, menu.row.unwrap_or(0), self.field);
         // Otherwise a delayed blank Add form can submit to the other tab.
-        if menu.id == super::pickup_rules::PANEL.id && menu.global_pickup() {
+        if menu.rule_manager() && menu.global_rules() {
             return format!("{id}:global");
         }
         if let Some(at) = menu.examined_terminal() {
@@ -479,18 +479,27 @@ impl PanelMenu {
         })
     }
 
+    pub(crate) fn rule_manager(&self) -> bool {
+        self.id == super::pickup_rules::PANEL.id || self.id == crate::safe_mode::PANEL.id
+    }
+
+    /// An older open manager, editor or preview has no tab and belongs to
+    /// the character. A newly opened manager starts on Global.
+    pub(crate) fn global_rules(&self) -> bool {
+        self.tab == Some(1)
+    }
+
     fn tabbed_panel(&self) -> bool {
         self.id == super::bn::FACTIONS.id
             || self.id == super::bn::PERKS.id
             || self.id == super::statistics::SCOREBOARD.id
             || self.id == super::options::PANEL.id
-            || self.id == super::pickup_rules::PANEL.id
+            || self.rule_manager()
     }
 
     fn can_change_tab(&self, game: &Session) -> bool {
         self.tabbed_panel()
-            && (self.id != super::pickup_rules::PANEL.id
-                || game.mission.scenario_world() && self.pages.is_empty())
+            && (!self.rule_manager() || game.mission.scenario_world() && self.pages.is_empty())
     }
 
     fn tab_count(&self, game: &Session) -> usize {
@@ -498,7 +507,7 @@ impl PanelMenu {
             crate::view::statistics::SCORE_TABS.len()
         } else if self.id == super::options::PANEL.id {
             super::options::TABS.len()
-        } else if self.id == super::pickup_rules::PANEL.id {
+        } else if self.rule_manager() {
             2
         } else {
             self.social_tab_count(game)
@@ -506,8 +515,8 @@ impl PanelMenu {
     }
 
     fn valid_tab(&self, game: &Session) -> bool {
-        // The pickup tab remains selected behind its editor and child pages.
-        if self.id == super::pickup_rules::PANEL.id {
+        // The rule tab remains selected behind its editor and child pages.
+        if self.rule_manager() {
             return self.tab.is_none() || game.mission.scenario_world() && self.tab == Some(1);
         }
         if !self.tabbed_panel() {
@@ -631,6 +640,7 @@ impl PanelMenu {
             && self.valid_transfer(game)
             && self.valid_ammo_view(game)
             && self.valid_pickup_rules(game)
+            && self.valid_safe_rules(game)
             && self.valid_layers(game)
             && self.valid_chat(game)
             && (self.aside.is_none() || game.mission.scenario_world() && game.mission.world.talking_to().is_some())
@@ -765,7 +775,7 @@ impl Session<'_> {
             return_look,
             ..Default::default()
         };
-        if id == super::pickup_rules::PANEL.id && self.mission.scenario_world() {
+        if self.panel.rule_manager() && self.mission.scenario_world() {
             self.panel.tab = Some(1);
         }
         if id == super::transfer::PANEL.id && self.mission.scenario_world() {
@@ -885,7 +895,7 @@ impl Session<'_> {
             self.panel.row = Some(row);
             return Ok(());
         }
-        if panel == super::pickup_rules::PANEL.id
+        if menu.rule_manager()
             && row != NO_ROW
             && !menu.filter.is_empty()
             && !data::visible(self).contains(&row)
@@ -1088,8 +1098,15 @@ impl Session<'_> {
                 return self.change_nearby_tab(action == 't');
             }
         }
-        if menu.can_change_tab(self) && matches!(action, 't' | 'b') {
-            return self.change_tab(action == 't');
+        if menu.can_change_tab(self) {
+            let (next, previous) = if panel == crate::safe_mode::PANEL.id {
+                (crate::safe_mode::NEXT_TAB, crate::safe_mode::PREV_TAB)
+            } else {
+                ('t', 'b')
+            };
+            if action == next || action == previous {
+                return self.change_tab(action == next);
+            }
         }
         if enabled && panel == super::community::TALK.id && menu.aside.is_some() {
             return self.dialogue_aside(row, action);
@@ -1208,11 +1225,14 @@ impl Session<'_> {
         let from_map = matches!(deed, Deed::Square(_));
         let mut deed = deed;
         let pickup = panel == super::pickup_rules::PANEL.id && self.mission.scenario_world();
-        let move_rule = pickup && matches!(deed, Deed::Act(super::pickup_rules::MOVE));
+        let safety = panel == crate::safe_mode::PANEL.id && self.mission.scenario_world();
+        let move_rule = pickup && matches!(deed, Deed::Act(super::pickup_rules::MOVE))
+            || safety && matches!(deed, Deed::Act(crate::safe_mode::MOVE));
         let next_row = if pickup {
             self.panel.scope_pickup_deed(row, &mut deed);
             super::pickup_rules::next_row(&self.mission.world, row, &deed)
-        } else if panel == crate::safe_mode::PANEL.id && self.mission.scenario_world() {
+        } else if safety {
+            self.panel.scope_safe_deed(&mut deed);
             crate::safe_mode::next_row(&self.safe_mode, row, &deed)
         } else if panel == crate::view::diary::ID {
             super::diary::next_row(&self.mission.diary, &self.panel, row, &deed)
@@ -1670,6 +1690,13 @@ impl Session<'_> {
                         ids.get(next).copied()
                     };
                 self.panel.row = next_row;
+            }
+            '~' if self.panel.id == crate::safe_mode::PANEL.id => {
+                return self.pick(
+                    crate::safe_mode::PANEL.id,
+                    NO_ROW,
+                    crate::safe_mode::DEFAULTS,
+                );
             }
             '[' | ']' if self.panel.can_change_tab(self) => return self.change_tab(key == ']'),
             '[' | ']' => {

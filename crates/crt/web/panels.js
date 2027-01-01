@@ -23,6 +23,7 @@ import {
   resolveWatcherKeyAction,
   ZONE_KEYS,
   ruleManagerKeys,
+  tabChoice,
   ARMOR_KEYS,
   campaignItemWindow,
   canSendCommand,
@@ -1278,8 +1279,9 @@ function sheetLine(line) {
 function listFrameTabs(list, canMutate, handlers) {
   const { labels, active } = list.tabs;
   return frameTabs(labels, active, index => {
-    const key = index === (active + 1) % labels.length ? 't' : index === (active + labels.length - 1) % labels.length ? 'b' : null;
-    const pick = canMutate && !list.edit && list.actions?.find(item => item.key === key)?.pick;
+    const forward = index === (active + 1) % labels.length;
+    const adjacent = forward || index === (active + labels.length - 1) % labels.length;
+    const pick = canMutate && !list.edit && adjacent && tabChoice(list, !forward);
     return pick && (() => handlers.onCommand(pick));
   });
 }
@@ -1358,7 +1360,7 @@ function renderFrame(root, snapshot, canMutate, lang, handlers, keepValue) {
 // `safemode::show` and `auto_pickup::user_interface`: the cells of a rule and
 // the action that changes each one. The first cell is only its number.
 const RULE_COLUMNS = {
-  safe_mode: { edits: ['', '.', 'b', 'h', 'm'], cells: row => row.cells },
+  safe_mode: { edits: ['', '.', 'b', 'h', 'm', 'z'], cells: row => row.cells },
   'pickup-rules': { edits: ['', '.', 'm'], cells: row => row.cells.slice(0, 3) },
 };
 const ruleColumns = new WeakMap();
@@ -1372,7 +1374,7 @@ function ruleColumn(root, list) {
 export function ruleColumnKey(root, list, action) {
   const edits = RULE_COLUMNS[list?.id]?.edits;
   if (!edits || list.edit) return null;
-  const last = edits.length - 1;
+  const last = list.id === 'safe_mode' && !list.tabs ? 4 : edits.length - 1;
   const column = ruleColumn(root, list);
   if (action === 'edit') return list.actions?.find(item => item.key === edits[column])?.pick ?? null;
   const next = action === 'left' ? (column === 1 ? last : column - 1) : column === last ? 1 : column + 1;
@@ -1462,20 +1464,20 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
 
   const head = el('div', 'rules-head');
   const hints = el('div', 'rules-hints');
-  const scoped = !safe && list.tabs?.labels?.length === 2;
+  const scoped = list.tabs?.labels?.length === 2;
   const hint = shortcutHints(list, can, lang, handlers, scoped ? (_, key) => pickOf(key) : undefined);
   hint(hints, 'a', 'A', '추가', 'dd');
   hint(hints, 'x', 'R', '제거', 'emove');
   hint(hints, safe ? 'g' : 'c', 'C', '복사', 'opy');
-  if (scoped) hint(hints, 'g', 'M', '이동', 'ove');
+  if (scoped) hint(hints, safe ? '0' : 'g', 'M', '이동', 'ove');
   hint(hints, 'e', 'E', '활성', 'nable');
   hint(hints, 'd', 'D', '비활성', 'isable');
   if (safe) hint(hints, 'f', '~', '기본 규칙', ' Default rule');
-  else hint(hints, 'v', 'T', '테스트', 'est');
+  if (!safe || scoped) hint(hints, safe ? 'y' : 'v', 'T', '테스트', 'est');
   hint(hints, 'u', '+', '아래로', ' Move down');
   hint(hints, 'n', '-', '위로', ' Move up');
-  if (safe) hint(hints, 'c', 'I', '무시한 적 잊기', ' Forget ignored');
-  else hint(hints, 'i', 'I', '물품에서 추가', ' Add from item');
+  if (safe && pickOf('c')) hint(hints, 'c', 'I', '무시한 적 잊기', ' Forget ignored');
+  if (!safe) hint(hints, 'i', 'I', '물품에서 추가', ' Add from item');
   const edit = pickOf(edits[ruleColumn(root, list)]);
   if (edit) {
     const button = el('button', 'rules-hint');
@@ -1498,13 +1500,13 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
 
   if (scoped) {
     const tabs = listFrameTabs(list, can, handlers);
-    tabs.appendChild(el('span', 'rules-tab-key bn-fg-lgreen', 'Tab'));
+    tabs.appendChild(el('span', 'rules-tab-key bn-fg-lgreen', tr(lang, 'Tab-페이지 전환', 'Tab-Switch Page')));
     root.appendChild(tabs);
   }
   const table = el('div', 'frame-body rules-table');
   const caption = el('div', 'rules-row rules-caption bn-fg-white');
   for (const text of ['#', tr(lang, '규칙', 'Rules'), ...safe
-    ? [tr(lang, '태도', 'Attitude'), tr(lang, '범위', 'Dist'), 'B/W'] : ['I/E']]) caption.appendChild(el('span', '', text));
+    ? [tr(lang, '태도', 'Attitude'), tr(lang, '범위', 'Dist'), 'B/W', ...(scoped ? [tr(lang, '분류', 'Cat')] : [])] : ['I/E']]) caption.appendChild(el('span', '', text));
   table.appendChild(caption);
   const rows = list.rows ?? [];
   const wrap = el('div', 'frame-rows');
@@ -1535,7 +1537,9 @@ function renderRules(root, snapshot, canMutate, lang, handlers, keepValue) {
   }
   table.appendChild(wrap);
   root.appendChild(table);
-  if (scoped) root.appendChild(el('div', 'rules-scope bn-fg-gray', tr(lang,
+  if (scoped) root.appendChild(el('div', 'rules-scope bn-fg-gray', safe ? tr(lang,
+    '전역 규칙은 이 저장 파일에서만 사용합니다. 전역 규칙 다음에 캐릭터 규칙을 적용합니다.',
+    'Global rules apply only to this save. They run before Character rules.') : tr(lang,
     '전역 규칙은 이 저장 파일에서만 사용합니다. 전역 규칙 다음에 캐릭터 규칙을 적용하며 마지막으로 일치한 규칙이 우선합니다.',
     'Global rules apply only to this save. They run before Character rules. The last match wins.')));
   appendListEditor(root, snapshot, canMutate, lang, handlers, keepValue);
@@ -1681,7 +1685,7 @@ function renderZones(root, snapshot, canMutate, lang, handlers, keepValue) {
 function shortcutHints(list, can, lang, handlers, choice) {
   return (into, action, key, ko, en) => {
     const item = list.actions?.find(entry => entry.key === action);
-    // Auto notes and auto pickup keep unavailable shortcuts visible on an empty list.
+    // Rule managers keep unavailable shortcuts visible on an empty list.
     if (!item && !choice) return;
     const pick = choice ? choice(list, action) : item.pick;
     const button = el('button', 'rules-hint');

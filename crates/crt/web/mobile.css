@@ -214,8 +214,8 @@
   left: 8px;
 }
 
-/* The manager has touch controls for both columns. A floating pad would cover them. */
-.viewport-pane:has(> [data-panel="pickup-rules"][data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min) {
+/* The rule managers have touch controls in the table. A floating pad would cover them. */
+.viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min) {
   display: none;
 }
 

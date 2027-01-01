@@ -130,6 +130,9 @@
   replay with a checkpoint. They are saved but do not record a key.
   Repeat with two items underfoot and a split stack before a neighboring
   pickup. Replay only the items taken before the interruption.
+  In the safe mode manager, resume an older rule editor on Character.
+  Test a name against the full monster catalog, change the category and
+  move it across tabs. Replay the old single default and the new pair.
   For a blocked safe-mode step, check the enemy name and both current keys
   on the map and in P. A new survivor without language files must see the
   same Korean name in the warning and the nearby list. Reload before moving.
