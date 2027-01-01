@@ -498,3 +498,28 @@ fn hallu_npc_tamper_rejection_combat_vanish_and_field_isolation() {
         .unwrap();
     assert!(!after_shot.npc(hid).unwrap().alive());
 }
+
+/// Compare one long interval with individual turns. A phantom can hit and
+/// vanish before the end, and the client must still get each strike's time.
+#[test]
+fn phantom_hits_keep_their_turn_even_after_the_attacker_fades() {
+    let mut long = world(Some(Wave::CURRENT));
+    long.spawn_hallucination("mon_zombie", Point { x: 1, y: 0 })
+        .unwrap();
+    let mut split = long.clone();
+    let mut expected = Vec::new();
+    for _ in 0..60 {
+        split.advance_time(crt_core::MOVES_PER_TURN).unwrap();
+        let now = split.elapsed_moves();
+        for line in split.take_news() {
+            if matches!(line, WorldNews::PhantomHit(_)) {
+                expected.push((now, line));
+            }
+        }
+    }
+    assert!(!expected.is_empty());
+    assert!(split.monsters().is_empty());
+    long.advance_time(60 * crt_core::MOVES_PER_TURN).unwrap();
+    assert_eq!(long.take_timed_news(), expected);
+    assert!(long.take_news().is_empty());
+}

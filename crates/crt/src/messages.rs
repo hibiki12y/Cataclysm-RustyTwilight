@@ -325,9 +325,19 @@ impl Session<'_> {
         // The map shows advice, such as how to break free, in place of the
         // result of the action. No other screen does.
         let mode = std::mem::replace(&mut self.mode, Mode::Overmap);
-        let mut news = news(self, passed, told != Told::Setting);
+        let reports = news(self, passed, told != Told::Setting);
         self.mode = mode;
-        news.extend(self.world_news());
+        let mut news: Vec<_> = reports.into_iter().map(|message| (now, message)).collect();
+        let began = self.history.seen;
+        news.extend(self.world_news().into_iter().map(|(at, message)| {
+            // A pickup, dose or other immediate action can queue its own
+            // report before paying its cost. It belongs to the result.
+            let at = if at <= began { now } else { at.min(now) };
+            (at, message)
+        }));
+        // Keep the usual order on a tie and merge repeated lines only after
+        // ordering events, so the three-turn window uses the actual gap.
+        news.sort_by_key(|(at, _)| *at);
         self.history.seen = now;
         if told == (Told::Pace { again: true }) && !self.history.observation {
             self.history.entries.pop_back();
@@ -336,12 +346,12 @@ impl Session<'_> {
         if let Some(line) = self.continued.take() {
             self.history.take_back(&line);
         }
-        for message in news {
+        for (at, message) in news {
             if matches!(told, Told::Pace { .. }) {
                 // Never counted, so that the next change can replace it.
-                self.history.push(now, message);
+                self.history.push(at, message);
             } else {
-                self.history.add(now, message);
+                self.history.add(at, message);
             }
         }
     }

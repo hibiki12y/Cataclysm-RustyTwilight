@@ -513,7 +513,7 @@ impl World<'_> {
             *self = next;
         } else {
             // Why the way was not free is still worth telling.
-            next.news.retain(|n| matches!(n, WorldNews::Friend(_)));
+            next.news.retain(|(_, n)| matches!(n, WorldNews::Friend(_)));
             self.news.append(&mut next.news);
         }
         result
