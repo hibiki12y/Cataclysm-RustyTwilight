@@ -155,6 +155,37 @@ function fixture(t) {
   return { modal, sent, show, keys, get };
 }
 
+/// Real BN work letters stay scoped to the selected physical mount. Keep
+/// equipment separate from the selected part and reject malformed groups.
+test('vehicle equipment, crew, shape and unloading follow the live plan', t => {
+  const state = vehicle();
+  const { show, get, modal, sent } = fixture(t);
+  state.list.vehicle_plan.overview = [
+    { heading: 'Engines: Safe 71 kW · Max 93 kW', lines: ['Inline-4 · gasoline · enabled'] },
+    { heading: 'Batteries: +120 W · Charge 73%', lines: ['Car battery · 3000 kJ · Durability 99%'] },
+    { heading: 'Turrets', lines: ['Rifle · 5.56 ×30'] },
+    { heading: 'Seats · Crew', lines: ['Seat (+1,+0) · River <first>'] },
+    { heading: 'Bad', lines: 'invalid' }, null,
+  ];
+  for (const name of ['UNLOAD', 'ASSIGN_CREW', 'CHANGE_SHAPE']) {
+    const [key] = bindings(name);
+    state.list.actions.push({ key, label: name, pick: pick(selected, key) });
+    assert.deepEqual(input(state, key).command, pick(selected, key));
+    assert.equal(input(state, key, { repeat: true }), null);
+  }
+  show(state);
+  assert.equal(get('vehicle-overview').all('vehicle-group').length, 4);
+  assert.match(get('vehicle-overview').textContent, /Engines: Safe.*gasoline.*Batteries: \+120 W · Charge 73%.*Durability 99%.*5.56 ×30.*River <first>/);
+  assert.doesNotMatch(get('vehicle-parts').textContent, /gasoline/);
+  const shape = modal.all('vehicle-action').find(button => button.dataset.action === 'p');
+  shape.handlers.click();
+  assert.deepEqual(sent.pop(), pick(selected, 'p'));
+  show(state, 'ko', 'watch');
+  assert.equal(get('vehicle-overview').attrs['aria-label'], '차량 개요');
+  assert.ok(modal.all('vehicle-action').every(button => button.disabled));
+  assert.equal(sent.length, 0);
+});
+
 /// Drive the actual modal through a new server selection, translation and
 /// close. Pointer actions must retire with their original physical row.
 test('the vehicle preview, part details and work buttons follow the server selection', t => {

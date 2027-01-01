@@ -153,6 +153,12 @@ async function inspect(context, origin) {
     assert.equal(await modal.locator('.vehicle-mount').count(), plan.mounts.length);
     assert.equal(await modal.locator('.vehicle-mount.selected').getAttribute('data-row-id'), String(front.row));
     await modal.locator('.vehicle-parts').filter({ hasText: 'motorbike wheel' }).waitFor();
+    assert.match(await modal.locator('.vehicle-parts').textContent(), /Description:/);
+    assert.match(await modal.locator('.vehicle-overview').textContent(), /Engines: Safe.*Max.*gasoline.*Batteries: [+-]\d+ W/);
+    const status = await modal.locator('.vehicle-summary').textContent();
+    for (const label of ['Safe/Top Speed:', 'Acceleration:', 'Air drag:', 'Rolling drag:', 'Static drag:', 'Offroad:', 'Fuel:']) {
+      assert.ok(status.includes(label), label);
+    }
     return plan;
   };
   const plan = await open();

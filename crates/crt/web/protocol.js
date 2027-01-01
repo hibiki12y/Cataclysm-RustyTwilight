@@ -1389,7 +1389,7 @@ export function vehiclePlan(list) {
       }
     }
   }
-  return { name: plan.name, summary: plan.summary, mounts, selected, actions, deck: deckView(plan.deck, seen) };
+  return { name: plan.name, summary: plan.summary, overview: plan.overview, mounts, selected, actions, deck: deckView(plan.deck, seen) };
 }
 
 function vehicleKey(key, event, list) {

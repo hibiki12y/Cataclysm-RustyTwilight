@@ -1,5 +1,8 @@
 //! Inspect one vehicle in its own axes. The player selects a physical mount,
 //! and work continues in the existing vehicle console or device list.
+mod overview;
+mod work;
+
 use super::*;
 use crate::view::screen::unprintable;
 use crt_core::{vehicles::ENGINE_FAULTS, Point};
@@ -20,6 +23,8 @@ pub(crate) const INSPECTION: PanelDef = PanelDef {
 pub(crate) struct VehiclePlan {
     name: String,
     summary: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overview: Vec<overview::Group>,
     mounts: Vec<Mount>,
     /// Only where vehicles can have several decks.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +67,10 @@ impl VehiclePlan {
             clean(&mut deck.below);
         }
         self.summary.iter_mut().for_each(clean);
+        for section in &mut self.overview {
+            clean(&mut section.heading);
+            section.lines.iter_mut().for_each(clean);
+        }
         for part in self.mounts.iter_mut().flat_map(|m| &mut m.parts) {
             clean(&mut part.name);
             clean(&mut part.detail);
@@ -168,13 +177,21 @@ impl PanelMenu {
         if self.edge_vehicle_page().is_some() {
             return self.edge_inspection_target(game);
         }
-        let (id, at) = self.vehicle_page()?;
-        Some((game.vehicle_examine_target(id, at)?, at))
+        let anchor = self.pages.first()?;
+        let crate::controls::look::Key::Vehicle(id, at) =
+            crate::controls::look::Key::read(anchor.key)?
+        else {
+            return None;
+        };
+        (anchor.row == 0).then_some((game.vehicle_examine_target(id, at)?, at))
     }
 
     pub(in crate::controls) fn valid_inspection(&self, game: &Session) -> bool {
         if self.id != INSPECTION.id {
             return true;
+        }
+        if self.pages.len() > 1 {
+            return work::valid(game, self);
         }
         let Some((v, _)) = self.inspecting(game) else {
             return false;
@@ -246,6 +263,24 @@ fn apply_inspection(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         .filter(|_| row & NEW_DECK == 0)
         .context("no such vehicle mount in reach")?;
     let world = &mut game.mission.world;
+    if let Deed::Text { field, text } = deed {
+        let v = world.vehicle(id).context("missing vehicle")?;
+        let offset = v.parts[index].offset;
+        let changed = match field.as_str() {
+            "vehicle-crew" => {
+                let ally = (!text.is_empty()).then(|| text.parse()).transpose()?;
+                world.assign_vehicle_crew(id, offset, ally)?
+            }
+            "vehicle-shape" => world.change_vehicle_shape(id, offset, text)?,
+            "vehicle-fuel" => world.unload_vehicle_fuel(id, text)? > 0,
+            _ => return change_text(world, id, index, deed),
+        };
+        return Ok(if changed { Step::Changed } else { Step::Free });
+    }
+    change_text(world, id, index, deed)
+}
+
+fn change_text(world: &mut World, id: u32, index: usize, deed: &Deed) -> Result<Step> {
     ensure!(
         world.can_label_vehicle(id),
         "this vehicle belongs to someone else"
@@ -307,6 +342,11 @@ pub(super) fn flight_lines(world: &World<'_>, id: u32, lang: Language) -> Vec<St
             kmh(craft.safe_speed),
             kmh(craft.max_speed)
         ));
+        lines.push(format!(
+            "{} {} km/h/s",
+            tr("비행 가속도:", "Air Acceleration:"),
+            kmh(craft.acceleration)
+        ));
     }
     lines.push(format!("{} {} kg", tr("질량", "Mass"), kg(craft.weight)));
     lines.push(format!(
@@ -329,6 +369,9 @@ pub(super) fn flight_lines(world: &World<'_>, id: u32, lang: Language) -> Vec<St
 }
 
 fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
+    if menu.pages.len() > 1 {
+        return work::list(game, menu, lang);
+    }
     let world = &game.mission.world;
     let tr = |ko, en| lang.text(ko, en);
     let mut list = ListPanel::new(INSPECTION.id, tr("차량 조사", "Examine vehicle"));
@@ -360,7 +403,10 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         let slot = mounts.entry((y, x)).or_insert_with(|| Mount {
             x,
             y,
-            symbol: '#',
+            symbol: world
+                .vehicle_plan_glyph(v, p.offset)
+                .filter(|ch| !unprintable(*ch) && !ch.is_whitespace())
+                .unwrap_or('#'),
             condition: 100,
             row: row_id(v.id, p.offset) | if new_deck { NEW_DECK } else { 0 },
             parts: Vec::new(),
@@ -368,9 +414,6 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         if new_deck {
             slot.symbol = '·';
             continue;
-        }
-        if !unprintable(def.symbol) && !def.symbol.is_whitespace() {
-            slot.symbol = def.symbol;
         }
         let max = def.durability.max(1);
         let health = u32::from(p.hp.min(max)) * 100 / u32::from(max);
@@ -403,14 +446,8 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 notes.push(tr(fault.name_ko, fault.name_en).to_owned());
             }
         }
-        if !new_deck {
-            if let Some(desc) = world.vehicle_part_description(&p.part) {
-                notes.push(
-                    lang.lookup_inline(desc, None, None)
-                        .unwrap_or(desc)
-                        .to_owned(),
-                );
-            }
+        if let Some(text) = lang.vehicle_part_description(world, &p.part) {
+            notes.push(format!("{} {text}", tr("설명:", "Description:")));
         }
         slot.parts.push(Part {
             name: lang.vehicle_part_name(world, &p.part).to_owned(),
@@ -466,7 +503,21 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 format!("{}%", at.condition),
             ],
         );
-        row.detail = names;
+        row.detail = if menu.row == Some(at.row) && !new_deck {
+            at.parts
+                .iter()
+                .map(|part| {
+                    if part.detail.is_empty() {
+                        part.name.clone()
+                    } else {
+                        format!("{} · {}", part.name, part.detail)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else {
+            names
+        };
         list.rows.push(row);
     }
     let engine = world.lead_deck(v).engine_on;
@@ -480,26 +531,9 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         )
     )];
     let overview = world.vehicle_overview(v.id);
-    if let Some(ov) = &overview {
-        if !ov.engines.is_empty() {
-            let items: Vec<String> = ov
-                .engines
-                .iter()
-                .map(|(part_id, watts, working, fuel)| {
-                    let pname = lang.vehicle_part_name(world, part_id);
-                    if !*working {
-                        format!("{pname} ({})", tr("고장", "broken"))
-                    } else if let Some(fuel_id) = fuel.as_deref() {
-                        let fname = lang.item_name_by_id(world.map().catalog(), fuel_id);
-                        format!("{pname} ({:.1} kW, {fname})", *watts as f64 / 1000.0)
-                    } else {
-                        format!("{pname} ({:.1} kW)", *watts as f64 / 1000.0)
-                    }
-                })
-                .collect();
-            summary.push(format!("{} {}", tr("엔진:", "Engines:"), items.join(", ")));
-        }
-    }
+    let groups = overview
+        .as_ref()
+        .map_or_else(Vec::new, |ov| overview::groups(world, v, ov, lang));
     if let Some(total) = world.vehicle_capacity(v.id).filter(|&n| n > 0) {
         let extra = overview.as_ref().map_or(String::new(), |ov| {
             if ov.battery_count > 0 {
@@ -514,22 +548,9 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
             world.vehicle_charge(v.id)
         ));
     }
-    let turrets = world.vehicle_turrets(v.id);
-    if !turrets.is_empty() {
-        let items: Vec<String> = turrets
-            .iter()
-            .filter_map(|&t| {
-                let tv = world.turret(t)?;
-                let gname = lang.item_name_of(world, tv.gun);
-                Some(format!("{gname} ({})", tv.rounds))
-            })
-            .collect();
-        if !items.is_empty() {
-            summary.push(format!("{} {}", tr("포탑:", "Turrets:"), items.join(", ")));
-        }
-    }
     let mut speed_cargo = Vec::new();
     if let Some(ov) = &overview {
+        overview::instruments(world, v, ov, lang, &mut summary);
         let mut seats_wheels = Vec::new();
         if ov.seats_total > 0 {
             seats_wheels.push(format!(
@@ -604,6 +625,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
         list.vehicle_plan = Some(VehiclePlan {
             name: name.into(),
             summary,
+            overview: groups,
             mounts,
             deck,
         });
@@ -628,6 +650,7 @@ fn inspection(game: &Session, menu: &PanelMenu, lang: Language) -> ListPanel {
                 list.action(key, label);
             }
         }
+        work::actions(world, &at, &mut list, lang);
         if decked {
             for (key, up, label) in [
                 ('<', true, tr("위층", "Up")),
@@ -801,6 +824,9 @@ impl Session<'_> {
             self.panel.edge_vehicle_page().is_none(),
             "cross the boundary before working on this vehicle"
         );
+        if self.panel.pages.len() > 1 || matches!(action, 'w' | 'p' | 'd') {
+            return work::choose(self, row, action);
+        }
         if matches!(action, 'e' | 'a') {
             return self.choose(INSPECTION.id, row, Deed::Act(action));
         }

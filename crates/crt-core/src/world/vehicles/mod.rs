@@ -68,6 +68,8 @@ mod network;
 mod noise;
 pub use noise::{HornState, Ready, Speaker, SpeakerState};
 mod nudge;
+mod performance;
+pub use performance::VehiclePerformance;
 mod place;
 mod power;
 mod propulsion;
@@ -104,6 +106,7 @@ mod travel;
 mod turrets;
 pub(super) use turrets::TurretGun;
 pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
+mod unload;
 mod vision;
 pub(super) use vision::{Lamp, VehicleSight};
 mod work;
@@ -157,6 +160,7 @@ impl Eq for PartCache {}
 /// Read-only overview stats for `e -> Examine vehicle` (`#528`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehicleOverview {
+    pub performance: VehiclePerformance,
     /// `(part_id, power_watts, working, fuel_id)`.
     pub engines: Vec<(String, i32, bool, Option<String>)>,
     pub battery_count: usize,
@@ -845,8 +849,10 @@ impl World<'_> {
                 }
             }
         }
-        let mass_kg = self.vehicle_mass_mg(v, data) as f64 / 1_000_000.0;
+        let base = self.lead_deck(v);
+        let mass_kg = self.propulsion_mass_kg(base, data);
         Some(VehicleOverview {
+            performance: self.vehicle_performance(base, data, mass_kg),
             engines,
             battery_count,
             seats_total,

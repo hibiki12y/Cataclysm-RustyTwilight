@@ -172,6 +172,40 @@ impl World<'_> {
             .map(|n| n.id)
             .filter(|&id| held.map_or(true, |held| id > held))
             .min();
+        self.set_crew(vehicle, part, next);
+        Ok(())
+    }
+
+    /// Assign a particular ally at the seat shown on the plan. Unlike a
+    /// part index, the mount is stable when another fitting is removed.
+    pub fn assign_vehicle_crew(
+        &mut self,
+        vehicle: u32,
+        mount: [i16; 2],
+        ally: Option<u32>,
+    ) -> Result<bool> {
+        anyhow::ensure!(
+            self.can_service_vehicle(vehicle),
+            "cannot assign this vehicle"
+        );
+        anyhow::ensure!(
+            ally.map_or(true, |id| self.is_player_ally(id)),
+            "not an ally"
+        );
+        let v = self.vehicle(vehicle).context("missing vehicle")?;
+        let part = self
+            .crew_seats(vehicle)
+            .into_iter()
+            .find(|&i| v.parts[i].offset == mount)
+            .context("no working seat here")?;
+        if v.parts[part].systems.crew == ally {
+            return Ok(false);
+        }
+        self.set_crew(vehicle, part, ally);
+        Ok(true)
+    }
+
+    fn set_crew(&mut self, vehicle: u32, part: usize, next: Option<u32>) {
         let v = self.vehicle_mut(vehicle);
         for p in &mut v.parts {
             if next.is_some() && p.systems.crew == next {
@@ -179,7 +213,6 @@ impl World<'_> {
             }
         }
         v.parts[part].systems.crew = next;
-        Ok(())
     }
 
     /// Everybody with a seat is on the lowest deck. Who stands on another one

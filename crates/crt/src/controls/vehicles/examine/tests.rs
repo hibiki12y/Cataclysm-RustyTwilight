@@ -605,7 +605,7 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
                 y: here.y - 3,
             };
             let mut copy = game.mission.world.clone();
-            let id = copy.spawn_vehicle("car", at, Direction::East, 100).ok()?;
+            let id = copy.spawn_vehicle("car", at, Direction::East, 73).ok()?;
             let adj = here.neighbor(dir)?;
             copy.vehicle_at(adj).filter(|v| v.id == id)?;
             game.mission.world = copy;
@@ -626,9 +626,31 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
+    let groups = plan["overview"].as_array().unwrap();
+    let equipment = groups
+        .iter()
+        .map(|group| group["heading"].as_str().unwrap())
+        .collect::<Vec<_>>();
     assert!(
-        summary.iter().any(|l| l.starts_with("Engines:")),
-        "{summary:?}"
+        equipment
+            .iter()
+            .any(|l| l.starts_with("Engines: Safe ") && l.contains("Max ")),
+        "{groups:?}"
+    );
+    assert!(
+        groups.iter().any(|g| {
+            g["heading"] == "Batteries: +0 W · Charge 73%"
+                && g["lines"][0]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("3000 kJ · Durability 100%")
+        }),
+        "{groups:?}"
+    );
+    assert!(
+        groups.iter().any(|group| group["heading"] == "Seats · Crew"
+            && group["lines"].as_array().unwrap().len() == 4),
+        "{groups:?}"
     );
     assert!(
         summary
@@ -658,9 +680,43 @@ fn vehicle_plan_includes_overview_stats_and_part_descriptions() {
         summary.iter().any(|l| l.starts_with("Most damaged:")),
         "{summary:?}"
     );
+    for label in [
+        "Safe/Top Speed:",
+        "Acceleration:",
+        "Air drag:",
+        "Rolling drag:",
+        "Static drag:",
+        "Status:",
+        "Offroad:",
+        "Fuel:",
+    ] {
+        assert!(
+            summary.iter().any(|line| line.contains(label)),
+            "missing {label}: {summary:?}"
+        );
+    }
+    let ko =
+        serde_json::to_value(current(&game, Language::Ko).unwrap().vehicle_plan.unwrap()).unwrap();
+    assert!(ko["mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["parts"].as_array().unwrap())
+        .any(|p| p["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("설명: 금속 프레임입니다.")));
+    let rows = current(&game, Language::En).unwrap().rows;
     assert!(
-        summary.len() <= 8,
-        "summary should stay compact at 1280x800: {summary:?}"
+        rows.iter().any(|row| {
+            game.panel.row = Some(row.id);
+            current(&game, Language::En)
+                .unwrap()
+                .actions
+                .iter()
+                .any(|a| a.key == Some('p'))
+        }),
+        "no way to change a car's visible shape"
     );
     assert!(plan["mounts"]
         .as_array()
@@ -711,4 +767,201 @@ fn tracking_from_examine_and_controls_targets_the_same_bicycle() {
     examine(&mut game, Direction::North);
     offers(&game, 'K', "Remember vehicle position");
     assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// Park a small vehicle on a reachable shelter tile and give replays the
+/// identical starting world. The examination itself uses the normal keys.
+fn examine_parked(game: Session<'static>, model: &str, fuel: u8) -> (Session<'static>, u32) {
+    let here = game.mission.world.player();
+    for dir in Direction::ALL {
+        let Some(at) = here.neighbor(dir) else {
+            continue;
+        };
+        for facing in [
+            Direction::East,
+            Direction::North,
+            Direction::South,
+            Direction::West,
+        ] {
+            let mut initial = game.mission.clone();
+            let Ok(id) = initial.world.spawn_vehicle(model, at, facing, fuel) else {
+                continue;
+            };
+            if !initial.world.can_service_vehicle(id) {
+                continue;
+            }
+            let mut session = Session::new(initial);
+            examine(&mut session, dir);
+            session.key('e').unwrap();
+            assert_eq!(session.panel.id, INSPECTION.id);
+            return (session, id);
+        }
+    }
+    panic!("no room for {model}");
+}
+
+/// A frame's shape is only a display proxy. Pick a different glyph on a
+/// real shelter tile, then check the map, checkpoint, replay and restoration.
+#[test]
+fn vehicle_plan_changes_the_visible_shape_without_replacing_the_part() {
+    use crate::client::{tests::Table, Input};
+    let (mut game, id) = examine_parked(shelter(), "custom", 0);
+    let mut replay = Session::new(game.initial.clone());
+    let world = &game.mission.world;
+    let vehicle = world.vehicle(id).unwrap();
+    let mount = vehicle.parts[0].offset;
+    let at = vehicle.position(mount).unwrap();
+    let original = vehicle.parts[0].clone();
+    let initial = world.vehicle_plan_glyph(vehicle, mount).unwrap();
+    let before = world.elapsed_moves();
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('p'), &mut game);
+    let menu = current(&game, Language::En).unwrap();
+    assert_eq!(menu.title, "Choose shape");
+    let other = menu
+        .rows
+        .iter()
+        .find(|r| !r.selected && !r.cells[0].starts_with(initial))
+        .unwrap();
+    let glyph = other.cells[0].chars().next().unwrap();
+    let choice = other.id;
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "shape picker");
+    desk.done(other.command.clone(), &mut copy);
+    desk.press(Input::Enter, &mut copy);
+    assert!(copy.pick(INSPECTION.id, choice, '.').is_err());
+    let world = &copy.mission.world;
+    let v = world.vehicle(id).unwrap();
+    assert_eq!(world.vehicle_plan_glyph(v, mount), Some(glyph));
+    assert_eq!(v.parts[0].part, original.part);
+    assert_eq!(v.parts[0].hp, original.hp);
+    assert_ne!(
+        world.displayed_part(v, at, false).unwrap().part,
+        original.part
+    );
+    assert_eq!(world.elapsed_moves(), before);
+    assert_same(&copy, &reload(&copy), "changed appearance");
+    let mut copy = reload(&copy);
+    desk.press(Input::Esc, &mut copy);
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "shape replay");
+    assert!(copy
+        .mission
+        .world
+        .change_vehicle_shape(id, mount, "seat")
+        .is_err());
+    copy.mission
+        .world
+        .change_vehicle_shape(id, mount, &original.part)
+        .unwrap();
+    assert_eq!(copy.mission.world.vehicle(id).unwrap().parts[0], original);
+}
+
+/// A 7%-full 10,000-charge reactor holds one complete 500-charge cell.
+/// Keep the 200-charge remainder, refuse stale and foreign choices, and
+/// compare the loose cell and remaining charge after a reload and replay.
+#[test]
+fn vehicle_plan_unloads_only_complete_solid_fuel() {
+    use crate::client::{tests::Table, Input};
+    let (mut game, id) = examine_parked(shelter(), "reactor_test", 7);
+    let mut replay = Session::new(game.initial.clone());
+    let before = game.mission.world.elapsed_moves();
+    assert_eq!(
+        game.mission.world.vehicle(id).unwrap().fuel("plut_cell"),
+        700
+    );
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('d'), &mut game);
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.title, "Unload solid fuel");
+    assert_eq!(list.rows.len(), 1);
+    assert!(list.rows[0].cells[0].contains("×1"));
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "fuel list");
+    game.mission
+        .world
+        .set_vehicle_owner(id, Some("free_merchants"))
+        .unwrap();
+    assert!(game.key('.').is_err());
+    assert_eq!(
+        game.mission.world.vehicle(id).unwrap().fuel("plut_cell"),
+        700
+    );
+    desk.press(Input::Enter, &mut copy);
+    let world = &copy.mission.world;
+    assert_eq!(world.vehicle(id).unwrap().fuel("plut_cell"), 200);
+    assert!(world.vehicle_solid_fuels(id).is_empty());
+    assert_eq!(
+        world
+            .instances()
+            .filter(|it| world.item_id(it.kind) == "plut_cell")
+            .map(|it| world.pickup_units(it))
+            .sum::<u32>(),
+        1
+    );
+    assert_eq!(world.elapsed_moves(), before);
+    assert!(copy.pick(INSPECTION.id, list.rows[0].id, '.').is_err());
+    assert_same(&copy, &reload(&copy), "reactor remainder");
+    desk.press(Input::Esc, &mut copy);
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "reactor replay");
+}
+
+/// A real recruit can be selected from a working seat, then cleared. Keep
+/// the seat and the ally stable through a reload and replay both changes.
+#[test]
+fn vehicle_plan_assigns_and_clears_a_crew_member() {
+    use crate::client::{tests::Table, Input};
+    use crt_core::community::NpcAction;
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let ally = world
+        .npcs()
+        .find(|n| n.template == "scenario_starting_npc")
+        .unwrap()
+        .id;
+    world.interact_npc(ally, NpcAction::Open).unwrap();
+    let ask = world
+        .conversation(ally)
+        .unwrap()
+        .replies
+        .iter()
+        .position(|r| r.text.contains("travel with me"))
+        .unwrap();
+    for action in [NpcAction::Reply(ask), NpcAction::Reply(0), NpcAction::Leave] {
+        world.interact_npc(ally, action).unwrap();
+    }
+    assert!(world.is_player_ally(ally));
+    let (mut game, id) = examine_parked(game, "swivel_chair", 0);
+    let mut replay = Session::new(game.initial.clone());
+    let before = game.mission.world.elapsed_moves();
+    let seat = game.mission.world.crew_seats(id)[0];
+    let mut desk = Table::new(&game);
+    desk.press(Input::Char('w'), &mut game);
+    let menu = current(&game, Language::En).unwrap();
+    assert_eq!(menu.title, "Choose a crew seat");
+    assert!(menu.rows[0].cells[0].contains("unassigned"));
+    desk.press(Input::Enter, &mut game);
+    assert_eq!(
+        current(&game, Language::En).unwrap().title,
+        "Select crew member"
+    );
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "crew picker");
+    desk.press(Input::Enter, &mut copy);
+    assert_eq!(copy.mission.world.seat_crew(id, seat).unwrap().id, ally);
+    let mut copy = reload(&copy);
+    for key in [Input::Char('w'), Input::Enter] {
+        desk.press(key, &mut copy);
+    }
+    assert_eq!(
+        current(&copy, Language::En).unwrap().rows[0].cells[0],
+        "Clear assignment"
+    );
+    desk.press(Input::Enter, &mut copy);
+    assert!(copy.mission.world.seat_crew(id, seat).is_none());
+    assert_eq!(copy.mission.world.elapsed_moves(), before);
+    desk.press(Input::Esc, &mut copy);
+    replay.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replay, "crew replay");
 }

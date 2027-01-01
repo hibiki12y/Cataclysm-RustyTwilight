@@ -2828,6 +2828,28 @@ function vehicleParts(spot, t) {
   return pane;
 }
 
+// Long equipment lists on buses and ships share the same DOM budget as
+// other modal rows. Display names and descriptions always remain plain text.
+function vehicleOverview(groups, t) {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const pane = el('section', 'vehicle-overview');
+  pane.tabIndex = 0;
+  pane.setAttribute('aria-label', t('차량 개요', 'Vehicle overview'));
+  let budget = MAX_MODAL_DOM_ROWS;
+  for (const section of groups.slice(0, MAX_MODAL_DOM_ROWS)) {
+    if (!budget) break;
+    if (typeof section?.heading !== 'string' || !Array.isArray(section.lines)) continue;
+    const group = el('div', 'vehicle-group');
+    group.appendChild(el('div', 'vehicle-section-title bn-fg-lcyan', section.heading));
+    for (const text of section.lines.slice(0, budget)) {
+      if (typeof text === 'string') group.appendChild(el('div', 'list-detail', text));
+      budget--;
+    }
+    if (group.children.length > 1) pane.appendChild(group);
+  }
+  return pane.children.length ? pane : null;
+}
+
 function renderVehiclePlan(modal, snapshot, canMutate, lang, handlers) {
   const t = (ko, en) => tr(lang, ko, en);
   const plan = vehiclePlan(snapshot.list);
@@ -2927,7 +2949,13 @@ function renderVehiclePlan(modal, snapshot, canMutate, lang, handlers) {
       if (typeof line === 'string') summary.appendChild(el('div', 'list-detail', line));
     }
   }
-  info.appendChild(summary);
+  const overview = vehicleOverview(plan.overview, t);
+  const data = overview ? el('div', 'vehicle-data') : info;
+  data.appendChild(summary);
+  if (overview) {
+    data.appendChild(overview);
+    info.appendChild(data);
+  }
   body.appendChild(info);
   modal.appendChild(body);
 
@@ -2943,7 +2971,9 @@ function renderVehiclePlan(modal, snapshot, canMutate, lang, handlers) {
     if (!active()) return;
     if (action === 'vehicle_zoom_out' || action === 'vehicle_zoom_in') zoom(action === 'vehicle_zoom_in' ? 1 : -1);
     else {
-      const pane = action.startsWith('vehicle_parts_') ? parts : summary;
+      // On a phone the two reports share one scroll area below the parts.
+      const stats = overview && data.clientHeight ? data : summary;
+      const pane = action.startsWith('vehicle_parts_') ? parts : stats;
       pane.scrollTop += action.endsWith('_up') ? -32 : 32;
     }
   };
