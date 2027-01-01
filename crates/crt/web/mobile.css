@@ -9,11 +9,12 @@
   display: none !important;
 }
 
-.app-shell {
+/* The local menus are siblings of the shell. Both need the dock height. */
+body {
   --mobile-dock-h: 0px;
 }
 
-.app-shell.has-mobile-controls {
+body:has(> .app-shell.has-mobile-controls) {
   --mobile-dock-h: calc(84px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -30,8 +31,9 @@
   bottom: var(--mobile-dock-h);
 }
 
-/* The dialogue and examine menus have their own touch targets. The pad
-   would cover reply shortcuts and the filter button on a narrow phone. */
+/* These menus have touch targets of their own. A floating pad would
+   cover menu entries, reply shortcuts and the examine filter. */
+.app-shell:has(~ :is(.overlay-menu, .overlay-actions):not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="examine"]:not([hidden]) > .examine-dialog) :is(.mobile-dpad, .mobile-dpad-min) {
   display: none;
@@ -355,7 +357,7 @@
 
 /* Short phones need a smaller pad and dock to keep the map center clear. */
 @media (max-height: 460px) and (orientation: landscape), (max-width: 420px) and (max-height: 540px) {
-  .app-shell.has-mobile-controls {
+  body:has(> .app-shell.has-mobile-controls) {
     --mobile-dock-h: calc(76px + env(safe-area-inset-bottom, 0px));
   }
 

@@ -2005,7 +2005,7 @@ button.cs-box-title {
 .bn-pause-card,
 .bn-options-card {
   max-width: 100%;
-  max-height: calc(100dvh - 44px);
+  max-height: min(100%, 100dvh - 44px);
 }
 
 .bn-action-card,

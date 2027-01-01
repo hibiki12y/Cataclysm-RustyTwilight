@@ -61,6 +61,42 @@ async function newestMessage(browser, dir) {
   });
 }
 
+/// Rotating with Resume selected used to leave it behind the mobile Tab
+/// button. Check the visible menu rows, then tap Resume on both orientations.
+async function pauseAboveDock(browser, dir) {
+  await game(browser, dir, phone, async page => {
+    const menu = page.locator('#menu-modal');
+    const resume = menu.locator('.bn-pause-row[aria-current=true]');
+    for (const lang of ['ko', 'en']) {
+      await language(page, lang);
+      for (const size of [phone, { width: 568, height: 300 }]) {
+        await page.setViewportSize(desk);
+        await page.keyboard.press('Escape');
+        await menu.waitFor();
+        await page.keyboard.press('End');
+        assert.equal(await resume.locator('.bn-pause-key').textContent(), 'Esc');
+        await page.setViewportSize(size);
+        const clear = await resume.evaluate(async button => {
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const list = button.parentElement.getBoundingClientRect();
+          const dock = document.querySelector('#mobile-dock').getBoundingClientRect();
+          if (!dock.height || list.bottom > dock.top || button.getBoundingClientRect().bottom > list.bottom + 1) return false;
+          return [...button.parentElement.children].every(row => {
+            const rect = row.getBoundingClientRect();
+            const y = rect.top + rect.height / 2;
+            return y < list.top || y > list.bottom || [0.1, 0.5, 0.9].every(f =>
+              row.contains(document.elementFromPoint(rect.left + f * rect.width, y)));
+          });
+        });
+        assert(clear, lang + ' pause menu covered at ' + size.width);
+        await resume.tap();
+        await menu.waitFor({ state: 'hidden' });
+        await page.locator('#mobile-dpad').waitFor();
+      }
+    }
+  });
+}
+
 /// What: the counter and the speed of the building and crafting windows never
 /// cover a tab, and the chosen tab is always in sight. Why: they stand in the
 /// row of the tabs, and English has the longer names. How: go through all tabs
@@ -274,7 +310,7 @@ async function liveGamesOnPhone(browser, dir) {
   });
 }
 
-const checks = [newestMessage, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyMenuPosition, lobbyRefusal, liveGamesOnPhone];
+const checks = [newestMessage, pauseAboveDock, tabsBesideHeader, languageInWindows, languageInQuestion, sidebarLayouts, lobbyMenuPosition, lobbyRefusal, liveGamesOnPhone];
 await withBrowsers(async (browser, name) => {
   for (const check of checks) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-layout-'));
