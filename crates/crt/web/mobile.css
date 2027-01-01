@@ -41,6 +41,14 @@ body:has(> .app-shell.has-mobile-controls) {
   display: none;
 }
 
+/* The phone overmap has pan buttons beside its markers. Search omits
+   them and the full-size tile sidebar hides them, so keep the pad there. */
+@media (max-width: 1080px), (max-height: 520px) {
+  .viewport-pane:has(> .viewport-modal:not([hidden]) .om-controls) :is(.mobile-dpad, .mobile-dpad-min) {
+    display: none;
+  }
+}
+
 /* Header toggle button active state. */
 #btn-mobile-pad.is-active,
 #btn-strip-mobile-pad.is-active {
