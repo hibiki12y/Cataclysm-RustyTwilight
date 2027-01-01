@@ -8,6 +8,7 @@ but is optimized: the long simulations take many times longer without that.
 
     crates/scripts/test-parallel.py                    every test
     crates/scripts/test-parallel.py evolution zones    names with one of the words
+    crates/scripts/test-parallel.py -p crt-core --cargo-arg=--test=equipment
     crates/scripts/test-parallel.py --cargo-arg=--features=graphics
 """
 
@@ -53,7 +54,7 @@ def workers():
 
 def build(options):
     """Compile the test programs and return each with its package folder."""
-    command = ["cargo", "test", "--locked", "--workspace", "--no-run", *options]
+    command = ["cargo", "test", "--locked", "--no-run", *options]
     output = subprocess.run(
         [*command, "--message-format=json-render-diagnostics"],
         cwd=ROOT, stdout=subprocess.PIPE, text=True, check=False,
@@ -101,14 +102,17 @@ def run(batch, ignored):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("words", nargs="*", help="run the tests with one of these words")
-    parser.add_argument("--profile", default="fast-test", help="profile of the build")
+    parser.add_argument("--profile", default="test", help="Cargo profile (default: test)")
+    parser.add_argument("-p", "--package", action="append", default=[],
+                        help="build one package, repeat for more (default: whole workspace)")
     parser.add_argument("--ignored", action="store_true", help="run only the ignored tests")
     parser.add_argument("--jobs", type=int, help="test programs at the same time")
     parser.add_argument("--batch", type=int, default=12, help="tests for one program")
     parser.add_argument("--cargo-arg", action="append", default=[], help="option for cargo")
     options = parser.parse_args()
 
-    programs = build([f"--profile={options.profile}", *options.cargo_arg])
+    packages = [f"--package={name}" for name in options.package] or ["--workspace"]
+    programs = build([*packages, f"--profile={options.profile}", *options.cargo_arg])
     jobs = options.jobs or workers()
     start = shown = time.monotonic()
     totals, failures, times = [0, 0, 0], [], []
