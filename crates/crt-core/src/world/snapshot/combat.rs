@@ -273,6 +273,7 @@ impl Combat {
             armor: self.armor,
             dodge_turn: self.dodge_turn,
             dodges: self.dodges,
+            times: Default::default(),
             report,
         })
     }

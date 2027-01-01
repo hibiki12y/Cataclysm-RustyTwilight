@@ -1278,6 +1278,7 @@ impl<'a> World<'a> {
         }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
+            state.times = Default::default();
         }
         if let Some(training) = &mut self.training {
             training.gains.clear();

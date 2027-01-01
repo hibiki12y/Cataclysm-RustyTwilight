@@ -270,3 +270,42 @@ fn new_world_news_variants_render_ko_and_en_at_both_sizes() {
     );
     assert!(!snap.visuals);
 }
+
+/// One uninterrupted action can include several enemy turns. Compare the
+/// timed and coalesced blows with separate turns beside the same zombie.
+#[test]
+fn a_long_action_dates_each_blow_on_the_turn_it_landed() {
+    let mut whole = campaign();
+    spawn_near(&mut whole, "mon_zombie", 1);
+    let mut split = Session::new(whole.mission.clone());
+    let blows = |game: &Session| {
+        game.history
+            .rows()
+            .filter_map(|(_, row)| {
+                let text = row.message.text(Language::En);
+                ["Hit taken", "Critical taken", "You dodged", "Enemy missed"]
+                    .iter()
+                    .any(|prefix| text.starts_with(prefix))
+                    .then(|| (row.at, row.count, row.message.clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    // Use fixed world intervals. A normal step can take longer after an injury.
+    let advance = |game: &mut Session, turns| {
+        game.mission
+            .world
+            .advance_time(turns * crt_core::MOVES_PER_TURN)
+            .unwrap();
+        game.commit_commands();
+        game.settle().unwrap();
+    };
+    for _ in 0..10 {
+        advance(&mut split, 1);
+    }
+    let expected = blows(&split);
+    assert!(expected.len() >= 2 && expected.first().unwrap().0 > expected.last().unwrap().0);
+    advance(&mut whole, 10);
+    assert_eq!(blows(&whole), expected);
+    let now = whole.mission.world.elapsed_moves();
+    assert_eq!(whole.history.restore(now).unwrap(), whole.history);
+}

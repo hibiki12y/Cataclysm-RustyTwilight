@@ -24,6 +24,7 @@ impl World<'_> {
     pub(super) fn advance_zombies(&mut self, remaining: u32) {
         let end = self.elapsed_moves;
         self.advance_creature_turns(remaining, end);
+        self.change_combat_turn(None);
         // A fatal attack can return early, but the action has already been paid for.
         self.elapsed_moves = end;
     }
@@ -71,6 +72,7 @@ impl World<'_> {
             });
             remaining -= slice;
             let now = end - u64::from(remaining);
+            self.change_combat_turn(Some(now));
             for actor in &mut self.zombies {
                 actor.expire_retreat(now);
             }

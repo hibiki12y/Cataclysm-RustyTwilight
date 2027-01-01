@@ -886,6 +886,9 @@ impl<'a> World<'a> {
             .insert(kind, now.saturating_add(period));
         let state = self.tactics.as_mut().expect("enabled");
         state.last = Some(kind);
+        if let Some(combat) = &mut self.combat_rules {
+            combat.times.special = Some(now);
+        }
         if state.advanced.is_some() {
             state.last_attacker = Some(def.id.clone());
         }

@@ -191,3 +191,58 @@ fn a_long_wait_logs_symptoms_on_their_own_turns() {
     crt.replay(&[&start[..], &[",12!~z8"]].concat());
     assert_eq!(phases(&read()), symptoms);
 }
+
+/// Eat an apple beside a zombie from a BN save. The first two blows share a
+/// turn, the bite follows, and the meal finishes half a second after that.
+#[test]
+fn blows_during_a_meal_keep_their_order_across_reload() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(dir.join("maps/3.3.0")).unwrap();
+    let source = json!({
+        "turn": 43200,
+        "player": {
+            "id": 1, "name": "Explorer", "abs_pos": [2405,2405,0],
+            "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+            "worn": [{"typeid":"wristwatch"}, {"typeid":"backpack"}],
+            "inv": [{"typeid":"apple"}]
+        },
+        "active_monsters": [{"typeid":"mon_zombie", "pos_abs":[2406,2405,0], "hp":80}]
+    });
+    fs::write(dir.join("test.sav"), format!("# version 30\n{source}")).unwrap();
+    let map = json!([{"version":30,"coordinates":[200,200,0],"terrain":[["t_grass",144]]}]);
+    fs::write(dir.join("maps/3.3.0/100.100.0.map"), map.to_string()).unwrap();
+    let report = crt.replay(&[
+        "--import-bn-world",
+        "world/test.sav",
+        "--seed",
+        "42",
+        "--replay",
+        ".;3!.",
+        "--save",
+        SAVE,
+    ]);
+    let read = || {
+        let file: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+        file["game"]["state"]["messages"]["entries"].clone()
+    };
+    let rows = read();
+    let times: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["at"].as_u64().unwrap())
+        .collect();
+    assert_eq!(times, [200, 200, 300, 300, 350], "{rows}");
+    assert!(rows[0]["message"]["en"].as_str().unwrap().contains("R leg"));
+    assert!(rows[1]["message"]["en"].as_str().unwrap().contains("-3 HP"));
+    assert!(rows[2]["message"]["en"]
+        .as_str()
+        .unwrap()
+        .starts_with("Bite"));
+    assert!(rows[3]["message"]["en"].as_str().unwrap().contains("-5 HP"));
+    assert_eq!(rows[4]["message"]["en"], "You eat your apple.");
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(resumed, report);
+    assert_eq!(read(), rows);
+}

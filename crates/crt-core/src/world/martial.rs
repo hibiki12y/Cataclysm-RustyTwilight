@@ -634,6 +634,9 @@ impl<'a> World<'a> {
         let arts = self.arts.as_mut().expect("enabled");
         arts.countered = Some(turn);
         arts.last_counter = Some(t.id.clone());
+        if let Some(combat) = &mut self.combat_rules {
+            combat.times.counter = Some(now);
+        }
         self.advance_stamina(outcome, 0, 0, load, false);
         if matches!(outcome, Outcome::Killed | Outcome::Hit) {
             self.after_blow(false, !self.force_unarmed(), outcome == Outcome::Hit);

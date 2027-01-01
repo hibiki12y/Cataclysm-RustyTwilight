@@ -347,3 +347,37 @@ fn monster_bleeding_uses_the_world_clock_and_preserves_loot() {
         }
     }
 }
+
+/// A fast enemy can strike twice on one turn. Cross a partial second, compare
+/// each blow with separate waits, then make sure the next action starts fresh.
+#[test]
+fn combat_times_follow_turns_and_preserve_simultaneous_hits() {
+    let data = catalog(vec![
+        json!({"type":"MONSTER","id":"fast","copy-from":"actor","speed":200,"attack_cost":100}),
+    ]);
+    let mut whole = world(&data, 42);
+    whole.spawn_monster(p(1), "fast").unwrap();
+    whole.advance_time(40).unwrap();
+    let mut split = whole.clone();
+    let mut expected = Vec::new();
+    for moves in [60, 100, 100, 100, 40] {
+        split.advance_time(moves).unwrap();
+        if let Some(report) = split.combat_report() {
+            for attack in &report.attacks {
+                expected.push((split.elapsed_moves(), attack.clone()));
+            }
+        }
+    }
+    assert!(expected.windows(2).any(|pair| pair[0].0 == pair[1].0));
+    assert!(expected.first().unwrap().0 < expected.last().unwrap().0);
+    whole.advance_time(400).unwrap();
+    let actual = whole
+        .timed_attacks()
+        .map(|(at, attack)| (at, attack.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    let before = whole.elapsed_moves();
+    whole.advance_time(100).unwrap();
+    let next = whole.timed_attacks().map(|(at, _)| at).collect::<Vec<_>>();
+    assert!(!next.is_empty() && next.iter().all(|&at| at > before));
+}
