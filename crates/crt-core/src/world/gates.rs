@@ -304,6 +304,7 @@ pub const MAGIC_MANA_BONUSES: u16 = 26; // mutation mana_modifier/multiplier/reg
 pub const MAGIC_STARTING_SPELLS: u16 = 30; // #214 profession spells and trait spells_learned granted at start
 pub const MAGIC_ARCANA_EXERTION: u16 = 54; // #519 magic_sign_exertion aftermath and Arcana sign spells
 pub const MAGIC_ARCANA_SIGN_PROFS: u16 = 57; // #519 hardened_senses and capacitance (zapped + mod_moves) Arcana signs
+pub const MAGIC_ARCANA_EVIL_MIMIC: u16 = OPEN; // #544 arcana_react_evil_mimic intermittent effect on stormbringer/bloodscourge
 pub const MISC_ACTIVITIES: u16 = 3; // X03
 pub const MISC_DIARY: u16 = 3; // X04
 pub const W_DIARY_DELETE_CONFIRM: u16 = 51; // confirm before deleting a diary page (#509)

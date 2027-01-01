@@ -106,7 +106,10 @@ pub(super) fn load(table: &mut BTreeMap<String, EffectType>, row: &Value) {
             .map(str::to_owned)
             .collect();
     }
-    if matches!(id, "magic_sign_exertion" | "hardened_senses" | "zapped") {
+    if matches!(
+        id,
+        "magic_sign_exertion" | "hardened_senses" | "zapped" | "arcana_evil_mimic"
+    ) {
         kind.spell_mods = Some(row.clone());
     }
     table.insert(id.into(), kind);
