@@ -81,7 +81,8 @@ fn mounted_engines<'a>(
     v: &'a Vehicle,
     data: &'a VehicleCatalog,
 ) -> impl Iterator<Item = (&'a VehiclePart, &'a PartDefinition)> {
-    active(v, data).filter(|(_, d)| d.flags.contains("ENGINE") && d.power > 0)
+    active(v, data)
+        .filter(|(p, d)| !p.systems.engine_off && d.flags.contains("ENGINE") && d.power > 0)
 }
 
 /// The power of a damaged part. BN takes the full power of a consumer.

@@ -6,6 +6,7 @@ mod controls_menu;
 pub(crate) use controls_menu::CONTROLS;
 mod device_list;
 mod doors;
+mod engines;
 mod examine;
 mod fittings;
 mod flight;

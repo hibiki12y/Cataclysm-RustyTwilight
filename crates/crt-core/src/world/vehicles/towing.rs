@@ -218,12 +218,15 @@ impl World<'_> {
                 && def.power < 0
                 && !v.belt_broken_at(data, part.offset)
                 && v.working(data).any(|(engine, d)| {
-                    engine.offset == part.offset && d.has_flag("ENGINE") && fueled(d)
+                    engine.offset == part.offset
+                        && !engine.systems.engine_off
+                        && d.has_flag("ENGINE")
+                        && fueled(d)
                 })
             {
                 power += i64::from(def.power);
             }
-            if !def.has_flag("ENGINE") || def.power <= 0 {
+            if part.systems.engine_off || !def.has_flag("ENGINE") || def.power <= 0 {
                 continue;
             }
             if !fueled(def) {

@@ -14,7 +14,7 @@ impl World<'_> {
             && self.fleet.as_ref().is_some_and(|fleet| {
                 self.whole(vehicle)
                     .working(&fleet.data)
-                    .any(|(_, d)| d.flags.contains("E_HEATER"))
+                    .any(|(p, d)| !p.systems.engine_off && d.flags.contains("E_HEATER"))
             })
     }
 
@@ -213,8 +213,9 @@ impl Vehicle {
     ) -> Option<Source> {
         let mut pedals = None;
         let mut wind_src = None;
-        for (part, engine) in self.working(data).filter(|(_, d)| {
-            d.flags.contains("ENGINE")
+        for (part, engine) in self.working(data).filter(|(p, d)| {
+            !p.systems.engine_off
+                && d.flags.contains("ENGINE")
                 && (d.power > 0 || animal && d.fuels.iter().any(|f| f == "animal"))
         }) {
             // A road tile costs two. Increase demand on rough ground and scale

@@ -44,7 +44,7 @@ pub(crate) const CONTROLS: PanelDef = PanelDef {
 };
 
 /// Working `CONTROLS` or `CONTROL_ANIMAL` mounted on `at`.
-fn controls_at(world: &World, v: &Vehicle, at: Point) -> bool {
+pub(super) fn controls_at(world: &World, v: &Vehicle, at: Point) -> bool {
     working_at(world, v, at, "CONTROLS") || working_at(world, v, at, "CONTROL_ANIMAL")
 }
 
@@ -184,7 +184,7 @@ fn speed_kmh(tiles: i8) -> i32 {
     (f64::from(tiles) * 1.78816 * 3.6) as i32
 }
 
-fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
+pub(super) fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel {
     let game = &session.mission;
     let world = &game.world;
     let tr = |ko: &'static str, en: &'static str| lang.text(ko, en);
@@ -295,6 +295,20 @@ fn controls_list(session: &Session, _: &PanelMenu, lang: Language) -> ListPanel 
                 "지도에서 목적지 칸을 고릅니다.",
                 "Pick a destination on the map.",
             ),
+            true,
+        );
+    }
+    let engine_count = if world.engine_toggle_enabled() {
+        world.vehicle_engines(v.id).len()
+    } else {
+        0
+    };
+    if engine_count > 0 && !world.passenger_only() {
+        push(
+            'y',
+            tr("개별 엔진 제어", "Control individual engines"),
+            format!("{engine_count}"),
+            "",
             true,
         );
     }
@@ -600,6 +614,17 @@ impl Session<'_> {
                 self.begin(handling::PANEL.id, row_id, Deed::Act('.'))
             }
             'd' => self.open_panel(DEVICE_LIST.id),
+            'y' => {
+                self.open_panel(DEVICE_LIST.id)?;
+                if self.mission.world.engine_toggle_enabled()
+                    && !self.mission.world.vehicle_engines(id).is_empty()
+                {
+                    if let Some(v) = self.mission.world.vehicle(id) {
+                        self.panel.row = Some(device_id(v, &super::engines::ENGINES, Some(0)));
+                    }
+                }
+                Ok(())
+            }
             't' => self.open_panel(turrets::PANEL.id),
             'v' => {
                 let at = anchor.context("vehicle out of reach")?;
