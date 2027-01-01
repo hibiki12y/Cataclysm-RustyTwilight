@@ -733,6 +733,24 @@ impl World<'_> {
         self.in_wave(gates::RELIC_IMMUNE_EFFECTS) && self.enchantment_immune_effect(id)
     }
 
+    /// Whether an active relic, installed bionic, or active effect passive
+    /// declares `flag` in `flags` (BN `src/enchantments/enchantment.cpp` `has_flag`).
+    pub(in crate::world) fn has_enchantment_flag(&self, flag: &str) -> bool {
+        if self.relics_count()
+            && self.visit_carried_relics(
+                |p| p.flags.contains(flag),
+                |item| self.item_passives(item).any(|p| p.flags.contains(flag)),
+            )
+        {
+            return true;
+        }
+        if self.visit_installed_bionic_passives(|p| p.flags.contains(flag), |_, _| true) {
+            return true;
+        }
+        self.effect_enchantments_enabled()
+            && self.visit_active_effect_passives(|p| p.flags.contains(flag), |_| true)
+    }
+
     /// The parts of this item's passive effects that have no rule yet, for the
     /// item information. Empty in a game without the relic rules.
     pub fn unsupported_relic_values(&self, id: u64) -> Vec<&str> {
@@ -748,6 +766,7 @@ impl World<'_> {
         let inter_ok = self.in_wave(gates::RELIC_INTERMITTENT_ACTIVATION);
         let emit_ok = self.in_wave(gates::RELIC_EMITTER);
         let immune_ok = self.in_wave(gates::RELIC_IMMUNE_EFFECTS);
+        let fire_flag_ok = self.in_wave(gates::ENCHANTMENT_FIRE_FIELD_IMMUNE);
         let move_ok = self.in_wave(gates::ENCHANTMENT_MOVE_COST);
         let clair_ok = self.in_wave(gates::ENCHANTMENT_CLAIRVOYANCE);
         let names: BTreeSet<&str> = passives
@@ -767,6 +786,10 @@ impl World<'_> {
                         && !(immune_ok
                             && *name == "immune_effects"
                             && !passive.immune_effects.is_empty())
+                        && !(fire_flag_ok
+                            && *name == "flags"
+                            && !passive.flags.is_empty()
+                            && passive.flags.iter().all(|f| f == "FIRE_FIELD_IMMUNE"))
                         && !(move_ok && *name == "MOVE_COST" && passive.bonus.has("MOVE_COST"))
                         && !(clair_ok && *name == "CLAIRVOYANCE" && passive.clairvoyance > 0)
                 })
@@ -1445,5 +1468,86 @@ mod tests {
             )
             .unwrap();
         assert_ne!(after, crate::DoseOutcome::Immune);
+    }
+
+    /// What: `FIRE_FIELD_IMMUNE` declared in `relic_data.passive_effects.flags`
+    /// blocks both `FieldKind::Fire` exposure and `FieldKind::FlameBurst`
+    /// contact damage in `ENCHANTMENT_FIRE_FIELD_IMMUNE`, clears `"flags"`
+    /// from `unsupported_relic_values` only when all flags on that passive are
+    /// supported, lifts immediately on drop, and leaves pre-gate `0.269.0`
+    /// saves unchanged.
+    /// Why: BN checks `has_enchantment_flag(ench_flag_FIRE_FIELD_IMMUNE)` for
+    /// fire fields instead of hardcoding `bio_heatsink` and `rm13_armor_on`.
+    /// How: hold a pure `FIRE_FIELD_IMMUNE` charm and a mixed-flag charm in
+    /// `Wave::of_release("0.269.0")` vs `Wave::CURRENT` on a burning tile.
+    #[test]
+    fn fire_field_immune_flag_protects_and_respects_wave() {
+        let mut rows = vec![
+            json!({"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]}),
+            json!({"type":"TOOL","id":"ember_charm","name":"ember charm","symbol":"]","weight":"100 g","volume":"100 ml",
+                   "relic_data":{"passive_effects":[{"conditions":["HELD"],"flags":["FIRE_FIELD_IMMUNE"]}]}}),
+            json!({"type":"TOOL","id":"mixed_charm","name":"mixed charm","symbol":"]","weight":"100 g","volume":"100 ml",
+                   "relic_data":{"passive_effects":[{"conditions":["HELD"],"flags":["FIRE_FIELD_IMMUNE","UNDERWATER_SIGHT"]}]}}),
+        ];
+        let fields: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../data/json/field_type.json")).unwrap();
+        for f in fields.as_array().unwrap() {
+            if matches!(
+                f["id"].as_str(),
+                Some("fd_fire" | "fd_flame_burst" | "fd_water" | "fd_cold_air2")
+            ) {
+                rows.push(f.clone());
+            }
+        }
+        let data = Catalog::from_json(&serde_json::Value::Array(rows).to_string()).unwrap();
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"fill_ter":"t_dirt"})).unwrap();
+        let make = |wave: Wave| {
+            let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.seed_combat(42);
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_mobility(2).unwrap();
+            w.enable_environment(crate::Calendar::default(), 4).unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.enable_radiation(0).unwrap();
+            w.enable_hazard_fields().unwrap();
+            let id = w
+                .give_starting_item(data.item_kind("ember_charm").unwrap())
+                .unwrap();
+            (w, id)
+        };
+
+        let (mut old, oid) = make(Wave::of_release("0.269.0").unwrap());
+        assert_eq!(old.unsupported_relic_values(oid), vec!["flags"]);
+        old.add_field(Point { x: 0, y: 0 }, crate::FieldKind::Fire, 3)
+            .unwrap();
+        assert_eq!(old.contact_intensity(crate::FieldKind::Fire), 3);
+        old.add_field(Point { x: 0, y: 0 }, crate::FieldKind::FlameBurst, 1)
+            .unwrap();
+        old.advance_time(100).unwrap();
+        assert!(old.damage_taken() > 0);
+
+        let (mut cur, cid) = make(Wave::CURRENT);
+        assert!(cur.unsupported_relic_values(cid).is_empty());
+        let mid = cur
+            .give_starting_item(data.item_kind("mixed_charm").unwrap())
+            .unwrap();
+        assert_eq!(cur.unsupported_relic_values(mid), vec!["flags"]);
+        cur.add_field(Point { x: 0, y: 0 }, crate::FieldKind::Fire, 3)
+            .unwrap();
+        assert_eq!(cur.contact_intensity(crate::FieldKind::Fire), 0);
+        cur.add_field(Point { x: 0, y: 0 }, crate::FieldKind::FlameBurst, 1)
+            .unwrap();
+        cur.advance_time(100).unwrap();
+        assert_eq!(cur.damage_taken(), 0);
+        cur.drop_item(cid, 1, Point { x: 0, y: 0 });
+        cur.drop_item(mid, 1, Point { x: 0, y: 0 });
+        assert_eq!(cur.contact_intensity(crate::FieldKind::Fire), 3);
+        cur.advance_time(100).unwrap();
+        assert!(cur.damage_taken() > 0);
     }
 }

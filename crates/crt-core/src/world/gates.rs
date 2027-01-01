@@ -365,6 +365,7 @@ pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hi
 pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
 pub const RELIC_EMITTER: u16 = 59; // BN enchantment emitter per-second field emission
 pub const RELIC_IMMUNE_EFFECTS: u16 = 62; // BN enchantment immune_effects timed effect immunity
+pub const ENCHANTMENT_FIRE_FIELD_IMMUNE: u16 = OPEN; // BN enchantment FIRE_FIELD_IMMUNE flag
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03

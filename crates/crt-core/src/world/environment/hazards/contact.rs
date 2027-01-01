@@ -303,7 +303,11 @@ impl World<'_> {
         let n = u16::from(level);
         let riding = self.in_vehicle();
         let inside = self.inside_vehicle();
-        let fire_proof = self.bionic_active("bio_heatsink") || self.wears_item("rm13_armor_on");
+        let fire_proof = if self.in_wave(gates::ENCHANTMENT_FIRE_FIELD_IMMUNE) {
+            self.has_enchantment_flag("FIRE_FIELD_IMMUNE")
+        } else {
+            self.bionic_active("bio_heatsink") || self.wears_item("rm13_armor_on")
+        };
         match kind {
             Sap if !riding => self.consume_field(self.player, Sap, 1),
             Sludge if !riding => {
