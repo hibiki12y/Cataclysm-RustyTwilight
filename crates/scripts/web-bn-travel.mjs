@@ -1,4 +1,4 @@
-// Exercise W without accepting a trip. This shares the English seed 42
+// Exercise W without accepting a trip. This shares the English Play Now
 // shelter with the pickup and wait checks, so take a fresh clock reading.
 import assert from 'node:assert/strict';
 import { chartSprites, waitFor } from './web-browser.mjs';

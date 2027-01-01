@@ -1,5 +1,5 @@
 // Changing a rule is recorded even when the clock stands still. Run this
-// after the seed 42 shelter checks that compare against the opening action.
+// after the shelter checks that compare against the opening action.
 import assert from 'node:assert/strict';
 import { waitFor } from './web-browser.mjs';
 

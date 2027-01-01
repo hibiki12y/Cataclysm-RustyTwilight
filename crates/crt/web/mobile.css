@@ -31,9 +31,11 @@ body:has(> .app-shell.has-mobile-controls) {
   bottom: var(--mobile-dock-h);
 }
 
-/* These menus have touch targets of their own. A floating pad would
-   cover menu entries, reply shortcuts and the examine filter. */
+/* Hide the floating pad only on panels with their own touch controls.
+   Direction prompts and menus that depend on arrow keys still need it. */
 .app-shell:has(~ :is(.overlay-menu, .overlay-actions):not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
+.viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
+.viewport-pane:has(> [data-nearby="true"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min),
 .viewport-pane:has(> [data-panel="examine"]:not([hidden]) > .examine-dialog) :is(.mobile-dpad, .mobile-dpad-min) {
   display: none;
@@ -217,11 +219,6 @@ body:has(> .app-shell.has-mobile-controls) {
   left: 8px;
 }
 
-/* The rule managers have touch controls in the table. A floating pad would cover them. */
-.viewport-pane:has(> :is([data-panel="pickup-rules"], [data-panel="safe_mode"])[data-frame="rules"]:not([hidden])) :is(.mobile-dpad, .mobile-dpad-min) {
-  display: none;
-}
-
 /* Lift D-pad clear of the route-bar / viewport-footer when visible. */
 .viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad,
 .viewport-pane:has(.viewport-footer:not([hidden])) .mobile-dpad-min {
@@ -347,6 +344,12 @@ body:has(> .app-shell.has-mobile-controls) {
      Keep the toolbar toggle reachable on the shortest phones. */
   .app-shell.has-mobile-controls .main-grid:has(.aim-actions, .adjacent-prompt) {
     grid-template-rows: minmax(0, 1fr) clamp(38px, 100% - 360px, var(--hud-height));
+  }
+
+  /* Keep a whole nearby item row visible above the scrolling commands.
+     Two rows of controls fit in landscape, three on a taller phone. */
+  .app-shell.has-mobile-controls [data-nearby="true"] .scenario-controls {
+    max-height: min(26dvh, 118px);
   }
 
   /* Keep the fixed utility strip above the mobile dock when expanded. */
