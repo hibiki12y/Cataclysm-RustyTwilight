@@ -197,6 +197,42 @@ impl ScenarioMap {
                 }
             }
         }
+        // When a regional mod such as desertpack replaces `default_oter`
+        // (`"field"` -> `"desert"`) and no matching `"field"` tile exists in
+        // the search area, start on `default_oter` instead of failing (#548).
+        let default_oter = source.sites.landscape().default_oter.clone();
+        if region_rules
+            && wave.reaches(crate::world::gates::W_START_DEFAULT_OTER_FALLBACK)
+            && default_oter != "field"
+            && location
+                .targets
+                .iter()
+                .any(|t| t.name == "field" && t.matching == crate::overmap::OterMatch::Type)
+        {
+            let fallback = TerrainTarget {
+                name: default_oter,
+                matching: crate::overmap::OterMatch::Type,
+            };
+            for &om in &order {
+                let grid = source.grid_excluding(
+                    data,
+                    seed,
+                    om,
+                    &[],
+                    region_rules,
+                    codex_links,
+                    codex_w2_b1,
+                    codex_w2_b2,
+                );
+                let mut candidates = grid.matching(std::slice::from_ref(&fallback));
+                candidates.retain(usable);
+                filter_start_candidates(&grid, &fallback, skip_roof, &mut candidates);
+                if !candidates.is_empty() {
+                    let selected = candidates[rng.index(candidates.len())];
+                    return choose(grid, selected);
+                }
+            }
+        }
         bail!("no matching starting terrain for {:?}", location.targets)
     }
 }
@@ -291,6 +327,45 @@ mod tests {
         let roof_plan =
             ScenarioMap::find_for_wave(data, 42, roof, false, crate::Wave::CURRENT, true)?;
         assert!(roof_plan.label(roof_plan.start).unwrap().contains("_roof"));
+        Ok(())
+    }
+
+    /// What: `sloc_field` falls back to regional `default_oter` (`"desert"`)
+    /// when a mod stack like `innawoods` + `desertpack` has no `"field"` tiles
+    /// (#548). Why: `desertpack` overrides `default_oter: "desert"` while
+    /// `innawoods` keeps only `sloc_field` for `wilderness`, causing HTTP 422.
+    /// How: load `bn,exotic_ammo,innawoods,CheesyInnaWoodFixes,desertpack` and
+    /// compare `Wave::of_release("0.270.0")` (fails) with `Wave::CURRENT`.
+    #[test]
+    fn field_start_falls_back_to_desert_default_oter_and_respects_wave() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let index = crate::mods::ModIndex::discover(&root)?;
+        let data = index
+            .resolve_existing(&[
+                "bn",
+                "exotic_ammo",
+                "innawoods",
+                "CheesyInnaWoodFixes",
+                "desertpack",
+            ])?
+            .load_for_mission()?;
+        let characters = data.character_catalog()?;
+        let field = characters.start_location("sloc_field").unwrap();
+        let pre = ScenarioMap::find_for_wave(
+            &data,
+            112,
+            field,
+            false,
+            crate::Wave::of_release("0.270.0").unwrap(),
+            true,
+        );
+        assert!(
+            pre.is_err(),
+            "expected pre-gate wave to fail missing field terrain"
+        );
+        let cur = ScenarioMap::find_for_wave(&data, 112, field, false, crate::Wave::CURRENT, true)?;
+        assert_eq!(cur.start[2], 0);
+        assert_eq!(cur.label(cur.start), Some("desert"));
         Ok(())
     }
 }
