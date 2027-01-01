@@ -69,9 +69,10 @@
 // Release 0.266.0 ended at d8596d8fab9f7fdc3ea67ce9bafea9e4eb6aa7ab.
 // Release 0.267.0 ended at e5049f07421917f9e9aa0881d44921e575741398.
 // Release 0.268.0 ended at 73671713fd87c71b7d1c68a568db0d568d12026d.
+// Release 0.269.0 ended at ebda55f9a764bd105492d5590de7bd14444d96bf.
 
 /// The wave that the next release opens.
-pub const OPEN: u16 = 62;
+pub const OPEN: u16 = 63;
 
 pub const ANIMAL_BREEDING: u16 = 3; // A02
 pub const BOOK_CHAPTERS: u16 = 27; // track remaining book chapters and halve fun when finished (#229)
@@ -356,7 +357,7 @@ pub const POSTURE_MOVES: u16 = 3; // avatar::set_movement_mode
 pub const RELIC_HIT_EFFECTS: u16 = 33; // #322 enchantment hit_you_effect and hit_me_effect triggers
 pub const RELIC_INTERMITTENT_ACTIVATION: u16 = 56; // BN enchantment intermittent_activation periodic spells
 pub const RELIC_EMITTER: u16 = 59; // BN enchantment emitter per-second field emission
-pub const RELIC_IMMUNE_EFFECTS: u16 = OPEN; // BN enchantment immune_effects timed effect immunity
+pub const RELIC_IMMUNE_EFFECTS: u16 = 62; // BN enchantment immune_effects timed effect immunity
 pub const ROBOT_AMMO_OVERFLOW: u16 = 3; // A03
 pub const ROBOT_CONTAINED_ITEMS: u16 = 3; // A04
 pub const ROBOT_DEPLOY: u16 = 3; // A03
@@ -543,7 +544,7 @@ pub const W_PORTAL: u16 = 5; // iexamine::dimensional_portal
 pub const W_PORTAL_SPENT_FUSE: u16 = 52; // drop consumed portal bomb fuse immediately (#367)
 pub const W_SHARED_VARIABLES: u16 = 4; // talk_effect_t, of missions too
 pub const W_NECROPOLIS_CLEARANCE: u16 = 55; // CPT/SFC clearance works in standard games too (#482)
-pub const W_RESCUE_CARRIER: u16 = OPEN; // track fresh-campaign rescued animals in physical carriers (#332)
+pub const W_RESCUE_CARRIER: u16 = 62; // track fresh-campaign rescued animals in physical carriers (#332)
 pub const W_WASH_HEAT: u16 = 4; // plumbing.finish_wash, set_part_temp_btu
 pub const W_TEMPLE: u16 = 3; // W02, W21
 pub const W_TRIFFID_HEART_COLLAPSE: u16 = 54; // schedule RootsDie 10m after killing triffid heart (#485)
