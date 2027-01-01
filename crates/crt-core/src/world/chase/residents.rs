@@ -39,6 +39,16 @@ impl World<'_> {
         if Self::between_monsters(attack) {
             return false;
         }
+        // Trap hits attributed to the player against distant monsters or
+        // non-following residents do not attack the survivor (#541).
+        if self.in_wave(gates::COMBAT_REMOTE_TRAP_HALT)
+            && attack.source == crate::AttackSource::Trap
+            && !matches!(attack.defender, Combatant::Player)
+            && attack.aimed_mount.is_none()
+            && !matches!(attack.defender, Combatant::Resident(id) if self.npc(id).is_some_and(|n| n.duty == Duty::Follow))
+        {
+            return false;
+        }
         if !self.residents_hunted() || !Self::resident_only(attack) {
             return true;
         }
@@ -406,5 +416,58 @@ mod tests {
         turret.zombies[1].hp = 50;
         assert_eq!(turret.monster_quarry(0), None);
         assert!(!turret.may_be_hunted(&turret.zombies[1]));
+    }
+
+    /// What: a trap hit attributed to the player against a monster does not
+    /// trigger `survivor_fought()` on the current wave, while trap hits on the
+    /// survivor still halt work and pre-gate `0.266.0` keeps legacy behavior
+    /// (#541).
+    /// Why: a monster triggering a pit trap 104 tiles away interrupted bank
+    /// safe cracking with "You were attacked by zombie!".
+    /// How: test `concerns_survivor` directly with `AttackSource::Trap` on
+    /// `Monster`, `Player`, and `Wave::of_release("0.266.0")`.
+    #[test]
+    fn remote_trap_hit_on_monster_does_not_halt_survivor() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","color":"white","move_cost":2}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let make = |wave: Wave| {
+            let mut w = World::new(spec.build(&data).unwrap(), at(0, 0)).unwrap();
+            w.enable_wave(wave).unwrap();
+            w
+        };
+        let trap_report = |defender: Combatant| AttackReport {
+            effects: Vec::new(),
+            source: crate::AttackSource::Trap,
+            technique: None,
+            trajectory: None,
+            aimed_mount: None,
+            weapon_attack: None,
+            spell: None,
+            block: None,
+            attacker: Combatant::Player,
+            unseen_attacker: false,
+            defender,
+            result: crate::HitResult::Hit,
+            part: None,
+            attack_roll: 0,
+            dodge_roll: 0,
+            retaliation: false,
+            mutation: None,
+            damage: Vec::new(),
+        };
+        let w = make(Wave::CURRENT);
+        let mon = || Combatant::Monster("mon_zombie_gasbag_crawler".to_owned());
+        assert!(!w.concerns_survivor(&trap_report(mon())));
+        assert!(w.concerns_survivor(&trap_report(Combatant::Player)));
+
+        let old = make(Wave::of_release("0.266.0").unwrap());
+        assert!(old.concerns_survivor(&trap_report(mon())));
     }
 }

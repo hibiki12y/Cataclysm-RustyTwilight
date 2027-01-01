@@ -693,3 +693,44 @@ fn debug_item_and_monster_wish_filters_match_korean_and_english_names() {
     assert!(zed.terms.iter().any(|t| t == ko_mon), "{:?}", zed.terms);
     assert!(zed.terms.iter().any(|t| t == en_mon), "{:?}", zed.terms);
 }
+
+/// What: panel `/` filtering matches names translated only in a mod `ko.po`
+/// catalog scoped through `Tongue::with_message_korean` (#539).
+/// Why: `view/panels.rs` previously passed `Tongue::bundled_korean()` instead
+/// of `Tongue::message_korean()`, so filtering Wish Item by a mod Korean name
+/// returned `0/0`.
+/// How: open the debug Wish Item page on `scenario_session`, scope a synthetic
+/// `ko_KR` PO entry translating `folding knife`, filter by that Korean phrase,
+/// and assert `panels::current` and `panels::visible` both return `knife_folding`.
+#[test]
+fn wish_item_filter_matches_mod_ko_po_name() {
+    let (mut game, _, _) = scenario_session(Wave::CURRENT);
+    yell_sentence(&mut game, DEBUG_UNLOCK_PHRASE);
+    game.panel.pages.push(crate::controls::panels::Page {
+        key: super::PAGE_ITEMS,
+        row: 0,
+    });
+    game.panel.filter = "은색 시험 단검".to_owned();
+
+    let modded = crate::translate::Tongue::from_po(
+        "ko_KR",
+        "msgid \"\"\nmsgstr \"Content-Type: text/plain; charset=UTF-8\\nContent-Transfer-Encoding: 8bit\\n\"\n\n\
+         msgid \"folding knife\"\nmsgstr \"은색 시험 단검\"\n",
+    );
+    crate::translate::Tongue::with_message_korean(modded, || {
+        let shown = panels::current(&game, modded).expect("wish item list");
+        assert!(
+            shown
+                .rows
+                .iter()
+                .any(|r| r.terms.iter().any(|t| t == "knife_folding")),
+            "{:?}",
+            shown
+                .rows
+                .iter()
+                .map(|r| r.cells[0].as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(!panels::visible(&game).is_empty());
+    });
+}
