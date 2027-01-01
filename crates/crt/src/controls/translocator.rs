@@ -365,6 +365,24 @@ mod tests {
         assert_eq!(replayed.commands(), recorded);
     }
 
+    /// BN's fake local gateway opens the same travel list as examining
+    /// the furniture. A nearby gate works without learning a spell.
+    #[test]
+    fn the_local_gateway_uses_the_registered_destination() {
+        let mut game = game(Wave::CURRENT, &[], FAR_SIDE);
+        let world = &mut game.mission.world;
+        let kind = data().item_kind("translocation_caster").unwrap();
+        let gateway = world.give_starting_item(kind).unwrap();
+        world.register_translocator(FAR, "far").unwrap();
+        let before = world.mana();
+        game.activate_item(gateway).unwrap();
+        assert_eq!(game.panel().unwrap().id, ID);
+        game.choose(ID, TRAVEL, Deed::Act('.')).unwrap();
+        assert_eq!(game.mission.world.player(), FAR);
+        assert_eq!(game.mission.world.mana(), before);
+        assert_eq!(game.mission.world.known_spells().count(), 0);
+    }
+
     /// The translocation spell opens the list of gates from the powers screen
     /// and takes the survivor there. Without a gate it says why and costs
     /// nothing.

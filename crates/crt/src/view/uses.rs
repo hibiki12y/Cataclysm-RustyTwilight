@@ -134,6 +134,11 @@ const QUALITIES: &[(&str, &str, &str)] =
 
 /// How BN asks for the square of a use.
 const QUESTIONS: &[(&str, &str, &str)] = &[
+    (
+        "cast_spell",
+        "주문을 어디에 시전합니까?",
+        "Cast spell where?",
+    ),
     ("firestarter", "어디를 밝힙니까?", "Light where?"),
     ("deploy_furn", "어디에 설치합니까?", "Deploy where?"),
     ("inscribe", "어디에 씁니까?", "Write where?"),

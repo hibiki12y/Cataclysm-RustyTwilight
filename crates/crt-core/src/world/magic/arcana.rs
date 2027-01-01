@@ -5,7 +5,8 @@ use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
     pub fn arcana_enabled(&self) -> bool {
-        self.magic_enabled() && self.map.catalog().arcana_enabled()
+        self.magic_enabled()
+            && (self.map.catalog().arcana_enabled() || self.standalone_item_spells())
     }
 
     pub fn companion_spells(&self, id: u32) -> &[SpellStatus] {

@@ -186,6 +186,12 @@ impl World<'_> {
                         continue;
                     }
                     if self.mutation_progression() {
+                        if self.in_wave(gates::ITEMS_SPELL_TARGETS) {
+                            self.marloss_mutation(crate::world::mutations::MarlossOp::Spell(
+                                spell.id.clone(),
+                            ));
+                            continue;
+                        }
                         match mode {
                             RiteMutation::Random => self.mutate_by_spell(Some("ANY"), None, false),
                             RiteMutation::Trait(id) => self.mutate_by_spell(None, Some(id), false),

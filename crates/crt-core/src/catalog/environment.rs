@@ -325,6 +325,7 @@ impl Default for Climate {
             types: BTreeMap::new(),
             fields: FieldKind::ALL
                 .iter()
+                .chain(FieldKind::MOD_FIELDS)
                 .map(|&k| (k, FieldRules::defaults(k)))
                 .collect(),
         }
@@ -369,7 +370,7 @@ impl Climate {
                     .insert(id.into(), forecast::Condition::read(row)?);
             }
             "field_type" => {
-                if let Some(key) = FieldKind::from_id(id) {
+                if let Some(key) = FieldKind::spell_field(id) {
                     self.fields
                         .get_mut(&key)
                         .expect("known field")

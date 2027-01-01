@@ -3,6 +3,8 @@
 //! The spells of the pack keep their definitions and their fingerprint, so an
 //! older campaign never notices this roster. A spell that needs a later rule
 //! is resolved here a second time, next to its old and unplayable entry.
+mod items;
+
 use super::{progression::Expansion, Catalog, Scale, Spell, SpellEffect};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -89,7 +91,7 @@ impl Rite {
     }
 
     /// `None` means that the spell has another kind of effect.
-    fn read(data: &Catalog, spell: &Spell) -> Result<Option<Self>> {
+    fn read(data: &Catalog, spell: &Spell, item: bool) -> Result<Option<Self>> {
         let row = &spell.original;
         let subject = row["effect_str"].as_str().unwrap_or("");
         let own = spell.targets.contains("self");
@@ -148,7 +150,8 @@ impl Rite {
             }
             "mutate" => {
                 ensure!(
-                    powers.iter().all(|n| (1..=10_000).contains(n)),
+                    // Some Arcana items exceed the die. BN compares the roll to the raw power.
+                    powers.iter().all(|n| *n > 0 && (item || *n <= 10_000)),
                     "the chance to mutate is 1 to 10000"
                 );
                 Self::Mutate(if subject.is_empty() {
@@ -199,6 +202,7 @@ struct Later {
 /// Everything here is derived from the pack, so none of it is saved.
 #[derive(Debug, Default)]
 pub(super) struct Roster {
+    devices: bool,
     spells: BTreeMap<String, Later>,
     rites: BTreeMap<String, Rite>,
     faults: BTreeMap<String, String>,
@@ -236,7 +240,7 @@ impl Roster {
     pub(super) fn new(data: &Catalog, spells: &Spells, pack: &Expansion<'_>) -> Self {
         let mut roster = Self::default();
         for (id, spell) in spells {
-            let result = Rite::read(data, spell).and_then(|rite| match rite {
+            let result = Rite::read(data, spell, false).and_then(|rite| match rite {
                 Some(rite) => roster.add_rite(spell, pack, rite),
                 None => roster.add_spell(spells, spell, pack),
             });

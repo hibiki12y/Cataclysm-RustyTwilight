@@ -1475,6 +1475,13 @@ impl Sources {
                 return Ok(());
             }
             "bionic" => return self.implants.add(text),
+            "ter_furn_transform" if self.layer > 0 => {
+                let row = serde_json::from_str(text)?;
+                if let Ok(id) = optional::id(&row) {
+                    self.magic.item_transforms.insert(id.to_owned(), row);
+                }
+                return Ok(());
+            }
             "SPELL" => {
                 let s = Spell::read(&serde_json::from_str(text)?)?;
                 self.magic.spells.insert(s.id.clone(), s);
