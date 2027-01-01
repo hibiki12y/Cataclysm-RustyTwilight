@@ -90,6 +90,7 @@ fn invis_flags(world: &World<'_>, now: u64) -> u8 {
         | (u8::from(world.has_spell_effect("invisibility")) << 1)
         | (u8::from(world.artifact_invisible()) << 2)
         | (u8::from(world.bionic_active("bio_cloak")) << 3)
+        | (u8::from(world.effect_invisible()) << 4)
 }
 
 fn actor_sight_flags(world: &World<'_>, index: usize, now: u64) -> u8 {

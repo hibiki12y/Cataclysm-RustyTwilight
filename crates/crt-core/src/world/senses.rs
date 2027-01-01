@@ -2124,6 +2124,7 @@ impl World<'_> {
             && !self.has_spell_effect("invisibility")
             && !self.artifact_invisible()
             && !self.bionic_active("bio_cloak")
+            && !self.effect_invisible()
             && self.sees_actor_with(actor, target, self.survivor_visibility(), pass, now)
     }
 
@@ -2147,7 +2148,8 @@ impl World<'_> {
             && (self.native_invisible_at(self.elapsed_moves) != 0
                 || self.has_spell_effect("invisibility")
                 || self.artifact_invisible()
-                || self.bionic_active("bio_cloak"))
+                || self.bionic_active("bio_cloak")
+                || self.effect_invisible())
         {
             return false;
         }
