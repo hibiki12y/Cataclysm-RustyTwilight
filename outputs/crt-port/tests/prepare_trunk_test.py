@@ -131,11 +131,18 @@ pub use world::{community_alias, DebugAlias, ItemAlias, MapAlias, NeedsAlias, Se
 
     def test_a_run_after_a_release_keeps_its_numbers(self):
         """A cut writes numbers for merged packages, and authors fill the planned files."""
-        gate = re.search(r"^pub const (\w+): u16 = OPEN;", self.read(GATES), re.M)[1]
-        self.edit(GATES, "pub const OPEN: u16 = 3;", "pub const OPEN: u16 = 4;")
-        self.edit(GATES, f"pub const {gate}: u16 = OPEN;", f"pub const {gate}: u16 = 3;")
-        self.edit(RULES, '    ("0.210.0", 3),\n', '    ("0.210.0", 3),\n    ("0.211.0", 4),\n')
-        self.edit("Cargo.toml", 'version = "0.210.0"', 'version = "0.211.0"')
+        # A release can have no new rules. Give the test its own pending package.
+        plan = json.loads(self.plan.read_text())
+        plan["packages"]["test-cut"] = {"status": "todo", "needs": [], "items": [], "new_files": []}
+        self.plan.write_text(json.dumps(plan))
+        self.prepare()
+        wave = int(re.search(r"^pub const OPEN: u16 = (\d+);", self.read(GATES), re.M)[1])
+        minor = int(re.search(r'^version = "0\.(\d+)\.0"$', self.read("Cargo.toml"), re.M)[1])
+        self.edit(GATES, f"pub const OPEN: u16 = {wave};", f"pub const OPEN: u16 = {wave + 1};")
+        self.edit(GATES, "pub const TEST_CUT: u16 = OPEN;", f"pub const TEST_CUT: u16 = {wave};")
+        row = f'    ("0.{minor}.0", {wave}),\n'
+        self.edit(RULES, row, row + f'    ("0.{minor + 1}.0", {wave + 1}),\n')
+        self.edit("Cargo.toml", f'version = "0.{minor}.0"', f'version = "0.{minor + 1}.0"')
         before = self.git("diff")
         self.assertIn(" 0 files written", self.prepare().stdout)
         self.assertEqual(self.git("diff"), before)
@@ -159,11 +166,13 @@ pub use world::{community_alias, DebugAlias, ItemAlias, MapAlias, NeedsAlias, Se
         self.assertEqual(len(changed), 5, changed)
 
     def test_an_error_writes_nothing(self):
-        self.edit("Cargo.toml", 'version = "0.210.0"', 'version = "0.208.5"')
-        self.edit(RULES, '    ("0.210.0", 3),\n', "")
+        # Force the historical upgrade path with an invalid predecessor.
+        self.edit(RULES, '    ("0.210.0", 3),\n', '    ("0.208.5", 3),\n')
         (self.root / GATES).unlink()
         before = self.git("status", "--short")
-        self.assertNotEqual(self.prepare(check=False).returncode, 0)
+        done = self.prepare(check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("the last release is not 0.209.0 with wave 2", done.stdout)
         self.assertEqual(self.git("status", "--short"), before)
 
     def test_only_lists_are_merged_line_by_line(self):
