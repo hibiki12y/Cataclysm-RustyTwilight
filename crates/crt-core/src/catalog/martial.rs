@@ -89,6 +89,10 @@ pub struct Technique {
     pub name: String,
     #[serde(skip)]
     pub name_context: Option<String>,
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub description_context: Option<String>,
     pub id: String,
     pub melee: u8,
     pub unarmed: u8,
@@ -166,6 +170,7 @@ impl Technique {
             .unwrap_or(id)
             .to_owned();
         let name_context = raw_name["ctxt"].as_str().map(str::to_owned);
+        let description = &row["description"];
         let mut t = Self {
             known_requirements: !flag("strictly_unarmed")
                 && row.get("req_flags").is_none()
@@ -174,6 +179,13 @@ impl Technique {
             selection: TechniqueSelection::read(row)?,
             name,
             name_context,
+            description: description
+                .as_str()
+                .or_else(|| description["str"].as_str())
+                .or_else(|| description["str_sp"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            description_context: description["ctxt"].as_str().map(str::to_owned),
             effects: TechniqueEffects {
                 area,
                 stun: u8::try_from(row["stun_dur"].as_u64().unwrap_or(0))?,
