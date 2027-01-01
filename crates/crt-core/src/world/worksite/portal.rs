@@ -56,7 +56,7 @@ fn gone() -> Words {
 
 /// Every kind of bomb that the survivor has can be chosen. Without one the
 /// line stays and says what is missing.
-pub(super) const CLOSE: Job = Job {
+pub(in crate::world) const CLOSE: Job = Job {
     id: "portal_close",
     wave: gates::W_PORTAL,
     name: ("이곳에서 닫는다", "Close from here"),
@@ -81,22 +81,22 @@ pub(super) const CLOSE: Job = Job {
     },
     plan: |world, order| {
         site(world, order.worker, &order.target).ok_or_else(gone)?;
-        match world.portal_bombs().iter().any(|bomb| bomb.1 == order.pick) {
-            true => Ok(Plan::default()),
-            false => Err(Words::new(
-                "소형핵을 필요로 합니다",
-                "Requires a nuclear explosive",
-            )),
-        }
+        let mut matching = world.portal_bombs_of(&order.pick);
+        let (used, _) = matching
+            .next()
+            .ok_or_else(|| Words::new("소형핵을 필요로 합니다", "Requires a nuclear explosive"))?;
+        Ok(Plan {
+            moves: 0,
+            note: world.portal_fuses(used, matching.map(|(id, _)| id)),
+        })
     },
     finish: |world, work| {
         let at = site(world, work.order.worker, &work.order.target).context("no portal")?;
-        let (id, kind, name) = world
-            .portal_bombs()
-            .into_iter()
-            .find(|(_, id, _)| *id == work.order.pick)
+        let (id, name) = world
+            .portal_bombs_of(&work.order.pick)
+            .next()
             .context("no bomb for the portal")?;
-        let said = bomb_throw_words(kind, name);
+        let said = bomb_throw_words(&work.order.pick, name);
         world.dismiss_item(id);
         if world.in_wave(gates::W_PORTAL_SPENT_FUSE) {
             world.tend_fuses();
@@ -196,6 +196,39 @@ impl World<'_> {
         }
         found.sort_unstable();
         found
+    }
+
+    /// The saved choice names a kind. Its first physical copy in id order
+    /// is the one both the menu and the throw must use.
+    pub(in crate::world) fn portal_bombs_of<'a>(
+        &'a self,
+        kind: &'a str,
+    ) -> impl Iterator<Item = (u64, &'a str)> + 'a {
+        self.portal_bombs()
+            .into_iter()
+            .filter_map(move |(id, item, name)| (item == kind).then_some((id, name)))
+    }
+
+    fn portal_fuses(&self, used: u64, spares: impl Iterator<Item = u64>) -> Option<Words> {
+        if !self.fuse_burning(used) {
+            return None;
+        }
+        // Compare deadlines before rounding to the inventory's whole seconds.
+        let (_, next) = spares
+            .filter_map(|id| {
+                let live = self
+                    .active_explosives()
+                    .iter()
+                    .find(|b| b.item == Some(id))?;
+                Some((live.detonate_at, id))
+            })
+            .min()?;
+        let taken = self.charge_stats(used)?.fuse;
+        let left = self.charge_stats(next)?.fuse;
+        Some(Words::new(
+            format!("사용 #{used} ({taken}s)   다음 폭발 #{next} ({left}s)"),
+            format!("Use #{used} ({taken}s)   Next blast #{next} ({left}s)"),
+        ))
     }
 
     fn close_portal(&mut self, at: Point, sacrificed: bool) -> Result<()> {

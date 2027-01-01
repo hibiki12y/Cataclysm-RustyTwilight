@@ -143,3 +143,40 @@ fn a_sacrifice_wins_and_ends_the_game() {
     game.initial = start;
     assert_replays(&game);
 }
+
+/// Direct examination must warn about the same two fuses as nearby work.
+/// Arm two copies in a shelter and reload the one-row choice before Enter.
+#[test]
+fn portal_examination_previews_both_timers() {
+    let (mut game, _) = beside_portal();
+    let used = give(&mut game, "mininuke");
+    let spare = give(&mut game, "mininuke");
+    let world = &mut game.mission.world;
+    world.use_item_timed(used, 0, 15).unwrap();
+    world.use_item_timed(spare, 0, 2).unwrap();
+    let mut table = Table::new(&game);
+    table.done(
+        Command::Action {
+            id: "examine_manual".into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Right, &mut game);
+    table.press(Input::Char('e'), &mut game);
+    let list = current(&game, Language::En).unwrap();
+    assert_eq!(list.rows.len(), 1);
+    let detail = &list.rows[0].detail;
+    assert!(detail.contains(&format!("Use #{used} (16s)")), "{detail}");
+    assert!(
+        detail.contains(&format!("Next blast #{spare} (3s)")),
+        "{detail}"
+    );
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "armed portal choice");
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mission.world.active_explosives().len(), 2);
+    table.press(Input::Enter, &mut copy);
+    assert!(copy.mission.world.victory().is_some());
+    assert_eq!(copy.mission.world.charge_stats(spare).unwrap().fuse, 3);
+    assert!(copy.mission.world.instance(used).is_none());
+}

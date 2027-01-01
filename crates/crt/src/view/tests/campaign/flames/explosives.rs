@@ -241,3 +241,122 @@ fn a_bomb_is_heard_and_names_its_victims() {
     assert!(cues.iter().any(|cue| cue.id == "explosion"), "{cues:?}");
     assert!(cues.iter().all(|cue| cue.id != "fire_gun"), "{cues:?}");
 }
+
+fn portal_pack(held: u16, packed: &[u16]) -> Session<'static> {
+    let armed = |time: u16| json!({"typeid":"mininuke_act","active":true,"charges":time-1});
+    let pack = if packed.len() > 1 {
+        "backpack_hiking"
+    } else {
+        "rucksack"
+    };
+    let mut game = super::super::open_vessel::survivor(
+        json!({"str_max":20, "worn":[{"typeid":pack}], "weapon":armed(held),
+            "inv":packed.iter().copied().map(armed).collect::<Vec<_>>()}),
+        json!([]),
+    );
+    let world = &mut game.mission.world;
+    let zone = world.active_zone().to_owned();
+    let at = world.player().neighbor(crt_core::Direction::East).unwrap();
+    world
+        .place_test_terrain(&zone, at, "t_dimensional_portal")
+        .unwrap();
+    game
+}
+
+fn portal_preview(game: &Session, used: u16, next: u64, left: u16) {
+    let translated = |id, name| {
+        crate::translate::Tongue::from_po(
+            id,
+            &format!(
+                r#"msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "mininuke (armed)"
+msgid_plural "mininukes (armed)"
+msgstr[0] "{name}"
+"#
+            ),
+        )
+    };
+    for (lang, name) in [
+        (Language::En, "mininuke (armed)"),
+        (Language::Ko, "소형 핵폭탄 (작동 중)"),
+        (translated("ko_KR", "작동하는 소형핵"), "작동하는 소형핵"),
+        (
+            translated("ja_JP", "小型核爆弾（作動中）"),
+            "小型核爆弾（作動中）",
+        ),
+    ] {
+        let list = crate::view::panels::current(game, lang).unwrap();
+        let row = list.rows.iter().find(|r| r.selected).unwrap();
+        let used = format!("{} #2 ({used}s)", lang.text("사용", "Use"));
+        let left = format!("{} #{next} ({left}s)", lang.text("다음 폭발", "Next blast"));
+        assert!(
+            row.detail.contains(&used) && row.detail.contains(&left),
+            "{row:?}"
+        );
+        assert!(row.cells[0].contains(name), "{row:?}");
+        assert_eq!(
+            list.rows
+                .iter()
+                .filter(|r| r.cells[0] == row.cells[0])
+                .count(),
+            1
+        );
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = sized_frame(game, lang, cols, rows);
+            assert!(frame.contains(&used) && frame.contains(&left), "{frame}");
+        }
+    }
+}
+
+/// A portal consumes the first physical charge, even if its spare goes off
+/// sooner. Swap the two timers, cancel, then confirm from a saved work menu.
+#[test]
+fn portal_previews_the_consumed_and_remaining_fuses() {
+    use super::super::open_vessel::{press, reloaded};
+    for (held, packed) in [(16, 3), (3, 16)] {
+        let mut game = portal_pack(held, &[packed]);
+        let state =
+            |game: &Session| serde_json::to_vec(&game.mission.world.snapshot().unwrap()).unwrap();
+        let before = state(&game);
+        assert_eq!(game.mission.world.weapon_instance(), Some(2));
+        press(&mut game, "'");
+        portal_preview(&game, held, 3, packed);
+        let mut resumed = reloaded(&game);
+        portal_preview(&resumed, held, 3, packed);
+        press(&mut game, "\u{1b}");
+        assert_eq!(state(&game), before);
+        assert!(game.commands().is_empty());
+        press(&mut resumed, "\n");
+        let resumed = reloaded(&resumed);
+        let world = &resumed.mission.world;
+        assert!(world.victory().is_some());
+        assert!(world.instance(2).is_none());
+        assert_eq!(world.active_explosives().len(), 1);
+        assert_eq!(world.active_explosives()[0].item, Some(3));
+        assert_eq!(world.charge_stats(3).unwrap().fuse, packed);
+        assert_eq!(world.elapsed_moves(), 0);
+    }
+}
+
+/// Receiving a third armed copy cannot hide a shorter timer behind the
+/// second. Wait one turn before comparing the work preview with the save.
+#[test]
+fn portal_previews_the_earliest_of_two_spares() {
+    use super::super::open_vessel::press;
+    let mut game = portal_pack(16, &[10, 3]);
+    press(&mut game, ".'");
+    portal_preview(&game, 15, 4, 2);
+    let mut resumed = reload(&game);
+    press(&mut game, "\u{1b}");
+    assert_eq!(game.mission.world.active_explosives().len(), 3);
+    press(&mut resumed, "\n");
+    let world = &resumed.mission.world;
+    assert!(world.victory().is_some());
+    assert_eq!(world.charge_stats(3).unwrap().fuse, 9);
+    assert_eq!(world.charge_stats(4).unwrap().fuse, 2);
+}

@@ -313,6 +313,16 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// The physical item named by a choice, if the job selects a particular
+    /// copy for the player. Keep the id out of the saved order and row key.
+    pub fn label_item(&self, world: &World<'_>) -> Option<u64> {
+        if self.job.id != worksite::portal::CLOSE.id {
+            return None;
+        }
+        let (id, _) = world.portal_bombs_of(&self.order.pick).next()?;
+        world.fuse_burning(id).then_some(id)
+    }
+
     /// A row id for a list. It depends on the job, the target, the choice and
     /// the tool alone, so a replay finds the line again. JSON clients read it
     /// without loss.
