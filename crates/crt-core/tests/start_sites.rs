@@ -300,14 +300,38 @@ fn all_projected_starts_are_reachable_and_restorable() {
     }
 }
 
+/// The lake special occupies three sectors. Check every cell of each
+/// seed 42 projection so a missing section cannot leave the ship on land.
+#[test]
+fn the_floating_cargo_ship_has_three_deep_water_sectors() {
+    let (data, maps, _) = checkout();
+    for id in [
+        "floating_cargo_ship_a",
+        "floating_cargo_ship_b",
+        "floating_cargo_ship_c",
+    ] {
+        let water = maps.build_start(data, id, 42).unwrap();
+        for y in 0..SECTOR_SIZE {
+            for x in 0..SECTOR_SIZE {
+                assert_eq!(
+                    water.map.at(point(x, y)).unwrap().terrain.id,
+                    "t_water_dp",
+                    "{id} ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
 /// Exercise all weighted map ids at one fixed seed to catch invalid palette fixtures,
 /// missing child tiles and placements leaking beyond a 24 × 24 footprint.
 #[test]
 #[ignore = "extended scenario map index check"]
 fn projected_mapgen_id_sweep() {
     let (data, maps, _) = checkout();
-    assert_eq!(maps.start_ids(data).count(), 5661);
-    for id in maps.start_ids(data) {
+    let ids: Vec<_> = maps.start_ids(data).collect();
+    assert_eq!(ids.len(), 5664);
+    for id in ids {
         let map = maps
             .build_start(data, id, 42)
             .unwrap_or_else(|e| panic!("{id}: {e:#}"));

@@ -102,6 +102,8 @@
   Check both converted calibers and the base gun. Keep the invalid-magazine rejection.
   Match cargo to a mount on the same deck. Verify that stowing puts liquid
   ammunition in the right tank. Compare a catalog from before the cargo ship.
+  After adding mapgen records, compare the projected IDs with the earlier
+  catalog and run `projected_mapgen_id_sweep` with `--ignored`.
   For shared map palettes, compare every rotation of an unchanged floor with
   the prior release. Only the floors using a repaired room should need its gate.
 - Exercise gateway changes with disposable certificates and two independent saves. Check
