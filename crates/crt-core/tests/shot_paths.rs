@@ -130,3 +130,81 @@ fn fire_cone_hits_multiple_creatures_and_restores() {
     copy.restore_snapshot(&snap, |_| anyhow::bail!("no zone"))
         .unwrap();
 }
+
+/// A bat at STR 9, DEX 11 and throw 3 costs 90 moves in BN. Check the
+/// card, aim and the paid action across a save, including the old 99 moves.
+#[test]
+fn throwing_a_bat_spends_the_moves_on_the_card() {
+    use crt_core::{character::CharacterProfile, Action, Outcome, Survivor};
+    let data = catalog();
+    let target = Point { x: 3, y: 1 };
+    let previous = Wave::of_release("0.284.0").unwrap();
+    for (wave, skill, deft, damage, moves, stamina_cost) in [
+        (Wave::CURRENT, 3, false, 36, 90, 117),
+        (Wave::CURRENT, 3, true, 36, 81, 117),
+        (Wave::CURRENT, 10, false, 47, 71, 110),
+        (previous, 3, false, 44, 99, 117),
+        (previous, 3, true, 44, 99, 117),
+        (Wave::of_release("0.209.0").unwrap(), 3, false, 32, 99, 120),
+    ] {
+        let build = || {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": vec!["....."; 3], "fill_ter": "t_floor"
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            let survivor = Survivor {
+                strength: 9,
+                dexterity: 11,
+                ..Survivor::new(&data)
+            };
+            w.set_survivor(survivor).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.seed_combat(42);
+            let mut profile = CharacterProfile::valley(survivor, 0);
+            profile.stats.perception = 9;
+            profile.skills.insert("throw".into(), skill);
+            w.enable_training(&profile).unwrap();
+            if deft {
+                w.enable_mutations(&["DEFT"]).unwrap();
+            }
+            let id = w
+                .give_starting_item(data.item_kind("bat").unwrap())
+                .unwrap();
+            (w, id)
+        };
+        let (mut world, id) = build();
+        let before = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
+        let (mut loaded, _) = build();
+        loaded
+            .restore_snapshot(
+                &serde_json::from_slice(&before).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        for w in [&mut world, &mut loaded] {
+            let preview = w.throw_preview(id, target).unwrap();
+            let card = w.throw_estimate(id).unwrap();
+            assert_eq!(
+                (preview.move_cost, card.moves, card.damage[0].amount),
+                (moves, moves, damage),
+                "{wave:?} skill {skill}, deft {deft}"
+            );
+            assert_eq!((card.base[0].amount, card.stamina), (27, stamina_cost));
+            assert_eq!(serde_json::to_vec(&w.snapshot().unwrap()).unwrap(), before);
+            let stamina = w.survivor().unwrap().stamina;
+            let elapsed = w.elapsed_cost(moves);
+            assert_eq!(w.apply(Action::Throw { id, target }), Outcome::Thrown);
+            assert_eq!(w.elapsed_moves(), u64::from(elapsed));
+            assert_eq!(stamina - w.survivor().unwrap().stamina, stamina_cost);
+            assert_eq!(w.instance(id).unwrap().position, Some(target));
+        }
+        assert_eq!(
+            serde_json::to_vec(&world.snapshot().unwrap()).unwrap(),
+            serde_json::to_vec(&loaded.snapshot().unwrap()).unwrap()
+        );
+    }
+}

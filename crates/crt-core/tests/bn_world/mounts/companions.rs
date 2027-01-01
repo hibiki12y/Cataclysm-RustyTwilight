@@ -863,6 +863,7 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
 #[test]
 fn assisted_throw_consumes_three_charges_instead_of_stamina() {
     let mut raw = frame("mon_mech_lifter", 70008);
+    raw["player"]["skills"] = json!({});
     raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
     raw["player"]["inv"] = json!([{"typeid":"rock"}]);
     let s = native(raw).unwrap();
@@ -874,6 +875,9 @@ fn assisted_throw_consumes_three_charges_instead_of_stamina() {
         w.throw_range(rock),
         Some(w.throw_preview(rock, target).unwrap().range)
     );
+    // The frame supplies strength 30, so the half-kilo rock flies at 4.
+    let card = w.throw_estimate(rock).unwrap();
+    assert_eq!((card.damage[0].amount, card.stamina), (11, 0));
     assert_eq!(w.mech_charge(), Some(70008));
     assert_eq!(w.apply(Action::Throw { id: rock, target }), Outcome::Thrown);
     let w = resume(&s, &w);

@@ -218,7 +218,11 @@ fn the_railgun_throws_iron_farther() {
         })
         .collect();
     let before: Vec<_> = ids.iter().map(|&id| w.throw_range(id).unwrap()).collect();
+    // A 1.2 kg steel crowbar gets 5 bash at speed 3, then 9 at speed 4.
+    let bash = |w: &World<'_>, id| w.throw_estimate(id).unwrap().damage[0].amount;
+    assert_eq!((bash(&w, ids[0]), bash(&w, ids[1])), (26, 9));
     w.set_bionic("bio_railgun", true).unwrap();
+    assert_eq!((bash(&w, ids[0]), bash(&w, ids[1])), (30, 9));
     assert!(w.throw_range(ids[0]).unwrap() > before[0]);
     assert_eq!(w.throw_range(ids[1]).unwrap(), before[1]);
 }

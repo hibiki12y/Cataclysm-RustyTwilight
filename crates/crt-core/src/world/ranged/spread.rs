@@ -90,8 +90,8 @@ pub(super) fn throw_speed(throw_skill: u8, strength: u8) -> u16 {
     product.log2().max(0.0) as u16
 }
 
-/// BN `src/ranged.cpp:1809`: kinetic bash bonus from throw speed and mass.
-pub(super) fn throw_bash_bonus(weight_mg: u64, throw_skill: u8, strength: u8) -> u16 {
+/// Extra bash from the unrounded logarithm in waves 3–77 only.
+pub(super) fn legacy_throw_bonus(weight_mg: u64, throw_skill: u8, strength: u8) -> u16 {
     let speed = f64::from(throw_skill.max(1)) * f64::from(strength.max(1));
     let speed = speed.log2().max(0.0);
     let mass_kg = weight_mg as f64 / 1_000_000.0;
@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(throw_dispersion(10, 1000, 0, 0, true), 500);
 
         assert!(throw_speed(8, 8) > throw_speed(0, 8));
-        assert!(throw_bash_bonus(500_000, 8, 8) > throw_bash_bonus(500_000, 0, 8));
+        assert!(legacy_throw_bonus(500_000, 8, 8) > legacy_throw_bonus(500_000, 0, 8));
         assert_eq!(
             throw_stamina_cost(160_000, 5, 10) + 10,
             throw_stamina_cost(160_000, 5, 0)
