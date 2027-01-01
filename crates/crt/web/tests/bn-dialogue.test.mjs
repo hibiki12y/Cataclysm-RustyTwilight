@@ -129,3 +129,30 @@ test('dialogue preserves filters, partner selection, legacy games and CRT contro
   assert.deepEqual(input(state, 'q'), press('esc'));
   assert.deepEqual(input(state, 'Enter'), press('enter'));
 });
+
+/// The four BN shortcuts act on the conversation. Reject repeats, stale
+/// commands and any attempt to substitute a yell for a selected warning.
+test('dialogue quick keys use only live whole-list commands', () => {
+  const state = dialogue('lsyo');
+  for (const key of 'LSYO') {
+    const offered = action(key);
+    state.list.actions.push(offered);
+    assert.deepEqual(input(state, key), command(pick(0, key)));
+    assert.equal(input(state, key, { repeat: true }), null);
+    const reply = state.list.rows.find(r => r.shortcut === key.toLowerCase());
+    assert.deepEqual(input(state, reply.shortcut), command(reply.command));
+    for (const invalid of [pick(reply.id, key), pick(0, 'x'), { cmd: 'quit' }]) {
+      offered.pick = invalid;
+      assert.equal(input(state, key), null);
+    }
+    offered.pick = pick(0, key);
+  }
+  const danger = state.list.rows[0];
+  danger.danger = true;
+  danger.command = pick(danger.id, ' ');
+  assert.equal(input(state, 'Y'), null);
+  state.list.actions.push(action('y', danger.id));
+  assert.deepEqual(input(state, 'Y'), command(pick(danger.id, 'y')));
+  state.list.rows = [];
+  assert.deepEqual(input(state, 'L'), command(pick(0, 'L')));
+});

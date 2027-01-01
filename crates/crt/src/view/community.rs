@@ -59,32 +59,39 @@ pub(super) fn describe_resident(world: &World, npc: &Npc, lang: Language) -> Str
     lines.join(" · ")
 }
 
-/// What a resident visibly wields and wears.
-pub(super) fn resident_gear(world: &World, npc: &Npc, lang: Language) -> [String; 2] {
-    let tr = |ko, en| lang.text(ko, en);
+/// The names of what a resident wields and of what they wear.
+pub(super) fn resident_outfit(
+    world: &World,
+    npc: &Npc,
+    lang: Language,
+) -> (Option<String>, String) {
     let item_name = |&id| {
         world
             .cargo_item(id)
-            .map(|it| lang.item_name_of(world, it.kind))
+            .map(|it| lang.item_name_of(world, it.kind).to_owned())
     };
-    let none = tr("없음", "Nothing");
     let weapon = npc
         .gear
         .as_ref()
         .and_then(|g| g.weapon.as_ref())
         .and_then(item_name);
-    let worn = npc
-        .gear
-        .iter()
-        .flat_map(|g| &g.worn)
-        .filter_map(item_name)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let worn = npc.gear.iter().flat_map(|g| &g.worn);
+    (
+        weapon,
+        worn.filter_map(item_name).collect::<Vec<_>>().join(", "),
+    )
+}
+
+/// What a resident visibly wields and wears.
+pub(super) fn resident_gear(world: &World, npc: &Npc, lang: Language) -> [String; 2] {
+    let tr = |ko, en| lang.text(ko, en);
+    let none = tr("없음", "Nothing");
+    let (weapon, worn) = resident_outfit(world, npc, lang);
     [
         format!(
             "{} {}",
             tr("들고 있는 것:", "Wielding:"),
-            weapon.unwrap_or(none)
+            weapon.as_deref().unwrap_or(none)
         ),
         format!(
             "{} {}",

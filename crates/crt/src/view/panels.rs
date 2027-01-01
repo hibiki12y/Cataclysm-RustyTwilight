@@ -279,6 +279,7 @@ impl ListPanel {
     pub fn action(&mut self, key: char, label: impl Into<String>) {
         debug_assert!(
             action_letter(key)
+                || self.id == "talk" && crate::controls::community::Aside::key(key).is_some()
                 || matches!(key, '<' | '>' | 'T' | 'r' | '+' | '-')
                     && self.id == crate::controls::look::LIST_ITEMS.id
                 || matches!(key, 'r' | 's' | '<' | '>') && self.id == "vehicle-inspection"
@@ -804,6 +805,9 @@ fn finalize_list(
     }
     // Enter does not say a dangerous reply or run a dangerous command (#543).
     if list.rows.iter().any(|row| row.selected && row.danger) {
+        if list.id == "talk" {
+            list.actions.retain(|item| item.key != Some('Y'));
+        }
         for item in list.actions.iter_mut().filter(|a| a.key == Some('.')) {
             item.key = Some('y');
             item.label = if list.id == "talk" {
@@ -1130,7 +1134,9 @@ fn paged_rows(list: &ListPanel, passage: &Passage, cols: u16, height: u16) -> Ve
     let text = passage_lines(list, cols);
     let [line_word, page_word] = &passage.words;
     let mut place = String::new();
-    if passage.pages.len() > 1 {
+    if list.id == "talk" && list.whole.contains(&'L') && !passage.pages.is_empty() {
+        place += &format!("   < {page_word} {}/{} >", at.page + 1, passage.pages.len());
+    } else if passage.pages.len() > 1 {
         place += &format!("   {page_word} {}/{}", at.page + 1, passage.pages.len());
     }
     if at.text.len() < text.len() && !at.text.is_empty() {

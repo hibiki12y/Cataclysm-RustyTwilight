@@ -2,12 +2,16 @@
 //! with the chance of a trial, the reason of a lock and the warning of a
 //! fight. The order of the replies is that of the engine.
 use crt_core::{
-    community::{NpcReport, TalkLock, TalkReply, TalkTrial, TalkView},
+    community::{NpcReport, Speech, TalkLock, TalkReply, TalkTrial, TalkView},
     World,
 };
 
 use crate::{
-    controls::{panels::PanelMenu, CommunityMenu, Session},
+    controls::{
+        community::{Aside, OKAY},
+        panels::PanelMenu,
+        CommunityMenu, Session,
+    },
     messages::Message,
     translate::Tongue,
     view::{
@@ -171,38 +175,234 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     let name = world.npc(id).map_or("", |npc| &npc.name);
     let name = language.resident_name(world, name);
     let mut list = ListPanel::new("talk", name);
-    let translated_line = language.speech(world, &view.speech);
-    let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
+    // Both the terminal and the web client use this finished line. A deed
+    // already names the speaker and narration has no speaker at all.
+    let spoken = |speech: &Speech| {
+        let text = language.speech(world, speech);
+        if game.mission.scenario_world() && speech.leading_mark().is_none() && !text.is_empty() {
+            format!("{name}: \"{text}\"")
+        } else {
+            text
+        }
+    };
+    let line = match &menu.aside {
+        Some(aside) => aside_text(world, language, aside.topic, id),
+        None => spoken(&view.speech),
+    };
     list.passage = Some(Passage {
-        paragraphs: paragraphs.map(str::to_owned).collect(),
+        paragraphs: line
+            .lines()
+            .filter(|p| !p.trim().is_empty())
+            .map(str::to_owned)
+            .collect(),
         history: menu
             .exchanges
             .iter()
             .map(|turn| DialogueLine {
-                speech: language.speech(world, &turn.line),
+                speech: spoken(&turn.line),
                 reply: reply_text(world, language, &turn.reply),
             })
             .collect(),
-        read: game.panel().map_or(0, |menu| menu.read),
+        read: menu.read,
         words: [tr("대사", "Line").into(), tr("쪽", "Page").into()],
         ..Passage::default()
     });
-    let ids = reply_ids(id, &view);
-    list.rows = view
-        .replies
-        .iter()
-        .zip(ids)
-        .map(|(reply, row_id)| reply_row(world, language, reply, row_id))
-        .collect();
-    if game.mission.scenario_world() {
-        // Assign before filtering. A filtered response keeps its letter.
-        for (row, key) in list.rows.iter_mut().zip('a'..='z') {
-            row.shortcut = Some(key);
+    if menu.aside.is_some() {
+        let mut okay = PanelRow::new(OKAY, [tr("확인", "Okay")]);
+        okay.shortcut = Some('a');
+        list.rows.push(okay);
+        list.action('.', tr("확인", "Okay"));
+        list.whole_action('x', tr("돌아가기", "Back"));
+    } else {
+        list.action('.', tr("말하기", "Say it"));
+        list.whole_action('x', tr("대화 끝내기", "End the talk"));
+        let ids = reply_ids(id, &view);
+        list.rows = view
+            .replies
+            .iter()
+            .zip(ids)
+            .map(|(reply, row_id)| reply_row(world, language, reply, row_id))
+            .collect();
+        if game.mission.scenario_world() {
+            // Assign before filtering. A filtered response keeps its letter.
+            for (row, key) in list.rows.iter_mut().zip('a'..='z') {
+                row.shortcut = Some(key);
+            }
         }
     }
-    list.action('.', tr("말하기", "Say it"));
-    list.whole_action('x', tr("대화 끝내기", "End the talk"));
+    if game.mission.scenario_world() {
+        // The grid of BN: two lines of two, read across.
+        let keys = [
+            ('L', tr("살펴보기", "Look at")),
+            ('S', tr("능력치 가늠", "Size up stats")),
+            ('Y', tr("외치기", "Yell")),
+            ('O', tr("속마음 확인", "Check opinion")),
+        ];
+        for (key, label) in keys {
+            if key != 'Y' || world.senses_enabled() {
+                list.whole_action(key, label);
+            }
+        }
+    }
     list
+}
+
+/// BN tells these as lines of its topics TALK_LOOK_AT, TALK_SIZE_UP,
+/// TALK_OPINION and TALK_SHOUT, and then offers one reply: Okay.
+fn aside_text(world: &World, language: Language, aside: Aside, id: u32) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let Some(npc) = world.npc(id) else {
+        return String::new();
+    };
+    match aside {
+        Aside::Look => {
+            let name = language.resident_name(world, &npc.name);
+            let gender = if world.resident_is_man(npc) {
+                tr("남자", "Male")
+            } else {
+                tr("여자", "Female")
+            };
+            let mut parts = vec![format!("{name}, {gender}")];
+            let (weapon, worn) = super::resident_outfit(world, npc, language);
+            if let Some(weapon) = weapon {
+                parts.push(format!("{} {weapon}", tr("들고 있는 것:", "Wielding:")));
+            }
+            if !worn.is_empty() {
+                parts.push(format!("{} {worn}", tr("착용:", "Wearing:")));
+            }
+            let data = world.map().catalog();
+            let traits = world
+                .visible_resident_traits(id)
+                .into_iter()
+                .map(|id| language.mutation_name(data, id))
+                .collect::<Vec<_>>();
+            if !traits.is_empty() {
+                parts.push(format!("{} {}", tr("특성:", "Traits:"), traits.join(", ")));
+            }
+            parts.join(";   ")
+        }
+        Aside::Size => size_up(world, language, id),
+        Aside::Opinion => {
+            opinion_text(language, world.resident_opinion(id).expect("known speaker"))
+        }
+        Aside::Yell if world.is_deaf() => tr(
+            "당신은 외쳤지만 자신의 목소리가 들리지 않습니다.",
+            "You yell, but can't hear yourself.",
+        )
+        .into(),
+        Aside::Yell => tr("당신은 소리쳤습니다.", "You yell.").to_owned(),
+    }
+}
+
+/// Localize only the ranges and needs the observer can discern.
+fn size_up(world: &World, language: Language, id: u32) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let Some(estimate) = world.size_up_resident(id) else {
+        return tr(
+            "아무것도 알아볼 수 없습니다.",
+            "You can't make anything out.",
+        )
+        .into();
+    };
+    let labels = [
+        tr("힘", "Str"),
+        tr("민첩", "Dex"),
+        tr("지능", "Int"),
+        tr("지각", "Per"),
+    ];
+    let stats = labels
+        .into_iter()
+        .zip(estimate.stats)
+        .filter_map(|(name, range)| {
+            let range = range?;
+            Some(format!("{name} {} - {}", range.start, range.end))
+        })
+        .collect::<Vec<_>>();
+    let mut lines = vec![stats.join("  ")];
+    if let Some(fatigue) = estimate.fatigue {
+        let state = match fatigue {
+            576.. => tr("탈진함", "Exhausted"),
+            384.. => tr("매우 피곤함", "Dead tired"),
+            192.. => tr("피곤함", "Tired"),
+            _ => tr("피곤하지 않음", "Not tired"),
+        };
+        lines.push(state.into());
+    }
+    if let Some(seconds) = estimate.sleep_in {
+        let time = crate::view::look::approx(language, seconds);
+        lines.push(if language.korean() {
+            format!("{time} 후 잠을 자야 함")
+        } else {
+            format!("Will need sleep in {time}")
+        });
+    }
+    if let Some(seconds) = estimate.water_in {
+        let time = crate::view::look::approx(language, seconds);
+        lines.push(if seconds == 0 {
+            tr("목마름", "Thirsty").into()
+        } else if language.korean() {
+            format!("{time} 후 물을 마셔야 함")
+        } else {
+            format!("Will need water in {time}")
+        });
+    }
+    if estimate.hungry {
+        lines.push(tr("배고픔", "Hungry").into());
+    }
+    lines.join("\n")
+}
+
+/// The words of `npc::opinion_text` for trust, fear, value and anger.
+fn opinion_text(language: Language, [trust, fear, value, anger]: [i64; 4]) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let trust_word = match trust {
+        ..=-10 => tr("완전히 불신함", "Completely untrusting"),
+        -9..=-6 => tr("크게 불신함", "Very untrusting"),
+        -5..=-3 => tr("불신함", "Untrusting"),
+        -2..=2 => tr("불안해함", "Uneasy"),
+        3..=4 => tr("신뢰함", "Trusting"),
+        5..=9 => tr("크게 신뢰함", "Very trusting"),
+        _ => tr("완전히 신뢰함", "Completely trusting"),
+    };
+    let fear_word = match fear {
+        ..=-10 => tr(
+            "당신을 우스울 만큼 무해하게 봄",
+            "Thinks you're laughably harmless",
+        ),
+        -9..=-6 => tr("당신을 무해하게 봄", "Thinks you're harmless"),
+        -5..=-3 => tr("두려워하지 않음", "Unafraid"),
+        -2..=2 => tr("경계함", "Wary"),
+        3..=5 => tr("두려워함", "Afraid"),
+        6..=9 => tr("매우 두려워함", "Very afraid"),
+        _ => tr("공포에 질림", "Terrified"),
+    };
+    let value_word = match value {
+        ..=-10 => tr("당신을 큰 짐으로 여김", "Considers you a major liability"),
+        -9..=-6 => tr("당신을 짐으로 여김", "Considers you a burden"),
+        -5..=-3 => tr("당신을 성가시게 여김", "Considers you an annoyance"),
+        -2..=2 => tr("당신에게 관심 없음", "Doesn't care about you"),
+        3..=5 => tr("당신의 존재를 소중히 여김", "Values your presence"),
+        6..=9 => tr("당신을 아낌", "Treasures you"),
+        _ => tr("영원한 단짝!", "Best Friends Forever!"),
+    };
+    let anger_word = match anger {
+        ..=-10 => tr("당신은 잘못할 수가 없음!", "You can do no wrong!"),
+        -9..=-6 => tr("당신은 좋은 사람임", "You're good people"),
+        -5..=-3 => tr("당신을 좋게 생각함", "Thinks well of you"),
+        -2..=2 => tr("애매함", "Ambivalent"),
+        3..=5 => tr("화가 남", "Pissed off"),
+        6..=9 => tr("분노함", "Angry"),
+        _ => tr("당신을 죽이려 함", "About to kill you"),
+    };
+    let [t, f, v, a] = [
+        tr("신뢰", "Trust"),
+        tr("두려움", "Fear"),
+        tr("평가", "Value"),
+        tr("분노", "Anger"),
+    ];
+    format!(
+        "{trust_word} ({t}: {trust}); {fear_word} ({f}: {fear}); {value_word} ({v}: {value}); {anger_word} ({a}: {anger})"
+    )
 }
 
 /// What happened after a reply.

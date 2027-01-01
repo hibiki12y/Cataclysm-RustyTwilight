@@ -25,7 +25,7 @@ use crt_core::{
     Direction, Freshness, World,
 };
 use dialogue::Reading;
-pub(crate) use dialogue::{Exchange, TALK};
+pub(crate) use dialogue::{Aside, DialogueAside, Exchange, OKAY, TALK};
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 

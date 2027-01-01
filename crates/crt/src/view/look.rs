@@ -127,7 +127,7 @@ fn wreckage_name(language: Language, state: Wreckage) -> &'static str {
 }
 
 /// BN `to_string_approx`: whole days, hours, minutes or seconds with a hedge.
-fn approx(language: Language, seconds: i64) -> String {
+pub(super) fn approx(language: Language, seconds: i64) -> String {
     let clipped = |seconds: i64| {
         let (n, ko, en) = match seconds {
             86_400.. => (seconds / 86_400, "일", "day"),

@@ -13,7 +13,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::community::{
     MissionDefinition, MissionTopic, NpcAction, NpcReport, QuestStatus, Speech, TalkMenu,
 };
-use crt_core::gates;
+use crt_core::{gates, Action};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const TALK: PanelDef = PanelDef {
@@ -33,6 +33,42 @@ pub(crate) struct Exchange {
     pub line: Speech,
     pub reply: crt_core::community::TalkReply,
 }
+
+/// BN groups these four topics together. Switching from one to another
+/// always returns to the original conversation on the first Okay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Aside {
+    Look,
+    Size,
+    Yell,
+    Opinion,
+}
+
+impl Aside {
+    pub(crate) fn key(key: char) -> Option<Self> {
+        Some(match key {
+            'L' => Self::Look,
+            'S' => Self::Size,
+            'Y' => Self::Yell,
+            'O' => Self::Opinion,
+            _ => return None,
+        })
+    }
+}
+
+/// Preserve the reply selection, reading position and filter behind the aside.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DialogueAside {
+    pub topic: Aside,
+    pub row: Option<u64>,
+    pub read: u16,
+    pub filter: String,
+}
+
+/// Between the highest resident id and the lowest hashed reply id (1 << 52).
+pub(crate) const OKAY: u64 = 1 << 32;
 
 /// The rules and the situation that allow a talk of the topics of BN.
 fn may_talk(game: &Mission) -> bool {
@@ -143,6 +179,51 @@ fn after(game: &Session, id: u32, open: bool) -> Step {
 }
 
 impl Session<'_> {
+    pub(in crate::controls) fn dialogue_aside(&mut self, row: u64, action: char) -> Result<()> {
+        let Some(topic) = Aside::key(action) else {
+            ensure!(
+                matches!((row, action), (OKAY, '.') | (0, 'x')),
+                "no such reply"
+            );
+            let previous = self.panel.aside.take().context("no quick topic")?;
+            self.panel.row = previous.row;
+            self.panel.read = previous.read;
+            self.panel.filter = previous.filter;
+            return Ok(());
+        };
+        if topic == Aside::Yell {
+            let id = self
+                .mission
+                .world
+                .talking_to()
+                .context("nobody is talking")?;
+            // Use the ordinary shout, including its clock, noise, interruptions
+            // and replay key. Never reopen a talk interrupted by that turn.
+            let panel = std::mem::take(&mut self.panel);
+            self.act('&', Action::Shout);
+            if self.settle()?
+                || self.mode != Mode::Move
+                || !may_talk(&self.mission)
+                || self.mission.world.talking_to() != Some(id)
+            {
+                return Ok(());
+            }
+            self.mode = Mode::Panel;
+            self.panel = panel;
+            if !matches!(self.mission.last, Some((crt_core::Outcome::Shouted, _))) {
+                return Ok(());
+            }
+        }
+        let previous = DialogueAside {
+            topic,
+            row: self.panel.row.take(),
+            read: std::mem::take(&mut self.panel.read),
+            filter: std::mem::take(&mut self.panel.filter),
+        };
+        self.panel.aside.get_or_insert(previous).topic = topic;
+        Ok(())
+    }
+
     pub(in crate::controls) fn pending_exchange(&self, row: u64) -> Option<Exchange> {
         if row == 0 || !self.mission.scenario_world() {
             return None;

@@ -1451,6 +1451,26 @@ impl<'a> Session<'a> {
             }
             return self.pick(look::EXAMINE.id, row.id, '.');
         }
+        // Read uppercase dialogue keys before list navigation folds their case.
+        if self.panel().is_some_and(|p| p.id == community::TALK.id)
+            && self.mission.scenario_world()
+            && self.paged_list()
+        {
+            if key == 'a' && self.panel.aside.is_some() {
+                return self.pick(community::TALK.id, community::OKAY, '.');
+            }
+            if community::Aside::key(key).is_some() {
+                // A selected danger reserves Y for its explicit confirmation.
+                if key == 'Y' {
+                    let list = crate::view::panels::current(self, Default::default())
+                        .context("no open list")?;
+                    if let Some(row) = list.rows.iter().find(|r| r.selected && r.danger) {
+                        return self.pick(list.id, row.id, 'y');
+                    }
+                }
+                return self.pick(community::TALK.id, 0, key);
+            }
+        }
         // Preserve exact bindings even when a raw key bypasses the browser.
         // T cannot tear a curtain, and A cannot add a creature rule.
         if key.is_ascii_uppercase()

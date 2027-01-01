@@ -30,6 +30,12 @@
   bottom: var(--mobile-dock-h);
 }
 
+/* Dialogue has its own touch targets. The floating pad would cover the
+   page number in portrait and the last shortcut in landscape. */
+.viewport-pane:has(> .viewport-modal:not([hidden]) > .dialogue) :is(.mobile-dpad, .mobile-dpad-min) {
+  display: none;
+}
+
 /* Header toggle button active state. */
 #btn-mobile-pad.is-active,
 #btn-strip-mobile-pad.is-active {
