@@ -62,12 +62,19 @@
 - With cruise on, `w` changes the target without advancing time. Replay
   `w.` to drive one turn. In the browser, `5` drives and Space brakes.
   Check the speed and target before and after the first turn.
+  After idle fuel is spent, check both sides of the next steady step's fuel
+  requirement. A moving vehicle may have enough to cruise but not to accelerate.
+  Reload both outcomes and retain the peak reserve check of older saves.
 - For non-surface starts, check `projected_start_maps` and the actual floor, travel in both
   directions, and resume an older checkpoint. Keep the ordinary basement count independent
   of buildings. Run `all_linked_starts` and `all_expedition_locations` with `--ignored`.
 - Resume fresh multi-floor campaigns in a new process, including seed 66 of the lab
   concourse. Roll loot with the installed factory parts on parked floors and in cargo.
   Check both converted calibers and the base gun. Keep the invalid-magazine rejection.
+  Match cargo to a mount on the same deck. Verify that stowing puts liquid
+  ammunition in the right tank. Compare a catalog from before the cargo ship.
+  For shared map palettes, compare every rotation of an unchanged floor with
+  the prior release. Only the floors using a repaired room should need its gate.
 - Exercise gateway changes with disposable certificates and two independent saves. Check
   revocation on idle sockets, denied reconnects and the last accepted turn. A recovery
   test must write to a new path and compare both input files after the process exits.
