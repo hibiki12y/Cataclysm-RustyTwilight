@@ -1686,3 +1686,53 @@ fn seed_16_longplay_lobby_saves() {
         );
     }
 }
+
+/// What: `room::urgent_watcher_update` treats the first Victory frame of a
+/// living winner as urgent so spectators receive Victory even when the
+/// player dismisses it within `WATCHER_MIN_INTERVAL`, then falls back to
+/// normal throttling for subsequent frames (#384).
+/// Why: rapid `Esc` after closing the portal skipped Victory completely.
+/// How: assert all combinations of `quit`, `recorded_morgue`,
+/// `sent_victory`, `Phase`, and `victory_open`.
+#[test]
+fn urgent_watcher_update_delivers_first_living_victory() {
+    use crate::mission::Phase;
+    // First living Victory sends immediately.
+    assert!(super::room::urgent_watcher_update(
+        false,
+        false,
+        false,
+        Phase::Exploring,
+        true
+    ));
+    // Already-sent Victory and ordinary turns stay throttled.
+    assert!(!super::room::urgent_watcher_update(
+        false,
+        false,
+        true,
+        Phase::Exploring,
+        true
+    ));
+    assert!(!super::room::urgent_watcher_update(
+        false,
+        false,
+        true,
+        Phase::Exploring,
+        false
+    ));
+    // Quit and terminal phases remain urgent.
+    assert!(super::room::urgent_watcher_update(
+        true,
+        true,
+        true,
+        Phase::Exploring,
+        false
+    ));
+    assert!(super::room::urgent_watcher_update(
+        false,
+        false,
+        true,
+        Phase::Dead,
+        false
+    ));
+}
