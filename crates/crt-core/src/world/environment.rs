@@ -69,8 +69,29 @@ pub(super) struct Environment {
     pub(super) vents_cache: Option<(u64, String, Vec<Point>)>,
 }
 
-#[cfg(test)]
 impl Environment {
+    /// Reconstruct the sample held by the live world. Sunset itself still
+    /// counts as day, so sampling even one second later can lose sunny weather.
+    /// An imported clock can cross a calendar minute between two field ticks.
+    pub(super) fn sampled_weather(
+        &self,
+        data: &crate::Catalog,
+        elapsed: u64,
+        override_id: Option<&str>,
+    ) -> Weather {
+        let field_tick = elapsed / MINUTE * MINUTE;
+        let sample = self
+            .calendar
+            .next_tick(field_tick, 60)
+            .filter(|&tick| tick <= elapsed)
+            .unwrap_or(field_tick);
+        match override_id {
+            Some(id) => data.weather_with_id(self.calendar, self.seed, sample, id),
+            None => data.weather_at(self.calendar, self.seed, sample),
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn parked_ptr(&self, zone: &str) -> usize {
         Arc::as_ptr(&self.parked[zone]) as usize
     }
@@ -316,17 +337,11 @@ impl World<'_> {
                 let managed = self.in_wave(gates::SM_PARKED_FIELDS);
                 let weather_override = self.debug_weather_override().map(str::to_owned);
                 let e = self.environment.as_mut().expect("enabled");
-                let next = match weather_override.as_deref() {
-                    Some(id) => {
-                        self.map
-                            .catalog()
-                            .weather_with_id(e.calendar, e.seed, tick * SECOND, id)
-                    }
-                    None => self
-                        .map
-                        .catalog()
-                        .weather_at(e.calendar, e.seed, tick * SECOND),
-                };
+                let next = e.sampled_weather(
+                    self.map.catalog(),
+                    tick * SECOND,
+                    weather_override.as_deref(),
+                );
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
                 let habits = Habits { hazards, fuel };
                 let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, habits);
@@ -361,17 +376,11 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("enabled");
         let sampled = start.max(self.elapsed_moves / MINUTE * MINUTE);
         if e.calendar.ticks_between(sampled, self.elapsed_moves, 60) > 0 {
-            let next = match weather_override.as_deref() {
-                Some(id) => {
-                    self.map
-                        .catalog()
-                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
-                }
-                None => self
-                    .map
-                    .catalog()
-                    .weather_at(e.calendar, e.seed, self.elapsed_moves),
-            };
+            let next = e.sampled_weather(
+                self.map.catalog(),
+                self.elapsed_moves,
+                weather_override.as_deref(),
+            );
             let changed = e.current.as_ref().is_some_and(|old| old.id != next.id);
             e.current = Some(next);
             if changed {
@@ -501,21 +510,14 @@ impl World<'_> {
         for (id, fields) in &saved.parked {
             fields.validate(self.zone_map(id).context("missing field zone")?, self)?;
         }
-        let weather_override = self.debug_weather_override().map(str::to_owned);
         self.environment = Some(Environment {
             calendar: e.calendar,
             seed: e.seed,
-            current: Some(match weather_override.as_deref() {
-                Some(id) => {
-                    self.map
-                        .catalog()
-                        .weather_with_id(e.calendar, e.seed, self.elapsed_moves, id)
-                }
-                None => self
-                    .map
-                    .catalog()
-                    .weather_at(e.calendar, e.seed, self.elapsed_moves),
-            }),
+            current: Some(e.sampled_weather(
+                self.map.catalog(),
+                self.elapsed_moves,
+                self.debug_weather_override(),
+            )),
             ..saved.clone()
         });
         self.update_lightning();
@@ -695,6 +697,60 @@ mod tests {
     use super::*;
     use crate::{Catalog, MapSpec, Survivor, Wave};
     use serde_json::json;
+
+    fn before_sunset() -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let calendar = Calendar::from_bn_turn(15 * 86_400 + 20 * 3_600 - 1);
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_dirt"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_environment(calendar, 7).unwrap();
+        w
+    }
+
+    /// An import at 19:59:59 samples sunset one second into play. Check that
+    /// a long wait, split waits and reload all keep that sample until the
+    /// first full minute of play, even on the last partial turn.
+    #[test]
+    fn an_offset_clock_samples_weather_at_both_minute_boundaries() {
+        let mut split = before_sunset();
+        let before = split.weather().unwrap().clone();
+        split.advance_time(100).unwrap();
+        let sunset = split.weather().unwrap().clone();
+        assert_ne!(before, sunset);
+        assert_eq!(sunset.id, "sunny");
+        split.advance_time(5_899).unwrap();
+        assert_eq!(split.weather(), Some(&sunset));
+
+        let mut single = before_sunset();
+        single.advance_time(5_999).unwrap();
+        assert_eq!(single.weather(), Some(&sunset));
+        let mut resumed = before_sunset();
+        resumed
+            .restore_snapshot(&split.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(resumed.weather(), Some(&sunset));
+        resumed.advance_time(1).unwrap();
+        assert_eq!(resumed.weather().unwrap().id, "clear");
+    }
+
+    /// A time jump past sunset must use the same clock as a wait. Force a
+    /// different sky afterwards to check that reload also honors overrides.
+    #[test]
+    fn a_debug_jump_keeps_the_sunset_sample_until_overridden() {
+        let mut w = before_sunset();
+        assert!(w.unlock_debug_menu());
+        w.debug_advance_seconds(2).unwrap();
+        assert_eq!(w.weather().unwrap().id, "sunny");
+        w.debug_set_weather("cloudy").unwrap();
+        assert_eq!(w.weather().unwrap().id, "cloudy");
+        let mut resumed = before_sunset();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(resumed.weather(), w.weather());
+    }
 
     /// Checks: `UNDERGROUND_TEMPERATURE_INFLUENCED_BY_SURFACE` blends `z = -1`
     /// by 50%, `z = -2` by 25%, leaves `z = -3` at annual average, stays inert
