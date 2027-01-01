@@ -528,6 +528,16 @@ pub(crate) fn done(report: TerminalReport, action: &str) -> Message {
             "경고: 접근 시도가 기록되었습니다.",
             "Warning: attempt logged.",
         ),
+        TerminalReport::Ran if action == "miss_disarm" => (
+            Tone::Good,
+            "핵 미사일이 비활성화되었습니다!",
+            "Nuclear missile disarmed!",
+        ),
+        TerminalReport::Ran if action == "srcf_seal" => (
+            Tone::Warn,
+            "폭탄 점화됨. 예비 발전기 기동 실패. 즉시 대피하십시오!",
+            "Charges Detonated. Backup Generator Power Failing. Evacuate Immediately!",
+        ),
         TerminalReport::Ran => (Tone::Good, "명령을 실행했습니다.", "Command executed."),
         TerminalReport::Recording { alerted: false } | TerminalReport::Screen => {
             (Tone::Good, "기록을 읽습니다.", "You read the record.")
@@ -945,5 +955,30 @@ mod tests {
                 },
             );
         }
+    }
+
+    /// Commands that shut down the terminal close the panel before its page
+    /// text renders, so `done` must emit the specific outcome message instead
+    /// of the generic "Command executed." fallback.
+    #[test]
+    fn shutdown_commands_log_their_specific_outcome() {
+        let disarm = done(TerminalReport::Ran, "miss_disarm");
+        assert_eq!(disarm.tone(), Tone::Good);
+        assert_eq!(disarm.text(Language::Ko), "핵 미사일이 비활성화되었습니다!");
+        assert_eq!(disarm.text(Language::En), "Nuclear missile disarmed!");
+
+        let seal = done(TerminalReport::Ran, "srcf_seal");
+        assert_eq!(seal.tone(), Tone::Warn);
+        assert_eq!(
+            seal.text(Language::Ko),
+            "폭탄 점화됨. 예비 발전기 기동 실패. 즉시 대피하십시오!"
+        );
+        assert_eq!(
+            seal.text(Language::En),
+            "Charges Detonated. Backup Generator Power Failing. Evacuate Immediately!"
+        );
+
+        let generic = done(TerminalReport::Ran, "other");
+        assert_eq!(generic.text(Language::En), "Command executed.");
     }
 }
