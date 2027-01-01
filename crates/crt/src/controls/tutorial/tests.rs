@@ -382,18 +382,44 @@ const PLAYS: &[(&str, Play, Play)] = &[
     ("alone", alone_by_keys, alone_by_mouse),
 ];
 
+/// Attack the neighboring square, including a monster that sidestepped diagonally.
+fn adjacent_attack(dx: i32, dy: i32) -> Input {
+    match (dx, dy) {
+        (1, 0) => Input::Right,
+        (-1, 0) => Input::Left,
+        (0, 1) => Input::Down,
+        (0, -1) => Input::Up,
+        (1, 1) => Input::Char('3'),
+        (1, -1) => Input::Char('9'),
+        (-1, 1) => Input::Char('1'),
+        (-1, -1) => Input::Char('7'),
+        _ => Input::Char('.'),
+    }
+}
+
 /// Chapter 4: pick up bat, wield, fight zombie across shrubs, recover stamina,
 /// retreat into safe room and shut the door.
 fn fight_by_keys(player: &mut Player) {
     player.take("bat");
     player.with("wield", "bat");
     player.met("wield");
-    player.keys(">");
-    player.menu("ignore_enemy");
-    player.keys(">>>");
+    // Answer each sighting before advancing to the west side of the shrubs.
+    for _ in 0..8 {
+        if player.scene().here() == [9, 12, 0] {
+            break;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
+        }
+        player.keys(">");
+    }
+    assert_eq!(player.scene().here(), [9, 12, 0]);
     for _ in 0..80 {
         if player.scene().world().survivor_kills() >= 1 {
             break;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
         }
         let z = player
             .scene()
@@ -408,13 +434,7 @@ fn fight_by_keys(player: &mut Player) {
             {
                 let dx = z.position.x as i32 - p.x as i32;
                 let dy = z.position.y as i32 - p.y as i32;
-                let key = match (dx, dy) {
-                    (1, 0) => Input::Right,
-                    (-1, 0) => Input::Left,
-                    (0, 1) => Input::Down,
-                    (0, -1) => Input::Up,
-                    _ => Input::Char('.'),
-                };
+                let key = adjacent_attack(dx, dy);
                 player.done(Command::Press { key });
                 continue;
             }
@@ -447,6 +467,9 @@ fn fight_by_mouse(player: &mut Player) {
     for _ in 0..80 {
         if player.scene().world().survivor_kills() >= 1 {
             break;
+        }
+        if player.game.safe_mode_warns() {
+            player.menu("ignore_enemy");
         }
         let z = player
             .scene()
@@ -1204,17 +1227,7 @@ fn trigger_rejects_melee_hit_and_dropped_rock() {
         let dx = i32::from(z.x) - i32::from(p.x);
         let dy = i32::from(z.y) - i32::from(p.y);
         let key = if dx.abs() <= 1 && dy.abs() <= 1 {
-            match (dx, dy) {
-                (1, 0) => Input::Right,
-                (-1, 0) => Input::Left,
-                (0, 1) => Input::Down,
-                (0, -1) => Input::Up,
-                (1, 1) => Input::Char('3'),
-                (1, -1) => Input::Char('9'),
-                (-1, 1) => Input::Char('1'),
-                (-1, -1) => Input::Char('7'),
-                _ => Input::Char('.'),
-            }
+            adjacent_attack(dx, dy)
         } else if dx > 0 {
             Input::Right
         } else if dx < 0 {
