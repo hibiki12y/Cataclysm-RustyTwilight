@@ -567,19 +567,21 @@ impl<'w, 'a> Look<'w, 'a> {
         let catalog = world.map().catalog();
         for (order, s) in world.items_in_view(&self.gaze).into_iter().enumerate() {
             if let Subject::Body(body) = s.what {
+                let state = self.body_state(body.pulped, body.revive_at.is_some());
+                let name = self
+                    .view
+                    .language
+                    .monster_name_by_id(catalog, &body.monster);
                 let cells = vec![
                     self.tr("시체", "Corpse").to_owned(),
-                    self.view
-                        .language
-                        .monster_name_by_id(catalog, &body.monster)
-                        .to_owned(),
+                    self.body_label(name, state),
                     String::new(),
                     self.whereabouts(s.distance, s.bearing),
                 ];
                 things.push((
                     "corpses",
                     self.local_order(s.at, order),
-                    self.body_row(body.slot, &body.monster, cells),
+                    self.body_row(body.slot, &body.monster, state, cells),
                 ));
             }
         }
@@ -649,10 +651,41 @@ impl<'w, 'a> Look<'w, 'a> {
         list.rows = rows;
     }
 
-    fn body_row(&self, slot: usize, monster: &str, cells: Vec<String>) -> PanelRow {
+    fn body_state(&self, pulped: bool, revivable: bool) -> Option<&str> {
+        if pulped {
+            Some(self.tr("파괴됨", "pulped"))
+        } else if revivable {
+            Some(self.tr("부활 가능", "revivable"))
+        } else {
+            None
+        }
+    }
+
+    fn body_label(&self, name: &str, state: Option<&str>) -> String {
+        match state {
+            Some(state) => format!("{name} ({state})"),
+            None => name.to_owned(),
+        }
+    }
+
+    fn body_row(
+        &self,
+        slot: usize,
+        monster: &str,
+        state: Option<&str>,
+        cells: Vec<String>,
+    ) -> PanelRow {
         let mut row = PanelRow::new(Key::Body(slot).id(), cells);
-        row.detail = self.description(Described::Monster, monster);
+        let desc = self.description(Described::Monster, monster);
+        row.detail = match state {
+            Some(state) if desc.is_empty() => state.to_owned(),
+            Some(state) => format!("[{state}] {desc}"),
+            None => desc,
+        };
         row.terms = vec![monster.to_owned()];
+        if let Some(state) = state {
+            row.terms.push(state.to_owned());
+        }
         row
     }
 
@@ -1227,14 +1260,16 @@ impl<'w, 'a> Look<'w, 'a> {
         if self.gaze.sees_items(at) {
             let catalog = world.map().catalog();
             for body in world.corpses().filter(|c| c.position == at) {
+                let state = self.body_state(body.pulped, body.revive_at.is_some());
+                let name = self
+                    .view
+                    .language
+                    .monster_name_by_id(catalog, &body.monster);
                 let cells = vec![
                     self.tr("시체", "Corpse").to_owned(),
-                    self.view
-                        .language
-                        .monster_name_by_id(catalog, &body.monster)
-                        .to_owned(),
+                    self.body_label(name, state),
                 ];
-                rows.push(self.body_row(body.slot, &body.monster, cells));
+                rows.push(self.body_row(body.slot, &body.monster, state, cells));
             }
             // By name in English, so that both languages agree. The number
             // counts objects, not rounds.
@@ -2074,5 +2109,59 @@ mod tests {
         table.press(Input::Enter, &mut game);
         table.press(Input::Esc, &mut game);
         assert_eq!(game.mode, Mode::Move);
+    }
+
+    /// What: Look around and Nearby list rows distinguish pulped corpses from
+    /// revivable corpses in both English and Korean labels, details, and filter
+    /// terms (#403).
+    /// Why: both previously displayed identical `Corpse zombie` rows with the
+    /// same generic monster description.
+    /// How: inspect `body_state`, `body_label`, and `body_row` for pulped,
+    /// revivable, and inert corpses in EN and KO.
+    #[test]
+    fn corpse_rows_distinguish_pulped_and_revivable_in_both_languages() {
+        let game = crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        for (lang, pulped_want, revive_want) in [
+            (Language::En, "pulped", "revivable"),
+            (Language::Ko, "파괴됨", "부활 가능"),
+        ] {
+            let view = View {
+                language: lang,
+                color: false,
+            };
+            let lens = Look {
+                mission: &game.mission,
+                view,
+                gaze: game.mission.world.gaze(),
+            };
+            let pulped_state = lens.body_state(true, false);
+            let revivable_state = lens.body_state(false, true);
+            let inert_state = lens.body_state(false, false);
+            assert_eq!(pulped_state, Some(pulped_want));
+            assert_eq!(revivable_state, Some(revive_want));
+            assert_eq!(inert_state, None);
+
+            let pulped_row = lens.body_row(
+                1,
+                "mon_zombie",
+                pulped_state,
+                vec![lens.body_label("zombie", pulped_state)],
+            );
+            let revivable_row = lens.body_row(
+                2,
+                "mon_zombie",
+                revivable_state,
+                vec![lens.body_label("zombie", revivable_state)],
+            );
+            assert_ne!(pulped_row.cells, revivable_row.cells);
+            assert!(pulped_row.cells[0].contains(pulped_want));
+            assert!(revivable_row.cells[0].contains(revive_want));
+            assert!(pulped_row.detail.starts_with(&format!("[{pulped_want}]")));
+            assert!(revivable_row
+                .detail
+                .starts_with(&format!("[{revive_want}]")));
+            assert!(pulped_row.terms.iter().any(|t| t == pulped_want));
+            assert!(revivable_row.terms.iter().any(|t| t == revive_want));
+        }
     }
 }
