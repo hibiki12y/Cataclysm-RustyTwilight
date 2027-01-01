@@ -70,6 +70,28 @@ fn small(rows: &[Value]) -> Result<Catalog> {
     Catalog::from_json(&json!(all).to_string())
 }
 
+/// The sidebar follows the last mod's boolean. Start without a declaration,
+/// then override it both ways so neither mod order produces a false warning.
+#[test]
+fn always_show_mana_follows_the_last_boolean_override() {
+    let name = "ALWAYS_SHOW_MANA";
+    let pack = Pack::new(&[
+        ("core", json!([])),
+        ("on", json!([row(name, "bool", json!(true))])),
+        ("off", json!([row(name, "bool", json!(false))])),
+    ]);
+    for (ids, expected) in [
+        (&["core"][..], None),
+        (&["on"], Some(true)),
+        (&["on", "off"], Some(false)),
+        (&["off", "on"], Some(true)),
+    ] {
+        let data = pack.load(ids).unwrap();
+        assert_eq!(data.options().bool(name), expected);
+        assert!(names(&data, &[]).is_empty(), "{ids:?}");
+    }
+}
+
 /// All four types are found by name. A lookup with the wrong type finds
 /// nothing. A row whose value contradicts its stype is left out and named,
 /// and the fraction of a whole number is cut toward zero as in BN.
@@ -352,6 +374,7 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
     }
     // Earlier releases ignored these, so a wrong row must not stop them.
     let lenient = [
+        "ALWAYS_SHOW_MANA",
         "BALANCED_MUTATIONS",
         "CBM_SLOTS_ENABLED",
         "DISABLE_ROBOT_RESPONSE",

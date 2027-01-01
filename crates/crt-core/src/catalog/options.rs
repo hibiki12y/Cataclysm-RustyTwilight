@@ -32,7 +32,8 @@ pub fn world_default(name: &str) -> Option<OptionValue> {
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
-const APPLIED: [&str; 38] = [
+const APPLIED: [&str; 39] = [
+    "ALWAYS_SHOW_MANA",
     "BALANCED_MUTATIONS",
     "CBM_SLOTS_ENABLED",
     "DISABLE_ROBOT_RESPONSE",

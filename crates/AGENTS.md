@@ -1170,7 +1170,12 @@
   or a wait notices their damage only after a minute.
 - Read a mod option through `Catalog::options` and add its name to
   `APPLIED` together with the rule. Do not refuse a loosely typed row:
-  older modded saves hold them.
+  older modded saves hold them. List a newly applied option that tolerates
+  old rows in `a_wrong_type_of_a_rule_is_named_as_such` as well.
+- Check `ALWAYS_SHOW_MANA` with a data-only `--mods MagicalNights` campaign
+  (0/0) and a magic-enabled survivor with no spells (a full pool). A later
+  false override hides both until the survivor spends mana or knows a mana
+  spell. Loading an older game must leave its powers and commands unchanged.
 - A new warning in `crt-core/src/world/bn_save` needs its Korean text in
   `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
 - Give a refusal that a player can cause a type in `crt-core`, such as
