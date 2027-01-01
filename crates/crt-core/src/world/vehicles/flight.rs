@@ -495,8 +495,10 @@ impl Flight {
     /// the air. `None` without a rotor that lifts.
     fn rotor_share(&self) -> Option<f64> {
         let lift = self.rotor_lift();
-        let carried = (self.weight - self.frame.balloon - self.wing_lift(self.speed)).max(0.0);
-        (lift > 0.0).then(|| carried / lift)
+        (lift > 0.0).then(|| {
+            let carried = (self.weight - self.frame.balloon - self.wing_lift(self.speed)).max(0.0);
+            carried / lift
+        })
     }
 
     /// BN `idle` in the air: thousandths of full throttle that keep a
