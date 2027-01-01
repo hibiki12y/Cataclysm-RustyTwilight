@@ -8,6 +8,7 @@ pub(super) mod roads;
 mod spawns;
 
 pub use bridges::BridgePart;
+pub(crate) use reveal::strip_omt_shape_suffix;
 pub use reveal::{any_target, OterMatch, TerrainTarget};
 
 use anyhow::{bail, ensure, Context, Result};

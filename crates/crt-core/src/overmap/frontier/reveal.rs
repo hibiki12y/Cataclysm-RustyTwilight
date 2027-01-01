@@ -28,6 +28,52 @@ pub struct TerrainTarget {
     pub matching: OterMatch,
 }
 
+/// Overmap terrain rotation and linear connection suffixes ordered longest-first
+/// so compound endings (e.g. `_end_piece_south`, `_end_north`) strip cleanly.
+pub(crate) const OMT_SHAPE_SUFFIXES: &[&str] = &[
+    "_end_piece_north",
+    "_end_piece_south",
+    "_end_piece_east",
+    "_end_piece_west",
+    "_end_north",
+    "_end_south",
+    "_end_piece",
+    "_end_east",
+    "_end_west",
+    "_isolated",
+    "_straight",
+    "_four_way",
+    "_curved",
+    "_north",
+    "_south",
+    "_east",
+    "_west",
+    "_nesw",
+    "_nes",
+    "_new",
+    "_nsw",
+    "_esw",
+    "_tee",
+    "_ne",
+    "_ns",
+    "_nw",
+    "_wn",
+    "_es",
+    "_ew",
+    "_sw",
+    "_n",
+    "_e",
+    "_s",
+    "_w",
+];
+
+/// Strip the longest matching rotation or linear shape suffix from an OMT id.
+pub(crate) fn strip_omt_shape_suffix(id: &str) -> Option<&str> {
+    OMT_SHAPE_SUFFIXES
+        .iter()
+        .find_map(|suffix| id.strip_suffix(suffix))
+}
+
 impl TerrainTarget {
     /// BN `is_ot_match` on the id of an overmap terrain.
     pub fn matches(&self, id: &str) -> bool {
@@ -51,45 +97,8 @@ impl TerrainTarget {
         if self.matching != OterMatch::Type {
             return self.matches(id);
         }
-        id.strip_prefix(self.name.as_str()).is_some_and(|rest| {
-            matches!(
-                rest,
-                "" | "_north"
-                    | "_east"
-                    | "_south"
-                    | "_west"
-                    | "_n"
-                    | "_e"
-                    | "_s"
-                    | "_w"
-                    | "_ne"
-                    | "_ns"
-                    | "_nw"
-                    | "_wn"
-                    | "_es"
-                    | "_ew"
-                    | "_sw"
-                    | "_nes"
-                    | "_new"
-                    | "_nsw"
-                    | "_esw"
-                    | "_nesw"
-                    | "_isolated"
-                    | "_end_north"
-                    | "_end_east"
-                    | "_end_south"
-                    | "_end_west"
-                    | "_end_piece"
-                    | "_end_piece_north"
-                    | "_end_piece_east"
-                    | "_end_piece_south"
-                    | "_end_piece_west"
-                    | "_straight"
-                    | "_curved"
-                    | "_tee"
-                    | "_four_way"
-            )
-        })
+        id.strip_prefix(self.name.as_str())
+            .is_some_and(|rest| rest.is_empty() || OMT_SHAPE_SUFFIXES.contains(&rest))
     }
 }
 
@@ -298,5 +307,21 @@ mod tests {
         assert!(target("mine", Prefix).matches("mine_down"));
         assert!(!target("mine", Prefix).matches("minefield"));
         assert!(!target("road", Exact).matches("road_ns"));
+    }
+
+    /// Linear and compound end-piece suffixes strip to the base terrain id
+    /// instead of leaving a truncated stem such as `subway_end` (#542).
+    #[test]
+    fn strip_omt_shape_suffix_prefers_longest_linear_ending() {
+        assert_eq!(strip_omt_shape_suffix("subway_ne"), Some("subway"));
+        assert_eq!(strip_omt_shape_suffix("subway_end_south"), Some("subway"));
+        assert_eq!(
+            strip_omt_shape_suffix("subway_end_piece_west"),
+            Some("subway")
+        );
+        assert_eq!(strip_omt_shape_suffix("sewer_isolated"), Some("sewer"));
+        assert_eq!(strip_omt_shape_suffix("sewer_end_north"), Some("sewer"));
+        assert_eq!(strip_omt_shape_suffix("sewer_ns"), Some("sewer"));
+        assert_eq!(strip_omt_shape_suffix("subway"), None);
     }
 }

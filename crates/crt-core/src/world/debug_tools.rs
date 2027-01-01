@@ -184,6 +184,21 @@ fn strip_rotation(id: &str) -> (&str, u16) {
         .unwrap_or((id, 0))
 }
 
+fn debug_site_base_id<'a>(catalog: &crate::Catalog, raw_id: &'a str) -> &'a str {
+    if raw_id.starts_with("road_") || raw_id.starts_with("hiway_") {
+        return raw_id;
+    }
+    if let Some(stripped) = crate::overmap::strip_omt_shape_suffix(raw_id) {
+        if catalog
+            .display_name_entry(crate::Named::OvermapTerrain, stripped)
+            .is_some()
+        {
+            return stripped;
+        }
+    }
+    strip_rotation(raw_id).0
+}
+
 fn is_filler_omt(base: &str) -> bool {
     matches!(
         base,
@@ -407,8 +422,9 @@ impl<'a> World<'a> {
         let [px, py] = self.atlas_position();
         let radius = radius.clamp(1, DEBUG_REVEAL_RADIUS) as u32;
         let mut best: BTreeMap<(String, i32), DebugSite> = BTreeMap::new();
+        let catalog = self.map.catalog();
         for (at, raw_id) in self.scenario_indexed_tiles() {
-            let (base, _) = strip_rotation(&raw_id);
+            let base = debug_site_base_id(catalog, &raw_id);
             if is_filler_omt(base) {
                 continue;
             }
@@ -1978,6 +1994,30 @@ mod tests {
         assert_eq!(
             resumed.crop_at(plot).map(|c| c.stage),
             Some(super::super::settlement::CropStage::Harvest)
+        );
+    }
+
+    /// Linear subway and sewer OMT variants resolve to their catalog base ids
+    /// for debug search deduplication and translation, while highway pieces
+    /// remain unstripped filler and unknown stems stay intact (#542).
+    #[test]
+    fn debug_site_base_id_strips_known_linear_omt_suffixes() {
+        let data = crate::catalog::checkout::data();
+        assert_eq!(debug_site_base_id(data, "subway_ne"), "subway");
+        assert_eq!(debug_site_base_id(data, "subway_end_south"), "subway");
+        assert_eq!(debug_site_base_id(data, "sewer_isolated"), "sewer");
+        assert_eq!(debug_site_base_id(data, "sewer_end_north"), "sewer");
+        assert_eq!(debug_site_base_id(data, "sewer_ns"), "sewer");
+        assert_eq!(
+            debug_site_base_id(data, "evac_center_7_z1_east"),
+            "evac_center_7_z1"
+        );
+        assert_eq!(debug_site_base_id(data, "hiway_ew"), "hiway_ew");
+        assert!(is_filler_omt(debug_site_base_id(data, "hiway_ew")));
+        assert_eq!(debug_site_base_id(data, "road_ns"), "road_ns");
+        assert_eq!(
+            debug_site_base_id(data, "not_a_real_omt_n"),
+            "not_a_real_omt_n"
         );
     }
 }
