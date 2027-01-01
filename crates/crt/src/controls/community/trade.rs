@@ -1,5 +1,6 @@
 //! The exchange of several goods at once. The lists Buy and Sell are the two
 //! sides of one draft, and only the confirmed deal enters the history.
+mod balance;
 mod filter;
 #[cfg(test)]
 mod tests;
@@ -98,7 +99,84 @@ fn side(input: CommunityInput) -> bool {
     matches!(input, CommunityInput::Buy | CommunityInput::Sell)
 }
 
+impl TradeRow {
+    /// A filled vessel belongs to the category of its contents. A shop
+    /// lists the corresponding stock under the id of the liquid itself.
+    pub(crate) fn group<'a>(&'a self, world: &'a World) -> (&'a str, &'a str) {
+        self.physical
+            .and_then(|id| world.inventory_group(id))
+            .or_else(|| {
+                world
+                    .map()
+                    .catalog()
+                    .item_kind(&self.name)
+                    .and_then(|kind| world.inventory_group_for_kind(kind))
+            })
+            .unwrap_or((&self.name, &self.name))
+    }
+
+    /// A web click identifies the good, never a slot that a new search
+    /// could fill with something else.
+    pub(crate) fn pick(&self, npc: &Npc, side: CommunityInput) -> String {
+        let item = self
+            .physical
+            .map_or_else(|| format!("stock/{}", self.name), |id| format!("item/{id}"));
+        format!("trade/{}/{}/{item}", npc.id, side.key())
+    }
+}
+
 impl CommunityMenu {
+    fn switch_sides(&mut self) {
+        self.input = self.other_trade_side();
+        std::mem::swap(&mut self.index, &mut self.other_trade_index);
+        self.trade_filters.switch();
+        self.typing = false;
+    }
+
+    pub(crate) fn opposite(&self) -> Self {
+        let mut menu = self.clone();
+        menu.switch_sides();
+        menu
+    }
+
+    /// Keep replay order even when items in one category aren't adjacent.
+    /// Browse the first visible row of each category in first-seen order.
+    fn move_group(&mut self, rows: &[TradeRow], world: &World, key: char) {
+        let Some(current) = rows.get(self.index) else {
+            return;
+        };
+        let group = current.group(world).0;
+        let mut seen = BTreeSet::new();
+        let mut groups = Vec::new();
+        let mut index = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let id = row.group(world).0;
+            if seen.insert(id) {
+                if id == group {
+                    index = groups.len();
+                }
+                groups.push(i);
+            }
+        }
+        let len = groups.len();
+        let step = match key {
+            'k' => len - 1,
+            'j' => 1,
+            _ => 0,
+        };
+        self.index = groups[(index + step) % len];
+    }
+
+    /// Group operations only touch the active, filtered list.
+    fn selection<'a>(&self, rows: &'a [TradeRow], world: &World) -> Result<Vec<&'a TradeRow>> {
+        let row = rows.get(self.index).context("no eligible items")?;
+        if !self.trade_category {
+            return Ok(vec![row]);
+        }
+        let group = row.group(world).0;
+        Ok(rows.iter().filter(|r| r.group(world).0 == group).collect())
+    }
+
     /// Whether this is one of the two lists of a draft.
     pub(crate) fn drafting(&self, world: &World) -> bool {
         !self.field && side(self.input) && deals(world)
@@ -308,6 +386,60 @@ impl Mission<'_> {
 }
 
 impl Session<'_> {
+    /// A click can focus a visible good on either side. Only the ordinary
+    /// selection keys change the offer and only confirmation can spend it.
+    pub(in crate::controls) fn trade_pick(&mut self, pick: &str) -> Result<()> {
+        let world = &self.mission.world;
+        let menu = &self.community;
+        ensure!(
+            self.mode == crate::controls::Mode::Community
+                && self.mission.scenario_world()
+                && menu.drafting(world)
+                && menu.trade_query().is_none()
+                && menu.trade_info.is_none()
+                && !menu.confirm
+                && menu.accost.is_none(),
+            "no trade list"
+        );
+        let npc = menu.selected(world).context("no adjacent survivor")?;
+        let mut next = menu.clone();
+        if !pick.starts_with(&format!("{}/{}/", npc.id, menu.input.key())) {
+            next.switch_sides();
+        }
+        let rows = next.goods(world, npc);
+        let id = format!("trade/{pick}");
+        next.index = rows
+            .iter()
+            .position(|r| r.pick(npc, next.input) == id)
+            .context("no such trade item")?;
+        if next.trade_category {
+            next.move_group(&rows, world, ';');
+        }
+        next.typing = false;
+        next.blocked = false;
+        self.community = next;
+        Ok(())
+    }
+
+    pub(super) fn trade_info_key(&mut self, key: char) -> Result<()> {
+        let page = self
+            .community
+            .trade_info
+            .as_mut()
+            .context("no item information")?;
+        match key {
+            '<' => *page = page.saturating_sub(1),
+            '>' => *page = page.saturating_add(1),
+            '.' | '\u{1b}' | 'e' | '"' => self.community.trade_info = None,
+            'j' | 'k' => {
+                self.community.trade_info = None;
+                return self.edit_draft(key);
+            }
+            _ => anyhow::bail!("close item information first"),
+        }
+        Ok(())
+    }
+
     /// A key in one of the two lists of a draft. None for a key that leaves
     /// the trade, which drops the draft.
     pub(super) fn draft_key(&mut self, key: char) -> Option<Result<()>> {
@@ -315,7 +447,7 @@ impl Session<'_> {
         if !self.community.drafting(world) {
             return None;
         }
-        if self.mission.scenario_world() && matches!(key, '/' | '!' | '<' | '>') {
+        if self.mission.scenario_world() && matches!(key, '/' | '!' | '<' | '>' | 'e' | '=' | ';') {
             return Some(self.edit_draft(key));
         }
         if !matches!(key, 'b' | 's' | 'j' | 'k' | 'l' | 'h' | '.' | '0'..='9') {
@@ -327,6 +459,7 @@ impl Session<'_> {
             self.community.deal = None;
             self.community.other_trade_index = 0;
             self.community.trade_filters = Filters::default();
+            self.community.trade_category = false;
             return None;
         }
         Some(self.edit_draft(key))
@@ -350,18 +483,48 @@ impl Session<'_> {
                 if !scenario {
                     menu.index = 0;
                 } else if input != menu.input {
-                    std::mem::swap(&mut menu.index, &mut menu.other_trade_index);
-                    menu.trade_filters.switch();
+                    menu.switch_sides();
+                    if menu.trade_category {
+                        menu.move_group(&menu.goods(world, npc), world, key);
+                    }
                 }
                 menu.input = input;
                 menu.typing = false;
             }
+            'e' => {
+                ensure!(!menu.trade_category, "select an individual item first");
+                ensure!(menu.index < rows.len(), "no eligible items");
+                menu.trade_info = Some(0);
+                menu.typing = false;
+            }
+            ';' => {
+                menu.trade_category = !menu.trade_category;
+                if menu.trade_category {
+                    menu.move_group(&rows, world, key);
+                }
+                menu.typing = false;
+            }
+            'j' | 'k' if menu.trade_category => menu.move_group(&rows, world, key),
             'j' | 'k' => {
                 let len = rows.len().max(1);
                 menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
                 menu.typing = false;
             }
             '/' | '!' | '<' | '>' => menu.browse_trade(key, rows.len()),
+            '=' | 'h' | 'l' if key == '=' || menu.trade_category => {
+                let selected = menu.selection(&rows, world)?;
+                let mut draft = menu.draft();
+                let buying = menu.input == CommunityInput::Buy;
+                if key == '=' {
+                    draft = menu.balance(world, npc, &selected)?;
+                } else {
+                    for row in selected {
+                        draft.set(row, if key == 'l' { row.quantity } else { 0 }, buying);
+                    }
+                }
+                menu.typing = false;
+                menu.deal = (draft != Draft::default()).then_some(draft);
+            }
             '.' => {
                 // The rows of the record are those before the trade.
                 let draft = menu.draft();
@@ -412,6 +575,7 @@ impl Session<'_> {
                 }
             }
             _ => {
+                ensure!(!menu.trade_category, "select an individual item first");
                 let row = rows.get(menu.index).context("no eligible items")?;
                 let mut draft = menu.draft();
                 let available = u32::from(row.quantity).min(u32::from(u16::MAX));

@@ -234,6 +234,29 @@ test('trading keeps the BN filter and paging controls local to a draft', () => {
   for (const key of 'qpr./') assert.deepEqual(input(key, { ...trade, editing: true }), char(key));
 });
 
+// Only offer the actual NPC_TRADE commands, and keep a held key from
+// toggling a category or confirming the draft after closing the inspector.
+test('trade examination, category select and balance use the offered commands', () => {
+  const trade = {
+    mode: 'community', map: false, trade: {}, navigation: [{ key: ']' }, { key: '/' }],
+    actions: ['e', '=', ';'].map(key => ({ key, pick: { cmd: 'key', key } })),
+  };
+  for (const id of ['EXAMINE', 'AUTOBALANCE', 'CATEGORY_SELECTION']) {
+    const [key] = keyboardBindings(id, 'NPC_TRADE');
+    assert.deepEqual(input(key, trade), { kind: 'command', command: { cmd: 'key', key } });
+    assert.deepEqual(input({ key, repeat: true }, trade), local('noop'));
+    assert.deepEqual(input(key, { ...trade, editing: true }), char(key));
+  }
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, trade), char('['));
+  const info = { ...trade, trade: { info: {} }, navigation: [] };
+  assert.deepEqual(input('PageDown', info), local('text_down'));
+  assert.deepEqual(input('PageUp', info), local('text_up'));
+  assert.deepEqual(input('Escape', info), press('esc'));
+  assert.deepEqual(input('Enter', info), press('enter'));
+  assert.deepEqual(input({ key: 'Enter', repeat: true }, trade), local('noop'));
+  for (const key of ['=', ';', 'ArrowRight', 'Tab']) assert.equal(input(key, info), null);
+});
+
 // Search has a separate BN key context. In particular, Return and Escape
 // leave the map open and operate on the result the player actually saw.
 test('OVERMAP_SEARCH uses the BN search, cycling, confirm and quit bindings', () => {

@@ -542,3 +542,21 @@ test('mobile assets satisfy security rules and are wired into Dockerfile and veh
   assert.match(layoutScript, /'mobile\.css'/);
   assert.match(layoutScript, /'mobile\.js'/);
 });
+
+
+// The floating pad would cover the price column on a phone. Keep the
+// cursor keys in the dock and put the pad back as soon as the trade closes.
+test('a trade keeps both columns clear of the direction pad', () => {
+  const h = makeFakeController();
+  const update = snapshot => h.ctrl.update({ prefs: {}, role: 'player', lang: 'en', snapshot });
+  const trade = { mode: 'community', map: false, trade: {} };
+  update(trade);
+  assert.equal(h.els.mobileDpad.hidden, true);
+  assert.equal(h.els.mobileDpadMin.hidden, true);
+  const keys = sheet => buildMobileActionContext({ ...trade, trade: sheet }).actions.map(a => a.spec.key);
+  assert.deepEqual(keys({}), ['ArrowUp', 'ArrowDown', 'e', '=', ';', '/']);
+  assert.deepEqual(keys({ category: true }), ['ArrowUp', 'ArrowDown', '=', ';', '/']);
+  assert.deepEqual(keys({ info: {} }), ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+  update({ mode: 'move', map: true });
+  assert.equal(h.els.mobileDpad.hidden, false);
+});

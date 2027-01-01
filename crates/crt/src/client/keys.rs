@@ -21,6 +21,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     if game.homestead.construction_prompt()
         || game.crafting.recipe_prompt()
         || game.community.trade_query().is_some()
+        || game.community.trade_info.is_some()
         || game.mobility.submenu()
         || game.stair_push.is_some()
         || game.stair_one_way.is_some()

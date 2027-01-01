@@ -443,3 +443,259 @@ fn a_typed_number_sells_a_part_of_the_held_pile() {
     again.replay(game.commands()).unwrap();
     assert_same(&game, &again, "the recorded sale");
 }
+
+/// Use the actual chat action and both advertised shortcuts at the seed 42 shelter.
+fn shelter_trade(mut game: Session<'static>) -> (Session<'static>, Table) {
+    let mut table = Table::new(&game);
+    let chat = Language::En
+        .choices(&game)
+        .into_iter()
+        .find(|a| a.key == Some('C'))
+        .unwrap();
+    table.done(chat.pick, &mut game);
+    for (panel, key) in [("chat", 't'), ("talk", 'e')] {
+        let list = crate::view::panels::current(&game, Language::En).unwrap();
+        assert_eq!(list.id, panel);
+        let row = list
+            .rows
+            .into_iter()
+            .find(|r| r.shortcut == Some(key) && r.enabled)
+            .unwrap();
+        table.done(row.command, &mut game);
+    }
+    assert_eq!(game.community.input, CommunityInput::Buy);
+    (game, table)
+}
+
+/// Open the shelter trade through C, t, e. The wide window must compare both
+/// inventories without switching, and a narrow one must keep the same actions.
+#[test]
+fn shelter_trade_shows_both_inventories() {
+    let (game, _) = shelter_trade(shelter());
+    for (i, screen) in frames(&game).into_iter().enumerate() {
+        for key in ["[e]", "[=]", "[;]", "Tab", "Enter"] {
+            assert!(screen.contains(key), "{key}: {screen}");
+        }
+        if i % 2 == 1 {
+            let label = if i == 1 { "소지품" } else { "Inventory" };
+            assert!(
+                screen.lines().any(|line| line.matches(label).count() == 2),
+                "{screen}"
+            );
+        }
+    }
+}
+
+/// Opening item information must leave the quote alone. Reopen the saved
+/// examination and close it with Esc, then move by category without a turn.
+#[test]
+fn shelter_trade_examination_preserves_the_offer() {
+    let (mut game, mut table) = shelter_trade(shelter());
+    let before = game.mission.world.elapsed_moves();
+    let record = game.commands().to_owned();
+    table.press(Input::Right, &mut game);
+    let offer = game.community.draft();
+    assert!(!offer.take.is_empty());
+    table.press(Input::Char('e'), &mut game);
+    let mut game = reload(&game);
+    for (i, screen) in frames(&game).into_iter().enumerate() {
+        assert!(
+            screen.contains(if i < 2 {
+                "물품 정보"
+            } else {
+                "Item information"
+            }),
+            "{screen}"
+        );
+    }
+    table.press(Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Community);
+    assert_eq!(game.community.draft(), offer);
+    table.press(Input::Char(';'), &mut game);
+    table.press(Input::Down, &mut game);
+    assert_ne!(game.community.index, 0);
+    assert_eq!(game.community.draft(), offer);
+    assert_eq!(game.commands(), record);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// Use the price of a real sword to cover a pack of jerky. Balancing changes
+/// the offer on the focused side only and must never accept the trade.
+#[test]
+fn shelter_trade_balances_one_item() {
+    let (mut game, trader, sword) = at_trader();
+    let mut table = Table::new(&game);
+    let partner = CommunityMenu::neighbors(&game.mission.world)
+        .position(|n| n.id == trader)
+        .unwrap();
+    table.type_keys(&format!("\"{}b", "]".repeat(partner)), &mut game);
+    let before = game.mission.world.elapsed_moves();
+    for (side, find) in [('b', None), ('s', Some(sword))] {
+        table.press(Input::Char(side), &mut game);
+        let world = &game.mission.world;
+        let rows = game.community.goods(world, world.npc(trader).unwrap());
+        let index = rows
+            .iter()
+            .position(|r| match find {
+                None => r.name == "jerky",
+                Some(id) => r.physical == Some(id),
+            })
+            .unwrap();
+        for _ in 0..index {
+            table.press(Input::Down, &mut game);
+        }
+        table.press(
+            Input::Char(if find.is_none() { '1' } else { '=' }),
+            &mut game,
+        );
+    }
+    let draft = game.community.draft();
+    assert_eq!(draft.take["jerky"], 1);
+    assert_eq!(draft.give, BTreeSet::from([sword]));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+    assert_eq!(reload(&game).community.draft(), draft);
+}
+
+/// Select a row with the web command issued by the shared snapshot. A
+/// click on the other list changes sides without changing the offer.
+fn trade_click(game: &mut Session<'static>, table: &mut Table, suffix: &str) -> Command {
+    let snapshot = crate::view::snapshot::Snapshot::for_web(
+        game,
+        crate::client::status::Status::default(),
+        Language::En,
+    );
+    let sheet = serde_json::to_value(snapshot.trade.unwrap()).unwrap();
+    let row = sheet["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["rows"].as_array().unwrap())
+        .find(|row| row["pick"]["id"].as_str().unwrap().ends_with(suffix))
+        .unwrap_or_else(|| panic!("no {suffix} in {sheet}"));
+    let pick = serde_json::from_value::<Command>(row["pick"].clone()).unwrap();
+    let before = game.community.draft();
+    table.done(pick.clone(), game);
+    assert_eq!(game.community.draft(), before);
+    pick
+}
+
+/// At the shelter a bottle and one of two matching packs cost less than
+/// both packs. Use the first copy in a tie and still ask about lost credit.
+#[test]
+fn shelter_trade_balances_a_category_and_keeps_the_surplus_warning() {
+    use crate::controls::gear_testing::give;
+    let mut game = shelter();
+    let first = give(&mut game, "jerky");
+    let second = give(&mut game, "jerky");
+    let (mut game, mut table) = shelter_trade(game);
+    trade_click(&mut game, &mut table, "/stock/jerky");
+    table.press(Input::Char('1'), &mut game);
+    trade_click(&mut game, &mut table, &format!("/item/{second}"));
+    table.type_keys(";=", &mut game);
+    let world = &game.mission.world;
+    let npc = game.community.selected(world).unwrap();
+    let quote = game.community.quote(world, npc).unwrap();
+    assert_eq!((quote.given, quote.taken, quote.balance), (360, 325, 35));
+    assert_eq!(quote.refusal, Some(Refusal::Surplus(0)));
+    let chosen = &game.community.draft().give;
+    assert_eq!(chosen.len(), 2);
+    assert!(chosen.contains(&first) && !chosen.contains(&second));
+    assert!(chosen.iter().any(|&id| world.contents(id).is_some()));
+    let mut restored = reload(&game);
+    assert!(restored.community.trade_category);
+    table.press(Input::Enter, &mut restored);
+    assert!(restored.community.draft().warned);
+    table.press(Input::Enter, &mut restored);
+    assert_eq!(restored.mode, Mode::Move);
+    assert!(restored.mission.world.instance(first).is_none());
+    assert!(restored.mission.world.instance(second).is_some());
+}
+
+/// A pocket knife alone cannot pay for both packs. Keep the best partial
+/// offer while the resident refuses, and leave time and replay untouched.
+#[test]
+fn shelter_trade_shows_an_unpayable_offer() {
+    let mut game = shelter();
+    let knife = crate::controls::gear_testing::give(&mut game, "pockknife");
+    let (mut game, mut table) = shelter_trade(game);
+    let before = game.mission.world.elapsed_moves();
+    let record = game.commands().to_owned();
+    trade_click(&mut game, &mut table, "/stock/jerky");
+    table.press(Input::Right, &mut game);
+    let click = trade_click(&mut game, &mut table, &format!("/item/{knife}"));
+    table.press(Input::Char('='), &mut game);
+    let draft = game.community.draft();
+    assert_eq!(draft.give, BTreeSet::from([knife]));
+    let world = &game.mission.world;
+    let npc = game.community.selected(world).unwrap();
+    let quote = game.community.quote(world, npc).unwrap();
+    assert!(quote.balance < 0 && quote.refusal == Some(Refusal::Offer));
+    table.refused(
+        Command::Press { key: Input::Enter },
+        &mut game,
+        Refused::NotNow,
+    );
+    table.press(Input::Char('/'), &mut game);
+    table.done(
+        Command::Text {
+            text: "nothing-here".into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Enter, &mut game);
+    table.refused(click, &mut game, Refused::NotNow);
+    for key in ['e', '='] {
+        table.refused(
+            Command::Press {
+                key: Input::Char(key),
+            },
+            &mut game,
+            Refused::NotNow,
+        );
+    }
+    assert_eq!(game.community.draft(), draft);
+    assert_eq!(game.commands(), record);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+}
+
+/// Filter food down to two packs of jerky. Selecting and clearing the
+/// category must leave the previous bid on a hidden water bottle alone.
+#[test]
+fn shelter_trade_category_respects_each_filter() {
+    use crate::controls::gear_testing::give;
+    let mut game = shelter();
+    let first = give(&mut game, "jerky");
+    let hidden = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position.is_none() && game.mission.world.contents(it.id).is_some())
+        .unwrap()
+        .id;
+    let last = give(&mut game, "jerky");
+    let (mut game, mut table) = shelter_trade(game);
+    let world = &game.mission.world;
+    assert_eq!(world.inventory_group(first), world.inventory_group(hidden));
+    trade_click(&mut game, &mut table, &format!("/item/{hidden}"));
+    table.press(Input::Right, &mut game);
+    table.press(Input::Char('/'), &mut game);
+    table.done(
+        Command::Text {
+            text: "jerky".into(),
+        },
+        &mut game,
+    );
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Char(';'), &mut game);
+    table.press(Input::Right, &mut game);
+    assert_eq!(
+        game.community.draft().give,
+        BTreeSet::from([first, hidden, last])
+    );
+    table.press(Input::Left, &mut game);
+    assert_eq!(game.community.draft().give, BTreeSet::from([hidden]));
+    table.type_keys("][", &mut game);
+    assert_eq!(game.community.trade_filter(), "jerky");
+    assert_eq!(reload(&game).community.draft(), game.community.draft());
+}

@@ -1,4 +1,5 @@
-//! The screen of a draft: totals and limits from the rules, then one side.
+//! Totals and limits of the draft, shared by all versions of the trade window.
+mod sheet;
 use super::super::{fit_name, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use super::nested_mark;
 use crate::controls::{community::TradeRow, CommunityMenu, Session};
@@ -6,6 +7,7 @@ use crt_core::{
     community::{Npc, Refusal},
     World,
 };
+pub(crate) use sheet::TradeSheet;
 use unicode_width::UnicodeWidthStr;
 
 /// Break at spaces, so that no part of a refusal is cut off.
@@ -50,57 +52,23 @@ impl View {
         format!(" [{} ×{}]", self.language.item_name(liquid), stack.charges)
     }
 
-    pub(super) fn draft_panel(
-        &self,
-        session: &Session,
-        npc: &Npc,
-        cols: u16,
-        rows: u16,
-    ) -> Vec<String> {
-        let menu: &CommunityMenu = &session.community;
+    fn trade_totals(&self, session: &Session, npc: &Npc) -> (Vec<String>, Option<String>) {
+        let menu = &session.community;
         let world = &session.mission.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
-        let width = usize::from(cols.saturating_sub(4));
-        let line = |s: &str| format!("  {}", fit_name(s, width));
-        let balance = npc.balance();
-        // The frame has its title, place and vitals above this panel.
-        let rows = usize::from(rows).saturating_sub(3);
-        let mut lines = vec![
-            self.paint(
-                RUST,
-                line(&format!(
-                    "{}   {}   {}",
-                    tr("생존자", "SURVIVORS"),
-                    lang.topic(menu.input),
-                    tr("일시 정지", "PAUSED")
-                )),
-            ),
-            self.paint(
-                MINT,
-                line(&format!(
-                    "{}   {} {balance}¢",
-                    lang.resident_name(world, &npc.name),
-                    tr("잔액", "Credit")
-                )),
-            ),
-            self.paint(DIM, line(&"─".repeat(width.min(72)))),
-        ];
+        let mut lines = Vec::new();
         let draft = menu.draft();
         let empty = draft.take.is_empty() && draft.give.is_empty() && draft.back.is_empty();
-        let mut refusal = Vec::new();
+        let mut refusal = None;
         if let Some(quote) = menu.quote(world, npc) {
             if quote.cost > 0 {
-                lines.push(line(&format!(
-                    "{} {}¢",
-                    tr("수업료", "Tuition"),
-                    quote.cost
-                )));
+                lines.push(format!("{} {}¢", tr("수업료", "Tuition"), quote.cost));
             }
             if quote.free {
-                lines.push(line(tr("자유 교환", "Free exchange")));
+                lines.push(tr("자유 교환", "Free exchange").into());
             } else {
-                lines.push(line(&format!(
+                lines.push(format!(
                     "{} {}¢   {} {}¢   {} {:+}¢",
                     tr("받음", "You take"),
                     quote.taken,
@@ -108,24 +76,24 @@ impl View {
                     quote.given,
                     tr("거래 후", "After"),
                     quote.settled
-                )));
-                lines.push(line(&format!(
+                ));
+                lines.push(format!(
                     "{} {}¢   {} {}¢",
                     tr("외상 한도", "Trust limit"),
                     quote.credit_limit,
                     tr("갚을 한도", "Can owe you"),
                     quote.willing
-                )));
+                ));
             }
             if !quote.shopkeeper {
-                lines.push(line(&format!(
+                lines.push(format!(
                     "{} {:.1} L  {:.1} kg",
                     tr("여유", "Room"),
                     quote.room_ml as f64 / 1000.0,
                     quote.room_mg as f64 / 1_000_000.0
-                )));
+                ));
             }
-            let text = match quote.refusal.filter(|_| !empty || quote.cost > 0) {
+            refusal = match quote.refusal.filter(|_| !empty || quote.cost > 0) {
                 None => None,
                 Some(Refusal::Offer) => Some(
                     tr(
@@ -179,10 +147,53 @@ impl View {
                     )
                 }
             };
-            if let Some(text) = text {
-                refusal = fold(&text, width);
-            }
         }
+        (lines, refusal)
+    }
+
+    pub(super) fn draft_panel(
+        &self,
+        session: &Session,
+        npc: &Npc,
+        cols: u16,
+        rows: u16,
+    ) -> Vec<String> {
+        if let Some(sheet) = self.trade_sheet(session) {
+            return sheet.panel(self, session, cols, rows);
+        }
+        let menu: &CommunityMenu = &session.community;
+        let world = &session.mission.world;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let balance = npc.balance();
+        // The frame has its title, place and vitals above this panel.
+        let rows = usize::from(rows).saturating_sub(3);
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   {}   {}",
+                    tr("생존자", "SURVIVORS"),
+                    lang.topic(menu.input),
+                    tr("일시 정지", "PAUSED")
+                )),
+            ),
+            self.paint(
+                MINT,
+                line(&format!(
+                    "{}   {} {balance}¢",
+                    lang.resident_name(world, &npc.name),
+                    tr("잔액", "Credit")
+                )),
+            ),
+            self.paint(DIM, line(&"─".repeat(width.min(72)))),
+        ];
+        let draft = menu.draft();
+        let (totals, refusal) = self.trade_totals(session, npc);
+        lines.extend(totals.iter().map(|s| line(s)));
+        let refusal = refusal.map_or_else(Vec::new, |s| fold(&s, width));
         // Leave three rows for the goods and three for the lines below.
         let limit = rows.saturating_sub(lines.len() + refusal.len() + 5).max(1);
         for text in self.unsold(menu, world, npc.id, width, limit) {
@@ -191,19 +202,6 @@ impl View {
         let buys = menu.input == crate::controls::CommunityInput::Buy;
         if let Some(left) = world.restock_in(npc.id).filter(|_| buys) {
             lines.push(self.paint(DIM, line(&lang.next_delivery(left))));
-        }
-        let filter = menu.trade_query().unwrap_or_else(|| menu.trade_filter());
-        if menu.trade_query().is_some() || !filter.is_empty() {
-            let tail = super::super::fit_tail(filter, width.saturating_sub(10));
-            let caret = if menu.trade_query().is_some() {
-                "_"
-            } else {
-                ""
-            };
-            lines.push(self.paint(
-                WATER,
-                line(&format!("{}  {tail}{caret}", tr("필터", "Filter"))),
-            ));
         }
         let goods = menu.goods(world, npc);
         // The refusal, the hint and the close line stay below the list.
@@ -255,34 +253,14 @@ impl View {
         for text in refusal {
             lines.push(self.paint(DANGER, line(&text)));
         }
-        if menu.trade_query().is_some() {
-            lines.push(line(tr(
-                "이름·ID   c:분류  m:재료  q:기능  -제외",
-                "Name/id   c:category  m:material  q:quality  -omit",
-            )));
-            lines.push(line(tr(
-                "Enter 적용   Esc 취소",
-                "Enter apply   Esc cancel",
-            )));
-        } else if session.mission.scenario_world() {
-            lines.push(line(tr(
-                "Tab 구매/판매  숫자+→ 수량  → 전부  ← 해제",
-                "Tab switch  0-9 + → count  → all  ← deselect",
-            )));
-            lines.push(line(tr(
-                "↑/↓ 선택  / 검색  r 초기화  Enter 거래  Esc 닫기",
-                "↑/↓ item  / filter  r reset  Enter trade  Esc back",
-            )));
-        } else {
-            lines.push(line(tr(
-                "B/S 전환  숫자 수량  L 전부  H 없음  . 확정",
-                "B/S side  0-9 amount  L all  H none  . confirm",
-            )));
-            lines.push(line(tr(
-                "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
-                "\" / Esc back   P save   R restart   Q quit",
-            )));
-        }
+        lines.push(line(tr(
+            "B/S 전환  숫자 수량  L 전부  H 없음  . 확정",
+            "B/S side  0-9 amount  L all  H none  . confirm",
+        )));
+        lines.push(line(tr(
+            "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
+            "\" / Esc back   P save   R restart   Q quit",
+        )));
         lines
     }
 }

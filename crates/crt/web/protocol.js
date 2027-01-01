@@ -1937,6 +1937,20 @@ function scenarioKey(key, event, snapshot, { bindings: overrides, projection, sh
     }
   }
   if (mode === 'overmap') return overmapKey(key, snapshot, event);
+  if (mode === 'community' && snapshot.trade && !snapshot.editing) {
+    if (event.repeat && ['e', '=', ';', 'Enter', '.', 'Tab'].includes(key)) return local('noop');
+    if (snapshot.trade.info) {
+      if (key === 'PageUp' || key === '<') return local('text_up');
+      if (key === 'PageDown' || key === '>') return local('text_down');
+      if (!['Escape', 'Enter', '.', 'e', 'j', 'k', 'ArrowUp', 'ArrowDown'].includes(key)) return null;
+    } else if (key === 'Tab') {
+      return character(event.shiftKey ? '[' : ']');
+    }
+    if (['e', '=', ';'].includes(key) && !snapshot.trade.info) {
+      const item = snapshot.actions?.find(row => row.key === key);
+      return item?.pick ? command(item.pick) : null;
+    }
+  }
   // Only the new trade browser offers a filter in the community menu.
   // BN's NPC_TRADE assigns keypad 6 to Page Up, not to selecting all.
   if (mode === 'community' && snapshot.navigation?.some(row => row.key === '/')) {

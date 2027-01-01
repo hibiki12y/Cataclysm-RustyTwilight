@@ -4791,9 +4791,9 @@ function textLine(parts) {
   return line;
 }
 
-const TEXT_PANES = '.recipe-detail, .recipe-needs, .recipe-product, .construction-detail';
+const TEXT_PANES = '.recipe-detail, .recipe-needs, .recipe-product, .construction-detail, .trade-info';
 
-/** Move the long text of a crafting or construction window by one page. */
+/** Move the long text of an open information window by one page. */
 export function turnTextPage(modal, down) {
   for (const pane of modal.querySelectorAll(TEXT_PANES)) {
     pane.scrollTop += pane.clientHeight * (down ? 1 : -1);
@@ -5784,6 +5784,112 @@ function tradeFilter(snapshot, keepValue, lang, handlers) {
   return row;
 }
 
+// Trading uses the same two cursors and filtered rows as the terminal.
+// Only the server can change the offer. A tap merely focuses a good.
+function renderTrade(modal, snapshot, lang, handlers, typed) {
+  const sheet = snapshot.trade;
+  const title = (ko, en) => tr(lang, ko, en);
+  const actions = [...(snapshot.navigation ?? []), ...(snapshot.actions ?? [])];
+  const button = (style, text, action) => {
+    const btn = el('button', style, text);
+    btn.type = 'button';
+    btn.disabled = !action;
+    btn.addEventListener('click', () => {
+      if (btn.disabled || !modal.contains(btn)) return;
+      if (action() !== false) btn.disabled = true;
+    });
+    return btn;
+  };
+  const control = (key, hint, label) => {
+    const item = actions.find(row => row.key === key);
+    const send = item?.pick && (() => handlers.onCommand(item.pick));
+    const btn = button('trade-command', '', key === 'Escape' ? handlers.onBack : send);
+    btn.dataset.key = key;
+    labelControl(btn, label ?? item?.label ?? hint ?? key);
+    btn.appendChild(el('span', 'bn-fg-yellow', '[' + (hint ?? key) + ']'));
+    if (label ?? item?.label) btn.appendChild(el('span', '', ' ' + (label ?? item.label)));
+    return btn;
+  };
+  const root = el('div', 'trade-sheet' + (sheet.info ? ' examining' : ''));
+  modal.appendChild(root);
+  const header = el('div', 'trade-header');
+  header.appendChild(el('strong', 'bn-fg-yellow', sheet.title));
+  header.appendChild(el('span', 'bn-fg-lgreen', '< ' + sheet.credit + ' >'));
+  root.appendChild(header);
+  const summary = el('div', 'trade-summary');
+  for (const line of sheet.totals) summary.appendChild(el('span', '', line));
+  root.appendChild(summary);
+  if (snapshot.trade_edit) root.appendChild(tradeFilter(snapshot, typed, lang, handlers));
+  const panes = el('div', 'trade-panes');
+  root.appendChild(panes);
+  const browsing = !snapshot.editing && !sheet.info;
+  let current;
+  for (const pane of sheet.panes) {
+    if (sheet.info && !pane.active) {
+      const info = el('section', 'trade-pane trade-examine');
+      info.appendChild(el('strong', 'trade-heading', sheet.info.title));
+      const body = el('div', 'trade-info');
+      for (const line of sheet.info.lines.slice(0, MAX_MODAL_DOM_ROWS)) body.appendChild(el('div', '', line));
+      info.appendChild(body);
+      panes.appendChild(info);
+      continue;
+    }
+    const section = el('section', 'trade-pane' + (pane.active ? ' active' : ''));
+    const heading = el('div', 'trade-heading');
+    heading.appendChild(el('strong', '', pane.title));
+    heading.appendChild(el('span', '', (pane.total ? pane.cursor + 1 : 0) + '/' + pane.total));
+    section.appendChild(heading);
+    if (pane.filter) section.appendChild(el('div', 'trade-note', '/ ' + pane.filter));
+    const list = el('div', 'trade-list');
+    if (!pane.rows.length) list.appendChild(el('div', 'trade-note', pane.empty));
+    for (const row of pane.rows.slice(0, MAX_MODAL_DOM_ROWS)) {
+      const focused = pane.active && pane.cursor === row.index;
+      const classes = 'trade-row' + (focused ? ' selected' : row.marked ? ' grouped' : row.chosen ? ' chosen' : '');
+      const btn = button(classes, '', browsing && (() => handlers.onCommand(row.pick)));
+      if (focused) {
+        current = btn;
+        btn.setAttribute('aria-current', 'true');
+      }
+      btn.appendChild(el('span', 'trade-count', '[' + row.chosen + ']'));
+      btn.appendChild(el('span', 'trade-name', row.name));
+      btn.appendChild(el('span', '', '×' + row.available));
+      btn.appendChild(el('span', 'trade-price', row.price + '¢'));
+      list.appendChild(btn);
+    }
+    section.appendChild(list);
+    for (const note of pane.notes) section.appendChild(el('div', 'trade-note', note));
+    panes.appendChild(section);
+  }
+  const focus = sheet.panes.find(pane => pane.active);
+  const selected = focus.rows.find(row => row.index === focus.cursor);
+  if (selected && browsing) {
+    root.appendChild(el('div', 'trade-focus', selected.group + ' · ' + selected.name));
+  }
+  if (sheet.refusal && !sheet.info) root.appendChild(el('div', 'trade-refusal', sheet.refusal));
+  if (browsing) {
+    const tools = el('div', 'trade-tools');
+    if (!sheet.category) tools.appendChild(control('e'));
+    for (const key of ['=', ';', '/', '!', '<', '>', 'b', 's', 'd', 'i', 'm']) {
+      tools.appendChild(control(key, { '!': 'r', '<': 'PgUp', '>': 'PgDn' }[key]));
+    }
+    if (!sheet.category) tools.appendChild(el('span', 'trade-note', title('0–9 수량', '0–9 count')));
+    root.appendChild(tools);
+  }
+  const footer = el('div', 'trade-controls');
+  if (browsing) {
+    footer.appendChild(control(']', 'Tab', title('전환', 'Switch')));
+    footer.appendChild(control('h', '←', title('해제', 'Clear')));
+    footer.appendChild(control('l', '→', title('선택', 'Select')));
+    footer.appendChild(control('.', 'Enter', title('거래', 'Trade')));
+  } else if (sheet.info) {
+    footer.appendChild(el('span', 'trade-note', title('PgUp/PgDn 넘기기', 'PgUp/PgDn scroll')));
+    footer.appendChild(control('.', 'Enter', title('닫기', 'Close')));
+  }
+  footer.appendChild(control('Escape', 'Esc', title('뒤로', 'Back')));
+  root.appendChild(footer);
+  current?.scrollIntoView?.({ block: 'nearest' });
+}
+
 /**
  * Renders the xterm-256 Screen fallback (plus dedicated 6-box Character Sheet
  * and fullscreen Overmap wrapper).
@@ -5894,6 +6000,10 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const typed = oldSearch && oldSearch === document.activeElement ? oldSearch.value : null;
   screenModal.hidden = false;
   screenModal.textContent = '';
+  if (canMutate && snapshot.mode === 'community' && snapshot.trade && !snapshot.question) {
+    renderTrade(screenModal, snapshot, lang, handlers, typed);
+    return;
+  }
 
   const header = el('div', 'modal-header');
   const titleEl = el('div', 'modal-title');

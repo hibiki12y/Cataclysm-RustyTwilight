@@ -81,6 +81,9 @@ impl Session<'_> {
     }
 
     pub(crate) fn scenario_action(&mut self, id: &str) -> Result<()> {
+        if let Some(pick) = id.strip_prefix("trade/") {
+            return self.trade_pick(pick);
+        }
         if let Some(pick) = id.strip_prefix("pickup/") {
             return self.pickup_choice(pick);
         }

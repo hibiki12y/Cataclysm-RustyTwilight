@@ -522,6 +522,23 @@ export function buildMobileActionContext(snapshot, opts = {}) {
     };
   }
 
+  if (snapshot?.mode === 'community' && snapshot.trade && !opts.localOverlayOpen && !snapshot.editing) {
+    const actions = [
+      keyAction('↑', '이전', 'Previous', 'ArrowUp', ko),
+      keyAction('↓', '다음', 'Next', 'ArrowDown', ko),
+    ];
+    if (snapshot.trade.info) {
+      actions.push(keyAction('PgUp', '위로', 'Page up', 'PageUp', ko),
+        keyAction('PgDn', '아래로', 'Page down', 'PageDown', ko));
+    } else {
+      if (!snapshot.trade.category) actions.push(keyAction('e', '정보', 'Examine', 'e', ko));
+      actions.push(keyAction('=', '자동 정산', 'Autobalance', '=', ko),
+        keyAction(';', '분류', 'Category', ';', ko),
+        keyAction('/', '검색', 'Filter', '/', ko));
+    }
+    return { context: 'modal', actions };
+  }
+
   const modalOpen = Boolean(
     opts.localOverlayOpen ||
       (snapshot &&
@@ -1126,13 +1143,17 @@ export function createMobileController(deps) {
       if (els.mobileDock) {
         els.mobileDock.hidden = !active;
       }
+      // Trade rows and their prices occupy the full width. Its dock
+      // carries the cursor keys while the sheet provides left and right.
+      const trade = snapshot?.mode === 'community' && snapshot.trade && !localOverlayOpen;
+      if (trade && activeDpadBtn) stopRepeat();
       if (els.mobileDpad) {
-        els.mobileDpad.hidden = !active || currentMinimized;
+        els.mobileDpad.hidden = !active || currentMinimized || Boolean(trade);
         els.mobileDpad.dataset.dock = currentDock;
         els.mobileDpad.dataset.mode = currentSpatial ? 'spatial' : 'modal';
       }
       if (els.mobileDpadMin) {
-        els.mobileDpadMin.hidden = !active || !currentMinimized;
+        els.mobileDpadMin.hidden = !active || !currentMinimized || Boolean(trade);
         els.mobileDpadMin.dataset.dock = currentDock;
       }
 
