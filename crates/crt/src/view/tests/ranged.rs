@@ -780,7 +780,7 @@ fn burst_fire_changes_mode_in_the_aiming_cursor() {
         &game,
         &[
             ("M 사격 모드", "M mode"),
-            ("AUTO ×4", "AUTO ×4"),
+            ("연사 ×4", "AUTO ×4"),
             (". 발사 ×4", ". Fire ×4"),
         ],
     );
