@@ -222,6 +222,21 @@ fn the_score_list_shows_the_scores_of_the_data() {
         "{english:?}"
     );
     assert_eq!(rows(&game, Language::Ko)[0], "처치한 괴물: 0");
+    assert!(
+        memorial::text(&game, Language::En).contains("swimming and floor changes only"),
+        "missing EN movement score note"
+    );
+    assert!(
+        memorial::text(&game, Language::Ko).contains("수영과 층 이동만 셉니다"),
+        "missing KO movement score note"
+    );
+    assert!(current(&game, Language::En)
+        .unwrap()
+        .passage
+        .unwrap()
+        .paragraphs
+        .iter()
+        .any(|p| p.contains("swimming and floor changes only")));
     for language in [Language::Ko, Language::En] {
         for (cols, lines) in [(56, 21), (80, 24)] {
             let view = View {

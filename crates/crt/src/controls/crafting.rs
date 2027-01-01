@@ -58,10 +58,7 @@ impl CraftMenu {
             return false;
         }
         let shape = self.filter.len() <= 64
-            && self
-                .filter
-                .chars()
-                .all(|ch| ch == ' ' || ch.is_ascii_graphic())
+            && !self.filter.chars().any(crate::view::screen::unprintable)
             && self.batch > 0
             && (!self.editing
                 || (self.entry == Entry::None && self.index == 0 && self.detail == 0))
@@ -118,6 +115,8 @@ impl CraftMenu {
         }
         let data = mission.world.map().catalog();
         let query = &self.filter;
+        let query_lower = query.to_lowercase();
+        let ko = crate::translate::Tongue::message_korean();
         // Empty in games that cannot craft from a book.
         let guided = mission.world.guided_recipes(catalog);
         let from_book = |recipe: &Recipe| guided.contains(recipe.id.as_str());
@@ -127,10 +126,14 @@ impl CraftMenu {
             .filter(|recipe| {
                 (mission.knows_recipe(&recipe.id) || from_book(recipe))
                     && (query.is_empty()
-                        || recipe.id.to_ascii_lowercase().contains(query)
+                        || recipe.id.to_lowercase().contains(&query_lower)
                         || data
                             .item_definition(&recipe.result)
-                            .is_some_and(|def| def.name.to_ascii_lowercase().contains(query)))
+                            .is_some_and(|def| def.name.to_lowercase().contains(&query_lower))
+                        || ko
+                            .item_name_by_id(data, &recipe.result)
+                            .to_lowercase()
+                            .contains(&query_lower))
             })
             .collect();
         // An exact search for a recipe must not select a different variant
@@ -215,7 +218,9 @@ impl Session<'_> {
                 '\u{8}' => {
                     self.crafting.filter.pop();
                 }
-                ch if (ch == ' ' || ch.is_ascii_graphic()) && self.crafting.filter.len() < 64 => {
+                ch if !crate::view::screen::unprintable(ch)
+                    && self.crafting.filter.len() + ch.len_utf8() <= 64 =>
+                {
                     self.crafting.filter.push(ch);
                 }
                 _ => bail!("invalid recipe search"),

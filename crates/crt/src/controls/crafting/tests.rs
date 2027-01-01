@@ -428,3 +428,36 @@ fn a_recipe_shows_how_much_of_each_material_is_at_hand() {
         green("pair of socks 1/보유 2")
     );
 }
+
+/// What: legacy `CraftMenu` search accepts printable UTF-8 Korean text
+/// (matching `browser.rs`), rejects unprintable control characters, and
+/// matches localized Korean result names like `깨끗한 물` (#546).
+/// Why: `controls/crafting.rs:64,218` previously restricted input to ASCII
+/// graphic characters and matched only English/id text.
+/// How: build a `CraftMenu`, type Korean query `깨끗한 물`, assert `valid`
+/// and `rows()` include `water_clean`, and assert `\u{202e}` is refused.
+#[test]
+fn legacy_craft_filter_accepts_korean_and_matches_localized_name() {
+    let mut game = crate::client::tests::campaign(
+        crate::mission::CampaignRules::Wave(crt_core::Wave::of_release("0.230.0").unwrap()),
+        None,
+    );
+    game.mode = Mode::Crafting;
+    game.crafting = CraftMenu {
+        editing: true,
+        ..Default::default()
+    };
+    for ch in "깨끗한 물".chars() {
+        game.craft_key(ch).unwrap();
+    }
+    assert_eq!(game.crafting.filter, "깨끗한 물");
+    assert!(game.crafting.valid(&game.mission, Mode::Crafting));
+    assert!(game.craft_key('\u{202e}').is_err());
+
+    let rows = game.crafting.rows(&game.mission);
+    assert!(
+        rows.iter().any(|r| r.id == "water_clean"),
+        "expected water_clean for 깨끗한 물, got {:?}",
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>()
+    );
+}
