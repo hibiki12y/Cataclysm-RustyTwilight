@@ -57,36 +57,49 @@ REPLAY_TOKENS = [
     "@@",
 ]
 
-DEFAULT_PROFESSIONS = [
-    None,
-    "survivor",
-    "unemployed",
-    "scavenger",
-    "soldier",
-    "police_officer",
-    "doctor",
-    "mechanic",
-    "carpenter",
-    "student",
-    "backpacker",
-]
+# The scenario a plain `--campaign` start uses. Its profession list is a subset of all jobs.
+DEFAULT_SCENARIO = "evacuee"
 
 
-def load_professions(data_dir: Path) -> list[str | None]:
-    found: set[str] = set()
-    for path in data_dir.rglob("*.json"):
-        try:
-            rows = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        for row in rows if isinstance(rows, list) else [rows]:
-            if (
-                isinstance(row, dict)
-                and row.get("type") == "profession"
-                and isinstance(row.get("id"), str)
-            ):
-                found.add(row["id"])
-    return [None] + sorted(found) if found else list(DEFAULT_PROFESSIONS)
+def load_professions(
+    binary: Path, data_dir: Path, scenario: str = DEFAULT_SCENARIO
+) -> list[str | None]:
+    """Return `None` (the default job) and every profession that `scenario` permits.
+
+    The game owns the scenario restrictions, so ask it instead of reading the JSON files.
+    """
+    try:
+        proc = subprocess.run(
+            [
+                str(binary),
+                "--data-dir",
+                str(data_dir),
+                "--list-professions",
+                "--scenario",
+                scenario,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"cannot list professions for {scenario}: {exc}") from exc
+    found = sorted({line.strip() for line in proc.stdout.splitlines() if line.strip()})
+    if proc.returncode != 0 or not found:
+        raise RuntimeError(
+            f"cannot list professions for {scenario}: rc={proc.returncode}: {short_err(proc.stderr)}"
+        )
+    return [None] + found
+
+
+def new_game_args(seed: int, profession: str | None) -> list[str]:
+    """Arguments that start the campaign in the scenario whose professions were listed."""
+    cmd = ["--campaign", "--freeform", "--scenario", DEFAULT_SCENARIO, "--seed", str(seed)]
+    if profession is not None:
+        cmd += ["--profession", profession]
+    return cmd
 
 
 def generate_pty_tokens(rng: random.Random, count: int) -> list[str]:
@@ -197,9 +210,7 @@ def run_pty_session(
     if load_path is not None:
         cmd += ["--load", str(load_path)]
     else:
-        cmd += ["--campaign", "--freeform", "--seed", str(seed)]
-        if profession is not None:
-            cmd += ["--profession", profession]
+        cmd += new_game_args(seed, profession)
     cmd += ["--save", str(save_path)]
 
     proc = subprocess.Popen(
@@ -319,10 +330,7 @@ def run_one_pty(
                     str(args.binary),
                     "--data-dir",
                     str(args.data_dir),
-                    "--campaign",
-                    "--freeform",
-                    "--seed",
-                    str(seed),
+                    *new_game_args(seed, None),
                     "--replay",
                     ".",
                     "--save",
@@ -377,13 +385,8 @@ def run_one_replay(
                     str(args.binary),
                     "--data-dir",
                     str(args.data_dir),
-                    "--campaign",
-                    "--freeform",
-                    "--seed",
-                    str(seed),
+                    *new_game_args(seed, profession),
                 ]
-                if profession is not None:
-                    cmd += ["--profession", profession]
                 cmd += ["--replay-file", str(key_file), "--save", str(next_save)]
             else:
                 cmd = [
@@ -467,7 +470,13 @@ def main() -> int:
         )
         return 2
 
-    professions = load_professions(args.data_dir) if args.random_professions else [None]
+    try:
+        professions = (
+            load_professions(args.binary, args.data_dir) if args.random_professions else [None]
+        )
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     worker = run_one_pty if args.mode == "pty" else run_one_replay
     started = time.monotonic()
     failures: list[tuple[int, str, str]] = []
