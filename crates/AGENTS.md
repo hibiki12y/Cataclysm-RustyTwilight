@@ -1589,7 +1589,9 @@
   Unarmored zombies cannot tell flat penetration from a multiplier.
 - Use the BN revision and refresh steps in `tests/data/bn/README.md` at the repository
   root. Keep its source and test executable in a separate checkout. Run `just crt-compare`
-  against the recorded output before changing reference data.
+  against the recorded output before changing reference data. Compare the vehicle and
+  recipe catalogs at the recorded release (0.210.0), including disassembly. Test additions
+  in the current catalog separately and keep missing BN rows fatal.
 - Each external capture `[crt_native_NAME]` needs a row in `tests/data/bn/native-captures.txt`
   and the scenario `scripts/native_cases/NAME.py`.
   `native-save-smoke.py` finds the file and explains its parts. Set `GFX = True`

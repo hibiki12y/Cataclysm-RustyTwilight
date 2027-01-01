@@ -10,12 +10,17 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BnSave, BodyPart, Calendar, Catalog, DamageType, DamageUnit, Definition,
-    Direction, Distance, FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec,
-    MonsterAttitude, Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
+    crafting::RecipeCatalog, vehicles::VehicleCatalog, Action, ArmorStats, BnSave, BodyPart,
+    Calendar, Catalog, DamageType, DamageUnit, Definition, Direction, Distance, FactionRelation,
+    InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point, Side, SpawnKind,
+    Survivor, Wave, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+// The producer at 6643f8feb1 also exported test-mod records. Use that release's
+// base-game catalog sizes to catch rows missing from the Rust side of the comparison.
+const BN_RELEASE: &str = "0.210.0";
 
 #[derive(Deserialize)]
 struct Reference {
@@ -1928,8 +1933,11 @@ fn compare_creation(root: &Path, reference: &Reference) -> Result<usize> {
     Ok(characters.professions.len() * 3 + characters.scenarios.len() + characters.traits.len())
 }
 
-fn compare_disassembly(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<usize> {
-    let catalog = data.recipe_catalog()?;
+fn compare_disassembly(
+    data: &Catalog,
+    catalog: &RecipeCatalog,
+    expected: &BTreeMap<String, Value>,
+) -> Result<usize> {
     let mut count = 0;
     let mut books = 0;
     for id in data.item_ids() {
@@ -1967,13 +1975,19 @@ fn compare_disassembly(data: &Catalog, expected: &BTreeMap<String, Value>) -> Re
         count == catalog.disassembly_count(),
         "unresolved disassembly ids"
     );
+    ensure!(
+        count == 1875 && books == 332,
+        "expected 1875 disassembly recipes and 332 books in {BN_RELEASE}, got {count} and {books}"
+    );
     Ok((count + books) * 4)
 }
 
-fn compare_recipes(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<usize> {
+fn compare_recipes(
+    data: &Catalog,
+    recipes: &RecipeCatalog,
+    expected: &BTreeMap<String, Value>,
+) -> Result<usize> {
     use crt_core::crafting::Component;
-    let recipes = data.recipe_catalog()?;
-    ensure!(!recipes.recipes.is_empty(), "empty recipe catalog");
     let groups = |parts: &[Vec<Component>]| {
         parts
             .iter()
@@ -2028,6 +2042,11 @@ fn compare_recipes(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result
             checks += 1;
         }
     }
+    ensure!(
+        recipes.recipes.len() == 3235,
+        "expected 3235 recipes in {BN_RELEASE}, got {}",
+        recipes.recipes.len()
+    );
     Ok(checks)
 }
 
@@ -2477,15 +2496,18 @@ fn compare_community(r: &Reference) -> Result<()> {
 
 /// Keep directional variants distinct. Ordered mounts are compared one by
 /// one so a matching total cannot mask misplaced seats or a changed fuel id.
-fn compare_vehicle_rules(r: &Reference) -> Result<()> {
-    let data = crt_core::vehicles::VehicleCatalog::load(Path::new("data/json"))?;
-    ensure!(!data.parts().is_empty(), "missing vehicle parts");
+fn compare_vehicle_rules(data: &VehicleCatalog, r: &Reference) -> Result<()> {
     for (id, p) in data.parts() {
         let rule = json!({"item":p.item, "location":p.location, "durability":p.durability,
             "size_ml":p.size_ml, "power":p.power, "epower":p.epower, "consumption":p.consumption,
             "flags":p.flags});
         compare_record("vehicle part", id, rule, r.vehicle_parts.get(id))?;
     }
+    ensure!(
+        data.parts().len() == 823,
+        "expected 823 vehicle parts in {BN_RELEASE}, got {}",
+        data.parts().len()
+    );
     let mut models = 0;
     let mut mounts = 0;
     for (id, model) in data.prototypes() {
@@ -2519,7 +2541,10 @@ fn compare_vehicle_rules(r: &Reference) -> Result<()> {
         mounts += expected.len();
         models += 1;
     }
-    ensure!(models > 0 && mounts > 0, "missing vehicle models");
+    ensure!(
+        models == 264 && mounts == 27567,
+        "expected 264 comparable models and 27567 mounts in {BN_RELEASE}, got {models} and {mounts}"
+    );
     println!(
         "Matched BN on {} vehicle parts and {mounts} ordered mounts across {models} models.",
         data.parts().len()
@@ -2804,7 +2829,9 @@ fn main() -> Result<()> {
     compare_climate(&data, &reference)?;
     compare_access(&data, &maps, &reference)?;
     compare_community(&reference)?;
-    compare_vehicle_rules(&reference)?;
+    // The capture predates vehicle decks and their reversible recipes.
+    let wave = Some(Wave::of_release(BN_RELEASE).context("unknown BN reference release")?);
+    compare_vehicle_rules(data.vehicle_catalog()?.of_wave(wave), &reference)?;
     compare_tactics(&data, &reference)?;
     compare_martial(&data, &reference)?;
     compare_mutations(&data, &reference)?;
@@ -2815,8 +2842,9 @@ fn main() -> Result<()> {
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;
     let creation = compare_creation(Path::new("data/json"), &reference)?;
-    let recipes = compare_recipes(&data, &reference.recipes)?;
-    let dismantling = compare_disassembly(&data, &reference.disassembly)?;
+    let workshop = data.recipe_catalog()?.of_wave(wave);
+    let recipes = compare_recipes(&data, workshop, &reference.recipes)?;
+    let dismantling = compare_disassembly(&data, workshop, &reference.disassembly)?;
     compare_monsters(&data, &reference)?;
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;

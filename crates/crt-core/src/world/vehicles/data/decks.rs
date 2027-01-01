@@ -165,7 +165,7 @@ impl VehicleCatalog {
     /// `W_FLOATING_CARGO_SHIP` exclude `cargo_ship` and its mapgen placements;
     /// games before `VEH_DECKS` additionally exclude multi-deck prototypes and
     /// passage parts. Both preserve the exact pre-wave catalog fingerprint.
-    pub(crate) fn of_wave(&self, wave: Option<Wave>) -> &Self {
+    pub fn of_wave(&self, wave: Option<Wave>) -> &Self {
         if wave.is_some_and(|w| w.reaches(gates::W_FLOATING_CARGO_SHIP)) {
             return self;
         }
